@@ -442,9 +442,19 @@ impl Monitor {
     fn drive(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
         match drive {
             Drive::TakeControl => self.take_control(holder, consumer),
-            Drive::Resize => self.resize(consumer),
             Drive::Paste(part) => self.paste(holder, part, consumer),
+            Drive::PasteWhole(bytes) => self.paste_whole(holder, bytes, consumer),
             typed => self.give(holder, typed, consumer),
+        }
+    }
+
+    /// Gives the selected session the user's keys or mouse report, or the
+    /// size it is shown at.
+    fn give(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
+        match drive {
+            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
+            Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
+            _ => self.resize(consumer),
         }
     }
 

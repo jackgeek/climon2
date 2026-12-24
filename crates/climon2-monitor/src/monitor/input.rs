@@ -3,17 +3,6 @@
 use super::*;
 
 impl Monitor {
-    /// Gives the session `holder` selected the user's keys, mouse report
-    /// or whole paste.
-    pub(super) fn give(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
-        match input {
-            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
-            Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
-            Drive::PasteWhole(bytes) => self.paste_whole(holder, bytes, consumer),
-            _ => {}
-        }
-    }
-
     /// A paste is data for the target that took input when it began, sent
     /// with that target's markers while it still takes input; once it does
     /// not, the paste is [cut](Monitor::cut) (spec #73, "Paste rules",
