@@ -85,6 +85,9 @@ impl Library {
         let inputs = inputs(home, executables, config, dispatch.clone());
         let mut monitor = Monitor::start(inputs)?;
         monitor.selects_nothing();
+        // A web view that says `hello` before the thread's first step is
+        // told every state message too.
+        board.put(Seen::of(&monitor).shown());
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let views = Viewers::new(config.web().limits.show_bytes as usize);
@@ -840,6 +843,18 @@ pub(crate) mod tests {
             Arc::ptr_eq(&listed, &board.newest()),
             "nothing else was put"
         );
+    }
+
+    /// WMSG-01: a web view can say `hello` as soon as the library has
+    /// started, and is then told every state message, so the board has a
+    /// `monitor` message before the thread's first step.
+    #[test]
+    fn wmsg_01_the_board_has_the_monitors_state_once_the_library_has_started() {
+        let (_folder, board, library) = started(uncertain);
+        let first = board.newest();
+        assert_eq!(library.stop(), Verdict::Clean);
+        let monitor: Value = serde_json::from_str(&first.monitor).expect("a state");
+        assert_eq!(monitor["type"], "monitor");
     }
 
     /// A thread that failed proves nothing of its clients, so its verdict
