@@ -409,6 +409,7 @@ mod tests {
         Toast {
             kind,
             session: None,
+            machine: None,
             label: label.to_owned(),
             detail: None,
         }

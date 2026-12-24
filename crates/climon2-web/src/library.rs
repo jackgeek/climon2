@@ -410,6 +410,8 @@ pub(crate) mod tests {
                 Action::Look(Look::Toast(Toasting::Notice(..))) => Asked::Never,
                 // The web monitor announces a pairing or a revocation itself.
                 Action::Look(Look::Toast(Toasting::Announce(..))) => Asked::Never,
+                // The web monitor raises a link toast itself, when a link goes down.
+                Action::Look(Look::Toast(Toasting::Link(..))) => Asked::Never,
                 Action::Look(Look::Acknowledge) => Asked::Request("session_acknowledge"),
                 Action::Link(Linking::Pair { .. }) => Asked::Request("relay_pair"),
                 Action::Link(Linking::Relay(_, Change::Edit { .. })) => {
@@ -448,6 +450,7 @@ pub(crate) mod tests {
                 Toasting::Dismiss,
                 Toasting::Notice(Kind::Notice, String::new()),
                 Toasting::Announce(Vec::new(), String::new()),
+                Toasting::Link(String::new(), climon2_monitor::SessionState::LinkLost),
                 Toasting::Requeue,
             ];
             let changes = [edit, Change::Disconnect, Change::Reconnect, Change::Forget];
@@ -502,17 +505,18 @@ pub(crate) mod tests {
         /// one message of the protocol, and no two share one, except scrolling
         /// and a change of size, which are part of `report`, and keys and mouse
         /// reports, which are both the session's own bytes. A notice, an
-        /// announcement, the return to a session and the opening of a page on
-        /// one are asked for by no message: the web monitor asks for them
+        /// announcement, a link toast, the return to a session and the opening
+        /// of a page on one are asked for by no message: the web monitor asks for them
         /// itself. Nor is one part of a paste: the library is given a paste
         /// whole.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 24);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 25);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
             let announcement = Toasting::Announce(Vec::new(), String::new());
+            let link = Toasting::Link(String::new(), climon2_monitor::SessionState::LinkLost);
             let returned =
                 SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
             let part = Paste {
@@ -526,6 +530,7 @@ pub(crate) mod tests {
                 Action::Drive(Drive::Paste(part)),
                 Action::Look(Look::Toast(notice)),
                 Action::Look(Look::Toast(announcement)),
+                Action::Look(Look::Toast(link)),
             ];
             let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
             for (asked, actions) in &carried {

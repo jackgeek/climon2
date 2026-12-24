@@ -162,6 +162,21 @@ mod tests {
         assert_eq!(views.toasts(), [COPY; 2]);
     }
 
+    /// WLINK-02 (Library): a link toast that one view's consumer asks for is
+    /// a toast in every view, with its relay beside the label of the state.
+    #[test]
+    fn a_link_toast_is_a_toast_in_every_view() {
+        let mut views = two(Returning::Retake);
+        views.viewing();
+        let lost = crate::SessionState::LinkLost;
+        views.toasting(1, Toasting::Link("laptop".to_owned(), lost), 0);
+        views.at(0);
+        assert_eq!(views.toasts(), [Some(Kind::Link(lost)); 2]);
+        let (_, toast) = views.monitor.toast_for(views.holders[0]).unwrap();
+        let said = (toast.machine.as_deref(), toast.label.as_str());
+        assert_eq!(said, (Some("laptop"), "Link lost"));
+    }
+
     /// WTOAST-01 (Library): a dismissal in one view removes the toast in
     /// both, and asks nothing of any session.
     #[test]

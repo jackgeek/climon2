@@ -484,6 +484,7 @@ impl Monitor {
             Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
             Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
+            Toasting::Link(machine, state) => self.toasts.link(machine, state),
             Toasting::Requeue => self.toasts.requeue_in(holder, now),
         }
     }

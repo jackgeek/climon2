@@ -491,6 +491,7 @@ mod tests {
         let toast = |label: &str| Toast {
             kind: Kind::Notice,
             session: None,
+            machine: None,
             label: label.to_owned(),
             detail: None,
         };
@@ -532,6 +533,7 @@ mod tests {
         let toast = Toast {
             kind,
             session: Some(id.clone()),
+            machine: None,
             label: "laptop: build".to_owned(),
             detail: Some("too large".to_owned()),
         };
@@ -624,6 +626,7 @@ mod tests {
         let toast = Toast {
             kind: Kind::Copy,
             session: None,
+            machine: None,
             label: long.clone(),
             detail: Some(long),
         };

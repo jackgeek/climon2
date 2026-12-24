@@ -603,6 +603,7 @@ pub(super) mod tests {
         let toast = Toast {
             kind: climon2_monitor::toast::Kind::Notice,
             session: None,
+            machine: None,
             label: "A notice".to_owned(),
             detail: None,
         };
