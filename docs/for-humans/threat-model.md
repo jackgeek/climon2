@@ -534,6 +534,10 @@ view connects again by itself.
 - While the connection is lost the web view says so, and shows what it last
   received as read-only. It sends nothing: what the user types is discarded,
   never sent later.
+- What was on its way when the connection dropped reaches its session once
+  or not at all, and is never sent again. The web monitor gives a session
+  nothing more of a web view once it has found that web view's connection
+  lost, which it does within 15 seconds.
 - After ten minutes without a connection the web view discards the session
   content, the list of sessions and the toasts it holds
   ([THR-10](#thr-10)). A browser that was revoked while it could not be

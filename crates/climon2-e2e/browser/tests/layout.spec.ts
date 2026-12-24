@@ -4,12 +4,13 @@
 // the test feeds it.
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { FRAME, choose, drawing, shows } from "../drawn";
+import { FRAME, choose, shows } from "../drawn";
 import { PREFERENCES, fed, feed, row, sessions } from "../fed";
 import { Frames } from "../frames";
-import { type Clocks, expect, test } from "../harness";
+import { expect, test } from "../harness";
 import { Program } from "../program";
-import { REST, noticed, resizeWindow } from "../room";
+import { keepsSize, long, resizesOnce } from "../resizing";
+import { resizeWindow } from "../room";
 import { shown } from "../shown";
 import { contents, waitFor } from "../web-monitor";
 
@@ -33,43 +34,6 @@ function holdsKeyboard(page: Page, selector: string): Promise<boolean> {
     (selector) => document.querySelector(selector)?.contains(document.activeElement) === true,
     selector,
   );
-}
-
-/** Lets a long time pass, in which nothing may still be waiting to be reported. */
-async function long(page: Page, clocks: Clocks): Promise<void> {
-  await noticed(page);
-  await clocks.advance(10 * REST);
-}
-
-/**
- * Does `act`, which changes the room of the session, and holds that the
- * session is given one new size: none until the room has kept its size for
- * `REST`, one then, and none later.
- */
-async function resizesOnce(page: Page, clocks: Clocks, frames: Frames, act: () => Promise<void>) {
-  await long(page, clocks);
-  const [sizes, pictures] = [frames.sizes.length, frames.shows.length];
-  await act();
-  await noticed(page);
-  await clocks.advance(REST - 1);
-  expect(frames.sizes.length, "no size before it settled").toBe(sizes);
-  await clocks.advance(1);
-  await drawing(clocks, "the session to come at its new size", async () =>
-    frames.shows.length > pictures ? true : undefined,
-  );
-  await long(page, clocks);
-  expect(frames.sizes.length, "one new size").toBe(sizes + 1);
-  expect(frames.shows.length, "one new picture").toBe(pictures + 1);
-  expect(frames.latest).toMatchObject(frames.sizes[sizes]);
-}
-
-/** Does `act`, and holds that the session keeps its size. */
-async function keepsSize(page: Page, clocks: Clocks, frames: Frames, act: () => Promise<void>) {
-  await long(page, clocks);
-  const [sizes, pictures] = [frames.sizes.length, frames.shows.length];
-  await act();
-  await long(page, clocks);
-  expect([frames.sizes.length, frames.shows.length]).toEqual([sizes, pictures]);
 }
 
 test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the session is resized once each time @all", async ({ page, web, clocks, used }) => {

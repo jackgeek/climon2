@@ -7,7 +7,10 @@ keeps them in. The scenarios are
 **Status: the web monitor reads, saves and sends them
 ([#1345](https://github.com/jackgeek/climon2/issues/1345)). The page acts on
 `sidebar`, `sidebar_width` and `drawers_hidden`
-([#1341](https://github.com/jackgeek/climon2/issues/1341)), and shows
+([#1341](https://github.com/jackgeek/climon2/issues/1341)), and on
+`font_size_wide` and `font_size_phone`
+([#1349](https://github.com/jackgeek/climon2/issues/1349)). Of `key_row` it
+uses only whether the two font buttons are in it. It shows
 `key_mode`. Each of the others arrives with the part of the page it belongs
 to.**
 

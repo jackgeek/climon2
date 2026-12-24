@@ -1577,9 +1577,9 @@ it, and typing over the alternate screen. The commands of
 What it does not do yet:
 
 - A new `show` begins at the newest output. So a user who is scrolled back
-  loses the place when the session takes another size, and when the page falls
-  so far behind the output that the web monitor sends the session anew. The
-  protocol does not say which rows of the new picture are those of the old.
+  loses the place when the session takes another size, for another text size
+  too, and when the page falls so far behind the output that the web monitor
+  sends the session anew. The protocol does not say which rows of the new picture are those of the old.
 - The rows stop when the finger does, and do not glide on.
 - What the page says of older history lies over the end of the last rows. With
   none of the history in the page it stays there until the session has a row
@@ -1608,6 +1608,9 @@ What it promises:
 - **Nothing is typed into it.** Every other key is the browser's, so a
   selection is copied with the browser's own copy. A mouse drag selects,
   whatever the program had asked of the mouse.
+- **Another [text size](#the-size-of-the-text) keeps its cells.** It has as
+  many columns and rows as before. A user at the newest row stays there, and
+  one who reads back keeps the row at the top and the column at the left.
 - **It takes no room.** The banner and the panning change nothing of the size
   that the page reports.
 - **It is the same on a phone.** The banner wraps, the history is above the
@@ -1617,8 +1620,7 @@ What it promises:
 `page/src/retained.ts` decides what the banner says and what a key does, and
 `page/src/history-pane.ts` draws it.
 
-What it does not do yet: the font size
-([#1349](https://github.com/jackgeek/climon2/issues/1349)), the copy panel
+What it does not do yet: the copy panel
 ([#1380](https://github.com/jackgeek/climon2/issues/1380)), and what the page
 says of a session of which nothing was kept
 ([#1374](https://github.com/jackgeek/climon2/issues/1374)).
@@ -1694,7 +1696,7 @@ straight to the session.
 | Part | What it shows and does |
 |---|---|
 | Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds two buttons: the first opens the sheet, and the one at the far right opens [Settings](#settings). |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [size of the text](#the-size-of-the-text) and for [Settings](#settings). |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
 Without a key row the strip has the button that opens the sheet. With one the
@@ -1740,6 +1742,41 @@ What it does not do yet:
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
 
+### The size of the text
+
+Two buttons, Smaller font and Larger font, change the size of the session's
+text by one pixel, from 8 to 40 CSS pixels
+([#1349](https://github.com/jackgeek/climon2/issues/1349)). No other text of the page
+changes.
+
+- **Each layout has its own size**: 13 pixels in the wide layout and 12 in the
+  phone layout, unless changed. The two are
+  [web view preferences](#preferences), so every open web view in the same
+  layout changes at once, and a reload keeps them.
+- **The buttons** are in the toolbar of the wide layout, and in the key row of
+  a touch device before Settings. The key row has only those that the
+  preference `key_row` names. `Tab` reaches both, and `Enter` or the space bar
+  presses them. After a click or a tap the session keeps the keyboard.
+- **At 8 and at 40 pixels** the button that would go further is dimmed and
+  does nothing. It can still have the keyboard, so nobody who presses it is
+  thrown off it.
+- **The session is resized once.** Another size of the text gives the session
+  room for another number of cells. The page reports it when it has settled,
+  as for [any change of the room](#the-wide-layout), so several presses in a
+  row are one change. Only the web view that holds the session resizes it.
+
+`page/src/layout.ts` decides the size. `Reading.keeps` in `page/src/reading.ts`
+keeps the user on their rows, because xterm.js holds the place in pixels of the
+old size until it next scrolls.
+
+What it does not do yet:
+
+- A narrow window without a touch screen has no key row, and so no button for
+  the size. The command for it comes with the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+- The font buttons have a fixed place in the key row. The order that the user
+  gives it comes with [#1393](https://github.com/jackgeek/climon2/issues/1393).
+
 ### The status items
 
 The header and the strip each show a list of **status items**
@@ -1762,8 +1799,9 @@ An item with a width of its own is never cut to make room for another. A blank
 one keeps its room if it has a width, and takes none otherwise.
 
 The buttons are outside the lists, so an empty list leaves the ways to the
-sessions and the commands. The bar for a lost connection and a pending prefix
-are not built. They must stay outside the lists too.
+sessions and the commands. [The bar for a lost connection](#a-lost-connection)
+is outside the lists too. A pending prefix is not built, and must stay outside
+them.
 
 `header.ts` decides what each item says, `fit.ts` which have room and how much,
 and `items.ts` draws them. The status is a pill in the colours of the
@@ -1857,6 +1895,111 @@ What it does not do yet:
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 - On a phone the line that says what could not be saved lies under an open
   sheet. Nothing in a sheet changes a preference yet.
+
+### A lost connection
+
+The page counts its connection lost when the socket closes, or when nothing
+has come on it for 15 seconds of the page's clock
+([#1385](https://github.com/jackgeek/climon2/issues/1385)). From that moment
+the **lost-connection bar** lies over the top of the whole web view, over an
+open panel too.
+
+What the user sees:
+
+| Part | While the connection is lost |
+|---|---|
+| The bar | `Connection lost. Reconnecting...`, or the reason that the web monitor gave as it closed the socket: `The web monitor is restarting`, `The web monitor was stopped` or `This address is no longer served`. Then `last update` and the time of day at which the page was last sent anything. |
+| The session | It keeps its size and its place, and is read-only. The wheel, a finger and the scroll bar move through it, and so do the keys that move through [a history](#reading-a-session-that-ended-or-is-not-connected). A selection is copied as the browser copies. |
+| The sidebar | Hatched. |
+| The header, the strip, the rows of the large list and what the page said | Dimmed. The time is in the bar and nowhere else. |
+| The wide layout | A frame round the page. |
+| Take control | Disabled. |
+| [The size of the text](#the-size-of-the-text) | Its buttons work. The size holds on this page and is not sent, then or later. |
+| Panels | They open and close as before, [Settings](#settings) too. A preference chosen meanwhile, such as a collapsed sidebar, holds on this page and is not sent, then or later. |
+
+The bar is no banner. The banner of
+[a session that is not connected](#reading-a-session-that-ended-or-is-not-connected)
+is grey, lies in the session's room and says how the session stands. The bar
+is amber, has a mark and a border, lies at the top of the page and says how
+the page's own connection stands. A screen reader is told the bar's words
+once, as an alert. No meaning is in a colour alone.
+
+What it promises:
+
+- **Nothing is sent once the connection is lost.** Everything that the page
+  sends on a connection passes one place, and that place lets nothing pass
+  from the moment of the loss: no key, no paste and no part of one, no
+  choice of a session, no preference, no size and no report.
+- **Nothing is kept to be sent later.** What the user types, pastes or
+  chooses during the loss is thrown away where it is made. The rest of a
+  paste whose parts had not all gone is never sent.
+- **Nothing is sent twice.** What was on its way when the connection dropped
+  reaches its session once or not at all. The page holds no copy of it.
+- **The web monitor gives a session nothing of a lost web view later.** What
+  it had not handed to the session when it found the connection lost is
+  dropped: the rest of a paste, and keys that waited
+  ([Showing a session](#showing-a-session)). A web view that connects
+  afterwards starts with nothing of the one before.
+- **The bar flashes** when a key, a paste or a choice is thrown away. Where
+  the user asked the browser for less motion, the bar has an outline for
+  that moment and nothing blinks.
+- **The session's size stays.** The bar covers the top of the page and moves
+  nothing. No other size is reported.
+- **The bar takes no click.** In a narrow window it covers buttons of the
+  header and the sidebar. They are used as before.
+
+What it does not defend:
+
+- A key that left the browser before the loss can still reach its session,
+  once, for as long as the web monitor has not found the connection lost.
+  That is 15 seconds of the web monitor's clock at most.
+
+In `page/src/`, `loss.ts` holds the state of the connection and the one
+place that everything sent passes. It reads no clock of its own.
+`bar.ts` draws the bar, and `lost.css` has its styles and those of what is
+stale.
+
+How a later part of the page joins:
+
+- **It sends through the connection's `send`** in `main.ts`, as every part
+  does now. Then nothing of it is sent after a loss, whatever else it does.
+- **A button that asks the web monitor for something** is disabled while
+  `Told.lost` is set, where the part draws it. A choice that is not a
+  button, such as a row, asks `Page.choose`, which throws it away and
+  flashes the bar.
+- **What it shows of the web monitor's state** is dimmed under
+  `#view.stale` in `lost.css`. A toast is dimmed as what the page said is
+  now ([#1399](https://github.com/jackgeek/climon2/issues/1399)).
+- **A draft stays.** The composer's text and an unsaved annotation are not
+  the connection's, and nothing here empties them
+  ([#1375](https://github.com/jackgeek/climon2/issues/1375),
+  [#1406](https://github.com/jackgeek/climon2/issues/1406)).
+
+What it does not do yet:
+
+- The page does not connect again by itself, though the bar says
+  `Reconnecting...`. Until
+  [#1386](https://github.com/jackgeek/climon2/issues/1386) the user loads the
+  page again. Retry now, Reload and `Trying…` come with it.
+- Every close code but the two of [Signing in](#signing-in) gets the bar.
+  What the page does for each, and the words for a web view that was
+  displaced or broke the protocol, is
+  [#1387](https://github.com/jackgeek/climon2/issues/1387).
+- A page that is loaded again is a page that was opened: it goes back to the
+  session it showed last as any does. What a page resumes when it connects
+  again by itself is
+  [#1388](https://github.com/jackgeek/climon2/issues/1388).
+- What is stale stays for as long as the page is open. It is emptied after
+  ten minutes with
+  [#1389](https://github.com/jackgeek/climon2/issues/1389).
+- A connection that is lost before the web view is first shown leaves an
+  empty page until #1386.
+- On a touch device the on-screen keyboard does not open in a session that
+  is read-only, so nothing typed there is thrown away, and the bar does not
+  flash for it.
+- A mouse report is thrown away without a flash.
+- In the phone layout the bar covers the top three rows or so of a live
+  session.
 
 ### Session rows and their search
 
@@ -2365,6 +2508,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_viewing.rs` (WSEL-02 and WSEL-07),
   `crates/climon2-e2e/tests/web_reopen.rs` (WSEL-03),
   `crates/climon2-e2e/tests/web_grace.rs` (WSEL-04 to WSEL-06),
+  `crates/climon2-e2e/tests/web_loss.rs` (WLOSS-03),
   `crates/climon2-e2e/tests/web_history.rs` (WSEL-08, with a connection that
   the test loses and mends, `crates/climon2-e2e/tests/support/between.rs`),
   `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
@@ -2445,9 +2589,8 @@ The licences of the packages, the font and the icons are in
   view-only on a touch device, the last part of WUI-01, come with
   [#1395](https://github.com/jackgeek/climon2/issues/1395).
 - `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
-  WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix and the
-  lost-connection bar, which are not built. It feeds the page each kind of
-  list, and makes the window narrower five pixels at a time while it reads
+  WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix, which
+  is not built. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
   which items are in sight and which are cut. In Chromium a real web monitor
   reads both settings from `config.toml`.
 - `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
@@ -2468,8 +2611,18 @@ The licences of the packages, the font and the icons are in
 - `crates/climon2-e2e/browser/tests/preferences.spec.ts` holds WPREF-01 and
   WPREF-03 at the Page layer in the three browsers, with web views of two
   paired browsers and one paired later. It changes what the page can change so
-  far: `sidebar`, `sidebar_width` and `drawers_hidden`. A ticket that lets the
-  page change another preference adds it to `CHANGES` there.
+  far: `sidebar`, `sidebar_width`, `drawers_hidden` and `font_size_wide`. A
+  ticket that lets the page change another preference adds it to `CHANGES`
+  there.
+- `crates/climon2-e2e/browser/tests/font-size.spec.ts` holds WUI-13 at the
+  Page layer in Chromium, Firefox and WebKit. On real sessions the size is
+  changed by the mouse and by the keyboard, both layouts are reloaded, and
+  every other text and part of the page is compared with what it was. With
+  the page's clock stopped, each change gives the session one new size, and a
+  web view that does not hold the session gives it none. Retained history is
+  read at sizes from 8 to 40 pixels, and at each of those 33 sizes every
+  letter of a row of 200 is held to the place of its cell, within 1.6 pixels. The simulated finger is Chromium's
+  alone.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
@@ -2516,6 +2669,21 @@ The licences of the packages, the font and the icons are in
   arrives whole. Of one a byte longer the page sends nothing, and it names the
   limit for 3 seconds of its own clock. With the session's daemon stopped, the
   page says that input was discarded, and that a paste was refused.
+- `crates/climon2-e2e/browser/tests/loss.spec.ts` holds the Page layer of
+  WLOSS-02 in Chromium, and of WLOSS-03 in the three browsers. A real web
+  monitor is stopped, and is held so that it reads nothing while the page's
+  clock passes 15 seconds. Other pages have a socket of the test's, which the
+  test ends with each close code. The test reads where the bar lies, what it
+  says, that its words are written once, how long it flashes, that the
+  session keeps its room and its rows and is scrolled and copied, that the
+  bar lies over the sessions list and over Settings, and that nothing is
+  sent, a preference included. Where WLOSS-03 says "then reconnect" the page is loaded
+  again, until [#1386](https://github.com/jackgeek/climon2/issues/1386). Not
+  held yet, because the parts are not built: a tap on a key of the key row
+  ([#1393](https://github.com/jackgeek/climon2/issues/1393)), copying an open
+  snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)) and toasts. `page/tests/loss.test.ts`,
+  `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
+  page's side without a browser.
 - `crates/climon2-e2e/browser/tests/widths.spec.ts` holds the Page layer of
   WREQ-19 in Chromium. The page and the monitor library's model, run by the
   test tool `climon2-page-model`, are given one table of characters. The
@@ -2871,6 +3039,7 @@ scenario say `supplement` there instead of a layer.
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
 | WLOSS-01 Web, on the test's clock: `ping` messages every 5 seconds and none of the WebSocket's own; a web view that answers stays; one silent for 14.999 seconds is there and one silent for 15 is not. Its Page layer comes with the page's sign-in | `wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before` (`climon2-e2e/tests/web_views.rs`) |
+| WLOSS-03 Web, on the test's clock: a web view sends a paste whole and keys behind it, and its connection is lost before the session has taken the paste; what the web monitor had not given the session by then is never given to it, not when the session takes input again while the lost web view still holds it, not at the end of that web view's 15 seconds, and not when a web view of the same browser then shows the session; what the new web view types arrives next, once; no text of it is in the log. Its Page layer is `browser/tests/loss.spec.ts`, above | `wloss_03_what_a_lost_web_view_sent_is_not_given_to_its_session_later` (`climon2-e2e/tests/web_loss.rs`) |
 | WPREF-01 Web: each change reaches a web view of another browser at once; every browser gets the same set when it connects again, and so does one paired later; the set is there after a restart, in a file only the user can read. Its Page layer comes with Settings (#1346) | `wpref_01_one_shared_set_is_applied_at_once_and_kept` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-01 (supplement, #1345): the fields, their values and defaults, and the names of a key row, held to the list of all there ever were | `every_field_ever_added_is_kept_with_its_type_and_values`, `every_default_and_replacement_is_one_there_is` (`climon2-core/tests/preferences_registry.rs`), `a_key_row_skips_what_it_does_not_know_and_keeps_its_fixed_buttons` (`climon2-core/src/web_preferences.rs`) |
 | WPREF-01 (supplement, #1345): every preference is changed, is in the message at once and is there after a restart; a new file holds every value but one a setting decides; a web view can choose nothing but a preference's own values | `wpref_01_each_preference_is_changed_and_kept`, `wpref_01_a_new_file_holds_every_value_but_a_settings`, `a_web_view_can_choose_nothing_but_a_preferences_own_values` (`src/preferences.rs`), `wpref_01_changed_preferences_are_told_once` (`src/telling.rs`), `wpref_01_a_changed_preference_is_told_to_every_web_view`, `requests_sent_at_once_are_answered_one_a_turn`, `a_request_the_protocol_does_not_allow_closes_and_changes_nothing` (`src/views.rs`) |

@@ -17,6 +17,10 @@ export const SESSION_LEAST = 320;
 /** How far one key press moves the sidebar's edge. */
 export const STEP = 16;
 
+/** The least and the largest size of the session's text (resolution #1142, item 28). */
+const FONT_LEAST = 8;
+const FONT_MOST = 40;
+
 export type Sidebar = Preferences["sidebar"];
 
 /**
@@ -105,6 +109,29 @@ export class Layout {
   /** The width of the expanded sidebar on a page `room` wide. */
   width(room: number): number {
     return fitted(this.dragged ?? this.choices.now.sidebar_width, room);
+  }
+
+  /** The preference that holds the size of the session's text in this layout. */
+  private get font(): "font_size_wide" | "font_size_phone" {
+    return this.wide ? "font_size_wide" : "font_size_phone";
+  }
+
+  /** The size of the session's text. */
+  get fontSize(): number {
+    return this.choices.now[this.font];
+  }
+
+  /** Whether the session's text can be `by` pixels larger, or smaller if negative. */
+  enlarges(by: number): boolean {
+    const size = this.fontSize + by;
+    return size >= FONT_LEAST && size <= FONT_MOST;
+  }
+
+  /** Makes the session's text `by` pixels larger in this layout, where it can be. */
+  enlarge(by: number): void {
+    if (this.enlarges(by)) {
+      this.choices.choose(this.font, this.fontSize + by);
+    }
   }
 
   /**

@@ -25,10 +25,11 @@ how to write one.
 | `drawn.ts` | What the page draws of a session: its cells and its cursor, read from the browser and never from xterm.js. |
 | `shown.ts` | A paired browser that shows a session, and one clear screen of it at a time. |
 | `given.ts` | A page that is given a session's bytes directly, on a socket of the test's: bytes that the web monitor would never let pass. |
-| `scrolling.ts` | The wheel and the fingers of a user who reads back in a session's history. |
+| `scrolling.ts` | The wheel and the fingers of a user who reads back in a session's history, and what the browser's own copy takes of a row. |
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
 | `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
 | `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |
+| `resizing.ts` | That a session is given one new size for a change of its room, and none without one. |
 | `phone.ts` | A phone, as far as Chromium can be one: a finger, a touch device, and the room that an on-screen keyboard leaves. |
 | `widths.ts` | The characters that the page and the monitor library's model give another number of cells. |
 | `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |

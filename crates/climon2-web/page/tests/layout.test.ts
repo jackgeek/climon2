@@ -348,3 +348,37 @@ test("WSEL-03: the keyboard goes to the session from the list a page opened with
   expect(mine.shown.sidebar).toBe(true);
   expect(mine.arrived(false)).toBe("session");
 });
+
+test("WUI-13: each layout has a size of its own for the session's text", () => {
+  const { mine, asked } = layout({ font_size_wide: 20, font_size_phone: 10 });
+  expect(mine.fontSize).toBe(20);
+  mine.enlarge(1);
+  expect(mine.fontSize).toBe(21);
+  mine.arranged(false, false);
+  expect(mine.fontSize).toBe(10);
+  mine.enlarge(-1);
+  mine.enlarge(-1);
+  expect(mine.fontSize).toBe(8);
+  mine.arranged(true, false);
+  expect(mine.fontSize).toBe(21);
+  expect(asked()).toEqual([
+    ["font_size_wide", 21],
+    ["font_size_phone", 9],
+    ["font_size_phone", 8],
+  ]);
+});
+
+test("WUI-13: the size ends at 8 and at 40 pixels, and nothing more is asked there", () => {
+  for (const [near, by, end] of [
+    [9, -1, 8],
+    [39, 1, 40],
+  ] as const) {
+    const { mine, asked } = layout({ font_size_wide: near });
+    expect([mine.enlarges(by), mine.enlarges(by === 1 ? -1 : 1)]).toEqual([true, true]);
+    mine.enlarge(by);
+    expect([mine.enlarges(by), mine.enlarges(by === 1 ? -1 : 1)]).toEqual([false, true]);
+    mine.enlarge(by);
+    expect(mine.fontSize).toBe(end);
+    expect(asked()).toEqual([["font_size_wide", end]]);
+  }
+});

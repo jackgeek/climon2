@@ -20,12 +20,18 @@ export type Socket = Wire & Pick<WebSocket, "binaryType">;
 
 /** What becomes of a connection. */
 export type Hearer = {
+  /** Something came: any message, a `ping` and terminal bytes too. It is said before what came is acted on. */
+  heard(): void;
   /** A message with news came. */
   told(message: Exclude<Message, { type: "ping" | "pong" }>): void;
   /** Terminal bytes came. Gives whether they may come now. */
   bytes(data: Uint8Array): boolean;
-  /** The connection is over. It is said once, and nothing is told after it. */
-  lost(): void;
+  /**
+   * The connection is over. It is said once, and nothing is told after it.
+   * `code` is the close code of a socket that the other side closed, which
+   * the browser makes up where none was sent.
+   */
+  lost(code?: number): void;
 };
 
 /** The types of the messages that the page knows. */
@@ -85,11 +91,11 @@ function taken(data: string | ArrayBuffer, wire: Wire, hearer: Hearer): boolean 
  * gives `hearer` what comes until the connection is over.
  */
 export function begin(wire: Wire, hello: string, hearer: Hearer): void {
-  const over = () => {
+  const over = (code?: number) => {
     clearTimeout(silence);
     wire.onmessage = null;
     wire.onclose = null;
-    hearer.lost();
+    hearer.lost(code);
   };
   /** Ends the connection. Its close may take long, and is not waited for. */
   const end = (code?: number) => {
@@ -97,10 +103,11 @@ export function begin(wire: Wire, hello: string, hearer: Hearer): void {
     over();
   };
   let silence = setTimeout(end, SILENCE);
-  wire.onclose = over;
+  wire.onclose = ({ code }) => over(code);
   wire.onmessage = ({ data }) => {
     clearTimeout(silence);
     silence = setTimeout(end, SILENCE);
+    hearer.heard();
     if (!taken(data, wire, hearer)) {
       end(VIOLATION);
     }

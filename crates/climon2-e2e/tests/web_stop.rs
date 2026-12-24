@@ -27,15 +27,13 @@ use climon2_test_term::{
     hook_clock::StillClock,
     web::{State, WebClock, WebMonitor, loopback_addresses, state_file},
 };
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::Pid,
-};
+use nix::sys::signal::Signal;
 use serde_json::Value;
-use std::{fs, net::TcpStream, process::Command};
+use std::{fs, net::TcpStream};
 use support::{
     Package,
     between::Between,
+    frozen::Frozen,
     library::archive,
     remote::{VIEWED_ELSEWHERE, finish, kept, ordinary, sessions_until, shows, watched},
     scripted,
@@ -401,36 +399,6 @@ fn wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other() {
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
-}
-
-/// The daemon of the session `id`, stopped, which goes on when this is
-/// dropped.
-struct Frozen(Pid);
-
-impl Frozen {
-    fn daemon(package: &Package, id: &str) -> Self {
-        let sessions = package.isolation.climon2_home().join("sessions");
-        let metadata = fs::read(sessions.join(format!("{id}.pty"))).unwrap();
-        let metadata: Value = serde_json::from_slice(&metadata).unwrap();
-        let pid = metadata["daemon_pid"].as_i64().unwrap();
-        let frozen = Self(Pid::from_raw(i32::try_from(pid).unwrap()));
-        kill(frozen.0, Signal::SIGSTOP).unwrap();
-        give_up::wait_for("the daemon to stop", || {
-            let output = Command::new("/bin/ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            let state = String::from_utf8_lossy(&output.stdout);
-            state.trim().starts_with('T').then_some(())
-        });
-        frozen
-    }
-}
-
-impl Drop for Frozen {
-    fn drop(&mut self) {
-        let _ = kill(self.0, Signal::SIGCONT);
-    }
 }
 
 /// WLIFE-02 (PS7), a paste under way: a paste that the web monitor took

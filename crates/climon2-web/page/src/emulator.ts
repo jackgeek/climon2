@@ -20,9 +20,8 @@ import { type Place, Reading } from "./reading";
 import type { Screen } from "./showing";
 import { KEYS, type Kind, POINTER } from "./typed";
 
-/** The font of the page's stylesheet, and its size in CSS pixels. */
+/** The font of the page's stylesheet. Its size is the user's to choose (`sizes`). */
 export const FONT = '"JetBrains Mono"';
-export const FONT_SIZE = 15;
 
 /**
  * How many rows of history it holds: the most that `history.max_rows` can
@@ -81,7 +80,6 @@ export class Emulator implements Screen {
       altClickMovesCursor: false,
       drawBoldTextInBrightColors: false,
       fontFamily: `${FONT}, monospace`,
-      fontSize: FONT_SIZE,
       linkHandler: NO_LINKS,
       scrollback: HISTORY,
       theme: { background: "#14161b" },
@@ -168,6 +166,13 @@ export class Emulator implements Screen {
     this.terminal.write(bytes, () => {
       this.reading.draws();
       drawn();
+    });
+  }
+
+  /** Draws the text `pixels` CSS pixels large. The cells stay as many as they are, and the user where they read. */
+  sizes(pixels: number): void {
+    this.reading.keeps(() => {
+      this.terminal.options.fontSize = pixels;
     });
   }
 
