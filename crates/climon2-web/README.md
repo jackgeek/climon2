@@ -2266,6 +2266,8 @@ What it promises:
   nothing. A tap also goes to the toast's session, as choosing it in the
   sessions list does: panels close and a confirmation is cancelled. The dialog
   of a pairing stays. If the session is gone, the sessions list opens.
+- **Choosing the toast's session clears it** in every web view, wherever it was
+  chosen.
 - **It covers no control.** On a phone it is at the top of the page, and in
   the wide layout at the top right of the session. Where that would cover a
   button, a field, a confirmation, the lost-connection bar or what a pointer

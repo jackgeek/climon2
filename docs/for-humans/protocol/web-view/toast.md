@@ -68,6 +68,8 @@ itself and for every other.
   command, after its name and ` • ` when it has a name. The web view draws the
   machine from `machine` alone and never looks for one in `text`. `text` and
   `detail` are plain text, cut with `…` when they are long.
+- When the user of any web view chooses the toast's session, the toast is over
+  in all of them.
 - When the connection is lost, no further toast is shown for it. One that
   shows goes when its time is over by the page's own clock.
 - What changes in a session's row while its toast shows changes nothing of the

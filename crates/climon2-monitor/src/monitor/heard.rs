@@ -335,7 +335,10 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Presence, consumer::Consumer, redial, terminal::Authority, toast::Toast};
+    use crate::{
+        Presence, consumer::Consumer, monitor::showing::tests::now, redial, terminal::Authority,
+        toast::Toast,
+    };
     use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
     use climon2_embed::load;
 
@@ -435,7 +438,7 @@ mod tests {
     /// Selects `last`, and asks for control of it while its row is
     /// connected, as Enter does.
     fn selects(monitor: &mut Monitor, last: u8) {
-        monitor.choose(HolderId::SOLE, &remote(last), Instant::now());
+        monitor.choose(HolderId::SOLE, &remote(last), now());
         if monitor.registry.connected(&remote(last)) {
             monitor.acquire(&remote(last), &Viewing);
         }
@@ -595,7 +598,7 @@ mod tests {
             let holder = monitor.join(Returning::Retake);
             advertises(&mut monitor);
             opens(&mut monitor, 1);
-            monitor.choose(holder, &remote(1), Instant::now());
+            monitor.choose(holder, &remote(1), now());
             if controlled {
                 granted(&mut monitor, 1);
             }

@@ -243,14 +243,16 @@ fn word(kind: Kind) -> &'static str {
 /// Whether a toast of `kind` says what became of its session, so that its
 /// text names the session and its machine is said beside it.
 fn news(kind: Kind) -> bool {
-    matches!(kind, Kind::Attention | Kind::Failed | Kind::Succeeded)
+    [Kind::Attention, Kind::Failed, Kind::Succeeded].contains(&kind)
 }
 
 /// The machine to say beside a toast about the session of `row`: the name
 /// that this web monitor remembers its relay by. None for this machine's.
 fn machine(row: &View) -> Option<&str> {
-    let relay = matches!(row.id.machine, Machine::Relay(_));
-    row.machine.as_deref().filter(|_| relay)
+    match row.id.machine {
+        Machine::Relay(_) => row.machine.as_deref(),
+        Machine::Local => None,
+    }
 }
 
 /// The `toast` message of `toast` with the number `number`, which has
