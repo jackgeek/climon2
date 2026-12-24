@@ -4,6 +4,11 @@ pub mod control;
 /// The large sessions drawer as a host shows it (#858).
 #[allow(dead_code)]
 pub mod drawer;
+/// Only the suites that make a relay's stream fall behind use it (#514,
+/// #2127).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod falling;
 /// Only the suites that write or install executables use it (#1594).
 #[allow(dead_code)]
 pub mod forker;
