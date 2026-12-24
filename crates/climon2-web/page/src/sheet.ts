@@ -167,11 +167,16 @@ export class Sheet {
     }
   }
 
+  /** Has all of the tab of `panel` in sight, where not all tabs of its sheet are. */
+  sees(panel: Panel): void {
+    element(`tab-${panel}`).scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
   /** Gives the tab of `panel` the keyboard, and has all of it in sight, or the close button where there are no tabs. */
   keeps(panel: Panel): void {
     const tab = element(`tab-${panel}`);
     const close = element(DIALOGS[panel]).querySelector(".close") as HTMLElement;
     (tab.getClientRects().length > 0 ? tab : close).focus();
-    tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    this.sees(panel);
   }
 }

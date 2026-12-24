@@ -117,6 +117,7 @@ test("WUI-09: on a phone Settings is a sheet of one height, and its tabs are in 
   await shows(page, "Passkeys");
   await resizeWindow(page, PHONE.width, PHONE.height);
   await shows(page, "Passkeys");
+  await inSight(page, "#tab-passkeys");
   // Opened again it begins with the first.
   await page.keyboard.press("Escape");
   await opens(page, SETTINGS[0], PHONE);

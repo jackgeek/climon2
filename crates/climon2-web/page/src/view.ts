@@ -239,9 +239,18 @@ export class View {
     const { layout } = this;
     const focused = document.activeElement;
     layout.arranged(this.wide.matches, this.touch.matches);
-    this.draw();
+    this.sizes();
     const lost = focused?.getClientRects().length === 0;
     this.moved(lost ? (layout.panel ? "panel" : layout.home) : undefined);
+  }
+
+  /** Draws the page at its new size, with the chosen tab in sight. */
+  private sizes(): void {
+    this.fits();
+    this.draw();
+    if (this.layout.panel) {
+      this.sheet.sees(this.layout.panel);
+    }
   }
 
   /** Keeps the view above an on-screen keyboard. */
@@ -257,14 +266,7 @@ export class View {
     for (const query of [this.wide, this.touch]) {
       query.addEventListener("change", () => this.arranges(), { signal });
     }
-    window.addEventListener(
-      "resize",
-      () => {
-        this.fits();
-        this.draw();
-      },
-      { signal },
-    );
+    window.addEventListener("resize", () => this.sizes(), { signal });
     window.visualViewport?.addEventListener("resize", () => this.fits(), { signal });
     window.visualViewport?.addEventListener("scroll", () => this.fits(), { signal });
   }
