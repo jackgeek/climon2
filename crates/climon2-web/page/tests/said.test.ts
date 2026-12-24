@@ -9,7 +9,7 @@ afterEach(() => jest.useRealTimers());
 test("a line is shown for 3 seconds from the last thing told", () => {
   expect(SHOWN).toBe(3000);
   const line = { textContent: "" };
-  const said = new Said(line);
+  const said = new Said(line, () => {});
   said.say("one");
   expect(line.textContent).toBe("one");
   jest.advanceTimersByTime(2999);
@@ -23,7 +23,7 @@ test("a line is shown for 3 seconds from the last thing told", () => {
 
 test("nothing is told any more once it is cleared", () => {
   const line = { textContent: "" };
-  const said = new Said(line);
+  const said = new Said(line, () => {});
   said.say("one");
   said.clear();
   expect(line.textContent).toBe("");
@@ -31,4 +31,23 @@ test("nothing is told any more once it is cleared", () => {
   line.textContent = "another's";
   jest.advanceTimersByTime(3000);
   expect(line.textContent).toBe("another's");
+});
+
+test("WSEL-07: it says when it comes over the session and when it goes", () => {
+  const line = { textContent: "" };
+  const told: boolean[] = [];
+  const said: Said = new Said(line, () => told.push(said.shown));
+  expect(said.shown).toBe(false);
+  said.say("one");
+  expect(told).toEqual([true]);
+  jest.advanceTimersByTime(2999);
+  expect(told).toEqual([true]);
+  jest.advanceTimersByTime(1);
+  expect(told).toEqual([true, false]);
+  // Cleared with the page's web view, it has nobody to tell.
+  said.say("two");
+  said.clear();
+  jest.advanceTimersByTime(3000);
+  expect(said.shown).toBe(false);
+  expect(told).toEqual([true, false, true]);
 });
