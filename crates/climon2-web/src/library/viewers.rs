@@ -724,7 +724,7 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// Does `ask` of the web view `view`, the library's `holder`.
-    fn asks<S: Sessions<Holder = H>>(
+    pub(super) fn asks<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
         holder: H,

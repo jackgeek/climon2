@@ -172,7 +172,8 @@ The order of events for one browser:
    question nothing is started yet, and Ctrl+C there starts nothing.
 
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
-signal's number: 130, 143 or 129. Any other failure is the climon2 error
+signal's number: 130, 143 or 129. [Stopping](#stopping) says what it does
+first. Any other failure is the climon2 error
 code, 125, with one line on stderr.
 
 A paired browser pairs another from a web view, with `pairing_start`,
@@ -508,6 +509,7 @@ The parts:
 | File | What it holds |
 |---|---|
 | `src/library.rs` | The one thread that owns the monitor library ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)), and the one module that names it, with the two files below it. It steps a monitor of its own and turns what it lists into messages. |
+| `src/library/leaving.rs` | What is still handed to the sessions once the web monitor stops. See [Stopping](#stopping). |
 | `src/library/viewers.rs` | The session each web view shows: when a `show` is made, and which input reaches a session. See [Showing a session](#showing-a-session). |
 | `src/library/stepped.rs` | What that asks of the monitor library: each web view is one of the library's holders. |
 | `src/board.rs` | The newest state, which that thread puts there and the serving loop reads. |
@@ -523,6 +525,9 @@ The parts:
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
+| `src/serve/stopping.rs` | The end of the loop, once a signal stops the web monitor: how long it stays for its web views. See [Stopping](#stopping). |
+| `src/views/stopping.rs` | The close with 4002, and the turns of a web view that is waited for. |
+| `src/showing/stopping.rs` | How the library's thread learns that the web monitor stops. From then on it finds no web view gone or away. |
 | `src/views/window.rs` | The acknowledged window's arithmetic: how much a web view was sent and has not said that it drew. |
 | `src/views/showing.rs` | `session_select`, `report`, `ack` and binary messages: each is held to what the web view was sent, and passed to the library's thread. |
 | `src/showing/waiting.rs` | What a web view asked, in order, until the library's thread takes it. Keys that wait together become one. |
@@ -547,9 +552,47 @@ What it promises:
 - A web view that says nothing for 15 seconds is let go, and is pinged every 5
   seconds. Both are on the web monitor's clock.
 - No text of a session is written to the log.
-- A stop leaves every session, as the TUI monitor's does. If a client library
-  cannot be shown to have stopped, the whole process ends at once with
-  status 125.
+- A stop leaves every session, as the TUI monitor's does: see
+  [Stopping](#stopping).
+
+### Stopping
+
+A signal stops the web monitor
+([#1414](https://github.com/jackgeek/climon2/issues/1414)). A further signal
+changes nothing: the first gives the exit status. Its two threads then work
+beside each other, so no browser holds up a session and no session holds up
+a browser.
+
+- The loop closes every web view with 4002
+  ([close codes](../../docs/for-humans/protocol/web-view/README.md#close-codes))
+  and saves when each connected browser was last used. It then waits for the
+  browsers to answer the close, for 2 seconds on the web monitor's clock
+  altogether. A browser that reads slowly may then not have the close, and
+  finds its connection lost. The time is no setting. A visitor that has not
+  signed in gets no close: its connection ends.
+- The library's thread hands over what the web views had given it: keys, a
+  paste that came whole, and a save. It waits for the rest of a paste, for
+  keys that wait for a change of size and for a save's answer, for as long as
+  one operation may take (`monitor.limits.deadlines.operation_ms`) at most.
+  It takes no session any more: a choice it had not come to is not made, and
+  what the web view sent after that choice is dropped.
+- What a session daemon took and its command has not read yet when the web
+  monitor leaves is dropped by that daemon
+  ([Input](../../docs/for-humans/protocol/daemon-client/request-input.md#implemented-behavior)),
+  as when a TUI monitor exits. So the end of a long paste can be missing when
+  the web monitor is stopped while the command still reads it.
+- The sessions are then left by the monitor library's own shutdown, within
+  `monitor.limits.deadlines.shutdown_ms`, and by its rules: control passes to
+  another attachment that shows the session, and else the session runs on
+  with no controller. Closing the web views yields no session and gives none
+  to another web view, also when one is in its 15 seconds of grace.
+- Once the browsers are done with, the port is free and the command socket
+  and the state file are gone, so a command says that no web monitor runs. The
+  home's lock is held until the sessions are left: until then a second web
+  monitor is refused.
+- If a session cannot be shown to have been left in time, the exit status is
+  125 and the session is named. If a client library cannot be shown to have
+  stopped, the whole process ends at once with status 125.
 
 ### Showing a session
 
@@ -2074,6 +2117,7 @@ The licences of the packages, the font and the icons are in
   size and a switch, and WTERM-02),
   `crates/climon2-e2e/tests/web_share.rs` (WSEL-01 and WSEL-09),
   `crates/climon2-e2e/tests/web_grace.rs` (WSEL-04 to WSEL-06),
+  `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
   `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
   WANN-11, the last with a session daemon stand-in,
   `crates/climon2-e2e/tests/support/session_daemon.rs`),
@@ -2423,6 +2467,9 @@ scenario say `supplement` there instead of a layer.
 | WREQ-01 Web: `c2 web` listens on TCP loopback only, IPv4 and IPv6, and speaks plain HTTP, whatever the other `web` settings say | `wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http` (`climon2-e2e/tests/web.rs`) |
 | WREQ-01 Web: with the port taken on either loopback address, it refuses to start, says so, and tries no other port | `wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other` (`climon2-e2e/tests/web.rs`) |
 | WLIFE-01 Web: a second web monitor in a home, on the same port or another, fails with the climon2 error code naming the first's process and port, and changes nothing; two homes do not affect each other | `wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first` (`climon2-e2e/tests/web.rs`) |
+| WLIFE-02 Web: stopped by SIGINT, SIGTERM, SIGHUP and Ctrl+C while it controls a kept session, an ordinary one and one it took from a terminal, with a web view on each, one that shows none and one that said no `hello`: every web view is closed with 4002, the exit status is 130, 143 or 129, what was typed just before reached each session, the terminal controls its session again and the others run on with no controller, and the next web monitor shows them; the state file, the command socket and the port are gone, `c2 web list` works and `c2 web pair` says that none runs; no session text is in the log | `wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_termination_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002` (`climon2-e2e/tests/web_stop.rs`) |
+| WLIFE-02 Web, on the test's clocks: web views that never answer keep the web monitor for 2 seconds and no longer, while its sessions are left, and further signals change nothing; a session kept for a web view that lost its connection is left as any other; a paste that was taken is handed over whole, and so are the keys of a session that answers late; a session whose daemon does not answer holds up no web view and no other session, no second web monitor starts meanwhile, and at the monitor's own deadline, not a millisecond before, the status is 125 with that session named. That a web monitor which is killed leaves its sessions to the same rules is WSEL-06 | `wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2_seconds`, `wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other`, `wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop`, `wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_session` (`climon2-e2e/tests/web_stop.rs`) |
+| WLIFE-02 (supplement, #1414), in the crate: every web view is closed with 4002 once, one closed before keeps its code, and each is let go once it answers; what comes after the close is read and not done; a browser that reads late finds the close behind the rest; the 2 seconds to the millisecond, and the last use that is saved; what was typed, pasted and saved before the stop is handed over in order, and no session is taken; the wait for what is still to be sent, and its bound; no web view is gone or away for the library's thread once the web monitor stops | `wlife_02_every_web_view_is_closed_with_4002_and_let_go_once_it_answers`, `wlife_02_what_a_browser_sends_after_the_close_is_read_and_not_done`, `wlife_02_a_browser_that_reads_late_finds_the_close_behind_what_it_was_sent` (`src/views/stopping.rs`), `wlife_02_a_browser_that_never_answers_holds_the_stop_for_2_seconds`, `wlife_02_a_stop_is_over_once_every_browser_answered`, `only_an_interrupted_wait_is_no_failure` (`src/serve/stopping.rs`), `wlife_02_what_was_typed_before_the_stop_is_still_handed_over`, `wlife_02_no_session_is_taken_once_the_web_monitor_stops`, `wlife_02_a_save_before_the_stop_is_handed_over`, `wlife_02_the_monitor_is_stepped_until_nothing_is_owed_or_the_time_is_over` (`src/library/leaving.rs`), `wlife_02_no_web_view_goes_or_is_away_once_the_web_monitor_stops` (`src/showing/stopping.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |

@@ -190,10 +190,10 @@ fn served(
 ) -> io::Result<u32> {
     let (library, mut subscribers) = monitor(&serving)?;
     let served = serve(serving.doors(&mut subscribers));
+    let lock = serving.closes();
     let verdict = library.stop();
-    // The state file, the socket and the lock go first: a fail-stop runs
-    // nothing after it.
-    drop(serving);
+    // The lock goes first: a fail-stop runs nothing after it.
+    drop(lock);
     judged(served, verdict, fail_stop)
 }
 

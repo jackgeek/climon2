@@ -120,6 +120,11 @@ impl<H: Copy + Eq> Saves<H> {
         }
     }
 
+    /// Whether a save waits for its answer.
+    pub(super) fn wait(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
     /// The answers since the last call, in the order they came.
     pub(super) fn take(&mut self) -> Vec<(H, Answer)> {
         std::mem::take(&mut self.answered)
