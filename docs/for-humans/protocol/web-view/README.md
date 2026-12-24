@@ -280,11 +280,12 @@ the web monitor keeps only the newest of each.
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
 A row of `sessions` is `{session, name, title, command, colour, note, state,
-status, changed, order, history, copy, delete, annotate}`:
+letter, status, changed, order, history, copy, delete, annotate}`:
 
 - `name`, `title`, `colour` and `note` are null when unset. A long title or
   command is cut with `…`, so that a row always fits a message.
-- `state` is the status as a closed set of words, and `status` its text.
+- `state` is the status as a closed set of words, `letter` the letter that
+  stands for it on a session shown as a circle, and `status` its text.
 - `changed` is when the status changed. The page sorts by `order`, a number,
   then by `changed` with the newest first, then by session ID. That is the
   monitor's order.
