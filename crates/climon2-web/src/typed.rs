@@ -10,17 +10,17 @@
 //! which they are and the web monitor does not guess it from the bytes.
 //! Then come the bytes themselves, at least one. Anything else is a
 //! protocol violation.
-use crate::showing::{Ask, Kind};
+use crate::showing::{Kind, Typed};
 
 /// The bytes before the input itself.
 const HEAD: usize = 5;
 
-/// What the binary message `message` asks. None for a protocol
+/// What the binary message `message` says was typed. None for a protocol
 /// violation.
-pub(crate) fn read(message: &[u8]) -> Option<Ask> {
+pub(crate) fn read(message: &[u8]) -> Option<Typed> {
     let (head, bytes) = message.split_at_checked(HEAD)?;
     let (number, kind) = head.split_at(4);
-    let typed = Ask::Typed {
+    let typed = Typed {
         restoration: u32::from_be_bytes(number.try_into().ok()?),
         kind: kind_of(kind[0])?,
         bytes: bytes.to_vec(),
@@ -44,7 +44,7 @@ mod tests {
     #[test]
     fn keys_and_mouse_reports_are_read_with_their_restoration_number() {
         let typed = |restoration, kind, bytes: &[u8]| {
-            Some(Ask::Typed {
+            Some(Typed {
                 restoration,
                 kind,
                 bytes: bytes.to_vec(),

@@ -11,7 +11,7 @@
 use super::{Open, window::Window};
 use crate::{
     hello::Message,
-    showing::{Ask, Line, Said},
+    showing::{Ask, Line, Said, Typed},
     typed,
 };
 
@@ -63,12 +63,10 @@ impl Shows {
     /// a `show` that the web view was not sent.
     pub(super) fn typed(&mut self, message: &[u8]) -> bool {
         let latest = self.window.latest();
-        let typed = typed::read(message).filter(|typed| match typed {
-            Ask::Typed { restoration, .. } => latest.is_some_and(|latest| *restoration <= latest),
-            _ => false,
-        });
+        let sent = |typed: &Typed| latest.is_some_and(|latest| typed.restoration <= latest);
+        let typed = typed::read(message).filter(sent);
         typed.is_some_and(|typed| {
-            self.line.ask(typed);
+            self.line.ask(Ask::Typed(typed));
             true
         })
     }
@@ -449,10 +447,12 @@ mod tests {
         sends(&mut hall, &browser, keys(3, b"old"));
         let report = Frame::binary(vec![0, 0, 0, 4, 1, 0x1b, b'[', b'M']);
         sends(&mut hall, &browser, report);
-        let typed = |restoration, kind, bytes: &[u8]| Ask::Typed {
-            restoration,
-            kind,
-            bytes: bytes.to_vec(),
+        let typed = |restoration, kind, bytes: &[u8]| {
+            Ask::Typed(Typed {
+                restoration,
+                kind,
+                bytes: bytes.to_vec(),
+            })
         };
         assert_eq!(
             asked(&hall).asks,
@@ -504,6 +504,25 @@ mod tests {
         assert_eq!(asked(&hall).asks, [Ask::Report(reported)]);
         assert_ne!(reported, VIEWED);
         assert!(super::super::tests::quiet(browser.get_ref()));
+    }
+
+    /// A web view whose session has something to say that its connection
+    /// has room for is attended to without waiting, and not once that is
+    /// said.
+    #[test]
+    fn what_waits_of_a_session_is_said_without_waiting_for_the_connection() {
+        let mut hall = Hall::new();
+        let (mut browser, view) = opened(&mut hall);
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [false]);
+        hall.lines.show(view, show(1, b"restored"));
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [true]);
+        hall.turn(&[false], AT);
+        assert_eq!(browser.read().unwrap(), Message::text("show 1"));
+        assert_eq!(
+            browser.read().unwrap(),
+            Message::binary(b"restored".to_vec())
+        );
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [false]);
     }
 
     /// A `session_select` goes to the library's thread and has its one

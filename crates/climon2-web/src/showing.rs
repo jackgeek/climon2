@@ -66,6 +66,15 @@ pub(crate) enum Kind {
     Pointer,
 }
 
+/// What the user of a web view typed, or the mouse reported.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Typed {
+    /// The number of the `show` that drew what the user saw.
+    pub(crate) restoration: u32,
+    pub(crate) kind: Kind,
+    pub(crate) bytes: Vec<u8>,
+}
+
 /// What a web view asks of the library's thread.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Ask {
@@ -75,13 +84,8 @@ pub(crate) enum Ask {
     Select(String),
     /// It has drawn the whole restoration of the `show` with this number.
     Painted(u32),
-    /// Its user typed, or the mouse reported, `bytes` on what the `show`
-    /// with the number `restoration` drew.
-    Typed {
-        restoration: u32,
-        kind: Kind,
-        bytes: Vec<u8>,
-    },
+    /// Its user typed, or the mouse reported, this.
+    Typed(Typed),
     /// It fell behind, acknowledges what it draws again, and needs a new
     /// `show`.
     CaughtUp,
