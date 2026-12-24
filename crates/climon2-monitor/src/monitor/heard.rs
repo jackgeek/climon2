@@ -596,4 +596,29 @@ mod tests {
             assert!(!monitor.taken(&remote(1)), "once");
         }
     }
+
+    /// #2114: input a session's client left unanswered is told once a step,
+    /// and not once the command it was for has ended.
+    #[test]
+    fn unanswered_input_is_told_once_unless_the_command_ended() {
+        for ended in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            advertises(&mut monitor);
+            opens(&mut monitor, 1);
+            if ended {
+                let last = registry::Final {
+                    outcome: registry::Outcome::Exit(0),
+                    changed: None,
+                };
+                says(&mut monitor, 1, ClientEvent::Report(Report::Final(last)));
+            }
+            for _ in 0..2 {
+                says(&mut monitor, 1, ClientEvent::Unanswered);
+            }
+            let told = Event::Unconfirmed(remote(1));
+            let count = monitor.events.iter().filter(|event| **event == told);
+            assert_eq!(count.count(), usize::from(!ended));
+        }
+    }
 }
