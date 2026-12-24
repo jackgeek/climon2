@@ -28,7 +28,10 @@ export class Clocks {
     this.pages = [page];
   }
 
-  /** Stops the clock of `page` too, which another browser has just opened, and moves it with the others from now on. */
+  /**
+   * Stops the clock of `page` too, which is of another browser and has
+   * loaded nothing yet, where the others stand, and moves it with them.
+   */
   async joins(page: Page): Promise<void> {
     await page.clock.pauseAt(START + this.passed);
     this.pages.push(page);
@@ -41,9 +44,7 @@ export class Clocks {
   async advance(millis: number): Promise<void> {
     this.passed += millis;
     await this.web.moveClock(this.passed);
-    for (const page of this.pages) {
-      await page.clock.runFor(millis);
-    }
+    await Promise.all(this.pages.map((page) => page.clock.runFor(millis)));
   }
 }
 

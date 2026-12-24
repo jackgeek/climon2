@@ -204,16 +204,18 @@ for (const up of [false, true]) {
       await tapsSession(page, touch);
       await onScreenKeyboard(page, up ? KEYBOARD : 0);
     };
-    for (const { name: tab, shows: content } of PANELS) {
+    for (const { name: tab, title, dialog, tab: id, shows: content } of PANELS) {
       await begins();
       const before = await rested(page, clocks, frames);
-      await touch.taps(await middle(page, "#key-sessions"));
-      const sheet = page.locator(SHEET);
+      await touch.taps(await middle(page, title ? "#key-settings" : "#key-sessions"));
+      const sheet = page.locator(dialog);
       await expect(sheet).toBeVisible();
       // What had the keyboard focus takes no text, so the browser puts the keyboard away.
       expect(await takesText(page)).toBe(false);
-      await touch.taps(await middle(page, `#tab-${tab.toLowerCase()}`));
-      await expect(page.getByRole("dialog", { name: tab }).locator(content)).toBeVisible();
+      // The tabs of Settings go sideways where they do not all fit.
+      await page.locator(`#${id}`).evaluate((one) => one.scrollIntoView({ inline: "nearest" }));
+      await touch.taps(await middle(page, `#${id}`));
+      await expect(page.getByRole("dialog", { name: title ?? tab }).locator(content)).toBeVisible();
       await expect(page.getByRole("tab", { selected: true })).toHaveText(tab);
       expect(await takesText(page)).toBe(false);
       expect(frames.presence).toBe("covered");

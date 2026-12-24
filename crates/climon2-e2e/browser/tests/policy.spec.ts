@@ -14,6 +14,7 @@ import type { Used } from "../blanket";
 import { choose, shows } from "../drawn";
 import { type Clocks, expect, test } from "../harness";
 import { pair } from "../pairing";
+import { SETTINGS } from "../panels";
 import { Asked, POLICY, keepViolations, recorded, violations } from "../policy";
 import { Program } from "../program";
 import { CLEAR } from "../shown";
@@ -84,6 +85,24 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Escape");
       await expect(page.locator("#list")).toBeHidden();
+    },
+  },
+  {
+    name: "Settings is opened in both layouts and each of its tabs is visited",
+    async use(page) {
+      await page.locator("#settings").click();
+      for (const { name, shows } of SETTINGS) {
+        await page.getByRole("tab", { name, exact: true }).click();
+        await expect(page.locator(shows)).toBeVisible();
+      }
+      await page.setViewportSize({ width: 390, height: 700 });
+      await expect(page.getByRole("tabpanel", { name: "Passkeys" })).toBeVisible();
+      await page.keyboard.press("Home");
+      await expect(page.locator("#browser-id")).toBeVisible();
+      await page.locator("#close-settings").click();
+      await expect(page.locator("#settings-panel")).toBeHidden();
+      await page.setViewportSize({ width: 700, height: 400 });
+      await expect(page.locator("#header")).toBeVisible();
     },
   },
 ];

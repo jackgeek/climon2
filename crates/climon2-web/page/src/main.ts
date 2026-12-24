@@ -71,7 +71,15 @@ export function signedIn(wire: Wire, lost: () => void): void {
   const told: Told = { rows: undefined, selection: undefined, back: false, incomplete: null };
   let size: Size | null = null;
   // The web monitor says it before anything else.
-  let setup: Setup = { type: "setup", wide_from_px: 0, header_items: null, strip_items: null };
+  let setup: Setup = {
+    type: "setup",
+    browser: "",
+    address: "",
+    wide_from_px: 0,
+    header_items: null,
+    strip_items: null,
+    notifications: false,
+  };
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
   const report = () =>
     reported({
@@ -105,6 +113,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
     size = fits;
     says();
   });
+  /** Tells the user what could not be saved, if something could not. */
+  const unsaved = (text: string | undefined) => {
+    if (text !== undefined) {
+      said.say(text);
+    }
+  };
   let close = () => emulator.terminal.dispose();
 
   const show = (preferences: Preferences) => {
@@ -157,7 +171,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           return;
         case "result":
           pasting.answered(message);
-          shown?.choices.answered(message);
+          unsaved(shown?.choices.answered(message));
           shown?.view.answered(message.id);
           break;
         case "preferences":
