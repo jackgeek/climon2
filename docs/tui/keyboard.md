@@ -113,7 +113,7 @@ palette hint reads `Ctrl+5 then Ctrl+P: Commands`.
 
 `Ctrl+S` opens the sessions drawer small, with focus in it; with the small
 drawer already open it moves focus into it, and with focus already in it, it
-closes the drawer. `Ctrl+G` opens it large. It was
+collapses the drawer and gives focus back to the session. `Ctrl+G` opens it large. It was
 `Ctrl+Shift+S` and prefix `S`; the owner moved it on 2026-12-11
 ([#838](https://github.com/jackgeek/climon2/issues/838)), because
 `Ctrl+Shift+S` needs the kitty protocol and is not on the browser-safe list.

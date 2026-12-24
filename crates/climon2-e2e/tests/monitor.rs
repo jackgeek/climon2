@@ -6934,8 +6934,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     });
     // CHR-06 and DRW-04 (#1475): a wheel notch on the small sessions
     // drawer scrolls the drawer, never the read-only history beside it.
-    // Closing the drawer after it, once it has slid out, proves the notch
-    // was read.
+    // Collapsing the drawer after it proves the notch was read.
     terminal.send("\x13").unwrap();
     whole_frame_shows(&terminal, "the small drawer beside the history", |screen| {
         // The drawer's default width: its least, as 15% of 120 is fewer.
@@ -6954,14 +6953,10 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
         |screen| {
             let lines: Vec<_> = screen.lines().collect();
             lines.len() == usize::from(ROWS)
+                && climon2_test_term::look::blocks(screen).is_some()
                 && lines[0].contains("   Read-only ")
-                && lines[2].starts_with("line")
+                && lines[2].contains("line12")
         },
-    );
-    assert!(
-        terminal.row(2).starts_with("line12"),
-        "{}",
-        terminal.screen()
     );
 
     support::kill_session(&package, &ended);
@@ -6976,14 +6971,19 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
         if lines.is_empty() {
             return false;
         }
+        // Beside the collapsed drawer, five columns wide.
         let top = session_top_row(
-            usize::from(COLS),
+            usize::from(COLS) - 5,
             "Ended",
             &["Failed (signal 1)", "", SESSIONS_HINT],
         );
-        lines[0] == top
-            && lines.iter().any(|line| line.trim() == NO_CONTENT)
-            && lines.iter().any(|line| line.trim() == "Failed (signal 1)")
+        let beside: Vec<String> = lines
+            .iter()
+            .map(|line| line.chars().skip(5).collect())
+            .collect();
+        beside[0] == top
+            && beside.iter().any(|line| line.trim() == NO_CONTENT)
+            && beside.iter().any(|line| line.trim() == "Failed (signal 1)")
     });
     kept(&package, &watched("Later"), "finish");
     terminal.send("\x07").unwrap();

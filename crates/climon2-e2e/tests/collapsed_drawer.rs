@@ -84,19 +84,19 @@ fn drw_01_the_marks_collapse_and_restore_the_drawer_and_a_restart_keeps_it() {
     assert_eq!(widths().len(), 3, "never resized by the list");
 
     terminal.send("\x13").unwrap();
-    until(&terminal, "the keys in the drawer", || focused(&terminal));
-    terminal.send("\x13").unwrap();
-    sized(&package, &terminal, "Alpha", FULL);
-    until(&terminal, "the drawer hidden", || {
-        look::blocks(&terminal.screen()).is_none()
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
+    until(&terminal, "the keys in the small drawer", || {
+        focused(&terminal) && look::blocks(&terminal.screen()).is_none()
     });
-    let hidden = "sessions_drawer = \"hidden\"".to_owned();
-    assert!(preferences(&package).contains(&hidden) && collapse_saved(&package, true));
+    assert!(collapse_saved(&package, false));
     terminal.send("\x13").unwrap();
     sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
-    until(&terminal, "the drawer back, collapsed", || {
-        focused(&terminal) && letters(&terminal) == "R"
+    until(&terminal, "the drawer collapsed, without the keys", || {
+        !focused(&terminal) && letters(&terminal) == "R"
     });
+    let open = "sessions_drawer = \"small\"".to_owned();
+    assert!(preferences(&package).contains(&open) && collapse_saved(&package, true));
+    assert_eq!(widths().len(), 5, "once per change");
     let resizes = widths().len();
     exited(terminal);
 
@@ -138,7 +138,6 @@ fn drw_12_the_command_toggles_the_drawer_from_every_state() {
     session(&package, "Alpha", "working", &[]);
     let mut terminal = monitor(&package, ROWS, &[], &[]);
     sized(&package, &terminal, "Alpha", FULL);
-    let start = sizes(&package, "Alpha").len();
     let collapsed = |terminal: &Terminal, keys: bool| {
         sized(&package, terminal, "Alpha", FULL - COLLAPSED);
         until(terminal, "the drawer collapsed", || {
@@ -160,6 +159,17 @@ fn drw_12_the_command_toggles_the_drawer_from_every_state() {
             climon2_test_term::drawer::large(&terminal.screen()).is_some()
         });
     };
+
+    // From the list over a hidden drawer, then all else from a new start.
+    list(&mut terminal, "\x07");
+    terminal.send(TOGGLE).unwrap();
+    collapsed(&terminal, true);
+    exited(terminal);
+    fs::remove_file(home.join("monitor-preferences.toml")).unwrap();
+    configure(&package, "");
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL);
+    let start = sizes(&package, "Alpha").len();
 
     terminal.send("\x10toggle collapsed").unwrap();
     until(&terminal, "the command in the palette", || {
@@ -185,7 +195,9 @@ fn drw_12_the_command_toggles_the_drawer_from_every_state() {
     terminal.send(TOGGLE).unwrap();
     collapsed(&terminal, true);
     terminal.send("\x13").unwrap();
-    sized(&package, &terminal, "Alpha", FULL);
+    small(&terminal, true);
+    terminal.send("\x13").unwrap();
+    collapsed(&terminal, false);
     list(&mut terminal, "\x07");
     terminal.send(TOGGLE).unwrap();
     collapsed(&terminal, true);
@@ -214,13 +226,13 @@ fn drw_12_the_command_toggles_the_drawer_from_every_state() {
     reaches(&package, &mut terminal, "Alpha", b'b');
     terminal.send("\x0f").unwrap();
     collapsed(&terminal, false);
-    let [full, blocks, rows] = [0, COLLAPSED, SMALL].map(|cells| (FULL - cells).to_string());
+    let [blocks, rows] = [COLLAPSED, SMALL].map(|cells| (FULL - cells).to_string());
     let host = COLS.to_string();
     let expected = [
         &blocks, &rows,   // From hidden, then collapsed, the keys in the session.
         &blocks, // From small with the keys, and none from the list over it.
         &rows, &blocks, // From collapsed, then from the list over small.
-        &full, &blocks, // Closed, then from the list over nothing.
+        &rows, &blocks, // Ctrl+S twice, and none from the list over it.
         &host, &rows, &host, &blocks, // Hidden and back, twice.
     ];
     let widths = widths(&package, "Alpha", start);
@@ -337,7 +349,14 @@ fn drw_03_keys_and_clicks_act_in_the_collapsed_drawer_as_in_the_small_one() {
     until(&terminal, "no highlight at first", || {
         filled(&terminal, usize::MAX)
     });
-    terminal.send("\x13").unwrap();
+    let keys_in = |terminal: &mut Terminal, title: &str| {
+        terminal.send("\x13").unwrap();
+        sized(&package, terminal, title, FULL - SMALL);
+        // The mark leaves the keys where they are.
+        click(terminal, COLLAPSE);
+        sized(&package, terminal, title, FULL - COLLAPSED);
+    };
+    keys_in(&mut terminal, upper);
     until(&terminal, "the upper block highlighted", || {
         focused(&terminal) && filled(&terminal, 0)
     });
@@ -377,7 +396,7 @@ fn drw_03_keys_and_clicks_act_in_the_collapsed_drawer_as_in_the_small_one() {
         selected(&terminal, 1) && labelled(&terminal, lower)
     });
     sized(&package, &terminal, lower, FULL - COLLAPSED);
-    terminal.send("\x13").unwrap();
+    keys_in(&mut terminal, lower);
     until(&terminal, "the keys in the drawer", || focused(&terminal));
     click(&mut terminal, (10, 60));
     until(&terminal, "the keys back in the session", || {
@@ -530,13 +549,14 @@ fn key_14_prefix_tab_gives_the_small_drawer_the_keys_whatever_it_was() {
         small(&terminal);
         terminal.send(next).unwrap();
         back(&terminal);
-        // From hidden and collapsed: Ctrl+S twice hides it.
+        // From collapsed as Ctrl+S leaves it, having widened it.
         click(&mut terminal, COLLAPSE);
         sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
         terminal.send(format!("{prefix}\x13")).unwrap();
-        until(&terminal, "the keys in the drawer", || focused(&terminal));
+        small(&terminal);
         terminal.send(format!("{prefix}\x13")).unwrap();
-        sized(&package, &terminal, "Alpha", FULL);
+        sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+        back(&terminal);
         assert!(collapse_saved(&package, true));
         terminal.send(previous).unwrap();
         small(&terminal);
@@ -559,9 +579,9 @@ fn key_14_prefix_tab_gives_the_small_drawer_the_keys_whatever_it_was() {
         terminal.send(next).unwrap();
         small(&terminal);
         assert!(preferences(&package).contains(&"drawers_hidden = false".to_owned()));
-        // Ctrl+S closes and opens the small drawer, not a collapsed one.
+        // Ctrl+S collapses the drawer and widens it again.
         terminal.send(format!("{prefix}\x13")).unwrap();
-        sized(&package, &terminal, "Alpha", FULL);
+        sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
         terminal.send(format!("{prefix}\x13")).unwrap();
         small(&terminal);
         terminal.send(next).unwrap();

@@ -231,9 +231,9 @@ hold text). It runs the monitor three times:
    the baseline cost.
 
 Each run selects `s001`, focuses the small drawer with `Ctrl+S`, then once a
-second moves it to large with `/` and back with `Escape`: text fading out,
-the move, text fading in, over session cells that fade as they are covered.
-Each change is a `drawer-change` sample (a designed 350 ms, not a stall),
+second opens the large drawer with `/` and closes it with `Escape`: its text
+fading in where it opens, and out before it goes.
+Each change is a `drawer-change` sample (a designed 100 ms, not a stall),
 timed from its key until its end state shows with nothing faded: the large
 drawer drawn whole, or the small drawer at its resting width. One host row,
 a quarter of the way down, is watched for a faded cell (one drawn in a

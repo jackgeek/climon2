@@ -565,8 +565,15 @@ impl Host<'_> {
 /// is raised again.
 #[test]
 fn tst_04_a_shown_toast_is_placed_again_at_once() {
+    /// The centre beside the collapsed drawer.
+    const BESIDE: (u16, u16) = (15, 57);
     let package = Package::new();
     configure(&package, MIDDLE);
+    // `Ctrl+S` widens a collapsed drawer and collapses it again.
+    let home = package.isolation.climon2_home();
+    let path = home.join("monitor-preferences.toml");
+    let saved = fs::read_to_string(&path).unwrap();
+    fs::write(&path, saved + collapsed::COLLAPSED_SMALL).unwrap();
     let builder = announcer(&package, BUILDER);
     collapsed::session(&package, "Alpha", "working", &[]);
     let mut host = Host::start(&package, &[&builder], (ROWS, COLS));
@@ -590,14 +597,14 @@ fn tst_04_a_shown_toast_is_placed_again_at_once() {
     };
     for (change, to) in [
         (drawer, (15, 69)),
-        (confirmation, (18, 54)),
-        (resize, (12, 34)),
+        (confirmation, (18, 57)),
+        (resize, (12, 37)),
     ] {
         give_up::wait_for(
             &format!("the toast to stay through {}", change.what),
             || {
-                host.alone(CENTRE);
-                [(true, to), (false, CENTRE)]
+                host.alone(BESIDE);
+                [(true, to), (false, BESIDE)]
                     .into_iter()
                     .all(|(made, place)| {
                         let frame = host.changed(&change, made);

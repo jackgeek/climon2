@@ -667,9 +667,9 @@ on, the band slides down at start-up and when the drawers come back from
 hidden, and slides up when they are hidden. Switching between the chrome-on
 band and the status bar at the 8-row threshold, and exit, never animate.
 
-The sessions list, which covers the session, fades the cells it covers as it
-reaches them, and closing reverses it. When the terminal did not report its colours,
-nothing fades: the cells are simply covered. An animation never blocks input,
+The sessions list, which covers the session, does not slide: its text fades in
+where it opens, and out before it goes. When the terminal did not report its
+colours, nothing fades. An animation never blocks input,
 switching, resize or exit, and input during one acts on its end state at
 once: a key pressed while a drawer opens goes to the drawer. The session is
 resized once per change, never once per frame. The annotations editor neither slides nor fades. With animations off every

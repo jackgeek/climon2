@@ -37,6 +37,8 @@ const FULL: u16 = COLS - 4;
 /// The drawer's default width: 15% of the host is under the 30 cells it
 /// takes at least.
 const SMALL: u16 = 30;
+/// The collapsed drawer's columns.
+const COLLAPSED: u16 = 5;
 
 /// Saves Don't show again and `more` preferences, and gives a loaded host
 /// patient deadlines.
@@ -197,12 +199,12 @@ fn finished(package: &Package) {
 /// beside the session, which is resized once to the host less 30, and
 /// focuses it: the session's program gets a focus-out and nothing typed or
 /// pasted. Escape gives the focus back with a focus-in, and typing reaches
-/// the session again; `Ctrl+S` focuses the open drawer, then closes it,
-/// the session back at full width. The open drawer is saved, and a restart
+/// the session again; `Ctrl+S` focuses the open drawer, then collapses it,
+/// the session resized once and given the focus, and once more widens it. The open drawer is saved, and a restart
 /// starts with it open, the session at its narrowed width from the start
 /// and the focus in it.
 #[test]
-fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
+fn drw_01_ctrl_s_opens_focuses_and_collapses_the_drawer_and_a_restart_keeps_it() {
     let package = Package::new();
     configure(&package, "");
     session(&package, "Alpha");
@@ -228,12 +230,23 @@ fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
         got.ends_with(b"\x1b[O\x1b[Ic")
     });
     terminal.send("\x13\x13").unwrap();
-    sized(&package, &terminal, "Alpha", FULL);
-    shows(&terminal, "the drawer closed", |screen| !drawer(screen));
-    assert!(preferences(&package).contains("sessions_drawer = \"hidden\""));
+    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+    shows(&terminal, "the drawer collapsed", |screen| {
+        look::blocks(screen).is_some_and(|blocks| blocks.len() == 1)
+    });
+    // The keys are the session's again, whether or not one read had both.
+    terminal.send("e").unwrap();
+    receives(
+        &package,
+        "Alpha",
+        "a key beside the collapsed drawer",
+        |got| got.ends_with(b"e"),
+    );
+    assert!(preferences(&package).contains("sessions_drawer = \"small\""));
     // The detached session had its own size before the monitor sized it.
     let resized = sizes(&package, "Alpha")[1..].to_vec();
-    let expected = [FULL, FULL - SMALL, FULL].map(|cols| format!("{SESSION_ROWS} {cols}"));
+    let expected =
+        [FULL, FULL - SMALL, FULL - COLLAPSED].map(|cols| format!("{SESSION_ROWS} {cols}"));
     assert_eq!(resized, expected, "once per change");
     terminal.send("\x13").unwrap();
     sized(&package, &terminal, "Alpha", FULL - SMALL);
@@ -265,8 +278,8 @@ fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
 /// DRW-11 (Monitor, #860): with a two-second slide, keys pressed while
 /// the drawer opens act on its end state at once: they go to the drawer,
 /// which has the focus, and never reach the session. The session is
-/// resized once when the drawer stops, and once, back to full width, when
-/// it closes. The frames in between are proven by the monitor's pure
+/// resized once when the drawer stops, and once, to the whole host, when
+/// every drawer is hidden. The frames in between are proven by the monitor's pure
 /// tests.
 #[test]
 fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
@@ -291,11 +304,14 @@ fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
     });
     sized(&package, &terminal, "Alpha", FULL - SMALL);
     shows(&terminal, "the drawer", drawer);
-    terminal.send("\x13").unwrap();
-    sized(&package, &terminal, "Alpha", FULL);
-    shows(&terminal, "the drawer closed", |screen| !drawer(screen));
+    terminal.send("\x0f").unwrap();
+    let whole = format!("{ROWS} {COLS}");
+    shows(&terminal, "every drawer hidden", |screen| {
+        screen.starts_with(&format!("size {whole}"))
+    });
     let resized = sizes(&package, "Alpha")[1..].to_vec();
-    let expected = [FULL, FULL - SMALL, FULL].map(|cols| format!("{SESSION_ROWS} {cols}"));
+    let [full, small] = [FULL, FULL - SMALL].map(|cols| format!("{SESSION_ROWS} {cols}"));
+    let expected = [full, small, whole];
     assert_eq!(resized, expected, "once per change");
     assert!(!got(&package, "Alpha").contains(&b'a'));
     assert!(!got(&package, "Alpha").contains(&b'b'));
@@ -336,11 +352,10 @@ fn searched(screen: &str, search: &str) -> bool {
 
 /// DRW-11 (Monitor, #911) on a host that answers the colour queries with
 /// `colours`: with the drawers' changes lasting seconds, `/` moves the
-/// focused small drawer to large and the keys typed during the move go to
+/// focused small drawer to large and the keys typed as it fades in go to
 /// its search; Escape moves it back to small, the focus still in it, and
 /// keys typed then reach nothing. Neither move resizes the session, and
-/// none of the keys reaches it. The frames in between, faded or clipped,
-/// are proven by the monitor's pure tests.
+/// none of the keys reaches it. The frames in between are proven by the monitor's pure tests.
 fn moves_between_small_and_large(colours: &'static [(usize, [u8; 3])]) {
     let package = Package::new();
     configure(&package, "");
@@ -381,10 +396,10 @@ fn drw_11_moving_between_small_and_large_never_resizes_without_colour_replies() 
 
 /// CHR-12 and DRW-11 (Monitor, #911; owner decision Q13 on #858): with
 /// the drawers' changes lasting seconds, Ctrl+G opens the large drawer
-/// over the hidden drawer's full-width session, keys typed while it slides
-/// in going to its search, and Escape slides it out: the session is never
-/// resized and gets none of the keys, and once it is out the session's
-/// cells show again.
+/// over the hidden drawer's full-width session, keys typed while its text
+/// fades in going to its search, and Escape closes it: the session is never
+/// resized and gets none of the keys, and once the list has gone the
+/// session's cells show again.
 #[test]
 fn chr_12_the_large_drawer_covers_the_session_and_uncovers_it() {
     let package = Package::new();
@@ -707,7 +722,8 @@ fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
         got.ends_with(b"\x1b[I")
     });
     let monitor = monitor_pid(&package);
-    let full = (SESSION_ROWS, FULL);
+    // What `Ctrl+S` leaves beside the drawer it collapses.
+    let full = (SESSION_ROWS, FULL - COLLAPSED);
     for (read, wanted) in [
         (&b"\x13x"[..], &b"x"[..]),
         (b"\x13\x1b[200~pasted\x1b[201~", b"pasted"),
@@ -730,7 +746,7 @@ fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
     };
     reach(&mut terminal, b"\x0fy", b"y", (ROWS, COLS));
     reach(&mut terminal, b"\x0fz", b"z", full);
-    for (wanted, size) in [(b"w", (ROWS - 1, COLS)), (b"v", full)] {
+    for (wanted, size) in [(b"w", (ROWS - 1, COLS - COLLAPSED)), (b"v", full)] {
         terminal.send("\x10").unwrap();
         shows(&terminal, "the command palette", |screen| {
             climon2_test_term::dialog::palette(screen).is_some()

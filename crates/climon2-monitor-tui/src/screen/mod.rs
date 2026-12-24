@@ -292,8 +292,8 @@ pub(crate) struct Screen {
     editing: Option<crate::annotations::Shown>,
     /// Where the last frame drew the annotations editor, while it is open.
     edited: Option<crate::annotations::Layout>,
-    /// How long the drawer's text takes to fade out and in between small
-    /// and large: none with animations off (#911).
+    /// How long the large drawer's text takes to fade out and in: none with
+    /// animations off (#911).
     text_fades: (std::time::Duration, std::time::Duration),
     /// The sessions drawer's changes to and from large (#911).
     covering: covering::Covering,

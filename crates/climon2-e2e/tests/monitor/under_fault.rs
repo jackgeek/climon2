@@ -461,11 +461,27 @@ impl Beside {
             columns,
             labels,
         };
-        if form == Form::Collapsed {
-            click(&mut beside.terminal, 0, columns - 2);
-        }
-        beside.has_keys();
+        beside.folds();
         beside
+    }
+
+    /// Gives the open drawer the keys with `Ctrl+S`, which widens a
+    /// collapsed one, and has it in its form again.
+    fn takes_keys(&mut self) {
+        self.terminal.send("\x13").unwrap();
+        self.folds();
+    }
+
+    /// Has the small drawer, with the keys, in the form to test: a click on
+    /// its mark collapses it and leaves it the keys.
+    fn folds(&mut self) {
+        let form = std::mem::replace(&mut self.form, Form::Small);
+        self.has_keys();
+        self.form = form;
+        if form == Form::Collapsed {
+            click(&mut self.terminal, 0, self.columns - 2);
+            self.has_keys();
+        }
     }
 
     /// Waits until a whole frame shows the drawer in its form, with the
@@ -699,8 +715,7 @@ fn deletes_beside_the_session(form: Form, machine: Machine) {
     whole_frame_shows(&drawer.terminal, "Lost selected", |screen| {
         look::names(screen, "Lost")
     });
-    drawer.terminal.send("\x13").unwrap();
-    drawer.has_keys();
+    drawer.takes_keys();
     drawer.ask("Lost", TERMINATE);
     drawer.confirm("Lost", TERMINATE);
     until_heard(&ear, LOST_KILL, Heard::Kill, 1);

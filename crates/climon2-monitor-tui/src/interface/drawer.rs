@@ -2,29 +2,34 @@
 //! (#858): its commands, the keys and mouse reports it takes, and what
 //! they ask of the library, the preferences and the screen.
 use super::*;
-use crate::drawer::{Asked, Place, Stepped, keyed};
+use crate::drawer::{Asked, Place, keyed};
 
 impl Interface {
-    /// `Ctrl+S`, "Open sessions drawer": brings back hidden drawers, then
-    /// opens the small drawer with the focus in it, moves the focus into
-    /// it, or closes it. Opening and closing are saved and resize the
-    /// session once, after the read's keys ([`Interface::read_resized`]);
-    /// the focus coming back to the session acknowledges its attention
+    /// `Ctrl+S`, "Open sessions drawer": brings back hidden drawers, and
+    /// gives the small drawer the keys, opening it or restoring its width.
+    /// With the keys already in it, the drawer collapses to its blocks and
+    /// the keys go back to the session, whose attention is acknowledged
     /// once it is viewed.
     pub(super) fn sessions_drawer(&mut self) {
+        let hidden = self.device.chrome().hidden;
         self.unhide();
+        if !hidden && self.device.drawer.shrink() {
+            self.drawer_shrunk();
+        } else {
+            self.enter_drawer();
+        }
+    }
+
+    /// The drawer collapsed and gave the session the keys: saved, and the
+    /// session resized once, after the read's keys.
+    fn drawer_shrunk(&mut self) {
+        let switch = preferences::Switch::DrawerCollapsed;
+        self.choose(preferences::Choice::Switch(switch, true));
+        self.device.resessioned(self.clock.now());
+        self.resize = true;
         let rows = self.monitor.rows();
-        let stepped = self.device.drawer.step(&rows, self.monitor.selected());
-        let (saved, returned) = stepped_asks(stepped);
-        if let Some(open) = saved {
-            self.choose(preferences::Choice::SessionsDrawer(open));
-            self.device.resessioned(self.clock.now());
-            self.resize = true;
-        }
         self.reveal(&rows);
-        if returned {
-            self.ask(library::Action::Look(Look::Acknowledge));
-        }
+        self.ask(library::Action::Look(Look::Acknowledge));
     }
 
     /// Toggle collapsed sessions drawer (#1479), which `≪` and `≫` run too:
@@ -228,17 +233,6 @@ impl Interface {
     }
 }
 
-/// What a `Ctrl+S` step asks: the drawer's state to save once it opened or
-/// closed, and whether the focus came back to the session, whose
-/// attention is then acknowledged.
-fn stepped_asks(stepped: Stepped) -> (Option<preferences::SessionsDrawer>, bool) {
-    match stepped {
-        Stepped::Opened => (Some(preferences::SessionsDrawer::Small), false),
-        Stepped::Focused => (None, false),
-        Stepped::Closed => (Some(preferences::SessionsDrawer::Hidden), true),
-    }
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::tests::{Runtime, STILL, Stopping, started_on};
@@ -255,12 +249,12 @@ pub(super) mod tests {
         started_on(home, config, size)
     }
 
-    /// DRW-01 and DRW-09 (Monitor supplement, #857): opening or closing
+    /// DRW-01 and DRW-09 (Monitor supplement, #857): opening or collapsing
     /// the drawer, and a new width, leave the session to be resized once
     /// after the read's keys, even with animations off, when no slide
     /// ends to resize it; moving the focus into the open drawer does not.
     #[test]
-    fn opening_closing_and_widening_the_drawer_resize_the_session_after_the_read() {
+    fn opening_collapsing_and_widening_the_drawer_resize_the_session_after_the_read() {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
@@ -286,9 +280,9 @@ pub(super) mod tests {
         );
         assert!(
             resized(interface, &|interface| interface.sessions_drawer()),
-            "closed"
+            "collapsed"
         );
-        assert_eq!(saved(interface).sessions_drawer, Saved::Hidden);
+        assert_eq!(kept(interface), (Saved::Small, true, false));
     }
 
     /// The session's columns, the presence and whether session commands
@@ -344,19 +338,21 @@ pub(super) mod tests {
         let later = interface.asked + std::time::Duration::from_secs(3600);
         interface.settle(later);
         assert_eq!(state(interface), (Some(66), Presence::Glanced, true));
-        interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(96), Presence::Viewed, false));
+        // Every drawer hidden: the session has the whole host at once.
+        interface.input(b"\x0f").unwrap();
+        assert_eq!(state(interface).0, Some(100));
     }
 
     /// DRW-01, DRW-03, DRW-05 and DRW-09 (Monitor supplement, #857) on a
     /// 100-column host: `Ctrl+S` opens the drawer 30 columns wide, with
     /// the focus in it and the session glanced at, Escape gives the focus
-    /// back, `Ctrl+S` moves it in again and then closes the drawer; typed
-    /// characters and a paste reach nothing; `+` widens it a cell; each
-    /// open, close and width is saved, and a restart opens the saved drawer
-    /// at its width with the focus in the session.
+    /// back, `Ctrl+S` moves it in again and then collapses the drawer, the
+    /// focus back in the session, and from there restores its width with the
+    /// focus in it; typed characters and a paste reach nothing; `+` widens
+    /// it a cell; each open, collapse and width is saved, and a restart
+    /// opens the saved drawer with the focus in the session.
     #[test]
-    fn ctrl_s_opens_focuses_and_closes_the_drawer_and_it_is_saved() {
+    fn ctrl_s_opens_focuses_and_collapses_the_drawer_and_it_is_saved() {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
@@ -375,9 +371,12 @@ pub(super) mod tests {
         assert_eq!(state(interface), (Some(65), glanced, true));
         assert_eq!(saved(interface).small_width, Some(31));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(96), viewed, false));
-        assert_eq!(saved(interface).sessions_drawer, Saved::Hidden);
-        interface.input(b"\x13\x1b\x1b[I").unwrap();
+        assert_eq!(state(interface), (Some(91), viewed, false));
+        assert_eq!(kept(interface), (Saved::Small, true, false));
+        interface.input(b"\x13").unwrap();
+        assert_eq!(state(interface), (Some(65), glanced, true));
+        assert_eq!(kept(interface), (Saved::Small, false, false));
+        interface.input(b"\x13").unwrap();
         interface.collected();
         interface.show().unwrap();
         drop(stopping);
@@ -385,26 +384,16 @@ pub(super) mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
-        assert_eq!(state(interface), (Some(65), viewed, false));
+        assert_eq!(state(interface), (Some(91), viewed, false));
         interface.collected();
         interface.show().unwrap();
     }
 
-    /// DRW-01 and DRW-05 (pure supplement, #857): opening saves the small drawer and
-    /// closing the hidden one, focusing saves nothing, and only closing
-    /// gives the focus back to the session.
-    #[test]
-    fn each_step_saves_its_state_and_only_closing_returns_the_focus() {
-        assert_eq!(stepped_asks(Stepped::Opened), (Some(Saved::Small), false));
-        assert_eq!(stepped_asks(Stepped::Focused), (None, false));
-        assert_eq!(stepped_asks(Stepped::Closed), (Some(Saved::Hidden), true));
-    }
-
-    /// DRW-01 (Monitor supplement, #929): opening and closing the drawer
+    /// DRW-01 (Monitor supplement, #929): opening and collapsing the drawer
     /// each ask for the session's resize after the read; moving the focus
     /// into it does not.
     #[test]
-    fn opening_and_closing_ask_for_a_resize_and_focusing_does_not() {
+    fn opening_and_collapsing_ask_for_a_resize_and_focusing_does_not() {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
@@ -417,7 +406,7 @@ pub(super) mod tests {
         assert!(step(interface), "opened");
         interface.device.drawer.unfocus();
         assert!(!step(interface), "focused");
-        assert!(step(interface), "closed");
+        assert!(step(interface), "collapsed");
     }
 
     /// DRW-09 (Monitor supplement, #857): `+` with the focus in the drawer
@@ -440,7 +429,7 @@ pub(super) mod tests {
     /// host: a click on `≪` collapses the drawer to 5 columns, the keys
     /// staying in it, and one on `≫` restores its 30, each saved and
     /// resizing the session once, after the read; a release or a click under
-    /// a dialog does neither. Hidden with `Ctrl+S` it comes back collapsed,
+    /// a dialog does neither. While it is collapsed
     /// `+` changes nothing, the large drawer over it does not resize the
     /// session, and a restart starts collapsed.
     #[test]
@@ -462,10 +451,7 @@ pub(super) mod tests {
         interface.input(b"+").unwrap();
         assert_eq!(state(interface), (Some(91), glanced, true));
         assert_eq!(saved(interface).small_width, None);
-        interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(96), viewed, false));
-        assert!(collapsed(interface), "hidden, still collapsed");
-        interface.input(b"\x13/").unwrap();
+        interface.input(b"/").unwrap();
         assert_eq!(state(interface).0, Some(91), "under the large drawer");
         paint(interface);
         interface.input(&report(0, 2, 0, 'M')).unwrap();
@@ -550,12 +536,13 @@ pub(super) mod tests {
             (escape, 91, session, folded),
             (b"\x07", 91, list, folded),
             (TOGGLE, 91, drawer, folded),
-            // Large over a closed drawer.
-            (b"\x13", 96, session, (Saved::Hidden, true, false)),
-            (b"\x07", 96, list, (Saved::Hidden, true, false)),
+            // `Ctrl+S` restores its width, from the session or in it, and
+            // collapses it again.
+            (b"\x13", 66, drawer, open),
             (TOGGLE, 91, drawer, folded),
+            (b"\x13", 66, drawer, open),
+            (b"\x13", 91, session, folded),
             // Every drawer hidden, each choice coming back.
-            (escape, 91, session, folded),
             (b"\x0f", 100, session, away(true)),
             (TOGGLE, 100, session, away(false)),
             (palette, 100, session, away(true)),
@@ -573,11 +560,9 @@ pub(super) mod tests {
             assert_eq!(kept(interface), saved, "{step}");
             assert_eq!(interface.device.drawer.is_large(), presence == covered);
         }
-        interface.sessions_drawer();
-        interface.sessions_drawer();
         interface.resize = false;
         interface.fold_drawer();
-        assert!(interface.resize, "opened, once after the read");
+        assert!(interface.resize, "restored, once after the read");
         interface.collected();
         interface.show().unwrap();
     }
@@ -597,8 +582,13 @@ pub(super) mod tests {
         assert_eq!(kept(interface), (Saved::Hidden, true, true));
         interface.input(b"\x0f").unwrap();
         assert_eq!(state(interface).0, Some(96));
-        interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface).0, Some(91));
+        // Large over the closed drawer, the command opens it collapsed.
+        interface.input(b"\x07").unwrap();
+        assert_eq!(state(interface).0, Some(96));
+        assert_eq!(kept(interface), (Saved::Hidden, true, false));
+        interface.input(TOGGLE).unwrap();
+        assert_eq!(state(interface), (Some(91), Presence::Glanced, true));
+        assert_eq!(kept(interface), (Saved::Small, true, false));
         interface.collected();
         interface.show().unwrap();
     }
@@ -672,7 +662,7 @@ pub(super) mod tests {
         let top = |interface: &Interface| interface.device.drawer.top();
         let highlight = |interface: &mut Interface, at: usize| {
             interface.device.drawer.unfocus();
-            interface.device.drawer.step(&rows, Some(&rows[at].id));
+            interface.device.drawer.arrive(&rows, Some(&rows[at].id));
         };
         highlight(interface, 8);
         assert_eq!(top(interface), 0);

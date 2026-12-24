@@ -45,12 +45,15 @@ first, as [default keys](keys.md#default-keys) says.
 ## States, focus and saving
 
 `Ctrl+S` opens the drawer with the focus in it; with the drawer already open
-it moves the focus into it; with the focus already in it, it closes the
-drawer. `Ctrl+G` opens it large. Prefix `Tab` and prefix `Shift+Tab` move the
+it moves the focus into it; with the focus already in it, it
+[collapses](#the-collapsed-drawer) the drawer and gives the focus back to the
+session (owner decision of 2026-12-24 on
+[#1455](https://github.com/jackgeek/climon2/issues/1455)). With the drawer
+collapsed it restores the small drawer, with the focus in it. `Ctrl+G` opens it large. Prefix `Tab` and prefix `Shift+Tab` move the
 focus from the session into the small drawer, even when the drawer was last
 large or is collapsed, and clear the saved collapse;
-[areas and Tab](keys.md#areas-and-tab) gives the rest. Any state can move to any other. Opening goes to the state
-last used, small or collapsed, or small on first use.
+[areas and Tab](keys.md#areas-and-tab) gives the rest. Only [Hide all drawers](chrome.md#hiding-every-drawer)
+hides a drawer that is open.
 
 The large drawer never resizes the session. Opened from small or collapsed,
 it keeps that state's narrowing, so moving between it and large leaves the
@@ -124,10 +127,9 @@ The full status label shows only in the band, for the selected session, and
 the collapsed drawer shows no machine.
 
 Keys, clicks and the wheel act in the collapsed drawer as in the small one,
-except that `+` and `-` do nothing. `Ctrl+S` hides the collapsed drawer and
-brings it back collapsed. Prefix `Tab` and prefix `Shift+Tab` from the session
-widen it to small instead, and clear the saved collapse
-([Areas and Tab](keys.md#areas-and-tab)).
+except that `+` and `-` do nothing. `Ctrl+S`, and prefix `Tab` and prefix
+`Shift+Tab` from the session, widen it to small with the focus in it, and
+clear the saved collapse ([Areas and Tab](keys.md#areas-and-tab)).
 
 The band shows `≪` above the small drawer and `≫` above the collapsed one. A
 click on either runs **Toggle collapsed sessions drawer**
@@ -163,11 +165,15 @@ into the collapsed drawer, with the highlight on the selected session.
 With [animations](chrome.md#animation) on, the small drawer slides in from
 the left while the session's text slides right with it. The session is
 resized once, when the drawer stops. Closing resizes the session to full
-width first, then the drawer slides out. Between small and large the
-drawer's text fades out, the drawer moves, and the new text fades in once it
-stops; when the terminal did not report its colours, the old text is clipped
-as the drawer moves and the new text appears when it stops. Keys pressed
-during a move act on its end state at once.
+width first, then the drawer slides out. Collapsing the drawer and restoring
+it are immediate.
+
+The large drawer never moves (owner decision of 2026-12-24 on
+[#1455](https://github.com/jackgeek/climon2/issues/1455)). It opens in its
+place and its text fades in; closing fades its text out, and then it is gone.
+When the terminal did not report its colours nothing fades: the drawer is
+simply there, or gone. Keys pressed during a slide or a fade act on its end
+state at once.
 
 ## What a row shows
 
@@ -570,8 +576,9 @@ with this drawer, and its own specification is amended to match
 ([#1300](https://github.com/jackgeek/climon2/issues/1300)). Its collapsed
 sidebar shows each session's status letter in the session's circle, with the
 full label as the circle's hover title and accessible name; its Collapse
-button runs `sessions.collapse`, and the collapse is saved. One point is still to reconcile there: whether the web view's third `Ctrl+S`
-press still collapses its wide sidebar, now that `sessions.collapse` exists.
+button runs `sessions.collapse`, and the collapse is saved. One point is still to
+reconcile there: the third `Ctrl+S` press closes its wide sidebar, where here
+it collapses the drawer.
 
 ## What changes from the selector
 

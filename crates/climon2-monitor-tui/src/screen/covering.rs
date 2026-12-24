@@ -1,118 +1,66 @@
-//! The sessions drawer as it is drawn while it opens, closes or moves
-//! (#860, #911; sessions-drawer.md and docs/tui/drawers.md, "Animation").
-//! The small drawer slides in and out beside the session ([`super::slide`]).
-//! The large drawer, a dialog over the session and any small drawer, covers
-//! them: from hidden it slides in from the left to its place, the cells it
-//! will cover fading as its edge reaches them, and closing reverses it.
-//! Between small and large the drawer's text fades out, the drawer moves,
-//! and the new text fades in once it stops, with the small drawer's under
-//! the large one's; without the colour replies the old text is clipped as
-//! it moves and the new text appears when it stops. None of these resizes
-//! the session.
+//! The sessions drawer as it is drawn (#860, #911; sessions-drawer.md and
+//! docs/tui/drawers.md, "Animation"). The small drawer slides in and out
+//! beside the session ([`super::slide`]). The large drawer, a dialog over
+//! the session and any small drawer, never moves: it opens in its place, its
+//! text fading in, and closing fades its text out before it goes. Without
+//! the colour replies nothing fades, and it is simply there or gone. Neither
+//! resizes the session.
 //!
 //! The change is seen at the frame: input has already acted on its end
-//! state, so a frame compares the drawer with the last one it drew. Each
-//! frame keeps the drawer as it drew it whole, which a change away from it
-//! draws as the old drawer.
-use super::fade::{self, Phase, Timeline, Times};
+//! state, so a frame compares the drawer with the last one it drew, and
+//! keeps the large drawer as it drew it, which closing fades out.
+use super::fade::{self, Fade};
 use super::*;
-use crate::backdrop::Backdrop;
 use crate::drawer::{Place, SessionsDrawer};
+use std::time::Duration;
 
-/// Which drawer is drawn.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Form {
-    Closed,
-    Small,
-    Large,
-}
-
-/// The drawer as a frame drew it whole, where it was.
-pub(super) struct Drawn {
+/// The large drawer as a frame drew it, where it was.
+struct Drawn {
     place: Place,
     buffer: Buffer,
 }
 
-/// A change to or from the large drawer under way.
-struct Change {
-    timeline: Timeline,
-    /// It slides in or out from the host's edge, rather than moving
-    /// between small and large.
-    slides: bool,
-    /// The drawer it changes from, as it was drawn.
-    old: Option<Drawn>,
-}
-
-/// The sessions drawer's changes as the frames see them.
+/// The large drawer's changes as the frames see them.
 #[derive(Default)]
 pub(super) struct Covering {
-    /// The form and right edge the last frame drew.
-    seen: Option<(Form, u16)>,
-    /// The drawer as the last frame drew it whole.
+    /// Whether the last frame had it open.
+    seen: Option<bool>,
     drawn: Option<Drawn>,
-    change: Option<Change>,
+    fade: Option<Fade>,
 }
 
 impl Covering {
-    /// Learns that the drawer is now `form`, its right edge at column
-    /// `edge`, at `now`:
-    /// a change to or from large starts, with `times` and its text fades
-    /// only while `fading`; any other change, and a change during a move
-    /// between small and large, is immediate.
-    fn observe(&mut self, (form, edge): (Form, u16), now: Instant, (times, fading): (Times, bool)) {
-        let Some(was) = self.seen.replace((form, edge)) else {
+    /// Learns whether the large drawer is `open` at `now`: once that
+    /// changes, its text fades for the `(out, into)` it takes to go or
+    /// come, unless it was fading still, when the change is immediate.
+    fn observe(&mut self, open: bool, now: Instant, (out, into): (Duration, Duration)) {
+        if self.seen.replace(open).is_none_or(|was| was == open) {
             return;
+        }
+        let lasts = [out, into][usize::from(open)];
+        self.fade = match self.fade.take() {
+            Some(_) => None,
+            None => Fade::new(open, now, lasts),
         };
-        if was.0 != form {
-            self.change = self.start(was, (form, edge), now, (times, fading));
-        }
     }
 
-    /// The change from the drawer `was` to `form`, its right edge at
-    /// column `edge`, from `now`, if it is one that animates: to or from large, with times, and
-    /// not during a move between small and large. A slide turned back
-    /// starts from where it shows.
-    fn start(
-        &mut self,
-        was: (Form, u16),
-        (form, edge): (Form, u16),
-        now: Instant,
-        (times, fading): (Times, bool),
-    ) -> Option<Change> {
-        let running = self.change.take();
-        let slides = was.0 == Form::Closed || form == Form::Closed;
-        let moving = running.as_ref().is_some_and(|change| !change.slides);
-        if !large(was.0, form) || moving || times.is_zero() {
-            return None;
+    /// How far its text has faded at `now`, ending a fade that is over.
+    fn faded(&mut self, now: Instant) -> Option<f64> {
+        let share = self.fade.as_ref().and_then(|fade| fade.at(now));
+        if share.is_none() {
+            self.fade = None;
         }
-        let from = running.map_or(was.1, |change| change.timeline.shown(now));
-        Some(Change {
-            timeline: Timeline::new((from, edge), now, steps(times, slides, fading)),
-            slides,
-            old: self.drawn.take(),
-        })
-    }
-
-    /// Where the change is at `now`, ending it once it is over.
-    fn phase(&mut self, now: Instant) -> Phase {
-        let phase = self
-            .change
-            .as_ref()
-            .map_or(Phase::Done, |change| change.timeline.at(now));
-        if phase == Phase::Done {
-            self.change = None;
-        }
-        phase
+        share
     }
 
     /// Whether a change is under way.
     pub(super) fn changing(&self) -> bool {
-        self.change.is_some()
+        self.fade.is_some()
     }
 
     /// Ends any change at once, as a host resize does.
     pub(super) fn rest(&mut self) {
-        self.change = None;
+        self.fade = None;
     }
 }
 
@@ -121,17 +69,13 @@ struct Drawing<'a, 'b> {
     look: &'a crate::drawer::Look<'b>,
     drawer: &'a SessionsDrawer,
     colours: &'a crate::theme::Colours,
-    fading: bool,
     /// The small drawer under the large one, and how many of its columns
     /// show.
     under: Option<(Place, u16)>,
-    /// Darkens what lies behind the large drawer while it is open, from
-    /// the first frame of its change; as it leaves nothing is dark.
-    backdrop: Backdrop,
 }
 
 impl Screen {
-    /// The sessions drawer, while it is open, slides or changes: small
+    /// The sessions drawer, while it is open, slides or fades: small
     /// beside the session, below the band as they show now, `(top, left)`,
     /// or large over the session, the editor and the small one. A sliding
     /// small drawer is drawn whole, and only its right part that shows is
@@ -145,10 +89,6 @@ impl Screen {
     ) -> Option<HostCursor> {
         let sliding = self.drawer_slide.sliding(scene.now) && !scene.drawer.is_large();
         let place = self.drawer_place(scene.drawer, sliding, top);
-        let fading = scene.colours.fades() && !self.overran;
-        let times = self.times();
-        let form = self.form_of(scene.drawer, place);
-        self.covering.observe(form, scene.now, (times, fading));
         let look = crate::drawer::Look {
             rows: scene.rows,
             theme: scene.theme,
@@ -164,250 +104,85 @@ impl Screen {
             look: &look,
             drawer: scene.drawer,
             colours: scene.colours,
-            fading,
             under: self
                 .small_place((self.left(), scene.drawer.shape(self.size)), top)
                 .map(|place| (place, left)),
-            backdrop: [Backdrop::NONE, scene.colours.backdrop()]
-                [usize::from(scene.drawer.is_large())],
         };
-        let phase = self.covering.phase(scene.now);
-        let sliding = sliding.then_some(left);
-        self.phased(&drawing, (place, phase), sliding, buffer)
-    }
-
-    /// Which drawer `place` shows, and the column of its right edge: none
-    /// while the session keeps every column and the large drawer is shut.
-    fn form_of(&self, drawer: &SessionsDrawer, place: Option<Place>) -> (Form, u16) {
-        let edge = place.map(|place| place.area.right()).unwrap_or_default();
-        if drawer.is_large() {
-            (Form::Large, edge)
-        } else if self.left() != 0 {
-            (Form::Small, edge)
-        } else {
-            (Form::Closed, 0)
+        let faded = self.list_faded(scene);
+        if scene.drawer.is_large() {
+            return self.large_drawer(&drawing, (place, faded), buffer);
         }
-    }
-
-    /// The drawer at rest, the large one over any small one, or the small
-    /// drawer `sliding` with `Some` of the columns that show: its right
-    /// part on the host's left edge.
-    fn at_rest(
-        &mut self,
-        drawing: &Drawing<'_, '_>,
-        place: Option<Place>,
-        sliding: Option<u16>,
-        buffer: &mut Buffer,
-    ) -> Option<HostCursor> {
-        let place = place?;
-        behind(drawing, place.is_large(), None, buffer);
-        self.whole(drawing, place, sliding, buffer)
-    }
-
-    /// The drawer alone at rest in `place`, as [`Screen::at_rest`] draws
-    /// it, kept as the last one drawn whole.
-    fn whole(
-        &mut self,
-        drawing: &Drawing<'_, '_>,
-        place: Place,
-        sliding: Option<u16>,
-        buffer: &mut Buffer,
-    ) -> Option<HostCursor> {
-        let mut drawn = Buffer::empty(place.area);
-        let cursor = if sliding.is_some() {
-            drawing.drawer.drawn(drawing.look, place, &mut drawn);
-            None
-        } else {
-            drawing.drawer.render(drawing.look, place, &mut drawn)
-        };
-        let edge = sliding.map_or(place.area.right(), |left| left.min(place.area.right()));
-        edged(&drawn, edge, buffer);
-        self.covering.drawn = Some(Drawn {
-            place,
-            buffer: drawn,
-        });
-        cursor
-    }
-
-    /// The drawer at `phase` of a change to or from large, or at rest once
-    /// it is done; returns the large drawer's search cursor at rest.
-    fn phased(
-        &mut self,
-        drawing: &Drawing<'_, '_>,
-        (place, phase): (Option<Place>, Phase),
-        sliding: Option<u16>,
-        buffer: &mut Buffer,
-    ) -> Option<HostCursor> {
-        match phase {
-            Phase::Out(share) => self.fading_out(drawing, share, buffer),
-            Phase::Moving(edge) => self.moving(drawing, (place, edge), buffer),
-            Phase::In(share) => self.fading_in(drawing, place, share, buffer),
-            Phase::Done => return self.at_rest(drawing, place, sliding, buffer),
+        if let Some(place) = place {
+            small_drawer(&drawing, (place, sliding.then_some(left)), buffer);
+        }
+        if let Some(share) = faded {
+            self.leaving(&drawing, share, buffer);
         }
         None
     }
 
-    /// The old drawer where it was, its text faded `share` of the way out,
-    /// with that of a small one under it.
-    fn fading_out(&self, drawing: &Drawing<'_, '_>, share: f64, buffer: &mut Buffer) {
-        let Some(old) = self.old() else {
-            return;
-        };
-        behind(drawing, old.place.is_large(), Some(share), buffer);
-        edged(&old.buffer, old.place.area.right(), buffer);
-        faded(drawing, old.place, share, buffer);
+    /// How far the large drawer's text has faded in this frame of `scene`,
+    /// while it opens or closes: it fades only with the colour replies, and
+    /// not once a frame overran.
+    fn list_faded(&mut self, scene: &Scene<'_>) -> Option<f64> {
+        let fading = scene.colours.fades() && !self.overran;
+        let times = [(Duration::ZERO, Duration::ZERO), self.text_fades][usize::from(fading)];
+        self.covering
+            .observe(scene.drawer.is_large(), scene.now, times);
+        self.covering.faded(scene.now).filter(|_| fading)
     }
 
-    /// The new drawer at rest, its text `share` faded, with that of a
-    /// small one under it.
-    fn fading_in(
+    /// The large drawer in its `place`, over what it darkens, its text
+    /// `faded` while it opens; kept as the last one drawn. Returns its
+    /// search cursor at rest.
+    fn large_drawer(
         &mut self,
         drawing: &Drawing<'_, '_>,
-        place: Option<Place>,
-        share: f64,
+        (place, faded): (Option<Place>, Option<f64>),
         buffer: &mut Buffer,
-    ) {
-        let Some(place) = place else {
-            return;
-        };
-        behind(drawing, place.is_large(), Some(share), buffer);
-        self.whole(drawing, place, None, buffer);
-        faded(drawing, place, share, buffer);
+    ) -> Option<HostCursor> {
+        let place = place?;
+        if let Some((small, left)) = drawing.under {
+            small_drawer(drawing, (small, Some(left)), buffer);
+        }
+        drawing.colours.backdrop().behind_dialog(buffer);
+        let mut drawn = Buffer::empty(place.area);
+        let cursor = drawing.drawer.render(drawing.look, place, &mut drawn);
+        edged(&drawn, place.area.right(), buffer);
+        self.covering.drawn = Some(Drawn {
+            place,
+            buffer: drawn,
+        });
+        if let Some(share) = faded {
+            fade::all(buffer, place.list(), share, drawing.colours);
+        }
+        cursor.filter(|_| faded.is_none())
     }
 
-    /// The drawer with its right edge at column `edge`: the cells the
-    /// large drawer will cover fading as it reaches them, and either that
-    /// drawer sliding in or out, its right part showing, or the drawer's
-    /// frame between small and large, the old text clipped in it without
-    /// fades.
-    fn moving(
-        &mut self,
-        drawing: &Drawing<'_, '_>,
-        (place, edge): (Option<Place>, u16),
-        buffer: &mut Buffer,
-    ) {
-        let Some(change) = &self.covering.change else {
-            return;
-        };
-        let (slides, base) = (change.slides, change.timeline.span().0);
-        let was = change.old.as_ref().map(|old| old.place);
-        let large = [place, was]
-            .into_iter()
-            .flatten()
-            .find(|each| each.is_large());
-        behind(drawing, slides, None, buffer);
-        fade_ahead(drawing, large, (edge, base), buffer);
-        if slides {
-            self.sliding_large(drawing, (place, edge), buffer);
-        } else if let Some(place) = place {
-            let edge_of = large.unwrap_or(place).edge;
-            let place = Place {
-                edge: edge_of,
-                ..place
-            };
-            self.resized_frame(drawing, (place, edge), buffer);
+    /// The closed large drawer where it was, its text `share` faded.
+    fn leaving(&self, drawing: &Drawing<'_, '_>, share: f64, buffer: &mut Buffer) {
+        if let Some(Drawn { place, buffer: old }) = &self.covering.drawn {
+            edged(old, place.area.right(), buffer);
+            fade::all(buffer, place.list(), share, drawing.colours);
         }
-    }
-
-    /// The large drawer sliding in from the left to its place or out from
-    /// it: drawn whole, as it is now while it opens and as it was while it
-    /// closes, its right edge at column `edge`.
-    fn sliding_large(
-        &mut self,
-        drawing: &Drawing<'_, '_>,
-        (place, edge): (Option<Place>, u16),
-        buffer: &mut Buffer,
-    ) {
-        let opening = place.filter(|place| place.is_large());
-        if let Some(place) = opening {
-            let mut drawn = Buffer::empty(place.area);
-            drawing.drawer.render(drawing.look, place, &mut drawn);
-            self.covering.drawn = Some(Drawn {
-                place,
-                buffer: drawn,
-            });
-        }
-        let kept = [self.old(), self.covering.drawn.as_ref()][usize::from(opening.is_some())];
-        if let Some(whole) = kept {
-            edged(&whole.buffer, edge, buffer);
-        }
-    }
-
-    /// The large drawer's frame on its way between small and large, its
-    /// right edge at column `edge`; without fades the old drawer's text
-    /// shows in it, clipped.
-    fn resized_frame(
-        &self,
-        drawing: &Drawing<'_, '_>,
-        (place, edge): (Place, u16),
-        buffer: &mut Buffer,
-    ) {
-        let Some(old) = self.old() else {
-            return;
-        };
-        let place = Place {
-            area: between(old.place.area, place.area, edge),
-            ..place
-        };
-        crate::drawer::empty(drawing.look, place, buffer);
-        if drawing.fading {
-            return;
-        }
-        let (text, room) = (old.place.list(), place.list());
-        let source = Rect {
-            width: text.width.min(room.width),
-            height: text.height.min(room.height),
-            ..text
-        };
-        shifted(&old.buffer, source, buffer, (room.x, room.y));
-    }
-
-    /// The drawer the change under way started from, as it was drawn.
-    fn old(&self) -> Option<&Drawn> {
-        self.covering.change.as_ref()?.old.as_ref()
     }
 }
 
-/// Whether a change from `was` to `form` is to or from the large drawer.
-fn large(was: Form, form: Form) -> bool {
-    was == Form::Large || form == Form::Large
-}
-
-/// The steps a change takes: a slide alone when the drawer appears or
-/// leaves, or when nothing fades; otherwise its text fades out, it moves,
-/// and its new text fades in.
-fn steps(times: Times, slides: bool, fading: bool) -> Times {
-    [times, times.slide()][usize::from(slides || !fading)]
-}
-
-/// What lies behind the drawer: the small one while `covering`, and the
-/// darkening of it all while the large one is open.
-fn behind(drawing: &Drawing<'_, '_>, covering: bool, share: Option<f64>, buffer: &mut Buffer) {
-    if covering {
-        under(drawing, share, buffer);
-    }
-    drawing.backdrop.behind_dialog(buffer);
-}
-
-/// The small drawer under the large one, if there is one, its text
-/// with any `share` of it faded.
-fn under(drawing: &Drawing<'_, '_>, share: Option<f64>, buffer: &mut Buffer) {
-    let Some((place, left)) = drawing.under else {
-        return;
-    };
+/// The small drawer in `place`, only its right part on the host's left edge
+/// while `showing` says how many of its columns show.
+fn small_drawer(
+    drawing: &Drawing<'_, '_>,
+    (place, showing): (Place, Option<u16>),
+    buffer: &mut Buffer,
+) {
     let mut drawn = Buffer::empty(place.area);
     drawing.drawer.drawn(drawing.look, place, &mut drawn);
-    edged(&drawn, left.min(place.area.right()), buffer);
-    if let Some(share) = share {
-        faded(drawing, place, share, buffer);
-    }
-}
-
-/// The text of the drawer in `place`, `share` faded, while anything fades.
-fn faded(drawing: &Drawing<'_, '_>, place: Place, share: f64, buffer: &mut Buffer) {
-    if drawing.fading {
-        fade::all(buffer, place.list(), share, drawing.colours);
-    }
+    let whole = place.area.right();
+    edged(
+        &drawn,
+        showing.map_or(whole, |left| left.min(whole)),
+        buffer,
+    );
 }
 
 /// The drawer `drawn` whole, moved so that its right edge is at column
@@ -423,48 +198,10 @@ fn edged(drawn: &Buffer, edge: u16, buffer: &mut Buffer) {
     shifted(drawn, shows, buffer, (edge - width, area.y));
 }
 
-/// The drawer on its way from `old` to `new` with its right edge at column
-/// `edge`: every side has come as large a share of its way.
-fn between(old: Rect, new: Rect, edge: u16) -> Rect {
-    let way = |from: u16, to: u16| f64::from(to) - f64::from(from);
-    let share = match way(old.right(), new.right()) {
-        0.0 => 1.0,
-        whole => way(old.right(), edge) / whole,
-    };
-    let at = |from: u16, to: u16| (f64::from(from) + way(from, to) * share).round() as u16;
-    let (x, y) = (at(old.x, new.x), at(old.y, new.y));
-    Rect {
-        x,
-        y,
-        width: edge.saturating_sub(x),
-        height: at(old.bottom(), new.bottom()).saturating_sub(y),
-    }
-}
-
-/// Fades the cells the `large` drawer will cover as its moving `edge`,
-/// which set out from column `base`, reaches them.
-fn fade_ahead(
-    drawing: &Drawing<'_, '_>,
-    large: Option<Place>,
-    (edge, base): (u16, u16),
-    buffer: &mut Buffer,
-) {
-    if let Some(large) = large.filter(|_| drawing.fading) {
-        let x = edge.max(large.area.x);
-        let ahead = Rect {
-            x,
-            width: large.area.right().saturating_sub(x),
-            ..large.area
-        };
-        fade::ahead(buffer, ahead, (edge, base), drawing.colours);
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{
         Chrome,
-        fade::tests::TIMES,
         frame::tests::{framed_in, instant, text},
         tests::{keymap, model},
     };
@@ -475,7 +212,6 @@ mod tests {
         theme::Colours,
     };
     use climon2_core::config::tui::Width;
-    use std::time::Duration;
 
     const ON: Chrome = Chrome {
         on: true,
@@ -483,7 +219,7 @@ mod tests {
     };
 
     /// A host that reported a grey `[200; 3]` foreground on black.
-    fn replied() -> Colours {
+    pub(in crate::screen) fn replied() -> Colours {
         let mut colours = Colours::new(None);
         for (slot, rgb) in [(Slot::Foreground, [200; 3]), (Slot::Background, [0; 3])] {
             colours.reply(Reply { slot, rgb });
@@ -496,8 +232,8 @@ mod tests {
     fn screen() -> Screen {
         let mut screen = Screen::new(TerminalSize { cols: 72, rows: 14 }, &keymap("t"), true);
         screen.chrome(ON);
-        screen.slide_time(TIMES.slide);
-        screen.text_fades((TIMES.out, TIMES.into));
+        screen.slide_time(Duration::from_millis(150));
+        screen.text_fades((Duration::from_millis(100), Duration::from_millis(100)));
         screen
     }
 
@@ -560,140 +296,86 @@ mod tests {
         }
     }
 
-    /// DRW-11 (pure supplement, #911): from small to large with the colour
-    /// replies, the small drawer's text fades out over 100 ms, the empty
-    /// drawer then moves from 12 columns at the left to 40 in the middle
-    /// over 150 ms, the session's cells fading as its edge reaches them,
-    /// and the large drawer's text fades in over 100 ms, the small one's
-    /// under it too; the session keeps its columns throughout.
-    #[test]
-    fn small_to_large_fades_out_moves_and_fades_in_without_a_resize() {
-        let start = instant();
-        let colours = replied();
-        let (mut screen, mut drawer) = (screen(), drawer(true));
-        screen.sessions(drawer.committed());
-        let rest = shot(&mut screen, &drawer, (start, 0), &colours);
-        assert_eq!((rest.cols, rest.fg((1, 4))), (56, Color::Reset));
-        assert_eq!(rest.row(4).chars().nth(1), Some('a'));
-        drawer.enlarge(&rows(), None);
-        shot(&mut screen, &drawer, (start, 0), &colours);
-        let out = shot(&mut screen, &drawer, (start, 50), &colours);
-        assert_eq!(out.row(4).chars().nth(1), Some('a'));
-        assert_eq!(out.fg((1, 4)), Color::Rgb(100, 100, 100));
-        assert_eq!(out.edge(), Some(11));
-        let moving = shot(&mut screen, &drawer, (start, 100 + 50), &colours);
-        assert_eq!(moving.edge(), Some(25), "{}", moving.row(3));
-        let inside: String = moving.row(5).chars().take(26).collect();
-        assert_eq!(inside, "     │                   │", "text faded out");
-        // To column 37 the edge has come 14 of its 25 columns.
-        assert_eq!(moving.fg((37, 3)), Color::Rgb(88, 88, 88));
-        assert_eq!(moving.fg((58, 3)), Color::Reset, "beside the list");
-        let fading_in = shot(&mut screen, &drawer, (start, 300), &colours);
-        assert_eq!(fading_in.edge(), Some(55));
-        let done = shot(&mut screen, &drawer, (start, 350), &colours);
-        assert_eq!(done.edge(), Some(55));
-        for frame in [&out, &moving, &fading_in, &done] {
-            assert_eq!((frame.cols, frame.resized), (56, false));
-        }
-        let faded_in = |shot: &Shot| {
-            let row = |y| (12..40).map(move |x| (x, y));
-            (4..9)
-                .flat_map(row)
-                .find(|cell| shot.frame.buffer[*cell].symbol() == "a")
-        };
-        let a = faded_in(&done).expect("the large drawer lists `a`");
-        assert_eq!(done.fg(a), Color::Reset);
-        // The small drawer shows beside the large one, its text back too.
-        let small = |shot: &Shot| (shot.row(4).chars().nth(1), shot.fg((1, 4)));
-        assert_eq!(small(&done), (Some('a'), Color::Reset));
-        let half = Color::Rgb(100, 100, 100);
-        assert_eq!(small(&fading_in), (Some('a'), half));
-        assert_eq!(fading_in.fg(a), Color::Rgb(100, 100, 100));
+    /// The cell of the large drawer's list that holds the title `a`.
+    fn listed(shot: &Shot) -> Option<(u16, u16)> {
+        let row = |y| (17..55).map(move |x| (x, y));
+        (4..9)
+            .flat_map(row)
+            .find(|cell| shot.frame.buffer[*cell].symbol() == "a")
     }
 
-    /// DRW-11 (pure supplement, #911): from large back to small without the
-    /// colour replies nothing fades: the large drawer's text is clipped as
-    /// the drawer shrinks over 150 ms, and the small drawer's text appears
-    /// when it stops.
+    const HALF: Color = Color::Rgb(100, 100, 100);
+
+    /// DRW-11 and CHR-12 (pure supplement, #911): with the colour replies
+    /// the large drawer opens in its place at once, over the small drawer or
+    /// with none, its text fading in over 100 ms, and its search has the
+    /// cursor once it has. Closing fades its text out over 100 ms where it
+    /// was, and then it is gone. It never moves, nothing beside or under it
+    /// fades, and the session keeps its columns throughout.
     #[test]
-    fn large_to_small_without_colour_replies_clips_the_old_text() {
+    fn drw_11_the_large_drawer_fades_in_and_out_in_its_place() {
+        for (open, cols) in [(true, 56), (false, 68)] {
+            let start = instant();
+            let colours = replied();
+            let (mut screen, mut drawer) = (screen(), drawer(open));
+            screen.sessions(drawer.committed());
+            let rest = shot(&mut screen, &drawer, (start, 0), &colours);
+            assert_eq!(listed(&rest), None);
+            drawer.enlarge(&rows(), None);
+            let [came, half, done] =
+                [0, 50, 100].map(|at| shot(&mut screen, &drawer, (start, at), &colours));
+            let a = listed(&done).expect("the large drawer lists `a`");
+            assert_eq!(came.fg(a), Color::Rgb(0, 0, 0));
+            assert_eq!(half.fg(a), HALF);
+            assert_eq!(done.fg(a), Color::Reset);
+            let cursor = [&came, &half, &done].map(|shot| shot.frame.cursor.is_some());
+            assert_eq!(cursor, [false, false, true]);
+            drawer.close_large();
+            let [left, going, gone] =
+                [200, 250, 300].map(|at| shot(&mut screen, &drawer, (start, at), &colours));
+            assert_eq!(
+                (listed(&left), left.fg(a)),
+                (Some(a), Color::Rgb(200, 200, 200))
+            );
+            assert_eq!((listed(&going), going.fg(a)), (Some(a), HALF));
+            assert_eq!(listed(&gone), None);
+            for (shot, edge) in [
+                (&came, Some(55)),
+                (&half, Some(55)),
+                (&done, Some(55)),
+                (&left, Some(55)),
+                (&going, Some(55)),
+                (&gone, rest.edge()),
+            ] {
+                assert_eq!(shot.edge(), edge, "{open}");
+                assert_eq!((shot.cols, shot.resized), (cols, false));
+                // Beside the list, and the small drawer's or the session's
+                // text left of it.
+                for cell in [(58, 3), (1, 4), (3, 3)] {
+                    assert_eq!(shot.fg(cell), rest.fg(cell), "{open} {cell:?}");
+                }
+                assert_eq!(shot.row(4).chars().nth(1), rest.row(4).chars().nth(1));
+            }
+        }
+    }
+
+    /// DRW-11 (pure supplement, #911): without the colour replies nothing
+    /// fades: the large drawer is there at once, and gone at once.
+    #[test]
+    fn drw_11_without_colour_replies_the_large_drawer_comes_and_goes_at_once() {
         let start = instant();
         let colours = Colours::new(None);
         let (mut screen, mut drawer) = (screen(), drawer(true));
         screen.sessions(drawer.committed());
+        shot(&mut screen, &drawer, (start, 0), &colours);
         drawer.enlarge(&rows(), None);
         let large = shot(&mut screen, &drawer, (start, 0), &colours);
         assert_eq!(large.edge(), Some(55));
+        assert_eq!(large.fg(listed(&large).unwrap()), Color::Reset);
+        assert!(large.frame.cursor.is_some());
         drawer.close_large();
-        shot(&mut screen, &drawer, (start, 0), &colours);
-        let moving = shot(&mut screen, &drawer, (start, 75), &colours);
-        assert_eq!(moving.edge(), Some(33));
-        let inside = |shot: &Shot, left| {
-            let row = shot.row(4);
-            row.chars().skip(left).take(24).collect::<String>()
-        };
-        assert_eq!(inside(&moving, 9), inside(&large, 17), "clipped, not faded");
-        assert!(inside(&moving, 9).contains('a'), "{}", moving.row(4));
-        let done = shot(&mut screen, &drawer, (start, 150), &colours);
-        assert_eq!(done.edge(), Some(11));
-        assert_eq!(done.row(4).chars().nth(1), Some('a'));
-        assert!(
-            [&moving, &done]
-                .iter()
-                .all(|shot| shot.cols == 56 && !shot.resized)
-        );
-    }
-
-    /// CHR-12 and DRW-11 (pure supplement, #911; owner decision Q13 on
-    /// #858): the large drawer opened from hidden slides in from the left
-    /// over the full-width session, its right part first, the cells it
-    /// will cover fading as its edge reaches them; closing slides it out
-    /// the same way, the cells it uncovers fading back. Neither resizes
-    /// the session, and a close during the slide turns back from where the
-    /// drawer shows.
-    #[test]
-    fn the_large_drawer_slides_over_the_hidden_drawers_session_fading_it() {
-        let start = instant();
-        let colours = replied();
-        let (mut screen, mut drawer) = (screen(), drawer(false));
-        let rest = shot(&mut screen, &drawer, (start, 0), &colours);
-        assert!(
-            rest.row(3)
-                .starts_with("█ top                           far")
-        );
-        drawer.enlarge(&rows(), None);
-        shot(&mut screen, &drawer, (start, 0), &colours);
-        let opening = shot(&mut screen, &drawer, (start, 75), &colours);
-        assert_eq!(opening.edge(), Some(27));
-        // To column 30 the edge has come 28 of its 30 columns; the list
-        // will not cover column 58.
-        assert_eq!(opening.fg((30, 3)), Color::Rgb(13, 13, 13));
-        assert_eq!(opening.fg((58, 3)), Color::Reset);
-        let open = shot(&mut screen, &drawer, (start, 150), &colours);
-        assert_eq!(open.edge(), Some(55));
-        drawer.close_large();
-        shot(&mut screen, &drawer, (start, 150), &colours);
-        let closing = shot(&mut screen, &drawer, (start, 225), &colours);
-        assert_eq!(closing.edge(), Some(27));
-        assert_eq!(closing.fg((30, 3)), Color::Rgb(13, 13, 13));
-        let closed = shot(&mut screen, &drawer, (start, 300), &colours);
-        assert!(
-            closed
-                .row(3)
-                .starts_with("█ top                           far")
-        );
-        assert_eq!(closed.fg((30, 3)), Color::Reset);
-        for shot in [&opening, &open, &closing, &closed] {
-            assert_eq!((shot.cols, shot.resized), (68, false));
-        }
-        drawer.enlarge(&rows(), None);
-        shot(&mut screen, &drawer, (start, 400), &colours);
-        drawer.close_large();
-        shot(&mut screen, &drawer, (start, 475), &colours);
-        let turned = shot(&mut screen, &drawer, (start, 475), &colours);
-        assert_eq!(turned.edge(), Some(27), "closing from 28 columns");
-        let back = shot(&mut screen, &drawer, (start, 550), &colours);
-        assert_eq!(back.edge(), Some(13));
+        let small = shot(&mut screen, &drawer, (start, 0), &colours);
+        assert_eq!((small.edge(), listed(&small)), (Some(11), None));
     }
 
     /// DRW-11 (pure supplement, #860, #911): the small drawer sliding out
@@ -716,29 +398,33 @@ mod tests {
         }
     }
 
-    /// DRW-11 (pure supplement, #911): a change between small and large
-    /// made while the drawer moves is immediate: closing the large drawer
-    /// mid-move shows the small one at once.
+    /// DRW-11 (pure supplement, #911): closing the large drawer while it
+    /// fades in is immediate, and so is opening it while it fades out.
     #[test]
-    fn a_change_during_a_move_is_immediate() {
+    fn drw_11_a_change_during_a_fade_is_immediate() {
         let start = instant();
         let colours = replied();
         let (mut screen, mut drawer) = (screen(), drawer(true));
         screen.sessions(drawer.committed());
         shot(&mut screen, &drawer, (start, 0), &colours);
         drawer.enlarge(&rows(), None);
-        shot(&mut screen, &drawer, (start, 0), &colours);
-        let moving = shot(&mut screen, &drawer, (start, 150), &colours);
-        assert_eq!(moving.edge(), Some(25));
+        let fading = shot(&mut screen, &drawer, (start, 0), &colours);
+        let a = listed(&fading).unwrap();
         drawer.close_large();
-        let back = shot(&mut screen, &drawer, (start, 150), &colours);
-        assert_eq!(back.edge(), Some(11));
-        assert_eq!(back.row(4).chars().nth(1), Some('a'));
-        assert_eq!(back.fg((1, 4)), Color::Reset);
+        let back = shot(&mut screen, &drawer, (start, 50), &colours);
+        assert_eq!((back.edge(), listed(&back)), (Some(11), None));
+        drawer.enlarge(&rows(), None);
+        shot(&mut screen, &drawer, (start, 100), &colours);
+        shot(&mut screen, &drawer, (start, 200), &colours);
+        drawer.close_large();
+        shot(&mut screen, &drawer, (start, 200), &colours);
+        drawer.enlarge(&rows(), None);
+        let again = shot(&mut screen, &drawer, (start, 250), &colours);
+        assert_eq!((again.edge(), again.fg(a)), (Some(55), Color::Reset));
     }
 
-    /// CHR-12 (pure supplement, #911): a host resize ends a change at
-    /// once, as it ends every slide.
+    /// CHR-12 (pure supplement, #911): a host resize ends a fade at once,
+    /// as it ends every slide.
     #[test]
     fn a_host_resize_ends_a_change_at_once() {
         let start = instant();
@@ -748,17 +434,16 @@ mod tests {
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
         screen.resize(TerminalSize { cols: 72, rows: 14 });
-        let resized = shot(&mut screen, &drawer, (start, 75), &colours);
+        let resized = shot(&mut screen, &drawer, (start, 50), &colours);
         assert_eq!(resized.edge(), Some(55));
-        assert_eq!(resized.fg((58, 3)), Color::Reset);
+        assert_eq!(resized.fg(listed(&resized).unwrap()), Color::Reset);
     }
 
     /// CHR-12 and #860's Measure case (pure supplement, #911): once a frame
-    /// overran the frame interval, a change under way and any started
-    /// before it ends skip their fades, cells simply covered; once nothing
-    /// changes, fades come back. A frame that overran with no change under
-    /// way skips nothing (#946). With animations off every change is
-    /// immediate.
+    /// overran the frame interval, the fade under way is skipped, the
+    /// drawer simply there or gone; the next change fades again. A frame
+    /// that overran with no change under way skips nothing (#946). With
+    /// animations off every change is immediate.
     #[test]
     fn an_overrun_skips_the_fades_and_animations_off_are_immediate() {
         let start = instant();
@@ -768,24 +453,28 @@ mod tests {
         screen.overran(Duration::from_millis(40));
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
-        let opening = shot(&mut screen, &drawer, (start, 25), &colours);
-        assert_ne!(opening.fg((30, 3)), Color::Reset, "no change was under way");
+        let opening = shot(&mut screen, &drawer, (start, 50), &colours);
+        let a = listed(&opening).unwrap();
+        assert_eq!(opening.fg(a), HALF, "no change was under way");
         screen.overran(Duration::from_millis(40));
-        let opening = shot(&mut screen, &drawer, (start, 75), &colours);
-        assert_eq!(opening.edge(), Some(27));
-        assert_eq!(opening.fg((30, 3)), Color::Reset);
+        let opening = shot(&mut screen, &drawer, (start, 60), &colours);
+        assert_eq!(opening.fg(a), Color::Reset);
         shot(&mut screen, &drawer, (start, 150), &colours);
         drawer.close_large();
         shot(&mut screen, &drawer, (start, 150), &colours);
-        let closing = shot(&mut screen, &drawer, (start, 225), &colours);
-        assert_eq!(closing.fg((30, 3)), Color::Rgb(13, 13, 13), "fades again");
+        let closing = shot(&mut screen, &drawer, (start, 200), &colours);
+        assert_eq!(closing.fg(a), HALF, "fades again");
+        screen.overran(Duration::from_millis(40));
+        let closed = shot(&mut screen, &drawer, (start, 210), &colours);
+        assert_eq!(listed(&closed), None);
         shot(&mut screen, &drawer, (start, 300), &colours);
-        screen.slide_time(Duration::ZERO);
         screen.text_fades((Duration::ZERO, Duration::ZERO));
         drawer.enlarge(&rows(), None);
         let at_once = shot(&mut screen, &drawer, (start, 300), &colours);
-        assert_eq!(at_once.edge(), Some(55));
-        assert_eq!(at_once.fg((58, 3)), Color::Reset);
+        assert_eq!(at_once.fg(a), Color::Reset);
+        drawer.close_large();
+        let gone = shot(&mut screen, &drawer, (start, 300), &colours);
+        assert_eq!(listed(&gone), None);
     }
 
     /// #860's Measure case (#946): the monitor's log says when an overrun
@@ -807,7 +496,6 @@ mod tests {
             drawer.enlarge(&rows(), None);
             shot(&mut screen, &drawer, (start, 0), &colours);
             screen.overran(Duration::from_millis(41));
-            shot(&mut screen, &drawer, (start, 75), &colours);
             screen.overran(Duration::from_millis(42));
         });
         let logged = std::fs::read_to_string(log.path()).unwrap();
@@ -822,7 +510,7 @@ mod tests {
     /// CHR-11 and DRW-11 (pure supplement, #1485): what lies behind the
     /// large drawer, the band, the session and the small drawer, is dark
     /// from the first frame of its opening to the last before it closes,
-    /// however the drawer moves, and the drawer itself never is.
+    /// however its text fades, and the drawer itself never is.
     #[test]
     fn chr_11_the_backdrop_shows_as_long_as_the_large_drawer_is_open() {
         use crate::theme::Settings;
@@ -846,18 +534,14 @@ mod tests {
             let rest = shot(&mut screen, &drawer, (start, 0), &colours);
             assert_eq!(behind(&rest), [Color::Reset; 3]);
             drawer.enlarge(&rows(), None);
-            // The old drawer's text fades, the drawer moves over the left
-            // part of the host, its new text fades in, and it rests.
-            for at in [0, 50, 200, 300, 400] {
+            for at in [0, 50, 100] {
                 let open = shot(&mut screen, &drawer, (start, at), &colours);
-                let [band, _, session] = behind(&open);
-                assert_eq!([band, session], [dark; 2], "{small} at {at}");
+                assert_eq!(behind(&open), [dark; 3], "{small} at {at}");
             }
             let open = shot(&mut screen, &drawer, (start, 400), &colours);
-            assert_eq!(behind(&open), [dark; 3]);
             assert_eq!(open.frame.buffer[(30, 5)].bg, Color::Reset, "the list");
             drawer.close_large();
-            for at in [400, 450, 500, 600, 700, 800] {
+            for at in [400, 450, 500] {
                 let closed = shot(&mut screen, &drawer, (start, at), &colours);
                 assert_eq!(closed.frame.buffer[(59, 5)].bg, Color::Reset, "{at}");
             }

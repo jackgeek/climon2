@@ -180,7 +180,8 @@ session shows as a three-cell block in its colour, bright black without one,
 holding a status letter in black or white (`N` Needs attention, `R` Running,
 `I` Idle, `S` Succeeded, `F` Failed, and so on). `▶ ◀` mark the selected
 block. Keys, clicks and the wheel act as in the small drawer; `+` and `-` do
-nothing, and `Ctrl+S` hides it and brings it back collapsed. The full table
+nothing, and `Ctrl+S` widens it again, as it collapses the small drawer when
+that has the focus. The full table
 of letters, and what the command does from each state, are in the
 [sessions drawer specification](../for-humans/behaviour/monitor/sessions-drawer.md#the-collapsed-drawer).
 
@@ -321,20 +322,16 @@ toast at start-up saying how to bring the drawers back; see the
 
 When animations are on (`tui.animations`, see [colours](colours.md#settings)):
 
-- **A drawer that covers** slides in while the cells it will cover fade to
-  the background colour as its edge reaches them. Closing reverses it.
+- **A drawer that covers** never moves: its text fades in from the background
+  colour where it opens, and closing fades it out before the drawer goes.
 - **A drawer that shrinks** slides in while the session's canvas slides right
   with it, clipped at the right edge. The session is resized once, when the
   slide ends, and its text reflows then. Closing resizes the session to full
   width first, then slides the drawer out while the canvas slides left.
   Resizing on every frame would make the application redraw at the frame rate.
-- **Small to large and back:** the drawer's text fades to the background
-  colour, the drawer moves, and the new text fades in once it stops.
 
 Without RGB values for the colours involved, fades are not attempted: the
-drawer still slides, covered cells are simply covered, and between small and
-large the old text is clipped as the drawer moves and the new text appears when
-it stops. With animations off every change is immediate.
+small drawer still slides, and the large one is simply there or gone. With animations off every change is immediate.
 
 Timing is by elapsed time at the monitor's frame cap
 (`monitor.limits.ui.fps`). Frames that fall behind are skipped. An animation

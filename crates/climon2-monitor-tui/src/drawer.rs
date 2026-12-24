@@ -1,7 +1,7 @@
 //! The small sessions drawer (#857;
 //! docs/for-humans/behaviour/monitor/sessions-drawer.md): the list on the
 //! left that shrinks the session. `Ctrl+S` opens it with the focus in it,
-//! moves the focus into it, then closes it. While it has the focus its keys
+//! moves the focus into it, then collapses it. While it has the focus its keys
 //! move a highlight that never wraps and never switches, Enter switches to
 //! the highlighted row and Escape gives the focus back; `+`, `-` and a drag
 //! of its right border change its width, which the session takes once per
@@ -30,7 +30,7 @@ mod rows;
 
 pub(crate) use beside::{Beside, Shape};
 use beside::{Small, chosen};
-pub(crate) use draw::{Look, empty};
+pub(crate) use draw::Look;
 use draw::{coloured, frame};
 pub(crate) use keys::keyed;
 use large::{Large, Said};
@@ -41,17 +41,6 @@ const WIDEST: u16 = 110;
 const LEAST: u16 = 8;
 /// The host columns the session always keeps beside the drawer.
 const KEPT: u16 = 10;
-
-/// What `Ctrl+S` did.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Stepped {
-    /// The drawer opened with the focus in it.
-    Opened,
-    /// The open drawer took the focus.
-    Focused,
-    /// The drawer closed, the focus back in the session.
-    Closed,
-}
 
 /// What the focus commands changed as the small drawer took the focus.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -385,29 +374,24 @@ impl SessionsDrawer {
         self.dragging.is_some()
     }
 
-    /// `Ctrl+S`: opens the drawer with the focus in it, moves the focus
-    /// into it, or closes it. The focus arrives on the selected session's
-    /// row, or the first row; [`SessionsDrawer::reveal`] brings it into
-    /// view once the drawer has its place.
-    pub(crate) fn step(&mut self, rows: &[View], selected: Option<&SessionAt>) -> Stepped {
-        let stepped = match (self.open, self.focused) {
-            (true, true) => Stepped::Closed,
-            (true, false) => Stepped::Focused,
-            (false, _) => Stepped::Opened,
-        };
-        if stepped == Stepped::Closed {
-            self.dragging = None;
-            self.open = false;
+    /// `Ctrl+S` with the focus in the drawer at its width: collapses it, the
+    /// focus back in the session. Says whether it did, which it does not
+    /// from the session or from a collapsed drawer: there `Ctrl+S` does as
+    /// [`SessionsDrawer::focus_small`].
+    pub(crate) fn shrink(&mut self) -> bool {
+        let shrinks = self.focused && !self.collapsed;
+        if shrinks {
+            self.fold();
             self.focused = false;
-        } else {
-            self.arrive(rows, selected);
         }
-        stepped
+        shrinks
     }
 
-    /// The focus commands from the session (#1499): the focus moves into
-    /// the drawer as `Ctrl+S` moves it, but always into the small one, a
-    /// closed drawer opening and a collapsed one restored to its width.
+    /// `Ctrl+S` and the focus commands (#1499) from the session: the focus
+    /// moves into the small drawer, a closed one opening and a collapsed one
+    /// restored to its width. It arrives on the selected session's row, or
+    /// the first row; [`SessionsDrawer::reveal`] brings it into view once
+    /// the drawer has its place.
     pub(crate) fn focus_small(&mut self, rows: &[View], selected: Option<&SessionAt>) -> Entered {
         let entered = Entered {
             opened: !self.open,
@@ -722,7 +706,7 @@ pub(crate) mod tests {
             Asked::Returned
         );
         assert!(!drawer.is_large());
-        assert_eq!(drawer.step(&rows, Some(&id(1))), Stepped::Opened);
+        drawer.arrive(&rows, Some(&id(1)));
         drawer.enlarge(&rows, Some(&id(1)));
         assert_eq!(
             input(&mut drawer, &Routed::Key(Key::Escape)),
@@ -731,29 +715,41 @@ pub(crate) mod tests {
         assert!(drawer.is_focused());
     }
 
-    /// DRW-01 (pure supplement): `Ctrl+S` opens the hidden drawer with the
-    /// focus in it, on the selected session's row or the first, moves the
-    /// focus into an open drawer, and closes a focused one; Escape and
-    /// Enter give the focus back and leave it open.
+    /// DRW-01 (pure supplement): the hidden drawer opens with the focus in
+    /// it, on the selected session's row or the first; Escape and Enter give
+    /// the focus back and leave it open. `Ctrl+S` collapses the drawer only
+    /// at its width with the focus in it, which goes back to the session.
     #[test]
-    fn ctrl_s_opens_focuses_then_closes_the_drawer() {
+    fn drw_01_the_drawer_opens_focused_and_ctrl_s_in_it_collapses_it() {
         let rows = letters(3);
         let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (false, false));
-        assert_eq!(drawer.step(&rows, Some(&id(1))), Stepped::Opened);
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (true, true));
+        let state = |drawer: &SessionsDrawer| {
+            let shape = (drawer.is_open(), drawer.is_folded());
+            (shape, drawer.is_focused())
+        };
+        assert!(!drawer.shrink(), "closed");
+        assert_eq!(state(&drawer), ((false, false), false));
+        drawer.focus_small(&rows, Some(&id(1)));
+        assert_eq!(state(&drawer), ((true, false), true));
         assert_eq!(highlighted(&drawer), Some(id(1)));
         assert_eq!(key(&mut drawer, Key::Escape, &rows), Asked::Returned);
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (true, false));
-        assert_eq!(drawer.step(&rows, None), Stepped::Focused);
+        assert_eq!(state(&drawer), ((true, false), false));
+        assert!(!drawer.shrink(), "the session has the focus");
+        assert_eq!(state(&drawer), ((true, false), false));
+        drawer.focus_small(&rows, None);
         assert_eq!(highlighted(&drawer), Some(id(0)), "the first row");
         assert_eq!(key(&mut drawer, bytes(b"\r"), &rows), Asked::Switch(id(0)));
-        assert!(drawer.is_open() && !drawer.is_focused());
-        drawer.step(&rows, None);
-        assert_eq!(drawer.step(&rows, None), Stepped::Closed);
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (false, false));
+        assert_eq!(state(&drawer), ((true, false), false));
+        drawer.focus_small(&rows, None);
+        assert!(drawer.shrink());
+        assert_eq!(state(&drawer), ((true, true), false));
+        drawer.arrive(&rows, None);
+        assert!(!drawer.shrink(), "collapsed, with the focus in it");
+        assert_eq!(state(&drawer), ((true, true), true));
+        drawer.focus_small(&rows, None);
+        assert_eq!(state(&drawer), ((true, false), true));
         let saved = SessionsDrawer::new(true, Width::Percent(20));
-        assert_eq!((saved.is_open(), saved.is_focused()), (true, false));
+        assert_eq!(state(&saved), ((true, false), false));
     }
 
     pub(super) fn report(code: u16, column: u16, row: u16, released: bool) -> Mouse {
@@ -928,7 +924,7 @@ pub(crate) mod tests {
         };
         assert_eq!(machine(&buffer), [(Color::DarkGray, false); 6]);
         let mut highlighting = SessionsDrawer::new(true, Width::Cells(30));
-        highlighting.step(&rows, Some(&rows[0].id));
+        highlighting.arrive(&rows, Some(&rows[0].id));
         let highlighted = drawn(&highlighting, &rows, tall(30, 6), (None, None));
         assert_eq!(machine(&highlighted), [(Color::Reset, true); 6]);
     }
@@ -1096,7 +1092,7 @@ pub(crate) mod tests {
     fn drw_02_the_highlight_fills_a_row_inside_its_margins() {
         let rows = letters(2);
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
-        drawer.step(&rows, Some(&id(1)));
+        drawer.arrive(&rows, Some(&id(1)));
         let place = Place {
             area: Rect::new(0, 0, 20, 9),
             edge: Edge::Ruled {
@@ -1254,11 +1250,11 @@ pub(crate) mod tests {
             drawer.top()
         };
         assert_eq!(top(&mut drawer, 3), 2);
-        drawer.step(&rows, Some(&id(5)));
+        drawer.arrive(&rows, Some(&id(5)));
         assert_eq!(top(&mut drawer, 0), 4, "the highlight");
         drawer.unfocus();
         assert_eq!(top(&mut drawer, 0), 0, "the highlight is not shown");
-        drawer.step(&rows, Some(&id(5)));
+        drawer.arrive(&rows, Some(&id(5)));
         drawer.update(&rows[..5]);
         assert_eq!(top(&mut drawer, 2), 1, "none highlighted");
         drawer.reveal(&rows, None, PLACE);
@@ -1298,7 +1294,7 @@ pub(crate) mod tests {
     fn the_list_follows_the_highlight_and_a_delete_moves_it() {
         let rows = letters(4);
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
-        drawer.step(&rows, Some(&id(3)));
+        drawer.arrive(&rows, Some(&id(3)));
         drawer.reveal(&rows, None, PLACE);
         let shown = lines(&drawn(&drawer, &rows, PLACE, (None, None)));
         assert!(shown[1].starts_with(" c "), "{shown:?}");

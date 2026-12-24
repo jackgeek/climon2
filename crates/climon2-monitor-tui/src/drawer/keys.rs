@@ -159,7 +159,7 @@ mod tests {
     fn keys_move_the_highlight_without_wrapping_or_switching() {
         let rows = letters(5);
         let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
-        drawer.step(&rows, Some(&id(0)));
+        drawer.arrive(&rows, Some(&id(0)));
         let moves = [
             (Key::Cursor(b'A'), 0),
             (Key::Cursor(b'B'), 1),
@@ -204,7 +204,7 @@ mod tests {
         );
         assert_eq!(highlighted(&drawer), Some(id(0)), "moving starts again");
         let mut empty = SessionsDrawer::new(false, Width::Percent(20));
-        empty.step(&[], None);
+        empty.arrive(&[], None);
         assert_eq!(key(&mut empty, Key::Cursor(b'B'), &[]), Asked::Nothing);
         assert_eq!(highlighted(&empty), None);
     }
@@ -228,7 +228,7 @@ mod tests {
         let rows = letters(1);
         let mut drawer = SessionsDrawer::new(false, Width::Cells(9));
         assert_eq!(drawer.cells(120), 0, "hidden");
-        drawer.step(&rows, None);
+        drawer.arrive(&rows, None);
         assert_eq!(drawer.cells(120), 9);
         assert_eq!(key(&mut drawer, bytes(b"-"), &rows), Asked::Width(8));
         assert_eq!(key(&mut drawer, bytes(b"-"), &rows), Asked::Nothing);
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(drawer.key(&bytes(b"+"), &rows, PLACE, 19), Asked::Nothing);
         assert_eq!(drawer.key(&bytes(b"+"), &rows, PLACE, 17), Asked::Nothing);
         let mut wide = SessionsDrawer::new(true, Width::Cells(59));
-        wide.step(&rows, None);
+        wide.arrive(&rows, None);
         assert_eq!(wide.key(&bytes(b"+"), &rows, PLACE, 120), Asked::Width(60));
         assert_eq!(wide.key(&bytes(b"+"), &rows, PLACE, 120), Asked::Nothing);
         assert_eq!(wide.cells(120), 60);

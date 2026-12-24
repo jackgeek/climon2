@@ -587,7 +587,7 @@ mod tests {
         let (_, frame) = drawered((72, 10), on, &clicks, &drawer);
         assert_eq!(frame.tracking, Some(1000));
         let mut focused = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
-        focused.step(&[], None);
+        focused.arrive(&[], None);
         let (_, frame) = drawered((72, 10), on, &clicks, &focused);
         assert_eq!((frame.tracking, frame.cursor), (None, None));
     }

@@ -188,7 +188,7 @@ mod tests {
     fn drawer(focused: bool) -> SessionsDrawer {
         let mut drawer = SessionsDrawer::new(!focused, Width::Cells(12));
         if focused {
-            drawer.step(&letters(1), None);
+            drawer.arrive(&letters(1), None);
         }
         drawer
     }

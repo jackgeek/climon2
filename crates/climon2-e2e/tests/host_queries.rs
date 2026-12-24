@@ -471,7 +471,8 @@ fn trm_07_the_colour_queries_go_whenever_colour_is_on() {
 #[test]
 fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     let package = Package::new();
-    configure(&package, "[client]\nescape_prefix = \"Ctrl+[\"\n");
+    let prefix = "[client]\nescape_prefix = \"Ctrl+[\"\n";
+    configure(&package, prefix);
     recording(&package);
     let list = |screen: &str| support::drawer::large(screen).is_some();
     let links = |screen: &str| screen.contains("A relay is a program on another machine");
@@ -480,11 +481,11 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     controlling(&legacy);
     // Ctrl+S opens the small sessions drawer with the focus in it (#857).
     // Escape is the prefix and leaves the focus there, so the next Ctrl+S
-    // closes the drawer rather than focusing it again.
+    // collapses the drawer rather than focusing it again.
     legacy.send("\x13").unwrap();
     shows(&legacy, "the sessions drawer", drawer);
     legacy.send("\x1bqyyy\x13").unwrap();
-    shows(&legacy, "the sessions drawer closed", closed);
+    shows(&legacy, "the sessions drawer collapsed", collapsed);
     legacy.send("\x07").unwrap();
     shows(&legacy, "the session list", list);
     // Escape and q are the prefix and a key bound to nothing, which the
@@ -499,6 +500,8 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     let got = fs::read(package.isolation.home().join("got")).unwrap_or_default();
     assert!(got.is_empty(), "{got:?}");
 
+    // The drawer, saved collapsed, starts closed again.
+    configure(&package, prefix);
     let mut kitty = monitor(&package, "", kitty_host());
     controlling(&kitty);
     logged(&package, "host queries answered kitty=true");
@@ -511,13 +514,13 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     kitty.send("\x1b[27u").unwrap();
     shows(&kitty, "the links dialog closed", |screen| !links(screen));
     // On a kitty host Escape gives the session the focus back, so the
-    // next Ctrl+S focuses the drawer again and the one after closes it.
+    // next Ctrl+S focuses the drawer again and the one after collapses it.
     kitty.send("\x1b[115;5u").unwrap();
     shows(&kitty, "the sessions drawer", drawer);
     kitty.send("\x1b[27u\x1b[115;5u").unwrap();
     shows(&kitty, "the sessions drawer refocused", drawer);
     kitty.send("\x1b[115;5u").unwrap();
-    shows(&kitty, "the sessions drawer closed", closed);
+    shows(&kitty, "the sessions drawer collapsed", collapsed);
     kitty.send("\x1b[91;5ux").unwrap();
     assert_released(&package, &mut kitty, 0);
     finish(&package);
@@ -532,12 +535,11 @@ fn drawer(screen: &str) -> bool {
         .is_some_and(|row| !row.starts_with("RAW") && row.trim_start().contains("RAW"))
 }
 
-/// Whether the session's first row starts at the host's first column.
-fn closed(screen: &str) -> bool {
-    screen
-        .lines()
-        .nth(1)
-        .is_some_and(|row| row.starts_with("RAW"))
+/// Whether the session's first row starts beside the collapsed drawer,
+/// five columns wide.
+fn collapsed(screen: &str) -> bool {
+    let row = screen.lines().nth(1).unwrap_or_default();
+    row.chars().skip(5).take(3).eq("RAW".chars())
 }
 
 /// KEY-08 (Monitor, #854): the key bindings screen's title says whether

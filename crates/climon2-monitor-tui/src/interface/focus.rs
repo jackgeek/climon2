@@ -104,7 +104,7 @@ impl Interface {
     /// The small drawer takes the focus from the session, open and not
     /// collapsed: what that changed is saved, and resizes the session once,
     /// after the read's keys.
-    fn enter_drawer(&mut self) {
+    pub(super) fn enter_drawer(&mut self) {
         let rows = self.monitor.rows();
         let entered = self
             .device
@@ -181,11 +181,11 @@ mod tests {
             assert_eq!(kept(interface), (Saved::Small, false));
             interface.input(typed).unwrap();
 
-            interface.fold_drawer();
-            interface.device.drawer.step(&[], None);
-            interface.sessions_drawer();
+            let width = climon2_core::config::tui::Width::Cells(30);
+            let closed = crate::drawer::SessionsDrawer::new(false, width).folded(true);
+            interface.device.drawer = closed;
+            interface.device.resessioned(interface.clock.now());
             assert_eq!(state(interface), (Some(96), viewed, false));
-            assert_eq!(kept(interface), (Saved::Hidden, true));
             interface.resize = false;
             interface.focus_area(true);
             assert!(interface.resize, "once, after the read");
@@ -269,11 +269,10 @@ mod tests {
         assert_eq!(kept(interface), (Saved::Small, false));
         assert_eq!(drawn(interface), (Some(5), false));
 
-        // Closed and collapsed, as Ctrl+S twice leaves it.
-        interface.fold_drawer();
+        // Collapsed, the keys in the session, as Ctrl+S in it leaves it.
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(85), viewed, false));
-        assert_eq!(kept(interface), (Saved::Hidden, true));
+        assert_eq!(state(interface), (Some(80), viewed, false));
+        assert_eq!(kept(interface), (Saved::Small, true));
         interface.input(b"\x1d\t").unwrap();
         assert_eq!(state(interface), (Some(80), glanced, true));
         assert_eq!(kept(interface), (Saved::Small, false));
@@ -530,7 +529,9 @@ mod tests {
             click(interface);
             walks(interface, &[(NEXT, SESSION)]);
         };
-        interface.input(b"\x13\x13").unwrap();
+        let width = climon2_core::config::tui::Width::Cells(30);
+        interface.device.drawer = crate::drawer::SessionsDrawer::new(false, width);
+        interface.device.resessioned(interface.clock.now());
         passes(interface);
         interface.input(b"\x13\x1b\x1b[I\x0f").unwrap();
         assert!(interface.device.chrome().hidden);

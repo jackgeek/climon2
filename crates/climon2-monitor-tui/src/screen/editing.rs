@@ -425,35 +425,35 @@ mod tests {
 
     /// CHR-11 and CHR-12 (pure supplement, #1484, #1493): the sessions list
     /// is centred as every dialog is, over the rows the editor takes, so
-    /// while it slides out it stays whole over an editor just opened.
+    /// while its text fades out it stays whole over an editor just opened.
     #[test]
     fn chr_12_the_sessions_list_leaves_over_the_editor() {
         let values = Annotations::default();
         let editor = Editor::open(id(), Part::Name, &values);
-        let mut host = host((80, 30), true, 0);
-        host.1.enlarge(&[], None);
-        frame(&mut host, None, None);
-        host.1.close_large();
-        let leaving = frame(&mut host, Some((&editor, &values)), None);
-        let row = |y| text(&leaving.buffer, y);
-        assert!(row(28).contains('╯'), "{}", row(28));
-        assert!(!row(24).contains("Annotations"), "{}", row(24));
-        let gone = framed_in(
-            &mut host.0,
-            (&model(80, 40, b"x"), &host.1, &[][..]),
-            instant() + Duration::from_millis(150),
-            (
-                &Colours::new(None),
-                Some(Editing {
-                    editor: &editor,
-                    values: &values,
-                    message: None,
-                    label: "Paint".to_owned(),
-                    reverts: false,
-                }),
-            ),
-        );
-        assert!(text(&gone.buffer, 24).starts_with("  Annotations  Paint"));
+        let (mut screen, mut drawer) = host((80, 30), true, 0);
+        screen.text_fades((Duration::from_millis(100), Duration::ZERO));
+        let colours = crate::screen::covering::tests::replied();
+        let session = model(80, 40, b"x");
+        let mut shown = |drawer: &SessionsDrawer, at: u64| {
+            let editing = Editing {
+                editor: &editor,
+                values: &values,
+                message: None,
+                label: "Paint".to_owned(),
+                reverts: false,
+            };
+            let parts = (&session, drawer, &[][..]);
+            let now = instant() + Duration::from_millis(at);
+            framed_in(&mut screen, parts, now, (&colours, Some(editing))).buffer
+        };
+        drawer.enlarge(&[], None);
+        shown(&drawer, 0);
+        drawer.close_large();
+        let leaving = shown(&drawer, 0);
+        assert!(text(&leaving, 28).contains('╯'), "{}", text(&leaving, 28));
+        assert!(!text(&leaving, 24).contains("Annotations"));
+        let gone = shown(&drawer, 100);
+        assert!(text(&gone, 24).starts_with("  Annotations  Paint"));
     }
 
     /// CHR-04 (pure supplement, #1493): the editor opened as the hidden
@@ -504,7 +504,7 @@ mod tests {
         let values = Annotations::default();
         let mut editor = Editor::open(id(), Part::Name, &values);
         let mut host = host((100, 30), true, 30);
-        host.1.step(&crate::drawer::tests::letters(1), None);
+        host.1.arrive(&crate::drawer::tests::letters(1), None);
         let mut cued = |editor: &Editor| {
             let buffer = frame(&mut host, Some((editor, &values)), None).buffer;
             let cued = |row: &u16| text(&buffer, *row).contains("Keys go to");

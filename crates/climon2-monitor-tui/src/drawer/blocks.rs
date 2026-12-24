@@ -37,7 +37,7 @@ pub(super) fn block(
 #[cfg(test)]
 mod tests {
     use super::super::{
-        Asked, Edge, Place, SessionsDrawer, Shape, Stepped,
+        Asked, Edge, Place, SessionsDrawer, Shape,
         tests::{bytes, click, highlighted, host, id, letters, lines, report},
     };
     use super::*;
@@ -66,7 +66,7 @@ mod tests {
     /// The collapsed drawer, the focus in it on the row `at`.
     fn focused(rows: &[View], at: usize) -> SessionsDrawer {
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20)).folded(true);
-        assert_eq!(drawer.step(rows, Some(&id(at))), Stepped::Opened);
+        drawer.arrive(rows, Some(&id(at)));
         drawer
     }
 
@@ -268,20 +268,20 @@ mod tests {
             },
         };
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
-        drawer.step(&rows, Some(&id(2)));
+        drawer.arrive(&rows, Some(&id(2)));
         drawer.mouse(click(19, 4), &rows, small, 120);
         assert!(drawer.is_dragging());
         assert!(drawer.fold());
         assert!(!drawer.is_dragging() && drawer.is_focused());
         assert_eq!(highlighted(&drawer), Some(id(2)));
         assert_eq!((drawer.cells(120), drawer.shown(120)), (5, 5));
-        assert_eq!(drawer.step(&rows, None), Stepped::Closed);
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20)).folded(true);
         assert_eq!(
             (drawer.cells(120), drawer.shape(host(120))),
             (0, Shape::Blocks)
         );
         assert_eq!(drawer.committed(), None);
-        assert_eq!(drawer.step(&rows, None), Stepped::Opened);
+        drawer.arrive(&rows, None);
         assert_eq!(drawer.cells(120), 5);
         drawer.enlarge(&rows, None);
         assert_eq!((drawer.cells(120), drawer.shown(120)), (5, 96));
@@ -330,7 +330,7 @@ mod tests {
             let swapped = [collapsed, small][usize::from(folded)];
             assert!(!beside.toggle(&rows, None));
             assert_eq!(is(&beside), (swapped, false));
-            beside.step(&rows, Some(&id(2)));
+            beside.arrive(&rows, Some(&id(2)));
             assert!(!beside.toggle(&rows, None));
             assert_eq!(is(&beside), ((true, folded, false), true));
             assert_eq!(highlighted(&beside), Some(id(2)));

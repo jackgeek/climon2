@@ -669,9 +669,16 @@ fn key_14_the_editor_passes_a_closed_drawer_and_leaves_a_collapsed_one() {
     let package = Package::new();
     configure(&package);
     session(&package, "Alpha");
+    let preferences = package
+        .isolation
+        .climon2_home()
+        .join("monitor-preferences.toml");
+    let saved = fs::read_to_string(&preferences).unwrap();
+    fs::write(&preferences, saved.replace("small", "hidden")).unwrap();
     let mut terminal = monitor(&package, (ROWS, 120));
-    select(&mut terminal, "alpha");
-    terminal.send("\x13\x13").unwrap();
+    until(&terminal, "alpha selected", |screen| {
+        look::names(screen, "alpha") && screen.contains("Controlling")
+    });
     sized(&package, "Alpha", ROWS - 5, 116);
     terminal.send("\x12").unwrap();
     let bold =

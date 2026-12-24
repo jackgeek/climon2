@@ -213,13 +213,13 @@ prefix, `Tab` is the prefix too, so the prefix then `Tab` sends one prefix, and
 Focus next area is reached from the palette.
 
 - **From the session,** both move the keys into the small drawer, with the
-  highlight on the selected session, as `Ctrl+S` does from the session. Unlike
-  `Ctrl+S`, they always give the small drawer, even when the drawer was last
-  used large or is collapsed. A closed drawer opens small, a collapsed one
+  highlight on the selected session, as `Ctrl+S` does from the session. They
+  always give the small drawer, even when the drawer was last used large or is
+  collapsed. A closed drawer opens small, a collapsed one
   widens to small, and a hidden one comes back small along with every other
   hidden drawer. Each of these clears the saved collapse, as
   [Toggle collapsed sessions drawer](sessions-drawer.md#the-collapsed-drawer)
-  does, so a later `Ctrl+S` also gives the small drawer.
+  does.
 - **Inside the interface,** they jump a whole area at a time, in the order
   session, drawer, editor (while it is open), and come back to the session
   after the last area: `focus.next` forward and `focus.previous` the other
@@ -247,9 +247,11 @@ in the session, or the focus commands give the keys back to the session.
 Inside a dialog, plain `Tab` keeps walking the dialog's own fields and
 buttons.
 
-Open sessions drawer (`Ctrl+S`) keeps its three steps (open the drawer, move
-the keys into it, close it), and it is still the only key that closes the
-drawer.
+Open sessions drawer (`Ctrl+S`) has three steps: open the drawer, move the keys
+into it, and [collapse](sessions-drawer.md#the-collapsed-drawer) it, the keys
+going back to the session. From a collapsed drawer it starts again with the
+small one. No key closes the drawer alone; Hide all drawers hides it with the
+others.
 
 **Reserved keys.** `Tab` and `Shift+Tab` are outside the binding vocabulary,
 so no command can take them. Capture on the key bindings screen refuses them

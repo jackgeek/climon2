@@ -26,8 +26,8 @@ impl Screen {
         // The drawer's rule runs beside the frame's top edge, as it slides.
         let band = slid.0.saturating_sub(FRAME * u16::from(self.framed()));
         self.clear = Vec::new();
-        // The editor is beside the drawers, so one that slides over it, as
-        // the sessions list does when it leaves, is drawn on top.
+        // The editor is beside the drawers, so the sessions list, over it
+        // while its text fades out, is drawn on top.
         let editing = self.editor(scene, &mut buffer);
         let search = self.sessions_drawer(scene, &mut buffer, (band, slid.1));
         let over = self.over(scene, &mut buffer);

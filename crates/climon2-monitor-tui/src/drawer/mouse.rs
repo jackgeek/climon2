@@ -93,7 +93,7 @@ mod tests {
     fn a_click_switches_and_the_wheel_scrolls_without_moving_the_highlight() {
         let rows = letters(4);
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
-        drawer.step(&rows, None);
+        drawer.arrive(&rows, None);
         assert!(drawer.is_focused());
         let mouse = |drawer: &mut SessionsDrawer, mouse| drawer.mouse(mouse, &rows, PLACE, 120);
         // Row b's three lines are host rows 6 to 8, between two rules.
@@ -198,7 +198,7 @@ mod tests {
     }
 
     /// DRW-01 and KEY-14 (pure supplement, #1500): the focus coming into
-    /// the drawer by a key, or `Ctrl+S` closing it, ends a drag.
+    /// the drawer by a key, or `Ctrl+S` collapsing it, ends a drag.
     #[test]
     fn key_14_a_key_that_moves_the_focus_ends_a_drag() {
         let rows = letters(1);
@@ -213,7 +213,7 @@ mod tests {
         assert!(drawer.is_focused() && !drawer.is_dragging());
         drawer.mouse(click(19, 4), &rows, PLACE, 120);
         assert!(drawer.is_dragging());
-        assert_eq!(drawer.step(&rows, None), super::super::Stepped::Closed);
+        assert!(drawer.shrink());
         assert!(!drawer.is_dragging());
     }
 

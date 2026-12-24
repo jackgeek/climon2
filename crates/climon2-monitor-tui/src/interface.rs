@@ -704,8 +704,8 @@ fn slide_time(tui: &climon2_core::config::tui::TuiSettings) -> Duration {
     Duration::from_millis(ms)
 }
 
-/// How long the sessions drawer's text takes to fade out and in between
-/// small and large (`tui.animation_ms.drawer_text_fade_out` and
+/// How long the large drawer's text takes to fade out as it closes and in
+/// as it opens (`tui.animation_ms.drawer_text_fade_out` and
 /// `drawer_text_fade_in`): no time with animations off (#911).
 fn text_fades(tui: &climon2_core::config::tui::TuiSettings) -> (Duration, Duration) {
     let animation = tui.animation_ms;

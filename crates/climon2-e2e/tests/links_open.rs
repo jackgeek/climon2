@@ -123,7 +123,7 @@ fn lnk_01_escape_the_jump_and_exit_leave_the_dialog() {
         collapsed::focused(&monitor)
     });
     monitor.send("\x13").unwrap();
-    until(&monitor, "the drawer closed", || {
+    until(&monitor, "the drawer collapsed", || {
         !collapsed::focused(&monitor)
     });
 

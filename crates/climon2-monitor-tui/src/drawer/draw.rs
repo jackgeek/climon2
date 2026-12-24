@@ -271,13 +271,6 @@ pub(super) fn coloured(
     colour.map_or(Style::new(), |colour| theme.text(colour))
 }
 
-/// The drawer's frame alone in `place`, with nothing in it: the drawer
-/// as it moves between small and large (#911).
-pub(crate) fn empty(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
-    Clear.render(place.area, buffer);
-    frame(look, place, buffer);
-}
-
 /// The drawer's frame in `place`: the large drawer's is a dialog's, titled
 /// `sessions`; the small drawer has a bright black `─` rule along its top
 /// under the band's heading, and with chrome off, or under 8 rows, the
@@ -326,7 +319,7 @@ mod tests {
     fn drawn(selected: usize, tint: Option<Color>, keys: bool) -> Buffer {
         let rows = letters(2);
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
-        drawer.step(&rows, Some(&id(1)));
+        drawer.arrive(&rows, Some(&id(1)));
         let look = Look {
             rows: &rows,
             theme: bright(),
@@ -417,7 +410,7 @@ mod tests {
         let mut rows = letters(1);
         rows[0].machine = Some("laptop".to_owned());
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
-        drawer.step(&rows, Some(&id(0)));
+        drawer.arrive(&rows, Some(&id(0)));
         let look = Look {
             rows: &rows,
             theme: bright(),
@@ -533,7 +526,7 @@ mod tests {
                 edge: Edge::Dialog { lined },
             };
             let mut buffer = Buffer::empty(place.area);
-            empty(&look, place, &mut buffer);
+            frame(&look, place, &mut buffer);
             let row = (0..30).map(|x| &buffer[(x, 0)]);
             let titled = |cell: &&&ratatui::buffer::Cell| {
                 (cell.fg, cell.modifier) == (Color::Green, Modifier::REVERSED)

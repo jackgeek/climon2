@@ -144,21 +144,11 @@ impl super::Screen {
         self.slide_time = duration;
     }
 
-    /// The drawer's text takes `fades`, out then in, to fade out and in
-    /// between small and large from now on: none with animations off
+    /// The sessions list's text takes `fades`, out then in, to fade out as
+    /// it closes and in as it opens from now on: none with animations off
     /// (#911). The pair passes whole, so no caller can swap its halves.
     pub(crate) fn text_fades(&mut self, fades: (Duration, Duration)) {
         self.text_fades = fades;
-    }
-
-    /// How long each step of a change of a covering drawer takes.
-    pub(super) fn times(&self) -> super::fade::Times {
-        let (out, into) = self.text_fades;
-        super::fade::Times {
-            out,
-            slide: self.slide_time,
-            into,
-        }
     }
 
     /// The last frame took `took`, longer than the frame interval: while a
@@ -531,8 +521,7 @@ mod tests {
         assert!(rule.starts_with("─────▄"), "{rule}");
         let (_, band, _) = at(&mut screen, &drawer, (start, 0), 0);
         assert!(band.starts_with("  ≫   Paint"), "{band}");
-        drawer.step(&[], None);
-        drawer.step(&[], None);
+        let drawer = crate::drawer::SessionsDrawer::new(false, Width::Cells(12)).folded(true);
         screen.sessions_at(drawer.committed(), start);
         let (desire, rule, _) = at(&mut screen, &drawer, (start, 60), 1);
         assert_eq!(desire, (68, 5));

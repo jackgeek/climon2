@@ -74,7 +74,7 @@ the band says `prefix…`.
 | Key | Command |
 | --- | --- |
 | `Ctrl+P` | Command palette |
-| `Ctrl+S` | Open the sessions drawer, move into it, or close it |
+| `Ctrl+S` | Open the sessions drawer, move into it, or shrink it to a column of status letters |
 | `Ctrl+G` | Open the sessions list, with a search |
 | `Alt+Down`, `Alt+Up`; or prefix `Down`, prefix `Up` | Next or previous session |
 | `Ctrl+F` | Jump to the session that most recently started needing attention |
@@ -189,10 +189,12 @@ red while one of them needs attention.
 
 ### Collapsing the drawer
 
-Click `≪` in the band, or run **Toggle collapsed sessions drawer**, to fold
+Press `Ctrl+S` in the drawer, click `≪` in the band, or run
+**Toggle collapsed sessions drawer**, to fold
 the drawer into a column five cells wide. Each session is then a block in its
-colour with one letter for its status. Click `≫`, or run the command again, to
-unfold it. The choice is saved.
+colour with one letter for its status. Press `Ctrl+S`, click `≫`, or run the command again, to
+unfold it. The choice is saved. To hide the drawer altogether, hide every
+drawer with `Ctrl+O`.
 
 | Letter | Status | Letter | Status |
 | --- | --- | --- | --- |
@@ -206,8 +208,7 @@ unfold it. The choice is saved.
 | `L` | Link lost, or Dialling | `G` | Upgrade |
 
 The keys and the mouse work as in the full drawer, except that the width
-cannot be changed. `Ctrl+S` closes the collapsed drawer and opens it collapsed again;
-prefix `Tab` unfolds it.
+cannot be changed. `Ctrl+S` or prefix `Tab` widens it again.
 
 **On a small terminal.** When the drawer would leave the session under 60
 columns, it shows collapsed by itself, with `c2` above it instead of `≫`, until

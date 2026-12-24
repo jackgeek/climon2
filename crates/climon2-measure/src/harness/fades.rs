@@ -1,9 +1,8 @@
 //! #860's Measure case (#946; CHR-12, DRW-11; chrome.md and
 //! sessions-drawer.md, "Animation"): on the boundary geometry with its
 //! largest population, the monitor's focused small sessions drawer moves to
-//! large with `/` and back with Escape, once a second, fading its text out,
-//! moving, and fading the new text in, over the session's cells, which fade
-//! as the drawer covers them. Each change is timed from its key until its
+//! large with `/` and back with Escape, once a second, the large drawer's
+//! text fading in where it opens and out before it goes. Each change is timed from its key until its
 //! end state shows with nothing faded. Meanwhile one row of the host is
 //! watched for a faded cell, and the monitor's log for the overruns that
 //! skip a change's fades. Every session writes in the background, s001
@@ -104,9 +103,7 @@ fn faded(cells: &[Cell]) -> bool {
 }
 
 /// Whether `screen` shows the end state a change heads for: the large
-/// drawer drawn whole, or the small one at rest and no large one. Without
-/// the colour replies, the large drawer's frame moves with its text
-/// clipped inside, so the small drawer's rule shows before it is at rest.
+/// drawer drawn whole, or the small one at rest and no large one.
 fn ended(toward: Toward, screen: &str) -> bool {
     match toward {
         Toward::Large => large(screen).is_some(),

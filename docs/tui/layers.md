@@ -68,6 +68,5 @@ meant for a button cannot land on the toast and dismiss it instead. See
 
 ## Animation
 
-An element keeps its z while it slides or fades. A drawer's fade of the cells
-it covers applies only to cells of lower layers. When several elements animate
+An element keeps its z while it slides or fades. When several elements animate
 at once, each is drawn at its own z in every frame.
