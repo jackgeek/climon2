@@ -62,7 +62,7 @@ fn longer<'a>(first: u8, bytes: &'a [u8], rest: &'a [u8]) -> (Key, &'a [u8]) {
     } else if first.is_ascii_control() {
         (Key::Other, rest)
     } else {
-        typed(bytes)
+        typed(bytes, rest)
     }
 }
 
@@ -180,16 +180,16 @@ fn mouse(report: &[u8], key: fn(u16, u16) -> Key) -> Key {
 }
 
 /// The character that begins `bytes`, which is no control character. What
-/// is no whole character is skipped a byte at a time.
-fn typed(bytes: &[u8]) -> (Key, &[u8]) {
-    let length =
-        (1..=bytes.len().min(4)).find(|length| std::str::from_utf8(&bytes[..*length]).is_ok());
-    let Some(length) = length else {
-        return (Key::Other, &bytes[1..]);
-    };
-    let text = std::str::from_utf8(&bytes[..length]).unwrap_or_default();
-    let key = text.chars().next().map_or(Key::Other, Key::Typed);
-    (key, &bytes[length..])
+/// is no whole character is skipped a byte at a time: `rest` follows the
+/// first one.
+fn typed<'a>(bytes: &'a [u8], rest: &'a [u8]) -> (Key, &'a [u8]) {
+    // No character has more than four bytes.
+    let first = &bytes[..bytes.len().min(4)];
+    let whole = first.utf8_chunks().next().map_or("", |chunk| chunk.valid());
+    match whole.chars().next() {
+        Some(character) => (Key::Typed(character), &bytes[character.len_utf8()..]),
+        None => (Key::Other, rest),
+    }
 }
 
 #[cfg(test)]

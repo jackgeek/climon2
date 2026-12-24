@@ -274,7 +274,8 @@ mod tests {
         // A request that it sent before it read the close does nothing.
         let late = json!({ "type": "browser_revoke", "id": 1, "browser": ID_OF_BASE });
         let mut stream = silent.get_ref();
-        let late = framed(vec![Frame::text(late.to_string())]);
+        let typed = Frame::binary(b"late".to_vec());
+        let late = framed(vec![Frame::text(late.to_string()), typed]);
         stream.write_all(&late).unwrap();
         give_up::wait_for("it to arrive", || hall.arrived(2).then_some(()));
         hall.shown = shown(1, &[]);

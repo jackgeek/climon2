@@ -87,10 +87,9 @@ pub(super) struct Standing {
 
 impl Standing {
     /// Whether a session that its user chose may still come to be taken:
-    /// it is not connected yet, so nobody was asked for control of it.
+    /// it is not connected yet, so it has no control state.
     fn waits(&self) -> bool {
-        let unasked = self.view == "empty" || self.control.is_none();
-        self.session.is_some() && self.view != "placeholder" && unasked
+        self.session.is_some() && self.control.is_none()
     }
 }
 
