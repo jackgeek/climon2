@@ -134,8 +134,8 @@
 }
 
 /* A machine is a chip, which no text of a session looks like. */
-#list-rows:not(.compact) .machine:not(:empty) {
-  justify-self: start;
+#list-rows:not(.compact) .machine:not(:empty),
+#delete-machine {
   max-width: 160px;
   padding: 0 7px;
   border-radius: 0.25rem;
@@ -144,6 +144,7 @@
   font: 600 11px/18px system-ui, sans-serif;
 }
 
+#list-rows:not(.compact) .machine,
 #list-rows:not(.compact) .status {
   justify-self: start;
 }

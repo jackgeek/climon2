@@ -44,7 +44,7 @@ export const SETUP = {
 export function row(session: string, rest: object = {}): object {
   const annotations = { name: null, colour: null, note: null, annotate: null };
   const status = { state: "idle", letter: "I", status: "Idle", changed: 1, order: 3 };
-  const kept = { history: false, copy: null, delete: "terminate" };
+  const kept = { history: false, copy: null, delete: "terminate", delete_label: "Terminate and remove", delete_error: null };
   return { session, machine: null, title: null, command: "bash", ...annotations, ...status, ...kept, ...rest };
 }
 

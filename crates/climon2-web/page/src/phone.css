@@ -44,6 +44,17 @@
   border-radius: 14px 14px 0 0;
 }
 
+/* A confirmation is as high as what it says. */
+#view.phone > #delete-panel:not([hidden]) {
+  height: auto;
+}
+
+/* Two buttons for a thumb, side by side where there is room. */
+#view.phone .buttons button {
+  flex: 1;
+  min-height: 48px;
+}
+
 #view.phone > [role="dialog"] .heading {
   flex: none;
   align-items: center;
@@ -59,7 +70,8 @@
   width: 48px;
 }
 
-.phone #settings-title {
+.phone #settings-title,
+.phone #delete-title {
   padding-left: 12px;
 }
 

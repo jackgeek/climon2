@@ -105,6 +105,50 @@
   overflow: auto;
 }
 
+/* A confirmation: what it is about, and its buttons with Cancel first. What
+   a session calls itself has three lines at most, so that the buttons are
+   always in sight. */
+#delete-session {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 0;
+  overflow-wrap: anywhere;
+}
+
+#delete-session p {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+
+#delete-label {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+#delete-machine {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#view .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: end;
+  padding: 16px;
+}
+
+#view .buttons button {
+  padding: 8px 16px;
+  border: 1px solid #5b6270;
+}
+
 /* Each fact by its name. */
 .facts {
   display: grid;
