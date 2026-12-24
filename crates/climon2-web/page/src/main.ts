@@ -64,6 +64,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
 
   const emulator = new Emulator({
     typed: (kind, input) => showing.typed(kind, input),
+    pasted: (text) => showing.pasted(text),
     scrolled(back) {
       scrolled = back;
       says();

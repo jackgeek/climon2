@@ -9,6 +9,7 @@
 // the latest one, and input counts for the picture that is seen.
 import type { Bytes } from "./bytes";
 import type { Result, Selection, Show } from "./messages";
+import { pasting } from "./pasting";
 import { type Kind, typed } from "./typed";
 
 /** What draws a session. It does what it is asked in order, each in its own time. */
@@ -116,6 +117,17 @@ export class Showing {
     const { seen } = this;
     if (seen && !seen.over) {
       this.send(typed(seen.number, kind, input));
+    }
+  }
+  /** The user pasted `text` into what the screen shows: it goes nowhere when that is no session. */
+  pasted(text: string): void {
+    const { seen } = this;
+    if (seen && !seen.over) {
+      this.requested += 1;
+      const { number: restoration, session } = seen;
+      for (const message of pasting({ id: this.requested, session, restoration }, text)) {
+        this.send(message);
+      }
     }
   }
 }

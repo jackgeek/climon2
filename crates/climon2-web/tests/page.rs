@@ -171,6 +171,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/credential.ts",
             "src/emulator.ts",
             "src/foreign.ts",
+            "src/input.ts",
             "src/link.ts",
             "src/list.ts",
             "src/main.css",
@@ -179,6 +180,8 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/name.ts",
             "src/pairing-page.ts",
             "src/pairing.ts",
+            "src/pasting.ts",
+            "src/pointer.ts",
             "src/report.ts",
             "src/rows.ts",
             "src/screen.ts",
@@ -187,6 +190,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/signin.ts",
             "src/store.ts",
             "src/typed.ts",
+            "src/typing.ts",
             "src/versions.ts",
         ]
     );

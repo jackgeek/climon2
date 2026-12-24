@@ -173,3 +173,32 @@ test("a show that is over before it began takes no input", () => {
   showing.typed(KEYS, input);
   expect(sent()).toEqual([ack(1, 0)]);
 });
+
+test("a paste is a request for the picture that is seen, and none where no session is", () => {
+  const { showing, sent, does } = view();
+  showing.pasted("early");
+  showing.told(selection("a"));
+  showing.told(show(1));
+  showing.pasted("early");
+  expect(sent()).toEqual([]);
+  does();
+  showing.select("a");
+  showing.told(show(2, "a"));
+  showing.pasted("one");
+  showing.pasted("two");
+  const paste = (id: number, text: string) => [
+    { type: "paste", id, session: "a", restoration: 1 },
+    { type: "part", id, number: 0, text, last: true },
+  ];
+  expect(sent()).toEqual([
+    ack(1, 0),
+    { type: "session_select", id: 1, session: "a" },
+    ...paste(2, "one"),
+    ...paste(3, "two"),
+  ]);
+  does();
+  expect(sent()).toEqual([ack(2, 0)]);
+  showing.told(selection("b"));
+  showing.pasted("late");
+  expect(sent()).toEqual([]);
+});

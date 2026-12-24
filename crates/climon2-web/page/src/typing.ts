@@ -1,0 +1,132 @@
+// What the user types, where no key says it: an input method, an on-screen
+// keyboard, a dead key or an emoji panel changes the text of the field that
+// has the keyboard focus. A key that a keyboard sends by itself is xterm.js's
+// to read, in the terminal's modes.
+//
+// The field holds the text that was typed so since the last key that the
+// terminal read. After each change, what differs from what was sent before is
+// sent: a DEL for each character that is gone, as the Backspace key sends it,
+// and then the new text. So a keyboard that corrects a word, or takes one up
+// again, corrects it in the session. A text that is still being composed is
+// sent when it is done, and not before.
+
+/** The field, as far as it is read and changed here. */
+export type Field = Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd">;
+/** A key, as the browser tells of it. */
+export type Key = Pick<
+  KeyboardEvent,
+  "key" | "keyCode" | "isComposing" | "ctrlKey" | "altKey" | "metaKey"
+>;
+
+/** What the Backspace key sends. */
+const DEL = "\x7f";
+/** The key code of a key that an input method took (UI Events, "keyCode"). */
+const TAKEN = 229;
+/** A character with the marks on it, and the joiner after it: a program takes back all of it at once. */
+const CHARACTER = /.[\p{M}\u200d]*/gsu;
+
+const characters = (text: string): string[] => text.match(CHARACTER) ?? [];
+
+export class Typing {
+  /** What the field held when all of it had been sent. */
+  private held = "";
+  private composing = false;
+  /** A dead key was pressed, and no character since. */
+  private dead = false;
+  /** Whether the terminal sent the key that was pressed last: then it is not for the field. */
+  taken = false;
+
+  constructor(
+    private readonly field: Field,
+    private readonly send: (text: string) => void,
+  ) {}
+
+  /**
+   * `key` was pressed. Whether the terminal is to read it: not one that an
+   * input method took, nor one that only changes what the next key gives.
+   * The character after a dead key is read once the browser has made it.
+   */
+  pressed(key: Key): boolean {
+    this.taken = false;
+    if (key.key === "Dead") {
+      this.dead = true;
+      return false;
+    }
+    if (this.dead && gives(key)) {
+      this.dead = false;
+      return false;
+    }
+    return !isTaken(key) && key.key !== "AltGraph";
+  }
+
+  /**
+   * The terminal sent the key. What was typed before it can be corrected no
+   * more, since the cursor may be anywhere.
+   */
+  took(): void {
+    this.taken = true;
+    this.empties();
+  }
+
+  /**
+   * The field is about to change, by a change of `kind` (Input Events,
+   * "inputType"). What it holds that was never typed, as a selection that
+   * xterm.js put there, is neither sent nor taken back. To delete in an empty
+   * field changes nothing, and is the Backspace key all the same.
+   */
+  begins(kind?: string): void {
+    if (this.composing) {
+      return;
+    }
+    const { value, selectionStart, selectionEnd } = this.field;
+    if (value !== this.held) {
+      this.held = value.slice(0, selectionStart) + value.slice(selectionEnd);
+    }
+    if (this.held === "" && kind === "deleteContentBackward") {
+      this.send(DEL);
+    }
+  }
+
+  /** The user begins to compose a text, or is done with it. */
+  composes(composing: boolean): void {
+    this.begins();
+    this.composing = composing;
+    this.changed();
+  }
+
+  /** The field has changed: what is new is sent, unless it is being composed. */
+  changed(): void {
+    const { value } = this.field;
+    if (this.composing) {
+      return;
+    }
+    const before = characters(this.held);
+    const now = characters(value);
+    const differs = before.findIndex((character, at) => character !== now[at]);
+    const same = differs < 0 ? before.length : differs;
+    const added = now.slice(same).join("").replace(/\r?\n/g, "\r");
+    const text = DEL.repeat(before.length - same) + added;
+    this.held = value;
+    if (text) {
+      this.send(text);
+    }
+    if (value.endsWith("\n")) {
+      this.empties();
+    }
+  }
+
+  private empties(): void {
+    this.field.value = "";
+    this.held = "";
+  }
+}
+
+/** Whether an input method took `key`. */
+function isTaken({ isComposing, keyCode }: Key): boolean {
+  return isComposing || keyCode === TAKEN;
+}
+
+/** Whether `key` gives a character, and is no command. */
+function gives({ key, ctrlKey, altKey, metaKey }: Key): boolean {
+  return key.length === 1 && !ctrlKey && !altKey && !metaKey;
+}
