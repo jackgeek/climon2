@@ -5,7 +5,7 @@
 //!
 //! WREQ-18 at Contract: two builds of the same files give the same build,
 //! a changed file gives another, the bundle holds xterm.js 6.0.0 and its
-//! fit addon beside climon2's own code and nothing else, their licences
+//! two addons beside climon2's own code and nothing else, their licences
 //! are in the notices, and no source map is served. Every expectation is
 //! written here from the acceptance row, ADR 0021 and the packages' own
 //! files, never taken from the build under test.
@@ -153,11 +153,11 @@ fn wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another()
 }
 
 /// WREQ-18 (A4-5): beside climon2's own code, the script and the
-/// stylesheet hold xterm.js 6.0.0 and its fit addon and nothing else. The
-/// page names exactly those two packages, each at one exact version, and
+/// stylesheet hold xterm.js 6.0.0 and its fit and unicode11 addons and nothing
+/// else. The page names exactly those three packages, each at one exact version, and
 /// the lockfile holds no other.
 #[test]
-fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
+fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
     let built = built("bundle");
     let inputs = fs::read_to_string(built.folder.join("inputs.txt")).unwrap();
     let (own, packaged): (Vec<_>, Vec<_>) =
@@ -169,6 +169,7 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
             "src/code.ts",
             "src/connection.ts",
             "src/credential.ts",
+            "src/emulator.ts",
             "src/foreign.ts",
             "src/link.ts",
             "src/list.ts",
@@ -178,10 +179,14 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
             "src/name.ts",
             "src/pairing-page.ts",
             "src/pairing.ts",
+            "src/report.ts",
             "src/rows.ts",
+            "src/screen.ts",
             "src/secure.ts",
+            "src/showing.ts",
             "src/signin.ts",
             "src/store.ts",
+            "src/typed.ts",
             "src/versions.ts",
         ]
     );
@@ -189,6 +194,7 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
         packaged,
         [
             "node_modules/@xterm/addon-fit/lib/addon-fit.mjs",
+            "node_modules/@xterm/addon-unicode11/lib/addon-unicode11.mjs",
             "node_modules/@xterm/xterm/css/xterm.css",
             "node_modules/@xterm/xterm/lib/xterm.mjs",
         ]
@@ -201,15 +207,23 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
     };
     assert_eq!(version("@xterm/xterm"), "6.0.0");
     assert_eq!(version("@xterm/addon-fit"), "0.11.0");
+    assert_eq!(version("@xterm/addon-unicode11"), "0.9.0");
     assert_eq!(held(&installed), ["@xterm"]);
-    assert_eq!(held(&installed.join("@xterm")), ["addon-fit", "xterm"]);
+    assert_eq!(
+        held(&installed.join("@xterm")),
+        ["addon-fit", "addon-unicode11", "xterm"]
+    );
 
     let page = Path::new(CRATE).join("page");
     let manifest = fs::read_to_string(page.join("package.json")).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(
         manifest["dependencies"],
-        serde_json::json!({ "@xterm/addon-fit": "0.11.0", "@xterm/xterm": "6.0.0" })
+        serde_json::json!({
+            "@xterm/addon-fit": "0.11.0",
+            "@xterm/addon-unicode11": "0.9.0",
+            "@xterm/xterm": "6.0.0",
+        })
     );
     for absent in [
         "devDependencies",
@@ -225,9 +239,16 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
         .filter_map(|line| line.trim().strip_prefix('"')?.split_once("\": [\""))
         .map(|(_, rest)| rest.split_once('"').unwrap().0)
         .collect();
-    assert_eq!(locked, ["@xterm/addon-fit@0.11.0", "@xterm/xterm@6.0.0"]);
+    assert_eq!(
+        locked,
+        [
+            "@xterm/addon-fit@0.11.0",
+            "@xterm/addon-unicode11@0.9.0",
+            "@xterm/xterm@6.0.0",
+        ]
+    );
     // Each locked package states the hash of its archive.
-    assert_eq!(lock.matches("\"sha512-").count(), 2, "{lock}");
+    assert_eq!(lock.matches("\"sha512-").count(), 3, "{lock}");
 }
 
 /// A file of a package goes into the page only if it is pinned with its
@@ -343,7 +364,7 @@ fn wreq_18_the_source_map_is_built_and_not_served() {
 fn wreq_18_the_notices_hold_the_licences_of_what_the_page_includes() {
     let built = built("notices");
     let installed = built.folder.join("../page/node_modules");
-    for package in ["@xterm/xterm", "@xterm/addon-fit"] {
+    for package in ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-unicode11"] {
         let licence = fs::read_to_string(installed.join(package).join("LICENSE")).unwrap();
         assert!(licence.contains("Permission is hereby granted, free of charge"));
         assert!(

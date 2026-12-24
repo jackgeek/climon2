@@ -13,12 +13,14 @@ export const VIOLATION = 4007;
 const PONG = JSON.stringify({ type: "pong" });
 
 /** What the page uses of a WebSocket. */
-export type Wire = Pick<WebSocket, "send" | "close" | "onmessage" | "onclose">;
+export type Wire = Pick<WebSocket, "send" | "close" | "onmessage" | "onclose" | "binaryType">;
 
 /** What becomes of a connection. */
 export type Hearer = {
   /** A message with news came. */
   told(message: Exclude<Message, { type: "ping" | "pong" }>): void;
+  /** Terminal bytes came. Gives whether they may come now. */
+  bytes(data: Uint8Array): boolean;
   /** The connection is over. It is said once, and nothing is told after it. */
   lost(): void;
 };
@@ -29,6 +31,8 @@ const KNOWN = [
   "monitor",
   "sessions",
   "selection",
+  "show",
+  "result",
   "preferences",
   "browsers",
   "pairing",
@@ -40,7 +44,6 @@ const KNOWN = [
 /** The message `data` holds, or null when it is none that the page knows. */
 function read(data: string): Message | null {
   try {
-    // A binary message is no JSON either, once it is a string.
     const message = JSON.parse(data);
     return KNOWN.includes(message.type) ? message : null;
   } catch {
@@ -55,6 +58,21 @@ function take(message: Message, wire: Wire, hearer: Hearer): void {
   } else if (message.type !== "pong") {
     hearer.told(message);
   }
+}
+
+/**
+ * Takes what one message of `wire` holds: terminal bytes, or a text message.
+ * False when the protocol does not allow it.
+ */
+function taken(data: string | ArrayBuffer, wire: Wire, hearer: Hearer): boolean {
+  if (typeof data !== "string") {
+    return hearer.bytes(new Uint8Array(data));
+  }
+  const message = read(data);
+  if (message !== null) {
+    take(message, wire, hearer);
+  }
+  return message !== null;
 }
 
 /**
@@ -74,15 +92,13 @@ export function begin(wire: Wire, hello: string, hearer: Hearer): void {
     over();
   };
   let silence = setTimeout(end, SILENCE);
+  wire.binaryType = "arraybuffer";
   wire.onclose = over;
   wire.onmessage = ({ data }) => {
     clearTimeout(silence);
     silence = setTimeout(end, SILENCE);
-    const message = read(data);
-    if (message === null) {
+    if (!taken(data, wire, hearer)) {
       end(VIOLATION);
-    } else {
-      take(message, wire, hearer);
     }
   };
   wire.send(hello);

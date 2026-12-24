@@ -120,9 +120,10 @@ function notice(licences: string[]): string {
   const lines = [
     "climon2's web view: https://github.com/jackgeek/climon2",
     "",
-    "It includes xterm.js and its fit addon, unmodified, under the licences",
-    "below. xterm.js includes parts of Visual Studio Code, Copyright (c)",
-    "Microsoft Corporation, under the MIT License. The terminal's font is",
+    "It includes xterm.js, its fit addon and its unicode11 addon, unmodified,",
+    "under the licences below. xterm.js includes parts of Visual Studio Code,",
+    "Copyright (c) Microsoft Corporation, under the MIT License. The terminal's",
+    "font is",
     "JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors",
     "(https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font",
     "License, Version 1.1: https://openfontlicense.org",
@@ -210,6 +211,7 @@ async function main(): Promise<void> {
   const banner = notice([
     await licence("@xterm/xterm", pins),
     await licence("@xterm/addon-fit", pins),
+    await licence("@xterm/addon-unicode11", pins),
   ]);
   const script = await bundle("src/main.ts", banner);
   const sheet = await bundle("src/main.css", banner);

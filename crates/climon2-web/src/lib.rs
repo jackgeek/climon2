@@ -37,6 +37,8 @@ mod control;
 mod described;
 mod edit;
 mod filter;
+#[cfg(test)]
+mod filtered;
 mod heartbeat;
 mod hello;
 mod holder;

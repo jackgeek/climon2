@@ -52,12 +52,43 @@ export type Preferences = {
   phone_zoom: boolean;
 };
 
+/** What the web view shows. */
+export type Selection = {
+  type: "selection";
+  /** The session reference of the session it selected, if any. */
+  session: string | null;
+  /** What it draws in the session's place: the session itself for `live` alone. */
+  view: "none" | "live" | "history" | "placeholder" | "empty" | "too_large";
+  control: string | null;
+  message: string | null;
+  older_omitted: boolean;
+};
+
+/** A session to draw from the start. Its bytes follow in binary messages. */
+export type Show = {
+  type: "show";
+  /** The restoration number, above that of every earlier `show`. */
+  restoration: number;
+  session: string;
+  columns: number;
+  rows: number;
+};
+
+/** The one answer to a request. */
+export type Result = {
+  type: "result";
+  id: number;
+  error: { code: string; text: string | null } | null;
+};
+
 /** What the web monitor sends after `hello`. */
 export type Message =
   | { type: "setup" }
   | Monitor
   | Sessions
-  | { type: "selection" }
+  | Selection
+  | Show
+  | Result
   | Preferences
   // What the page does with these three comes with the Settings panel (#1360).
   | { type: "browsers" }
@@ -66,23 +97,33 @@ export type Message =
   | { type: "ping" }
   | { type: "pong" };
 
+/** A terminal's size, in cells. */
+export type Size = { columns: number; rows: number };
+
+/** How the web view presents its session. */
+export type Report = {
+  /** Whether the page can be seen. */
+  visible: boolean;
+  /** Whether it has the keyboard focus. */
+  focused: boolean;
+  presence: "covered" | "glanced" | "viewed";
+  /** The size it can show a session at. Null when it has no room for one. */
+  size: Size | null;
+  /** Whether it is scrolled back from the newest output. */
+  scrolled: boolean;
+  highlighted: string | null;
+};
+
 /**
  * The page's first message once it has signed in, from a page that the user
  * opened and that shows no session yet.
  */
-export function hello(visible: boolean, focused: boolean): string {
+export function hello(report: Report): string {
   return JSON.stringify({
     type: "hello",
     opened: "user",
     session: null,
     notification: null,
-    report: {
-      visible,
-      focused,
-      presence: "covered",
-      size: null,
-      scrolled: false,
-      highlighted: null,
-    },
+    report,
   });
 }

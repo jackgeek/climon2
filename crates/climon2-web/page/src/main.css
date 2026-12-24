@@ -96,13 +96,35 @@ body {
   list-style: none;
 }
 
+#sessions button {
+  width: 100%;
+  padding: 0.125rem 0.25rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+#sessions button[aria-current="true"] {
+  background: #2a2f3a;
+}
+
+#sessions button:focus-visible {
+  outline: 2px solid #7aa2f7;
+}
+
 #sessions[hidden] {
   display: none;
 }
 
+/* The terminal is as large as its session, which may be more than there is
+   room for until the session has taken a new size. */
 #terminal {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
 #terminal[hidden] {

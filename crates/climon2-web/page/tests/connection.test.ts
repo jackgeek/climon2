@@ -5,6 +5,7 @@ import { SILENCE, type Wire, begin } from "../src/connection";
 class Fake implements Wire {
   onmessage: Wire["onmessage"] = null;
   onclose: Wire["onclose"] = null;
+  binaryType: BinaryType = "blob";
   /** What was sent, `closed` and a close code, `lost`, and what was told. */
   readonly noted: unknown[] = [];
 
@@ -27,10 +28,15 @@ class Fake implements Wire {
   }
 }
 
-function begun(): Fake {
+/** A connection that has begun, on which terminal bytes may come when `showing`. */
+function begun(showing = false): Fake {
   const wire = new Fake();
   begin(wire, "hello", {
     told: (message) => wire.noted.push(message),
+    bytes(data) {
+      wire.noted.push(data);
+      return showing;
+    },
     lost: () => wire.noted.push("lost"),
   });
   expect(wire.since()).toEqual(["hello"]);
@@ -54,6 +60,8 @@ test("a state message is told, a ping is answered and a pong is not", () => {
     "monitor",
     "sessions",
     "selection",
+    "show",
+    "result",
     "preferences",
     "browsers",
     "pairing",
@@ -104,11 +112,26 @@ test("a socket that closes is lost at once and once", () => {
 });
 
 test("what is no message of the protocol closes with 4007", () => {
-  for (const data of ["", "{}", '{"type":"other"}', "null", new ArrayBuffer(1)]) {
+  for (const data of ["", "{}", '{"type":"other"}', "null"]) {
     const wire = begun();
     wire.hears(data);
     expect(wire.since()).toEqual([["closed", 4007], "lost"]);
     jest.advanceTimersByTime(60_000);
     expect(wire.since()).toEqual([]);
   }
+});
+
+test("a binary message is given as bytes, and closes with 4007 when none may come", () => {
+  const wire = begun(true);
+  expect(wire.binaryType).toBe("arraybuffer");
+  jest.advanceTimersByTime(14_999);
+  wire.hears(Uint8Array.of(123, 125).buffer);
+  expect(wire.since()).toEqual([Uint8Array.of(123, 125)]);
+  // It is a sign of life like any other.
+  jest.advanceTimersByTime(14_999);
+  expect(wire.since()).toEqual([]);
+
+  const early = begun();
+  early.hears(new ArrayBuffer(1));
+  expect(early.since()).toEqual([Uint8Array.of(0), ["closed", 4007], "lost"]);
 });

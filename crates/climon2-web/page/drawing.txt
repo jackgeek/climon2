@@ -5,3 +5,4 @@
 # Rust. One file a line, by its path here.
 src/main.ts
 src/pairing-page.ts
+src/screen.ts

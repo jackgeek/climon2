@@ -4,77 +4,119 @@
 // worker of such a program controls the page it reloads, or stops, and
 // does nothing else (foreign.ts). A browser that is not paired is then
 // shown the pairing page. A paired one signs in and is shown the web view:
-// so far the list of the user's sessions above an empty terminal that fills
-// the page, xterm.js with its fit addon in the shipped font. Everything else
-// a web view does arrives with later tickets of spec #1300.
+// so far the list of the user's sessions above the terminal that draws the
+// one they choose and takes what they type. Everything else a web view does
+// arrives with later tickets of spec #1300.
 //
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import type { Bytes } from "./bytes";
 import { type Wire, begin } from "./connection";
 import { credential, made } from "./credential";
+import { Emulator } from "./emulator";
 import { forget, removed } from "./foreign";
 import { Once, scanned } from "./link";
 import { draw } from "./list";
-import { hello } from "./messages";
+import { type Size, hello } from "./messages";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
 import { pairingPage } from "./pairing-page";
+import { Reports, reported, room } from "./report";
 import { Rows } from "./rows";
+import { opened } from "./screen";
 import { secured } from "./secure";
+import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
 
-const FONT = '"JetBrains Mono", monospace';
-
-/**
- * Opens a terminal in `host`, sized to it, and keeps it sized to it. Returns
- * what discards it, with everything it holds.
- */
-export function open(host: HTMLElement): () => void {
-  const terminal = new Terminal({ fontFamily: FONT, theme: { background: "#14161b" } });
-  const fit = new FitAddon();
-  terminal.loadAddon(fit);
-  terminal.open(host);
-  fit.fit();
-  const sized = new ResizeObserver(() => fit.fit());
-  sized.observe(host);
-  return () => {
-    sized.disconnect();
-    terminal.dispose();
-  };
-}
-
 const element = (id: string) => document.getElementById(id) as HTMLElement;
-/** Discards the terminal that is open, if one is. */
-let discard: (() => void) | undefined;
+/** Discards the terminal that is open, and what listens for it, if one is. */
+let discard = () => {};
 
 /**
- * Shows the web view, and lists in it the sessions that the web monitor
- * tells of on `wire`, on which the page has just answered its challenge.
- * `lost` is called once, when the connection is over; the rows stay as they
- * were.
+ * Shows the web view, and in it what the web monitor tells of on `wire`, on
+ * which the page has just answered its challenge: the list of the user's
+ * sessions, and the one the user chooses. `lost` is called once, when the
+ * connection is over; what the page shows stays as it was.
  */
 export function signedIn(wire: Wire, lost: () => void): void {
+  discard();
   const list = element("sessions");
   const host = element("terminal");
   element("pairing").hidden = true;
   host.hidden = false;
-  discard ??= open(host);
+
+  const send = (message: string | Bytes) => wire.send(message);
+  let size: Size | null = null;
+  let scrolled = false;
+  const report = () =>
+    reported({
+      visible: document.visibilityState === "visible",
+      focused: document.hasFocus(),
+      size,
+      scrolled,
+    });
+  const first = report();
+  const reports = new Reports(first, send);
+  const says = () => reports.now(report());
+
+  const emulator = new Emulator({
+    typed: (kind, input) => showing.typed(kind, input),
+    scrolled(back) {
+      scrolled = back;
+      says();
+    },
+  });
+  const showing = new Showing(send, emulator);
   const rows = new Rows();
-  begin(wire, hello(document.visibilityState === "visible", document.hasFocus()), {
+  let selected: string | null = null;
+  const listed = () =>
+    draw(list, rows.listed(), {
+      selected,
+      choose(session) {
+        showing.select(session);
+        emulator.terminal.focus();
+      },
+    });
+
+  begin(wire, hello(first), {
     told(message) {
-      if (message.type === "sessions") {
-        rows.take(message);
-        draw(list, rows.listed());
-        list.hidden = false;
+      switch (message.type) {
+        case "sessions":
+          rows.take(message);
+          listed();
+          list.hidden = false;
+          break;
+        case "selection":
+          selected = message.session;
+          listed();
+          showing.told(message);
+          break;
+        case "show":
+        case "result":
+          showing.told(message);
       }
     },
+    bytes: (data) => showing.bytes(data),
     lost,
   });
+
+  const close = opened(host, emulator, (fitted) => {
+    size = room(fitted);
+    says();
+  });
+  document.addEventListener("visibilitychange", says);
+  window.addEventListener("focus", says);
+  window.addEventListener("blur", says);
+  discard = () => {
+    document.removeEventListener("visibilitychange", says);
+    window.removeEventListener("focus", says);
+    window.removeEventListener("blur", says);
+    close();
+    discard = () => {};
+  };
 }
 
 /**
@@ -84,10 +126,9 @@ export function signedIn(wire: Wire, lost: () => void): void {
 function clear(): void {
   const list = element("sessions");
   list.hidden = true;
-  list.replaceChildren();
+  draw(list, [], { selected: null, choose() {} });
   element("terminal").hidden = true;
-  discard?.();
-  discard = undefined;
+  discard();
 }
 
 /** Shows that the page is out of date, and a button that loads it again. */
@@ -117,7 +158,7 @@ function page(): Page {
   const versions = new Versions({ storage: () => sessionStorage, reload, stop });
   let pairing: Pairing;
   const show = pairingPage(section, (code) => pairing.enter(code));
-  const opened: Page = {
+  const own: Page = {
     kept: async () => {
       const pair = await kept(indexedDB);
       return pair && credential(pair);
@@ -142,7 +183,7 @@ function page(): Page {
         },
         name: suggested(navigator.userAgent),
         show,
-        paired: (credential) => enter(opened, credential),
+        paired: (credential) => enter(own, credential),
       });
       section.hidden = false;
       show({ at: "entering", said: refused ? "revoked" : null });
@@ -155,7 +196,7 @@ function page(): Page {
     match: () => versions.match(),
     differ: () => versions.differ(),
   };
-  return opened;
+  return own;
 }
 
 if (document.getElementById("pairing")) {
@@ -176,9 +217,9 @@ if (document.getElementById("pairing")) {
         storage: () => sessionStorage,
       }).then((next) => {
         if (next === "start") {
-          const opened = page();
+          const own = page();
           forget(() => sessionStorage);
-          start(opened);
+          start(own);
         } else if (next === "reload") {
           location.reload();
         }
