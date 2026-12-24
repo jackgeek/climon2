@@ -880,3 +880,176 @@ fn drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input_under_vs_code(
         drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input(HostModel::VsCode);
     }
 }
+
+/// Whether the small drawer highlights the row of the session `name`
+/// alone among `names`, on a host that does not answer its colours: its
+/// name is reversed.
+fn lit(terminal: &Terminal, names: &[&str], name: &str) -> bool {
+    names.iter().all(|listed| {
+        let reversed = cell_of(terminal, listed)
+            .map(|(row, column)| terminal.cells(row)[column].rendition.inverse);
+        reversed == Some(listed == &name)
+    })
+}
+
+/// DRW-03 (Monitor, terminal-facing) on Windows: each key of the sessions
+/// drawer's table reaches the monitor as its own console record or
+/// sequence and does what the table says. In the small drawer Home, End,
+/// Up, Down, Page Up and Page Down move the highlight and switch nothing;
+/// typed characters, Backspace, Left and Right do nothing; `+` and `-`
+/// widen and narrow it; Delete asks about the highlighted row and Escape
+/// cancels; Enter switches to the highlighted row and gives the session
+/// the keys; `/` opens the sessions list, where Home, End, Left, Right and
+/// Backspace edit the search, the arrows and page keys move the highlight
+/// and Escape closes. No session reads any of it.
+fn drw_03_every_key_of_the_drawers_table_arrives_as_itself(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let names = ["Alpha", "Beta", "Gamma"];
+    // Each session's title is its name in small letters.
+    let titled = |name: &str| format!("\x1b]2;{}\x07READY", name.to_lowercase());
+    let ids = names.map(|name| look.reader(name, &titled(name)));
+    let mut terminal = look.monitor(model, Options::default());
+    look.until(&terminal, "controlled, ready session", |terminal| {
+        controlling(terminal) && cell_of(terminal, "READY").is_some()
+    });
+    let shown = *names.iter().find(|name| selected(&terminal, name)).unwrap();
+    terminal.send("\x13").unwrap();
+    look.until(&terminal, "small drawer with the keys", |terminal| {
+        terminal.screen().contains(DRAWER_KEYS) && lit(terminal, &names, shown)
+    });
+    let mut order = names;
+    order.sort_by_key(|name| cell_of(&terminal, name).unwrap().0);
+    let press = |terminal: &mut Terminal, key: Key| {
+        terminal.press(key, Modifiers::NONE).unwrap();
+    };
+    for (key, row) in [
+        (Key::Home, 0),
+        (Key::End, 2),
+        (Key::Up, 1),
+        (Key::Down, 2),
+        (Key::PageUp, 0),
+        (Key::PageDown, 2),
+    ] {
+        press(&mut terminal, key);
+        look.until(
+            &terminal,
+            &format!("{key:?} to move the highlight"),
+            |terminal| lit(terminal, &names, order[row]),
+        );
+    }
+    assert!(selected(&terminal, shown), "{}", terminal.screen());
+
+    terminal.type_text("q").unwrap();
+    for key in [Key::Backspace, Key::Left, Key::Right] {
+        press(&mut terminal, key);
+    }
+    terminal.type_text("+").unwrap();
+    look.until(&terminal, "a wider drawer", |_| {
+        look.preferences().contains("small_width = 31")
+    });
+    terminal.type_text("-").unwrap();
+    look.until(&terminal, "the drawer as wide as before", |_| {
+        look.preferences().contains("small_width = 30")
+    });
+
+    let asking = |terminal: &Terminal, name: &str| {
+        let asked = dialog::boxed(&terminal.screen(), " Delete session");
+        asked.is_some_and(|lines| lines[0] == name.to_lowercase())
+    };
+    press(&mut terminal, Key::Delete);
+    look.until(
+        &terminal,
+        "question about the highlighted row",
+        |terminal| asking(terminal, order[2]),
+    );
+    // Without the kitty keyboard protocol a lone Escape waits for the
+    // byte after it: Up, which the drawer then takes.
+    press(&mut terminal, Key::Escape);
+    press(&mut terminal, Key::Up);
+    look.until(&terminal, "the question cancelled", |terminal| {
+        !terminal.screen().contains("Delete session") && lit(terminal, &names, order[1])
+    });
+
+    let (key, target) =
+        [(Key::Home, order[0]), (Key::End, order[2])][usize::from(shown == order[0])];
+    press(&mut terminal, key);
+    press(&mut terminal, Key::Enter);
+    look.until(&terminal, "Enter to switch", |terminal| {
+        selected(terminal, target) && !terminal.screen().contains(DRAWER_KEYS)
+    });
+
+    terminal.send("\x13").unwrap();
+    look.until(&terminal, "small drawer with the keys", |terminal| {
+        terminal.screen().contains(DRAWER_KEYS)
+    });
+    terminal.type_text("/").unwrap();
+    support::drawer::wait_open(&mut terminal);
+    let searched = |terminal: &mut Terminal, text: &str| {
+        look.until(terminal, &format!("the search `{text}`"), |terminal| {
+            support::drawer::large(&terminal.screen()).is_some_and(|large| large.search == text)
+        });
+    };
+    terminal.type_text("ta").unwrap();
+    searched(&mut terminal, "ta");
+    press(&mut terminal, Key::Home);
+    terminal.type_text("e").unwrap();
+    searched(&mut terminal, "eta");
+    press(&mut terminal, Key::End);
+    press(&mut terminal, Key::Backspace);
+    searched(&mut terminal, "et");
+    press(&mut terminal, Key::Left);
+    press(&mut terminal, Key::Backspace);
+    searched(&mut terminal, "t");
+    press(&mut terminal, Key::Right);
+    press(&mut terminal, Key::Backspace);
+    searched(&mut terminal, "");
+    for (key, row) in [
+        (Key::PageDown, 2),
+        (Key::PageUp, 0),
+        (Key::Down, 1),
+        (Key::Up, 0),
+    ] {
+        press(&mut terminal, key);
+        look.until(
+            &terminal,
+            &format!("{key:?} to move the list's highlight"),
+            |terminal| {
+                let large = support::drawer::large(&terminal.screen());
+                large.is_some_and(|large| {
+                    let rows = &large.rows;
+                    rows.len() == 3
+                        && climon2_test_term::drawer::highlighted(terminal, &large)
+                            == [rows[row].at]
+                })
+            },
+        );
+    }
+    // The list came from the small drawer with the keys, which ignores
+    // the `q` that settles a lone Escape.
+    press(&mut terminal, Key::Escape);
+    terminal.type_text("q").unwrap();
+    support::drawer::wait_closed(&mut terminal);
+    assert!(selected(&terminal, target), "{}", terminal.screen());
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    for name in names {
+        assert_eq!(look.read(name), "", "what {name} read");
+    }
+    look.kill(&ids);
+}
+
+#[test]
+fn drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_windows_terminal() {
+    if !rerun_outside() {
+        drw_03_every_key_of_the_drawers_table_arrives_as_itself(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_vs_code() {
+    if !rerun_outside() {
+        drw_03_every_key_of_the_drawers_table_arrives_as_itself(HostModel::VsCode);
+    }
+}
