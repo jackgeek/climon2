@@ -61,6 +61,7 @@ use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod annotating;
 mod browsers;
+mod copying;
 mod counted;
 mod deleting;
 mod lingering;
@@ -177,6 +178,8 @@ struct Open {
     shows: showing::Shows,
     /// The paste it began, whose text has not come whole yet.
     paste: Option<pasting::Begun>,
+    /// The latest snapshot that it asked for.
+    copying: Option<copying::Run>,
     /// The cases of a policy violation it reported.
     violations: Seen,
 }
@@ -308,6 +311,7 @@ impl Open {
             passkey: passkeys::Begun::default(),
             shows: showing::Shows::on(line),
             paste: None,
+            copying: None,
             violations: Seen::default(),
         }
     }
@@ -336,6 +340,7 @@ impl Open {
             .shows(message)
             .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
+            .and_then(|message| self.copies(message))
             .and_then(|message| self.annotates(message))
             .and_then(|message| self.deletes(message))
             .and_then(|message| self.toasts(message))
@@ -507,7 +512,9 @@ impl Open {
             news.browsers,
             &toast,
         ];
-        self.told.next(news.shown, lists, &pairing, setup)
+        let told = self.told.next(news.shown, lists, &pairing, setup);
+        // After everything else there is to tell: a snapshot is long.
+        told.or_else(|| self.copied())
     }
 }
 
@@ -1106,6 +1113,23 @@ mod tests {
                     })],
                 },
                 Built {
+                    kind: "snapshot_take",
+                    request: |id| json!({ "type": "snapshot_take", "id": id, "session": "0b7c" }),
+                    before: |hall| {
+                        let view = hall.lines.asked()[0].view;
+                        let rows = crate::snapshot::tests::rows(1, "text");
+                        hall.lines.copy(view, "0b7c", std::sync::Arc::new(rows));
+                        hall.answers = Some(Ok(()));
+                    },
+                    fails: vec![
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                        ("too_large", |hall| hall.answers = Some(Err(Code::TooLarge))),
+                        ("no_room", |hall| hall.answers = Some(Err(Code::NoRoom))),
+                    ],
+                },
+                Built {
                     kind: "preference_set",
                     request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
                     before: |_| {},
@@ -1380,7 +1404,8 @@ mod tests {
         /// done, and those fields. The `result` of every other request,
         /// and of these when they were not done, holds its type, its
         /// number and its error, and nothing else.
-        const GIVES: [(&str, &[&str]); 2] = [
+        const GIVES: [(&str, &[&str]); 3] = [
+            ("snapshot_take", &["older_omitted"]),
             ("passkey_begin", &["challenge", "user", "exclude"]),
             ("notifications_key", &["key"]),
         ];

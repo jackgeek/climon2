@@ -51,7 +51,9 @@ fn printing(package: &Package, title: &str, rows: usize) -> String {
     session_text(title);
     session_text("on on on");
     let home = package.isolation.home();
-    let all: Vec<String> = (1..=rows).map(|number| row(title, number) + "\r\n").collect();
+    let all: Vec<String> = (1..=rows)
+        .map(|number| row(title, number) + "\r\n")
+        .collect();
     fs::write(home.join(format!("{title}.rows")), all.concat()).unwrap();
     kept(
         package,
@@ -86,7 +88,10 @@ fn lines(parts: &[Value], id: u64) -> Vec<String> {
         for row in rows {
             let row = row.as_object().unwrap();
             assert_eq!(row.keys().collect::<Vec<_>>(), ["text", "wrapped"]);
-            lines.last_mut().unwrap().push_str(row["text"].as_str().unwrap());
+            lines
+                .last_mut()
+                .unwrap()
+                .push_str(row["text"].as_str().unwrap());
             if row["wrapped"] == false {
                 lines.push(String::new());
             }
@@ -114,7 +119,10 @@ fn reads(page: &mut Page, id: u64, first: usize) -> (Vec<String>, Value) {
 
 /// The lines of `all` that hold anything.
 fn said(all: &[String]) -> Vec<&str> {
-    all.iter().map(String::as_str).filter(|line| !line.is_empty()).collect()
+    all.iter()
+        .map(String::as_str)
+        .filter(|line| !line.is_empty())
+        .collect()
 }
 
 fn refused(code: &str) -> Value {
@@ -140,7 +148,9 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
     page.draws(&format!("Alpha-{ROWS} "));
 
     page.asks_snapshot(2, &alpha);
-    page.until("eight parts", |page| page.parts.len() == UNACKNOWLEDGED_MOST);
+    page.until("eight parts", |page| {
+        page.parts.len() == UNACKNOWLEDGED_MOST
+    });
     page.caught_up();
     says(&package, "Alpha", "said meanwhile");
     page.until("what Alpha says", |page| page.shows("said meanwhile"));
@@ -149,16 +159,24 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
     page.asks_snapshot(4, &alpha);
     assert_eq!(page.result(4), refused("busy"));
     page.caught_up();
-    assert_eq!(page.parts.len(), UNACKNOWLEDGED_MOST, "none is acknowledged");
+    assert_eq!(
+        page.parts.len(),
+        UNACKNOWLEDGED_MOST,
+        "none is acknowledged"
+    );
     assert!(!page.is_answered(2));
 
     // One acknowledgement stands for all of them, and makes room for as many.
     page.acknowledges_part(2, 7);
-    page.until("eight more", |page| page.parts.len() == 2 * UNACKNOWLEDGED_MOST);
+    page.until("eight more", |page| {
+        page.parts.len() == 2 * UNACKNOWLEDGED_MOST
+    });
     page.caught_up();
     assert_eq!(page.parts.len(), 2 * UNACKNOWLEDGED_MOST);
     page.acknowledges_part(2, 8);
-    page.until("the next", |page| page.parts.len() == 2 * UNACKNOWLEDGED_MOST + 1);
+    page.until("the next", |page| {
+        page.parts.len() == 2 * UNACKNOWLEDGED_MOST + 1
+    });
     page.caught_up();
     assert_eq!(page.parts.len(), 2 * UNACKNOWLEDGED_MOST + 1);
     let mut number = 9;
@@ -194,7 +212,9 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
     page.caught_up();
     assert_eq!(page.parts, [Value::Null; 0], "none is resumed");
     page.asks_snapshot(2, &alpha);
-    page.until("eight parts", |page| page.parts.len() == UNACKNOWLEDGED_MOST);
+    page.until("eight parts", |page| {
+        page.parts.len() == UNACKNOWLEDGED_MOST
+    });
     page.acknowledges_part(2, 8);
     let closed = loop {
         let Heard::Frame(frame) = page.view.hear() else {
@@ -207,7 +227,10 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
     assert_eq!(closed, VIOLATION);
 
     let log = web.log();
-    assert!(!log.contains("on on on") && !log.contains("said meanwhile"), "{log}");
+    assert!(
+        !log.contains("on on on") && !log.contains("said meanwhile"),
+        "{log}"
+    );
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     ends(&package, "Alpha");
     package.assert_clean();
@@ -266,14 +289,15 @@ fn wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows() {
     assert_eq!(page.result(3), refused("unavailable"));
 
     page.asks_snapshot(4, &alpha);
-    page.until("eight parts", |page| page.parts.len() == UNACKNOWLEDGED_MOST);
+    page.until("eight parts", |page| {
+        page.parts.len() == UNACKNOWLEDGED_MOST
+    });
     let mut other = Page::open(&browser, SIZE.0, SIZE.1);
     assert_eq!(other.selects(1, &alpha), Value::Null);
     other.draws(&format!("Alpha-{ROWS} "));
     page.loses(&alpha);
-    // It is asked for no more: whatever it acknowledges, no part comes.
-    page.acknowledges_part(4, 7);
     assert_eq!(page.result(4), refused("unavailable"));
+    page.acknowledges_part(4, 7);
     page.caught_up();
     assert_eq!(page.parts.len(), UNACKNOWLEDGED_MOST);
     page.asks_snapshot(5, &alpha);

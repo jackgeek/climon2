@@ -60,6 +60,7 @@ use crate::{
         Ask, Asked, Drew, Exchange, How, Kind, Listed, NO_SELECTION, Page, Pasted, Presence,
         Report, Request, Show, Typed, Viewing,
     },
+    snapshot::Snapshot,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -271,6 +272,10 @@ pub(super) trait Sessions {
 
     /// The web view of `holder`, and no other, is to say `text` in a toast.
     fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
+
+    /// The screen and history of the session of `holder` as plain text, of
+    /// `limit` bytes at most (`copying`).
+    fn snapshot(&self, holder: Self::Holder, limit: usize) -> Result<Snapshot, Refusal>;
 
     /// A restoration of the session of `holder` in `budget` bytes at
     /// most. What the session takes from now on is [`Heard`] after it.
@@ -807,6 +812,7 @@ impl<H: Copy + Eq> Viewers<H> {
             if viewer.screen.is_none() {
                 exchange.withdraw(*view);
             }
+            exchange.copies_of(*view, standing.copied());
         }
     }
 
@@ -853,7 +859,7 @@ impl<H: Copy + Eq> Viewers<H> {
                 self.connects(view, ask, sessions, exchange);
             }
             Ask::Request(request) => {
-                let answer = self.requested(view, holder, request, sessions);
+                let answer = self.requested(view, holder, request, sessions, exchange);
                 self.releases(sessions, exchange);
                 answer
                     .into_iter()
@@ -909,11 +915,13 @@ impl<H: Copy + Eq> Viewers<H> {
         holder: H,
         request: Request,
         sessions: &mut S,
+        exchange: &Exchange,
     ) -> Option<Answer> {
         let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
             Request::OfSelected(act, session) => self.acts(view, holder, act, &session, sessions),
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
+            Request::Snapshot(session) => self.copies(view, holder, &session, sessions, exchange),
             Request::Listed(listed) => return self.listed(holder, listed, sessions),
         };
         Some(answer)
@@ -1189,6 +1197,9 @@ pub(super) mod tests {
         pub(in crate::library) looks: bool,
         /// The number of the toast that is for each holder.
         pub(in crate::library) toasts: BTreeMap<u32, u64>,
+        /// The snapshot that any holder is given. None is refused for want
+        /// of room.
+        pub(in crate::library) snapshot: Option<Snapshot>,
     }
 
     impl Played {
@@ -1366,6 +1377,14 @@ pub(super) mod tests {
 
         fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {
             self.log.push(format!("notice {holder} {text}"));
+        }
+
+        fn snapshot(&self, _: u32, limit: usize) -> Result<Snapshot, Refusal> {
+            assert_eq!(limit, BUDGET);
+            self.snapshot.clone().ok_or(Refusal {
+                code: Code::NoRoom,
+                text: None,
+            })
         }
 
         fn restoration(&mut self, holder: u32, budget: usize) -> Result<Restored, Unrestored> {

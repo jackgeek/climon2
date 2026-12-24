@@ -29,6 +29,7 @@ use std::{
 
 mod away;
 mod coming;
+mod copied;
 mod room;
 mod stopping;
 mod toasts;
@@ -134,6 +135,9 @@ pub(crate) enum Request {
     OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
+    /// `snapshot_take` for this session reference. When that is done the
+    /// snapshot is there (`copied`).
+    Snapshot(String),
     /// It is about any session that is listed, whether the web view shows it
     /// or not.
     Listed(Listed),
@@ -256,8 +260,11 @@ struct Slot {
     /// view begins with none.
     toast: String,
     /// The answer to its `session_select`, `session_take_control`,
-    /// `paste`, `annotations_set` or `session_delete`, until the loop takes it.
+    /// `paste`, `annotations_set`, `session_delete` or `snapshot_take`,
+    /// until the loop takes it.
     answer: Option<Answer>,
+    /// The snapshot that the loop sends it (`copied`).
+    snapshot: Option<copied::Copied>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
     discarded: Option<()>,
@@ -281,6 +288,7 @@ impl Slot {
             selection: NO_SELECTION.to_owned(),
             toast: String::new(),
             answer: None,
+            snapshot: None,
             discarded: None,
             show: None,
             restoration: Queue::default(),

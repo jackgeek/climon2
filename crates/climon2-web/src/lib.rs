@@ -74,6 +74,7 @@ mod setup;
 mod showing;
 mod signin;
 mod site;
+mod snapshot;
 mod socket;
 mod standing;
 mod start;

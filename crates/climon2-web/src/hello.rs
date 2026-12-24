@@ -1,6 +1,7 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
 //! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
+//! `snapshot_take` with its `part_ack`,
 //! `annotations_set`, `session_delete`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
@@ -71,6 +72,18 @@ pub(crate) enum Message {
         restoration: u32,
     },
     Part(Part),
+    /// A request for the screen and history of the session with the
+    /// session reference `session`, as plain text in parts.
+    SnapshotTake {
+        id: u64,
+        session: String,
+    },
+    /// The web view took the part `number` of what the request `id` gives,
+    /// and every one before it.
+    PartAck {
+        id: u64,
+        number: u32,
+    },
     /// A request to save one field of a session's annotations.
     AnnotationsSet(AnnotationsSet),
     /// A request to delete the session with the session reference
@@ -398,6 +411,8 @@ pub(crate) mod tests {
             "session_take_control",
             "paste",
             "part",
+            "snapshot_take",
+            "part_ack",
             "annotations_set",
             "session_delete",
             "preference_set",
