@@ -7,7 +7,9 @@
 // It writes into the folder:
 //
 //   site/          every file the web monitor serves, each at its path, and
-//                  beside a text file its Brotli (.br) and gzip (.gz) copies
+//                  beside a text file its Brotli (.br) and gzip (.gz) copies.
+//                  The document states the integrity hash of the script and
+//                  of the stylesheet
 //   files.txt      the served paths, one a line; the document is `/`
 //   build.txt      the build: a hash of the served files
 //   inputs.txt     every file that went into the script and the stylesheet
@@ -70,6 +72,29 @@ export function linked(text: string, names: Names): string {
     }
     return path;
   });
+}
+
+/** The integrity hash of `bytes`, as a document states it: SHA-384 in base64. */
+export function integrity(bytes: Bytes): string {
+  return `sha384-${createHash("sha384").update(bytes).digest("base64")}`;
+}
+
+/**
+ * `document` with the integrity hash of each of `files`, a served path to
+ * its bytes, stated wherever the document names that path, so that a
+ * browser refuses any other bytes there. A document that does not load one
+ * of them fails the build.
+ */
+export function vouched(document: string, files: Served): string {
+  let stated = document;
+  for (const [path, bytes] of files) {
+    const named = `"${path}"`;
+    if (!stated.includes(named)) {
+      throw new Error(`src/index.html does not load ${path.replace(/\.[0-9a-f]+(\.\w+)$/, "$1")}`);
+    }
+    stated = stated.replaceAll(named, `${named} integrity="${integrity(bytes)}"`);
+  }
+  return stated;
 }
 
 /** The pinned files of `pins/xterm.txt`: path below node_modules to hash. */
@@ -233,12 +258,19 @@ async function main(): Promise<void> {
   for (const source of STATIC) {
     asset(basename(source), await readFile(source));
   }
-  asset("main.js", script.bytes);
-  asset("main.css", encoder.encode(linked(new TextDecoder().decode(sheet.bytes), names)));
+  // The two files that the document vouches for.
+  const code: Served = new Map();
+  for (const [name, bytes] of [
+    ["main.js", script.bytes],
+    ["main.css", encoder.encode(linked(new TextDecoder().decode(sheet.bytes), names))],
+  ] as const) {
+    asset(name, bytes);
+    code.set(hashedPath(name, bytes), bytes);
+  }
   served.set("/manifest.webmanifest", await text("src/manifest.webmanifest"));
   // The build is a hash of the document as written here, before it states
   // the build itself.
-  const document = new TextDecoder().decode(await text("src/index.html"));
+  const document = vouched(new TextDecoder().decode(await text("src/index.html")), code);
   if (!document.includes(BUILD_SLOT)) {
     throw new Error(`src/index.html has no ${BUILD_SLOT}`);
   }

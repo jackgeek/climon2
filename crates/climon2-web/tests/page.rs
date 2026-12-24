@@ -356,6 +356,79 @@ fn a_reference_to_a_file_the_page_lacks_fails_the_build() {
     );
 }
 
+/// The integrity hash of `bytes` as a document states it: SHA-384, in
+/// base64 (Subresource Integrity).
+fn integrity(bytes: &[u8]) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha384};
+    format!("sha384-{}", STANDARD.encode(Sha384::digest(bytes)))
+}
+
+/// The tags of `document` that begin with `<name `, each up to its `>`.
+fn tags<'a>(document: &'a str, name: &str) -> Vec<&'a str> {
+    let opening = format!("<{name} ");
+    let begun = document.split(opening.as_str()).skip(1);
+    begun.map(|tag| tag.split('>').next().unwrap()).collect()
+}
+
+/// The value of the attribute `name` of `tag`.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let (_, value) = tag.split_once(&format!("{name}=\""))?;
+    value.split('"').next()
+}
+
+/// WREQ-14 at Contract (A14): the document loads one script and one
+/// stylesheet, and states for each the hash of exactly the bytes that are
+/// served at its path. It loads no other script or stylesheet, and has
+/// none written into it.
+#[test]
+fn wreq_14_the_document_states_the_hash_of_its_script_and_its_stylesheet() {
+    let built = built("integrity");
+    let document = fs::read_to_string(built.file("/")).unwrap();
+    let scripts = tags(&document, "script");
+    let links = tags(&document, "link");
+    let sheets: Vec<&&str> = links
+        .iter()
+        .filter(|link| attribute(link, "rel") == Some("stylesheet"))
+        .collect();
+    let ([script], [sheet]) = (scripts.as_slice(), sheets.as_slice()) else {
+        panic!("not one script and one stylesheet: {scripts:?} {sheets:?}");
+    };
+    for (tag, names, ending) in [(script, "src", ".js"), (*sheet, "href", ".css")] {
+        let path = attribute(tag, names).expect("a path");
+        assert!(path.starts_with("/assets/main.") && path.ends_with(ending));
+        let served = fs::read(built.file(path)).unwrap();
+        assert_eq!(attribute(tag, "integrity"), Some(&*integrity(&served)));
+    }
+    assert_eq!(document.matches("<script").count(), 1);
+    assert_eq!(document.matches("<style").count(), 0);
+    assert_eq!(document.matches("integrity=").count(), 2);
+}
+
+/// A14: a document that does not load the script or the stylesheet
+/// fails the build, so none is built that vouches for neither.
+#[test]
+fn a_document_without_its_script_or_its_stylesheet_fails_the_build() {
+    for (name, tag, file) in [
+        (
+            "no-script",
+            "<script type=\"module\" src=\"/assets/main.js\"></script>",
+            "main.js",
+        ),
+        (
+            "no-sheet",
+            "<link rel=\"stylesheet\" href=\"/assets/main.css\">",
+            "main.css",
+        ),
+    ] {
+        let changed = Changed::new(name);
+        changed.replace("src/index.html", tag, "");
+        let refused = changed.build(&xterm_pin()).unwrap_err().to_string();
+        let expected = format!("src/index.html does not load /assets/{file}");
+        assert!(refused.contains(&expected), "{refused}");
+    }
+}
+
 /// WREQ-18 (A6): the script's source map is a build output that is not
 /// among the served files, and no served file points at one.
 #[test]
