@@ -132,7 +132,12 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   reading and H, after a link's step at that reading left the link
   established, H being when the link last heard a unit (#807), and
   `test hook: long timers kept at N ms` once the relay has looked at the
-  minute and the day at that reading and written what was due. The file's forms
+  minute and the day at that reading and written what was due. Of a
+  session stream whose events wait it says `test hook: session stream kept
+  at N ms, waiting for credit since S ms`, or `for room`: a wait for room
+  ends as the socket takes the link's bytes, and the next begins afresh, so
+  a test moves the clock for a flood that is read only once it waits for
+  credit (#2180). The file's forms
   are `climon2-platform`'s `hook_clock.rs`. In a test build
   `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
   relay's wall clock there for good: the event lines, the log's UTC times

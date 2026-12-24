@@ -53,8 +53,8 @@ use std::{
 use support::{
     Package,
     falling::{
-        Dialled, STALL_MS, Seeded, asking, dialling_listing, falls_behind_again, monitor_process,
-        relay_limits,
+        Dialled, Reader, STALL_MS, Seeded, asking, dialling_listing, falls_behind_again,
+        monitor_process, relay_limits,
     },
     kill_session,
     pair::{RelayHome, StillLinks, hub_monitor_in, leave, pair, rename, says, times},
@@ -121,15 +121,14 @@ fn controlled() -> Value {
 }
 
 /// In a test build, moves the still `clock` of the relay in the home
-/// `relay` until the `nth`
-/// stream of `flood` has fallen behind, at the millisecond its events
-/// have waited three quarters of `deadlines.delivery_stall_ms`
-/// ([`falls_behind_again`]). Then, and against a release archive in real
-/// time, waits until the relay has ended that stream: it has left the
-/// session by then.
+/// `relay` until the `nth` stream of `flood` has fallen behind, at the
+/// millisecond its events have waited for credit for three quarters of
+/// `deadlines.delivery_stall_ms` ([`falls_behind_again`]). Then, and
+/// against a release archive in real time, waits until the relay has ended
+/// that stream: it has left the session by then.
 fn left_behind(relay: &Package, clock: Option<&StillClock>, flood: &str, nth: usize) {
     if let Some(clock) = clock {
-        falls_behind_again(relay, clock, flood, nth);
+        falls_behind_again(relay, clock, (flood, nth), Reader::Reads);
     }
     let ended = format!("session stream ended session={flood} ");
     says(relay, "relay-", &ended, nth);
@@ -146,9 +145,11 @@ fn local_process(package: &Package) -> Pid {
 /// controls Flood. A local monitor on the relay's machine shows Other, so
 /// its connection to Flood is a passive one. Both monitors are then
 /// stopped: the hub monitor reads nothing and grants no credit, as over a
-/// link that carries nothing, and the local monitor can do nothing about
-/// what the session daemon makes of its connection. Flood floods, and its
-/// stream falls behind.
+/// link that carries nothing. Its event queue is the least a monitor may
+/// have, 16 KiB, which the sockets take whole, so the stream's events wait
+/// for credit in the end, not for a socket nobody reads. The local monitor
+/// can do nothing about what the session daemon makes of its connection.
+/// Flood floods, and its stream falls behind.
 ///
 /// The relay yields Flood before it leaves it, so the session daemon
 /// promotes nobody: Flood has no attachment and no controller. A relay
@@ -171,7 +172,12 @@ fn lim_15_a_controlled_stream_that_falls_behind_is_yielded_before_it_is_left() {
     state_is(&relay.package, &flooded, &free());
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
-    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
+    let least = json!({"limits": {
+        "payload": {"wire_frame_bytes": 16_384, "metadata_record_bytes": 4096},
+        "queues": {"event_bytes": 16_384, "progress_bytes": 8192},
+        "transfer": {"chunk_bytes": 4096},
+    }});
+    let mut monitor = hub_monitor_in(&hub, least, &links.monitor());
     enter(&mut monitor, "Flood");
     state_is(&relay.package, &flooded, &controlled());
 
