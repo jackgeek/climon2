@@ -367,6 +367,11 @@ same universal archive. Published archives are built on Apple Silicon, by the
   builds are made on Ubuntu 24.04, not Arch, to set the lowest glibc version
   they need.
 
+Every archive also holds `THIRD-PARTY-LICENSES.txt`, the licences of the crates
+built into it. `dist` makes it, and
+[Third-party licences](distribution.md#third-party-licences) says what to do
+when a new crate fails its check.
+
 Both builds keep the packages without test hooks apart. They write the
 platform's archive, a stamped `install.sh` and `SHA256SUMS` to `target/dist/`.
 Each version folder also holds the client library: `libclimon2_client.dylib`

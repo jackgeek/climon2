@@ -1,0 +1,190 @@
+use super::*;
+use serde_json::json;
+
+const MIT: &str = "Copyright 2020 A Holder\n\nPermission is hereby granted, free of charge, to any\n\
+                   person obtaining a copy of this software\n";
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+}
+
+/// Whether `text` lists a crate `name` at some version.
+fn names(text: &str, name: &str) -> bool {
+    text.lines().any(|line| {
+        let version = line
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(' '));
+        version.is_some_and(|version| version.starts_with(|first: char| first.is_ascii_digit()))
+    })
+}
+
+/// #2084: the check that every crate in every archive has its licence text,
+/// whichever system runs it, so a new dependency without one fails a pull
+/// request.
+#[test]
+fn every_archive_has_the_licence_text_of_each_crate_built_into_it() {
+    use release::{LINUX_TARGETS, MACOS_TARGETS, PACKAGES, WINDOWS_PACKAGES, WINDOWS_TARGET};
+    let make = |packages, targets| text(root(), packages, targets).unwrap();
+    let linux = make(PACKAGES, LINUX_TARGETS);
+    let macos = make(PACKAGES, MACOS_TARGETS);
+    let windows = make(WINDOWS_PACKAGES, &[WINDOWS_TARGET]);
+    for text in [&linux, &macos, &windows] {
+        for shipped in ["ratatui", "serde", "sha2", "tracing"] {
+            assert!(names(text, shipped), "{shipped}");
+        }
+        // A procedural macro and what it needs, a build and a test dependency.
+        for tool in ["serde_derive", "syn", "autocfg", "saphyr-parser"] {
+            assert!(!names(text, tool), "{tool}");
+        }
+        assert!(!text.contains("climon2-core"));
+    }
+    for (name, on) in [
+        ("nix", [true, true, false]),
+        ("windows-sys", [false, false, true]),
+    ] {
+        assert_eq!([&linux, &macos, &windows].map(|text| names(text, name)), on);
+    }
+    assert_eq!(linux, make(PACKAGES, LINUX_TARGETS));
+}
+
+#[test]
+fn the_file_shows_no_path_of_the_machine_and_only_lf_line_endings() {
+    let text = text(root(), release::PACKAGES, release::LINUX_TARGETS).unwrap();
+    assert!(!text.contains('\r'));
+    assert!(!text.contains(root().to_str().unwrap()));
+    assert!(!text.contains(".cargo"));
+}
+
+/// A crate's folder in `scratch` that holds `files`, and its metadata.
+fn package(scratch: &Path, licence: &str, files: &[(&str, &str)]) -> Value {
+    let folder = scratch.join("crate");
+    for (name, text) in files {
+        let path = folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    json!({"license": licence, "manifest_path": folder.join("Cargo.toml")})
+}
+
+fn sample() -> Crate {
+    Crate {
+        name: "sample".into(),
+        version: "1.2.3".into(),
+    }
+}
+
+/// `licensed` on a crate that declares `licence` and holds `files`, with
+/// `supplied` as the text the repository supplies, rendered.
+fn made(licence: &str, files: &[(&str, &str)], supplied: Option<&str>) -> Result<String, String> {
+    let scratch = tempfile::tempdir().unwrap();
+    let package = package(scratch.path(), licence, files);
+    if let Some(text) = supplied {
+        fs::write(scratch.path().join("sample-1.2.3.txt"), text).unwrap();
+    }
+    licensed(&package, &sample(), scratch.path())
+        .map(|licensed| render(&[(sample(), licensed)].into()))
+        .map_err(|error| error.to_string())
+}
+
+fn refused(licence: &str) -> Result<String, String> {
+    Err(format!(
+        "sample 1.2.3 ships no full text of its licence, {licence}. If it does and the licence \
+         is new here, add its words to FULL_TEXTS in xtask/src/licences.rs. If not, put the text \
+         its upstream repository has in pins/crate-licences/sample-1.2.3.txt, under a first line \
+         `Source: https://…`"
+    ))
+}
+
+#[test]
+fn a_crate_without_the_full_text_of_its_licence_is_refused() {
+    let source = ("src/license.rs", MIT);
+    assert_eq!(made("MIT", &[source], None), refused("MIT"));
+    // A file that only names the licence, as typenum's `LICENSE` does.
+    let stub = ("LICENSE", "MIT OR Apache-2.0");
+    assert_eq!(
+        made("MIT OR Apache-2.0", &[stub], None),
+        refused("MIT OR Apache-2.0")
+    );
+    let one = ("LICENSE", MIT);
+    assert_eq!(
+        made("(MIT OR Apache-2.0) AND Unicode-3.0", &[one], None),
+        refused("Unicode-3.0")
+    );
+    // A licence whose words the check does not know yet.
+    let list = ("LICENSE", "Community Data License Agreement");
+    assert_eq!(
+        made("CDLA-Permissive-2.0", &[list], None),
+        refused("CDLA-Permissive-2.0")
+    );
+}
+
+#[test]
+fn a_supplied_text_stands_in_and_names_its_source() {
+    let source = "https://example.invalid/LICENSE";
+    let text = made("MIT", &[], Some(&format!("Source: {source}\n\n{MIT}"))).unwrap();
+    assert!(text.contains(&format!("\nsample 1.2.3\n    MIT\n    {source}: text 1\n")));
+    assert!(text.ends_with(&format!("\nText 1\n\n{MIT}")), "{text}");
+    let error = made("MIT", &[], Some(MIT)).unwrap_err();
+    assert!(
+        error.ends_with("sample-1.2.3.txt does not begin with a line `Source: https://…`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn every_text_of_a_crate_is_kept_once_and_with_lf_line_endings() {
+    let crlf = format!("\u{feff}{}", MIT.replace('\n', "\r\n"));
+    let files = [
+        ("LICENSE-MIT", MIT),
+        ("COPYRIGHT", "Copyright 2020 A Holder"),
+        ("src/theirs/License.txt", crlf.as_str()),
+        ("LICENSES/Other.txt", "Other terms"),
+    ];
+    let text = made("MIT/Apache-2.0", &files, None).unwrap();
+    let list = "\nsample 1.2.3\n    MIT/Apache-2.0\n    COPYRIGHT: text 1\n    \
+                LICENSE-MIT: text 2\n    LICENSES/Other.txt: text 3\n    \
+                src/theirs/License.txt: text 2\n";
+    assert!(text.contains(list), "{text}");
+    assert_eq!(text.matches("Permission is hereby granted").count(), 1);
+}
+
+/// Cargo's message that it compiled `id` into the file `path`.
+fn message(id: &str, path: &Path) -> String {
+    json!({"reason": "compiler-artifact", "package_id": id, "filenames": [path]}).to_string() + "\n"
+}
+
+#[test]
+fn a_crate_the_build_compiled_must_be_in_the_file() {
+    let target = Path::new("build").join("target");
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
+    let messages = [
+        message(
+            &format!("{registry}#sample@1.2.3"),
+            &target.join("libsample.rlib"),
+        ),
+        // For the build host, the workspace's own, and no file at all.
+        message(
+            &format!("{registry}#syn@2.0.0"),
+            Path::new("build/release/libsyn.rlib"),
+        ),
+        message(
+            "path+file:///w/crates/climon2-core#0.1.0",
+            &target.join("libcore.rlib"),
+        ),
+        "{\"reason\":\"build-finished\",\"success\":true}\n".into(),
+    ]
+    .concat();
+    let text = made("MIT", &[("LICENSE", MIT)], None).unwrap();
+    verify(&text, &messages, &target).unwrap();
+    let other = text.replace("sample 1.2.3", "sample 1.2.30");
+    assert_eq!(
+        verify(&other, &messages, &target).unwrap_err().to_string(),
+        "THIRD-PARTY-LICENSES.txt lacks sample 1.2.3, which the release build compiled"
+    );
+    let elsewhere = Path::new("elsewhere");
+    assert_eq!(
+        verify(&text, &messages, elsewhere).unwrap_err().to_string(),
+        "the build reported no third-party crate in elsewhere"
+    );
+}

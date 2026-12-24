@@ -145,26 +145,13 @@ fn work(home: &Home) -> PathBuf {
 /// Starts a kept session running [`WATCHED`] as `name`, and returns
 /// its id.
 fn kept(package: &Package, home: &Home, pwsh: &Path, name: &str) -> String {
-    let output =
-        climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
-            .args(["exec", "--detached"])
-            .arg(pwsh)
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ])
-            .arg(work(home).join("watched.ps1"))
-            .arg(name)
-            .arg(work(home))
-            .env("CLIMON2_HOME", home.home())
-            .env("LOCALAPPDATA", home.local())
-            .output()
-            .unwrap();
-    assert!(output.status.success(), "{output:?}\n{}", home.logs());
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let work = work(home);
+    home.detached(
+        &package.launcher(),
+        pwsh,
+        &work.join("watched.ps1"),
+        &[name.as_ref(), work.as_os_str()],
+    )
 }
 
 /// Makes `name`'s program report `state` next.

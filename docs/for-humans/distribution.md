@@ -34,7 +34,8 @@ need no shared library beyond glibc's. Outputs go to `target/dist`:
 - `install.sh`, stamped with that exact version.
 - `SHA256SUMS`, covering both files.
 
-Each archive contains the installer `install`, launcher `c2`, license,
+Each archive contains the installer `install`, launcher `c2`, license
+(`LICENSE`), the licences of the third-party crates (`THIRD-PARTY-LICENSES.txt`),
 README and `<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor,climon2-relay}`
 plus the client library, `libclimon2_client.dylib` on macOS or
 `libclimon2_client.so` on Linux.
@@ -42,6 +43,31 @@ There are no test fixtures or Cargo dependencies inside the archive.
 The build lists the finished archive and fails unless it holds exactly these
 files, in one folder named `climon2-<version>-macos-universal` or
 `climon2-<version>-linux-x86_64-gnu`.
+
+### Third-party licences
+
+`cargo xtask dist` makes `THIRD-PARTY-LICENSES.txt` afresh for each archive. It
+names each third-party crate built into the archive's programs, with its
+version, the licence it declares, and the licence texts and copyright notices
+the crate ships. The Windows zip holds one too.
+
+- **Which crates.** The normal dependencies of the shipped packages, resolved
+  from `Cargo.lock` for the archive's own targets; the macOS file covers both
+  architectures. Test and build dependencies are left out, and so are
+  procedural macros, which run in the compiler. The Rust standard library is
+  not a crate in `Cargo.lock`, so the file does not cover it.
+- **The same each time.** The file depends only on `Cargo.lock` and the
+  repository. It holds no path, date or host name.
+- **What fails.** Making the file fails if a crate ships no full text of its
+  licence. The tests of `xtask` make all three archives' files on every system,
+  so a pull request that adds such a crate fails. `dist` also fails if Cargo
+  compiled a crate into the programs that the file does not name.
+
+If a crate ships no full text, put the one from the crate's own upstream
+repository in `pins/crate-licences/<name>-<version>.txt`, under a first line
+`Source: https://…` that says where it came from. Never write one yourself. A
+licence the check has not met also needs a line in the list `FULL_TEXTS` in
+`xtask/src/licences.rs`.
 
 ## Installation
 

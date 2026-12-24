@@ -207,26 +207,13 @@ impl Hub {
 
     /// Starts a local kept session titled `name`, and returns its id.
     pub fn local(&self, name: &str) -> String {
-        let mut command = Command::new(self.package.launcher());
-        let output = climon2_test_term::process_outside_any_session(&mut command)
-            .args(["exec", "--detached"])
-            .arg(&self.pwsh)
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ])
-            .arg(work(&self.home).join("local.ps1"))
-            .arg(name)
-            .arg(work(&self.home))
-            .env("CLIMON2_HOME", self.home.home())
-            .env("LOCALAPPDATA", self.home.local())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        let work = work(&self.home);
+        self.home.detached(
+            &self.package.launcher(),
+            &self.pwsh,
+            &work.join("local.ps1"),
+            &[name.as_ref(), work.as_os_str()],
+        )
     }
 
     /// `c2 m` from `pwsh` under `model`, with chrome and key hints off and

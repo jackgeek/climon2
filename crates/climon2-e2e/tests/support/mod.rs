@@ -886,6 +886,7 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
         format!("{root}/{version}/climon2-relay"),
         format!("{root}/{version}/{LIBRARY}"),
         format!("{root}/LICENSE"),
+        format!("{root}/THIRD-PARTY-LICENSES.txt"),
         format!("{root}/README.md"),
     ];
     let mut files: Vec<_> = listing

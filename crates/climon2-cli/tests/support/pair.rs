@@ -472,30 +472,8 @@ fn kept(package: &Package, home: &Home, pwsh: &Path, script: &str) -> String {
     let count = fs::read_dir(work(home)).unwrap().count();
     let file = work(home).join(format!("session-{count}.ps1"));
     fs::write(&file, script).unwrap();
-    let mut command = Command::new(package.launcher());
-    let output = climon2_test_term::process_outside_any_session(&mut command)
-        .args(["exec", "--detached"])
-        .arg(pwsh)
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(&file)
-        .arg(work(home))
-        .env("CLIMON2_HOME", home.home())
-        .env("LOCALAPPDATA", home.local())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{output:?}
-{}",
-        home.logs()
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let work = work(home);
+    home.detached(&package.launcher(), pwsh, &file, &[work.as_os_str()])
 }
 
 /// `c2 m p <address>` run by an outer `pwsh` under `model` in `hub`'s home,
