@@ -15,6 +15,9 @@ pub(crate) const VARIABLE: &str = "CLIMON2_MUTATION_RECORD";
 /// The folder, relative to the workspace.
 pub(crate) const FOLDER: &str = "target/mutation-record";
 
+/// The file in it that holds the mutator's limit on a mutant's whole run, in seconds.
+const LIMIT: &str = "limit";
+
 /// How many of the runs that are no proof a report names.
 const NAMED: usize = 20;
 
@@ -33,6 +36,8 @@ pub(crate) fn prepare(folder: &Path) -> io::Result<()> {
 pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
     let mut kills: BTreeMap<String, usize> = BTreeMap::new();
     let (mut failed, mut skipped) = (Vec::new(), 0);
+    let limit = fs::read_to_string(folder.join(LIMIT)).ok();
+    let limit = limit.and_then(|text| text.trim().parse().ok());
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         if path.extension().is_none_or(|extension| extension != "run") {
@@ -51,7 +56,10 @@ pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
             }
             ("skipped", _) => skipped += 1,
             ("failed", reason) => failed.push(format!("{mutant}: {reason}")),
-            _ => failed.push(format!("{mutant}: its run was ended while `{end}`")),
+            _ => failed.push(format!(
+                "{mutant}: its run was ended while `{end}`{}",
+                taken(&text, limit)
+            )),
         }
     }
     failed.sort();
@@ -76,6 +84,24 @@ pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
         report.push_str(&format!("\n{skipped} later mutants were not run"));
     }
     Err(io::Error::other(report))
+}
+
+/// How long what the run `text` did last had taken when the mutator ended it at `limit`, in
+/// seconds from the run's start: nothing where the run or the baseline did not note it. The
+/// ended script could not say so itself (#2168).
+fn taken(text: &str, limit: Option<f64>) -> String {
+    let began = text
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("at ")?.parse::<f64>().ok());
+    let (Some(began), Some(limit)) = (began, limit) else {
+        return String::new();
+    };
+    format!(
+        ", which began {began:.0} s into the run and had taken about {:.0} s at the mutator's \
+         limit of {limit:.0} s for the whole run",
+        (limit - began).max(0.0)
+    )
 }
 
 /// What to say of the mutants whose tests were stopped for the memory they held, of the runs
@@ -177,6 +203,25 @@ mod tests {
             assert!(error.contains(&format!("while `{doing}`")), "{error}");
         }
         verdict(&[BUILD, TEST, ""]).unwrap_err();
+    }
+
+    /// #2168: the report says how long the build had taken, and what the limit was.
+    #[test]
+    fn a_run_ended_in_its_build_is_reported_with_the_builds_time_and_the_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("limit"), "379.0").unwrap();
+        let cut = "crates/a/src/lib.rs:9\npreparing\nat 0.1\nrunning copy warm build\n\
+                   at 45.2\nrunning build --lib\n";
+        fs::write(folder.path().join("1.run"), cut).unwrap();
+        let error = verify(folder.path(), "").unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "crates/a/src/lib.rs:9: its run was ended while `running build --lib`, which \
+                 began 45 s into the run and had taken about 334 s at the mutator's limit of \
+                 379 s for the whole run"
+            ),
+            "{error}"
+        );
     }
 
     /// A script that never started, or could not write, leaves no file.

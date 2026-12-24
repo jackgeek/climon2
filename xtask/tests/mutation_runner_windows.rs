@@ -458,3 +458,106 @@ fn the_copy_leaves_out_the_tests_folders_and_a_run_records_how_it_ended() {
     assert_eq!(fs::read_to_string(copy.join("seed")).unwrap(), "baseline");
     assert_eq!(fs::read_dir(copy.join("tmp")).unwrap().count(), 0);
 }
+
+/// The part of the pinned mutator that `tools/check-mutation-workspace.py` uses.
+const WORKERS: &str = r#"
+import shutil
+
+def new_run_dir(root):
+    directory = root / "target" / "mutation-workers" / "run-check"
+    directory.mkdir(parents=True)
+    return directory
+
+def create_workers(run, root, relative, original, count):
+    worker = run / "worker-0"
+    worker.mkdir()
+    return [worker]
+
+def _copy_importer(worker, root, source):
+    pass
+
+def worker_count(sites, requested):
+    return sites
+
+def delete_tree(run):
+    shutil.rmtree(run)
+"#;
+
+/// A stand-in for Cargo whose build of a package takes 400 seconds of the hook clock where
+/// its target folder does not hold the package yet, and one where it does.
+const SLOW_CARGO: &str = r#"
+import os, sys
+from pathlib import Path
+
+arguments = sys.argv[1:]
+target = Path(arguments[arguments.index("--target-dir") + 1])
+built = target / ("built-" + arguments[arguments.index("-p") + 1])
+if arguments[0] == "clean":
+    built.unlink(missing_ok=True)
+elif "--no-run" in arguments:
+    clock = Path(os.environ["CLIMON2_MUTATION_CLOCK"])
+    passed = 1000 if built.exists() else 400000
+    built.touch()
+    clock.write_text(f"={int(clock.read_text()[1:]) + passed}")
+"#;
+
+/// #2168: the mutator ends a mutant's whole run at a limit taken from a run in the warm
+/// build, so a worker's first mutant must not have to build everything. The kept build it
+/// finds is made before the mutator starts, here where the gate removed the last one.
+#[test]
+fn a_workers_first_mutant_builds_only_what_the_mutant_changed() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let source = "crates/alpha/src/lib.rs";
+    fs::create_dir_all(root.join("crates/alpha/src")).unwrap();
+    fs::write(root.join(source), "original").unwrap();
+    fs::write(root.join("cargo.py"), SLOW_CARGO).unwrap();
+    fs::create_dir_all(root.join(".metrics")).unwrap();
+    fs::create_dir_all(root.join("stand-in/mutator")).unwrap();
+    fs::write(root.join("stand-in/mutator/__init__.py"), "").unwrap();
+    fs::write(root.join("stand-in/mutator/workers.py"), WORKERS).unwrap();
+    let clock = root.join("clock");
+    fs::write(&clock, "=0").unwrap();
+    let runs = r#"{"crates/alpha/src/lib.rs": [["-p","alpha"]]}"#;
+
+    let check = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("tools/check-mutation-workspace.py");
+    let warm = r#"{"workers": 1, "sources": ["crates/alpha/src/lib.rs"]}"#;
+    let output = Command::new(python())
+        .arg(check)
+        .arg(&root)
+        .arg(root.join("cargo.cmd"))
+        .arg(source)
+        .current_dir(&root)
+        .env("PYTHONPATH", root.join("stand-in"))
+        .env("CLIMON2_MUTATION_SUITE", SUITE)
+        .env("CLIMON2_MUTATION_RUNS", runs)
+        .env("CLIMON2_MUTATION_WARM", warm)
+        .env("CLIMON2_MUTATION_CLOCK", &clock)
+        .env_remove("CLIMON2_TEST_JOBS")
+        .env_remove("CLIMON2_MUTATION_TIMINGS")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    fs::write(&clock, "=0").unwrap();
+    let record = root.join("record");
+    fs::create_dir(&record).unwrap();
+    let timeouts = root.join("timeouts.json");
+    fs::write(&timeouts, r#"{"suite": 300.0}"#).unwrap();
+    let output = fixture
+        .command(&[], &fixture.overlay("one", source))
+        .env("CLIMON2_MUTATION_RUNS", runs)
+        .env("CLIMON2_MUTATION_CLOCK", &clock)
+        .env("CLIMON2_MUTATION_RECORD", &record)
+        .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", &timeouts)
+        .env_remove("CLIMON2_TEST_JOBS")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let run = fs::read_dir(&record).unwrap().next().unwrap().unwrap();
+    let text = fs::read_to_string(run.path()).unwrap();
+    assert!(text.contains("at 1.0\nrunning test -p alpha\n"), "{text}");
+}

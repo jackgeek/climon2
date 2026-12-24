@@ -1226,7 +1226,7 @@ fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Re
     if run.targets.is_empty() {
         return Ok(());
     }
-    verify_worker_baseline(root, os, &sources, &workers)?;
+    verify_worker_baseline(root, os, &sources, &workers, &run)?;
     let uncovered = uncovered_platform_mutants(root, &run, &report)?;
     for mutant in &uncovered {
         eprintln!("{mutant}");
@@ -1487,13 +1487,38 @@ fn verify_worker_baseline(
     os: &str,
     sources: &[PathBuf],
     workers: &str,
+    run_plan: &RunPlan,
 ) -> io::Result<()> {
-    run(suite_environment(
-        own_targets(&mut python_script(root, "check-mutation-workspace.py")),
+    let mut check = python_script(root, "check-mutation-workspace.py");
+    run(warming(
+        suite_environment(own_targets(&mut check), os, workers),
         os,
         workers,
+        run_plan,
     )
     .args(sources))
+}
+
+/// On Windows, where a worker's build is kept from one gate to the next or starts from
+/// nothing, has `check` make the build of each worker that `run_plan` will use before the
+/// mutator starts. The mutator's limit on a mutant's run is taken from a run in a warm
+/// build, and a build from nothing would count against it (#2168).
+fn warming<'a>(
+    check: &'a mut Command,
+    os: &str,
+    workers: &str,
+    run_plan: &RunPlan,
+) -> &'a mut Command {
+    // The mutator takes one file at a time, with a worker for each mutant up to the cap.
+    let most = run_plan.targets.iter().map(|planned| planned.mutants).max();
+    let used = most.unwrap_or(0).min(workers.parse().unwrap_or(usize::MAX));
+    if os != "windows" || used == 0 {
+        return check.env_remove("CLIMON2_MUTATION_WARM");
+    }
+    let paths = || run_plan.targets.iter().map(|planned| &*planned.target.path);
+    let sources: Vec<_> = paths().map(crate::mutant_runs::slashed).collect();
+    let asked = serde_json::json!({ "workers": used, "sources": sources });
+    chosen_runs(check, paths()).env("CLIMON2_MUTATION_WARM", asked.to_string())
 }
 
 pub fn probe(root: &Path) -> io::Result<()> {
@@ -3638,6 +3663,45 @@ No selected line holds a mutation site; nothing to mutate.
                 "{os} {scope:?}"
             );
         }
+    }
+
+    /// #2168: on Windows the builds of the workers the run will use are made before the
+    /// mutator starts: one for each mutant of the file with the most, up to the cap.
+    #[test]
+    fn the_windows_workers_that_will_run_are_made_warm_before_the_mutator_starts() {
+        let planned = |path: &str, mutants| Planned {
+            target: Target {
+                path: path.into(),
+                items: None,
+            },
+            lines: None,
+            mutants,
+        };
+        let asked = |os: &str, workers: &str, mutants: [usize; 2]| {
+            let run_plan = RunPlan {
+                targets: vec![
+                    planned("crates/a/src/one.rs", mutants[0]),
+                    planned("crates/a/src/two.rs", mutants[1]),
+                ],
+            };
+            let mut check = Command::new("check");
+            warming(&mut check, os, workers, &run_plan);
+            let found = check
+                .get_envs()
+                .find(|(key, _)| *key == "CLIMON2_MUTATION_WARM");
+            let value = found.expect("an inherited value never counts").1?;
+            Some(serde_json::from_str::<serde_json::Value>(value.to_str().unwrap()).unwrap())
+        };
+        let sources = ["crates/a/src/one.rs", "crates/a/src/two.rs"];
+        for (workers, mutants, used) in [("8", [2, 7], 7), ("3", [7, 2], 3)] {
+            assert_eq!(
+                asked("windows", workers, mutants),
+                Some(serde_json::json!({ "workers": used, "sources": sources }))
+            );
+        }
+        assert_eq!(asked("windows", "8", [0, 0]), None);
+        assert_eq!(asked("linux", "8", [2, 7]), None);
+        assert_eq!(asked("macos", "8", [2, 7]), None);
     }
 
     /// #1623: the mutator's workers are told the runs chosen for the files that have
