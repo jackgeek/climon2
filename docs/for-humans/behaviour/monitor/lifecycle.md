@@ -352,11 +352,24 @@ For a remote session the relay's
 whether it found the session with a controller, and the monitor does not use
 it to decide. A stream that ended because it fell behind and is opened again
 is a client that opens like any other: the terminal monitor takes control of
-the session if it still shows it, as after a link's end. A view that takes
-nothing from anyone takes nothing back by itself after a stream fell
-behind. Where such a view asks for the session with a Retake, the session
-daemon grants it only if nobody has controlled the session since the relay
-yielded it.
+the session if it still shows it, as after a link's end.
+
+A view that takes nothing from anyone also has the session back by itself
+after its stream fell behind, by the rules that hold for it after a link's
+end ([#2139](https://github.com/jackgeek/climon2/issues/2139)):
+
+- only a session the monitor controlled when the stream ended and that the
+  view still shows, with no selection change in between;
+- once, as the session's new client opens;
+- with a Retake for the control period it held, which the session daemon
+  grants only if nobody has controlled the session since the relay yielded
+  it. A monitor that took control in between keeps it, and the view shows
+  the placeholder until its user takes control.
+
+The monitor knows that a stream fell behind only from the reason the relay
+gives for the stream's end. After any other end of a client with no link
+lost, such a view takes nothing back. Nor does it where the link does not
+carry Yield and Retake.
 
 **What a user at another client sees.** If a link keeps dropping, each drop
 leaves the session to the session daemon's succession, which may give

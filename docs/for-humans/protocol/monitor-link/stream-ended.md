@@ -65,6 +65,12 @@ A client that stopped after Close stream, with its Leave confirmed:
 - [Events](event.md) the relay could not send for lack of credit are dropped
   when the stream ends.
 - The hub monitor treats the run report as it treats a local client's.
+- Reason 2 also tells the hub monitor that the stream ended with its link
+  still up. A view that takes nothing from anyone asks for the session
+  again by itself only after that reason, or after a new link
+  ([#2139](https://github.com/jackgeek/climon2/issues/2139)): see
+  [recovery](../../behaviour/monitor/lifecycle.md). The hub monitor never
+  infers the reason.
 - When the link itself ends, no Stream ended is sent. The hub monitor ends
   every stream of that link as a lost connection.
 

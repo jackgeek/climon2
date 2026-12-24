@@ -1744,7 +1744,12 @@ says what follows (`Holder::opened`), by its `Returning`:
   link, then a new client's Stream opened (`ClientEvent::Controlled`, drained
   first, `relayed.rs`; what it says no longer decides anything), settles it.
   A holder that retakes asks for a remote session by its period as that
-  client opens, where the link carries Retake (#1312).
+  client opens, where the link carries Retake (#1312). It does the same
+  with no new link after a stream that fell behind (#2139): the relay's
+  reason in Stream ended is drained as `ClientEvent::FellBehind`, the last
+  thing before the client's end (`relayed.rs`), and `Reacquire::behind`
+  has that end wait for the new client alone. No other end is ever taken
+  for it.
 
 `tests/streams.rs` proves LOSS-06 through the library, `src/monitor/heard.rs`
 each order of those ends and `src/monitor/choosing.rs` the rest; the Pair
@@ -2619,6 +2624,7 @@ library through its own interface.
 | STR-10 (Monitor, Pair, Fault, #943): behind a packaged relay, a session of the second-release fixture, whose daemon withholds `annotations-v1`, is read-only in the hub monitor's editor with `This session's daemon cannot store a name, colour or note.`, no reason of the relay's own and no value it was never sent; typing changes nothing | `str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only` (e2e, `tests/annotations_link.rs`) |
 | LOSS-06 (Monitor, #505, #1163, #1963): the selected session is taken after a reconnect, in whichever order the link's end, the client's end and the relink are heard, also after the selection moved away and back; not one another client took before the drop, nor one not selected | the `loss_06_` tests of `tests/streams.rs`; `loss_06_a_session_selected_again_before_the_clients_end_is_taken`, `loss_06_an_unmoved_selection_is_taken_back_in_any_order` (`src/monitor/heard.rs`) |
 | LOSS-06 for a view that retakes (#505, #737, #1314): only a session controlled at the drop, with no selection change since the link ended | the `loss_06_` tests of `src/reacquire.rs`; `a_session_lost_while_selected_is_retaken_for_its_holder` (`src/monitor/holder.rs`) |
+| LIM-15 for a view that retakes (#2139): a session whose stream fell behind is asked for again as its new client opens, once, only if it was selected and controlled at that end with no selection change since; the reason is the relay's, said once before the stream's end, and no other end counts | the `lim_15_` tests of `src/reacquire.rs`; `lim_15_a_holder_that_retakes_has_back_a_session_whose_stream_fell_behind` (`src/monitor/heard.rs`); `a_stream_that_fell_behind_says_so_before_its_end` (`src/relayed.rs`) |
 | CTL-02, CTL-09, TRM-04, LIM-03 (Contract, #1963): a selected row is taken as its client opens, once, local or remote, selected by Enter or by a fall, first started or connecting again; not one left meanwhile, one another client took, or one whose client the monitor dropped, until the user asks; on a too small host once there is room | `ctl_02_a_row_selected_while_starting_is_taken_as_its_client_opens`, `ctl_02_an_unavailable_row_is_taken_as_it_connects_again`, `ctl_02_a_session_left_before_its_client_opens_is_not_taken`, `ctl_09_a_session_another_client_took_is_not_taken_as_its_client_opens`, `lim_03_a_session_the_monitor_dropped_is_not_taken_as_its_client_opens`, `trm_04_a_session_that_opens_on_a_too_small_host_is_taken_once_there_is_room` (`src/monitor/choosing.rs`) |
 | LOSS-10 (Pair, Fault, #862): a lost link keeps the last values read-only, `Not connected: changes not saved` for a draft and `Not connected` afresh; a change made in the gap arrives with the new stream's first Annotations record | `loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns` (e2e, `tests/annotations_link.rs`) |
 | LIM-14 (Monitor, #862): `payload.wire_frame_bytes` or `queues.event_bytes` below 16,384 is refused at start, naming the setting; at 16,384 the hub monitor links and the largest annotations record crosses both ways | `lim_14_a_ceiling_or_event_queue_below_16384_is_refused_at_start` (`src/startup.rs`); `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e, `tests/monitor.rs`); `lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings` (e2e, `tests/annotations_link.rs`) |
