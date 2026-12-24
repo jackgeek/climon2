@@ -96,19 +96,22 @@ impl Window {
     /// more. None for a violation: a `show` that it was not sent, more
     /// bytes than it was sent, or fewer than it said before.
     pub(super) fn acked(&mut self, restoration: u32, bytes: u64) -> Option<Acked> {
-        let latest = self.latest.as_mut()?;
-        match restoration.cmp(&latest.number) {
+        match restoration.cmp(&self.latest()?) {
             Ordering::Greater => None,
             Ordering::Less => Some(Acked::default()),
-            Ordering::Equal => {
-                let (newly, whole) = latest.draws(bytes)?;
-                let before = std::mem::take(&mut self.before);
-                Some(Acked {
-                    whole,
-                    frees: newly + before > 0,
-                })
-            }
+            Ordering::Equal => self.draws(bytes),
         }
+    }
+
+    /// It says that it drew `bytes` bytes since the latest `show`, and so
+    /// that it has taken all that came before that `show`.
+    fn draws(&mut self, bytes: u64) -> Option<Acked> {
+        let (newly, whole) = self.latest.as_mut()?.draws(bytes)?;
+        let before = std::mem::take(&mut self.before);
+        Some(Acked {
+            whole,
+            frees: newly + before > 0,
+        })
     }
 }
 
