@@ -166,6 +166,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
         own,
         [
             "src/alternate.ts",
+            "src/awake.ts",
             "src/bar.ts",
             "src/browsing.ts",
             "src/bytes.ts",

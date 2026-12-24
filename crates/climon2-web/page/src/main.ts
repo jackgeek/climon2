@@ -17,6 +17,7 @@
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
+import { Awake } from "./awake";
 import { Bar } from "./bar";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
@@ -45,7 +46,7 @@ import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
-import { presence } from "./viewing";
+import { presence, watched } from "./viewing";
 import { type Told, View } from "./view";
 import { Violations } from "./violations";
 
@@ -104,9 +105,10 @@ export function signedIn(wire: Wire, lost: () => void): void {
     notifications: false,
   };
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
+  const visible = () => document.visibilityState === "visible";
   const report = () =>
     reported({
-      visible: document.visibilityState === "visible",
+      visible: visible(),
       focused: document.hasFocus(),
       // What else comes to lie over the session joins what is said over it.
       presence: shown ? presence({ ...shown.view.between, over: said.shown }) : "covered",
@@ -115,7 +117,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
     });
   const first = report();
   const reports = new Reports(first, send);
-  const says = () => reports.now(report());
+  const awake = new Awake(async () => navigator.wakeLock.request("screen"));
+  /** What the page shows, or whether it can be seen, may have changed. */
+  const says = () => {
+    reports.now(report());
+    awake.wants(!discarded && watched(told, visible()));
+  };
 
   const emulator = new Emulator({
     typed: (kind, input) => showing.typed(kind, input),
@@ -249,6 +256,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
       });
       bar.show(loss.lose(code));
       shown?.view.draw();
+      // Nothing is reported any more. What is stale does not keep the screen on.
+      says();
       lost();
     },
   });
@@ -276,6 +285,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
   discard = () => {
     discarded = true;
     heard.abort();
+    awake.wants(false);
     settled.stop();
     history.close();
     pane.close();

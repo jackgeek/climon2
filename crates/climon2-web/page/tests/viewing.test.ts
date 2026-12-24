@@ -3,7 +3,7 @@
 // user comes back to. Each expectation is written from resolution #1137.
 import { expect, test } from "bun:test";
 import type { Selection } from "../src/messages";
-import { presence, returned } from "../src/viewing";
+import { presence, returned, watched } from "../src/viewing";
 
 test("WSEL-07: a session is viewed with nothing before it, covered by a panel, and glanced at otherwise", () => {
   const none = { panel: false, sidebar: false, over: false };
@@ -16,19 +16,31 @@ test("WSEL-07: a session is viewed with nothing before it, covered by a panel, a
   }
 });
 
+const live: Selection = {
+  type: "selection",
+  session: "b/a",
+  view: "live",
+  control: "controlling",
+  message: null,
+  older_omitted: false,
+};
+
 test("WSEL-07: the user comes back to a live session alone", () => {
-  const live: Selection = {
-    type: "selection",
-    session: "b/a",
-    view: "live",
-    control: "controlling",
-    message: null,
-    older_omitted: false,
-  };
   expect(returned(live)).toBe("b/a");
   for (const view of ["none", "history", "placeholder", "empty", "too_large"] as const) {
     expect(returned({ ...live, view })).toBeUndefined();
   }
   expect(returned({ ...live, session: null })).toBeUndefined();
   expect(returned(undefined)).toBeUndefined();
+});
+
+test("a session is watched while it is live, on a connected page that can be seen", () => {
+  const connected = { selection: live, lost: false };
+  expect(watched(connected, true)).toBe(true);
+  expect(watched(connected, false)).toBe(false);
+  expect(watched({ ...connected, lost: true }, true)).toBe(false);
+  for (const view of ["none", "history", "placeholder", "empty", "too_large"] as const) {
+    expect(watched({ ...connected, selection: { ...live, view } }, true)).toBe(false);
+  }
+  expect(watched({ ...connected, selection: undefined }, true)).toBe(false);
 });

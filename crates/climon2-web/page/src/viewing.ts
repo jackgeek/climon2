@@ -37,3 +37,17 @@ export function presence({ panel, sidebar, over }: Between): Report["presence"] 
 export function returned(selection: Selection | undefined): string | undefined {
   return selection?.view === "live" ? (selection.session ?? undefined) : undefined;
 }
+
+/**
+ * Whether the user may be watching a session that the page shows, so that
+ * the screen is kept on (awake.ts): `selection` is live, and the page is
+ * `visible` and connected. The session is live under an open panel and
+ * while the user is scrolled back in it too. What stands in the place of a
+ * session, and what is stale, does not change: the device may sleep over it.
+ */
+export function watched(
+  { selection, lost }: { selection: Selection | undefined; lost: boolean },
+  visible: boolean,
+): boolean {
+  return visible && !lost && selection?.view === "live";
+}
