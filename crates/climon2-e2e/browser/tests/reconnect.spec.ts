@@ -509,16 +509,19 @@ test("the bar's buttons lie over nothing that opens or closes a panel, however w
   }
 });
 
-test("a page that is closed because too many web views are open says so and connects again only when its user asks", async ({ page, web, clocks, used }) => {
+for (const [code, says] of [
+  [4005, "Closed because too many web views were open"],
+  [4006, "The web monitor has no room for another web view"],
+] as const) test(`a page that is closed with ${code} says why and connects again only when its user asks`, async ({ page, web, clocks, used }) => {
   await watched(page);
   await pair(page, web, clocks, used);
   let sockets = 0;
   await page.routeWebSocket(/\/socket/, (socket) => {
     sockets += 1;
-    void socket.close({ code: 4005 });
+    void socket.close({ code });
   });
   await page.reload();
-  await expect(page.locator("#lost-says")).toHaveText("Closed because too many web views were open");
+  await expect(page.locator("#lost-says")).toHaveText(says);
   await expect(page.locator("#lost-trying")).toBeHidden();
   await page.clock.runFor(120_000);
   expect(sockets).toBe(1);

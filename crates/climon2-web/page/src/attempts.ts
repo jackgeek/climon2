@@ -12,10 +12,11 @@
 // What is still to come joins here. What the page does for each close code
 // (#1387) is decided where `ended` is given one: a page that is not to try
 // again is `stopped`, and Reconnect is `starts` with the attempt it had. A
-// web view that is closed because there are too many (#1383) is there
-// already: it rests until its user asks.
+// web view that is closed because there are too many (#1383), or because
+// there is no memory for it (#1384), is there already: it rests until its
+// user asks.
 import type { Live } from "./connection";
-import { DISPLACED } from "./loss";
+import { DISPLACED, NO_ROOM } from "./loss";
 import { LOOK, STUCK, type Schedule, UNANSWERED, slept } from "./schedule";
 
 /** What becomes of one attempt. */
@@ -232,7 +233,7 @@ export class Attempts {
 
   private ended(code: number | undefined): void {
     this.around.ended(code);
-    if (code === DISPLACED) {
+    if (code === DISPLACED || code === NO_ROOM) {
       this.stops();
       this.state = { at: "closed" };
       this.around.shows({ now: false, stuck: false });

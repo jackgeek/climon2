@@ -538,6 +538,20 @@ pub(super) mod tests {
         );
     }
 
+    /// WLIM-02: what the web views may hold is reserved in the monitor's own
+    /// account, which refuses to the byte what it has no room for.
+    #[test]
+    fn wlim_02_the_monitors_memory_is_what_web_views_reserve() {
+        let Stood { mut stepped, .. } = Stood::new();
+        let all = usize::try_from(i64::MAX).unwrap();
+        let most = all - stepped.reserve(all).unwrap_err();
+        assert_eq!(stepped.reserve(most + 1), Err(1));
+        assert_eq!(stepped.reserve(most), Ok(()));
+        let default = climon2_core::config::Limits::default();
+        let total = usize::try_from(default.memory().total_bytes).unwrap();
+        assert!(most < total && most > total / 2, "{most} of {total}");
+    }
+
     /// Each web view answers the library for its own holder with what it
     /// reported, undrawn while it has drawn nothing. For a holder that is
     /// no web view's nothing is painted, focused or placed, and no toast
