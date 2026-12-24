@@ -765,8 +765,23 @@ impl<H: Copy + Eq> Viewers<H> {
                     .into_iter()
                     .for_each(|answer| exchange.answer(view, answer));
             }
-            Ask::Typed(typed) => self.typed(view, holder, typed, sessions),
-            Ask::Drew(drew) => self.drew(view, drew, sessions),
+            ask @ (Ask::Typed(_) | Ask::Drew(_)) => self.drives(view, holder, ask, sessions),
+        }
+    }
+
+    /// The web view `view`, the library's `holder`, did `ask` with the
+    /// screen it shows: its user typed there, or it drew some of it.
+    fn drives<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        ask: Ask,
+        sessions: &mut S,
+    ) {
+        if let Ask::Typed(typed) = ask {
+            self.typed(view, holder, typed, sessions);
+        } else if let Ask::Drew(drew) = ask {
+            self.drew(view, drew, sessions);
         }
     }
 
