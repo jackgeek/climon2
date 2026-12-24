@@ -18,6 +18,8 @@ export type Facts = {
   /** The row of the selected session, if one is selected and listed. */
   row: Row | undefined;
   selection: Selection | undefined;
+  /** Whether the user is scrolled back in the session's history. */
+  back: boolean;
   mode: Preferences["key_mode"];
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
@@ -26,8 +28,18 @@ export type Facts = {
 /** The text of each item of the header, empty for one with nothing to say. */
 export type Header = Record<"label" | "status" | "control" | "mode" | "error", string>;
 
-/** The words of the control state of `selection`, none where it has none. */
-function controlled(selection: Selection | undefined): string {
+/**
+ * The words of the control state of `selection`, none where it has none. A
+ * live session's are `History` while the user is `back` in it.
+ */
+function controlled(selection: Selection | undefined, back: boolean): string {
+  if (back && selection?.view === "live") {
+    return "History";
+  }
+  return worded(selection);
+}
+
+function worded(selection: Selection | undefined): string {
   return CONTROL[String(selection?.control)] ?? "";
 }
 
@@ -41,12 +53,12 @@ function wrong(selection: Selection | undefined): string | null | undefined {
 }
 
 /** What the header says now. */
-export function header({ row, selection, mode, incomplete }: Facts): Header {
+export function header({ row, selection, back, mode, incomplete }: Facts): Header {
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
   return {
     label,
     status,
-    control: controlled(selection),
+    control: controlled(selection, back),
     mode: MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.
     error: wrong(selection) ?? incomplete ?? "",

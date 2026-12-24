@@ -8,7 +8,7 @@ function selection(rest: Partial<Selection> = {}): Selection {
   return { type: "selection", ...live, message: null, older_omitted: false, ...rest };
 }
 
-const NOTHING: Facts = { row: undefined, selection: undefined, mode: "direct", incomplete: null };
+const NOTHING: Facts = { row: undefined, selection: undefined, back: false, mode: "direct", incomplete: null };
 
 test("the header says what is selected, how it stands and how keys work", () => {
   expect(header(NOTHING)).toEqual({
@@ -42,6 +42,15 @@ test("each control state has its words, and one that does not apply has none", (
   for (const control of [null, "later"]) {
     expect(header({ ...NOTHING, selection: selection({ control }) }).control).toBe("");
   }
+});
+
+test("a live session that is scrolled back says so in place of its control state", () => {
+  const said = (rest: Partial<Selection>) =>
+    header({ ...NOTHING, back: true, selection: selection(rest) }).control;
+  expect(said({})).toBe("History");
+  // What cannot be typed into says that it is read-only, wherever it is read.
+  expect(said({ view: "history", control: "history" })).toBe("Read-only");
+  expect(header({ ...NOTHING, back: true }).control).toBe("");
 });
 
 test("what is wrong with the session comes before what is wrong with the list", () => {

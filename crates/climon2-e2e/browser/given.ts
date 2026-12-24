@@ -10,20 +10,22 @@ import type { WebMonitor } from "./web-monitor";
 declare global {
   /** What the page sent on the test's socket: text, and the input of a binary message. */
   var sent: string[];
+  /** Gives the page more bytes of the session on the test's socket. */
+  var gives: (output: string) => void;
 }
 
 /** The size of the session that the page is given. */
 export const COLUMNS = 60;
 export const ROWS = 10;
 
-/** Opens the page of `web`, has it show a session on a socket of the test's, and gives it `output` as that session's. */
-export async function given(page: Page, web: WebMonitor, output: string): Promise<void> {
+/** Opens the page of `web`, has it show a session on a socket of the test's, and gives it `output` as that session's. `older` says that the session's older output was left out. */
+export async function given(page: Page, web: WebMonitor, output: string, older = false): Promise<void> {
   await page.goto(web.address);
   const script = await page.locator("script[type=module]").getAttribute("src");
   await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
   const size = { columns: COLUMNS, rows: ROWS };
   await page.evaluate(
-    async ({ script, output, size, preferences }) => {
+    async ({ script, output, size, preferences, older }) => {
       const { signedIn } = await import(script);
       globalThis.sent = [];
       const socket = {
@@ -35,12 +37,13 @@ export async function given(page: Page, web: WebMonitor, output: string): Promis
       signedIn(socket, () => {});
       const says = (message: object) => socket.onmessage?.({ data: JSON.stringify(message) });
       says(preferences);
-      const selected = { control: "controlling", message: null, older_omitted: false };
+      const selected = { control: "controlling", message: null, older_omitted: older };
       says({ type: "selection", session: "1", view: "live", ...selected });
       says({ type: "show", restoration: 1, session: "1", ...size });
-      socket.onmessage?.({ data: new TextEncoder().encode(output).buffer });
+      globalThis.gives = (output) => socket.onmessage?.({ data: new TextEncoder().encode(output).buffer });
+      gives(output);
     },
-    { script: script as string, output, size, preferences: PREFERENCES },
+    { script: script as string, output, size, preferences: PREFERENCES, older },
   );
   // The load screen lies over the page until it has faded: the pointer then reaches the terminal.
   await expect(page.locator("#load-screen")).toBeHidden();

@@ -18,12 +18,12 @@ afterEach(() => {
 const encoder = new TextEncoder();
 
 function started() {
-  /** What it said, in order: input as its kind and text, and whether it is scrolled back. */
+  /** What it said, in order: input as its kind and text, and each new place of the user. */
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
     pasted: (text) => said.push(["pasted", text]),
-    scrolled: (back) => said.push(back),
+    reads: ({ back }) => said.push(back),
   });
   const { terminal } = emulator;
   return {
@@ -193,6 +193,53 @@ test("the user is scrolled back from the first row up to the newest output again
   terminal.scrollLines(-1);
   begins(20, 3);
   expect(said()).toEqual([true, false]);
+});
+
+test("a program that resets its terminal, and a new picture, end what was asked for before", () => {
+  const { emulator, begins, draws, said, rows } = started();
+  begins(20, 3);
+  for (const anew of [() => draws("\x1bc"), () => begins(20, 3)]) {
+    draws("1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1007h\x1b[?1049h");
+    expect(emulator.alternate.leaves()).toBe(true);
+    draws("\x1b[?1049l");
+    emulator.reading.by(-1);
+    draws("\x1b[3J");
+    anew();
+    expect(rows()).toEqual(["", "", ""]);
+    expect(said()).toEqual([true, false]);
+    draws("1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    emulator.reading.by(-1);
+    draws("\r\n7");
+    expect(said()).toEqual([true]);
+    draws("\x1b[?1049h");
+    expect(emulator.alternate.leaves()).toBe(false);
+    begins(20, 3);
+    said();
+  }
+});
+
+test("what is typed, reported and pasted over the alternate screen leads the normal one to its newest output", () => {
+  const { emulator, terminal, said, begins, draws, rows } = started();
+  begins(20, 3);
+  draws("1\r\n2\r\n3\r\n4\r\n5");
+  const { coreService } = (terminal as never as { _core: Binary })._core;
+  for (const types of [
+    () => terminal.input("k"),
+    () => coreService.triggerBinaryEvent("\x1b[M\x20\xff\x80"),
+    () => emulator.pastes("text"),
+  ]) {
+    emulator.reading.by(-1);
+    draws("\x1b[?1049h");
+    types();
+    draws("\x1b[?1049l");
+    expect(rows()).toEqual(["3", "4", "5"]);
+    said();
+    // Without that it stays where the user left it.
+    emulator.reading.by(-1);
+    draws("\x1b[?1049h\x1b[?1049l");
+    expect(rows()).toEqual(["2", "3", "4"]);
+    emulator.reading.latest();
+  }
 });
 
 test("a paste is told as it is, whatever the program asked, and shows the newest output", () => {

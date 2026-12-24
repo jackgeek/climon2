@@ -35,6 +35,8 @@ export type Told = {
   /** The sessions in the monitor's order, once it has listed them. */
   rows: Row[] | undefined;
   selection: Selection | undefined;
+  /** Whether the user is scrolled back in the session's history. */
+  back: boolean;
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
 };
@@ -75,7 +77,7 @@ export class View {
   close(): void {
     this.heard.abort();
     this.layout.closeList();
-    this.told = { rows: undefined, selection: undefined, incomplete: null };
+    this.told = { rows: undefined, selection: undefined, back: false, incomplete: null };
     this.draw();
     element("view").hidden = true;
   }
@@ -109,7 +111,7 @@ export class View {
     for (const covered of COVERED) {
       element(covered).inert = list;
     }
-    const { selection, incomplete } = this.told;
+    const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
     const choose = (session: string) => this.chosen(session);
     draw(element("sessions"), this.rows, {
@@ -126,6 +128,7 @@ export class View {
     const items = header({
       row: this.rows.find((row) => row.session === selected),
       selection,
+      back,
       mode: this.choices.now.key_mode,
       incomplete,
     });
