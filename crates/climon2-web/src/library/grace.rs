@@ -83,10 +83,10 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// The web view `view`, the library's `holder`, is gone: its holder
     /// parts, and nothing is kept for it but which page it was
-    /// (`resuming`). The session it held may
-    /// have gone back to another web view by that, so the library hears
-    /// the sizes of the web views that are left anew: the session has the
-    /// size of the web view that holds it now.
+    /// (`resuming`). The session it held may have gone back to another web
+    /// view by that, so the library hears the sizes of the web views that
+    /// are left anew: the session has the size of the web view that holds
+    /// it now.
     pub(super) fn parts<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -94,8 +94,9 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) {
-        let page = self.views.remove(&view).and_then(|viewer| viewer.page);
-        self.gone(page, holder);
+        if let Some(viewer) = self.views.remove(&view) {
+            self.gone(view, viewer);
+        }
         sessions.part(holder);
         exchange.forget(view);
         let left = self.views.values().next().map(|viewer| viewer.holder);

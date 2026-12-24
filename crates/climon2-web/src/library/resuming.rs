@@ -27,7 +27,7 @@
 //!
 //! What the user of the page did last stands: nothing here is a choice, so
 //! no attention is acknowledged by it.
-use super::viewers::{Sessions, Viewers};
+use super::viewers::{Sessions, Viewer, Viewers};
 use crate::showing::{Exchange, Page, Viewing};
 use std::collections::VecDeque;
 
@@ -35,10 +35,10 @@ use std::collections::VecDeque;
 /// forgotten for want of room the session is not taken back by itself.
 const MOST: usize = 64;
 
-/// The pages whose web views are gone, each with the library's holder that
-/// it was, the one that went first first.
+/// The pages whose web views are gone, each with its latest web view that
+/// is and the library's holder which that was, the one that went first first.
 #[derive(Debug)]
-pub(super) struct Gone<H>(VecDeque<(Page, H)>);
+pub(super) struct Gone<H>(VecDeque<(Page, Viewing, H)>);
 
 impl<H> Default for Gone<H> {
     fn default() -> Self {
@@ -47,14 +47,14 @@ impl<H> Default for Gone<H> {
 }
 
 impl<H> Gone<H> {
-    /// The web view of `page`, which was `holder`, is gone. A page that is
-    /// remembered already stays the holder it was: the later one was a
-    /// connection that was lost before it was given anything back.
-    fn remember(&mut self, page: Page, holder: H) {
-        if self.0.iter().any(|(gone, _)| *gone == page) {
-            return;
-        }
-        self.0.push_back((page, holder));
+    /// The web view `view` of `page`, which was `holder`, is gone. The page
+    /// is what its latest web view was, also when an older one is found
+    /// lost only after that.
+    fn remember(&mut self, page: Page, view: Viewing, holder: H) {
+        let known = self.0.iter().position(|(gone, ..)| *gone == page);
+        let earlier = known.and_then(|at| self.0.remove(at));
+        let later = earlier.filter(|(_, other, _)| *other > view);
+        self.0.push_back(later.unwrap_or((page, view, holder)));
         if self.0.len() > MOST {
             self.0.pop_front();
         }
@@ -62,8 +62,8 @@ impl<H> Gone<H> {
 
     /// The holder that `page` was, which is there again.
     fn take(&mut self, page: &Page) -> Option<H> {
-        let at = self.0.iter().position(|(gone, _)| gone == page)?;
-        self.0.remove(at).map(|(_, holder)| holder)
+        let at = self.0.iter().position(|(gone, ..)| gone == page)?;
+        self.0.remove(at).map(|(.., holder)| holder)
     }
 }
 
@@ -75,25 +75,30 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
-    /// The web view of `page`, which was the library's `holder`, is gone.
-    pub(super) fn gone(&mut self, page: Option<Page>, holder: H) {
-        if let Some(page) = page {
-            self.gone.remember(page, holder);
+    /// The web view `view`, which was `viewer`, is gone.
+    /// One that was lost before it came back to anything is not what its
+    /// page was: the page stays the holder that it was before.
+    pub(super) fn gone(&mut self, view: Viewing, viewer: Viewer<H>) {
+        if let Some(page) = viewer.page.filter(|_| viewer.returning.is_none()) {
+            self.gone.remember(page, view, viewer.holder);
         }
     }
 
-    /// The web view that the page of `view` had before, if it is still
-    /// there, with its holder.
-    fn before(&self, view: Viewing) -> Option<(Viewing, H)> {
-        let page = self.views.get(&view)?.page.as_ref()?;
-        let mut views = self.views.iter();
-        let same =
-            views.find(|(other, viewer)| **other != view && viewer.page.as_ref() == Some(page));
+    /// The web views that the page of `view` had before and that are still
+    /// there, the latest last, each with its holder.
+    fn before(&self, view: Viewing) -> Vec<(Viewing, H)> {
+        let page = self
+            .views
+            .get(&view)
+            .and_then(|viewer| viewer.page.as_ref());
+        let earlier = self.views.range(..view);
+        let same = earlier.filter(|(_, viewer)| page.is_some() && viewer.page.as_ref() == page);
         same.map(|(before, viewer)| (*before, viewer.holder))
+            .collect()
     }
 
     /// The page of the web view `view` connected again by itself, and is to
-    /// come back to `session`. The web view that it had before is away from
+    /// come back to `session`. A web view that it had before is away from
     /// now on, if it was not: its connection is of no use to anybody.
     pub(super) fn returns<S: Sessions<Holder = H>>(
         &mut self,
@@ -106,10 +111,10 @@ impl<H: Copy + Eq> Viewers<H> {
             viewer.returning = Some(session);
             viewer.coming = true;
         }
-        if let Some((before, holder)) = self.before(view)
-            && !self.lingers(before, holder, sessions)
-        {
-            self.parts(before, holder, sessions, exchange);
+        for (before, holder) in self.before(view) {
+            if !self.lingers(before, holder, sessions) {
+                self.parts(before, holder, sessions, exchange);
+            }
         }
     }
 
@@ -144,7 +149,7 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) -> bool {
-        if let Some((before, holder)) = self.before(view) {
+        for (before, holder) in self.before(view) {
             if sessions.standing(holder).session.as_deref() == Some(session) {
                 self.views.remove(&before);
                 exchange.forget(before);
@@ -209,7 +214,7 @@ mod tests {
     use super::*;
     use crate::showing::{
         Ask, Drew, Line, Presence, Report, Request, Said,
-        coming_tests::{elsewhere, page},
+        coming_tests::{elsewhere, page, viewing},
         tests::VIEWED,
     };
     use climon2_test_term::give_up;
@@ -481,14 +486,44 @@ mod tests {
     fn a_page_that_went_long_ago_is_forgotten() {
         let mut gone = Gone::default();
         for number in 0..=64 {
-            gone.remember(page(&number.to_string()), number);
+            gone.remember(page(&number.to_string()), viewing(number), number);
         }
         assert_eq!(gone.0.len(), 64);
         assert_eq!(gone.take(&page("0")), None);
         assert_eq!(gone.take(&page("64")), Some(64));
         assert_eq!(gone.take(&page("64")), None);
-        gone.remember(page("1"), 7);
-        assert_eq!(gone.take(&page("1")), Some(1), "the holder it was");
+        gone.remember(page("1"), viewing(65), 7);
+        gone.remember(page("1"), viewing(1), 8);
+        assert_eq!(gone.take(&page("1")), Some(7), "what it was last");
+        assert_eq!(gone.take(&page("1")), None);
+    }
+
+    /// A page showed no session, connected again by itself, and its user
+    /// chose one. Lost once more, it is the web view that had the session
+    /// and not the older one, whose loss is found later or was found long
+    /// ago.
+    #[test]
+    fn wloss_10_a_page_is_what_it_was_on_its_latest_connection() {
+        for found in [false, true] {
+            let mut shown = Shown::new();
+            shown.asks([Ask::Page(page("a"))]);
+            let older = std::mem::replace(&mut shown.line, shown.exchange.line(VIEWED));
+            let older = (!found).then_some(older);
+            shown.asks([
+                Ask::Page(page("a")),
+                Ask::Request(Request::Select(SESSION.to_owned())),
+            ]);
+            shown.played.stands.insert(2, controlled(SESSION, (3, 1)));
+            shown.line = shown.exchange.line(VIEWED);
+            shown.turn();
+            shown.played.stands.clear();
+            shown.played.asked();
+            let _line = returns(&shown, page("a"), SESSION);
+            shown.turn();
+            let asked = shown.played.asked();
+            assert!(asked.contains(&"rejoin 2".to_owned()), "{asked:?}");
+            drop(older);
+        }
     }
 
     /// With the monitor library itself, whose one session is not

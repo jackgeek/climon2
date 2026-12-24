@@ -516,6 +516,18 @@ impl Browser {
         socket
     }
 
+    /// As [`Self::view`], for a page whose `hello` is this one.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::sign_in`] does.
+    #[must_use]
+    pub fn view_saying(&self, hello: &str) -> Socket {
+        let mut socket = self.sign_in();
+        socket.say(hello);
+        socket
+    }
+
     /// As [`Self::view`], for a page that the user opened by hand.
     ///
     /// # Panics

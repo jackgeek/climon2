@@ -69,6 +69,11 @@ pub(crate) mod tests {
         Page::of(&browser(BASE_POINT, "Phone"), id)
     }
 
+    /// A web view, later than each with a lower `number`.
+    pub(crate) fn viewing(number: u64) -> Viewing {
+        Viewing(number)
+    }
+
     /// The page `id` of another paired browser.
     pub(crate) fn elsewhere(id: &str) -> Page {
         Page::of(&browser(DOUBLED, "Laptop"), id)
