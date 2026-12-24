@@ -1,6 +1,7 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
 //! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `paste` with its `part`,
+//! `annotations_set`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -11,7 +12,7 @@
 //! ([`crate::showing`]). Why the page connected and the session it
 //! showed last are read and checked here, and acted on by the tickets
 //! that bring a web view back to its session.
-use crate::showing;
+use crate::{annotating::AnnotationsSet, showing};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -59,6 +60,8 @@ pub(crate) enum Message {
         restoration: u32,
     },
     Part(Part),
+    /// A request to save one field of a session's annotations.
+    AnnotationsSet(AnnotationsSet),
     PreferenceSet(PreferenceSet),
     /// A request to start pairing another browser, for `address`.
     PairingStart {
@@ -311,6 +314,7 @@ pub(crate) mod tests {
             "session_take_control",
             "paste",
             "part",
+            "annotations_set",
             "preference_set",
             "pairing_start",
             "pairing_approve",

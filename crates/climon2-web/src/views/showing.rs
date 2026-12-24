@@ -127,10 +127,11 @@ impl Open {
     }
 
     /// Takes the request with the number `id` that asks `ask` about a
-    /// session, a `session_select` or a `session_take_control`: the
-    /// library's thread is asked, and its answer is awaited. False for a
-    /// number that does not rise, which asks nothing.
-    fn asks(&mut self, id: u64, ask: Ask) -> bool {
+    /// session, a `session_select`, a `session_take_control` or an
+    /// `annotations_set`: the library's thread is asked, and its answer
+    /// is awaited. False for a number that does not rise, which asks
+    /// nothing.
+    pub(super) fn asks(&mut self, id: u64, ask: Ask) -> bool {
         let taken = self.requests.awaits(id);
         if taken {
             self.shows.line.ask(ask);
@@ -139,7 +140,7 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, `session_take_control` or `paste`, when it waits for one and the answer is there, is
+    /// `session_select`, `session_take_control`, `paste` or `annotations_set`, when it waits for one and the answer is there, is
     /// its `result` from now on.
     pub(super) fn answered(&mut self) {
         if self.requests.is_awaiting()
