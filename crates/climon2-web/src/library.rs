@@ -42,6 +42,7 @@ mod deleting;
 mod grace;
 mod history;
 mod leaving;
+mod links;
 mod opening;
 mod reserving;
 mod resuming;
@@ -199,6 +200,7 @@ struct Seen {
     starting: Option<(usize, usize)>,
     incomplete: Option<String>,
     rows: Vec<Listed>,
+    links: links::Links,
 }
 
 impl Seen {
@@ -219,6 +221,7 @@ impl Seen {
             starting: monitor.starting(),
             incomplete: monitor.incomplete().map(str::to_owned),
             rows: monitor.rows().into_iter().filter_map(listed).collect(),
+            links: links::Links::of(monitor),
         }
     }
 
@@ -227,7 +230,8 @@ impl Seen {
         let needing = self.rows.iter().filter(|row| row.detail.needs_attention);
         let rows = self.rows.iter().map(Listed::row).map(Arc::new).collect();
         let incomplete = self.incomplete.as_deref();
-        Shown::new(self.starting, incomplete, needing.count(), rows)
+        let shown = Shown::new(self.starting, incomplete, needing.count(), rows);
+        shown.linked(self.links.message())
     }
 }
 
@@ -300,14 +304,7 @@ impl Listed {
 fn reference(id: &SessionAt) -> String {
     match id.machine {
         Machine::Local => id.id.to_string(),
-        Machine::Relay(relay) => {
-            let key: String = relay
-                .as_bytes()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            format!("{key}/{}", id.id)
-        }
+        Machine::Relay(relay) => format!("{}/{}", links::key(&relay), id.id),
     }
 }
 
@@ -723,7 +720,7 @@ pub(crate) mod tests {
     }
 
     /// The monitor's attention is a count of the rows that need it, and
-    /// the rows keep the monitor's order.
+    /// the rows keep the monitor's order. Its relays are told beside them.
     #[test]
     fn the_attention_is_a_count_and_the_rows_keep_their_order() {
         let mut other = bare();
@@ -732,8 +729,10 @@ pub(crate) mod tests {
             starting: Some((2, 1)),
             incomplete: Some("cannot list sessions".to_owned()),
             rows: vec![full(), full(), other.clone()],
+            links: links::Links::default(),
         };
         let shown = seen.shown();
+        assert_eq!(shown.relays, links::Links::default().message());
         let monitor: Value = serde_json::from_str(&shown.monitor).unwrap();
         assert_eq!(monitor["attention"], 2);
         assert_eq!(monitor["starting"], json!({ "total": 2, "ready": 1 }));

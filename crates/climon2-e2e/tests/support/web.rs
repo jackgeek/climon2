@@ -106,9 +106,11 @@ pub fn unhurried_command(package: &Package, args: &[&str]) -> CommandBuilder {
 const PASSED: u32 = 60;
 
 /// The next message of `view`, a web view of an [`unhurried`] web monitor,
-/// that is no `browsers` message. The list of paired browsers is told
-/// again whenever a browser connects or leaves, which a test of something
-/// else does not wait for; `web_list.rs` reads those messages itself. On a
+/// that is no `browsers` and no `relays` message. The list of paired
+/// browsers is told again whenever a browser connects or leaves, which a
+/// test of something else does not wait for; `web_list.rs` reads those
+/// messages itself. The relays are told whenever a link changes, and
+/// `web_links.rs` reads them itself. On a
 /// release archive's clock a `ping` comes every 5 seconds: it is answered
 /// as a page does, and the message after it is the next one. On the
 /// test's clock none is due, so one that comes is the next message.
@@ -120,7 +122,7 @@ const PASSED: u32 = 60;
 pub fn next(view: &mut Socket) -> Value {
     for _ in 0..PASSED {
         let message = view.message();
-        if message["type"] == "browsers" {
+        if message["type"] == "browsers" || message["type"] == "relays" {
             continue;
         }
         if !archive() || message["type"] != "ping" {
