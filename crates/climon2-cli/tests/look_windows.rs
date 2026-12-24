@@ -19,8 +19,8 @@
 mod support;
 
 use climon2_test_term::{
-    AnsiColor, Color, HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh,
-    dialog, give_up, rerun_outside,
+    AnsiColor, Color, HostModel, HostSettings, JobShape, Key, Modifiers, Options, Terminal,
+    controlled_pwsh, dialog, give_up, rerun_outside,
 };
 use std::{fs, path::PathBuf, process::Command};
 use support::{Home, Package, enter, wait};
@@ -55,6 +55,30 @@ while (-not (Test-Path "$Dir\finish")) {
 }
 "#;
 
+/// A session program: it puts its console input in VT input mode alone, so
+/// what a terminal sends arrives as bytes, turns focus reporting on, says
+/// `FOCUSING`, and appends each byte it reads to `$Dir\$Name.read` as two
+/// hex digits and a space.
+const FOCUSED: &str = r#"param($Name, $Dir)
+$signatures = '[DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int n);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);
+[DllImport("kernel32.dll")] public static extern bool ReadFile(System.IntPtr h, byte[] b, uint n, out uint r, System.IntPtr o);'
+Add-Type -Name Console -Namespace Climon2 -MemberDefinition $signatures
+$in = [Climon2.Console]::GetStdHandle(-10)
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+# ENABLE_VIRTUAL_TERMINAL_INPUT, and nothing processed, echoed or by line.
+[void][Climon2.Console]::SetConsoleMode($in, 0x200)
+[Console]::Write("$([char]27)]7501;state=working$([char]27)\")
+[Console]::Write("$([char]27)[?1004hFOCUS" + "ING`r`n")
+$buffer = [byte[]]::new(256)
+while ($true) {
+    $read = 0
+    if (-not [Climon2.Console]::ReadFile($in, $buffer, 256, [ref]$read, [IntPtr]::Zero) -or $read -eq 0) { break }
+    $bytes = $buffer[0..($read - 1)]
+    [IO.File]::AppendAllText("$Dir\$Name.read", -join ($bytes | ForEach-Object { $_.ToString('x2') + ' ' }))
+}
+"#;
+
 /// A product, a home with chrome on and no first-run toast or tips, and
 /// the controlled `pwsh`.
 struct Look {
@@ -79,6 +103,7 @@ impl Look {
         fs::create_dir_all(look.work()).unwrap();
         fs::write(look.work().join("waiting.ps1"), WAITING).unwrap();
         fs::write(look.work().join("sized.ps1"), SIZED).unwrap();
+        fs::write(look.work().join("focused.ps1"), FOCUSED).unwrap();
         Some(look)
     }
 
@@ -88,8 +113,8 @@ impl Look {
     }
 
     /// Starts a kept session named `name` running `script` from the work
-    /// folder, `c2 exec`'s `options` before the command.
-    fn kept(&self, name: &str, options: &[&str], script: &str) {
+    /// folder, `c2 exec`'s `options` before the command, and returns its id.
+    fn kept(&self, name: &str, options: &[&str], script: &str) -> String {
         let launcher = self.package.launcher();
         let output = climon2_test_term::process_outside_any_session(&mut Command::new(launcher))
             .args(["exec", "--detached", "--name", name])
@@ -110,6 +135,20 @@ impl Look {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Ends the session `id` with `c2 kill`, and waits until none is left.
+    fn kill(&self, id: &str) {
+        let launcher = self.package.launcher();
+        let output = climon2_test_term::process_outside_any_session(&mut Command::new(launcher))
+            .args(["kill", id])
+            .env("CLIMON2_HOME", self.home.home())
+            .env("LOCALAPPDATA", self.home.local())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
+        give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
     }
 
     /// `c2 m` in an outer `pwsh` under `model`, on a host with `options`.
@@ -128,6 +167,24 @@ impl Look {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
         terminal
+    }
+
+    /// The bytes the session `name`'s program has read, as it wrote them.
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.work().join(format!("{name}.read"))).unwrap_or_default()
+    }
+
+    /// Waits until the session `name`'s program has read exactly `bytes`.
+    fn read_exactly(&self, terminal: &Terminal, name: &str, bytes: &[u8]) {
+        let expected: String = bytes.iter().map(|byte| format!("{byte:02x} ")).collect();
+        // Read more, or other bytes, and it never comes right: stop at once.
+        give_up::poll_for(|| {
+            let read = self.read(name);
+            (!expected.starts_with(&read) || read == expected).then_some(())
+        });
+        let (read, screen) = (self.read(name), terminal.screen());
+        let logs = self.home.logs();
+        assert_eq!(read, expected, "what {name} read\n{screen}\nLOGS:\n{logs}");
     }
 
     /// What the preferences file holds.
@@ -287,11 +344,11 @@ fn barred(terminal: &Terminal) -> bool {
 /// Whether the session last said its window is `rows` by `cols`.
 fn sized(terminal: &Terminal, rows: u16, cols: u16) -> bool {
     let screen = terminal.screen();
-    let said = screen.lines().filter_map(|line| {
+    let mut said = screen.lines().filter_map(|line| {
         let at = line.find("size ")?;
         Some(line[at..].trim_end_matches(['█', ' ']).to_owned())
     });
-    said.last() == Some(format!("size {rows} {cols}"))
+    said.next_back() == Some(format!("size {rows} {cols}"))
 }
 
 /// CHR-03 (Monitor, terminal-facing) on Windows: a home with nothing
@@ -443,5 +500,58 @@ fn chr_11_each_hosts_own_defaults_draw_the_24_bit_look_under_windows_terminal() 
 fn chr_11_each_hosts_own_defaults_draw_the_24_bit_look_under_vs_code() {
     if !rerun_outside() {
         chr_11_each_hosts_own_defaults_draw_the_24_bit_look(HostModel::VsCode);
+    }
+}
+
+/// Whether the monitor controls the session it shows.
+fn controlling(terminal: &Terminal) -> bool {
+    terminal.row(0).contains("   Controlling")
+}
+
+/// DRW-05 (Monitor, terminal-facing) on Windows: a program in a session's
+/// own pseudoconsole that turned focus reports on is told that it has the
+/// keys, when they leave it and when they return. `Ctrl+S` gives the keys to the small
+/// drawer, a focus-out, and `Ctrl+S` again closes it, a focus-in; the
+/// sessions list opening over the session is a focus-out, and Enter on
+/// the row it opened with, which closes it, a focus-in. Nothing else
+/// reaches the program.
+fn drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let id = look.kept("Alpha", &[], "focused.ps1");
+    let mut terminal = look.monitor(model, Options::default());
+    look.until(&terminal, "controlled, focusing session", |terminal| {
+        controlling(terminal) && terminal.screen().contains("FOCUSING")
+    });
+    // The program asked while it had the keys, and is told so.
+    look.read_exactly(&terminal, "Alpha", b"\x1b[I");
+    terminal.send("\x13").unwrap();
+    look.read_exactly(&terminal, "Alpha", b"\x1b[I\x1b[O");
+    terminal.send("\x13").unwrap();
+    look.read_exactly(&terminal, "Alpha", b"\x1b[I\x1b[O\x1b[I");
+    support::drawer::open(&mut terminal);
+    look.read_exactly(&terminal, "Alpha", b"\x1b[I\x1b[O\x1b[I\x1b[O");
+    terminal.press(Key::Enter, Modifiers::NONE).unwrap();
+    support::drawer::wait_closed(&mut terminal);
+    look.read_exactly(&terminal, "Alpha", b"\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I");
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    look.kill(&id);
+}
+
+#[test]
+fn drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole_under_windows_terminal() {
+    if !rerun_outside() {
+        drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole(
+            HostModel::WindowsTerminal,
+        );
+    }
+}
+
+#[test]
+fn drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole_under_vs_code() {
+    if !rerun_outside() {
+        drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole(HostModel::VsCode);
     }
 }
