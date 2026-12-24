@@ -64,6 +64,8 @@ Use the [overview](../README.md), the
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
+| [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
+| [part.md](part.md) | `part`: the text of that paste. |
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
 | [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
 | [report.md](report.md) | `report`: a web view says how it presents its session. |
@@ -270,6 +272,10 @@ Text is cut between [Unicode scalar values](../TERMS.md#unicode-scalar-value).
 Nothing of a run is used until its last part has arrived. A lost connection
 ends every run, and none is resumed.
 
+So far only a paste travels so, as one part, which is both the first and the
+last ([`paste`](paste.md)). Longer runs come with
+[#1376](https://github.com/jackgeek/climon2/issues/1376).
+
 Lists have no such run. `sessions` and `relays` send each changed row on its
 own, many to a message.
 
@@ -371,7 +377,7 @@ never sent again.
 | `session_acknowledge` | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
 | `session_delete` | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
 | `annotations_set` | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
-| `paste` | `session`, `restoration` | Begin a paste. Its `part` messages follow. |
+| [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
 | `clipboard_pull` | `session` | Fetch the session's clipboard copy, as parts. |
 | `snapshot_take` | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
 | `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
@@ -395,7 +401,7 @@ never sent again.
 | [`notifications_off`](notifications-off.md) | | Unsubscribe this browser. |
 | [`notifications_hide_names`](notifications-hide-names.md) | `hide` | Use fixed words in this browser's notifications. |
 
-The web view's own `part` is `{id, number, text, last}`, for a paste.
+The web view's own [`part`](part.md) is `{id, number, text, last}`, for a paste.
 
 Each action of the monitor library has exactly one message above, with two
 exceptions. Scrolling happens inside the page, which reports `scrolled`. A

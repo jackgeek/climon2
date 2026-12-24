@@ -57,13 +57,19 @@ impl Shows {
         true
     }
 
+    /// Whether the web view was sent the `show` with the number
+    /// `restoration`, or a later one.
+    pub(super) fn was_sent(&self, restoration: u32) -> bool {
+        let latest = self.window.latest();
+        latest.is_some_and(|latest| restoration <= latest)
+    }
+
     /// Takes the binary message `message`: what the user typed, or the
     /// mouse reported, on a `show` the web view was sent. False for a
     /// violation: a message that is not as the protocol has it, or one for
     /// a `show` that the web view was not sent.
     pub(super) fn typed(&mut self, message: &[u8]) -> bool {
-        let latest = self.window.latest();
-        let sent = |typed: &Typed| latest.is_some_and(|latest| typed.restoration <= latest);
+        let sent = |typed: &Typed| self.was_sent(typed.restoration);
         let typed = typed::read(message).filter(sent);
         typed.is_some_and(|typed| {
             self.line.ask(Ask::Typed(typed));
@@ -120,7 +126,7 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, when it waits for one and the answer is there, is
+    /// `session_select` or `paste`, when it waits for one and the answer is there, is
     /// its `result` from now on.
     pub(super) fn answered(&mut self) {
         if self.requests.is_awaiting()
