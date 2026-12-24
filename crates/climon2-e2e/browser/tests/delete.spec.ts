@@ -5,6 +5,7 @@
 // written from the acceptance row, from resolution #1137 and from the web
 // view protocol's page for `session_delete`.
 import type { Page } from "@playwright/test";
+import { waits } from "../attempts";
 import { choose, drawing, shows } from "../drawn";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { type Clocks, expect, test } from "../harness";
@@ -272,7 +273,7 @@ test("WSEL-11: a confirmation that is open when the connection is lost does noth
   await page.keyboard.press("ArrowRight");
   await web.pause();
   await expect(page.locator("#delete-confirm")).toBeDisabled();
-  await page.keyboard.press("Enter");
+  await waits(page);
   await web.resume();
   // The page connects again, with the confirmation still open for its user.
   await page.locator("#lost-retry").click();
