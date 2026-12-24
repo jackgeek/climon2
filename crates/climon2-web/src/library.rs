@@ -39,6 +39,7 @@ use std::{
 use stepped::Stepped;
 use viewers::Viewers;
 
+mod grace;
 mod shared;
 mod stepped;
 mod viewers;

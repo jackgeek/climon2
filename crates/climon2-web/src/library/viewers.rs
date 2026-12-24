@@ -136,8 +136,14 @@ pub(super) trait Sessions {
     /// A new holder, which selected nothing.
     fn join(&mut self) -> Self::Holder;
 
-    /// `holder` is gone, and what it showed is shown no longer.
+    /// `holder` is gone. The session it held goes back to the holder that
+    /// held it before and still has it selected, and with none is shown
+    /// no longer.
     fn part(&mut self, holder: Self::Holder);
+
+    /// The web view of `holder` is away (`grace`): it keeps its session,
+    /// and what it had under way for it is ended.
+    fn lapse(&mut self, holder: Self::Holder);
 
     /// `holder` chooses the session with the reference `session` and
     /// takes it.
@@ -154,7 +160,8 @@ pub(super) trait Sessions {
     /// Asked where there is no placeholder, it changes nothing.
     fn take(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
 
-    /// The size that `holder` reports changed.
+    /// The size that `holder` reports changed, or the session it holds:
+    /// the library hears the sizes of the web views anew.
     fn resize(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
 
     /// The user of `holder` typed `bytes`, or its mouse reported them.
@@ -207,7 +214,7 @@ enum Course {
 }
 
 #[derive(Debug)]
-struct Screen {
+pub(super) struct Screen {
     session: String,
     period: Period,
     size: (u16, u16),
@@ -273,7 +280,7 @@ impl Screen {
 #[derive(Debug)]
 pub(super) struct Viewer<H> {
     pub(super) holder: H,
-    report: Report,
+    pub(super) report: Report,
     /// The session it selected, as the library last said.
     selected: Option<String>,
     /// The restoration number of its last `show`.
@@ -282,15 +289,18 @@ pub(super) struct Viewer<H> {
     due: bool,
     /// Its user chose its session, which this web monitor has not asked
     /// for control of yet.
-    choosing: bool,
+    pub(super) choosing: bool,
     /// The screen of its session was too large for a `show`.
     too_large: bool,
-    screen: Option<Screen>,
+    pub(super) screen: Option<Screen>,
     /// More of its session waited for it than may: it is shown nothing
     /// until it draws again.
     behind: bool,
     /// The last `selection` it was told.
     told: String,
+    /// Its connection was lost, and its holder is kept for a while
+    /// (`grace`).
+    pub(super) away: bool,
 }
 
 impl<H> Viewer<H> {
@@ -312,6 +322,7 @@ impl<H> Viewer<H> {
             screen: None,
             behind: false,
             told: NO_SELECTION.to_owned(),
+            away: false,
         }
     }
 
@@ -621,14 +632,21 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// What one web view asked. One that is new joins the library's
-    /// holders first, and one that is gone parts from them last.
+    /// holders first, and one that is gone parts from them last. One
+    /// whose connection was lost is kept while it holds a session, until
+    /// it is gone ([`Self::lingers`]).
     fn asked<S: Sessions<Holder = H>>(
         &mut self,
         asked: Asked,
         sessions: &mut S,
         exchange: &Exchange,
     ) {
-        let Asked { view, asks, gone } = asked;
+        let Asked {
+            view,
+            asks,
+            gone,
+            away,
+        } = asked;
         let joined = self.views.entry(view);
         let holder = joined
             .or_insert_with(|| Viewer::new(sessions.join()))
@@ -636,9 +654,8 @@ impl<H: Copy + Eq> Viewers<H> {
         for ask in asks {
             self.asks(view, holder, ask, sessions, exchange);
         }
-        if gone {
-            self.views.remove(&view);
-            sessions.part(holder);
+        if gone || (away && !self.lingers(view, holder, sessions)) {
+            self.parts(view, holder, sessions, exchange);
         }
     }
 
@@ -781,7 +798,11 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// What `change` gives for the web view `view`; false for one that
     /// is not there.
-    fn change(&mut self, view: Viewing, change: impl FnOnce(&mut Viewer<H>) -> bool) -> bool {
+    pub(super) fn change(
+        &mut self,
+        view: Viewing,
+        change: impl FnOnce(&mut Viewer<H>) -> bool,
+    ) -> bool {
         self.views.get_mut(&view).is_some_and(change)
     }
 
@@ -937,6 +958,11 @@ pub(super) mod tests {
 
         fn part(&mut self, holder: u32) {
             self.log.push(format!("part {holder}"));
+            self.passed();
+        }
+
+        fn lapse(&mut self, holder: u32) {
+            self.log.push(format!("lapse {holder}"));
         }
 
         fn select(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> Answer {
@@ -1936,7 +1962,14 @@ pub(super) mod tests {
         drop(second);
         shown.turn();
         let asked = shown.played.asked();
-        assert_eq!(asked, ["Keys 2 last: Viewed true Some((80, 24))", "part 2"]);
+        // The web view that is left says its size anew: a session may
+        // have gone back to it.
+        let viewed = "Viewed true Some((80, 24))";
+        let last = format!("Keys 2 last: {viewed}");
+        assert_eq!(
+            asked,
+            [last, "part 2".into(), format!("resize 1: {viewed}")]
+        );
         assert_eq!(shown.views.views.len(), 1);
         assert_eq!(
             shown.played.seen,

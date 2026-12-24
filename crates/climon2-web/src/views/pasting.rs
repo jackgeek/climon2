@@ -118,7 +118,8 @@ mod tests {
     /// number for the library's thread.
     fn shown(hall: &mut Hall) -> (WebSocket<TcpStream>, crate::showing::Viewing) {
         let mut browser = hall.opened();
-        let view = hall.lines.asked()[0].view;
+        // The newest: one whose connection was lost is named still.
+        let view = hall.lines.asked().last().unwrap().view;
         hall.lines.show(view, show(4, b""));
         hall.turn(&[false], AT);
         assert_eq!(browser.read().unwrap(), Frame::text("show 4"));

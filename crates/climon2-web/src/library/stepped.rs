@@ -113,6 +113,10 @@ impl Sessions for Stepped {
         self.monitor.part(holder);
     }
 
+    fn lapse(&mut self, holder: HolderId) {
+        self.monitor.lapse(holder);
+    }
+
     /// A session that is not listed is gone. Any other is the web view's
     /// from now on: one that another web view shows is taken from it
     /// (`shared`), since the library refuses a choice to no holder that

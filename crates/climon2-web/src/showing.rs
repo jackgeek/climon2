@@ -26,6 +26,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+mod away;
 mod waiting;
 
 /// The `selection` of a web view that shows no session.
@@ -189,6 +190,8 @@ struct Slot {
     asks: VecDeque<Ask>,
     /// Its connection is over.
     gone: bool,
+    /// Its connection was lost, and it is kept for a while (`away`).
+    away: bool,
     /// The newest `selection` message.
     selection: String,
     /// The answer to its `session_select`, `session_take_control` or
@@ -211,6 +214,7 @@ impl Slot {
         Self {
             asks: VecDeque::from([Ask::Report(report)]),
             gone: false,
+            away: false,
             selection: NO_SELECTION.to_owned(),
             answer: None,
             discarded: None,
@@ -279,6 +283,9 @@ pub(crate) struct Asked {
     /// Its connection is over: it asks nothing more, and nothing more is
     /// kept for it.
     pub(crate) gone: bool,
+    /// Its connection was lost, and it is kept for a while (`away`): it
+    /// asks nothing more until it is gone.
+    pub(crate) away: bool,
 }
 
 /// A `show`, as the library's thread makes it.
@@ -325,6 +332,7 @@ impl Exchange {
             view: *view,
             asks: slot.asks.drain(..).collect(),
             gone: slot.gone,
+            away: slot.away,
         };
         let asked = slots.slots.iter_mut().map(asked).collect();
         slots.slots.retain(|_, slot| !slot.gone);
@@ -513,12 +521,14 @@ pub(crate) mod tests {
                 Asked {
                     view: first.view,
                     asks,
-                    gone: false
+                    gone: false,
+                    away: false,
                 },
                 Asked {
                     view: second.view,
                     asks: vec![report, Ask::Drew(Drew::Whole(1))],
-                    gone: false
+                    gone: false,
+                    away: false,
                 },
             ]
         );
@@ -542,6 +552,7 @@ pub(crate) mod tests {
             view,
             asks: vec![Ask::Drew(Drew::Whole(1))],
             gone: true,
+            away: false,
         };
         assert_eq!(exchange.asked(), [gone]);
         assert_eq!(exchange.asked(), []);
