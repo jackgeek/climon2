@@ -85,6 +85,16 @@ test("WSEL-01: what the take control screen says is not said in the header as so
   expect(header({ ...NOTHING, selection: taken, incomplete }).error).toBe(incomplete);
 });
 
+test("WSEL-08: history is read-only, and what its banner says is not said in the header too", () => {
+  const incomplete = "cannot read the sessions";
+  const kept = selection({ view: "history", control: "history", message: "Succeeded · read-only history" });
+  // Scrolled back or not: only a live session's control text changes by it.
+  for (const back of [false, true]) {
+    expect(header({ ...NOTHING, selection: kept, back })).toMatchObject({ control: "Read-only", error: "" });
+  }
+  expect(header({ ...NOTHING, selection: kept, incomplete }).error).toBe(incomplete);
+});
+
 test("the strip says the same, but not that the web view controls the session", () => {
   const selected = row("1", { name: "api", title: "vim", status: "Idle" });
   const said = (rest: Partial<Facts>) => strip({ ...NOTHING, row: selected, selection: selection(), ...rest });

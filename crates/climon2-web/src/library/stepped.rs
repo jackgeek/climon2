@@ -6,7 +6,7 @@
 //! ([`Consumer`]); for a holder that is no web view's, nothing is
 //! painted, focused or placed.
 use super::{
-    View,
+    View, history,
     library::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
         Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
@@ -230,7 +230,10 @@ impl Sessions for Stepped {
         let Some(session) = self.monitor.session_for(holder, &rows) else {
             return Standing::default();
         };
-        let shape = Shape::of(session.control, &session.canvas);
+        let shape = history::banner(&session).map_or_else(
+            || Shape::of(session.control, &session.canvas),
+            Shape::History,
+        );
         let authority = self.monitor.authority_for(holder);
         shape.stands(reference(session.id), authority)
     }
@@ -251,9 +254,9 @@ pub(super) enum Shape {
     /// Somebody else controls it, or another web view shows it: no
     /// content of it, and whether it was taken from this one.
     Placeholder(Placeholder),
-    /// What was kept of a session that is not connected, and what its
-    /// recovery says.
-    Kept(Option<String>),
+    /// What was kept of a session that is not connected or that ended,
+    /// under this banner.
+    History(String),
     /// No terminal content, and what its row says.
     Nothing(String),
 }
@@ -278,11 +281,6 @@ fn placeholder(says: Placeholder) -> &'static str {
     }
 }
 
-/// What a session's recovery says in its place.
-fn recovering(recovery: &library::Recovery) -> String {
-    library::diagnostic(recovery).to_owned()
-}
-
 /// The control that the library labels `label`.
 fn labelled(label: &str) -> Option<Control> {
     let mut controls = CONTROLS.iter().map(|(control, _)| *control);
@@ -295,44 +293,24 @@ fn word(control: Control) -> Option<&'static str> {
     found.map(|(_, word)| *word)
 }
 
-/// What a web view draws of a session's own screen under `control`: it
-/// is live while its command runs, and history once it ended.
-fn drawn(control: Option<Control>) -> &'static str {
-    match control {
-        Some(Control::Ended) => "history",
-        _ => "live",
-    }
-}
-
 impl Shape {
-    /// The shape of a session that the library labels `control` and whose
-    /// canvas is `canvas`.
+    /// The shape of a session that shows no history, that the library
+    /// labels `control` and whose canvas is `canvas`: its own screen, live
+    /// or not there yet, where nothing is said in its place.
     pub(super) fn of(control: &str, canvas: &Canvas<'_>) -> Self {
         match canvas {
             Canvas::Placeholder(says) => Self::Placeholder(*says),
             Canvas::NoContent(status, _) => Self::Nothing((*status).to_owned()),
-            screen => Self::screened(control, screen),
-        }
-    }
-
-    /// The shape of a session whose canvas `canvas` is a screen: what was
-    /// kept of one that is not connected, or its own, live or not there
-    /// yet, under the control the library labels `control`.
-    fn screened(control: &str, canvas: &Canvas<'_>) -> Self {
-        match canvas {
-            Canvas::Retained(_, recovery) => Self::Kept(recovery.map(recovering)),
             _ => Self::Screen(labelled(control)),
         }
     }
 
     /// What the protocol's `selection` says of it: what is drawn in the
-    /// session's place, its control state, and what to say there. What
-    /// was kept of a session that is not connected is history. Showing
-    /// history comes with a later ticket: so far it is only said.
+    /// session's place, its control state, and what to say there.
     fn says(&self) -> (&'static str, Option<&'static str>, Option<String>) {
         match self {
-            Self::Screen(control) => (drawn(*control), control.and_then(word), None),
-            Self::Kept(says) => ("history", Some("history"), says.clone()),
+            Self::Screen(control) => ("live", control.and_then(word), None),
+            Self::History(banner) => ("history", Some("history"), Some(banner.clone())),
             Self::Placeholder(says) => {
                 let says = placeholder(*says).to_owned();
                 ("placeholder", Some("not_controlling"), Some(says))
@@ -673,11 +651,9 @@ mod tests {
         let not_here = Some("This session is not controlled here.".to_owned());
         assert_eq!(said(unheld), ("placeholder", not, not_here));
         let history = Some("history");
-        assert_eq!(said(screen(Control::Ended)), ("history", history, None));
-        assert_eq!(said(Shape::Kept(None)), ("history", history, None));
         let lost = "Connection lost".to_owned();
         assert_eq!(
-            said(Shape::Kept(Some(lost.clone()))),
+            said(Shape::History(lost.clone())),
             ("history", history, Some(lost.clone()))
         );
         assert_eq!(
@@ -699,7 +675,7 @@ mod tests {
             screen(Control::Ended),
             Shape::Placeholder(Placeholder::TakenOver),
             Shape::Placeholder(Placeholder::NotControlled),
-            Shape::Kept(None),
+            Shape::History(String::new()),
             Shape::Nothing(String::new()),
         ] {
             let stands = stands(shape);
@@ -744,8 +720,6 @@ mod tests {
         let acquiring = Shape::Screen(Some(Control::Acquiring));
         assert_eq!(Shape::of("Acquiring", &Canvas::Nothing), acquiring);
         assert_eq!(Shape::of("", &Canvas::Nothing), Shape::Screen(None));
-        let rejected = library::Recovery::Rejected("Rejected by the test".to_owned());
-        assert_eq!(recovering(&rejected), "Rejected by the test");
     }
 
     /// A save is answered once, whichever session its web view selected:

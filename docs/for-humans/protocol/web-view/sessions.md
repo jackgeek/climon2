@@ -7,8 +7,9 @@ longer listed. See the
 
 **Status: implemented
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)). `history`
-is always false and `copy` always null until a web view can show a session
-and fetch a copy.**
+is always false so far: [`selection`](selection.md) says of the session that
+a web view selected whether it is history. `copy` is always null until a web
+view can fetch a copy.**
 
 ## The web monitor sends
 

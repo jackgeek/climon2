@@ -132,10 +132,11 @@ export class Emulator implements Screen {
 
   /**
    * The user pasted `text`. xterm.js would bracket it by itself, so it is
-   * told nothing. As typing does, this shows the newest output again.
+   * told nothing. As typing does, this shows the newest output again. In a
+   * picture that takes no input it does nothing.
    */
   pastes(text: string): void {
-    if (text) {
+    if (text && !this.terminal.options.disableStdin) {
       this.reading.typed();
       this.reading.latest();
       this.user.pasted(text);
@@ -168,6 +169,11 @@ export class Emulator implements Screen {
       this.reading.draws();
       drawn();
     });
+  }
+
+  freeze(frozen: boolean): void {
+    // What is typed then goes nowhere, and leaves the user where they read.
+    this.terminal.options.disableStdin = frozen;
   }
 
   blank(): void {

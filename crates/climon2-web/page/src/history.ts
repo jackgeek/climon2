@@ -5,6 +5,7 @@
 // alternate.ts says. A finger is heard here: xterm.js does not scroll by one.
 import type { Emulator } from "./emulator";
 import { Finger } from "./finger";
+import type { HistoryPane } from "./history-pane";
 import type { Place } from "./reading";
 
 /** An element `name` with the ID `id`, by which the stylesheet knows it, and `content`. */
@@ -22,10 +23,11 @@ export class HistoryView {
   /** What lies over the session while there is one of them to show. */
   private readonly over = made("div", "history", this.older, this.live);
 
-  /** `host` is where the terminal of `emulator` is, or will be, open. */
+  /** `host` is where the terminal of `emulator` is, or will be, open, and `pane` moves the user in it. */
   constructor(
     private readonly host: HTMLElement,
     private readonly emulator: Emulator,
+    private readonly pane: HistoryPane,
   ) {
     const { signal } = this.heard;
     this.live.setAttribute("type", "button");
@@ -51,11 +53,11 @@ export class HistoryView {
   }
 
   private hearsFinger(signal: AbortSignal): void {
-    const { host } = this;
-    const { reading, alternate, terminal } = this.emulator;
+    const { host, pane } = this;
+    const { alternate, terminal } = this.emulator;
     // Each acts on its own screen.
     const finger = new Finger((rows) => {
-      reading.by(rows);
+      pane.by(rows, 0);
       alternate.drawn(rows);
     });
     host.addEventListener(

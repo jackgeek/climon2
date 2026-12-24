@@ -8,9 +8,9 @@ What a web view shows. See the
 ([#1337](https://github.com/jackgeek/climon2/issues/1337),
 [#1339](https://github.com/jackgeek/climon2/issues/1339),
 [#1369](https://github.com/jackgeek/climon2/issues/1369),
+[#1372](https://github.com/jackgeek/climon2/issues/1372),
 [#1381](https://github.com/jackgeek/climon2/issues/1381)). The web view draws
-a session only for `live`, after a [`show`](show.md). For `history` nothing
-is drawn yet. For `placeholder` it shows the take control screen
+a session only for `live` and `history`, after a [`show`](show.md). For `placeholder` it shows the take control screen
 ([#1368](https://github.com/jackgeek/climon2/issues/1368)).**
 
 ## The web monitor sends
@@ -55,10 +55,27 @@ exactly these fields:
   until its next `show`. Terminal bytes that were sent before the
   `placeholder` may still arrive after it; the web view acknowledges them
   and draws none of them.
+- `history` is what was kept of a session that ended or that is not
+  connected. Any number of web views may read it at once, and none controls
+  the session. `control` is `history`, and `message` is the banner that the
+  web view shows over it: the session's status, what is done to reach it
+  again, and that this is history. The [acceptance
+  page](../../behaviour/web-monitor/acceptance-sessions.md#retained-history)
+  lists the words for each state.
+- When a `live` session becomes `history` and the web view had drawn it, that
+  picture is the history. It stays, and no new `show` is needed for it. The
+  user keeps the place they had scrolled to.
+- On `history` the web view sends no input. What it sends all the same reaches
+  no session, and a paste is refused as `unavailable`.
+- When the session is connected again, each web view is sent a `selection`
+  with another `view`, and shows nothing of the history from then on. The web
+  view that held the session when it was lost gets `live`, and any other gets
+  `placeholder`. Having read the history gives no claim to the session.
 - For the `view` `too_large` the `message` is
   `This session's screen is too large to show here`. The web view shows it and
   nothing of the session, and what the user types there reaches no session.
-  The web monitor goes on controlling the session, and another monitor or a
+  History can be too large as well: its `control` is then `history`. For a
+  live session the web monitor goes on controlling the session, and another monitor or a
   terminal may show it. Once the session's screen fits again, a `selection`
   with the `view` `live` and then a [`show`](show.md) come without a request.
 - `older_omitted` is about the picture as the latest `show` began it. A
@@ -69,8 +86,8 @@ exactly these fields:
 ## Example
 
 A web view that shows no session, one whose session the web monitor
-controls, one that lost that session to another web view, and one whose
-session is too large:
+controls, one that lost that session to another web view, one that reads the
+history of a session that failed, and one whose session is too large:
 
 ```text
 <- {"type":"selection","session":null,"view":"none","control":null,
@@ -80,6 +97,8 @@ session is too large:
 <- {"type":"selection","session":"0b7c…","view":"placeholder",
     "control":"not_controlling",
     "message":"This session is being viewed elsewhere.","older_omitted":false}
+<- {"type":"selection","session":"0b7c…","view":"history","control":"history",
+    "message":"Failed (exit 2) · read-only history","older_omitted":false}
 <- {"type":"selection","session":"0b7c…","view":"too_large",
     "control":"controlling",
     "message":"This session's screen is too large to show here",

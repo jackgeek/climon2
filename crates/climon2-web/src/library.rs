@@ -38,6 +38,7 @@ use stepped::Stepped;
 use viewers::Viewers;
 
 mod grace;
+mod history;
 mod leaving;
 mod opening;
 mod saving;
@@ -267,7 +268,8 @@ impl Listed {
             "status": view.status,
             "changed": millis(detail.changed),
             "order": detail.order,
-            // No web view is shown history yet, so none is said to be kept.
+            // The library does not say of a row whether it keeps history. The
+            // `selection` of a web view says it of the session it shows.
             "history": false,
             // Copies come with #1411.
             "copy": null,

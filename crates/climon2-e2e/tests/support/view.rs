@@ -10,7 +10,10 @@ use climon2_test_term::{
     browser_signin::{BINARY, Heard, PONG_MESSAGE, Socket},
     give_up,
 };
-use climon2_vt::{Geometry, Limits, Model, Parser, view::Screen};
+use climon2_vt::{
+    Geometry, Limits, Model, Parser,
+    view::{MouseReporting, Screen},
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
@@ -175,6 +178,20 @@ impl Page {
             Screen::Normal { rows, .. } | Screen::Alternate { rows } => rows,
         };
         rows.iter().map(|row| row.text()).collect()
+    }
+
+    /// The rows of its history and then those of the picture, as text.
+    pub fn all_rows(&self) -> Vec<String> {
+        let (model, _) = self.model.as_ref().expect("no show yet");
+        [model.history(), model.screen()].concat()
+    }
+
+    /// Whether the picture has the mouse reported, and shows a cursor.
+    pub fn terminal(&self) -> (bool, bool) {
+        let (model, _) = self.model.as_ref().expect("no show yet");
+        let view = model.view();
+        let mouse = view.modes().mouse_reporting != MouseReporting::Off;
+        (mouse, view.cursor().visible)
     }
 
     pub fn shows(&self, text: &str) -> bool {
