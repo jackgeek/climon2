@@ -269,6 +269,13 @@ retakes it after the reconnect can be granted. The relay waits for a
 Yield's answer no longer than `deadlines.operation_ms` of `relay.limits`
 before it leaves anyway.
 
+The relay does the same when it leaves a single session because that
+session's stream fell behind, while the link carries on
+([#2127](https://github.com/jackgeek/climon2/issues/2127)). It yields the
+session first if it controls it for the hub monitor, by the same rules,
+and no other session of the link waits for that. The hub monitor then
+opens the session again by itself, as it does after any recoverable end.
+
 On the hub monitor, every remote session of that relay becomes Disconnected
 and keeps its retained history read-only, under exactly `Reconnecting...`
 while the relay is redialled, or under the reason once the ending is final.
@@ -344,7 +351,12 @@ For a remote session the relay's
 [Stream opened](../../protocol/monitor-link/stream-opened.md) still says
 whether it found the session with a controller, and the monitor does not use
 it to decide. A stream that ended because it fell behind and is opened again
-is a client that opens like any other.
+is a client that opens like any other: the terminal monitor takes control of
+the session if it still shows it, as after a link's end. A view that takes
+nothing from anyone takes nothing back by itself after a stream fell
+behind. Where such a view asks for the session with a Retake, the session
+daemon grants it only if nobody has controlled the session since the relay
+yielded it.
 
 **What a user at another client sees.** If a link keeps dropping, each drop
 leaves the session to the session daemon's succession, which may give

@@ -1,6 +1,6 @@
 # Stream ended — `0x24`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its reasons and its order; the relay ends each stream with it, with reason 2 once the stream has fallen behind under `relay.limits` ([#514](https://github.com/jackgeek/climon2/issues/514)). The hub monitor reads its run report as a local client's (#503); no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its reasons and its order; the relay ends each stream with it, with reason 2 once the stream has fallen behind under `relay.limits` ([#514](https://github.com/jackgeek/climon2/issues/514)), after yielding a session it controls ([#2127](https://github.com/jackgeek/climon2/issues/2127)). The hub monitor reads its run report as a local client's (#503); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that a stream's
 client has ended. It is always the stream's last record. See the
 [overview](../README.md), [glossary](../../../../GLOSSARY.md),
@@ -36,7 +36,12 @@ values the [client interface](../monitor-client/README.md) defines.
   events still waiting are dropped, and Stream ended goes ahead of any
   other stream's waiting events.
   The relay sent a deliberate Leave so that a slow link never ends a busy
-  session. The
+  session. On a link with the [`yield-v1`](README.md#capabilities) link
+  capability in use, it first yielded the session if the stream's client
+  controlled it, so the Leave handed control to nobody
+  ([#2127](https://github.com/jackgeek/climon2/issues/2127)). A
+  [request](request.md) sent on the stream after it fell behind is neither
+  submitted nor answered. The
   [hub monitor](../../../../GLOSSARY.md#monitor-links)'s ordinary passive
   retry opens a new stream. So Retry is passive: the relay shut the client
   down, and a client shut down asks for no retry, but the relay reports

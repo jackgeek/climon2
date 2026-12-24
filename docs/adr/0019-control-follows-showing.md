@@ -41,3 +41,12 @@ The owner decided on [#1310](https://github.com/jackgeek/climon2/issues/1310): "
 - Retake crosses the link for a holder that retakes: a web view returning to a remote session without its user choosing it sends a Retake by the control period it held, also after a reconnect, and the session daemon grants it only if no control period has started since.
 - When a link with the capability ends, the relay yields each session it controls for the hub monitor before leaving it. A Yield promotes nobody, so no local monitor's passive connection takes the session, and where no local attachment is left no control period starts: a Retake after the reconnect can then be granted. A relay that is killed leaves and yields nothing.
 - The relay decides nothing about either request. It submits each to the client library unchanged, so a Retake across a link is granted exactly where the session daemon would grant it to a local monitor.
+
+## Amendment, 2026-12-24: a stream that falls behind is yielded too
+
+The owner approved [#2127](https://github.com/jackgeek/climon2/issues/2127): a relay that leaves one stream because it fell behind first yields the session, if its client controls it, just as when a whole link ends.
+
+- The rules are those of a link's end: only on a link with `yield-v1` in use, only for a client whose Open selected the family and that controls its session or awaits control, and with the same limit on the wait for the Yield's answer. Only that stream waits.
+- From the moment a stream has fallen behind, the relay submits nothing more the hub monitor sends on it. A request already on its way could otherwise take control again after the Yield, and the Leave that follows would then promote a successor after all.
+- The hub monitor's return is unchanged. Its passive retry reopens the stream, and the terminal monitor takes control of the session it still shows with Take control, as after a reconnect. A holder that retakes takes nothing back by itself after a stream fell behind, as before; a Retake it does send is granted only if no control period has started since.
+- A link that ends while a stream's Yield is unanswered asks for no second Yield.
