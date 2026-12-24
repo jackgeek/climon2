@@ -11,7 +11,8 @@ fn repo_file(path: &str) -> String {
 
 /// macOS takes ShellCheck from its pinned official release archive, checked
 /// against the pinned SHA-256, never from Homebrew: Homebrew has no Intel
-/// bottle and built GHC from source there (#1128). Linux keeps apt.
+/// bottle and built GHC from source there (#1128). Linux uses the
+/// runner image's.
 #[test]
 fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
     for (file, jobs) in [
@@ -29,9 +30,9 @@ fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
             assert!(
                 lines[..step]
                     .iter()
-                    .any(|line| line.contains("tools/apt-install.sh clang libclang-dev shellcheck"))
+                    .any(|line| line.contains("tools/apt-install.sh clang shellcheck"))
                     == (*name != "quality"),
-                "{file} {name}: Linux keeps apt"
+                "{file} {name}: Linux uses the image's"
             );
         }
     }

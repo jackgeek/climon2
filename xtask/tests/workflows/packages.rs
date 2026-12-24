@@ -1,13 +1,20 @@
 //! #1865: a slow package mirror held main's ubuntu test job for 33 minutes.
 //! Workflows reach apt only through tools/apt-install.sh, in a step that has
 //! a time limit and the name by which the merge loop knows to rerun it.
+//!
+//! #2193: a slow mirror used up that limit. A step names only commands the
+//! runner image has, and the script asks the mirror for none of those.
 
 use std::{fs, path::Path};
 
 const NAME: &str = "Install Linux packages";
 const SCRIPT: &str = "tools/apt-install.sh";
-/// Such a step normally takes about 23 seconds.
+/// Such a step takes a second, and about 23 when it needs the mirror.
 const LONGEST_MINUTES: u32 = 10;
+/// Commands that GitHub's ubuntu-24.04 image has, each in a package of its own
+/// name. A step may name only these, so that it needs no mirror. Before adding
+/// one, see that the image has it.
+const ON_THE_IMAGE: [&str; 4] = ["clang", "shellcheck", "vim", "less"];
 
 fn repo_file(path: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path))
@@ -51,6 +58,12 @@ fn faults(path: &str, text: &str) -> Vec<String> {
         }
         if !line.contains(SCRIPT) {
             continue;
+        }
+        let named = line.split(SCRIPT).nth(1).unwrap_or_default();
+        for name in named.split_whitespace() {
+            if !ON_THE_IMAGE.contains(&name) {
+                faults.push(format!("{path}: the runner image has no command {name}"));
+            }
         }
         let starts = |line: &&str| line.starts_with("      - ");
         let first = lines[..=at].iter().rposition(starts).unwrap_or(0);
@@ -97,6 +110,7 @@ fn a_step_without_the_limit_the_name_or_the_script_is_refused() {
         ("        timeout-minutes: 5\n", "", "timeout-minutes"),
         ("minutes: 5", "minutes: 60", "timeout-minutes"),
         (NAME, "Install vim", "must be named"),
+        ("sh vim", "sh vim libclang-dev", "no command libclang-dev"),
         (
             "bash tools/apt-install.sh vim",
             "sudo apt-get install -y vim",
@@ -130,4 +144,58 @@ fn apt_has_network_limits_and_the_merge_loop_knows_the_steps_name() {
     }
     let rerun = format!("The action '{NAME}' has timed out after");
     assert!(repo_file("tools/agents/ci-failure.sh").contains(&rerun));
+}
+
+/// Runs the script for `names` on a machine that has only the command
+/// `present`. Returns what it printed and the commands it gave `sudo`.
+#[cfg(unix)]
+fn install(names: &[&str]) -> (String, String) {
+    use std::{env, os::unix::fs::PermissionsExt, process::Command};
+
+    let fake = tempfile::tempdir().unwrap();
+    let asked = fake.path().join("asked");
+    for (name, body) in [
+        ("present", "echo present 1.2"),
+        ("sudo", "echo \"$*\" >> \"$ASKED\""),
+    ] {
+        let file = fake.path().join(name);
+        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", fake.path().display(), env::var("PATH").unwrap());
+    let output = Command::new("bash")
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join(SCRIPT),
+        )
+        .args(names)
+        .env("PATH", path)
+        .env("ASKED", &asked)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        fs::read_to_string(asked).unwrap_or_default(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_the_image_has_is_named_with_its_version_and_needs_no_mirror() {
+    let (printed, asked) = install(&["present"]);
+    assert_eq!(asked, "");
+    assert!(printed.contains("/present"), "{printed}");
+    assert!(printed.contains("present 1.2"), "{printed}");
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_command_the_image_lacks_comes_from_the_mirror() {
+    let (_, asked) = install(&["present", "climon2-absent"]);
+    let calls: Vec<&str> = asked.lines().collect();
+    assert_eq!(calls.len(), 2, "{asked}");
+    assert!(calls[0].ends_with(" update -qq"), "{asked}");
+    assert!(calls[1].ends_with(" install -y climon2-absent"), "{asked}");
 }

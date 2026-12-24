@@ -33,7 +33,7 @@ summary. `cargo xtask help <command>` explains one command in full, such as
 
 ## What you need
 
-- The pinned Rust toolchain, a C compiler and libclang.
+- The pinned Rust toolchain, a C compiler and clang.
 - ShellCheck, Python 3.11 or newer, GNU bash 5.x, vim and less.
 
 Interactive tests use `CLIMON2_TEST_BASH` if set. Otherwise they look for
