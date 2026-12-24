@@ -121,6 +121,7 @@ for (const [size, limit] of [
       await page.screenshot({ path: test.info().outputPath("too-large.png") });
       await expect(page.locator("#control")).toHaveText("Controlling");
       await expect(page.locator("#error")).toBeEmpty();
+      await expect(page.getByRole("button", { name: "Take control" })).toBeHidden();
       await expect(page.getByText(OLDER)).toBeHidden();
       await clocks.advance(FRAME);
       expect((await seen(page)).join("")).toBe("");

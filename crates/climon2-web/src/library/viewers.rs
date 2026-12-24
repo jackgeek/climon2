@@ -75,6 +75,12 @@ pub(super) struct Standing {
 }
 
 impl Standing {
+    /// Whether what was made of its session in `period` still counts: the
+    /// session is in that control period, or is being restored.
+    fn keeps(&self, period: Period) -> bool {
+        self.restoring || self.period == Some(period)
+    }
+
     /// Whether a session that its user chose may still come to be taken:
     /// it is not connected yet, so nobody was asked for control of it.
     fn waits(&self) -> bool {
@@ -279,8 +285,10 @@ const TOO_LARGE: &str = "This session's screen is too large to show here";
 const AGAIN: u32 = 64;
 
 /// A session's screen was too large when it was last asked for.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct TooLarge {
+    /// The control period it was asked for in.
+    period: Period,
     /// The turns since then.
     turns: u32,
     /// The session wrote something since then, so it may fit now.
@@ -288,6 +296,14 @@ struct TooLarge {
 }
 
 impl TooLarge {
+    fn new(period: Period) -> Self {
+        Self {
+            period,
+            turns: 0,
+            wrote: false,
+        }
+    }
+
     /// One more turn passed. Whether to ask for the session again.
     fn passed(&mut self) -> bool {
         self.turns = self.turns.saturating_add(1);
@@ -474,12 +490,18 @@ impl<H> Viewer<H> {
 
     /// Lets go of a screen that is no picture of how its session `stands`
     /// now: another session is selected, or this web monitor controls it
-    /// no longer, or in another control period. A `show` is due then.
+    /// no longer, or in another control period. A `show` is due then. A
+    /// session that was too large is asked for again then too.
     fn keeps(&mut self, standing: &Standing) {
         let kept = |screen: &Screen| {
             let selected = standing.session.as_ref() == Some(&screen.session);
-            selected && (standing.restoring || standing.period == Some(screen.period))
+            selected && standing.keeps(screen.period)
         };
+        let refused = self.too_large.as_ref();
+        if refused.is_some_and(|refused| !standing.keeps(refused.period)) {
+            self.too_large = None;
+            self.due = true;
+        }
         if self.screen.as_ref().is_some_and(|screen| !kept(screen)) {
             self.screen = None;
             self.due = true;
@@ -551,7 +573,7 @@ impl<H> Viewer<H> {
             Ok(_) | Err(Unrestored::Nothing) => None,
             Err(Unrestored::TooLarge) => {
                 self.screen = None;
-                self.too_large = Some(TooLarge::default());
+                self.too_large = Some(TooLarge::new(period));
                 None
             }
         }
@@ -1955,6 +1977,53 @@ pub(super) mod tests {
             shown.said(),
             [show(3, SESSION, (90, 30)), "fits".to_owned()]
         );
+    }
+
+    /// What was too large is so for its control period alone: a session that
+    /// was lost shows the take control screen, and once it is controlled
+    /// again it is asked for at once, though it wrote nothing.
+    #[test]
+    fn wlim_06_a_session_that_was_too_large_is_asked_for_in_a_new_control_period() {
+        let ask = format!("restoration 1 {BUDGET}");
+        let mut shown = Shown::painted();
+        shown.played.restores.insert(1, Err(Unrestored::TooLarge));
+        assert_eq!(shown.superseded(SESSION), [ask.clone()]);
+        let held = shown.played.stands[&1].clone();
+        let period = held.period.unwrap();
+
+        // Restored anew in its period, it is still too large.
+        let mut restoring = held.clone();
+        (restoring.period, restoring.restoring) = (None, true);
+        for standing in [restoring, held.clone()] {
+            shown.played.stands.insert(1, standing);
+            shown.turn();
+            assert_eq!(shown.played.asked(), [""; 0]);
+            assert_eq!(selection(&shown.line)["view"], "too_large");
+        }
+
+        let mut taken = held.clone();
+        (taken.view, taken.control, taken.period) = ("placeholder", Some("not_controlling"), None);
+        taken.message = Some("elsewhere".to_owned());
+        shown.played.stands.insert(1, taken);
+        shown.turn();
+        assert_eq!(selection(&shown.line)["view"], "placeholder");
+        assert_eq!(selection(&shown.line)["message"], "elsewhere");
+        assert_eq!(shown.played.asked(), [""; 0]);
+
+        shown.played.stands.insert(1, held);
+        shown.played.restores.insert(1, restored(SIZE, b"small"));
+        shown.turn();
+        assert_eq!(shown.played.asked(), [ask.clone()]);
+        assert_eq!(shown.said(), [show(2, SESSION, SIZE), "small".to_owned()]);
+        assert_eq!(selection(&shown.line)["view"], "live");
+
+        // Lost and taken back within one turn, it has another period.
+        shown.played.restores.insert(1, Err(Unrestored::TooLarge));
+        assert_eq!(shown.superseded(SESSION), [ask.clone()]);
+        let again = controlled(SESSION, (period.0, period.1 + 1));
+        shown.played.stands.insert(1, again);
+        shown.turn();
+        assert_eq!(shown.played.asked(), [ask]);
     }
 
     /// A web view that has asked for nothing yet is as one that reported
