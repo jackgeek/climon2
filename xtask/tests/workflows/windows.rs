@@ -11,7 +11,8 @@
 //! | Scenarios / windows-2025 | `platform`, `full` |
 //!
 //! A pull request is `smoke`, or `platform` when its change affects Windows.
-//! Only a push to main, a tag or a release is `full`, which also runs the
+//! A push to main, a tag or a release is `full`, and so is a pull request that
+//! changes a test file only Windows compiles (#2009). `full` also runs the
 //! full Windows test job, against the zip, and the test hooks job, against
 //! programs built with their test hooks (#1827). The Windows archive job runs where the change
 //! affects Windows and the archive jobs are in scope. `CLIMON2_WINDOWS_TESTS`
@@ -177,8 +178,8 @@ fn the_smoke_and_scenarios_jobs_test_the_exact_windows_zip() {
 }
 
 /// The full Windows tests stay, but only where Windows runs in full: the
-/// Windows test job, a push to main, a tag or a release (owner decision on
-/// #1663, 2026-12-21). The neutral job runs on Linux alone.
+/// Windows test job, in the `full` tier alone (owner decision on #1663,
+/// 2026-12-21). The neutral job runs on Linux alone.
 #[test]
 fn only_a_full_run_runs_the_full_windows_tests() {
     let check = workflow("check.yml");

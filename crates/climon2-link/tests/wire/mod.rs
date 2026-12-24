@@ -299,6 +299,11 @@ impl StandIn {
     /// private key is `identity`, up to the end of the handshake and the
     /// hub monitor's Hello, which `first` holds.
     pub fn answer(hub: &mut HubEnd, identity: [u8; 32]) -> Self {
+        Self::answering(hub, identity, &HELLO)
+    }
+
+    /// The same, for a hub monitor whose Hello record is `stated`.
+    pub fn answering(hub: &mut HubEnd, identity: [u8; 32], stated: &[u8]) -> Self {
         let request = step(hub, Duration::ZERO, Input::Tick).bytes;
         let initiation = step(hub, Duration::ZERO, Input::Bytes(&REPLY)).bytes;
         assert_eq!(initiation.len(), INITIATION, "a handshake initiation");
@@ -319,7 +324,7 @@ impl StandIn {
         let hello = stand_in.open(&stand_in.first.bytes.clone());
         assert_eq!(
             hello,
-            [[&[0; 5][..], &HELLO].concat()],
+            [[&[0; 5][..], stated].concat()],
             "the hub monitor's Hello"
         );
         stand_in

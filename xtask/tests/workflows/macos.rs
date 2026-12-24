@@ -11,7 +11,8 @@
 //! | Scenarios / <machine> | `platform`, `full` |
 //!
 //! A pull request is `smoke`, or `platform` when its change affects macOS.
-//! Only a push to main, a tag or a release is `full`, which also runs the
+//! A push to main, a tag or a release is `full`, and so is a pull request that
+//! changes a test file only macOS compiles (#2009). `full` also runs the
 //! macOS leg of the full test job and the final archive's end-to-end run.
 //! `CLIMON2_MACOS_TESTS` is retired.
 //!

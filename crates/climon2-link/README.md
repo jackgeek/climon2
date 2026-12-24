@@ -301,8 +301,14 @@ that chose a revision for a link connection, to the
   still gets "not paired", so it learns nothing of the refusal.
 - `Hello::new(release, name, largest_record)` gives nothing unless the
   release is 1 to 64 bytes, the name at most 64 and the largest record at
-  least 4,096. A Hello lists no capability token; tokens received are read
-  and ignored.
+  least 4,096. `hello.listing(tokens)` lists link capability tokens; the
+  tokens both ends list are `Peer::shared`, the capabilities in use. Link
+  revision 1 defines one, `client::YIELD` (`yield-v1`, #1312): Yield,
+  Retake, their answers and Last screen begin. A record says which
+  capability it needs (`Request::capability`, `Event::capability`). Without
+  it in use `send` refuses the record (`Refused::Uncarried`), and one that
+  arrives ends the link as a protocol violation, as an unknown tag does
+  (`tests/yielding.rs`).
 - A Hello ends with a `MonitorInstance`, the sender's monitor instance ID:
   16 bytes with no length. `Hello::new` states `MonitorInstance::RELAY`, 16
   zero bytes, as a relay does. A hub monitor's Hello is
@@ -658,7 +664,7 @@ curve arithmetic made them take half a minute.
 | STR-03: every unit is at most 16,384 bytes and one fragment of one record, control records overtake a large event, records arrive complete and in order, and each client interface record has the layout of its structure | `tests/encoding.rs` and `tests/streams.rs`: the `str_03_` tests; `tests/content_fixtures.rs`: every content fixture crosses a link to both ends exactly. |
 | ADV-02, the Link-layer part: a Session carries the ID, command, arguments, working directory, depth, creation time and release, and nothing more | `tests/advertisement.rs`: the `adv_02_` tests |
 | ADV-05, the Link-layer part: a remote session is the relay's pinned key and the session ID | `tests/advertisement.rs`: `adv_05_a_remote_session_is_the_relays_key_and_the_session_id` |
-| REV-04: an unknown record tag ends the link and is never skipped; unknown capability tokens are ignored, and link revision 1 sends none | `tests/encoding.rs`: `rev_04_an_unknown_record_tag_ends_the_link`; `tests/records.rs`: `rev_04_unknown_capability_tokens_are_ignored` |
+| REV-04: an unknown record tag ends the link and is never skipped; unknown capability tokens are ignored, and a record of a capability not in use is an unknown tag | `tests/encoding.rs`: `rev_04_an_unknown_record_tag_ends_the_link`; `tests/records.rs`: `rev_04_unknown_capability_tokens_are_ignored`; `tests/yielding.rs` |
 | LIM-10, the Link-layer parts: credit counts the bytes of Event records and nothing else, the relay holds no Event past its credit, and advertisement never waits for it | `tests/credit.rs`: the `lim_10_` tests |
 | LIM-12, the Link-layer parts: a per-stream breach ends only that stream; an oversized unit, a record past the ceiling, an advertisement flood and too many unprocessed stream-0 records close the link with "protocol violation" | `tests/violations.rs`: the `lim_12_` tests |
 | LOSS-01: a keepalive after 5 seconds of sending nothing, a lost link after 15 seconds of receiving no unit, each unit resetting that time and unauthenticated bytes not, with the time supplied | `tests/liveness.rs`: the `loss_01_` tests |

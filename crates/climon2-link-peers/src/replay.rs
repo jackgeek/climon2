@@ -330,6 +330,8 @@ fn plain(heard: &HubStream, generation: u64) -> Option<RelayStream> {
         Arguments::Leave(_) => Answer::Left(0),
         Arguments::Break(_) => Answer::BreakSent,
         Arguments::SetAnnotations(_) => Answer::Annotations(0),
+        Arguments::Yield(_) => Answer::Yielded(0),
+        Arguments::Retake(_) => Answer::RetakeDeclined,
         Arguments::PullClipboard => Answer::Clipboard(climon2_link::client::CopyResult {
             held: 0,
             number: 0,
