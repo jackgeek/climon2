@@ -32,6 +32,9 @@ pub enum Browsers {
     /// and 5). Turning a browser's notifications off comes with
     /// [#1423](https://github.com/jackgeek/climon2/issues/1423).
     Edit { browser: String, name: String },
+    /// `c2 web revoke`: revoke one paired browser or passkey, or
+    /// everything. Nothing is asked first.
+    Revoke(Revoked),
 }
 
 impl Browsers {
@@ -42,6 +45,7 @@ impl Browsers {
             Self::Edit { browser, name } => [EDIT, BROWSER_NAME.long, name, browser]
                 .map(OsString::from)
                 .to_vec(),
+            Self::Revoke(revoked) => [REVOKE, revoked.argument()].map(OsString::from).to_vec(),
         }
     }
 }
@@ -78,12 +82,9 @@ pub enum WebArgs {
     /// items 7, 11 and 13), as text, or as one line of JSON when `json`
     /// is set.
     Status { json: bool },
-    /// `c2 web list` and `c2 web edit`: the list of the home's paired
-    /// browsers, shown or changed.
+    /// `c2 web list`, `c2 web edit` and `c2 web revoke`: the list of the
+    /// home's paired browsers, shown or changed.
     Browsers(Browsers),
-    /// `c2 web revoke`: revoke one paired browser or passkey, or
-    /// everything. Nothing is asked first.
-    Revoke(Revoked),
 }
 
 /// What `c2 web revoke` revokes.
@@ -324,10 +325,10 @@ fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
 /// and nothing beside it. Anything else is a usage error.
 fn revoke(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     match rest {
-        [flag] if flag == REVOKE_ALL.long => Ok(WebArgs::Revoke(Revoked::All)),
+        [flag] if flag == REVOKE_ALL.long => Ok(WebArgs::Browsers(Browsers::Revoke(Revoked::All))),
         [named] => {
             let named = browser(named).ok_or(UsageError)?;
-            Ok(WebArgs::Revoke(Revoked::One(named)))
+            Ok(WebArgs::Browsers(Browsers::Revoke(Revoked::One(named))))
         }
         _ => Err(UsageError),
     }
@@ -363,7 +364,6 @@ impl WebArgs {
             Self::Pair(address) => pair_arguments(address.as_ref()),
             Self::Status { json } => reporting(STATUS, *json),
             Self::Browsers(browsers) => browsers.arguments(),
-            Self::Revoke(revoked) => [REVOKE, revoked.argument()].map(OsString::from).to_vec(),
         }
     }
 }

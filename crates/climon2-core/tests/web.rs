@@ -341,7 +341,7 @@ fn revoke_and_r_take_one_browser() {
     for name in ["web", "w"] {
         for verb in ["revoke", "r"] {
             for browser in ["5f2c91ab", "My phone", "pair", "r", "a-b"] {
-                let revoke = WebArgs::Revoke(Revoked::One(browser.to_owned()));
+                let revoke = WebArgs::Browsers(Browsers::Revoke(Revoked::One(browser.to_owned())));
                 assert_eq!(
                     parse(&[name, verb, browser]).unwrap(),
                     CliArgs::Web(revoke.clone())
@@ -354,7 +354,7 @@ fn revoke_and_r_take_one_browser() {
         }
     }
     assert_eq!(
-        WebArgs::Revoke(Revoked::One("My phone".to_owned())).arguments(),
+        WebArgs::Browsers(Browsers::Revoke(Revoked::One("My phone".to_owned()))).arguments(),
         ["revoke", "My phone"].map(OsString::from)
     );
 }
@@ -489,7 +489,7 @@ fn edit_and_e_rename_one_browser() {
 /// the letter `a` is `--all`; everywhere else it stays `--address`.
 #[test]
 fn revoke_all_takes_nothing_else() {
-    let all = WebArgs::Revoke(Revoked::All);
+    let all = WebArgs::Browsers(Browsers::Revoke(Revoked::All));
     for name in ["web", "w"] {
         for tail in [&["revoke", "--all"][..], &["r", "-a"], &["revoke", "-a"]] {
             let args = [&[name][..], tail].concat();

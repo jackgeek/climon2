@@ -101,21 +101,39 @@ pub(crate) fn found(folder: &Path) -> io::Result<Option<Found>> {
 
 /// What the state file's `text` names.
 fn read(text: &str) -> Option<Found> {
-    let state: Value = serde_json::from_str(text).ok()?;
-    let pid = json::number(&state, "pid").and_then(|pid| u32::try_from(pid).ok())?;
-    let since = json::number(&state, "since")?;
-    let port = json::number(&state, "port").and_then(|port| u16::try_from(port).ok());
-    let port = port.filter(|port| *port != 0)?;
-    let [socket] = json::texts(&state, ["socket"])?;
-    let socket = PathBuf::from(socket);
-    let addresses = addresses(&state)?;
-    socket.is_absolute().then_some(Found {
+    named(&serde_json::from_str(text).ok()?)
+}
+
+/// What the state file `state` names.
+fn named(state: &Value) -> Option<Found> {
+    let (pid, since) = process(state)?;
+    Some(Found {
         pid,
         since,
-        port,
-        socket,
-        addresses,
+        port: port(state)?,
+        socket: socket(state)?,
+        addresses: addresses(state)?,
     })
+}
+
+/// The path of the command socket that the state file `state` names. None
+/// when it is no absolute one.
+fn socket(state: &Value) -> Option<PathBuf> {
+    let [socket] = json::texts(state, ["socket"])?;
+    let socket = PathBuf::from(socket);
+    socket.is_absolute().then_some(socket)
+}
+
+/// The process ID that the state file `state` names, and its start.
+fn process(state: &Value) -> Option<(u32, u64)> {
+    let pid = u32::try_from(json::number(state, "pid")?).ok()?;
+    Some((pid, json::number(state, "since")?))
+}
+
+/// The port that the state file `state` names. None when it is no port.
+fn port(state: &Value) -> Option<u16> {
+    let port = u16::try_from(json::number(state, "port")?).ok()?;
+    (port != 0).then_some(port)
 }
 
 /// The public addresses that the state file `state` lists. None when it

@@ -261,6 +261,26 @@ struct Form {
     offset: fn(u64) -> i64,
 }
 
+impl Form {
+    /// How a web monitor that runs stands.
+    fn running(self, status: &Status) -> String {
+        if self.json {
+            status.line()
+        } else {
+            status.text(self.offset)
+        }
+    }
+
+    /// That none runs.
+    fn not_running(self) -> String {
+        if self.json {
+            format!("{}\n", json!({ "running": false }))
+        } else {
+            "not running\n".to_owned()
+        }
+    }
+}
+
 /// Says on `said`, in the form `form`, how the web monitor of the `web`
 /// folder `folder` stands, waiting for its answer by `clock`.
 fn carried(
@@ -270,14 +290,12 @@ fn carried(
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
     let status = running(folder, clock)?;
-    let text = match (&status, form.json) {
-        (Some(status), true) => status.line(),
-        (Some(status), false) => status.text(form.offset),
-        (None, true) => format!("{}\n", json!({ "running": false })),
-        (None, false) => "not running\n".to_owned(),
+    let (text, code) = match status {
+        Some(status) => (form.running(&status), 0),
+        None => (form.not_running(), NOT_RUNNING),
     };
     said.write_all(text.as_bytes())?;
-    Ok(status.map_or(NOT_RUNNING, |_| 0))
+    Ok(code)
 }
 
 /// How the web monitor stands that the `web` folder `folder` says is
