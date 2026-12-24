@@ -658,4 +658,19 @@ mod tests {
         assert!(two.toasts.more);
         assert_eq!(two.toasts.left_out, Views::from([two.views[1]]));
     }
+
+    /// WTOAST-02: what is raised while there is no view at all, its
+    /// attention too, was announced: a view that comes later is not shown
+    /// it when it is announced again.
+    #[test]
+    fn what_nobody_was_there_for_is_shown_to_nobody_later() {
+        let mut none = several::<0>();
+        none.attention(1, "A", None);
+        let late = HolderId(9);
+        none.toasts.join(late);
+        none.attention(1, "A", None);
+        assert_eq!(none.waiting(), [""; 0]);
+        none.attention(2, "B", None);
+        assert_eq!(none.waiting(), ["B"]);
+    }
 }

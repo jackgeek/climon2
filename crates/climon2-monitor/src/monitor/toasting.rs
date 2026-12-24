@@ -297,4 +297,54 @@ mod tests {
         views.monitor.part(views.holders[1]);
         assert!(views.monitor.toasts().shown().is_none());
     }
+
+    /// WTOAST-02 (Library): a view that is gone for a while is shown no
+    /// toast raised before it is there again, also as the holder it was:
+    /// neither the one that showed as it went, which goes on in the other
+    /// view, nor one that waited or was raised meanwhile.
+    #[test]
+    fn a_view_that_lapsed_is_shown_nothing_from_before_its_return() {
+        let mut views = two(Returning::Retake);
+        let [alpha, beta] = views.viewing();
+        let away = views.holders[0];
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+        views.monitor.lapse(away);
+        assert_eq!(views.toasts(), [None, ATTENTION]);
+        views.views.views[1].presence.set(Presence::Glanced);
+        views.needs_attention(&beta, 1);
+        views.monitor.rejoin(away, Returning::Retake);
+        assert_eq!(views.monitor.selected_for(away), Some(&alpha));
+        views.at(0);
+        assert_eq!(views.toasts(), [None, ATTENTION], "still the first");
+        views.toasting(1, Toasting::Dismiss, 0);
+        views.at(1);
+        assert_eq!(views.toasts(), [None, ATTENTION], "and then the second");
+        views.needs_attention(&alpha, 2);
+        views.toasting(1, Toasting::Dismiss, 1);
+        views.at(2);
+        assert_eq!(views.toasts(), [ATTENTION; 2], "raised since it is back");
+    }
+
+    /// WTOAST-02 (Library): a monitor that selects nothing by itself shows
+    /// its user nothing by itself either: nothing waits for the holder it
+    /// starts with.
+    #[test]
+    fn a_monitor_that_selects_nothing_has_no_view_of_its_own_to_toast_in() {
+        let mut views = two(Returning::Retake);
+        views.monitor.rejoin(HolderId::SOLE, Returning::Retake);
+        views.monitor.selects_nothing();
+        let [alpha, beta] = views.viewing();
+        for holder in views.holders {
+            views.monitor.part(holder);
+        }
+        views.needs_attention(&alpha, 1);
+        views.needs_attention(&beta, 1);
+        views.at(0);
+        assert_eq!(views.monitor.holders(), [HolderId::SOLE]);
+        assert_eq!(views.monitor.toasts().shown(), None);
+        assert_eq!(views.monitor.toasts().waiting().count(), 0);
+    }
 }

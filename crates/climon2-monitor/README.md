@@ -2252,8 +2252,11 @@ With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
 | `Toasting::Notice` | The view that raised it |
 | `Toasting::Announce` | The views it names |
 
-An episode is still a toast once per run, in whichever views. One that no view
-was there to be shown, or that the only view viewed, stays eligible.
+An episode is still a toast once per run, in whichever views. One that the only
+view viewed stays eligible. One that no view was there to be shown is over: a
+view that comes later sees it in its rows, not in a toast (#1399). A view that
+lapsed (`Monitor::lapse`) is not there until `Monitor::rejoin`, and
+`HolderId::SOLE` is no view of a monitor that `selects_nothing`.
 
 What a consumer does for each view:
 

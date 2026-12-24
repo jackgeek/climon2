@@ -94,7 +94,8 @@ impl Monitor {
     /// The view of `holder`, which parted, is there again: it is the same
     /// holder, as it was when it joined. What it held last is known by its
     /// identity, so it may come back to that session
-    /// ([`Monitor::come_back`]). Nothing changes for one that is there.
+    /// ([`Monitor::come_back`]). For one that is there nothing changes but
+    /// that toasts are for it again, if it lapsed ([`Monitor::lapse`]).
     pub fn rejoin(&mut self, holder: HolderId, returning: Returning) {
         self.holders.rejoin(holder, returning);
         self.toasts.join(holder);

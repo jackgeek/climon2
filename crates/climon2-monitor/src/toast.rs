@@ -144,7 +144,8 @@ impl Toasts {
     }
 
     /// [`Toasts::announce`] of news that `viewer` viewed as it arrived, if
-    /// any view did: the toast is for every other view.
+    /// any view did: the toast is for every other view. With no view at all
+    /// it counts as announced, so that no view that comes later is shown it.
     pub(crate) fn announced(
         &mut self,
         id: &SessionAt,
@@ -155,7 +156,7 @@ impl Toasts {
         let views = self.all_but(viewer);
         let viewed = views.is_empty();
         let kind = Kind::of(news);
-        let quiet = viewed && kind == Kind::Attention;
+        let quiet = viewed && viewer.is_some() && kind == Kind::Attention;
         if quiet || !self.ledger.insert((id.clone(), news)) {
             return;
         }

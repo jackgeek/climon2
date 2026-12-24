@@ -67,8 +67,11 @@ impl Monitor {
     /// restoration are forgotten: none of it is sent later, whether the
     /// view comes back or its holder parts. While the view is gone its
     /// consumer answers for the holder that nothing is painted, focused
-    /// or placed, so the session takes no input and no size.
+    /// or placed, so the session takes no input and no size. No toast is
+    /// for the view until it is there again ([`Monitor::rejoin`]), and then
+    /// none that was raised before.
     pub fn lapse(&mut self, holder: HolderId) {
+        self.toasts.part(holder);
         self.cut(holder, None);
         let held = self.holds(holder).cloned();
         if let Some(terminal) = held.and_then(|id| self.terminals.get_mut(&id)) {
