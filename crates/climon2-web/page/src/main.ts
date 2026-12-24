@@ -137,7 +137,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     size = fits;
     says();
   });
-  /** Tells the user what could not be saved, if something could not. */
+  /** Tells the user what could not be done or saved, if something could not. */
   const unsaved = (text: string | undefined) => {
     if (text !== undefined) {
       said.say(text);
@@ -149,6 +149,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
     const layout = new Layout(choices);
     const page = {
+      thrown,
       choose(session: string) {
         const asked = !thrown();
         if (asked) {
@@ -158,6 +159,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
       },
       take: (session: string) => requests.make("session_take_control", { session }),
       acknowledge: (session: string) => void requests.make("session_acknowledge", { session }),
+      remove: (session: string, offer: string) => requests.make("session_delete", { session, offer }),
       focus: () => emulator.terminal.focus(),
       presents: says,
       sizes(pixels: number) {
@@ -211,7 +213,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
         case "result":
           pasting.answered(message);
           unsaved(shown?.choices.answered(message));
-          shown?.view.answered(message.id);
+          unsaved(shown?.view.answered(message));
           break;
         case "preferences":
           if (shown) {

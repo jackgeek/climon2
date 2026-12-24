@@ -848,6 +848,13 @@ impl Monitor {
         self.registry.offer(id)
     }
 
+    /// Why the latest Delete of `id`'s row ended no session, if it did not:
+    /// it was refused, and is offered again, or its outcome is not known
+    /// and it is still under way.
+    pub fn undeleted(&self, id: &SessionAt) -> Option<&str> {
+        self.registry.error(id)
+    }
+
     /// Why the latest discovery pass was incomplete, if it was.
     pub fn incomplete(&self) -> Option<&str> {
         self.registry.incomplete()

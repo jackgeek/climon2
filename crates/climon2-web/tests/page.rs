@@ -174,6 +174,8 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/colours.ts",
             "src/connection.ts",
             "src/credential.ts",
+            "src/delete-panel.ts",
+            "src/delete.ts",
             "src/emulator.ts",
             "src/finger.ts",
             "src/fit.ts",

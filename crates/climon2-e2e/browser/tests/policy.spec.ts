@@ -88,6 +88,25 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
     },
   },
   {
+    name: "the confirmation of a Delete is opened over the list and by itself, and closed",
+    async use(page) {
+      const confirmation = page.getByRole("dialog", { name: "Delete session" });
+      await page.keyboard.press("Control+g");
+      await page.keyboard.press("Delete");
+      // The script gives the status its colours.
+      await expect(confirmation.locator("#delete-status")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Escape");
+      await expect(confirmation).toBeHidden();
+      await page.keyboard.press("Escape");
+      await page.locator("#sessions button").focus();
+      await page.keyboard.press("Delete");
+      await confirmation.getByRole("button", { name: "Cancel" }).click();
+      await expect(confirmation).toBeHidden();
+      await expect(page.locator("#sessions button")).toHaveCount(1);
+    },
+  },
+  {
     // The terminal writes the size into styles of its own.
     name: "the session's text is made larger and smaller",
     async use(page) {

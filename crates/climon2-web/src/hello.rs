@@ -1,7 +1,7 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
 //! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
-//! `annotations_set`,
+//! `annotations_set`, `session_delete`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -13,7 +13,7 @@
 //! (`views::remembering`). That the page connected for another reason,
 //! and the session it says it showed last, are read and checked here, and
 //! acted on by the tickets that bring such a page back to its session.
-use crate::{annotating::AnnotationsSet, showing};
+use crate::{annotating::AnnotationsSet, deleting::Offered, showing};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -70,6 +70,13 @@ pub(crate) enum Message {
     Part(Part),
     /// A request to save one field of a session's annotations.
     AnnotationsSet(AnnotationsSet),
+    /// A request to delete the session with the session reference
+    /// `session`, as `offer`, which its confirmation showed.
+    SessionDelete {
+        id: u64,
+        session: String,
+        offer: Offered,
+    },
     PreferenceSet(PreferenceSet),
     /// A request to start pairing another browser, for `address`.
     PairingStart {
@@ -328,6 +335,7 @@ pub(crate) mod tests {
             "paste",
             "part",
             "annotations_set",
+            "session_delete",
             "preference_set",
             "pairing_start",
             "pairing_approve",
@@ -346,7 +354,7 @@ pub(crate) mod tests {
         for kind in read {
             assert!(knows(kind), "{kind}");
         }
-        for kind in ["sign_in", "session_delete", "show", "result", ""] {
+        for kind in ["sign_in", "attention_jump", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
     }
@@ -853,6 +861,38 @@ pub(crate) mod tests {
         ] {
             assert!(whole.contains(part), "{part}");
             assert_eq!(read(&whole.replacen(part, wrong, 1)), None, "{wrong}");
+        }
+    }
+
+    /// WSEL-11: a `session_delete` has a number, a session reference and
+    /// one of the two offers, each once and nothing else. Without an offer,
+    /// or with a word that is none, it asks for nothing.
+    #[test]
+    fn wsel_11_a_delete_names_one_of_the_two_offers() {
+        let delete = r#"{"type":"session_delete","id":7,"session":"0b7c","offer":"terminate"}"#;
+        for (word, offer) in [
+            ("terminate", Offered::Terminate),
+            ("remove", Offered::Remove),
+        ] {
+            let deleted = Message::SessionDelete {
+                id: 7,
+                session: "0b7c".to_owned(),
+                offer,
+            };
+            assert_eq!(read(&delete.replace("terminate", word)), Some(deleted));
+        }
+        for (part, wrong) in [
+            (",\"offer\":\"terminate\"", ""),
+            ("\"terminate\"", "\"pending\""),
+            ("\"terminate\"", "\"Terminate and remove\""),
+            ("\"terminate\"", "null"),
+            ("\"id\":7,", ""),
+            ("\"0b7c\"", "null"),
+            ("}", ",\"offer\":\"remove\"}"),
+            ("}", ",\"again\":true}"),
+        ] {
+            assert!(delete.contains(part), "{part}");
+            assert_eq!(read(&delete.replacen(part, wrong, 1)), None, "{wrong}");
         }
     }
 

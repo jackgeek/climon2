@@ -505,6 +505,46 @@ mod tests {
         monitor.control(&remote(1)) == Control::Acquiring
     }
 
+    /// DEL-02 (#117, #1373): why a Delete ended no session is said of its
+    /// row while that holds: with the offer made again once its Kill was
+    /// refused, and with none while its outcome is not known. A row with no
+    /// Delete, and a session with no row, say nothing.
+    #[test]
+    fn a_delete_that_ended_no_session_says_why() {
+        use crate::{
+            monitor::choosing::tests::{discovered, local, monitor},
+            registry::Termination,
+        };
+        for (termination, why, offered) in [
+            (
+                Termination::Refused("busy".to_owned()),
+                "Termination refused: busy",
+                true,
+            ),
+            (
+                Termination::Unconfirmed("lost".to_owned()),
+                "Termination not confirmed: lost",
+                false,
+            ),
+        ] {
+            let (_home, mut monitor) = monitor();
+            let alpha = discovered(&mut monitor, 1);
+            assert_eq!(monitor.undeleted(&alpha), None);
+            monitor.act(
+                Action::Choose(Choice::Delete(alpha.clone())),
+                crate::clipboard::tests::epoch(),
+                &Viewing,
+            );
+            assert_eq!(monitor.offer(&alpha), None);
+            assert_eq!(monitor.undeleted(&alpha), None);
+            let ended = ClientEvent::Termination(termination);
+            monitor.report(&alpha, ended, AT, &Viewing);
+            assert_eq!(monitor.undeleted(&alpha), Some(why));
+            assert_eq!(monitor.offer(&alpha).is_some(), offered);
+            assert_eq!(monitor.undeleted(&local(2)), None);
+        }
+    }
+
     /// LOSS-06 (#1963): a session the selection moved away from and back to
     /// after the link ended is taken too: the user selected it while it had
     /// no client. So it is before the end of the session's old client is

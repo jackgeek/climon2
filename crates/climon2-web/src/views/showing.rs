@@ -147,8 +147,8 @@ impl Open {
     }
 
     /// Takes the request with the number `id` that asks `ask` about a
-    /// session, a `session_select`, a `session_take_control` or an
-    /// `annotations_set`: the library's thread is asked, and its answer
+    /// session, a `session_select`, a `session_take_control`, an
+    /// `annotations_set` or a `session_delete`: the library's thread is asked, and its answer
     /// is awaited. False for a number that does not rise, which asks
     /// nothing.
     pub(super) fn asks(&mut self, id: u64, ask: Ask) -> bool {
@@ -160,8 +160,8 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, `session_take_control`, `paste` or
-    /// `annotations_set`, when it waits for one and the answer is there,
+    /// `session_select`, `session_take_control`, `paste`,
+    /// `annotations_set` or `session_delete`, when it waits for one and the answer is there,
     /// is its `result` from now on. A session that its user has so is the
     /// one that its `browser` showed last, before the web view is told.
     pub(super) fn answered(&mut self, browser: &Member, news: &News<'_>) {

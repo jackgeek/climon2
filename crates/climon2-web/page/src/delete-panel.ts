@@ -1,0 +1,75 @@
+// Draws the confirmation of a Delete, a panel over whatever the user asked
+// for it in, and hears its two buttons. Which session it is for and what is
+// asked of the web monitor is delete.ts's. Cancel is a button that closes
+// it, as every other way to close a panel is (sheet.ts).
+import { Deletion, aimed } from "./delete";
+import { painted } from "./list";
+import type { Result, Row } from "./messages";
+
+const element = (id: string) => document.getElementById(id) as HTMLElement;
+
+export class DeletePanel {
+  private readonly deletion: Deletion;
+
+  /** `send` asks the web monitor for a Delete, and `close` closes this panel, which is on top. */
+  constructor(send: (session: string, offer: string) => number, close: () => void, signal: AbortSignal) {
+    this.deletion = new Deletion(send);
+    element("delete-cancel").addEventListener("click", close, { signal });
+    element("delete-confirm").addEventListener(
+      "click",
+      () => {
+        this.deletion.confirms();
+        close();
+      },
+      { signal },
+    );
+    element("delete-panel").addEventListener(
+      "keydown",
+      (event) => {
+        const to = aimed(event);
+        if (to) {
+          event.preventDefault();
+          element(to).focus();
+        }
+      },
+      { signal },
+    );
+  }
+
+  /** The user asks to delete the session of `row`. Whether the panel is to open. */
+  opens(row: Row | undefined): boolean {
+    return this.deletion.opens(row);
+  }
+
+  /**
+   * Shows what it asks while the sessions are `rows`, or nothing where it is
+   * not `open`. Whether it stays open. Once the connection is `lost` it can
+   * be read and cancelled, and not confirmed.
+   */
+  draw(open: boolean, rows: readonly Row[], lost: boolean): boolean {
+    if (!open) {
+      this.deletion.forgets();
+    }
+    const asked = this.deletion.asks(rows);
+    element("delete-label").textContent = asked?.label ?? "";
+    element("delete-machine").textContent = asked?.machine ?? "";
+    element("delete-machine").hidden = !asked?.machine;
+    element("delete-status").textContent = asked?.status ?? "";
+    if (asked) {
+      painted(element("delete-status"), asked.state);
+    }
+    const confirm = element("delete-confirm") as HTMLButtonElement;
+    confirm.textContent = asked?.does ?? "";
+    if (lost && document.activeElement === confirm) {
+      // A button that is disabled does not keep the keyboard.
+      element("delete-cancel").focus();
+    }
+    confirm.disabled = lost;
+    return open && asked !== undefined;
+  }
+
+  /** The web monitor answered a request. What the user is told, if that was a Delete that it refused. */
+  answered(result: Result): string | undefined {
+    return this.deletion.answered(result);
+  }
+}

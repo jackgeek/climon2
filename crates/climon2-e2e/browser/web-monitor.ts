@@ -97,7 +97,7 @@ export class WebMonitor {
   /** The terminals of its home's commands, which end when it stops. */
   private readonly terminals: Terminal[] = [];
   /** What ends each of its home's sessions, which is done when it stops. */
-  private readonly endings: (() => Promise<void>)[] = [];
+  private readonly endings = new Map<string, () => Promise<void>>();
   /** All that every process of it has printed so far. */
   private output = "";
   private process: ChildProcess;
@@ -252,8 +252,17 @@ export class WebMonitor {
     const session = await this.c2(["exec", "--detached", "/bin/bash", "-c", script], {
       CLIMON2_DAEMON_CLOCK: clock,
     });
-    this.endings.push(end);
+    this.endings.set(session, end);
     return session;
+  }
+
+  /** `session` was deleted, and its program is gone: nothing is left to end it. Returns once nothing of it is kept. */
+  async deleted(session: string): Promise<void> {
+    this.endings.delete(session);
+    await waitFor(`${session} to be deleted`, async () => {
+      const left = await readdir(join(this.home, "sessions"));
+      return left.some((name) => name.includes(session)) ? undefined : true;
+    });
   }
 
   /** What `c2` prints for `args` in its home, with `more` in its environment. */
@@ -327,12 +336,12 @@ export class WebMonitor {
     if (!this.paused) {
       await this.end();
     }
-    for (const end of this.endings) {
+    for (const end of this.endings.values()) {
       await end();
     }
     const kept = join(this.home, "sessions");
     await waitFor("the sessions to end", async () => {
-      const left = this.endings.length > 0 ? await readdir(kept) : [];
+      const left = this.endings.size > 0 ? await readdir(kept) : [];
       return left.some((name) => name.endsWith(".pty")) ? undefined : true;
     });
   }

@@ -5,6 +5,8 @@
 // layout is decided in layout.ts, and what the header says in header.ts.
 import { beside, step, stepped } from "./browsing";
 import type { Choices } from "./choices";
+import { deletes } from "./delete";
+import { DeletePanel } from "./delete-panel";
 import { type Entry, HEADER } from "./fit";
 import { type Facts, header, strip } from "./header";
 import { Items } from "./items";
@@ -12,7 +14,7 @@ import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
 import { draw, enter } from "./list";
-import type { Row, Selection, Setup } from "./messages";
+import type { Result, Row, Selection, Setup } from "./messages";
 import type { Panel } from "./panels";
 import { lines } from "./rows";
 import { settings } from "./settings";
@@ -28,12 +30,16 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the view asks of the rest of the page. */
 export type Page = {
+  /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
+  thrown(): boolean;
   /** The user chose `session`. Whether the web monitor is asked for it. */
   choose(session: string): boolean;
   /** The user asked for control of `session` on its take control screen: the request's number. */
   take(session: string): number;
   /** The user came back to `session` from browsing the sessions. */
   acknowledge(session: string): void;
+  /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
+  remove(session: string, offer: string): number;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -72,7 +78,7 @@ export class View {
   private readonly wide: MediaQueryList;
   private readonly touch = matchMedia(TOUCH);
   private readonly list = new LargeList(
-    { choose: (session) => this.chosen(session) },
+    { choose: (session) => this.chosen(session), remove: (session) => this.asksDelete(session) },
     this.heard.signal,
   );
   private readonly sheet = new Sheet(
@@ -83,6 +89,7 @@ export class View {
     },
     this.heard.signal,
   );
+  private readonly deletion: DeletePanel;
   private readonly items: Items;
   private readonly strip: Strip;
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
@@ -100,6 +107,11 @@ export class View {
     this.strip = new Strip((by) => this.swiped(by), setup.strip_items, this.heard.signal);
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
+    this.deletion = new DeletePanel(
+      (session, offer) => page.remove(session, offer),
+      () => this.moved(layout.close()),
+      this.heard.signal,
+    );
     this.hears();
     this.hearsWindow();
     this.fits();
@@ -134,10 +146,14 @@ export class View {
     this.draw();
   }
 
-  /** The web monitor answered the request `request`: Take control can be pressed again. */
-  answered(request: number): void {
-    this.take.answered(request);
+  /**
+   * The web monitor answered a request: Take control can be pressed again.
+   * What the user is told of a Delete that was refused, if this is one.
+   */
+  answered(result: Result): string | undefined {
+    this.take.answered(result.id);
     this.draw();
+    return this.deletion.answered(result);
   }
 
   /** What of the view is between the user and the session. */
@@ -207,6 +223,12 @@ export class View {
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
     this.fonts();
+    const deleting = panels.has("delete");
+    if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
+      // Its session is gone, or is being deleted from elsewhere.
+      this.moved(layout.close());
+      return;
+    }
     this.sheet.draw(panels.open, !wide);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
@@ -253,6 +275,13 @@ export class View {
   private chosen(session: string): void {
     if (this.page.choose(session)) {
       this.moved(this.layout.chose());
+    }
+  }
+
+  /** The user asks to delete `session`, in the sidebar or in a panel. The confirmation opens over it. */
+  private asksDelete(session: string): void {
+    if (!this.page.thrown() && this.deletion.opens(this.rows.find((row) => row.session === session))) {
+      this.moved(this.layout.open("delete", this.spot));
     }
   }
 
@@ -485,6 +514,8 @@ export class View {
     const { key, ctrlKey, metaKey } = event;
     const sessions = element("sessions");
     const by = step(event, inSight(sessions), true);
+    // The highlighted row is the one that has the keyboard.
+    const at = (event.target as HTMLElement).dataset.session;
     if (ctrlKey || metaKey) {
       // The browser's own, such as its zoom.
     } else if (key === "Escape") {
@@ -497,10 +528,11 @@ export class View {
       event.preventDefault();
       this.opens("sessions");
     } else if (by !== undefined) {
-      // The highlighted row is the one that has the keyboard.
       event.preventDefault();
-      const at = (event.target as HTMLElement).dataset.session ?? null;
-      enter(sessions, stepped(this.rows, at, by));
+      enter(sessions, stepped(this.rows, at ?? null, by));
+    } else if (deletes(event) && at !== undefined) {
+      event.preventDefault();
+      this.asksDelete(at);
     }
   }
 
