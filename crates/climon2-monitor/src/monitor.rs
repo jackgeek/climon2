@@ -30,6 +30,7 @@ use crate::{
     supervisor::{self, Context, Supervisor},
     terminal::{Authority, Control, Presentation, Request, Terminal},
     toast::{Timings, Toasts},
+    unconfirmed,
 };
 use climon2_core::{
     SessionId,
@@ -175,6 +176,11 @@ pub enum Event {
     /// holds what the model holds, with nothing lost or repeated at the
     /// join.
     Presentation(SessionAt, Vec<u8>),
+    /// Keys typed into this session, or text pasted, may not have arrived
+    /// (#2114): its client ended, or failed them, before it said. The
+    /// monitor never sends them again, since they may have arrived; the
+    /// user is to be told.
+    Unconfirmed(SessionAt),
     /// This session's model changed other than by taking bytes: a new
     /// restoration from its daemon replaced it whole, or it refused output
     /// part-way. The presentation since its last restoration stops, and a

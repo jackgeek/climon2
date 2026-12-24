@@ -60,6 +60,9 @@ pub(crate) enum ClientEvent {
     Presentation(Presentation),
     /// A request's answer, matched to its request by the supervisor.
     Answer(u64, Answer),
+    /// The client ended with typed input unanswered (#2114): never row
+    /// state.
+    Unanswered,
     /// A confirmed Delete's Kill was refused, or its outcome is unknown
     /// (#117).
     Termination(Termination),

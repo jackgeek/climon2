@@ -160,6 +160,7 @@ impl Monitor {
             ClientEvent::Presentation(presentation) => {
                 self.saved(id, &presentation);
                 self.pulled(id, &presentation);
+                self.unsettled(id, &presentation);
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
@@ -181,6 +182,7 @@ impl Monitor {
             ClientEvent::Controlled(_) => self.holders.found(id),
             ClientEvent::Copy(copy) => self.copied(id, copy),
             ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
+            ClientEvent::Unanswered => self.unconfirmed(id),
             event => self.client(id, event, now, consumer),
         }
     }
@@ -200,6 +202,7 @@ impl Monitor {
         let opened = self.opening(id, &event);
         if let Some(presentation) = ending(&event) {
             self.lost(id, &event);
+            self.unsettled(id, &presentation);
             self.present(id, presentation, consumer);
         }
         if let Some(news) = self.registry.client(id, event, now) {
@@ -207,6 +210,32 @@ impl Monitor {
         }
         if opened {
             self.reopened(id, consumer);
+        }
+    }
+
+    /// Tells the consumer of typed input that `presentation` leaves
+    /// unsettled (#2114): an answer that settles nothing, keys kept for a
+    /// restoration that the end of the client takes away, or the rest of a
+    /// paste under way, which a new restoration or that end cuts.
+    fn unsettled(&mut self, id: &SessionAt, presentation: &Presentation) {
+        let unsettled = match presentation {
+            Presentation::Begin(..) => self.holders.pasting(id),
+            Presentation::Ended => self.terminal(id).forsakes_keys() || self.holders.pasting(id),
+            answer => unconfirmed::unsettled(answer),
+        };
+        if unsettled {
+            self.unconfirmed(id);
+        }
+    }
+
+    /// Input typed into `id` may not have arrived: its consumer hears so
+    /// once a step, however much of it there is, unless the command it was
+    /// for has ended.
+    fn unconfirmed(&mut self, id: &SessionAt) {
+        let event = Event::Unconfirmed(id.clone());
+        let over = self.control(id) == Control::Ended;
+        if !over && !self.events.contains(&event) {
+            self.events.push(event);
         }
     }
 
