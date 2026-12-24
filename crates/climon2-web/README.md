@@ -1314,10 +1314,10 @@ layout at every width until the narrow one is built
 
 | Part | What it shows and does |
 |---|---|
-| Sidebar, expanded | A row for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
+| Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
 | Header | The selected session's label, status and control state, the key mode, what is wrong, a slot for the links ([#1408](https://github.com/jackgeek/climon2/issues/1408)), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
-| Large sessions list | Covers the page, with each session's name, title and status, and the annotations of the row that has the keyboard. `Escape` or its Close button goes back. |
+| Large sessions list | Covers the page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. `Escape` or its Close button goes back. |
 
 These keys work in the Direct key mode. The key table of
 [#1391](https://github.com/jackgeek/climon2/issues/1391) replaces them
@@ -1361,6 +1361,61 @@ What it does not do yet:
 - The key row, which is to stay when the drawers are hidden, does not exist
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
 - A choice that could not be saved holds, and the page does not say so.
+
+### Session rows and their search
+
+The sidebar and the large list show the same sessions in the same order, the
+monitor's ([#1342](https://github.com/jackgeek/climon2/issues/1342)). A row
+says how its session stands as a pill of text, in the
+[agreed colours](../../docs/for-humans/behaviour/web-monitor/acceptance-interface.md#status-colours-and-letters).
+Two rows can stand out, for two reasons:
+
+- The **selected** row is that of the session the web view shows. It has a
+  frame in the session's colour.
+- The **highlighted** row is the one that `Enter` chooses. It has a blue
+  fill. Highlighting a row chooses nothing. In the sidebar it is the row that
+  has the keyboard. In the large list the keyboard stays in the search.
+
+| Key | In the sidebar | In the large list |
+|---|---|---|
+| Up, Down, `PageUp`, `PageDown` | Move the highlight, which stops at both ends. | The same. |
+| `Home`, `End` | Highlight the first and the last row. | Move the cursor in the search. |
+| `/` | Opens the large list, whose search has the keyboard. | Is typed into the search. |
+| `Enter` | Switches to the highlighted session. | The same, and closes the list. |
+
+What it promises:
+
+- **The search is the TUI's.** Each character of the query must be in the
+  text `status machine: name • title`, in order and whatever its case. The
+  page is tested against the file of cases that the
+  [monitor library](../climon2-monitor/README.md) generates from its own
+  search. The search leaves rows out and never reorders them.
+- **A paste is one line of text.** Its line breaks and tabs become spaces, and
+  it runs nothing.
+- **No other row takes the place of a highlighted one that goes.** When its
+  session is gone, or the search finds it no more, nothing is highlighted and
+  `Enter` does nothing until the user moves or changes the search. A row that
+  only moves keeps the highlight and the keyboard.
+- **A machine is no text of a session's.** A remote session's machine has a
+  place of its own, in the sidebar as plain text and in the large list as a
+  chip. A session of the serving machine has none.
+- **Nothing is kept.** The search and the highlight are gone when the list
+  closes, and with everything else when the browser is revoked.
+
+What the page decides is in `page/src/`: `search.ts` holds the query and what
+it finds, `browsing.ts` the highlight, and `rows.ts` the texts of a row. For
+the lists to come, `matches` and `Query` in `search.ts` know nothing of
+sessions. `list.ts` draws the rows of both lists, and `large-list.ts` joins
+the large one to the document.
+
+What it does not do yet:
+
+- The most a search holds is 4,096 bytes, the default of
+  `monitor.limits.ui.search_bytes`. The web monitor does not tell the page
+  another value that the user has set.
+- The web monitor is not told which row is highlighted.
+- Deleting and annotating the highlighted session come with their own
+  tickets.
 
 ### What the document shows by itself
 
@@ -1712,7 +1767,11 @@ The licences of the packages, the font and the icons are in
   ([development](../../docs/for-humans/development.md#the-quality-gate)):
   the page's end of a connection, the order of the rows, that a session's
   text is drawn as text, what each command does to the layout, and when a
-  size has settled. `main.ts` and `view.ts` only join them to the document.
+  size has settled. `main.ts`, `view.ts` and `large-list.ts` only join them
+  to the document. `search.test.ts` holds the sessions half of WUI-06 at
+  Contract: it runs the monitor library's
+  `key-and-search-cases.json`, to which `page/tests` has a link, through the
+  page's search.
 - Rust unit tests sit beside the code. They bind only ports the system picks,
   through the same loopback seam.
 - `tests/web.rs` runs the executable in a test home: its arguments, its
@@ -1823,6 +1882,15 @@ The licences of the packages, the font and the icons are in
   [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test
   fills the links slot itself until
   [#1408](https://github.com/jackgeek/climon2/issues/1408).
+- `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
+  WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
+  WebKit. It feeds the page every status, long and missing names, and
+  sessions that move and go, and compares colours and heights with those
+  written by hand, at three widths of the sidebar. The search is typed the
+  library's cases, and pasted text of several lines and of too many bytes. On
+  real sessions one is searched for and switched to by the keyboard alone.
+  The palette's half of WUI-06 comes with
+  [#1396](https://github.com/jackgeek/climon2/issues/1396).
 - `crates/climon2-e2e/browser/tests/scroll-back.spec.ts` holds WTERM-07, at
   the Page layer in Chromium. A real session writes numbered rows while the
   browser's wheel, scroll bar, keyboard and fingers read back in them, and the
