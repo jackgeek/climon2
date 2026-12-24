@@ -392,12 +392,9 @@ mod tests {
             assert_eq!(three.monitor.authority_for(three.holders[view]), None);
         }
         let back = Action::Choose(Choice::Return(alpha.clone()));
-        let refused = Event::Refused {
-            holder: three.holders[1],
-            id: alpha.clone(),
-        };
-        assert_eq!(three.act(1, back), [refused], "no choice of its user's");
+        assert_eq!(three.act(1, back), [], "no choice of its user's");
         assert_eq!(three.selected(1), Some(&alpha), "nothing changed");
+        assert_eq!(three.monitor.authority_for(three.holders[1]), None);
         assert_eq!(three.asked(), []);
 
         three.loses(&alpha);
