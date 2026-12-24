@@ -552,6 +552,10 @@ _Avoid_: Mock plugin, fake plugin, malicious plugin
 A clearly labelled, test-only program that takes the name of the command-line tool a transport plugin drives, plays one scripted run of it and records how it was called and stopped; it is never shipped.
 _Avoid_: Mock provider, fake tailscale, stub
 
+**Session daemon stand-in**:
+A clearly labelled, test-only program that lists a session and answers on its socket as a session daemon would, exact or carrying one deliberate defect, and is never shipped; it stands for a session daemon of another release and for a faulty one.
+_Avoid_: Fake daemon, mock session
+
 **Browser stand-in**:
 A clearly labelled, test-only program that speaks a web monitor's protocol as a browser would, exact or carrying one deliberate defect, and is never shipped; it stands for every visitor and every faulty or hostile client.
 _Avoid_: Mock browser, fake client, headless browser

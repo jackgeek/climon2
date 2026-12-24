@@ -65,6 +65,7 @@ Use the [overview](../README.md), the
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
 | [session-take-control.md](session-take-control.md) | `session_take_control`: a web view takes control from its take control screen. |
+| [annotations-set.md](annotations-set.md) | `annotations_set`: a web view saves a session's name, colour or note. |
 | [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
 | [part.md](part.md) | `part`: one part of the text of that paste. |
 | [part-ack.md](part-ack.md) | `part_ack`: the web monitor has taken parts of a paste. |
@@ -394,7 +395,7 @@ never sent again.
 | [`session_take_control`](session-take-control.md) | `session` | Take control from the placeholder. |
 | `session_acknowledge` | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
 | `session_delete` | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
-| `annotations_set` | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
+| [`annotations_set`](annotations-set.md) | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
 | [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
 | `clipboard_pull` | `session` | Fetch the session's clipboard copy, as parts. |
 | `snapshot_take` | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
