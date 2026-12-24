@@ -4,7 +4,7 @@
 // timers are Bun's fake ones, which the test moves.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { Toast } from "../src/messages";
-import { Toasts, texts, urgent } from "../src/toasts";
+import { Toasts, texts, tint, urgent } from "../src/toasts";
 import { row } from "./row";
 
 beforeEach(() => jest.useFakeTimers());
@@ -15,6 +15,7 @@ const toast = (id: number, rest: Partial<Toast> = {}): Toast => ({
   kind: "attention",
   session: "b/a",
   machine: null,
+  state: null,
   text: `toast ${id}`,
   detail: null,
   remaining_ms: 3000,
@@ -306,4 +307,17 @@ test("a toast's words are its session's name in its colour, and what comes after
 test("only attention and an announcement interrupt a screen reader", () => {
   const kinds = ["attention", "announcement", "failed", "succeeded", "copy", "overflow", "notice", "hint"] as const;
   expect(kinds.filter(urgent)).toEqual(["attention", "announcement"]);
+});
+
+test("a link toast has the colour of the label that its relay's rows show, and no other toast has one of its own", () => {
+  const link = (state: string | null) => tint(toast(1, { kind: "link", session: null, machine: "laptop", state }));
+  expect(link("link_lost")).toBe("#d58b91");
+  expect(link("relay_full")).toBe("#8d94a3");
+  expect(link("upgrade")).toBe("#c795da");
+  expect(link("pair_again")).toBe("#c8ccd6");
+  // A state that the page does not know leaves the colour of a notice.
+  expect(link("later")).toBe("");
+  expect(link(null)).toBe("");
+  expect(tint(toast(1, { kind: "notice", state: "link_lost" }))).toBe("");
+  expect(tint(toast(1))).toBe("");
 });

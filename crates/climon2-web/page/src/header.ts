@@ -1,7 +1,8 @@
 // What the header and the status strip say of the selected session
 // (resolution #1139, item 20; #1137, "What replaces the status drawer and bar").
 import type { Kind } from "./fit";
-import type { Preferences, Row, Selection } from "./messages";
+import type { Preferences, Relay, Row, Selection } from "./messages";
+import { trouble } from "./relays";
 import { full } from "./rows";
 import { incompletely } from "./vacant";
 
@@ -26,6 +27,10 @@ export type Facts = {
   mode: Preferences["key_mode"];
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
+  /** The relays that the monitor remembers. */
+  relays: Relay[];
+  /** Whether changes to the relays are not followed. */
+  unfollowed: boolean;
 };
 
 /** The text of each status item, empty for one with nothing to say. */
@@ -70,8 +75,8 @@ function lacking({ selection, incomplete }: Facts): string | null {
 }
 
 /**
- * What the header says now. The links slot has marks from #1408 on, and the
- * hint of the palette comes with the palette (#1396).
+ * What the header says now. Its links slot is drawn apart from its items
+ * (relays.ts), and the hint of the palette comes with the palette (#1396).
  */
 export function header(facts: Facts): Texts {
   const { row, selection, back, mode } = facts;
@@ -88,8 +93,15 @@ export function header(facts: Facts): Texts {
   };
 }
 
-/** What the strip of the phone layout says now: no control state while all is as it should be. */
+/**
+ * What the strip of the phone layout says now: no control state while all is
+ * as it should be, and one mark for the relays while a link is down.
+ */
 export function strip(facts: Facts): Texts {
   const texts = header(facts);
-  return { ...texts, control: texts.control === CONTROL.controlling ? "" : texts.control };
+  return {
+    ...texts,
+    control: texts.control === CONTROL.controlling ? "" : texts.control,
+    links: trouble(facts.relays, facts.unfollowed)?.text ?? "",
+  };
 }

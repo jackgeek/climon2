@@ -14,7 +14,7 @@
 // reader is told each toast by a line of its own that nobody sees.
 import type { Row, Toast } from "./messages";
 import { type Box, GAP, spot } from "./placing";
-import { type Draws, texts, urgent } from "./toasts";
+import { type Draws, texts, tint, urgent } from "./toasts";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -139,6 +139,8 @@ export class ToastBox implements Draws {
   private fills(toast: Toast): void {
     const { name, colour, rest } = texts(toast, this.row(toast.session));
     element("toast").dataset.kind = toast.kind;
+    // A link toast has the colour of the label that its relay's rows show.
+    element("toast").style.setProperty("--kind", tint(toast));
     element("toast-machine").textContent = toast.machine;
     element("toast-name").textContent = name;
     element("toast-name").style.color = colour;

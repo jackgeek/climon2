@@ -15,9 +15,11 @@ import { Items } from "./items";
 import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
+import { draw as drawSlot } from "./links-slot";
 import { draw, enter } from "./list";
-import type { Result, Row, Selection, Setup } from "./messages";
+import type { Relay, Result, Row, Selection, Setup } from "./messages";
 import type { Panel } from "./panels";
+import { slot, trouble } from "./relays";
 import { lines } from "./rows";
 import { settings } from "./settings";
 import { Sheet } from "./sheet";
@@ -72,6 +74,9 @@ export type Told = Known & {
   lost: boolean;
   /** Whether a pairing of another browser that this browser started is under way: its dialog is open then. */
   pairing: boolean;
+  /** The relays that the monitor remembers, and whether changes to them are not followed. */
+  relays: Relay[];
+  unfollowed: boolean;
 };
 
 export class View {
@@ -93,6 +98,8 @@ export class View {
   );
   private readonly deletion: DeletePanel;
   private readonly items: Items;
+  /** Whether the header is to have the links slot. */
+  private slotted = false;
   private readonly strip: Strip;
   private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
@@ -207,7 +214,7 @@ export class View {
     while (this.layout.close()) {
       // Each panel holds something of a session's.
     }
-    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null };
+    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null, relays: [] };
     this.told = { ...this.told, ...nothing, back: false, pairing: false };
     this.draw();
     settings(undefined);
@@ -222,7 +229,7 @@ export class View {
    */
   private headed(entries: Entry[]): Items {
     const row = entries.filter(({ item }) => item !== "links");
-    element("links").hidden = row.length === entries.length;
+    this.slotted = row.length !== entries.length;
     return new Items(element("header-items"), "", row);
   }
 
@@ -294,9 +301,11 @@ export class View {
       this.list.close();
     }
     const row = this.rows.find((row) => row.session === selected);
-    const facts: Facts = { row, selection, back, mode: this.choices.now.key_mode, incomplete };
-    this.items.draw(header(facts), row);
-    this.strip.draw(strip(facts), row);
+    const { relays, unfollowed } = this.told;
+    const facts: Facts = { row, selection, back, mode: this.choices.now.key_mode, incomplete, relays, unfollowed };
+    this.items.draw(header(facts), { row, links: "" });
+    drawSlot(slot(relays, selected, unfollowed), this.slotted);
+    this.strip.draw(strip(facts), { row, links: trouble(relays, unfollowed)?.says ?? "" });
     const screen = this.take.screen(selection);
     element("take-control").hidden = !screen;
     element("take-control-says").textContent = screen?.says ?? "";

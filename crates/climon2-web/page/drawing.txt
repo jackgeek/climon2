@@ -10,6 +10,7 @@ src/history.ts
 src/input.ts
 src/items.ts
 src/large-list.ts
+src/links-slot.ts
 src/main.ts
 src/pair-dialog.ts
 src/pairing-page.ts

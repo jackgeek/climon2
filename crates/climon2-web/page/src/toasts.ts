@@ -10,7 +10,7 @@
 // page's own clock. The next connection shows nothing of the one before.
 //
 // Where the toast goes and what it looks like is toast-box.ts's.
-import { edge } from "./colours";
+import { edge, ink } from "./colours";
 import type { Kind, Row, Toast } from "./messages";
 
 /** What the page answers of a toast, by the message that says it. */
@@ -47,6 +47,15 @@ export type Asks = {
 /** Whether a toast of `kind` interrupts what a screen reader is saying. */
 export function urgent(kind: Kind): boolean {
   return ["attention", "announcement"].includes(kind);
+}
+
+/**
+ * The colour of `toast` where it has one of its own: a link toast has that
+ * of the label which its relay's rows show now. Empty for every other toast,
+ * which has the colour of its kind.
+ */
+export function tint({ kind, state }: Toast): string {
+  return kind === "link" ? ink(state) : "";
 }
 
 /** What stands between a session's name and its title in a toast. */
