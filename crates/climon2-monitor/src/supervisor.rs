@@ -44,6 +44,7 @@
 mod backlog;
 pub(crate) mod backoff;
 mod client;
+mod pasted;
 mod queue;
 
 use crate::registry::{Answer, Final, Outcome, Recovery, Report, Termination, Verdict};
@@ -83,6 +84,7 @@ use climon2_platform::{
     notifier, process,
     waiting::{self, Watch},
 };
+use pasted::Pasted;
 use queue::{Condition, Entry, Lane, Queue};
 use std::{
     cell::Cell,
@@ -708,6 +710,8 @@ struct Instance {
     /// Its application input: chunks, pastes and what a truncated paste
     /// owes.
     stream: Stream,
+    /// The part of a paste that awaits its answer.
+    pasted: Pasted,
     /// Its owner thread, told once its handles are released, so it may
     /// destroy.
     owner: Owner,
@@ -1250,13 +1254,34 @@ impl State {
     fn submit(&mut self, id: &SessionAt, request: Request) {
         let chunk = self.chunk(id);
         let mut stream = self.stream(id);
+        let part = pasted::part(&request);
         let refused = stream.submit(request, chunk, &mut |request| self.submit_one(id, request));
         self.restore(id, stream);
+        if let Some((authority, instance)) = part.zip(self.instances.get_mut(id)) {
+            instance.pasted.submitted(authority, refused.is_some());
+        }
         if let Some((request, declined)) = refused {
             self.tell(
                 id,
                 ClientEvent::Presentation(Presentation::Answered(request, Err(declined))),
             );
+        }
+        self.part_answered(id);
+    }
+
+    /// The part of a paste that `id`'s client was last given is answered
+    /// once none of its input awaits an answer.
+    fn part_answered(&mut self, id: &SessionAt) {
+        let answered = self.instances.get_mut(id).and_then(|instance| {
+            let input = |pending: &Pending| match pending {
+                Pending::Request(request) => pasted::is_input(request),
+                Pending::Kill => false,
+            };
+            let awaited = instance.pending.values().any(input);
+            instance.pasted.answered(awaited)
+        });
+        if let Some(answered) = answered {
+            self.report(id, ClientEvent::Presentation(answered));
         }
     }
 
@@ -1324,9 +1349,11 @@ impl State {
             Some(Pending::Request(request)) => {
                 let result = answer.result();
                 let result = result.map_err(|declined| instance.declined(declined));
+                instance.pasted.heard(&request, &result);
                 let answered = Presentation::Answered(request, result);
                 self.report(id, ClientEvent::Presentation(answered));
                 self.settle(id);
+                self.part_answered(id);
             }
             Some(Pending::Kill) => self.killed(id, answer),
             None => {}
@@ -1723,6 +1750,7 @@ impl State {
                     pending: BTreeMap::new(),
                     next: Some(self.context.first.request),
                     stream: Stream::default(),
+                    pasted: Pasted::default(),
                     owner,
                     started: self.now(),
                     evidence: Evidence::default(),
@@ -5008,6 +5036,18 @@ mod tests {
             let answered = presented(Presentation::Answered(input, Ok(())));
             assert_eq!(next(&supervisor), (id.clone(), answered));
         }
+        // Then the paste itself is answered, once and with none of it.
+        let part = crate::terminal::Paste {
+            bracketed: false,
+            starts: false,
+            bytes: Vec::new(),
+            ends: false,
+        };
+        let whole = presented(Presentation::Answered(Asked::Paste(held, part), Ok(())));
+        assert_eq!(next(&supervisor), (id.clone(), whole));
+        supervisor.request(&id, Asked::Acquire);
+        let acquired = presented(Presentation::Answered(Asked::Acquire, Ok(())));
+        assert_eq!(next(&supervisor), (id.clone(), acquired));
         supervisor.stop();
     }
 

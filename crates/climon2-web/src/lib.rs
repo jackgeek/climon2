@@ -51,6 +51,7 @@ mod log;
 mod page;
 mod pair;
 mod pairing;
+mod parts;
 mod passkeys;
 mod pasted;
 mod policy;

@@ -172,7 +172,7 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   await same(() => page.keyboard.press("Control+g"));
   expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
   expect(frames.presence).toBe("covered");
-  await expect(page.locator('#list-rows [aria-current="true"]')).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Search sessions" })).toBeFocused();
   // No other command acts under it, and nothing typed reaches the session.
   await same(async () => {
     await page.keyboard.press("Control+s");
@@ -192,7 +192,7 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
 
   // A choice in it, by the keyboard alone, switches and closes it.
   await page.keyboard.press("Control+g");
-  await list.getByRole("button", { name: /^Other / }).focus();
+  await list.getByRole("option", { name: /^Other / }).focus();
   await page.keyboard.press("Enter");
   await expect(list).toBeHidden();
   await shows(page, clocks, "other");

@@ -1,14 +1,16 @@
 // Draws the wide layout and hears what the user does with it: the sidebar,
-// the header, the large sessions list, and the ways back to what is closed
-// or hidden. What each does to the layout is decided in layout.ts, and what
+// the header, and the ways back to what is closed or hidden. The large
+// sessions list draws itself (large-list.ts). What each does to the layout is decided in layout.ts, and what
 // the header says in header.ts.
+import { step, stepped } from "./browsing";
 import type { Choices } from "./choices";
 import { header } from "./header";
 import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
-import { draw } from "./list";
+import { LargeList, inSight } from "./large-list";
+import { draw, enter } from "./list";
 import type { Report, Row, Selection } from "./messages";
-import { label } from "./rows";
+import { lines } from "./rows";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -40,6 +42,10 @@ export type Told = {
 
 export class View {
   private readonly heard = new AbortController();
+  private readonly list = new LargeList(
+    { choose: (session) => this.chosen(session), close: () => this.moved(this.layout.closeList()) },
+    this.heard.signal,
+  );
 
   constructor(
     private readonly layout: Layout,
@@ -99,18 +105,17 @@ export class View {
     }
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
-    const choose = (session: string) => this.chosen(session);
     draw(element("sessions"), this.rows, {
       selected,
-      choose,
-      cells: (row) => [label(row), row.status],
+      choose: (session) => this.chosen(session),
+      lines,
+      refuge: element("sessions"),
     });
-    draw(element("list-rows"), list ? this.rows : [], {
-      selected,
-      choose,
-      cells: (row) => [row.name ?? "", row.title ?? row.command, row.status],
-    });
-    this.annotates();
+    if (list) {
+      this.list.told(this.rows, selected);
+    } else {
+      this.list.close();
+    }
     const items = header({
       row: this.rows.find((row) => row.session === selected),
       selection,
@@ -121,18 +126,6 @@ export class View {
     for (const [item, text] of Object.entries(items)) {
       element(item).textContent = text;
     }
-  }
-
-  /** Shows the annotations of the row of the large list that has the keyboard. */
-  private annotates(): void {
-    const at = element("list-rows").contains(document.activeElement)
-      ? (document.activeElement as HTMLElement).dataset.session
-      : undefined;
-    const row = this.rows.find((row) => row.session === at);
-    element("annotations").hidden = !row;
-    element("annotated-name").textContent = row ? (row.name ?? "Unnamed") : "";
-    element("annotated-colour").textContent = row ? (row.colour ?? "none") : "";
-    element("annotated-note").textContent = row ? (row.note ?? "No note") : "";
   }
 
   private chosen(session: string): void {
@@ -147,18 +140,18 @@ export class View {
     if (place === "session") {
       this.page.focus();
     } else if (place === "sidebar") {
-      this.enter("sidebar");
+      this.enter();
     }
     this.page.presents();
   }
 
-  /** Moves the keyboard to the selected row in `part`, or to what else it has. */
-  private enter(part: string): void {
-    const inside = element(part);
+  /** Moves the keyboard to the selected row of the sidebar, or to what else it has. */
+  private enter(): void {
+    const sidebar = element("sidebar");
     const at =
-      inside.querySelector('[aria-current="true"]') ??
-      inside.querySelector("li button") ??
-      inside.querySelector("button");
+      sidebar.querySelector('[aria-current="true"]') ??
+      sidebar.querySelector("li button") ??
+      sidebar.querySelector("button");
     (at as HTMLElement).focus();
   }
 
@@ -215,16 +208,6 @@ export class View {
     pressed("show-drawers", () => layout.drawers());
     element("open-list").addEventListener("click", () => this.opensList(), { signal });
     element("close-list").addEventListener("click", () => this.moved(layout.closeList()), { signal });
-    element("list").addEventListener(
-      "keydown",
-      (event) => {
-        if (event.key === "Escape") {
-          this.moved(layout.closeList());
-        }
-      },
-      { signal },
-    );
-    element("list").addEventListener("focusin", () => this.annotates(), { signal });
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     window.addEventListener("resize", () => this.draw(), { signal });
     this.hearsEdge(signal);
@@ -234,12 +217,15 @@ export class View {
     if (!this.layout.list) {
       this.layout.openList(this.within() ? "sidebar" : "session");
       this.draw();
-      this.enter("list");
+      this.list.open(this.rows, this.told.selection?.session ?? null);
       this.page.presents();
     }
   }
 
-  private sidebarKey({ key, ctrlKey, metaKey }: KeyboardEvent): void {
+  private sidebarKey(event: KeyboardEvent): void {
+    const { key, ctrlKey, metaKey } = event;
+    const sessions = element("sessions");
+    const by = step(event, inSight(sessions), true);
     if (ctrlKey || metaKey) {
       // The browser's own, such as its zoom.
     } else if (key === "Escape") {
@@ -247,6 +233,15 @@ export class View {
     } else if (key === "+" || key === "-") {
       this.layout.widen(key === "+" ? STEP : -STEP, innerWidth);
       this.draw();
+    } else if (key === "/") {
+      // It opens the search and is not typed into it.
+      event.preventDefault();
+      this.opensList();
+    } else if (by !== undefined) {
+      // The highlighted row is the one that has the keyboard.
+      event.preventDefault();
+      const at = (event.target as HTMLElement).dataset.session ?? null;
+      enter(sessions, stepped(this.rows, at, by));
     }
   }
 

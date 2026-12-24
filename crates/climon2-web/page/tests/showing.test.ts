@@ -12,7 +12,6 @@ function view() {
   const sent: unknown[] = [];
   const asked: string[] = [];
   const waiting: (() => void)[] = [];
-  let requests = 0;
   const screen = {
     begin(columns: number, rows: number, begun: () => void) {
       asked.push(`begin ${columns}x${rows}`);
@@ -24,16 +23,20 @@ function view() {
     },
     blank: () => asked.push("blank"),
   };
+  /** Whether a paste is under way, and what was pasted. */
+  const pasting = {
+    under: false,
+    types: () => !pasting.under,
+    pastes: (seen: object, text: string) => sent.push({ ...seen, text }),
+  };
   const showing = new Showing(
     (message) => sent.push(typeof message === "string" ? JSON.parse(message) : [...message]),
     screen,
-    () => {
-      requests += 1;
-      return requests;
-    },
+    pasting,
   );
   return {
     showing,
+    pasting,
     /** What was sent, and what the screen was asked, since this was last read. */
     sent: () => sent.splice(0),
     asked: () => asked.splice(0),
@@ -167,7 +170,7 @@ test("a show that is over before it began takes no input", () => {
   expect(sent()).toEqual([ack(1, 0)]);
 });
 
-test("a paste is a request for the picture that is seen, and none where no session is", () => {
+test("a paste is for the picture that is seen, and none where no session is", () => {
   const { showing, sent, does } = view();
   showing.pasted("early");
   showing.told(selection("a"));
@@ -178,18 +181,29 @@ test("a paste is a request for the picture that is seen, and none where no sessi
   showing.told(show(2, "a"));
   showing.pasted("one");
   showing.pasted("two");
-  const paste = (id: number, text: string) => [
-    { type: "paste", id, session: "a", restoration: 1 },
-    { type: "part", id, number: 0, text, last: true },
-  ];
+  const paste = (text: string) => ({ session: "a", restoration: 1, text });
   expect(sent()).toEqual([
     ack(1, 0),
-    ...paste(1, "one"),
-    ...paste(2, "two"),
+    paste("one"),
+    paste("two"),
   ]);
   does();
   expect(sent()).toEqual([ack(2, 0)]);
   showing.told(selection("b"));
   showing.pasted("late");
   expect(sent()).toEqual([]);
+});
+
+test("WTERM-06: what is typed in the middle of a paste goes nowhere", () => {
+  const { showing, pasting, sent, does } = view();
+  showing.told(selection("a"));
+  showing.told(show(1));
+  does();
+  sent();
+  pasting.under = true;
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([]);
+  pasting.under = false;
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
 });

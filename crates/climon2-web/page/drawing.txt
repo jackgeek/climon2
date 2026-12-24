@@ -5,6 +5,7 @@
 # Rust. One file a line, by its path here.
 src/history.ts
 src/input.ts
+src/large-list.ts
 src/main.ts
 src/pairing-page.ts
 src/screen.ts

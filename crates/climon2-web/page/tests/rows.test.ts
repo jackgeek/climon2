@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Row } from "../src/messages";
-import { Rows, full, label } from "../src/rows";
+import { Rows, columns, full, label, lines } from "../src/rows";
 import { row } from "./row";
 
 // It begins below any digit of a session ID here: this machine is first even so.
@@ -54,4 +54,29 @@ test("in full it is its name and its title, or the one it has", () => {
   expect(full(row("1", { name: "api" }))).toBe("api");
   expect(full(row("1", { title: "Build" }))).toBe("Build");
   expect(full(row("1"))).toBe("bash");
+});
+
+test("in the sidebar a row is two lines: what it is called and its status, its title and its machine", () => {
+  const session = { status: "Running", command: "cargo watch" };
+  const shown = (rest: Partial<Row>) =>
+    lines(row("1", { ...session, ...rest })).map((line) => line.map(({ kind, text }) => [kind, text]));
+  expect(shown({ name: "api", title: "vim", machine: "laptop" })).toEqual([
+    [["name", "api"], ["status", "Running"]],
+    [["title", "vim"], ["machine", "laptop"]],
+  ]);
+  // What is its label is not said twice.
+  expect(shown({ title: "vim" })).toEqual([
+    [["name", "vim"], ["status", "Running"]],
+    [["title", ""], ["machine", ""]],
+  ]);
+  expect(shown({ name: "api" })[1][0]).toEqual(["title", "cargo watch"]);
+});
+
+test("in the large list a row is one line of four columns", () => {
+  const shown = (rest: Partial<Row>) =>
+    columns(row("1", rest)).map((line) => line.map(({ kind, text }) => [kind, text]));
+  expect(shown({ name: "api", title: "vim", machine: "laptop" })).toEqual([
+    [["name", "api"], ["title", "vim"], ["machine", "laptop"], ["status", "Idle"]],
+  ]);
+  expect(shown({})).toEqual([[["name", ""], ["title", "bash"], ["machine", ""], ["status", "Idle"]]]);
 });

@@ -131,7 +131,7 @@ export class Typing {
 }
 
 /** Whether an input method took `key`. */
-function isTaken({ isComposing, keyCode }: Key): boolean {
+export function isTaken({ isComposing, keyCode }: Pick<Key, "isComposing" | "keyCode">): boolean {
   return isComposing || keyCode === TAKEN;
 }
 

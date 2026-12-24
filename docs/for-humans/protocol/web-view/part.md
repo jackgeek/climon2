@@ -5,10 +5,10 @@ One part of the text of a [`paste`](paste.md). See the
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1375](https://github.com/jackgeek/climon2/issues/1375)) for a paste whose
-one part is its first and its last. Runs of several parts, and their
-`part_ack`, come with
-[#1376](https://github.com/jackgeek/climon2/issues/1376).**
+([#1375](https://github.com/jackgeek/climon2/issues/1375),
+[#1376](https://github.com/jackgeek/climon2/issues/1376)) for a paste. The
+parts of a clipboard copy and of a snapshot, which the web monitor sends, come
+with their own tickets.**
 
 ## The web view sends
 
@@ -19,12 +19,15 @@ After the `paste` with the same `id`. It is one text message that holds a
 |---|---|---|
 | `type` | text | `part` |
 | `id` | whole number from 0 | The `id` of the `paste`. |
-| `number` | whole number from 0 | Which part it is. So far always 0. |
-| `text` | text | The text as the clipboard holds it, with its line ends as they are. |
-| `last` | boolean | Whether it is the paste's last part. So far always true. |
+| `number` | whole number from 0 | Which part it is: 0 for the first, and one more for each after it. |
+| `text` | text | The next piece of the text as the clipboard holds it, with its line ends as they are. It may be empty in the last part only. |
+| `last` | boolean | Whether it is the paste's last part. |
 
-A `part` has no answer of its own. The `paste` has its
-[`result`](result.md) after the last one.
+## The web monitor answers
+
+A [`part_ack`](part-ack.md) for a part that is not the last, or for several of
+them at once. After the last part comes the `paste`'s [`result`](result.md)
+instead.
 
 ## Rules
 
@@ -34,15 +37,22 @@ A `part` has no answer of its own. The `paste` has its
   every [C1](../TERMS.md#c1-and-del) control is left out, so no text can end
   its own paste or press a key.
 - Like every message, a `part` is 65,536 bytes at most
-  ([Framing](README.md#framing)). The page sends nothing of a paste that would
-  need more.
-- A `part` with no `paste` under way, with another `id`, with a `number` other
-  than 0 or with a false `last` closes the socket with code 4007, and so does
-  a field that is missing, unknown, given twice or of another type. Nothing is
-  pasted.
+  ([Framing](README.md#framing)). A text that needs more is cut into parts,
+  between [Unicode scalar values](../TERMS.md#unicode-scalar-value). A line
+  end may be cut in two: it is still one line end.
+- At most 8 parts are unacknowledged. The web view sends the ninth once a
+  `part_ack` has come.
+- These close the socket with code 4007, and nothing is pasted: a `part` with
+  no `paste` under way or with another `id`; a `number` that is not the next
+  one; a ninth unacknowledged part; a part that takes the text over 1 MiB; an
+  empty `text` in a part that is not the last; and a field that is missing,
+  unknown, given twice or of another type.
 
 ## Example
 
 ```text
--> {"type":"part","id":4,"number":0,"text":"one\r\ntwo","last":true}
+-> {"type":"part","id":4,"number":0,"text":"one\r\ntwo","last":false}
+<- {"type":"part_ack","id":4,"number":0}
+-> {"type":"part","id":4,"number":1,"text":" and three","last":true}
+<- {"type":"result","id":4,"error":null}
 ```
