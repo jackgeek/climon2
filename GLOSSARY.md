@@ -238,7 +238,7 @@ A connected controller's unobstructed, ready presentation of its selected sessio
 _Avoid_: Attachment, control ownership
 
 **Deferred acknowledgement**:
-An explicit user action's acknowledgement of a session's pending attention (selecting it, jumping to it, or closing the selector back to it), held until the monitor views that session and dropped if the user moves on first.
+An explicit user action's acknowledgement of a session's pending attention (selecting it, jumping to it, taking control of it, or closing the selector back to it), held until the monitor views that session and dropped if the user moves on first.
 _Avoid_: Auto-acknowledgement, acknowledgement on visibility
 
 **Attention jump**:

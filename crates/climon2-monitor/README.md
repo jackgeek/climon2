@@ -980,7 +980,9 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   unanswered, so each wait has an answer to end it. A relay's Request refused
   and the full pending ledger are the same refusal. Everything else keeps its
   refusal: Input, Acquire and Acknowledge are shown, and a paste is cut.
-- **Acknowledgement.** Enter on a connected row, prefix+j, and closing or
+- **Acknowledgement.** Enter on a connected row, prefix+j, Take control on
+  the placeholder ([#1371](https://github.com/jackgeek/climon2/issues/1371),
+  resolution #1137), and closing or
   cancelling the large sessions drawer back to the selected session (Escape or a click
   outside) each defer one Acknowledge for that session. It is submitted,
   after the viewing report, once the session is viewed: an action made
@@ -2214,11 +2216,12 @@ remote session whose link does not carry Retake (#1312).
 Status: built (#847).
 
 `Consumer::presence()` reports a `Presence` for the selected session, one of
-three; it replaced `Consumer::covered()`:
+four; it replaced `Consumer::covered()`:
 
 | Presence | Means | Viewing | The application | Toasts | History |
 |---|---|---|---|---|---|
 | `Covered` | Something modal hides the canvas | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
+| `Undrawn` | Nothing hides the canvas, and the consumer has not painted it yet ([#1371](https://github.com/jackgeek/climon2/issues/1371)) | Not viewed | Gets focus-out | As when covered | As when covered |
 | `Glanced` | The canvas is painted and input readiness is open, but the user's focus is elsewhere in the monitor | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
 | `Viewed` | The canvas has the user's focus | Viewed when painted, as today | Focus follows the host | As today | Available |
 
@@ -2230,8 +2233,10 @@ what `covered()` did: the session takes no input, a paste it covers
 part-way is cut, a deferred acknowledgement is cancelled, and
 `Monitor::history` offers nothing, so a wheel notch under a modal scrolls
 nothing. Its "Available" means the library keeps the history, not that it
-is offered while covered. Under `Glanced` a deferred acknowledgement waits
-for the session to be viewed instead of being cancelled. `tests/presence.rs`
+is offered while covered. Under `Undrawn` and `Glanced` a deferred
+acknowledgement waits for the session to be viewed instead of being
+cancelled. `Undrawn` is for a consumer that paints later than it is told,
+as a web view does; the TUI never reports it. `tests/presence.rs`
 drives the `Glanced` rules through a relay that plays the session's client.
 
 ### Status state values
