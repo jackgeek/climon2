@@ -187,12 +187,17 @@ jobs:
           && steps.tools.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 105
+        # As quality.yml's Windows gate (#2168); full-run is uploaded whole.
+        env:
+          CLIMON2_MUTATION_TIMINGS: ${{ runner.temp }}/full-run/mutation-timings.tsv
         run: |
           echo started > "$RUNNER_TEMP/full-run/status"
+          rm -f "$CLIMON2_MUTATION_TIMINGS"
           started=$SECONDS
           status=0
           cargo xtask mutate --native-only --mutate-slice "$SLICE" 2>&1 | tee "$RUNNER_TEMP/full-run/gate.log" || status=$?
           echo "$status" > "$RUNNER_TEMP/full-run/status"
+          "$CLIMON2_QUALITY_PYTHON" tools/mutation-timings.py summary "$CLIMON2_MUTATION_TIMINGS" || true
           echo "- Windows slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: End the pass's processes

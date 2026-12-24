@@ -20,7 +20,7 @@ load, and fails its suite. Each round names the programs it held.
 
 The timeout of a whole run is the suite's among STAGE_TIMEOUTS: the factor times the
 unloaded run of the suite that `test-mutation.py` timed, in the warm build, just before
-this, and the limit a worker puts on a mutant's whole run. Only where that measurement
+this, and the limit a worker puts on the tests of a mutant's run. Only where that measurement
 timed nothing, because nothing is mutated, does this time an unloaded run of its own.
 """
 
