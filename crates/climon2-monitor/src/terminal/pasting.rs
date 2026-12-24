@@ -115,10 +115,9 @@ impl Terminal {
     /// view types is not refused.
     pub(crate) fn paste_handed(&mut self) {
         let going = |pasting: &mut Pasting| !pasting.rest.is_empty();
-        if let Some(pasting) = self.pasting.take_if(going) {
-            if pasting.bracketed {
-                self.cut_paste(pasting.authority);
-            }
+        let dropped = self.pasting.take_if(going);
+        if let Some(pasting) = dropped.filter(|pasting| pasting.bracketed) {
+            self.cut_paste(pasting.authority);
         }
     }
 
