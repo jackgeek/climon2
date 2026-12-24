@@ -129,8 +129,7 @@ struct Slot {
     show: Option<Said>,
     /// The bytes after its `show` that it was not sent yet.
     bytes: VecDeque<Vec<u8>>,
-    /// How many bytes [`Self::bytes`] holds, and how many it may.
-    waiting: usize,
+    /// How many bytes [`Self::bytes`] may hold.
     most: usize,
     flow: Flow,
 }
@@ -144,7 +143,6 @@ impl Slot {
             answer: None,
             show: None,
             bytes: VecDeque::new(),
-            waiting: 0,
             most: 0,
             flow: Flow::Following,
         }
@@ -152,7 +150,6 @@ impl Slot {
 
     /// Queues `bytes`, in binary messages of the protocol's size.
     fn queue(&mut self, bytes: &[u8]) {
-        self.waiting += bytes.len();
         let parts = bytes.chunks(MESSAGE_MOST).map(<[u8]>::to_vec);
         self.bytes.extend(parts);
     }
@@ -161,7 +158,11 @@ impl Slot {
     fn drop_waiting(&mut self) {
         self.show = None;
         self.bytes.clear();
-        self.waiting = 0;
+    }
+
+    /// How many bytes wait behind its `show`.
+    fn waiting(&self) -> usize {
+        self.bytes.iter().map(Vec::len).sum()
     }
 
     /// The next of its session to say: the `show`, then its bytes. One
@@ -172,11 +173,9 @@ impl Slot {
             self.flow = Flow::Awaited;
             self.asks.push_back(Ask::CaughtUp);
         }
-        self.show.take().or_else(|| {
-            let bytes = self.bytes.pop_front()?;
-            self.waiting -= bytes.len();
-            Some(Said::Bytes(bytes))
-        })
+        self.show
+            .take()
+            .or_else(|| self.bytes.pop_front().map(Said::Bytes))
     }
 }
 
@@ -286,7 +285,7 @@ impl Exchange {
             if slot.flow != Flow::Following {
                 return;
             }
-            if slot.waiting + bytes.len() > slot.most {
+            if slot.waiting() + bytes.len() > slot.most {
                 slot.drop_waiting();
                 slot.flow = Flow::Behind;
             } else {
