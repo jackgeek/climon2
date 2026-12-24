@@ -295,7 +295,7 @@ fn ann_03_the_colour_picked_previews_and_a_failed_save_takes_it_back() {
     terminal.send("\x1b[Z").unwrap();
     painted(&terminal, TOP, AnsiColor::Cyan, "cyan");
     let yellow = json!({"color": "yellow"});
-    assert_eq!(saves.sets(), [yellow.clone()], "one at a time");
+    assert_eq!(saves.sets(), std::slice::from_ref(&yellow), "one at a time");
     saves.release();
     saves.sent(2);
     let cyan = json!({"color": "cyan"});
