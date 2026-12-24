@@ -181,6 +181,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/finger.ts",
             "src/fit.ts",
             "src/foreign.ts",
+            "src/full-screen.ts",
             "src/header.ts",
             "src/history-pane.ts",
             "src/history.ts",

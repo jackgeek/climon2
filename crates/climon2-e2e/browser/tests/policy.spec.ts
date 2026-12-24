@@ -118,6 +118,17 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
     },
   },
   {
+    name: "the page fills the screen and leaves it again",
+    async use(page) {
+      const button = page.locator("#full-screen");
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
+    },
+  },
+  {
     name: "Settings is opened in both layouts and each of its tabs is visited",
     async use(page) {
       await page.locator("#settings").click();

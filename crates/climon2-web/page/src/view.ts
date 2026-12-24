@@ -8,6 +8,7 @@ import type { Choices } from "./choices";
 import { deletes } from "./delete";
 import { DeletePanel } from "./delete-panel";
 import { type Entry, HEADER } from "./fit";
+import { fullScreen } from "./full-screen";
 import { type Facts, header, strip } from "./header";
 import { Items } from "./items";
 import { command } from "./keys";
@@ -483,6 +484,7 @@ export class View {
         element(id).addEventListener("click", presses, { signal });
       }
     }
+    fullScreen(document, ["full-screen", "key-full-screen"].map(element), signal);
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);
   }

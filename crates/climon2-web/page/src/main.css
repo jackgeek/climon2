@@ -358,6 +358,12 @@ body {
   height: 36px;
 }
 
+/* The button for full screen shows what a press does: fill the screen, or
+   leave it. */
+#view .full-screen[aria-pressed="false"] svg:last-child,
+#view .full-screen[aria-pressed="true"] svg:first-child {
+  display: none;
+}
 /* At the right, whether or not the links slot shows. */
 #toolbar {
   display: flex;

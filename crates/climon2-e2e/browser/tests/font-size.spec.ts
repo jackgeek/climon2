@@ -139,6 +139,7 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
     "key-sessions",
     "key-smaller-font",
     "key-larger-font",
+    "key-full-screen",
     "key-settings",
   ]);
   await once(async () => touch.taps(await middle(page, "#key-larger-font")));
