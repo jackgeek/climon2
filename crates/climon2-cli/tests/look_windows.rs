@@ -1454,8 +1454,20 @@ fn edit(terminal: &mut Terminal, keys: &[Key], text: &str) {
 
 /// Closes the editor with Escape, which without the kitty keyboard
 /// protocol takes effect when the next key arrives: `k`, which the
-/// session's program then reads, and nothing else ever.
+/// session's program then reads, and nothing else ever. While a save is
+/// unanswered the editor stays open after Escape and ignores what is typed
+/// (#2195), and `c2 list` can say a save before the monitor hears its
+/// answer. So a click in the session has the keys leave first, which they
+/// do only once every save is answered, and one on the name takes them back.
 fn close(look: &Look, terminal: &mut Terminal) {
+    left_click(terminal, (10, 10));
+    look.until(terminal, "every save answered", |terminal| {
+        focused(terminal, "")
+    });
+    left_click(terminal, (TOP + 2, 10));
+    look.until(terminal, "the name focused to close", |terminal| {
+        focused(terminal, "Name")
+    });
     edit(terminal, &[Key::Escape], "k");
     look.until(terminal, "the editor closed", |terminal| {
         !terminal.screen().contains("Annotations")

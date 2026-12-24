@@ -527,7 +527,11 @@ fn chr_10_a_black_session_is_named_in_bright_black() {
     let (black, gray) = (AnsiColor::Black, AnsiColor::BrightBlack);
     terminal.send("\x12api\r\x1b[C").unwrap();
     terminal.send(ESCAPE).unwrap();
-    shows(&terminal, "named", |screen| labelled(screen, "api • night"));
+    // The name shows before its save is answered, and until then the
+    // editor ignores what is typed (#2195).
+    shows(&terminal, "named, the editor closed", |screen| {
+        labelled(screen, "api • night") && !screen.contains("Colour")
+    });
     terminal.send("\x13").unwrap();
     for lines in [black, gray] {
         // The band's label after the drawer's 30 columns and a cell, the
