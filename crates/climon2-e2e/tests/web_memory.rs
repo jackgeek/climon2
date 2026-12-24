@@ -180,25 +180,36 @@ fn wlim_02_history_yields_first_then_a_web_view_then_the_new_one_is_refused() {
     package.assert_clean();
 }
 
-/// WLIM-02 (M5, M12): with every byte taken by sessions there is no web view
-/// to give way, so one that its user opened is closed with 4006 too. Once
-/// the sessions ended, the same page is let in.
+/// WLIM-02 (M5, M12): five sessions leave less than a web view with the
+/// largest `show` needs, and there is no web view to give way, so one that
+/// its user opened is closed with 4006 too. Once the sessions ended, the same
+/// page is let in.
 #[test]
 fn wlim_02_with_nobody_to_give_way_one_opened_by_hand_is_refused() {
+    const LARGEST: u64 = 67_108_864;
+    const { assert!(5 * CLIENT > CLIENT + MODEL) };
     let package = Package::new();
     let titles = ["Busy-1", "Busy-2", "Busy-3", "Busy-4", "Busy-5"];
     let sessions = titles.map(|title| printing(&package, title, 0));
     let web = unhurried(
         &package,
-        &format!("monitor.limits.memory.total_bytes = {}", least(SHOW)),
+        &format!(
+            "web.limits.show_bytes = {LARGEST}\nmonitor.limits.memory.total_bytes = {}",
+            least(LARGEST)
+        ),
     );
     let phone = pair(&package, &web, "Phone");
+    // The client library writes a log of its own for each client.
+    let logs = package.isolation.climon2_home().join("logs");
+    let has_client = |session: &String| {
+        let mut files = fs::read_dir(logs.join(session)).into_iter().flatten();
+        files.any(|file| {
+            let name = file.unwrap().file_name();
+            name.to_str().unwrap().starts_with("library-")
+        })
+    };
     give_up::wait_for("every session's client", || {
-        let listed = package.list();
-        let attached = listed
-            .iter()
-            .filter(|session| session["state"]["attachments"] == 1);
-        (attached.count() == sessions.len()).then_some(())
+        sessions.iter().all(has_client).then_some(())
     });
     let mut refused = connects(&phone, "user", 1, None, SIZE);
     assert_eq!(closed(&mut refused), 4006);
