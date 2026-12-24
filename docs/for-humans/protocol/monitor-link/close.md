@@ -65,6 +65,15 @@ A relay that already has 8
   is written.
 - A link that ends without Close is a lost link. The hub monitor redials with
   its ordinary backoff.
+- An end whose connection fails while it sends or receives first reads what
+  had already arrived, without waiting. A Close among those bytes ends the
+  link for the reason it gives. Those bytes are checked as every other
+  [unit](README.md#units) is, and the end sends nothing more.
+  The end reads at most 1 MiB this way, so a Close behind more than that is
+  not read, and the link is lost. A system that discards what a connection
+  had received when the connection is reset leaves nothing to read: Windows
+  does, so there such a link is lost
+  ([#1992](https://github.com/jackgeek/climon2/issues/1992)).
 - "Not paired" answers a hub monitor whose key the relay does not remember.
   When the relay's user forgets a hub home, the relay also sends it on every
   live connection of that hub home. A hub monitor that was offline when its

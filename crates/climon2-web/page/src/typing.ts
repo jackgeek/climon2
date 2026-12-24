@@ -15,13 +15,15 @@ export type Field = Pick<HTMLTextAreaElement, "value" | "selectionStart" | "sele
 /** A key, as the browser tells of it. */
 export type Key = Pick<
   KeyboardEvent,
-  "key" | "keyCode" | "isComposing" | "ctrlKey" | "altKey" | "metaKey"
+  "key" | "keyCode" | "isComposing" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey"
 >;
 
 /** What the Backspace key sends. */
 const DEL = "\x7f";
 /** The key code of a key that an input method took (UI Events, "keyCode"). */
 const TAKEN = 229;
+/** The key code of the V key, whatever letter the layout has on it. */
+const V = 86;
 /** A character with the marks on it, and the joiner after it: a program takes back all of it at once. */
 const CHARACTER = /.[\p{M}\u200d]*/gsu;
 
@@ -39,11 +41,13 @@ export class Typing {
   constructor(
     private readonly field: Field,
     private readonly send: (text: string) => void,
+    private readonly mac: boolean,
   ) {}
 
   /**
    * `key` was pressed. Whether the terminal is to read it: not one that an
-   * input method took, nor one that only changes what the next key gives.
+   * input method took, nor one that only changes what the next key gives,
+   * nor the one by which the browser pastes.
    * The character after a dead key is read once the browser has made it.
    */
   pressed(key: Key): boolean {
@@ -56,7 +60,7 @@ export class Typing {
       this.dead = false;
       return false;
     }
-    return !isTaken(key) && key.key !== "AltGraph";
+    return !isTaken(key) && key.key !== "AltGraph" && (this.mac || !pastes(key));
   }
 
   /**
@@ -124,6 +128,11 @@ export class Typing {
 /** Whether an input method took `key`. */
 function isTaken({ isComposing, keyCode }: Key): boolean {
   return isComposing || keyCode === TAKEN;
+}
+
+/** Whether `key` is Ctrl+V, by which every browser pastes that is not on a Mac. */
+function pastes({ keyCode, ctrlKey, altKey, metaKey, shiftKey }: Key): boolean {
+  return keyCode === V && ctrlKey && !(altKey || metaKey || shiftKey);
 }
 
 /** Whether `key` gives a character, and is no command. */

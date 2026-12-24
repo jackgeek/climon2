@@ -20,9 +20,9 @@
 //!   navigates and resizes").
 //! - The whole-run privacy sweep (`WIN-13`: log privacy and ADR 0003's private files and folders).
 //!
-//! They run beside the old tests they were cut from (`packaged_windows.rs`,
-//! `shells_windows.rs`, `fullscreen_windows.rs`, `sessions_windows.rs`)
-//! until the Windows switch. Every wait is give-up code or a terminal wait
+//! The tests they were cut from (`packaged_windows.rs`, `shells_windows.rs`,
+//! `fullscreen_windows.rs`, `sessions_windows.rs`) run only where Windows
+//! runs its full tests. Every wait is give-up code or a terminal wait
 //! that only ends a hung test: no step depends on how fast the machine runs.
 //!
 //! cargo runs tests in a job that refuses breakaway, and so does the CI

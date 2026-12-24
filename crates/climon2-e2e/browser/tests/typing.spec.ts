@@ -253,7 +253,7 @@ test("WTERM-05: a paste is bracketed as the program asked, with a carriage retur
   await typed.gets("x\ry");
 });
 
-test("WTERM-05: the browser's own key for a paste pastes from the clipboard @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: Ctrl+V and the browser's own key for a paste paste from the clipboard @all", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   await draws(page, clocks, program, "\x1b[?2004h");
@@ -270,8 +270,10 @@ test("WTERM-05: the browser's own key for a paste pastes from the clipboard @all
   await expect(page.locator("#scratch")).toHaveValue("");
   await page.evaluate(() => document.getElementById("scratch")?.remove());
   await page.locator("#terminal textarea").focus();
-  await page.keyboard.press("Shift+Insert");
-  await typed.gets("\x1b[200~from\rthe clipboard\x1b[201~");
+  for (const key of ["Shift+Insert", "Control+v"]) {
+    await page.keyboard.press(key);
+    await typed.gets("\x1b[200~from\rthe clipboard\x1b[201~");
+  }
 });
 
 test("WTERM-05: the mouse is reported as the program asked, and not when it did not @all", async ({ page, web, clocks, used }) => {
@@ -366,6 +368,9 @@ test("WTERM-05: a drag with Shift selects text on a Mac too @all", async ({ page
   });
   const program = await shown(page, web, clocks, used);
   const typed = await dragsWithShift(page, clocks, program);
+  // Ctrl+V is the program's there, where Cmd+V pastes.
+  await page.keyboard.press("Control+v");
+  await typed.gets("\x16");
   // Option is the program's: it selects nothing.
   await page.keyboard.down("Alt");
   await page.mouse.move(...(await cell(page, 0, 0)));

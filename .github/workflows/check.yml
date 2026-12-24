@@ -92,7 +92,9 @@ permissions:
 # full test suites as well: the macOS leg of the test job, the Windows test
 # job, the Windows test hooks job beside it (#1827) and the final archives'
 # end-to-end runs (owner decisions on #1662 and #1663, 2026-12-21), so a
-# difference that shows only on one system is caught on main. The Windows
+# difference that shows only on one system is caught on main. So does a pull
+# request, for one system, when it changes a test file only that system
+# compiles and none of the four jobs runs (#2009). The Windows
 # archive job, the installer's tests on the exact zip, runs when the change
 # affects Windows and the Archive scope says the archive jobs run.
 #
@@ -104,16 +106,11 @@ permissions:
 # Windows job: the pull request ran those. No newer push cancels such a run
 # (the concurrency group below), so each merge's result is kept;
 # tools/agents/feature-macos.sh reports a failed one to the coordinator. A
-# pull request into the monitor links feature branch or one of its ticket
-# branches runs no macOS job, and Windows's platform tier when its head is a
-# Stack W ticket branch or when it changes what affects Windows. A pull
-# request into the TUI redo feature branch or one of its ticket branches runs
-# no macOS and no Windows job, whatever it changes. A pull request into one of
-# the TUI look feature's ticket branches runs no Windows job, whatever it
-# changes. The platforms job asks tools/check-platforms.sh, which names the
-# branches (docs/for-humans/quality-runners.md, "Feature branches", "The
-# monitor links feature's branches", "The TUI redo feature's branches" and
-# "The TUI look feature's branches").
+# pull request into one of the TUI look feature's ticket branches runs no
+# macOS and no Windows job, whatever it changes. The platforms job asks
+# tools/check-platforms.sh, which names the branches
+# (docs/for-humans/quality-runners.md, "Feature branches" and "The TUI look
+# feature's branches").
 #
 # While Windows support is being built, the Windows Quality job (CRAP and
 # mutation) runs, when the change affects Windows, only when the repository
@@ -157,7 +154,6 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
@@ -221,7 +217,8 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 -I crates/climon2-link/tests/vectors/handshake_reference.py
       # The whole workspace's tests on both legs: on macOS, the full suite a
-      # push to main, a tag or a release runs (#1662).
+      # push to main, a tag or a release runs (#1662), and a pull request that
+      # changes a test file only macOS compiles (#2009).
       - name: Run formatting, lint and real-terminal tests
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
@@ -305,8 +302,9 @@ jobs:
         if: steps.scope.outputs.test == 'false'
         run: echo "No packaging path changed, and this is no tag or release."
   # The full Windows tests: only where Windows runs its full suite, a push to
-  # main, a tag or a release (owner decision on #1663, 2026-12-21). A pull
-  # request runs the Smoke, Platform and Scenarios jobs instead. The smoke
+  # main, a tag or a release (owner decision on #1663, 2026-12-21), or a pull
+  # request that changes a test file only Windows compiles (#2009). Any other
+  # pull request runs the Smoke, Platform and Scenarios jobs instead. The smoke
   # test runs against the zip the Dist job built, so this job waits for it
   # (docs/for-humans/windows/quality.md, "Pull request jobs").
   windows-test:
@@ -547,7 +545,7 @@ jobs:
           Add-LocalGroupMember -Group Users -Member c2second
           [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_SECOND_ACCOUNT=c2second`nCLIMON2_SECOND_ACCOUNT_PASSWORD=$password`n")
       # On Windows the gate first runs the sentinel and the killed-process coverage
-      # probe. A release mutates every registered Windows file; its time is recorded
+      # probe. A release mutates every Windows platform file; its time is recorded
       # against the 90-minute budget in docs/for-humans/windows/quality.md.
       - name: Qualify only Windows-exclusive source (shared source runs on Linux)
         env:
@@ -811,10 +809,13 @@ jobs:
       - name: Test the PE checks and the dist code
         run: |
           cargo test --locked -p xtask --bin xtask --no-fail-fast -- pe:: dist::
-      # Runs even after the step above failed, so one run shows every failure (#1103).
-      - name: Test the Windows dist and install and this job
+      # Runs even after the step above failed, so one run shows every failure
+      # (#1103). The mutation runner's Windows tests are here (#2043) because
+      # this job already builds xtask's tests and runs on every pull request
+      # into main, so a change to tools/test-mutation.py runs them too.
+      - name: Test the Windows dist and install, this job and the mutation runner
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p xtask --test dist --test install --test workflows --no-fail-fast
+        run: cargo test --locked -p xtask --test dist --test install --test workflows --test mutation_runner_windows --no-fail-fast
       - name: Build and verify the Windows release zip
         run: cargo xtask dist
       - uses: actions/upload-artifact@v4
@@ -975,7 +976,7 @@ jobs:
       - name: Test the suites with a branch only a test build takes
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --no-fail-fast
+        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --test upgrade_windows --no-fail-fast
       - *test-evidence
       - *collect-crash-evidence
       - *crash-evidence
@@ -1163,8 +1164,9 @@ jobs:
         run: cargo test -p climon2-e2e --locked --no-fail-fast
   # The full end-to-end run on the macOS archive: only where macOS runs its
   # full suite, a push to main, a tag or a release (owner decision on #1662,
-  # 2026-12-21). A pull request runs the smoke test and the platform
-  # scenarios instead.
+  # 2026-12-21), or a pull request that changes a test file only macOS
+  # compiles (#2009). Any other pull request runs the smoke test and the
+  # platform scenarios instead.
   macos-archive:
     name: Final archive / ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }} / bash 5
     needs: [platforms, archive-scope, macos-dist]

@@ -272,7 +272,18 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   client is shut down at once, which sends the daemon a deliberate Leave
   and waits at most `deadlines.leave_ms` for it, so no session ends because
   a link ended; its connection's thread waits until every stream's client
-  is cleaned up and joined.
+  is cleaned up and joined. On a link with the `yield-v1` link capability
+  in use (#1312, ADR 0019), a client whose Open selected `yield-v1` and
+  that controls its session, or has a Take control or Retake unanswered,
+  is first sent a Yield, so the Leave promotes nobody
+  (`streams/parting.rs`); it is shut down when that Yield is answered or
+  refused, or `deadlines.operation_ms` later on the relay's clock. The
+  clients are asked to part before the link's socket is given its time to
+  send what waits (`links.rs`), so a Yield is never held up by a hub
+  monitor that reads nothing. The
+  relay's Hello lists the capability (`links.rs`), and the relay carries
+  Yield, Retake, their answers and Last screen begin only as records: it
+  decides nothing about any of them.
 - **Upgrade restart** (#509; resolution #194, items 15-19). The relay
   reads its installation's `current` every half second
   (`climon2_platform::upgrade`, shared with the web monitor). Once
@@ -311,7 +322,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **A stop's limit** (#1275, `stop.rs`). A relay that stops or restarts
   waits at most 30 seconds, for all its links together, for their library
   loads to return and their clients to leave; longer only if `relay.limits`
-  gives a client longer to end. It logs `relay waits for its links to end`,
+  gives a client longer to end, counting its wait for a Yield's answer
+  (`deadlines.operation_ms`), its Leave and its cleanup. It logs `relay waits for its links to end`,
   and, once it gives up, a warning with how many loads and clients had not
   ended. It joins none of their threads. A relay that gave up ends with
   `_exit` (`TerminateProcess` on Windows), as glibc's exit handlers wait for

@@ -13,9 +13,12 @@ export type Pointed = {
 /** The names a browser gives a Mac, as xterm.js knows them. */
 const MAC = /^Mac/;
 
+/** Whether the platform that the browser names `platform` is a Mac. */
+export const isMac = (platform: string): boolean => MAC.test(platform);
+
 /** Has `terminal`, on the platform that the browser names `platform`, take `press` so. */
 export function presses(press: MouseEvent, { modes, options }: Pointed, platform: string): void {
-  const selects = MAC.test(platform) && press.shiftKey && modes.mouseTrackingMode !== "none";
+  const selects = isMac(platform) && press.shiftKey && modes.mouseTrackingMode !== "none";
   options.macOptionClickForcesSelection = selects;
   if (selects) {
     Object.defineProperty(press, "altKey", { value: true });

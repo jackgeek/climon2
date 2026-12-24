@@ -44,9 +44,9 @@ takes it back with `Request::Retake` and the control period it last held
 ([ADR 0019](../../docs/adr/0019-control-follows-showing.md), #1309). A local
 monitor Open asks for `yield-v1`. The answer's result tag says whether a
 Retake was granted or declined; without the family selected, each is answered
-rejected `unsupported_capability`. A session stream asks for no `yield-v1`,
-and its adapter declines both requests at `submit`: the monitor link does not
-carry them until #1312.
+rejected `unsupported_capability`. A session stream asks for `yield-v1` only
+on a monitor link with the `yield-v1` link capability in use (#1312); on any
+other its adapter declines both requests at `submit`.
 
 ## Rules
 

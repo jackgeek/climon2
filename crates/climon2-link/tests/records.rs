@@ -225,19 +225,23 @@ fn a_bad_hello_or_a_record_out_of_turn_is_a_protocol_violation() {
         assert_eq!(stand_in.open(&output.bytes), [close_unit(8)], "{what}");
     }
 
-    let mut hub = hub_end(hub_key(), relay_key().public());
-    let mut stand_in = StandIn::answer(&mut hub, [0x22; 32]);
-    let early = stand_in.record(&[0x10, 0x00]);
-    let output = step(&mut hub, SECOND, Input::Bytes(&early));
-    assert_eq!(
-        stand_in.open(&output.bytes),
-        [close_unit(8)],
-        "a record before the relay's Hello"
-    );
-    assert_eq!(
-        hub.link(),
-        &Link::Ended(Ended::Left(HubClose::ProtocolViolation))
-    );
+    // Session with half a layout, and Snapshot complete, which is whole:
+    // only the link not being established yet refuses that one (#1312).
+    for early in [&[0x10, 0x00][..], &[0x12]] {
+        let mut hub = hub_end(hub_key(), relay_key().public());
+        let mut stand_in = StandIn::answer(&mut hub, [0x22; 32]);
+        let record = stand_in.record(early);
+        let output = step(&mut hub, SECOND, Input::Bytes(&record));
+        assert_eq!(
+            stand_in.open(&output.bytes),
+            [close_unit(8)],
+            "{early:?} before the relay's Hello"
+        );
+        assert_eq!(
+            hub.link(),
+            &Link::Ended(Ended::Left(HubClose::ProtocolViolation))
+        );
+    }
 }
 
 /// A relay that refuses sends Close in place of its Hello: the hub monitor

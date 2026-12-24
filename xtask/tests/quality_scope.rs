@@ -1,17 +1,10 @@
-//! #488: `tools/quality-scope.sh` decides, for one run of quality.yml, which
-//! own-hardware gates run and what they mutate against. On the monitor links
-//! feature's branches (`feature/monitor-links` and its ticket branches,
-//! `monitor-links/*`) a push runs no gate. A manual run on a ticket branch
-//! runs the Linux gate alone against the feature branch; a manual run on the
-//! feature branch runs every gate against main (owner decisions, 2026-11-27).
-//! A manual run on a Stack W ticket branch (`monitor-links/win-*`) runs the
-//! Linux and the Windows gate, both against the feature branch (owner
-//! decisions, 2026-11-28). The TUI redo feature's
-//! branches (`feature/monitor-ui-redo` and `monitor-ui-redo/*`, #845) are
-//! gated the same way, with no Windows exception (owner decision, 2026-12-11).
-//! The TUI look feature's branches (`feature/tui-look` and `tui-look/*`,
-//! #1455) are gated as the TUI redo's, except that a manual run on a ticket
-//! branch runs the Linux and the macOS gate (owner decision, 2026-12-18).
+//! `tools/quality-scope.sh` decides, for one run of quality.yml, which
+//! own-hardware gates run and what they mutate against. On the TUI look
+//! feature's branches (`feature/tui-look` and its ticket branches,
+//! `tui-look/*`, #1455) a push runs no gate. A manual run on a ticket branch
+//! runs the Linux and the macOS gate against the feature branch; a manual run
+//! on the feature branch runs every gate against main (owner decisions,
+//! 2026-11-27 and 2026-12-18).
 //!
 //! #1733: on any other branch but main, a push gates only while an open pull
 //! request that is not a draft has that branch as its head, and a manual run
@@ -46,10 +39,8 @@ fn commit(dir: &Path, name: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-/// A checkout whose `origin/main` is `main`, whose `origin/feature/monitor-links`
-/// `origin/feature/monitor-ui-redo` and `origin/feature/tui-look` are `feature`,
-/// one commit on, and whose
-/// `ticket` is one commit on from that.
+/// A checkout whose `origin/main` is `main`, whose `origin/feature/tui-look` is
+/// `feature`, one commit on, and whose `ticket` is one commit on from that.
 struct Repo {
     dir: tempfile::TempDir,
     first: String,
@@ -66,22 +57,6 @@ fn repo() -> Repo {
     let main = commit(path, "main");
     git(path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let feature = commit(path, "feature");
-    git(
-        path,
-        &[
-            "update-ref",
-            "refs/remotes/origin/feature/monitor-links",
-            "HEAD",
-        ],
-    );
-    git(
-        path,
-        &[
-            "update-ref",
-            "refs/remotes/origin/feature/monitor-ui-redo",
-            "HEAD",
-        ],
-    );
     git(
         path,
         &["update-ref", "refs/remotes/origin/feature/tui-look", "HEAD"],
@@ -194,86 +169,15 @@ fn moving_the_registry_without_editing_shipped_source_needs_no_native_worker() {
 }
 
 #[test]
-fn a_push_to_the_features_branches_runs_no_gate() {
+fn a_push_to_the_tui_look_features_branches_runs_no_gate() {
     let repo = repo();
     for (head, branch) in [
-        (&repo.ticket, "monitor-links/489-link-crate"),
-        (&repo.ticket, "monitor-links/win-544-windows-ci"),
-        (&repo.feature, "feature/monitor-links"),
-        (&repo.ticket, "monitor-ui-redo/850-annotations"),
-        (&repo.ticket, "monitor-ui-redo/win-850-annotations"),
-        (&repo.feature, "feature/monitor-ui-redo"),
         (&repo.ticket, "tui-look/1460-drawers"),
         (&repo.feature, "feature/tui-look"),
     ] {
         let (_, gates) = scope(&repo, head, "push", branch, &repo.main);
         assert_eq!(gates, "", "{branch}");
     }
-}
-
-#[test]
-fn a_manual_run_on_a_ticket_branch_runs_linux_against_the_feature_branch() {
-    let repo = repo();
-    let outcome = scope(
-        &repo,
-        &repo.ticket,
-        "workflow_dispatch",
-        "monitor-links/489-link-crate",
-        "",
-    );
-    assert_eq!(outcome, outputs(&repo.feature, "linux"));
-}
-
-#[test]
-fn a_manual_run_on_a_stack_w_branch_runs_linux_and_windows_against_the_feature_branch() {
-    let repo = repo();
-    let outcome = scope(
-        &repo,
-        &repo.ticket,
-        "workflow_dispatch",
-        "monitor-links/win-544-windows-ci",
-        "",
-    );
-    assert_eq!(outcome, outputs(&repo.feature, "linux,windows"));
-}
-
-#[test]
-fn a_manual_run_on_the_feature_branch_runs_every_gate_against_main() {
-    let repo = repo();
-    let outcome = scope(
-        &repo,
-        &repo.feature,
-        "workflow_dispatch",
-        "feature/monitor-links",
-        "",
-    );
-    assert_eq!(outcome, outputs(&repo.main, ALL));
-}
-
-#[test]
-fn a_manual_run_on_a_tui_redo_ticket_branch_runs_linux_against_its_feature_branch() {
-    let repo = repo();
-    for branch in [
-        "monitor-ui-redo/850-annotations",
-        // The TUI redo has no Stack W: a win- name gets no Windows gate.
-        "monitor-ui-redo/win-850-annotations",
-    ] {
-        let outcome = scope(&repo, &repo.ticket, "workflow_dispatch", branch, "");
-        assert_eq!(outcome, outputs(&repo.feature, "linux"), "{branch}");
-    }
-}
-
-#[test]
-fn a_manual_run_on_the_tui_redo_feature_branch_runs_every_gate_against_main() {
-    let repo = repo();
-    let outcome = scope(
-        &repo,
-        &repo.feature,
-        "workflow_dispatch",
-        "feature/monitor-ui-redo",
-        "",
-    );
-    assert_eq!(outcome, outputs(&repo.main, ALL));
 }
 
 #[test]
@@ -306,15 +210,12 @@ fn a_manual_run_on_the_tui_look_feature_branch_runs_every_gate_against_main() {
 fn other_branches_select_against_main_and_manual_runs_allow_every_gate() {
     let repo = repo();
     for event in ["push", "workflow_dispatch"] {
-        // A name that only resembles the feature's is not one of its branches.
+        // A name that only resembles the TUI look's is not one of its branches,
+        // and the web monitor's have no rule of their own.
         for branch in [
             "fix/other",
-            "feature/monitor-links-2",
-            "x/monitor-links/1",
-            "win-544",
-            "x/monitor-links/win-544",
-            "feature/monitor-ui-redo-2",
-            "x/monitor-ui-redo/1",
+            "feature/web-monitor",
+            "web-monitor/1301-x",
             "feature/tui-look-2",
             "x/tui-look/1",
         ] {
@@ -425,7 +326,7 @@ fn a_manual_run_with_changed_paths_selects_the_gates_a_push_would() {
         &[("CHANGED", "true")],
     );
     assert_eq!(outcome, outputs(&repo.main, "linux,windows"));
-    // The features' branches keep their own rules.
+    // The TUI look feature's branches keep their own rules.
     let outcome = scope_with(
         &repo,
         &repo.ticket,
