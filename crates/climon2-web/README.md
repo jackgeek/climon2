@@ -2225,21 +2225,118 @@ How a later part of the page joins:
   `#view.stale` in `lost.css`. A toast is dimmed as what the page said is
   now ([#1399](https://github.com/jackgeek/climon2/issues/1399)).
 - **A draft stays.** The composer's text and an unsaved annotation are not
-  the connection's, and nothing here empties them
+  the connection's, and a loss does not empty them
   ([#1375](https://github.com/jackgeek/climon2/issues/1375),
   [#1406](https://github.com/jackgeek/climon2/issues/1406)).
+  [Emptying the page](#emptying-the-page) says where they are kept.
 
 What it does not do yet:
 
-- What is stale stays for as long as the page is open and not connected. It
-  is emptied after ten minutes with
-  [#1389](https://github.com/jackgeek/climon2/issues/1389).
 - On a touch device the on-screen keyboard does not open in a session that
   is read-only, so nothing typed there is thrown away, and the bar does not
   flash for it.
 - A mouse report is thrown away without a flash.
 - In the phone layout the bar covers the top three rows or so of a live
   session, and about seven once it says more.
+
+### Emptying the page
+
+What is stale stays for ten minutes and no longer
+([#1389](https://github.com/jackgeek/climon2/issues/1389)). They count from
+the last thing that the page was sent, on the page's clock, so a page that
+slept counts the time it slept. This is the evidence for the threat model's
+[THR-10](../../docs/for-humans/threat-model.md#thr-10): a browser that was
+revoked while it could not be reached shows nothing of the user's sessions
+ten minutes after it lost its connection.
+
+What the user sees:
+
+- **At ten minutes the web view is gone and the bar alone is left.** It says
+  what it said before, without `last update`: the time was that of what the
+  page showed. The page goes on trying to connect, and the keyboard is on
+  **Retry now**.
+- **Once it is connected, the web view is there again**, with the session
+  that the page showed last, if no other web view or client had it since.
+  Otherwise that session has its take control screen. The page says that it
+  connected by itself, so it takes nothing from anybody. No panel is open.
+- **A page that slept looks at the clock first.** When it is seen again,
+  gets the keyboard back, is shown again by the browser, or finds that its
+  clock jumped, it empties itself before it asks after its connection or
+  tries to connect.
+- **A page that its user leaves keeps nothing.** It closes its socket,
+  tries no more, and removes everything from its document and its script,
+  where a draft would be too. The Back button loads the page anew, which
+  counts as its user opening it: the page goes to the session that the
+  paired browser showed last, as the web monitor recorded it. If the browser
+  brings back a copy that it kept of the page, that copy holds nothing and
+  loads itself anew.
+
+Everything on the page that held something of a session, or anything else
+that the web monitor told, and what removes it:
+
+| What | Where | Removed by |
+|---|---|---|
+| The session's picture and its history, and what the terminal read last | The terminal, in `emulator.ts` | The terminal is discarded, with its part of the document, and another is made that holds nothing. It is not reset. |
+| The banner of a history, and the notes over the session | `history-pane.ts`, `history.ts` | They are taken out of the document and made anew. |
+| The line that says what the page just did | `said.ts` | Cleared. |
+| The sidebar, the header, the strip, the large list with its search, the take control screen, the session that is too large, the confirmation of a Delete | `view.ts` and its parts | The view's `close`, which draws them with nothing and closes every panel. |
+| The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
+| A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
+| The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
+| What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
+| The time of the last update | The bar | Written empty. |
+| The screen wake lock | `awake.ts` | Released: nothing is watched. |
+
+The document's title is `climon2` and never names a session. The browser's
+storage holds the key and nothing else, emptied or not.
+
+What stays, and why:
+
+- **Which page this is**, the random identifier that the page made when it
+  loaded, and **the session reference of the session it showed last**. By
+  them the page has its session back. Neither says anything of a session,
+  and they count only for the paired browser that signs in.
+- **The user's drafts**, once there are any. Resolution
+  [#1015](https://github.com/jackgeek/climon2/issues/1015), item 10, keeps
+  them through the ten minutes. Leaving the page, and a browser that is
+  signed out, remove them.
+
+What it does not defend:
+
+- A browser decides when a page that wakes first runs its script. Until
+  then the screen may show the picture that the browser itself kept of the
+  page. A phone keeps such a picture for its app switcher too.
+- A page whose script the browser no longer runs at all empties nothing. It
+  shows what it showed until the browser runs it again or discards it.
+- What the user copied to the clipboard, and what the browser's own tools
+  were shown, is not the page's to take back.
+
+In `page/src/`, `Outage` in `loss.ts` says when the ten minutes are over,
+once. `empty` in `web-view.ts` does the emptying, and `leaves` in `main.ts`
+is what a page does that is left.
+
+How a later part of the page joins:
+
+- **A part that shows or holds anything that the web monitor told** is made
+  in `made` in `web-view.ts` and discarded in `discards`, or it is a part of
+  the view and discarded by the view's `close`. Then the ten minutes, a
+  browser that is signed out and a page that is left all reach it. A part
+  that is made once, outside both, is never emptied.
+- **Toasts** ([#1399](https://github.com/jackgeek/climon2/issues/1399)) are
+  such a part. A toast names a session, so every toast that is shown or
+  waits goes at the ten minutes, with its timers, and none is left in the
+  document. `tests/emptied.spec.ts` gets a part for them.
+- **A draft** ([#1398](https://github.com/jackgeek/climon2/issues/1398),
+  [#1407](https://github.com/jackgeek/climon2/issues/1407)) is kept beside
+  the page's identifier in `web-view.ts`, outside `made`, so that `empty`
+  leaves it and `close` removes it. Its field is in the view, which is
+  discarded: the field is made anew and given the draft back. A draft is the
+  user's own text. If it is kept by its session, it is kept by the session
+  reference alone.
+- **A title** that names a session, such as the document's, is set back at
+  the ten minutes by the part that set it.
+- **A new way for the page to learn that it is before its user again** calls
+  `Outage.looks` before it does anything else.
 
 ### Connecting again
 
@@ -3088,6 +3185,40 @@ The licences of the packages, the font and the icons are in
   snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)) and toasts. `page/tests/loss.test.ts`,
   `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
   page's side without a browser.
+- `crates/climon2-e2e/browser/tests/emptied.spec.ts` holds the Page layer of
+  WLOSS-05 in Chromium. With a real web monitor and session, a browser that
+  is offline keeps everything a second before the ten minutes and nothing at
+  them: no session, no list, no paired browser, no time, in the document or
+  in the memory of the page's script, where a row that was scrolled away is
+  looked for too. Back online, the page says that it connected by itself, as
+  the same page, has its session and types in it, and after a jump of its
+  clock it is emptied and comes back again. Fed pages hold each other part,
+  a millisecond before the bound and at it: a history's banner, a row with a
+  relay's name, a search, the confirmation of a Delete, a pairing code, a
+  check number, a paired browser and each name being typed. A page whose
+  clock jumped is emptied in the turn in which it is seen again, shown
+  again or given the keyboard, before a timer runs.
+  **What is simulated:** no headless browser hides a page or sleeps. The
+  test tells the page that it is seen, and a sleep is a jump of the page's
+  clock. The memory is read through Chromium's DevTools protocol, after a
+  garbage collection: every string, and every array of numbers that an
+  object holds. An array that only a function's scope holds is not found.
+  `page/tests/loss.test.ts` and `page/tests/attempts.test.ts` hold the
+  bound and the order without a browser.
+- `crates/climon2-e2e/browser/tests/leaving.spec.ts` holds the Page layer of
+  WLOSS-12 in the three browsers. The browser leaves a page that shows a
+  session and comes back with its Back button: the document is another one,
+  it signs in as a page that its user opened, under another identifier, goes
+  to the session that the browser showed last, and the browser's storage
+  holds one record, the key, and no cookie, cache or other entry. This part
+  passed before the page emptied itself too: each of Playwright's three
+  browsers loads this page anew by itself, since the page is served as never
+  to be kept. A second test tells a page that it is left: its socket is
+  closing or closed, its document's body is empty, Chromium's memory holds
+  nothing of the session, and it makes no attempt in two minutes of its
+  clock. Told that it was brought back as a copy, it loads itself anew.
+  **What is simulated:** none of Playwright's browsers keeps a copy of this
+  page, so the test sends the page the browser's own two events.
 - `crates/climon2-web/page/tests/attempts.test.ts` and `schedule.test.ts`
   hold the Contract layer of WLOSS-06, on a clock and a random number of the
   test's: each delay and both ends of its spread, 14.999 and 15 seconds
