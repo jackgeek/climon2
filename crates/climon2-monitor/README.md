@@ -1257,7 +1257,12 @@ None stands in for another.
   shutdown began but whose Leave was rejected, failed or lost, whose client
   failed, or that ended with no terminal evidence: `monitor shutdown
   unconfirmed: session <id>: <what>`. A link that times out, is lost or
-  ends any other way still leaves its sessions' Leave unconfirmed.
+  ends any other way still leaves its sessions' Leave unconfirmed. A client
+  whose session daemon had ended the connection before any Leave was sent is
+  an earlier loss, even when the monitor hears of it only after shutdown has
+  begun (#2143): its connection was not active, so it does not fail the exit,
+  unless a Kill of that session is unanswered or its answer was lost. A Leave
+  that was sent, or that the ended connection refused, stays unconfirmed.
 - **125 by fail-stop** when cleanup cannot be confirmed: an instance not
   cleaned up and joined by the deadline, one whose worker cleanup or
   destroy failed (now or earlier in the run), a release load or discovery
@@ -2374,6 +2379,7 @@ library through its own interface.
 | EXT-02 and LIB-06 (Fault; #118; hooked): worker cleanup past `cleanup_ms` and a busy destroy fail-stop without claiming them; a discovery pass that never ends fail-stops at the deadline; a host release that never ends exits 125 after `final_host_ms`, never described as restored | `unconfirmed_worker_cleanup_fail_stops_without_claiming_it`, `debug_hook_stalled_discovery_fail_stops_at_the_deadline`, `debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance` (e2e, hooked only) |
 | LIB-06 (Monitor, Fault; #118; hooked library): a native abort in a client library, in this disposable monitor process, ends the whole monitor (134) | `a_native_abort_in_a_client_library_ends_the_whole_monitor` (e2e, hooked only) |
 | EXT-04 (Monitor, #118): an earlier transport loss, cleaned up and reconnected, does not fail the later clean exit | `a_lost_connection_keeps_its_history_read_only_until_the_reconnect_takes_control` (e2e) |
+| EXT-04 (Monitor, Fault; #2143): a connection the daemon ended before any Leave was sent, heard of only after shutdown began, does not fail the exit; a lost Leave, an unanswered Kill and a client that gave up by itself do | `a_client_dropped_before_the_monitor_quits_does_not_fail_the_exit` (e2e, hooked only), `a_connection_dropped_before_its_leave_is_an_earlier_loss_unless_a_kill_is_in_doubt` (`src/supervisor.rs`), `only_a_transport_that_ended_before_any_leave_was_dropped` (`src/shutdown.rs`) |
 | Client supervisor: `scheduling.starts` at its bound starts that many clients and holds the next session (no client, no log directory) until one opens | `client_starts_never_exceed_the_start_lane` (`src/supervisor.rs`) |
 | Client supervisor: terminal evidence before Open's response makes the row Unavailable with its message, or a stated reason when it is empty | `terminal_evidence_before_open_says_why_the_session_is_unavailable` (`src/supervisor.rs`) |
 | Own-session scenario (confirmed 2026-11-08; hidden, owner decision on #110), DSC-06 (Monitor), HDL-01 (Monitor rows), CTL-01 (controlled elsewhere), TRM-06 (wide labels), DRW-02 (cell-safe clipping): the own session is never listed and gets no client, while nested and controlled sessions appear | `the_own_session_is_hidden_while_nested_and_controlled_sessions_appear` (e2e) |
