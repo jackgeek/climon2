@@ -1608,6 +1608,12 @@ What it promises:
 - **The choices are shared.** What the sidebar is, its width and whether the
   drawers are hidden are [web view preferences](#preferences). A choice shows
   at once, before the web monitor answers.
+- **A choice that could not be saved holds.** The web view that made it, and
+  no other, says `Could not save preferences:` and why for three seconds,
+  over the bottom of the session
+  ([#1346](https://github.com/jackgeek/climon2/issues/1346)). The toasts of
+  [#1399](https://github.com/jackgeek/climon2/issues/1399) take that line's
+  place.
 
 The sidebar's Collapse button calls `Layout.collapse()` in
 `page/src/layout.ts`. No command of the monitor library does this yet. One
@@ -1617,7 +1623,6 @@ What it does not do yet:
 
 - A sidebar that was closed comes back as it was, collapsed or expanded. The
   page alone remembers that, so after a reload it comes back expanded.
-- A choice that could not be saved holds, and the page does not say so.
 
 ### The phone layout
 
@@ -1628,7 +1633,7 @@ straight to the session.
 | Part | What it shows and does |
 |---|---|
 | Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds one button, which opens the sheet. |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds two buttons: the first opens the sheet, and the one at the far right opens [Settings](#settings). |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
 Without a key row the strip has the button that opens the sheet. With one the
@@ -1721,7 +1726,7 @@ is the dark layer over the rest of the page meanwhile.
 
 | Layout | Where a panel is |
 |---|---|
-| Wide | The sessions list is docked to the left edge. Any other panel is a dialog in the middle of the page. |
+| Wide | The sessions list is docked to the left edge, and [Settings](#settings) to the right one. Any other panel is a dialog in the middle of the page. |
 | Phone | A sheet at the bottom of the page. |
 
 What it promises:
@@ -1759,6 +1764,38 @@ What it does not do yet:
   when they were open as the page became wide
   ([#1396](https://github.com/jackgeek/climon2/issues/1396),
   [#1395](https://github.com/jackgeek/climon2/issues/1395)).
+
+### Settings
+
+Settings is one [panel](#panels) with five tabs
+([#1346](https://github.com/jackgeek/climon2/issues/1346)). The toolbar's
+Settings button opens it, and on a touch device the last button of the key
+row. It opens at its first tab.
+
+| Tab | What it holds now | What comes |
+|---|---|---|
+| This browser | The browser ID, and the address the browser was paired at, as `setup` tells them. | Its name, Rename and Forget this browser ([#1360](https://github.com/jackgeek/climon2/issues/1360)). |
+| Notifications | One line: that notifications are off on the serving machine, or that they cannot be turned on from this page yet. | The switches, and what is said where a browser refuses them ([#1424](https://github.com/jackgeek/climon2/issues/1424)). |
+| Key row | One line that says it cannot be changed yet. | The key row's editor ([#1394](https://github.com/jackgeek/climon2/issues/1394)). |
+| Paired browsers | One line that says they are not shown yet. | The list, and pairing, renaming and revoking from it ([#1360](https://github.com/jackgeek/climon2/issues/1360)). |
+| Passkeys | One line that says none can be added yet. | Adding, listing and revoking them ([#1363](https://github.com/jackgeek/climon2/issues/1363)). |
+
+In the wide layout it is 880 pixels wide, or 92% of a narrower page. On a
+phone it is a sheet of one height for all five tabs, whose row of tabs goes
+sideways. The five tabs are one stop for `Tab`: the left and right arrow keys,
+`Home` and `End` go from one to another.
+
+A setting gets its control with the ticket that makes it do something, so
+there is no control in Settings yet. `page/src/settings.ts` draws what the
+tabs say.
+
+What it does not do yet:
+
+- A narrow window without a touch screen has no key row, and so no button that
+  opens Settings. The command for it comes with the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+- On a phone the line that says what could not be saved lies under an open
+  sheet. Nothing in a sheet changes a preference yet.
 
 ### Session rows and their search
 
@@ -2360,6 +2397,16 @@ The licences of the packages, the font and the icons are in
   [#1373](https://github.com/jackgeek/climon2/issues/1373) the unit tests
   `modal.test.ts`, `panels.test.ts` and `layout.test.ts` hold what a
   confirmation over a panel does, and none of them has a document.
+- `crates/climon2-e2e/browser/tests/settings.spec.ts` holds WUI-09 at the Page
+  layer in Chromium, Firefox and WebKit, but for the notification switches and
+  a browser that refuses them, which are
+  [#1424](https://github.com/jackgeek/climon2/issues/1424)'s. The simulated
+  finger is Chromium's alone.
+- `crates/climon2-e2e/browser/tests/preferences.spec.ts` holds WPREF-01 and
+  WPREF-03 at the Page layer in the three browsers, with web views of two
+  paired browsers and one paired later. It changes what the page can change so
+  far: `sidebar`, `sidebar_width` and `drawers_hidden`. A ticket that lets the
+  page change another preference adds it to `CHANGES` there.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
@@ -2740,7 +2787,7 @@ scenario say `supplement` there instead of a layer.
 | WPREF-01 (supplement, #1345): every preference is changed, is in the message at once and is there after a restart; a new file holds every value but one a setting decides; a web view can choose nothing but a preference's own values | `wpref_01_each_preference_is_changed_and_kept`, `wpref_01_a_new_file_holds_every_value_but_a_settings`, `a_web_view_can_choose_nothing_but_a_preferences_own_values` (`src/preferences.rs`), `wpref_01_changed_preferences_are_told_once` (`src/telling.rs`), `wpref_01_a_changed_preference_is_told_to_every_web_view`, `requests_sent_at_once_are_answered_one_a_turn`, `a_request_the_protocol_does_not_allow_closes_and_changes_nothing` (`src/views.rs`) |
 | WPREF-02 Web: a missing file, one that is not TOML and one without a version give defaults; a wrong field alone takes its default; the first problem is one line and one record without the file's contents; the file is as it was until a choice changes, and then every other byte is kept | `wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-02 (supplement, #1345): the same cases, each kind of mistake in each field, and a key row that is mended without a problem | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`) |
-| WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, the toast, comes with the page's toasts | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
+| WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer is `browser/tests/preferences.spec.ts`, above, until the page's toasts take the place of the line it reads | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345): the choice that is held and tried again, its answer, and its one record | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`) |
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |

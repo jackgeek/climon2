@@ -30,6 +30,15 @@ async function box(page: Page, selector: string) {
   return found;
 }
 
+/** Waits until all of `selector` is within the phone's width. A browser scrolls by whole pixels, and a tab begins and ends between two. */
+async function inSight(page: Page, selector: string): Promise<void> {
+  const beyond = async () => {
+    const { x, width } = await box(page, selector);
+    return Math.max(-x, x + width - PHONE.width);
+  };
+  await expect.poll(beyond, selector).toBeLessThan(1);
+}
+
 /** The tab of Settings that is chosen, which alone shows what it holds and is reached with Tab. */
 async function shows(page: Page, name: string): Promise<void> {
   const tabs = page.locator(PANEL).getByRole("tab");
@@ -97,7 +106,7 @@ test("WUI-09: on a phone Settings is a sheet of one height, and its tabs are in 
       await shows(page, name);
       const tab = page.getByRole("tab", { name, exact: true });
       await expect(tab).toBeFocused();
-      await expect(tab).toBeInViewport({ ratio: 1 });
+      await inSight(page, `#${SETTINGS[NAMES.indexOf(name)].tab}`);
       expect(await box(page, PANEL), name).toEqual(sheet);
       expect(await box(page, "#settings-tabs"), name).toEqual(strip);
     }
@@ -152,10 +161,9 @@ test("WUI-09: a finger opens Settings from the end of the key row, and no on-scr
     await shows(page, "Notifications");
     if (width === PHONE.width) {
       // The strip of tabs goes sideways under the finger.
-      const { x, y } = await middle(page, "#tab-notifications");
+      const { y } = await middle(page, "#tab-notifications");
       await touch.draws({ x: 300, y }, { x: 40, y });
-      await expect(page.locator("#tab-passkeys")).toBeInViewport({ ratio: 1 });
-      expect(x).toBeGreaterThan(0);
+      await inSight(page, "#tab-passkeys");
       await touch.taps(await middle(page, "#tab-passkeys"));
       await shows(page, "Passkeys");
     }
