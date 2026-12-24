@@ -168,11 +168,15 @@ fn installed_library_recovers_only_through_a_fresh_instance_after_join() {
     let session = Session::ending(&package, &root, &["exit", "0"]);
     let mut stalled = session.startup(&package, 1);
     stalled["limits"] = json!({ "start_ms": 1000 });
+    let log = root.join("stalled.log");
+    stalled["diagnostics"] = logged_to(&log);
     let steps = json!([
         { "do": "signal", "pid": session.pid, "signal": "stop" },
         { "do": "create", "instance": "a", "startup": stalled },
         { "do": "submit", "instance": "a", "request": open(1, &REQUIRED, &[]) },
         { "do": "run", "instance": "a" },
+        kept_at(0, &log),
+        clock_at(1000),
         { "do": "drain", "instance": "a", "until": "terminal" },
         { "do": "destroy", "instance": "a" },
         { "do": "signal", "pid": session.pid, "signal": "continue" },
@@ -184,20 +188,21 @@ fn installed_library_recovers_only_through_a_fresh_instance_after_join() {
         { "do": "shutdown", "instance": "b" },
         { "do": "finish", "instance": "b" },
     ]);
-    let report = script(&package, &root, steps);
-    let records = step(&report, 4)["records"].as_array().unwrap();
+    let report = script(&package, &root, steps.clone());
+    assert_clock_moved(&report, &steps);
+    let records = step(&report, 6)["records"].as_array().unwrap();
     assert_eq!(records.len(), 2, "{records:#?}");
     assert_rejected(&records[0], 1, 1, ORIGIN_LIBRARY, "timeout");
     assert_diagnostic(&records[1], 1, ORIGIN_LIBRARY, "timeout");
-    assert_failure(step(&report, 5), 7, "busy");
-    let (later, terminal) = finished(step(&report, 7));
+    assert_failure(step(&report, 7), 7, "busy");
+    let (later, terminal) = finished(step(&report, 9));
     assert!(later.is_empty(), "{later:#?}");
     let failed = (CLIENT_FAILED, RETRY_PASSIVE, LEAVE_NOT_REQUIRED);
     assert_terminal(terminal, 1, failed, Some((ORIGIN_LIBRARY, "timeout")));
-    let opened = step(&report, 11)["records"].as_array().unwrap();
+    let opened = step(&report, 13)["records"].as_array().unwrap();
     assert_eq!(opened.len(), 2, "{opened:#?}");
     assert_opened(opened, 1, 2);
-    let (later, terminal) = finished(step(&report, 13));
+    let (later, terminal) = finished(step(&report, 15));
     assert!(later.is_empty(), "{later:#?}");
     assert_left(terminal, 2);
     assert_all_released(&report["ledger"]);
@@ -223,6 +228,8 @@ fn installed_library_keeps_a_real_role_when_its_kill_cannot_reach_the_daemon() {
     let mut session = Session::idle(&package, &root);
     let mut startup = session.startup(&package, 1);
     startup["limits"] = json!({ "kill_ms": 1000 });
+    let log = root.join("kept-role.log");
+    startup["diagnostics"] = logged_to(&log);
     let steps = json!([
         { "do": "create", "startup": startup },
         { "do": "submit", "request": open(1, &REQUIRED, &["title-v1"]) },
@@ -230,19 +237,23 @@ fn installed_library_keeps_a_real_role_when_its_kill_cannot_reach_the_daemon() {
         { "do": "drain", "until": { "tag": INITIAL_METADATA } },
         { "do": "signal", "pid": session.pid, "signal": "stop" },
         { "do": "submit", "request": kill(2, &[]) },
+        // The Open is over, so the deadline kept is the Kill's.
+        kept_at(1, &log),
+        clock_at(1001),
         { "do": "drain", "until": { "response": 2 } },
         { "do": "signal", "pid": session.pid, "signal": "continue" },
         { "do": "shutdown" },
         { "do": "finish" },
     ]);
-    let report = script(&package, &root, steps);
+    let report = script(&package, &root, steps.clone());
+    assert_clock_moved(&report, &steps);
     let opened = step(&report, 3)["records"].as_array().unwrap();
     assert_eq!(opened.len(), 2, "{opened:#?}");
     assert_opened(opened, 1, 1);
-    let killed = step(&report, 6)["records"].as_array().unwrap();
+    let killed = step(&report, 8)["records"].as_array().unwrap();
     assert_eq!(killed.len(), 1, "{killed:#?}");
     assert_rejected(&killed[0], 1, 2, ORIGIN_LIBRARY, "timeout");
-    let (later, terminal) = finished(step(&report, 9));
+    let (later, terminal) = finished(step(&report, 11));
     assert!(later.is_empty(), "{later:#?}");
     assert_left(terminal, 1);
     assert_all_released(&report["ledger"]);

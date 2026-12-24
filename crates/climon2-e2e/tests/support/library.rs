@@ -2,15 +2,18 @@
 //! `climon2-library-host` fixture through the shared validated loader and the
 //! frozen C ABI only.
 
-use super::{LIBRARY, Package, hooked, run_installer_with};
+use super::{CLIENT_CLOCK, LIBRARY, Package, hooked, run_installer_with};
 use climon2_core::layout::ExecutableHome;
 use climon2_fixtures::second_release;
-use climon2_test_term::{bin_path, copy_executable, output, process_command, release_timing};
+use climon2_test_term::{
+    bin_path, copy_executable, hook_clock::StillClock, output, process_command, release_timing,
+};
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 /// `sizeof(cm1_record)` on every supported target.
@@ -41,24 +44,31 @@ pub fn library(home: &ExecutableHome, version: &str) -> PathBuf {
     home.client_library(&version.parse().unwrap())
 }
 
-/// The host loading `version`'s library from `home`, with a cleared
+/// The host loading `version`'s library from `package`, with a cleared
 /// environment; instrumented builds keep their profile, and a scenario the
 /// release-timing suite runs keeps its address, so the host marks the
 /// library's calls (#1820).
-pub fn host(home: &ExecutableHome, version: &str, directory: &Path) -> Command {
-    host_at(&bin_path("climon2-library-host"), home, version, directory)
+///
+/// The clock its libraries set and check their limits on stands still, a
+/// clock of this host's own: no limit, a daemon's hello's among them, runs
+/// out because the machine is slow (#2167). A scenario that needs one to run
+/// out moves that clock from inside the host (`hold_past`, `pause`
+/// and `library_clock`). A release archive's library has no
+/// such clock, so its host is given none.
+pub fn host(package: &Package, version: &str, directory: &Path) -> Command {
+    host_at(
+        &bin_path("climon2-library-host"),
+        package,
+        version,
+        directory,
+    )
 }
 
 /// `host`, run from a copy of the host executable at `executable`.
-pub fn host_at(
-    executable: &Path,
-    home: &ExecutableHome,
-    version: &str,
-    directory: &Path,
-) -> Command {
+pub fn host_at(executable: &Path, package: &Package, version: &str, directory: &Path) -> Command {
     let mut command = process_command(executable);
     command
-        .arg(home.path())
+        .arg(home(package).path())
         .arg(version)
         .current_dir(directory)
         .env_clear();
@@ -67,7 +77,21 @@ pub fn host_at(
             command.env(kept, value);
         }
     }
+    if !archive() {
+        command.env(CLIENT_CLOCK, still_clock(package).file());
+    }
     command
+}
+
+/// A clock standing still in a file no other host of `package` has.
+fn still_clock(package: &Package) -> StillClock {
+    static HOSTS: AtomicUsize = AtomicUsize::new(0);
+    let host = HOSTS.fetch_add(1, Ordering::Relaxed);
+    let file = package
+        .isolation
+        .home()
+        .join(format!("library-clock-{host}"));
+    StillClock::stopped(file)
 }
 
 /// The host's one JSON report. It must exit successfully and nothing, neither
@@ -101,7 +125,7 @@ pub fn scenario(package: &Package, name: &str, input: &Value, fault: Option<&str
 /// The host running scenario `name` with `input` over the installed
 /// library.
 pub fn scenario_command(package: &Package, name: &str, input: &Value) -> Command {
-    let mut command = host(&home(package), VERSION, package.isolation.home());
+    let mut command = host(package, VERSION, package.isolation.home());
     command.arg(name).arg(input.to_string());
     command
 }
@@ -150,7 +174,8 @@ pub fn second_release_artifacts() -> (PathBuf, PathBuf) {
 
 /// Installs the second-release fixture as release 0.0.97, after checking
 /// that its library carries no test-hook marker: its missing fault points
-/// are the private behaviour the Fault case relies on.
+/// are the private behaviour the Fault case relies on. It does have the
+/// hook clock, which is no fault (#2167).
 pub fn install_second_release(package: &Package) {
     let (daemon, library) = second_release_artifacts();
     let bytes = fs::read(&library).unwrap();

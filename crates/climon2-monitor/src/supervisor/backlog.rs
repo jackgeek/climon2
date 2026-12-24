@@ -160,6 +160,7 @@ mod tests {
             ),
             (ClientEvent::Presentation(Presentation::Complete), 0),
             (ClientEvent::Ended, 0),
+            (ClientEvent::FellBehind, 0),
         ];
         for (event, carried) in cases {
             assert_eq!(footprint(&id(1), &event), record() + carried, "{event:?}");

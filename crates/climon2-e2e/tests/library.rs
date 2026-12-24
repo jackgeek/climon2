@@ -54,7 +54,7 @@ fn installed_library_describes_revision_one_with_its_version_identity() {
     let package = Package::new();
     let home = home(&package);
     let library = library(&home, VERSION);
-    let report = observe(host(&home, VERSION, package.isolation.home()));
+    let report = observe(host(&package, VERSION, package.isolation.home()));
     assert_eq!(report["status"], SUCCESS, "{report:#}");
     assert_eq!(report["output"], "set");
     assert_eq!(report["image"], library.to_str().unwrap());
@@ -109,7 +109,7 @@ fn assert_within_default_reservations(requirements: &Value) {
 /// The requirements `package`'s installed library describes, with `fault`
 /// selecting the hooked library's `CLIMON2_LIBRARY_FAULT`.
 fn described(package: &Package, fault: Option<&str>) -> Requirements {
-    let mut command = host(&home(package), VERSION, package.isolation.home());
+    let mut command = host(package, VERSION, package.isolation.home());
     if let Some(fault) = fault {
         command.env("CLIMON2_LIBRARY_FAULT", fault);
     }
@@ -241,7 +241,7 @@ fn installed_library_states_the_worker_a_fault_starts() {
 #[test]
 fn installed_library_rejects_other_revisions_without_a_description() {
     let package = Package::new();
-    let report = observe(host(&home(&package), VERSION, package.isolation.home()));
+    let report = observe(host(&package, VERSION, package.isolation.home()));
     for revision in [0u64, 2, u32::MAX.into()] {
         assert!(
             report["other_revisions"]
@@ -268,7 +268,7 @@ fn installed_library_rejects_other_revisions_without_a_description() {
 #[test]
 fn installed_library_table_rejects_null_arguments() {
     let package = Package::new();
-    let report = observe(host(&home(&package), VERSION, package.isolation.home()));
+    let report = observe(host(&package, VERSION, package.isolation.home()));
     let functions = &report["description"]["functions"];
     let entries = functions["entries"].as_object().unwrap();
     let names = [
@@ -334,7 +334,7 @@ fn installed_library_loads_by_absolute_version_path_whatever_current_cwd_and_sea
         copy_executable(&library, decoy);
     }
     fs::write(home.path().join("current"), "0.0.1\n").unwrap();
-    let mut ambient = host(&home, VERSION, &directory);
+    let mut ambient = host(&package, VERSION, &directory);
     ambient
         .env("DYLD_FALLBACK_LIBRARY_PATH", &search)
         .env("LD_LIBRARY_PATH", &search);
@@ -366,13 +366,13 @@ fn installed_library_of_another_release_or_none_is_refused_without_substitution(
     let missing = self::library(&home, "0.0.2");
     fs::create_dir(missing.parent().unwrap()).unwrap();
     fs::write(home.path().join("current"), "0.0.1\n").unwrap();
-    let report = observe(host(&home, "0.0.1", package.isolation.home()));
+    let report = observe(host(&package, "0.0.1", package.isolation.home()));
     assert_eq!(report["error"]["failure"], "WrongRelease", "{report:#}");
     let message = report["error"]["message"].as_str().unwrap();
     let described = format!("release \"{}\", not 0.0.1", version_folder(&library));
     assert!(message.contains(&described), "{message}");
     assert_eq!(report["images"], json!([misplaced]));
-    let report = observe(host(&home, "0.0.2", package.isolation.home()));
+    let report = observe(host(&package, "0.0.2", package.isolation.home()));
     assert_eq!(report["error"]["failure"], "MissingLibrary", "{report:#}");
     let message = report["error"]["message"].as_str().unwrap();
     assert!(message.contains(missing.to_str().unwrap()), "{message}");
@@ -424,7 +424,7 @@ fn installed_library_loads_under_the_users_loader_environment() {
         ("LD_LIBRARY_PATH", directory.to_str().unwrap()),
         ("GLIBC_TUNABLES", "glibc.malloc.tcache_count=7"),
     ];
-    let mut host = host(&home, VERSION, &directory);
+    let mut host = host(&package, VERSION, &directory);
     host.envs(variables);
     let report = observe(host);
     assert_eq!(report["status"], SUCCESS, "{report:#}");
@@ -451,7 +451,7 @@ fn installed_library_substituted_through_dyld_library_path_is_refused() {
     let search = scratch.path().canonicalize().unwrap();
     let decoy = search.join(LIBRARY);
     copy_executable(&library, &decoy);
-    let mut substituted = host(&home, VERSION, &search);
+    let mut substituted = host(&package, VERSION, &search);
     substituted.env("DYLD_LIBRARY_PATH", &search);
     let report = observe(substituted);
     assert_eq!(report["error"]["failure"], "SubstitutedImage", "{report:#}");
@@ -496,7 +496,7 @@ fn substitute_without_a_bootstrap_is_refused_naming_every_loaded_image_of_its_na
     assert!(output.status.success(), "{output:?}");
     let named_host = hosts.join(LIBRARY);
     copy_executable(&bin_path("climon2-library-host"), &named_host);
-    let mut substituted = host_at(&named_host, &home, VERSION, &scratch);
+    let mut substituted = host_at(&named_host, &package, VERSION, &scratch);
     substituted.env("DYLD_LIBRARY_PATH", &search);
     let report = observe(substituted);
     assert_eq!(report["error"]["failure"], "SubstitutedImage", "{report:#}");

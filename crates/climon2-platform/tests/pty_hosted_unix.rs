@@ -153,7 +153,7 @@ fn input_reaches_the_command_and_its_output_ends_with_its_exit() {
     let end = output_end(&hosted);
     assert!(is_output_end(&end), "{end:?}");
     assert_eq!(hosted.try_wait().unwrap(), Some(ExitStatus::Command(7)));
-    assert!(hosted.wait_readable(Duration::ZERO));
+    assert!(hosted.wait_readable(Vec::new(), Duration::ZERO));
     hosted.finish().unwrap();
 }
 
@@ -313,7 +313,7 @@ fn a_hang_up_ends_the_command_with_sighup() {
     assert!(hosted.breaker().is_none());
     hosted.observe_jobs().unwrap();
     hosted.hang_up().unwrap();
-    assert!(!hosted.wait_readable(Duration::ZERO));
+    assert!(!hosted.wait_readable(Vec::new(), Duration::ZERO));
     hosted.resize(30, 100).unwrap();
     assert_eq!(hosted.write(b"dropped").unwrap(), 7);
     assert_eq!(ended(&mut hosted), signal(1));
@@ -321,13 +321,15 @@ fn a_hang_up_ends_the_command_with_sighup() {
 }
 
 /// A command that ignores SIGHUP outlives the hang-up's grace; its end kills
-/// it, and every member of its terminal session, and reaps it.
+/// it, and every member of its terminal session, and reaps it. The command is
+/// no shell that waits for the other member: killed first, that one would let
+/// the shell end by itself (#2159).
 #[test]
 fn the_end_of_a_hang_up_kills_what_ignores_it() {
     let mut hosted = start(&[
         "sh",
         "-c",
-        "trap '' HUP; sleep 600 & printf 'ready\\n'; wait",
+        "trap '' HUP; sleep 600 & printf 'ready\\n'; exec sleep 600",
     ]);
     read_until(&hosted, "ready");
     let pid = hosted.pid();

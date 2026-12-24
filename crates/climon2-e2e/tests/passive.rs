@@ -16,7 +16,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use support::{Package, library::INSTANCE_DESCRIPTORS, passive::*};
+use support::{Package, detach, library::INSTANCE_DESCRIPTORS, passive::*, type_until};
 
 /// A session daemon of the installed release: `c2 exec` of the generic
 /// fixture, which sets the title `first`, prints `TITLE-SET`, waits for
@@ -34,10 +34,18 @@ struct Session {
 
 impl Session {
     fn start(package: &Package, root: &Path) -> Self {
+        Self::running(package, root, &[])
+    }
+
+    /// [`Session::start`], with the fixture's actions `answering` between
+    /// `TITLE-SET` and its wait for `go`.
+    fn running(package: &Package, root: &Path, answering: &[&str]) -> Self {
         let (go, end) = (root.join("go"), root.join("end"));
         let mut command = package.command("c2");
         command.args(["exec", "climon2-fixture", "print", "\x1b]2;first\x07"]);
-        command.args(["print", "TITLE-SET", "await-file"]);
+        command.args(["print", "TITLE-SET"]);
+        command.args(answering);
+        command.arg("await-file");
         command.arg(&go);
         command.args(["print", "\x1b]2;\x07\x1b]2;café\x07\x1bc\x1b]0;last\x07"]);
         command.args(["print", "BURST-DONE", "await-file"]);
@@ -61,14 +69,14 @@ impl Session {
         }
     }
 
-    /// The same session, detached by its client's escape prefix: its
-    /// command keeps running with no attachment.
+    /// The same session, detached by its client's escape prefix once its
+    /// fixture answered typed input, which shows that the client takes keys
+    /// (#2154): its command keeps running with no attachment.
     fn detached(package: &Package, root: &Path) -> Self {
-        let mut session = Self::start(package, root);
-        session.terminal.send(b"\x1dd").unwrap();
-        assert_eq!(session.terminal.wait_exit().unwrap(), 0);
-        let notice = format!("climon2: detached from session {}", session.id);
-        session.terminal.wait_for_bytes(notice.as_bytes()).unwrap();
+        let answering = ["raw", "await-input", "PROBE", "print", "TAKES-KEYS"];
+        let mut session = Self::running(package, root, &answering);
+        type_until(&mut session.terminal, "PROBE", "TAKES-KEYS");
+        detach(&mut session.terminal, &session.id);
         session
     }
 
@@ -337,6 +345,8 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
     let daemon = package.metadata().daemon_pid;
     let mut startup = session.startup(&package, 8);
     startup["limits"] = json!({ "leave_ms": 300 });
+    let log = root.join("lost-leave.log");
+    startup["diagnostics"] = logged_to(&log);
     let steps = json!([
         { "do": "create", "startup": startup },
         { "do": "submit", "request": open(1, &REQUIRED, &["title-v1"]) },
@@ -344,11 +354,15 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
         { "do": "drain", "until": { "tag": INITIAL_METADATA } },
         { "do": "signal", "pid": daemon, "signal": "stop" },
         { "do": "shutdown" },
+        // The Leave's deadline is the only one left to keep.
+        kept_at(1, &log),
+        clock_at(301),
         { "do": "wait_run" },
         { "do": "finish" },
         { "do": "signal", "pid": daemon, "signal": "continue" },
     ]);
-    let report = script(&package, &root, steps);
+    let report = script(&package, &root, steps.clone());
+    assert_clock_moved(&report, &steps);
     assert_opened(
         step(&report, 3)["records"].as_array().unwrap(),
         1,
@@ -357,7 +371,7 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
     );
     assert_eq!(step(&report, 4), "signalled");
     assert_success(step(&report, 5));
-    let (records, terminal) = finished(step(&report, 7));
+    let (records, terminal) = finished(step(&report, 9));
     assert_eq!(records.len(), 1, "{records:#?}");
     assert_diagnostic(&records[0], 8, ORIGIN_LIBRARY, "timeout");
     assert_terminal(
@@ -366,7 +380,7 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
         (CLIENT_FAILED, RETRY_NONE, LEAVE_INDETERMINATE),
         Some((ORIGIN_LIBRARY, "timeout")),
     );
-    assert_eq!(step(&report, 8), "signalled");
+    assert_eq!(step(&report, 10), "signalled");
     assert_all_released(&report["ledger"]);
     session.end();
     package.assert_clean();
