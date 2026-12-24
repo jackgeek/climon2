@@ -469,6 +469,28 @@ the paired browser, and the page neither keeps nor sends it:
 - A paired browser that is revoked or expires, or is paired anew, has no
   session shown last.
 
+A page that connects again by itself comes back to `session`:
+
+- It has the session back at once, as its user left it, when its earlier web
+  view still has it. That is so for 15 seconds after the web monitor found
+  the earlier connection lost, and before it found that. Nobody sees the
+  session change hands, and the earlier connection ends.
+- After that it has the session back if it was the last web view to have it
+  and no other client controlled it since.
+- Otherwise the session is selected and the web view gets the `placeholder`.
+  Nothing is taken from anybody.
+- `page` says which page connects again. It counts only together with the
+  paired browser that signed in: another tab, and another paired browser,
+  has no part in what the page had. Of two tabs that connect again at once
+  the one that had the session has it back, whichever comes first.
+- The web monitor remembers in memory what the latest 64 pages had. A page
+  that it does not know, as every page after the web monitor was started
+  again, had nothing.
+- A session that has ended is selected with its history. One that is no
+  longer listed leaves the web view with no session and no error.
+- The `show` starts at the newest row, and nothing that the user did during
+  the loss is sent. Coming back acknowledges no attention.
+
 ### Selection
 
 `view` is what the web view draws in the session's place:
@@ -603,7 +625,8 @@ A web view that the user just opened, with one local session:
 ```text
 <- {"type":"challenge","nonce":"q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA"}
 -> {"type":"sign_in","key":"BF…","signature":"MX…"}
--> {"type":"hello","opened":"user","session":null,"notification":null,
+-> {"type":"hello","opened":"user",
+    "page":"9c1f04d27ab35e8860f1b2c3d4e5f607","session":null,"notification":null,
     "report":{"visible":true,"focused":true,"presence":"viewed",
     "size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}
 <- {"type":"setup",…}   and every other state message

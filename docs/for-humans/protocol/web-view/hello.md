@@ -11,9 +11,11 @@ checks every field and answers with the state messages. Its `report` is
 acted on as every [`report`](report.md) is
 ([#1339](https://github.com/jackgeek/climon2/issues/1339)). An `opened`
 that is `user` is acted on
-([#1370](https://github.com/jackgeek/climon2/issues/1370)). The other two,
-`session` and `notification` are not acted on yet: such a web view shows a
-session only once its user selects one.**
+([#1370](https://github.com/jackgeek/climon2/issues/1370)), and so is one
+that is `itself`, with `page` and `session`
+([#1388](https://github.com/jackgeek/climon2/issues/1388)). An `opened` that
+is `notification`, and the field `notification`, are not acted on yet: such a
+web view shows a session only once its user selects one.**
 
 ## The web view sends
 
@@ -25,6 +27,7 @@ waiting in between. It is one text message that holds a
 |---|---|---|
 | `type` | text | `hello` |
 | `opened` | text | Why the page connected: `user`, `notification` or `itself`. See [Hello](README.md#hello). |
+| `page` | text | The page's identifier: 32 lower-case hexadecimal digits. The page makes it at random when it loads, gives the same one on every connection, and keeps it nowhere. |
 | `session` | text or null | The session reference of the session it showed last. |
 | `notification` | whole number from 0, or null | The number of the notification that opened the page. |
 | `report` | object | The first report: the six fields below. |
@@ -63,13 +66,21 @@ From then on it sends one of them again only when it changes.
   answers: a second [`selection`](selection.md) that names the session, and a
   [`show`](show.md) once this web view has it. There is no `result`, because
   the web view made no request.
+- When `opened` is `itself` and `session` is not null, the web view comes
+  back to that session, as [Hello](README.md#hello) says. The first
+  [`selection`](selection.md) already names the session and says how it
+  stands. A [`show`](show.md) follows when this web view has it. There is no
+  `result`. The answers may wait for a moment until the web monitor knows
+  how the session stands.
+- When `opened` is `user`, the web monitor does not act on `session`.
 - With no session to go to, the first `selection` stays, whose `session` is
   null, and no error is sent. The page then shows its sessions list.
 
 ## Example
 
 ```text
--> {"type":"hello","opened":"user","session":null,"notification":null,
+-> {"type":"hello","opened":"user",
+    "page":"9c1f04d27ab35e8860f1b2c3d4e5f607","session":null,"notification":null,
     "report":{"visible":true,"focused":true,"presence":"viewed",
     "size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}
 <- {"type":"setup",…}
@@ -79,5 +90,21 @@ From then on it sends one of them again only when it changes.
 <- {"type":"preferences",…}
 <- {"type":"pairing","pairing":null}
 <- {"type":"selection","session":"0b7c…",…}
+<- {"type":"show","restoration":1,"session":"0b7c…",…}
+```
+
+The same page, which lost that connection and connected again by itself. Its
+session was left alone:
+
+```text
+-> {"type":"hello","opened":"itself",
+    "page":"9c1f04d27ab35e8860f1b2c3d4e5f607","session":"0b7c…",
+    "notification":null,"report":{…}}
+<- {"type":"setup",…}
+<- {"type":"monitor",…}
+<- {"type":"sessions",…}
+<- {"type":"selection","session":"0b7c…","view":"live",…}
+<- {"type":"preferences",…}
+<- {"type":"pairing","pairing":null}
 <- {"type":"show","restoration":1,"session":"0b7c…",…}
 ```

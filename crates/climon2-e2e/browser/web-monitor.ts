@@ -265,6 +265,16 @@ export class WebMonitor {
     });
   }
 
+  /** Whether somebody controls the session `session`, as `c2 list` has it. */
+  async controlled(session: string): Promise<boolean> {
+    const listed: { session_id: string; state: { controlled: boolean } }[] = JSON.parse(await this.c2(["list", "-j"]));
+    const found = listed.find(({ session_id }) => session_id === session);
+    if (!found) {
+      throw new Error("the session is not listed");
+    }
+    return found.state.controlled;
+  }
+
   /** What `c2` prints for `args` in its home, with `more` in its environment. */
   private c2(args: string[], more: NodeJS.ProcessEnv = {}): Promise<string> {
     const options = { cwd: this.folder, env: { ...environment(this.folder), ...more } };

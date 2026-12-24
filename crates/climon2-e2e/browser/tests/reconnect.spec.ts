@@ -9,7 +9,7 @@
 // clock jumps, and a page that is seen again is told so by the test: no
 // headless browser hides a page.
 import type { Page } from "@playwright/test";
-import { DELAYS, ANSWER, after, connected, cut, heard, made, seen, waits, watched } from "../attempts";
+import { DELAYS, ANSWER, after, connected, cut, heard, made, seen, settled, waits, watched } from "../attempts";
 import { FRAME, choose, shows } from "../drawn";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
@@ -362,25 +362,32 @@ test("WSEL-07: a page that connects again acknowledges no attention, also when i
   await expect(page.locator("#list")).toBeHidden();
   await page.keyboard.press("Control+s");
   await page.keyboard.press("Escape");
-  // One that begins in the loss and ends after it: the list is open as the page connects.
-  await page.locator("#open-list").click();
   delete frames.states[program.session];
   await context.setOffline(false);
   await connected(page);
-  await expect(page.locator("#list")).toBeVisible();
+  // It has the session back, and its user looks at it.
   await expect.poll(state).toBe("needs_attention");
-  await page.keyboard.press("Escape");
-  // The web monitor has read all that the page said by now.
-  const { pongs } = await heard(page);
-  await seen(page);
-  await expect.poll(async () => (await heard(page)).pongs).toBe(pongs + 1);
+  await shows(page, clocks, "ready");
+  await settled(page);
   expect(state()).toBe("needs_attention");
   expect(frames.requests.slice(length)).toEqual([]);
 
-  // The user's own choice does it, as ever.
-  await choose(page, "Fixture");
+  // Nor does it with the list open as the page connects. The user's own
+  // way back from the list does it, as ever.
+  await context.setOffline(true);
+  await cut(page);
+  await waits(page);
+  await page.locator("#open-list").click();
+  await context.setOffline(false);
+  await connected(page);
   await shows(page, clocks, "ready");
+  await expect(page.locator("#list")).toBeVisible();
+  await settled(page);
+  expect(state()).toBe("needs_attention");
+  expect(frames.requests.slice(length)).toEqual([]);
+  await page.keyboard.press("Escape");
   await expect.poll(state).toBe("acknowledged");
+  expect(frames.requests.slice(length)).toEqual(["session_acknowledge"]);
 });
 
 test("WLOSS-07: the bar's buttons are pressed with the pointer and the keyboard, also over a panel, and hide nothing that closes one", async ({ page, web, clocks, used }, info) => {
@@ -453,7 +460,8 @@ test("WLOSS-07: the bar's buttons are pressed with the pointer and the keyboard,
   await expect.poll(() => page.evaluate(() => document.activeElement?.closest("#list") !== null)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(page.locator("#list")).toBeHidden();
-  // The old picture is gone once the browser draws, and the session is one choice away.
+  // The web monitor was started again, so it gives the page nothing back:
+  // the old picture is gone once the browser draws, and the session is one choice away.
   await page.clock.runFor(FRAME);
   await expect(page.locator("#terminal .xterm-rows")).not.toContainText("ready");
   await choose(page, "Fixture");

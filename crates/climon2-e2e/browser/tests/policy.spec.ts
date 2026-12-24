@@ -168,7 +168,6 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor) 
       await page.evaluate(() => dispatchEvent(new Event("online")));
       await expect(page.locator("#lost")).toBeHidden();
       expect(await violations(page)).toEqual([]);
-      await choose(page, "Fixture");
       await shows(page, clocks, "ready");
     },
   },

@@ -91,3 +91,10 @@ export function seen(page: Page): Promise<void> {
     }
   });
 }
+
+/** `page` was hidden and is seen again, and its web monitor has read all that it said until then. */
+export async function settled(page: Page): Promise<void> {
+  const { pongs } = await heard(page);
+  await seen(page);
+  await expect.poll(async () => (await heard(page)).pongs).toBeGreaterThan(pongs);
+}

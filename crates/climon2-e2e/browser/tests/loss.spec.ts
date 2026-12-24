@@ -327,11 +327,10 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
     process.kill(web.pid, "SIGCONT");
   }
 
-  // The page connects again by itself, and its user chooses the session and
+  // The page connects again by itself, has its session back, and its user
   // types. What was in flight came to the session once or not at all.
   // Nothing that was done during the loss came, and nothing comes twice.
   await expect(bar(page)).toBeHidden();
-  await choose(page, "Fixture");
   await shows(page, clocks, "row 100.");
   await page.keyboard.type("z");
   const got = await waitFor("the session to get z", async () => {

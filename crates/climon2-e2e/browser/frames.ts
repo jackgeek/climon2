@@ -21,6 +21,8 @@ export class Frames {
   readonly sizes: { columns: number; rows: number }[] = [];
   /** How much of its session the page last said that it shows. */
   presence: string | undefined;
+  /** Whether the page last said that it can be seen. */
+  visible: boolean | undefined;
   /** Whether the page last said that it is scrolled back. */
   scrolled: boolean | undefined;
   /** The type of each request about a session that the page sent, in order. */
@@ -44,7 +46,12 @@ export class Frames {
     });
   }
 
-  private said({ type, size, presence, scrolled, restoration, bytes }: Record<string, any>): void {
+  private said({ type, size, visible, presence, scrolled, restoration, bytes, report }: Record<string, any>): void {
+    if (type === "hello") {
+      this.visible = report.visible;
+      this.presence = report.presence;
+      this.scrolled = report.scrolled;
+    }
     if (type === "ack") {
       this.acknowledged = { restoration, bytes };
     }
@@ -52,6 +59,7 @@ export class Frames {
       this.requests.push(type);
     }
     if (type === "report") {
+      this.visible = visible;
       this.presence = presence;
       this.scrolled = scrolled;
       const last = this.sizes[this.sizes.length - 1];
