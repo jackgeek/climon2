@@ -5,6 +5,11 @@
 import type { Page } from "@playwright/test";
 import type { WebMonitor } from "./web-monitor";
 
+declare global {
+  /** Tells the page one more message on the test's socket. */
+  var says: (message: object) => void;
+}
+
 /** The preferences of a user who chose none, as the web monitor tells them. */
 export const PREFERENCES = {
   type: "preferences",
@@ -29,7 +34,7 @@ export function row(session: string, rest: object = {}): object {
   const annotations = { name: null, colour: null, note: null, annotate: null };
   const status = { state: "idle", letter: "I", status: "Idle", changed: 1, order: 3 };
   const kept = { history: false, copy: null, delete: "terminate" };
-  return { session, title: null, command: "bash", ...annotations, ...status, ...kept, ...rest };
+  return { session, machine: null, title: null, command: "bash", ...annotations, ...status, ...kept, ...rest };
 }
 
 /** A whole list of `rows`. */
@@ -37,20 +42,35 @@ export function sessions(rows: object[]): object {
   return { type: "sessions", rows, gone: [], complete: true };
 }
 
-/** Has `page`, which is loaded, show a web view that is told `messages`. */
+/** Has `page`, which is loaded, show a web view that is told `messages`. What the page sends is kept (`asked`). */
 export async function feed(page: Page, messages: object[]): Promise<void> {
   const script = await page.locator("script[type=module]").getAttribute("src");
   await page.evaluate(
     async ([script, messages]) => {
       const { signedIn } = await import(script as string);
-      const socket = { onmessage: null as ((event: object) => void) | null, send() {}, close() {} };
+      globalThis.sent = [];
+      const socket = {
+        onmessage: null as ((event: object) => void) | null,
+        send: (message: string) => sent.push(message),
+        close() {},
+      };
       signedIn(socket, () => {});
-      for (const message of messages) {
-        socket.onmessage?.({ data: JSON.stringify(message) });
-      }
+      globalThis.says = (message) => socket.onmessage?.({ data: JSON.stringify(message) });
+      messages.forEach(says);
     },
     [script, messages] as const,
   );
+}
+
+/** Tells the web view that `feed` made `messages` too. */
+export function tell(page: Page, messages: object[]): Promise<void> {
+  return page.evaluate((messages) => messages.forEach(says), messages);
+}
+
+/** The messages of `type` that the web view of `feed` sent, in order. */
+export async function asked(page: Page, type: string): Promise<Record<string, unknown>[]> {
+  const all: Record<string, unknown>[] = await page.evaluate(() => sent.map((one) => JSON.parse(one)));
+  return all.filter((message) => message.type === type);
 }
 
 /** Loads the page of `web` and has it show a web view that is told `messages`. */
