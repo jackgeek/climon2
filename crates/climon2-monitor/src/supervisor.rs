@@ -5016,13 +5016,15 @@ mod tests {
         };
         supervisor.remove(metadata(&id, "2026-11-13T10:00:00.000Z"), true);
         supervisor.request(&id, Asked::Paste(held, part(b"paste")));
-        for answered in [
-            Asked::Input(held, b"paste".to_vec()),
-            Asked::Paste(held, part(b"")),
-        ] {
-            let answered = presented(Presentation::Answered(answered, Ok(())));
+        let accepted = |request| {
+            let answered = presented(Presentation::Answered(request, Ok(())));
             assert_eq!(next(&supervisor), (id.clone(), answered));
-        }
+        };
+        accepted(Asked::Input(held, b"paste".to_vec()));
+        // Whatever is asked for next is answered after the part.
+        supervisor.request(&id, Asked::Acquire);
+        accepted(Asked::Paste(held, part(b"")));
+        accepted(Asked::Acquire);
         assert_eq!(kills(&id).len(), 1, "the Kill was pending");
         supervisor.stop();
     }

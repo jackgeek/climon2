@@ -281,7 +281,7 @@ mod tests {
         hall.shown = shown(1, &[]);
         let _ = answers.flush();
         give_up::wait_for("the answer to the close", || {
-            hall.turn(&[true; 3], AT + SECOND);
+            hall.turn(&[true; 3], AT + 2 * SECOND);
             (hall.views.len() == 2).then_some(())
         });
         assert_eq!(names(&hall), ["Phone", "Desk"], "nobody else was revoked");
