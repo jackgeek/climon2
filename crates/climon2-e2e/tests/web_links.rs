@@ -20,7 +20,6 @@ mod support;
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
-    Package,
     pair::RelayHome,
     remote::{finish, linked, logged},
     view::Page,
@@ -50,7 +49,8 @@ fn told(page: &mut Page, session: &str, down: bool) {
     page.until("the relay", |page| page.relays == relays);
 }
 
-/// How many links the relay has logged coming up.
+/// How many links the relay has logged coming up. The pairing was one
+/// before any monitor ran.
 fn links(relay: &RelayHome) -> usize {
     logged(&relay.package, "relay")
         .matches("relay link up")
@@ -64,6 +64,7 @@ fn links(relay: &RelayHome) -> usize {
 #[test]
 fn wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it_has() {
     let (hub, relay) = linked(&["laptop"]);
+    let paired = links(&relay);
     let web = unhurried(&hub, "");
     let browser = pair(&hub, &web, "Phone");
     let mut pages: Vec<Page> = (0..16)
@@ -84,7 +85,7 @@ fn wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it
         page.caught_up();
         assert_eq!(page.listed[&session]["state"], "idle");
     }
-    assert_eq!(links(&relay), 1);
+    assert_eq!(links(&relay), paired + 1);
 
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     drop(relay);
@@ -104,6 +105,7 @@ fn wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it
 #[test]
 fn wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast() {
     let (hub, mut relay) = linked(&["laptop"]);
+    let paired = links(&relay);
     let web = unhurried(&hub, "");
     let browser = pair(&hub, &web, "Phone");
     let mut first = Page::open(&browser, SIZE.0, SIZE.1);
@@ -163,7 +165,7 @@ fn wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast() {
         assert_eq!(page.toast["id"], 1);
         assert_eq!(page.toast["kind"], "link");
     }
-    assert_eq!(links(&relay), 2);
+    assert_eq!(links(&relay), paired + 2);
 
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     drop(relay);
