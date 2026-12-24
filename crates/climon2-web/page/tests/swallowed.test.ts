@@ -27,10 +27,11 @@ function reads(terminal: Terminal, output: string): void {
 }
 
 function started() {
-  /** What it said: input, and whether it is scrolled back. */
+  /** What it said: input, a paste, and whether it is scrolled back. */
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
+    pasted: (text) => said.push(["paste", text]),
     scrolled: (back) => said.push(back),
   });
   const { terminal } = emulator;
