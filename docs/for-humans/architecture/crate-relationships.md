@@ -500,7 +500,7 @@ browser. All current workspace crates above remain unchanged.
 
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md) specifies
 concurrent per-instance shutdown/joins (implemented by #118) and exponential
-passive recovery (implemented by #116). Selector
+passive recovery (implemented by #116). The sessions drawer's
 Delete reuses Kill and dismisses a row/cache only after definitive termination
 and local cleanup (implemented by #117). Implemented kept-session creation changes only an explicitly
 kept session's zero-client lifetime. Its policy type lives in

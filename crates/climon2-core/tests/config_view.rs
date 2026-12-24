@@ -134,14 +134,14 @@ running = { color = \"green\" }";
 fn settings_without_a_default_show_what_unset_does_and_an_example() {
     let view = every("");
     let items = "\
-# What the status drawer and the status bar show, in order, and how wide.
-# Unset: The status drawer and the status bar show their default items. Example:
+# What the band and the status bar show, in order, and how wide.
+# Unset: The band and the status bar show their default items. Example:
 # [[tui.status_bar.items]]
 # item = \"status\"
 # [[tui.status_bar.items]]
 # item = \"label\"
 # width = \"50%\"";
-    assert_eq!(block(&view, "# What the status drawer"), items);
+    assert_eq!(block(&view, "# What the band"), items);
 }
 
 #[test]
@@ -156,15 +156,15 @@ width = 30
 ";
     let view = every(text);
     let items = "\
-# What the status drawer and the status bar show, in order, and how wide.
+# What the band and the status bar show, in order, and how wide.
 [[tui.status_bar.items]]
 item = \"status\"
 [[tui.status_bar.items]]
 item = \"label\"
 width = 30";
-    assert_eq!(block(&view, "# What the status drawer"), items);
+    assert_eq!(block(&view, "# What the band"), items);
     let none = every("tui.status_bar.items = []\n");
-    let empty = block(&none, "# What the status drawer");
+    let empty = block(&none, "# What the band");
     assert!(empty.ends_with("\n[tui.status_bar]\nitems = []"), "{empty}");
 }
 
