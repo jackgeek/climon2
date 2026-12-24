@@ -783,9 +783,9 @@ fn settle(monitor: &mut Monitor) {
 }
 
 /// LOSS-06 through the library (L9): when the link drops while the
-/// monitor controls its selected remote session, and the relay, linked
-/// again, found the session with no controller, the monitor takes control
-/// of it again by itself, once its new client is open.
+/// monitor controls its selected remote session, and the relay links
+/// again, the monitor takes control of it again by itself, once its new
+/// client is open.
 #[test]
 fn loss_06_control_held_at_the_drop_is_taken_back_after_the_reconnect() {
     let Playing {
@@ -852,16 +852,17 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
 
 /// LOSS-06 through the library: a session the relay, linked again, found
 /// with a controller, as when a local client took control during the gap,
-/// is not taken back.
+/// is taken back all the same: the monitor shows it, so it takes control
+/// of it (owner decision, 2026-12-22).
 #[test]
-fn loss_06_a_session_controlled_since_the_drop_recovers_passively() {
+fn loss_06_a_session_controlled_since_the_drop_is_taken_back_too() {
     let Playing {
         _directory,
         mut monitor,
         mut relay,
         own,
         served,
-        ..
+        remote,
     } = playing();
     until(&mut monitor, taking);
     served.drop_link();
@@ -869,18 +870,21 @@ fn loss_06_a_session_controlled_since_the_drop_recovers_passively() {
     relay.answer(Streams::Play { controlled: true });
     let again = relay.serve(own);
     again.say(session(1, "vim"));
-    passive(&mut monitor, &again);
+    until(&mut monitor, taking);
+    assert_eq!(monitor.selected(), Some(&remote));
+    assert!(takes_control(&again.heard()));
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
 /// LOSS-06 through the library: when another row is selected at the
-/// drop, or the selection moves away and back during the gap, the
-/// session is not taken back. The selection moves as soon as the row says
-/// its link is lost, which can be before the session's client has ended
-/// (#737). The other row is a local session whose daemon cannot be judged,
+/// drop, the session is not taken back. When the selection moves away and
+/// back during the gap it is: the user selected it while it had no client,
+/// and it is taken as one opens (#1963). The selection moves as soon as the
+/// row says its link is lost, which can be before the session's client has
+/// ended (#737). The other row is a local session whose daemon cannot be judged,
 /// which Enter selects without acquiring.
 #[test]
-fn loss_06_a_selection_change_leaves_recovery_passive() {
+fn loss_06_only_a_session_still_selected_is_taken_after_the_reconnect() {
     for away_and_back in [false, true] {
         let Playing {
             _directory,
@@ -906,10 +910,13 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         let again = relay.serve(own);
         again.say(session(1, "vim"));
         until(&mut monitor, running);
+        if away_and_back {
+            until(&mut monitor, taking);
+        }
         settle(&mut monitor);
-        assert!(!taking(&monitor), "{away_and_back}");
-        assert!(!takes_control(&again.heard()), "{:?}", again.heard());
-        assert_eq!(shows_placeholder(&monitor), away_and_back);
+        assert_eq!(taking(&monitor), away_and_back);
+        let heard = again.heard();
+        assert_eq!(takes_control(&heard), away_and_back, "{heard:?}");
         assert_eq!(leave(&mut monitor), Verdict::Clean, "{away_and_back}");
     }
 }

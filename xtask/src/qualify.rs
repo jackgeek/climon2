@@ -117,8 +117,9 @@ const WINDOWS_WORKSPACE: &[&[&str]] = &[
     ],
     // The whole platform package, with no list of test files (#1630).
     &["-p", "climon2-platform"],
-    // Builds the daemon binary, which the CLI's exec tests start.
-    &["-p", "climon2-daemon", "--test", "windows"],
+    // The daemon's unit tests, and its binary's Windows answers. Builds that
+    // binary, which the CLI's exec tests start.
+    &["-p", "climon2-daemon", "--lib", "--test", "windows"],
     // Builds the client binary and library, which the CLI's attach, kill and
     // smoke tests start.
     &["-p", "climon2-client", "--test", "library_windows"],
@@ -141,7 +142,7 @@ const WINDOWS_WORKSPACE: &[&[&str]] = &[
     &["-p", "climon2-launcher"],
     // The CLI's tests but the end-to-end scenarios #328 ported
     // (docs/for-humans/windows/qualification.md), which the Windows Test job
-    // runs: none is the only test covering a registered Windows file, so they
+    // runs: none is the only test covering a Windows platform file, so they
     // stay out of each mutant's run (owner decision, 2026-11-22).
     &[
         "-p",

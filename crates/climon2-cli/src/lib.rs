@@ -244,7 +244,9 @@ fn unowned(
 
 /// Runs `command` inside the invocation's climon2 home, with its general log
 /// as the default subscriber and the `CLIMON2_LOG` filter, after `check`; a
-/// failure is also logged there.
+/// failure is also logged there. The log is opened before `check`, so a
+/// refusal is recorded and names it: a refused command leaves that one log
+/// file in a home another host owns, and nothing else (ADR 0014, #441).
 fn in_home(
     check: impl FnOnce(&Path) -> Result<(), Refusal>,
     command: impl FnOnce(&Path, &LogFile, Option<&str>) -> Result<u32, Error>,
@@ -256,7 +258,7 @@ fn in_home(
         .dispatch(filter.as_deref())
         .map_err(|error| Error::from(error).logged(general.path()))?;
     tracing::dispatcher::with_default(&dispatch, || {
-        // Before anything else touches the home.
+        // Before anything but this command's own log touches the home.
         check(&home).map_err(|refusal| Error::new(125, refusal).logged(general.path()))?;
         command(&home, &general, filter.as_deref()).map_err(|error| error.logged(general.path()))
     })

@@ -173,7 +173,7 @@ impl Linking {
             return;
         };
         *linked = Some(Linked {
-            connection: self.relayed.linked(),
+            connection: self.relayed.established(&peer.shared),
             at: self.clock.now(),
             counters: Counters::default(),
         });

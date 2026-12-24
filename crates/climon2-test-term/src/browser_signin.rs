@@ -10,13 +10,13 @@
 //! are right. The signature itself is made by the same P-256 library the
 //! web monitor checks it with; the web monitor's own tests hold that
 //! library to published signatures.
+pub use crate::sign_in::{sign_in, signature, signed_by, signed_bytes};
 use crate::{
     browser::{self, Request},
     browser_pairing::Browser,
     give_up, web,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
 use std::{
     io::{self, Read as _, Write as _},
     net::{SocketAddr, TcpStream},
@@ -50,48 +50,6 @@ pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"user\",\"session\":nul
 pub const PONG_MESSAGE: &str = "{\"type\":\"pong\"}";
 /// No message of the protocol is larger, in either direction.
 const MESSAGE_MOST: u64 = 65_536;
-
-/// What begins the bytes a browser signs to sign in.
-const SIGN_IN: &[u8] = b"climon2 web sign-in\0";
-
-/// The bytes a browser with the public key `public` signs to answer the
-/// challenge `nonce` at `address`.
-#[must_use]
-pub fn signed_bytes(nonce: &[u8], public: &[u8], address: &str) -> Vec<u8> {
-    [SIGN_IN, nonce, public, address.as_bytes()].concat()
-}
-
-/// The signature of `key` over `bytes`: `r` then `s`, 32 bytes each.
-#[must_use]
-pub fn signature(key: &SigningKey, bytes: &[u8]) -> Vec<u8> {
-    let signature: Signature = key.sign(bytes);
-    signature.to_bytes().to_vec()
-}
-
-/// Whether `signature`, as a `sign_in` message carries it, is the
-/// signature of `bytes` by the private half of the public key `public`.
-#[must_use]
-pub fn signed_by(public: &[u8], signature: &str, bytes: &[u8]) -> bool {
-    use p256::ecdsa::{VerifyingKey, signature::Verifier as _};
-    let key = VerifyingKey::from_sec1_bytes(public).ok();
-    let signature = URL_SAFE_NO_PAD.decode(signature).ok();
-    let signature = signature.and_then(|signature| Signature::from_slice(&signature).ok());
-    match (key, signature) {
-        (Some(key), Some(signature)) => key.verify(bytes, &signature).is_ok(),
-        _ => false,
-    }
-}
-
-/// The message that signs in the public key `public` with `signature`.
-#[must_use]
-pub fn sign_in(public: &[u8], signature: &[u8]) -> String {
-    serde_json::json!({
-        "type": "sign_in",
-        "key": URL_SAFE_NO_PAD.encode(public),
-        "signature": URL_SAFE_NO_PAD.encode(signature),
-    })
-    .to_string()
-}
 
 /// The request that opens the socket of the web monitor named `host`, for
 /// a page of `build` at `localhost`, as that page sends it.
@@ -558,33 +516,6 @@ mod tests {
         let digits: Vec<u8> = hex.bytes().collect();
         let byte = |pair: &[u8]| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16);
         digits.chunks(2).map(|pair| byte(pair).unwrap()).collect()
-    }
-
-    /// The signed bytes are the label, a zero byte, the nonce, the public
-    /// key and the address, in that order and with nothing between.
-    #[test]
-    fn the_signed_bytes_are_the_label_the_nonce_the_key_and_the_address() {
-        let signed = signed_bytes(&[0xaa; 32], &[0x04; 65], "http://localhost:7280");
-        let hex: String = signed.iter().map(|byte| format!("{byte:02x}")).collect();
-        let expected = [
-            "636c696d6f6e3220776562207369676e2d696e00",
-            &"aa".repeat(32),
-            &"04".repeat(65),
-            "687474703a2f2f6c6f63616c686f73743a37323830",
-        ]
-        .concat();
-        assert_eq!(hex, expected);
-    }
-
-    /// The message carries the key and the signature in base64url with
-    /// no padding.
-    #[test]
-    fn the_message_carries_the_key_and_the_signature() {
-        let message = sign_in(&[0xfb, 0xff], &[0xfe]);
-        assert_eq!(
-            message,
-            "{\"key\":\"-_8\",\"signature\":\"_g\",\"type\":\"sign_in\"}"
-        );
     }
 
     /// A frame is masked as RFC 6455 has it: its own example, "Hello"

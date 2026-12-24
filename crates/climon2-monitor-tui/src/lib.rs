@@ -369,7 +369,11 @@ impl Device {
             | library::Event::Clipboard(_)
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)
-            | library::Event::Superseded(_) => {}
+            | library::Event::Superseded(_)
+            // The top row's error slot says it.
+            | library::Event::Unsent(_)
+            // Only a consumer with several holders hears this (#1314).
+            | library::Event::Refused { .. } => {}
         }
     }
 }
@@ -436,8 +440,13 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Drive(Drive::TakeControl)
     // Keys typed while the selected session takes input.
     | library::Action::Drive(Drive::Input(_))
+    // A mouse report over the selected session's application.
+    | library::Action::Drive(Drive::Pointer(_))
     // A bracketed paste from the host.
     | library::Action::Drive(Drive::Paste(_))
+    // Never asked for: the host's terminal brings a paste in parts of its
+    // own.
+    | library::Action::Drive(Drive::PasteWhole(_))
     // A host resize.
     | library::Action::Drive(Drive::Resize)
     // A wheel notch over the selected session or its read-only history.
@@ -449,6 +458,9 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
+    // Never asked for: this interface pairs and revokes nobody, so it has
+    // nothing to announce (#1319).
+    | library::Action::Look(Look::Toast(library::Toasting::Announce(..)))
     // Leaving the sessions drawer back to the selected session.
     | library::Action::Look(Look::Acknowledge)
     // Pair, then Enter in its form, in the links dialog.
@@ -460,6 +472,9 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Link(library::Linking::Relay(_, library::Change::Reconnect))
     // Forget in the links dialog's confirmation.
     | library::Action::Link(library::Linking::Relay(_, library::Change::Forget))
+    // Never asked for: this interface takes control of every session it
+    // comes to show (ADR 0019).
+    | library::Action::Choose(Choice::Return(_))
     // A field the annotations editor saves (#861).
     | library::Action::Annotate(..) => {}
 };

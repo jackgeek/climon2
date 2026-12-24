@@ -2,15 +2,19 @@ name: Select controlled bash 5
 description: >
   Select native GNU bash 5.x and export it as CLIMON2_TEST_BASH. Interactive
   tests are qualified on bash 5.x only; macOS /bin/bash (3.2) is never selected.
+  A hosted Intel Mac builds the bash pinned in pins/bash.txt once and keeps it
+  in the Actions cache: Homebrew has no ready-made bash for Intel (#1914).
 runs:
   using: composite
   steps:
-    - name: Select controlled bash 5
+    # An installed bash 5 comes first: a machine of the owner's has one, so a
+    # job installs nothing there.
+    - name: Look for an installed bash 5
+      id: installed
       shell: bash
       run: |
+        bash_path=/bin/bash
         if [[ "$RUNNER_OS" == macOS ]]; then
-          # A self-hosted runner's account may not own Homebrew, so an
-          # installed bash 5 is used before Homebrew is asked for one.
           bash_path=
           for candidate in /opt/homebrew/bin/bash /usr/local/bin/bash; do
             if [[ -x "$candidate" && "$("$candidate" --version)" == "GNU bash, version 5."* ]]; then
@@ -18,12 +22,69 @@ runs:
               break
             fi
           done
-          if [[ -z "$bash_path" ]]; then
-            brew list bash >/dev/null 2>&1 || brew install bash
-            bash_path="$(brew --prefix bash)/bin/bash"
+        fi
+        echo "path=$bash_path" >> "$GITHUB_OUTPUT"
+    - name: Restore the pinned bash built for hosted Intel macOS
+      id: pinned
+      if: steps.installed.outputs.path == '' && runner.arch == 'X64' && runner.environment == 'github-hosted'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/climon2-bash
+        key: bash-${{ hashFiles('pins/bash.txt') }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Build the pinned bash for hosted Intel macOS
+      if: steps.installed.outputs.path == '' && runner.arch == 'X64' && runner.environment == 'github-hosted' && steps.pinned.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        pin="$GITHUB_WORKSPACE/pins/bash.txt"
+        version="$(awk '$1 == "version" { print $2 }' "$pin")"
+        sha256="$(awk '$1 == "source" { print $2 }' "$pin")"
+        if [[ -z "$version" || ${#sha256} -ne 64 ]]; then
+          echo "::error::$pin has no version or no source hash"
+          exit 1
+        fi
+        name="bash-$version.tar.gz"
+        dir="$RUNNER_TEMP/climon2-bash-build"
+        rm -rf "$dir" "$RUNNER_TEMP/climon2-bash"
+        mkdir -p "$dir"
+        # A mirror when GNU's own host does not answer: the pinned hash below
+        # judges the file, wherever it came from.
+        fetched=
+        for host in https://ftp.gnu.org/gnu https://ftpmirror.gnu.org https://mirrors.kernel.org/gnu; do
+          if curl -fsSL --connect-timeout 20 --max-time 120 --retry 1 -o "$dir/$name" "$host/bash/$name"; then
+            fetched=1
+            break
           fi
-        else
-          bash_path=/bin/bash
+          echo "::warning::$host did not give $name"
+        done
+        if [[ -z "$fetched" ]]; then
+          echo "::error::no host gave $name"
+          exit 1
+        fi
+        actual="$(shasum -a 256 "$dir/$name" | awk '{ print $1 }')"
+        if [[ "$actual" != "$sha256" ]]; then
+          echo "::error::$name has SHA-256 $actual; pins/bash.txt pins $sha256"
+          exit 1
+        fi
+        tar -xzf "$dir/$name" -C "$dir"
+        cd "$dir/bash-$version"
+        # Its own readline, so the program needs no library a later job lacks.
+        ./configure --prefix="$RUNNER_TEMP/climon2-bash" --disable-nls > configure.log
+        make -j"$(sysctl -n hw.ncpu)" > make.log
+        mkdir -p "$RUNNER_TEMP/climon2-bash/bin"
+        cp bash "$RUNNER_TEMP/climon2-bash/bin/bash"
+    - name: Select controlled bash 5
+      shell: bash
+      env:
+        INSTALLED: ${{ steps.installed.outputs.path }}
+      run: |
+        bash_path="$INSTALLED"
+        if [[ -z "$bash_path" && -x "$RUNNER_TEMP/climon2-bash/bin/bash" ]]; then
+          bash_path="$RUNNER_TEMP/climon2-bash/bin/bash"
+        fi
+        if [[ -z "$bash_path" ]]; then
+          brew list bash >/dev/null 2>&1 || brew install bash
+          bash_path="$(brew --prefix bash)/bin/bash"
         fi
         test -x "$bash_path"
         actual="$("$bash_path" --version)"
@@ -31,4 +92,5 @@ runs:
           "GNU bash, version 5."*) ;;
           *) echo "::error::Expected GNU bash 5.x at $bash_path, found $actual"; exit 1 ;;
         esac
+        echo "Selected $bash_path: ${actual%%$'\n'*}"
         echo "CLIMON2_TEST_BASH=$bash_path" >> "$GITHUB_ENV"

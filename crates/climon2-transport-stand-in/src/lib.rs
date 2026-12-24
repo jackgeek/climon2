@@ -12,6 +12,9 @@
 //!   address headers of each connection's request as its [`Headers`] say
 //!   ([`headers`]), and carries every other byte, in both directions, as
 //!   it came.
+//! - **A front that alters traffic.** One made by
+//!   [`Transport::open_changing`] changes one byte of each file whose
+//!   path ends as it is told, on its way to the browser ([`alter`]).
 //! - **When it reaches the web monitor.** A front made by
 //!   [`Transport::open`] connects to the web monitor once a request's
 //!   first line and headers have come over TLS. One made by
@@ -33,10 +36,12 @@
 //!   it.
 //!
 //! The stand-in waits for nothing but bytes: it has no timer.
+pub mod alter;
 pub mod headers;
 
 pub use headers::{Forwarded, Header, Headers};
 
+use alter::Answer;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use headers::Ends;
 use rustls::{
@@ -74,6 +79,9 @@ struct Route {
     /// Whether the web monitor is connected to before anything has come
     /// over TLS.
     first: bool,
+    /// How the path of a file ends of which one byte is changed on its
+    /// way to the browser. None for a front that changes nothing.
+    changes: Option<String>,
     /// The web monitor's listener, once it is known.
     backend: OnceLock<SocketAddr>,
 }
@@ -82,6 +90,13 @@ impl Route {
     /// The front's public address as `Host` names it.
     fn host(&self) -> String {
         format!("{}:{}", self.name, self.port)
+    }
+
+    /// Whether one byte is changed of the answer to the request with the
+    /// first line and headers `head`.
+    fn changes(&self, head: &[u8]) -> bool {
+        let ending = self.changes.as_deref().zip(alter::path(head));
+        ending.is_some_and(|(ending, path)| path.ends_with(ending))
     }
 
     /// A new connection to the web monitor.
@@ -113,7 +128,19 @@ impl Transport {
     /// When loopback has no free port, or `name` is no host name.
     #[must_use]
     pub fn open(name: &str, headers: Headers) -> Self {
-        Self::opened(name, headers, false)
+        Self::opened(name, headers, false, None)
+    }
+
+    /// As [`Self::open`], with a front that alters traffic: of each file
+    /// whose path ends with `ending`, one byte is not the one the web
+    /// monitor sent when it reaches the browser ([`alter`]).
+    ///
+    /// # Panics
+    ///
+    /// When loopback has no free port, or `name` is no host name.
+    #[must_use]
+    pub fn open_changing(name: &str, headers: Headers, ending: &str) -> Self {
+        Self::opened(name, headers, false, Some(ending.to_owned()))
     }
 
     /// As [`Self::open`], with a front that connects to the web monitor
@@ -126,10 +153,10 @@ impl Transport {
     /// When loopback has no free port, or `name` is no host name.
     #[must_use]
     pub fn open_connecting_first(name: &str, headers: Headers) -> Self {
-        Self::opened(name, headers, true)
+        Self::opened(name, headers, true, None)
     }
 
-    fn opened(name: &str, headers: Headers, first: bool) -> Self {
+    fn opened(name: &str, headers: Headers, first: bool, changes: Option<String>) -> Self {
         let made = rcgen::generate_simple_self_signed(vec![name.to_owned()])
             .unwrap_or_else(|error| panic!("a certificate for {name}: {error}"));
         let certificate = made.cert.der().clone();
@@ -142,6 +169,7 @@ impl Transport {
             port: front_at.port(),
             headers,
             first,
+            changes,
             backend: OnceLock::new(),
         });
         let server = Arc::new(server(certificate.clone(), key));
@@ -322,10 +350,15 @@ fn serve(
     let (head, rest) = begun.split_at(head);
     // A web monitor that answers before it has read all of this may take
     // no more of it: its answer is carried all the same.
+    let changes = route.changes(head);
+    let mut forwarded = headers::forwarded(head, route.headers, ends);
+    if changes {
+        forwarded = alter::uncompressed(&forwarded);
+    }
     let _ = plain
-        .write_all(&headers::forwarded(head, route.headers, ends))
+        .write_all(&forwarded)
         .and_then(|()| plain.write_all(rest));
-    carry(tls, secure, plain);
+    carry(tls, secure, plain, changes.then(Answer::default));
     Ok(())
 }
 
@@ -375,14 +408,15 @@ fn enter(
     while tls.is_handshaking() {
         tls.complete_io(&mut secure)?;
     }
-    carry(tls, secure, plain);
+    carry(tls, secure, plain, None);
     Ok(())
 }
 
 /// Carries bytes between `secure`, the TLS connection `tls` runs over,
 /// and `plain`, both ways at once, until each side has ended. Returns
-/// when what came over TLS has ended.
-fn carry<C, D>(tls: C, secure: TcpStream, plain: TcpStream)
+/// when what came over TLS has ended. With `changed`, what `plain` sends
+/// is an answer of which one byte is changed on the way.
+fn carry<C, D>(tls: C, secure: TcpStream, plain: TcpStream, changed: Option<Answer>)
 where
     C: DerefMut<Target = ConnectionCommon<D>> + Send + 'static,
 {
@@ -394,20 +428,28 @@ where
         return;
     };
     let outward = Arc::clone(&tls);
-    thread::spawn(move || encrypt(&outward, &plain_out, &secure_out));
+    thread::spawn(move || encrypt(&outward, &plain_out, &secure_out, changed));
     decrypt(&tls, &secure, &plain);
 }
 
 /// Carries what `plain` sends to `secure`, encrypted, until `plain` ends:
 /// then the TLS connection is closed in that direction. Nothing is held
-/// while a socket is waited on.
-fn encrypt<C, D>(tls: &Mutex<C>, mut plain: &TcpStream, mut secure: &TcpStream)
-where
+/// while a socket is waited on. With `changed`, what `plain` sends passes
+/// through it first.
+fn encrypt<C, D>(
+    tls: &Mutex<C>,
+    mut plain: &TcpStream,
+    mut secure: &TcpStream,
+    mut changed: Option<Answer>,
+) where
     C: DerefMut<Target = ConnectionCommon<D>>,
 {
     let mut piece = [u8::default(); PIECE];
     loop {
         let read = plain.read(&mut piece).unwrap_or(0);
+        if let Some(answer) = &mut changed {
+            answer.pass(&mut piece[..read]);
+        }
         let mut records = Vec::new();
         {
             let mut tls = tls.lock().expect("the connection");

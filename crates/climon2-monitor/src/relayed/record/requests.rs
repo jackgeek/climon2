@@ -5,43 +5,45 @@ use climon2_core::{
     wire::{Change, Color, Name, Note},
 };
 use climon2_link::client::{
-    Arguments, Authority, Flag, Geometry, Input, Request, Resize, SetAnnotations,
+    Arguments, Authority, Flag, Geometry, Input, Request, Resize, Retake, SetAnnotations,
 };
 
 /// The request a session's client submits, as the Request that carries it
 /// across the link: input and a paste's part as input, and taking control
-/// in `generation`, the stream's. None for Yield and Retake, which no link
-/// record carries yet (ADR 0019, #1312).
+/// in `generation`, the stream's, as Yield and Retake do (ADR 0019,
+/// #1312).
 pub(crate) fn request(
     id: u64,
     request: &climon2_embed::request::Request,
     generation: u64,
-) -> Option<Request> {
+) -> Request {
     use climon2_embed::request::{Paste, Request as Asked};
     let arguments = match request {
-        Asked::Acquire => Some(Arguments::TakeControl(generation)),
-        Asked::Input(held, bytes) | Asked::Paste(held, Paste { bytes, .. }) => {
-            Some(Arguments::Input(Input {
-                authority: authority(held),
-                bytes: bytes.clone(),
-            }))
-        }
-        Asked::Annotate(_) | Asked::PullClipboard | Asked::Yield | Asked::Retake(_) => {
-            unauthorized(request)
-        }
-        held => Some(authorized(held)),
+        Asked::Retake(period) => Arguments::Retake(Retake {
+            generation,
+            period: *period,
+        }),
+        Asked::Input(held, bytes)
+        | Asked::Pointer(held, bytes)
+        | Asked::Paste(held, Paste { bytes, .. }) => Arguments::Input(Input {
+            authority: authority(held),
+            bytes: bytes.clone(),
+        }),
+        Asked::Annotate(change) => Arguments::SetAnnotations(set_annotations(change)),
+        other => valueless(other, generation),
     };
-    arguments.map(|arguments| Request { id, arguments })
+    Request { id, arguments }
 }
 
-/// A request that carries no authority: Set annotations with its change,
-/// or Pull clipboard, which carries nothing; None for Yield and Retake.
-fn unauthorized(request: &climon2_embed::request::Request) -> Option<Arguments> {
+/// A request that carries nothing of its own but the stream's
+/// `generation`, or nothing at all; any other carries its authority.
+fn valueless(request: &climon2_embed::request::Request, generation: u64) -> Arguments {
     use climon2_embed::request::Request as Asked;
     match request {
-        Asked::Annotate(change) => Some(Arguments::SetAnnotations(set_annotations(change))),
-        Asked::PullClipboard => Some(Arguments::PullClipboard),
-        _ => None,
+        Asked::Acquire => Arguments::TakeControl(generation),
+        Asked::Yield => Arguments::Yield(generation),
+        Asked::PullClipboard => Arguments::PullClipboard,
+        held => authorized(held),
     }
 }
 
@@ -152,6 +154,7 @@ mod tests {
         let size = TerminalSize { cols: 81, rows: 25 };
         let cases = [
             (Asked::Acquire, Arguments::TakeControl(3)),
+            (Asked::PullClipboard, Arguments::PullClipboard),
             (Asked::Ready(held()), Arguments::Ready(link_held())),
             (
                 Asked::Acknowledge(held()),
@@ -172,6 +175,13 @@ mod tests {
                 Arguments::Input(Input {
                     authority: link_held(),
                     bytes: b"ls\r".to_vec(),
+                }),
+            ),
+            (
+                Asked::Pointer(held(), b"report".to_vec()),
+                Arguments::Input(Input {
+                    authority: link_held(),
+                    bytes: b"report".to_vec(),
                 }),
             ),
             (
@@ -198,16 +208,21 @@ mod tests {
         ];
         for (asked, arguments) in cases {
             let crossed = Request { id: 9, arguments };
-            assert_eq!(request(9, &asked, 3), Some(crossed));
+            assert_eq!(request(9, &asked, 3), crossed);
         }
     }
 
-    /// ADR 0019: no link record carries Yield or Retake yet (#1312).
+    /// ADR 0019 (#1312): Yield crosses naming the stream's generation, and
+    /// Retake that generation and the control period last held.
     #[test]
-    fn yield_and_retake_have_no_record() {
-        for asked in [Asked::Yield, Asked::Retake(4)] {
-            assert_eq!(request(9, &asked, 3), None, "{asked:?}");
-        }
+    fn yield_and_retake_cross_in_the_streams_generation() {
+        let crossed = |arguments| Request { id: 9, arguments };
+        assert_eq!(request(9, &Asked::Yield, 3), crossed(Arguments::Yield(3)));
+        let retake = Arguments::Retake(Retake {
+            generation: 3,
+            period: 4,
+        });
+        assert_eq!(request(9, &Asked::Retake(4), 3), crossed(retake));
     }
 
     /// STR-08 (pure supplement; #862): Set annotations crosses as its record
@@ -244,7 +259,7 @@ mod tests {
             let arguments = Arguments::SetAnnotations(set);
             let asked = Asked::Annotate(change);
             let crossed = Request { id: 12, arguments };
-            assert_eq!(request(12, &asked, 3), Some(crossed));
+            assert_eq!(request(12, &asked, 3), crossed);
         }
     }
 }

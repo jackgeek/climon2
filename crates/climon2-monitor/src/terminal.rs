@@ -15,14 +15,24 @@ mod acquiring;
 mod answers;
 mod content;
 mod held;
+mod kept;
+mod last;
+mod opening;
+mod pasting;
 mod presenting;
 mod report;
+mod yielding;
 use acquiring::Acquiring;
 use held::{Held, Phase, Readiness};
+use kept::Kept;
+use last::Last;
+use opening::Opening;
+use pasting::Pasting;
 pub(crate) use presenting::Live;
 use presenting::Presenting;
 pub use presenting::{Restoration, Unrestored};
 use report::Report;
+use yielding::Yielding;
 
 /// Why the daemon revoked this monitor's control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,6 +54,9 @@ pub(crate) enum Presentation {
     Granted(Authority, Geometry),
     Revoked(Revocation),
     Begin(Authority, Geometry),
+    /// The last screen of a session that is ending begins (#1913): it
+    /// comes with no control, to a client that yielded the session.
+    Last(Geometry),
     Display(Vec<u8>),
     Complete,
     /// The effective session geometry changed.
@@ -57,6 +70,9 @@ pub(crate) enum Presentation {
     /// The client opened with `status-v1` selected: viewing and
     /// acknowledgement can be reported (#114).
     Viewable,
+    /// The client opened with `yield-v1` selected: a session no longer
+    /// shown is yielded (ADR 0019).
+    Yielding,
     /// The client's connection ended.
     Ended,
 }
@@ -123,6 +139,13 @@ pub(crate) struct Terminal {
     /// A bracketed paste cut short under this authority: its application is
     /// owed the end marker.
     cut: Option<Authority>,
+    /// Keys typed around a resize, until its restoration takes them.
+    kept: Option<Kept>,
+    /// The whole paste under way, until its last part is answered.
+    pasting: Option<Pasting>,
+    /// Input was refused, or a paste cut short, since the monitor last
+    /// asked.
+    unsent: bool,
     /// A restoration was ever applied: the model holds terminal content,
     /// kept as a read-only cache once control or the connection ends.
     cached: bool,
@@ -135,9 +158,16 @@ pub(crate) struct Terminal {
     /// Another client took the control this monitor last held on this
     /// connection: it was revoked, and not granted again since (#400).
     taken: bool,
+    /// Whether control is taken as the session's client opens (#1963).
+    opening: Opening,
+    /// What the monitor remembers of the session once it stops showing it
+    /// (ADR 0019).
+    yielding: Yielding,
     /// A consumer's copy of the model, made from a restoration it asked
     /// for, and what that copy is to hear next (#1317).
     presenting: Presenting,
+    /// The session's last screen, received without control (#1913).
+    last: Last,
 }
 
 impl Terminal {
@@ -156,19 +186,24 @@ impl Terminal {
             viewed: Report::default(),
             unacknowledged: false,
             cut: None,
+            kept: None,
+            pasting: None,
+            unsent: false,
             cached: false,
             rejection: None,
             dropped: false,
             taken: false,
+            opening: Opening::default(),
+            yielding: Yielding::default(),
             presenting: Presenting::default(),
+            last: Last::default(),
         }
     }
 
-    /// Explicit selection asks for control.
-    pub(crate) fn acquire(&mut self) -> Request {
-        self.acquiring = Acquiring::Awaited;
-        self.error = None;
-        Request::Acquire
+    /// The session is shown, and control of it is asked for: what goes now
+    /// ([`Terminal::ask`]).
+    pub(crate) fn acquire(&mut self) -> Option<Request> {
+        self.ask(Request::Acquire)
     }
 
     /// Applies one report, feeding Display through the monitor's one shared
@@ -180,7 +215,7 @@ impl Terminal {
         presentation: Presentation,
     ) -> Option<Request> {
         match presentation {
-            Presentation::Complete => return self.complete(),
+            Presentation::Complete => return self.complete().or_else(|| self.last_completes()),
             Presentation::Answered(request, answer) => return self.answered(request, answer),
             Presentation::Display(bytes) => self.display(parser, &bytes),
             other => self.reported(other),
@@ -188,11 +223,21 @@ impl Terminal {
         None
     }
 
-    /// `focus-v1` or `status-v1` support, or a change of control.
+    /// `focus-v1` or `status-v1` support, the last screen's beginning, or
+    /// a change of control.
     fn reported(&mut self, presentation: Presentation) {
         match presentation {
             Presentation::Focusable => self.focusable = true,
             Presentation::Viewable => self.viewable = true,
+            Presentation::Yielding => self.yielding.offered(),
+            other => self.shown(other),
+        }
+    }
+
+    /// The last screen's beginning, or a change of control.
+    fn shown(&mut self, presentation: Presentation) {
+        match presentation {
+            Presentation::Last(geometry) => self.last_begins(geometry),
             other => self.control_changed(other),
         }
     }
@@ -207,14 +252,23 @@ impl Terminal {
         }
     }
 
+    /// A grant is held, unless a Yield not yet answered ends it
+    /// ([`Yielding::granted`]).
     fn granted(&mut self, authority: Authority, effective: Geometry) {
+        if !self.yielding.granted() {
+            return;
+        }
         self.taken = false;
+        if !self.dropped {
+            self.opening = Opening::Free;
+        }
         self.held = Some(Held {
             authority,
             effective,
             phase: Phase::Granted,
             live: false,
             resized: None,
+            reached: false,
         });
     }
 
@@ -242,7 +296,7 @@ impl Terminal {
     fn display(&mut self, parser: &mut Parser, bytes: &[u8]) {
         let held = self.held.as_mut().filter(|_| self.finished.is_none());
         let (Some(held), Some(model)) = (held, self.model.as_mut()) else {
-            return;
+            return self.last_fed(parser, bytes);
         };
         if held.phase != Phase::Restoring && model.geometry() != held.effective {
             held.phase = Phase::Stale;
@@ -296,14 +350,20 @@ impl Terminal {
     fn ended(&mut self, presentation: &Presentation) {
         if *presentation == Presentation::Final {
             let live = self.held.is_some_and(|held| held.live);
-            self.finished.get_or_insert(live);
+            self.finished
+                .get_or_insert(live || self.last == Last::Applied);
         } else {
             let open = *presentation != Presentation::Ended;
+            self.last.abandon();
             self.acquiring = self.acquiring.ended(open);
             self.held = None;
             self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
+            self.opening = self.opening.ended(self.taken, open);
             self.focusable &= open;
             self.viewable &= open;
+            if !open {
+                self.yielding.ended();
+            }
             self.error = self.error.take().filter(|_| open);
             self.dropped &= open;
             // An ended client's answers never come.
@@ -314,29 +374,6 @@ impl Terminal {
         if let Some(model) = self.model.as_mut() {
             model.discard();
         }
-    }
-
-    /// An update the model refused is shown as the error, and the
-    /// session's client is to be dropped for it.
-    fn rejected(&mut self, fed: Result<(), Rejected>) {
-        if let Err(rejected) = fed {
-            let why = format!(
-                "terminal model over its limit: {} bytes needed, {} allowed",
-                rejected.needed, rejected.limit
-            );
-            if !self.dropped {
-                self.rejection = Some(why.clone());
-            }
-            self.dropped = true;
-            self.error = Some(why);
-        }
-    }
-
-    /// Why the model refused an update since the last call, if it did: the
-    /// monitor drops the session's client, which is retried passively, and
-    /// keeps the model's last safe content read-only (#119).
-    pub(crate) fn take_rejection(&mut self) -> Option<String> {
-        self.rejection.take()
     }
 
     /// Whether the frame now painted on the host shows this terminal's
@@ -350,6 +387,7 @@ impl Terminal {
                 ready,
                 painted: shown,
             };
+            held.reach();
         }
     }
 
@@ -370,11 +408,7 @@ impl Terminal {
     /// Ready accepted and painted, and the model current.
     pub(crate) fn input(&self) -> Option<Authority> {
         let held = self.held.filter(|_| self.finished.is_none())?;
-        let ready = Phase::Applied {
-            ready: Readiness::Accepted,
-            painted: true,
-        };
-        (held.phase == ready).then_some(held.authority)
+        held.takes_input().then_some(held.authority)
     }
 
     /// The Focus to submit so the application's focus is `desired`: only
@@ -464,7 +498,7 @@ impl Terminal {
         }
         match self.held {
             Some(held) => held.control(),
-            None if self.acquiring == Acquiring::Awaited => Control::Acquiring,
+            None if self.awaits() => Control::Acquiring,
             None => Control::NotControlling,
         }
     }
@@ -529,7 +563,7 @@ mod tests {
         let mut parser = Parser::new();
         let mut terminal = Terminal::new(LIMITS);
         let held = authority(2, 3);
-        assert_eq!(terminal.acquire(), Request::Acquire);
+        assert_eq!(terminal.acquire(), Some(Request::Acquire));
         terminal.present(&mut parser, Presentation::Granted(held, geometry(10, 3)));
         terminal.present(&mut parser, Presentation::Begin(held, geometry(10, 3)));
         terminal.present(&mut parser, Presentation::Display(text.to_vec()));

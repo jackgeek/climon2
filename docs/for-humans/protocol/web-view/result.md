@@ -8,6 +8,8 @@ the [technical terms](../TERMS.md).
 **Status: implemented
 ([#1338](https://github.com/jackgeek/climon2/issues/1338)) for every request
 that is implemented. So far those are
+[`paste`](paste.md),
+[`annotations_set`](annotations-set.md),
 [`preference_set`](preference-set.md),
 [`pairing_start`](pairing-start.md),
 [`pairing_approve`](pairing-approve.md),
@@ -45,8 +47,10 @@ holds `challenge`, `user` and `exclude`. Every other `result` holds exactly
 
 - A request has exactly one `result`. A report, such as
   [`ping`](ping.md), has none.
-- Results come in the order of their requests. The web monitor reads nothing
-  more from a web view until it has taken the `result` of its last request.
+- Results come in the order in which their requests are whole. That is the
+  order of the requests, but for a [`paste`](paste.md): it is whole with its
+  last part, and the results of requests sent between come first. The web
+  monitor reads nothing more from a web view while a `result` is owed.
 - A `result` without an error proves what the request's page says it proves.
   One with an error says that the request was not done, unless the code's
   meaning says otherwise, as `not_saved` does.

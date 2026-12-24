@@ -3,10 +3,10 @@
 //! copy command pulls a copy, from the session's daemon, each time it
 //! runs. The whole copy goes to the consumer for the user's clipboard, and
 //! the notice says how any other run ended.
-use super::{Event, Monitor};
+use super::{Event, HolderId, Monitor};
 use crate::{
     clipboard::{self, Ended, Heard, Notice, Reach},
-    consumer::Consumer,
+    consumer::{self, Consumer},
     machine::SessionAt,
     terminal::Presentation,
 };
@@ -66,15 +66,16 @@ impl Monitor {
 
     /// The session the copy command copies from: the session list's
     /// highlighted row while it is open, else the selected session.
-    fn active(&self, listing: Option<Option<SessionAt>>) -> Option<SessionAt> {
-        listing.unwrap_or_else(|| self.selected.clone())
+    fn active(&self, holder: HolderId, listing: Option<Option<SessionAt>>) -> Option<SessionAt> {
+        listing.unwrap_or_else(|| self.selected_for(holder).cloned())
     }
 
     /// The copy command at `now`: the active session's daemon is asked
     /// for its copy, unless the monitor already knows how that would end.
     /// With no active session, nothing happens.
-    pub(super) fn copy(&mut self, now: Instant, consumer: &dyn Consumer) {
-        let Some(id) = self.active(consumer.highlighted(&self.registry.rows())) else {
+    pub(super) fn copy(&mut self, holder: HolderId, now: Instant, consumer: &dyn Consumer) {
+        let view = consumer::view(consumer, holder);
+        let Some(id) = self.active(holder, view.highlighted(&self.registry.rows())) else {
             return;
         };
         let reach = self.reach(&id);

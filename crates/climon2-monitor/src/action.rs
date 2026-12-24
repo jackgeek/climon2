@@ -25,15 +25,23 @@ pub enum Action {
 /// What its consumer asks of the toast queue (#859).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Toasting {
-    /// Dismisses the shown toast.
+    /// Dismisses the shown toast, in every view it is for. It acknowledges
+    /// nothing. An announcement other views have yet to show goes from
+    /// this one, and is shown again in those.
     Dismiss,
     /// A toast of this kind about no session, saying the text: a notice,
     /// the first-run toast or `Bell on`. One the same as a toast queued or
-    /// shown is dropped.
+    /// shown is dropped. It is for the view that asks alone.
     Notice(Kind, String),
     /// A layout change left the shown toast no room or no clear spot: it
-    /// is erased, and shows again in full later without a second bell.
+    /// is erased, and shows again in full later without a second bell. With
+    /// several views it goes once none of them has room.
     Requeue,
+    /// An announcement saying the text, as who was paired or revoked, for
+    /// these views (#1137): it interrupts any other toast, which shows
+    /// again in full later without a second bell, and it is over only once
+    /// each of the views still there has shown it.
+    Announce(Vec<crate::HolderId>, String),
 }
 
 /// Which row is chosen, or removed.
@@ -42,6 +50,13 @@ pub enum Choice {
     /// Enter on a row (spec #73, "Enter"): selects it, and takes control
     /// of a connected one.
     Select(SessionAt),
+    /// The session is shown again without its user choosing it, as after a
+    /// view's connection came back (ADR 0019): it is selected, and taken
+    /// back only if this monitor held it while it was shown and nobody has
+    /// controlled it since. Otherwise it shows the placeholder. The
+    /// terminal interface never asks for this: it takes control of every
+    /// session it comes to show.
+    Return(SessionAt),
     /// The attention jump (spec #73, "Attention jump target").
     Jump,
     /// A confirmed Delete (#117): kills the session first while its row
@@ -64,9 +79,20 @@ pub enum Drive {
     TakeControl,
     /// Application input for the current target, as opaque bytes. It is
     /// refused without control.
+    ///
+    /// Keys typed while a resize restores the session again are kept until
+    /// it takes them, while [`crate::Monitor::typing`] says so.
     Input(Vec<u8>),
+    /// A mouse report for the target taking input now. It is dropped if
+    /// the target takes none, and never sent again.
+    Pointer(Vec<u8>),
     /// One part of a paste, for the target that took input when it began.
     Paste(Paste),
+    /// A whole paste, however large, for the target taking input now. It
+    /// is dropped if the target takes none. It goes as the session takes
+    /// it, and what is typed before all of it went is refused
+    /// ([`crate::Event::Unsent`]).
+    PasteWhole(Vec<u8>),
     /// The size its consumer can show changed: the selected controller is
     /// resized to it.
     Resize,

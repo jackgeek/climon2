@@ -64,6 +64,125 @@ truthfully. Resource-blocked live rows remain visible and retry admission;
 failure to retain required identities is an explicit coordinated monitor failure.
 No persisted startup archive is implied.
 
+## Control follows showing
+
+**Implemented ([#1310](https://github.com/jackgeek/climon2/issues/1310))**
+for the sessions of the monitor's own machine, as
+[ADR 0019](../../../adr/0019-control-follows-showing.md) and
+[Define how a monitor yields control of a session it no longer views](https://github.com/jackgeek/climon2/issues/915)
+decided. This replaces the earlier rule that switching away retains control
+in the background.
+
+The selected session is the monitor's
+[shown session](../../../../GLOSSARY.md#attachment-and-control). The monitor
+controls only that one. The rules below apply where the session daemon
+offers `yield-v1`; the last two paragraphs say what happens elsewhere.
+
+**Leaving a session.** When another session is chosen, or the selection
+falls away, the monitor
+[yields](../../../../GLOSSARY.md#attachment-and-control) the session it
+leaves, if its connection is an
+[attachment](../../../../GLOSSARY.md#attachment-and-control): it controls
+the session, or another client took its control and it stayed attached.
+From that moment the monitor holds nothing of the session. It sends it no
+input, resize, focus or viewing, and paints none of its content. It does
+not wait for the Yield's answer to do so, because no
+[revocation](../../../../GLOSSARY.md#attachment-and-control) follows a
+Yield. The connection stays open and its row keeps its title, status and
+toasts.
+
+**Showing a session.** Whenever the monitor comes to show a session, it
+takes control of it at once, from whoever has it, and the last takeover
+wins. The owner decided this on 2026-12-22: "if the user intends on viewing
+a session it should take control automatically", and "there is only ever one
+user of climon2 so, yes take control". It holds whether or not this monitor
+yielded the session, and whether or not another client controlled it since.
+The monitor comes to show a session when:
+
+- its user chooses it: Enter or a click on a row of the sessions list,
+  including the row of the session already selected; the keys that switch
+  to the next or the previous session; and the attention jump, which then
+  acknowledges the session's attention once it is viewed;
+- the row selected goes away, by a confirmed Delete or a forgotten relay,
+  and the selection falls to another session;
+- the monitor starts, and selects its first session;
+- the client of the session selected opens, after it was starting, could not
+  be reached or lost its connection
+  ([taking control as a client opens](#taking-control-as-a-client-opens)).
+
+Stepping past several sessions with the switch keys takes control of each
+in turn, with no pause, and yields it again. A client that controlled one
+of them loses its control and does not get it back by itself.
+
+**Losing control is never a reason to take it back.** When another client
+takes control of the session a monitor shows, that monitor shows the
+[placeholder](../../../../GLOSSARY.md#attachment-and-control), saying the
+session is viewed elsewhere, until its user presses the take-control key or
+chooses the session again. So two monitors that show the same session
+settle: the one whose user acted last controls it, and the other waits.
+
+**A promotion.** A
+[promotion](../../../../GLOSSARY.md#attachment-and-control) for the session
+the monitor shows gives it control, which it keeps. One for a session it is
+not showing is yielded at once.
+
+**Retake is not used.** The terminal monitor sends no
+[Retake](../../../../GLOSSARY.md#attachment-and-control), and remembers no
+[control period](../../../../GLOSSARY.md#attachment-and-control). The
+request and the session daemon's rule for it stay in the protocol for the
+web monitor ([#1137](https://github.com/jackgeek/climon2/issues/1137)).
+
+**Races.** Requests on one connection are served in the order sent, and
+their records come back in the session daemon's order:
+
+| Race | What it comes to |
+|---|---|
+| The session is left and chosen again before the Yield is answered. | The session shows as Acquiring at once. The Take control goes only once the Yield is answered, because until the Yield takes effect the session daemon counts the monitor as the controller, and a controller's Take control brings no restoration. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. Leaving the session again, or the end of its command or connection, calls the Take control off. |
+| Another client takes control after the Yield. | When the monitor next shows the session it takes control from that client. |
+| Control is granted for a session not shown. | It is yielded at once: a promotion, and a grant that answers the user's own choice of that session but arrives after they chose another. |
+| The connection or the session daemon ends in between. | The Yield ends with the connection. A session not shown stays as it is on its next connection, and choosing it takes control of it. |
+| The session's command ends while it is yielded. | Its row shows the outcome, and the session shows its last screen (below). |
+| The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session, and a Take control for it waits. |
+| The Yield is refused for another reason. | The monitor logs it and holds nothing. The session daemon may still count the monitor as the controller until another client takes control. If the session was chosen again meanwhile, it shows the refusal and the placeholder. Whenever control of it is asked for next, a new Yield goes first. |
+
+**Consequences.** A yielded session runs on with no controller. An
+[ordinary session](../../../../GLOSSARY.md#sessions) whose only monitor
+yielded it keeps running when that monitor exits or is killed.
+
+**The last screen**
+([#1913](https://github.com/jackgeek/climon2/issues/1913)). While a yielded
+session runs, the monitor receives none of its output. When its command
+ends, its session daemon sends the monitor the session's final screen and
+history once, before the outcome, and the monitor shows it read-only, as it
+shows any session that ended.
+
+| Question | Answer |
+|---|---|
+| Who receives it? | Only the connection that yielded control of the session last, while nobody has controlled the session since, and while that connection is still open. |
+| Who does not? | A monitor that never controlled the session. A monitor whose yielded session another client controlled afterwards, even if that client has gone too. A monitor that connected again after yielding: its new connection yielded nothing. |
+| What does it grant? | Nothing: no control, no attachment and no input. The monitor answers it with no Ready and never shows the session as controlled. |
+| When is it shown? | Once the outcome is known. A last screen cut short by the end of the connection is dropped. |
+| What if it is too large? | A last screen over the session daemon's bound of 8 MiB for that connection, or over the monitor's memory limits, is not shown. The session then shows its outcome and no terminal content. |
+| Can a monitor that reads slowly, or not at all, hold the session up? | No. The session daemon queues it in one step and waits for no reader, as for the outcome itself. |
+
+A session whose monitor is owed no last screen shows its outcome and no
+terminal content, as does a session that ends without a confirmed result.
+
+**A session daemon without `yield-v1`.** The monitor sends neither request.
+It keeps its control in the background until another client takes it, and
+choosing the session again acquires it, as before.
+
+**Remote sessions** are yielded as local ones are, and a remote session
+that ends while yielded shows its last screen in the same way
+([#1312](https://github.com/jackgeek/climon2/issues/1312)). Both need a
+monitor link that carries the two requests, which every link between a hub
+monitor and a relay of this release does
+([link capabilities](../../protocol/monitor-link/README.md#capabilities)).
+On a link that does not, a remote session keeps its control in the
+background, as with a session daemon without `yield-v1`.
+[Taking control as a client opens](#taking-control-as-a-client-opens)
+applies to them as to local sessions.
+
 ## History and passive recovery
 
 Disconnected sessions expose their retained terminal/history read-only. Overlay
@@ -101,9 +220,11 @@ uses the fail-stop policy below, not another retry. Every successfully opened
 library handle remains loaded until process exit, including later-rejected ones.
 
 Recovery is passive: refresh metadata and reconcile retained state, but never
-automatically request takeover or replay indeterminate requests/input. The one
-exception, for remote sessions only, is
-[taking control back after a reconnect](#taking-control-back-after-a-reconnect).
+replay indeterminate requests/input. The one exception is
+[taking control as a client opens](#taking-control-as-a-client-opens),
+for the session the monitor has selected. A session the monitor
+yielded is taken again when the monitor next shows it
+([control follows showing](#control-follows-showing)).
 Remove the
 reconnection overlay after reconnect; a selected non-controller shows its
 connected placeholder until explicit acquisition. Daemon-initiated passive
@@ -137,6 +258,23 @@ control passes by the existing succession: to a local attachment, else to
 a local monitor's passive connection, else the session runs detached. A
 relay that is killed outright leaves nothing, so an ordinary session whose
 only participant it was ends, as it does when a monitor is killed.
+
+Where the link carried Yield and Retake, the relay first yields each session
+it controls for the hub monitor, and then leaves it
+([#1312](https://github.com/jackgeek/climon2/issues/1312)). Control then
+goes back to the local attachment that had it last, if one remains. No local
+monitor's passive connection is promoted, so with no attachment the session
+runs with no controller and no new control period starts: a monitor that
+retakes it after the reconnect can be granted. The relay waits for a
+Yield's answer no longer than `deadlines.operation_ms` of `relay.limits`
+before it leaves anyway.
+
+The relay does the same when it leaves a single session because that
+session's stream fell behind, while the link carries on
+([#2127](https://github.com/jackgeek/climon2/issues/2127)). It yields the
+session first if it controls it for the hub monitor, by the same rules,
+and no other session of the link waits for that. The hub monitor then
+opens the session again by itself, as it does after any recoverable end.
 
 On the hub monitor, every remote session of that relay becomes Disconnected
 and keeps its retained history read-only, under exactly `Reconnecting...`
@@ -176,37 +314,70 @@ live link invitation holds the restart back until it ends, for at most 5
 minutes. A new version that fails to start shows its error, and the relay
 does not fall back to the old one.
 
-### Taking control back after a reconnect
+### Taking control as a client opens
 
-**Implemented ([#505](https://github.com/jackgeek/climon2/issues/505))** as
-item 9 of the resolution of [#198](https://github.com/jackgeek/climon2/issues/198) decided. This amends passive recovery for remote
-sessions only; local sessions keep the passive rule unchanged.
+**Implemented ([#505](https://github.com/jackgeek/climon2/issues/505),
+[#1963](https://github.com/jackgeek/climon2/issues/1963))** as the owner's
+decision of 2026-12-22 on
+[#1310](https://github.com/jackgeek/climon2/issues/1310) says: "take control
+automatically". It replaces item 9 of the resolution of
+[#198](https://github.com/jackgeek/climon2/issues/198), which took back only
+a session controlled when its link was lost.
 
-After a reconnect the hub monitor takes control of a remote session again
-by itself only when all three hold:
+A session can be selected while the monitor has no open client for it: its
+row is Starting, Awaiting resources, Unavailable or Disconnected, and it is
+shown read-only. When its client opens, for the first time or again, and the
+session is still selected, the monitor sends one Acquire, as Enter does, and
+takes control from whoever has it. It holds for local and
+[remote sessions](../../../../GLOSSARY.md#monitor-links) alike, whether or
+not the monitor controlled the session before, and whether or not the
+selection moved away and back meanwhile. A session that is not selected
+stays as it is.
 
-1. It was the session's controller when the link ended.
-2. Nobody has controlled the session since. The relay tells it so when it
-   starts the session's new client: its
-   [Stream opened](../../protocol/monitor-link/stream-opened.md) says
-   whether the relay's latest discovery pass found the session with a
-   controller, from the session daemon's own hello reply.
-3. The session is still the hub monitor's selected session, and the
-   selection has not changed since the link ended, even to another row and
-   back. The end of the session's old client can reach the monitor later
-   than the end of the link; a change between the two counts
-   ([#737](https://github.com/jackgeek/climon2/issues/737)).
+In three cases the monitor does not take control then:
 
-It then sends one Acquire once the new client is open, as Enter does.
-Otherwise recovery is passive: the session's row reconnects, and while it
-is selected it shows the placeholder until the user takes control.
+| Case | Until when |
+|---|---|
+| Another client took the session from this monitor. Losing control is never by itself a reason to take it back. | The user chooses the session again, also while it has no client, or takes control. |
+| The monitor dropped the session's client itself, because an update was over its memory limit. Taking control would bring the same update again. | The same. |
+| The terminal is too small to show a session. | There is room: the monitor then comes to show the session, and takes control of it. |
 
-The relay sees only who controls the session when it looks, so a client
-that took control during the gap and left again before the reconnect leaves
-no trace. The session then has no controller, and the hub monitor takes
-control back. The owner accepted this on 2026-11-28. A stream that ended
-because it fell behind is reopened by the ordinary passive retry, not by a
-reconnect, so control is not taken back then either.
+The first two hold however often the connection is lost and comes back
+meanwhile, and end if the session daemon gives the monitor control by a
+[promotion](../../../../GLOSSARY.md#attachment-and-control). While one of
+them holds, the session shows the placeholder.
+
+For a remote session the relay's
+[Stream opened](../../protocol/monitor-link/stream-opened.md) still says
+whether it found the session with a controller, and the monitor does not use
+it to decide. A stream that ended because it fell behind and is opened again
+is a client that opens like any other: the terminal monitor takes control of
+the session if it still shows it, as after a link's end.
+
+A view that takes nothing from anyone also has the session back by itself
+after its stream fell behind, by the rules that hold for it after a link's
+end ([#2139](https://github.com/jackgeek/climon2/issues/2139)):
+
+- only a session the monitor controlled when the stream ended and that the
+  view still shows, with no selection change in between;
+- once, as the session's new client opens;
+- with a Retake for the control period it held, which the session daemon
+  grants only if nobody has controlled the session since the relay yielded
+  it. A monitor that took control in between keeps it, and the view shows
+  the placeholder until its user takes control.
+
+The monitor knows that a stream fell behind only from the reason the relay
+gives for the stream's end. After any other end of a client with no link
+lost, such a view takes nothing back. Nor does it where the link does not
+carry Yield and Retake.
+
+**What a user at another client sees.** If a link keeps dropping, each drop
+leaves the session to the session daemon's succession, which may give
+control to another attached client, and each reconnect takes it back for
+the monitor. A user at that other client sees the session come alive when
+the link drops and the placeholder return when it comes back. Their own
+take-control key ends this: the monitor then no longer controls the session
+when its link next drops, so it takes nothing back.
 
 ## Sessions drawer Delete: terminate and remove
 
@@ -251,9 +422,11 @@ Do not delete diagnostics, installation files or metadata beyond normal daemon
 cleanup, and do not persist a cross-startup dismissal/archive.
 
 When removing the selected row, select the remaining row at its old index, or the
-previous row if it was last. If none remains, show the empty state. This fallback
-changes highlight/selection only: no acquisition or application input is implied.
-The user must explicitly Enter to acquire another session. Removing another row
+previous row if it was last. If none remains, show the empty state. The monitor
+now shows the row the selection fell to, so it takes control of it as Enter on a
+connected row does, and routes no application input by itself (owner decision,
+2026-12-22, [control follows showing](#control-follows-showing); before, the
+fallback acquired nothing). Removing another row
 preserves the selected session's identity.
 
 ## Failure ownership
@@ -342,6 +515,10 @@ monitor exit. Never inherit the selected command's exit status.
 A prior uncertain transport loss remains recorded as unconfirmed; it does not
 permanently force exit failure after its connection/registration is gone and
 local cleanup is complete. Do not retroactively describe it as accepted detach.
+This includes a connection that its session daemon ended before the client sent
+any Leave, even when the monitor hears of it only after shutdown has begun
+([#2143](https://github.com/jackgeek/climon2/issues/2143)), but not while a Kill
+of that session is unanswered or its answer was lost.
 A live or possibly active connection closed during this shutdown without a
 confirmed required Leave makes this exit fail.
 
@@ -408,7 +585,7 @@ manual screenshots or assertions about this documentation:
   shared failure, signals and repeated shutdown with truthful exit outcomes.
 - Identity-safe default-Cancel Delete, completion racing with confirmation,
   duplicate suppression, kill rejection/indeterminate outcome, cleanup before
-  dismissal, no same-run rediscovery and non-acquiring selection fallback.
+  dismissal, no same-run rediscovery and a selection fallback that takes control.
 - Kept-session creation acknowledgement and zero-client survival before/after
   attachment loss; command completion and existing CLI kill of kept sessions.
   Delivered as HDL-01 evidence in the daemon's lifecycle tests and the packaged

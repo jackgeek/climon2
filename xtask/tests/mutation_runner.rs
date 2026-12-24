@@ -42,7 +42,10 @@ esac
 case " $* " in
     *" --no-run "*)
         printf 'build-%s %s\n' "$stage" "$*" >> "$MUTATION_RUNNER_JOURNAL"
-        if [ "build-$stage" = "$MUTATION_RUNNER_FAILURE" ]; then exit 1; fi
+        if [ "build-$stage" = "$MUTATION_RUNNER_FAILURE" ]; then
+            echo 'error: could not compile `example` (lib) due to 1 previous error'
+            exit 101
+        fi
         exit 0
         ;;
 esac
@@ -62,6 +65,9 @@ if [ "$stage" = "$MUTATION_RUNNER_FAILURE" ]; then exit 1; fi
 
 /// Where the mutator puts a worker overlay holding one private mutated source.
 const OVERLAY: &str = "target/mutation-workers/run-proof/worker-0";
+
+/// Where that worker's build is between two mutants' runs.
+const KEPT: &str = "target/mutation-workers/run-proof/kept-worker-0/build";
 
 /// The timeout of a stage that must end within it: minutes, which no machine is slow
 /// enough to use up (#1191).
@@ -690,7 +696,7 @@ fn a_mutants_run_records_the_stage_that_killed_it_or_that_none_did() {
     let timed = [("--lib", MINUTES), ("--test terminal", MINUTES)];
     for (failure, end) in [
         ("none", "passed"),
-        ("build-unit", "killed build --lib exit 1"),
+        ("build-unit", "killed build --lib exit 101"),
         ("integration", "killed test --test terminal exit 1"),
     ] {
         let fixture = Fixture::new()
@@ -795,7 +801,7 @@ fn files_that_come_and_go_in_the_warm_builds_tmp_do_not_reach_the_copy() {
         .with("VANISHING", scratch.to_str().unwrap())
         .with_cp(&stand_in);
     let (run, lines) = fixture.recorded_keeping(|| {
-        let copy = root.join(OVERLAY).join("target/mutation-tests");
+        let copy = root.join(KEPT);
         assert_eq!(
             fs::read_to_string(copy.join("cache-proof")).unwrap(),
             "unchanged baseline"
@@ -1186,7 +1192,7 @@ fn a_failed_stage_build_kills_the_mutant_without_running_tests() {
         .with("MUTATION_RUNNER_FAILURE", "build-unit")
         .timeouts(&[("--lib", MINUTES)]);
     let run = fixture.run(&fixture.workspace(OVERLAY));
-    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    assert_eq!(run.status.code(), Some(101), "{}", run.output);
     assert_eq!(run.stages(), ["build-unit"]);
 }
 

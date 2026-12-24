@@ -30,6 +30,8 @@ mod abi;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[path = "library/accounting.rs"]
 mod accounting;
+#[path = "library/clock.rs"]
+mod clock;
 #[path = "library/faults.rs"]
 mod faults;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]

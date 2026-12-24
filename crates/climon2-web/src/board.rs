@@ -4,7 +4,7 @@
 //! the newest is kept, and each side holds the lock for no longer than it
 //! takes to swap a pointer, so neither a browser nor their number slows
 //! the library's thread.
-use crate::socket::MESSAGE_MOST;
+use crate::{showing::Exchange, socket::MESSAGE_MOST};
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex, PoisonError,
@@ -80,11 +80,13 @@ pub(crate) fn fitted(text: &str) -> String {
     cut + "…"
 }
 
-/// Where the newest [`Shown`] is.
+/// Where the newest [`Shown`] is, and where each web view and the
+/// library's thread leave each other what that web view shows.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Board {
     newest: Arc<Mutex<Arc<Shown>>>,
     left: Arc<AtomicBool>,
+    lines: Exchange,
 }
 
 impl Board {
@@ -98,6 +100,12 @@ impl Board {
     pub(crate) fn newest(&self) -> Arc<Shown> {
         let newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(&newest)
+    }
+
+    /// Where the web views ask for their sessions, which every clone of
+    /// the board shares.
+    pub(crate) fn lines(&self) -> &Exchange {
+        &self.lines
     }
 
     /// Nothing newer comes: the library's thread has ended.
@@ -152,6 +160,9 @@ pub(crate) mod tests {
         assert!(!board.is_left());
         put.leave();
         assert!(board.is_left());
+        // What a web view asks on one clone is heard on the other.
+        let _line = board.lines().line(crate::showing::tests::VIEWED);
+        assert_eq!(put.lines().asked().len(), 1);
     }
 
     /// `monitor` says how far the start is, what went wrong and how many

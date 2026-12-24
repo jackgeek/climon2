@@ -1,0 +1,838 @@
+//! The monitor library as the web views' sessions are asked of it
+//! ([`Sessions`]): each web view is a holder that takes nothing from
+//! anyone by coming back ([`Returning::Retake`]) and takes control when
+//! its user chooses a session (ADR 0019). What a web view reports of
+//! itself is what the library is answered for its holder
+//! ([`Consumer`]); for a holder that is no web view's, nothing is
+//! painted, focused or placed.
+use super::{
+    View,
+    library::{
+        self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
+        Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
+    },
+    reference,
+    saving::Saves,
+    viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
+};
+use crate::{
+    annotating::Save,
+    asked::{Answer, Code, Refusal},
+    showing::{Kind, Presence},
+};
+use climon2_core::protocol::TerminalSize;
+
+/// The monitor, and what it said of its sessions that the web views have
+/// not heard yet.
+pub(super) struct Stepped {
+    pub(super) monitor: Monitor,
+    heard: Vec<Heard>,
+    /// The saves of annotations that wait for the monitor's answer.
+    pub(super) saves: Saves<HolderId>,
+}
+
+impl Stepped {
+    pub(super) fn new(monitor: Monitor) -> Self {
+        Self {
+            monitor,
+            heard: Vec::new(),
+            saves: Saves::default(),
+        }
+    }
+
+    /// Keeps what `events` say of a session's bytes, and what they answer
+    /// to a save of annotations. The other events are about what no web
+    /// view has yet: a toast, a bell, a copy.
+    fn hears(&mut self, events: Vec<Event>) {
+        for event in events {
+            match event {
+                Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+                other => self.heard.extend(of_bytes(other)),
+            }
+        }
+    }
+
+    /// The listed session with the session reference `session`.
+    fn listed(&self, session: &str) -> Option<SessionAt> {
+        let mut ids = self.monitor.rows().into_iter().map(|row| row.id);
+        ids.find(|id| reference(id) == session)
+    }
+
+    /// Asks `action` of the monitor for `holder`.
+    fn acts(&mut self, holder: HolderId, action: Action, views: &Viewers<HolderId>) -> Vec<Event> {
+        self.monitor.act_for(holder, action, System.now(), views)
+    }
+}
+
+/// What `event` says of a session's bytes, if it is about them.
+fn of_bytes(event: Event) -> Option<Heard> {
+    match event {
+        Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
+        Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
+        Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
+        _ => None,
+    }
+}
+
+/// A restoration of the library's, as the web views are given it.
+fn restored(
+    restoration: Result<library::Restoration, library::Unrestored>,
+) -> Result<Restored, Unrestored> {
+    match restoration {
+        Ok(restoration) => Ok(Restored {
+            size: (restoration.cols, restoration.rows),
+            bytes: restoration.bytes,
+            older_omitted: restoration.older_omitted,
+        }),
+        Err(library::Unrestored::Nothing) => Err(Unrestored::Nothing),
+        Err(library::Unrestored::TooLarge { .. }) => Err(Unrestored::TooLarge),
+    }
+}
+
+/// What the library is asked to do with input of `kind`: only keys are
+/// ever kept for a session.
+fn drive(kind: Kind, bytes: Vec<u8>) -> Drive {
+    match kind {
+        Kind::Keys => Drive::Input(bytes),
+        Kind::Pointer => Drive::Pointer(bytes),
+    }
+}
+
+/// The answer to a paste after which the library said `events`, and what
+/// they say besides: it is not available when the library sent nothing of
+/// it.
+fn pasted(events: Vec<Event>) -> (Answer, Vec<Event>) {
+    let mut answer = Ok(());
+    let mut others = Vec::new();
+    for event in events {
+        match event {
+            Event::Unsent(_) => answer = Err(refusal(Code::Unavailable)),
+            other => others.push(other),
+        }
+    }
+    (answer, others)
+}
+
+fn refusal(code: Code) -> Refusal {
+    Refusal { code, text: None }
+}
+
+impl Sessions for Stepped {
+    type Holder = HolderId;
+
+    fn join(&mut self) -> HolderId {
+        self.monitor.join(Returning::Retake)
+    }
+
+    fn part(&mut self, holder: HolderId) {
+        self.monitor.part(holder);
+        self.saves.parted(holder);
+    }
+
+    fn lapse(&mut self, holder: HolderId) {
+        self.monitor.lapse(holder);
+        self.saves.parted(holder);
+    }
+
+    /// A session that is not listed is gone. Any other is the web view's
+    /// from now on: one that another web view shows is taken from it
+    /// (`shared`), since the library refuses a choice to no holder that
+    /// is there.
+    fn select(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> Answer {
+        let id = self.listed(session).ok_or(refusal(Code::Gone))?;
+        let events = self.acts(holder, Action::Choose(Choice::Select(id)), views);
+        self.hears(events);
+        Ok(())
+    }
+
+    fn take(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, Action::Drive(Drive::TakeControl), views);
+        self.hears(events);
+    }
+
+    fn resize(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, Action::Drive(Drive::Resize), views);
+        self.hears(events);
+    }
+
+    fn typed(&mut self, holder: HolderId, kind: Kind, bytes: Vec<u8>, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, Action::Drive(drive(kind, bytes)), views);
+        self.hears(events);
+    }
+
+    /// The library brackets the paste and gives it to the session as that
+    /// takes it. One that comes while the one before still goes is refused.
+    fn paste(&mut self, holder: HolderId, bytes: Vec<u8>, views: &Viewers<HolderId>) -> Answer {
+        let taking = self.monitor.taking_for(holder, views);
+        taking.ok_or(refusal(Code::Unavailable))?;
+        let events = self.acts(holder, Action::Drive(Drive::PasteWhole(bytes)), views);
+        let (answer, others) = pasted(events);
+        self.hears(others);
+        answer
+    }
+
+    /// A session that is not listed is gone. Any other is asked of the
+    /// library, whichever session the web view selected and whoever
+    /// controls it: the library answers when it cannot be changed now.
+    fn save(&mut self, holder: HolderId, save: Save, views: &Viewers<HolderId>) {
+        let Some(id) = self.listed(&save.session) else {
+            return self.saves.answers(holder, Err(refusal(Code::Gone)));
+        };
+        self.saves.awaits(holder, id.clone(), save.change.clone());
+        let events = self.acts(holder, Action::Annotate(id, save.change), views);
+        self.hears(events);
+    }
+
+    fn saved(&mut self) -> Vec<(HolderId, Answer)> {
+        self.saves.take()
+    }
+
+    /// One step, and the frame after it. A save of a session that is
+    /// listed no longer is over.
+    fn step(&mut self, views: &Viewers<HolderId>) {
+        let events = self.monitor.step(&System, views);
+        self.hears(events);
+        let monitor = &self.monitor;
+        let listed = || monitor.rows().into_iter().map(|row| row.id).collect();
+        self.saves.lists(listed);
+        self.seen(views);
+    }
+
+    /// A frame as the web views present it now: no session takes input or
+    /// is viewed before the library heard that its picture is drawn.
+    fn seen(&mut self, views: &Viewers<HolderId>) {
+        self.monitor.frame(System.now(), views);
+        let events = self.monitor.painted(views);
+        self.hears(events);
+    }
+
+    fn heard(&mut self) -> Vec<Heard> {
+        std::mem::take(&mut self.heard)
+    }
+
+    fn standing(&self, holder: HolderId) -> Standing {
+        let rows = self.monitor.rows();
+        let Some(session) = self.monitor.session_for(holder, &rows) else {
+            return Standing::default();
+        };
+        let shape = Shape::of(session.control, &session.canvas);
+        let authority = self.monitor.authority_for(holder);
+        shape.stands(reference(session.id), authority)
+    }
+
+    fn restoration(&mut self, holder: HolderId, budget: usize) -> Result<Restored, Unrestored> {
+        let id = self.monitor.selected_for(holder).cloned();
+        let id = id.ok_or(Unrestored::Nothing)?;
+        restored(self.monitor.restoration(&id, budget))
+    }
+}
+
+/// What a selected session's canvas shows, and the control this web
+/// monitor has of it.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Shape {
+    /// The session's own screen, or none yet, under this control.
+    Screen(Option<Control>),
+    /// Somebody else controls it, or another web view shows it: no
+    /// content of it, and whether it was taken from this one.
+    Placeholder(Placeholder),
+    /// What was kept of a session that is not connected, and what its
+    /// recovery says.
+    Kept(Option<String>),
+    /// No terminal content, and what its row says.
+    Nothing(String),
+}
+
+/// Each control, with the protocol's word for it.
+const CONTROLS: [(Control, &str); 5] = [
+    (Control::Acquiring, "acquiring"),
+    (Control::Restoring, "restoring"),
+    (Control::Controlling, "controlling"),
+    (Control::NotControlling, "not_controlling"),
+    (Control::Ended, "history"),
+];
+
+/// What the take control screen says of a session, in the words of the
+/// terminal interface's placeholder (owner's decision on #1455, item 6):
+/// that it is viewed elsewhere once another client or web view took it
+/// from this one, and otherwise only that it is not controlled here.
+fn placeholder(says: Placeholder) -> &'static str {
+    match says {
+        Placeholder::TakenOver => "This session is being viewed elsewhere.",
+        Placeholder::NotControlled => "This session is not controlled here.",
+    }
+}
+
+/// What a session's recovery says in its place.
+fn recovering(recovery: &library::Recovery) -> String {
+    library::diagnostic(recovery).to_owned()
+}
+
+/// The control that the library labels `label`.
+fn labelled(label: &str) -> Option<Control> {
+    let mut controls = CONTROLS.iter().map(|(control, _)| *control);
+    controls.find(|control| control.label() == label)
+}
+
+/// The protocol's word for `control`.
+fn word(control: Control) -> Option<&'static str> {
+    let found = CONTROLS.iter().find(|(each, _)| *each == control);
+    found.map(|(_, word)| *word)
+}
+
+/// What a web view draws of a session's own screen under `control`: it
+/// is live while its command runs, and history once it ended.
+fn drawn(control: Option<Control>) -> &'static str {
+    match control {
+        Some(Control::Ended) => "history",
+        _ => "live",
+    }
+}
+
+impl Shape {
+    /// The shape of a session that the library labels `control` and whose
+    /// canvas is `canvas`.
+    pub(super) fn of(control: &str, canvas: &Canvas<'_>) -> Self {
+        match canvas {
+            Canvas::Placeholder(says) => Self::Placeholder(*says),
+            Canvas::NoContent(status, _) => Self::Nothing((*status).to_owned()),
+            screen => Self::screened(control, screen),
+        }
+    }
+
+    /// The shape of a session whose canvas `canvas` is a screen: what was
+    /// kept of one that is not connected, or its own, live or not there
+    /// yet, under the control the library labels `control`.
+    fn screened(control: &str, canvas: &Canvas<'_>) -> Self {
+        match canvas {
+            Canvas::Retained(_, recovery) => Self::Kept(recovery.map(recovering)),
+            _ => Self::Screen(labelled(control)),
+        }
+    }
+
+    /// What the protocol's `selection` says of it: what is drawn in the
+    /// session's place, its control state, and what to say there. What
+    /// was kept of a session that is not connected is history. Showing
+    /// history comes with a later ticket: so far it is only said.
+    fn says(&self) -> (&'static str, Option<&'static str>, Option<String>) {
+        match self {
+            Self::Screen(control) => (drawn(*control), control.and_then(word), None),
+            Self::Kept(says) => ("history", Some("history"), says.clone()),
+            Self::Placeholder(says) => {
+                let says = placeholder(*says).to_owned();
+                ("placeholder", Some("not_controlling"), Some(says))
+            }
+            Self::Nothing(says) => ("empty", None, Some(says.clone())),
+        }
+    }
+
+    /// How the session `session` stands, when the web monitor's authority
+    /// over it is `authority`. Only a session that it controls with its
+    /// restoration ready has a control period to draw in.
+    pub(super) fn stands(self, session: String, authority: Option<Authority>) -> Standing {
+        let (view, control, message) = self.says();
+        let controlling = self == Self::Screen(Some(Control::Controlling));
+        let period = authority.filter(|_| controlling);
+        Standing {
+            session: Some(session),
+            view,
+            control,
+            message,
+            period: period.map(|authority| (authority.generation, authority.period)),
+            restoring: self == Self::Screen(Some(Control::Restoring)),
+        }
+    }
+}
+
+/// The library's word for how a web view presents its session.
+fn presence(presence: Presence) -> library::Presence {
+    match presence {
+        Presence::Covered => library::Presence::Covered,
+        Presence::Glanced => library::Presence::Glanced,
+        Presence::Viewed => library::Presence::Viewed,
+    }
+}
+
+/// One web view answers for its own holder. It shows no toast yet, so
+/// none has room and none covers its session.
+impl Consumer for Viewer<HolderId> {
+    fn presence(&self) -> library::Presence {
+        presence(Viewer::presence(self))
+    }
+
+    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
+        None
+    }
+
+    fn focused(&self) -> bool {
+        Viewer::focused(self)
+    }
+
+    fn size(&self) -> Option<TerminalSize> {
+        Viewer::size(self).map(|(cols, rows)| TerminalSize { cols, rows })
+    }
+
+    fn fits(&self, _: &Toast) -> bool {
+        false
+    }
+
+    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+        false
+    }
+}
+
+/// The web views answer each for its own holder. For any other holder,
+/// the one the monitor starts with among them, nothing is painted,
+/// focused or placed: the web monitor shows a session only in a web view.
+impl Consumer for Viewers<HolderId> {
+    fn view(&self, holder: HolderId) -> Option<&dyn Consumer> {
+        let mut viewers = self.views.values();
+        let viewer = viewers.find(|viewer| viewer.holder == holder)?;
+        Some(viewer)
+    }
+
+    fn presence(&self) -> library::Presence {
+        library::Presence::Covered
+    }
+
+    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
+        None
+    }
+
+    fn focused(&self) -> bool {
+        false
+    }
+
+    fn size(&self) -> Option<TerminalSize> {
+        None
+    }
+
+    fn fits(&self, _: &Toast) -> bool {
+        false
+    }
+
+    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // The monitor library as the web views' sessions are asked of it,
+    // against a monitor on a home of the test's own. That home lists one
+    // session whose daemon cannot be reached, so what needs a session that
+    // runs is proved at the Web layer (`climon2-e2e/tests/web_show.rs`).
+    // Each expectation is written from ADR 0011, ADR 0019 and the web view
+    // protocol's pages for `selection` and `session_select`.
+    use super::super::tests::{LOCAL, monitor, uncertain};
+    use super::*;
+    use crate::showing::{Ask, Exchange, Line, Request, tests::VIEWED};
+    use climon2_test_term::give_up;
+    use serde_json::{Value, json};
+
+    /// A monitor that lists its one session, its web views, and where they
+    /// ask.
+    struct Stood {
+        _folder: tempfile::TempDir,
+        stepped: Stepped,
+        views: Viewers<HolderId>,
+        exchange: Exchange,
+    }
+
+    impl Stood {
+        fn new() -> Self {
+            let (folder, monitor) = monitor(uncertain);
+            let mut stood = Self {
+                _folder: folder,
+                stepped: Stepped::new(monitor),
+                views: Viewers::new(4096),
+                exchange: Exchange::default(),
+            };
+            give_up::wait_for("the session to be listed", || {
+                stood.turn();
+                let listed = !stood.stepped.monitor.rows().is_empty();
+                (listed && stood.stepped.monitor.starting().is_none()).then_some(())
+            });
+            stood
+        }
+
+        fn turn(&mut self) {
+            self.views.turn(&mut self.stepped, &self.exchange);
+        }
+
+        /// What `line` is answered when it chooses `session`.
+        fn chooses(&mut self, line: &Line, session: &str) -> Answer {
+            line.ask(Ask::Request(Request::Select(session.to_owned())));
+            self.turn();
+            line.answer().unwrap()
+        }
+    }
+
+    /// A web view is a holder of the monitor's from its `hello` until it
+    /// is gone. It chooses a listed session by its session reference, and
+    /// one that is not listed is gone.
+    #[test]
+    fn wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view() {
+        let mut stood = Stood::new();
+        // The monitor's own holder shows nothing, and is no web view's.
+        assert_eq!(stood.stepped.monitor.holders(), [HolderId::SOLE]);
+        let first = stood.exchange.line(VIEWED);
+        stood.turn();
+        assert_eq!(stood.stepped.monitor.holders().len(), 2);
+        assert_eq!(stood.chooses(&first, "0000"), Err(refusal(Code::Gone)));
+        assert_eq!(first.selection(), crate::showing::NO_SELECTION);
+        assert_eq!(stood.chooses(&first, LOCAL), Ok(()));
+        let told: Value = serde_json::from_str(&first.selection()).unwrap();
+        let selection = json!({
+            "type": "selection", "session": LOCAL, "view": "empty", "control": null,
+            "message": "Unavailable", "older_omitted": false,
+        });
+        assert_eq!(told, selection);
+        assert_eq!(first.next(usize::MAX), None, "nothing of it is drawn");
+
+        // A session that is not connected is nobody's: another web view
+        // is told the same of it.
+        let second = stood.exchange.line(VIEWED);
+        assert_eq!(stood.chooses(&second, LOCAL), Ok(()));
+        assert_eq!(second.selection(), first.selection());
+        assert_eq!(stood.stepped.monitor.holders().len(), 3);
+        drop(first);
+        stood.turn();
+        assert_eq!(stood.stepped.monitor.holders().len(), 2);
+        let holder = stood.stepped.monitor.holders()[1];
+        assert!(
+            stood.stepped.monitor.selected_for(holder).is_some(),
+            "the second stays"
+        );
+    }
+
+    /// Each web view answers the library for its own holder with what it
+    /// reported, covered while it has drawn nothing. For a holder that is
+    /// no web view's nothing is painted, focused or placed, and no toast
+    /// has room anywhere.
+    #[test]
+    fn a_web_view_answers_for_its_own_holder_and_nobody_for_any_other() {
+        let mut stood = Stood::new();
+        let _line = stood.exchange.line(VIEWED);
+        stood.turn();
+        let holder = stood.stepped.monitor.holders()[1];
+        let toast = Toast {
+            kind: climon2_monitor::toast::Kind::Notice,
+            session: None,
+            label: "A notice".to_owned(),
+            detail: None,
+        };
+        let views = &stood.views;
+        assert!(views.view(HolderId::SOLE).is_none());
+        let view = views.view(holder).unwrap();
+        assert_eq!(view.presence(), library::Presence::Covered);
+        assert!(view.focused());
+        assert_eq!(view.size(), Some(TerminalSize { cols: 80, rows: 24 }));
+        let nobody: &dyn Consumer = views;
+        assert_eq!(nobody.presence(), library::Presence::Covered);
+        assert!(!nobody.focused());
+        assert_eq!(nobody.size(), None);
+        for consumer in [view, nobody] {
+            assert_eq!(consumer.highlighted(&[]), None);
+            assert!(!consumer.fits(&toast), "it has no room for a toast");
+            assert!(!consumer.obscures(&toast, None));
+            assert!(!consumer.obscures(&toast, Some((80, 24))));
+        }
+        let words = [Presence::Covered, Presence::Glanced, Presence::Viewed].map(presence);
+        let library = [
+            library::Presence::Covered,
+            library::Presence::Glanced,
+            library::Presence::Viewed,
+        ];
+        assert_eq!(words, library);
+    }
+
+    /// A session that is not connected has nothing to restore, as has a
+    /// holder that selected nothing. What the monitor says of a session's
+    /// bytes is kept in order until it is asked for, by the session's
+    /// reference, and nothing else is.
+    #[test]
+    fn what_the_monitor_says_of_a_sessions_bytes_is_heard_once() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        stood.turn();
+        let holder = stood.stepped.monitor.holders()[1];
+        assert_eq!(
+            stood.stepped.restoration(holder, 4096),
+            Err(Unrestored::Nothing)
+        );
+        let nowhere = Standing {
+            session: None,
+            view: "none",
+            control: None,
+            message: None,
+            period: None,
+            restoring: false,
+        };
+        assert_eq!(stood.stepped.standing(holder), nowhere);
+        assert_eq!(stood.chooses(&line, LOCAL), Ok(()));
+        assert_eq!(
+            stood.stepped.restoration(holder, 4096),
+            Err(Unrestored::Nothing)
+        );
+        let id = stood.stepped.monitor.rows()[0].id.clone();
+        stood.stepped.hears(vec![
+            Event::Presentation(id.clone(), b"bytes".to_vec()),
+            Event::Selected,
+            Event::Superseded(id.clone()),
+            Event::Unsent(id),
+        ]);
+        let heard = [
+            Heard::Bytes(LOCAL.to_owned(), b"bytes".to_vec()),
+            Heard::Superseded(LOCAL.to_owned()),
+            Heard::Unsent(LOCAL.to_owned()),
+        ];
+        assert_eq!(stood.stepped.heard(), heard);
+        assert_eq!(stood.stepped.heard(), []);
+    }
+
+    /// A paste into a session that takes no input is not available. That
+    /// one is typed, bracketed as its program asked, is proved at the Web
+    /// layer.
+    #[test]
+    fn wterm_05_a_session_that_takes_no_input_takes_no_paste() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        assert_eq!(stood.chooses(&line, LOCAL), Ok(()));
+        let holder = stood.stepped.monitor.holders()[1];
+        let pasted = stood.stepped.paste(holder, b"text".to_vec(), &stood.views);
+        assert_eq!(pasted, Err(refusal(Code::Unavailable)));
+        assert_eq!(stood.stepped.heard(), []);
+    }
+
+    /// A paste is refused when the library could not send it, which its
+    /// answer says and nothing else does. What else came is still heard.
+    #[test]
+    fn wterm_06_a_paste_that_the_library_cannot_send_is_refused() {
+        let stood = Stood::new();
+        let id = stood.stepped.monitor.rows()[0].id.clone();
+        let other = || vec![Event::Selected];
+        let unsent = [vec![Event::Unsent(id)], other()].concat();
+        let refused = Err(refusal(Code::Unavailable));
+        assert_eq!(pasted(unsent), (refused, other()));
+        assert_eq!(pasted(other()), (Ok(()), other()));
+    }
+
+    /// How a session stands for its web view, by what its canvas shows
+    /// and the control this web monitor has of it (the protocol's
+    /// `selection`). Only a session that this web monitor controls with
+    /// its restoration ready has a control period to draw in.
+    #[test]
+    fn wterm_04_only_a_controlled_session_has_a_period_to_draw_in() {
+        let authority = Authority {
+            generation: 7,
+            period: 3,
+            restoration: 9,
+        };
+        let stands = |shape: Shape| shape.stands("0b7c".to_owned(), Some(authority));
+        let said = |shape: Shape| {
+            let stands = stands(shape);
+            assert_eq!(stands.session.as_deref(), Some("0b7c"));
+            (stands.view, stands.control, stands.message)
+        };
+        let screen = |control| Shape::Screen(Some(control));
+        assert_eq!(said(Shape::Screen(None)), ("live", None, None));
+        assert_eq!(
+            said(screen(Control::Acquiring)),
+            ("live", Some("acquiring"), None)
+        );
+        assert_eq!(
+            said(screen(Control::Restoring)),
+            ("live", Some("restoring"), None)
+        );
+        assert_eq!(
+            said(screen(Control::Controlling)),
+            ("live", Some("controlling"), None)
+        );
+        let not = Some("not_controlling");
+        assert_eq!(said(screen(Control::NotControlling)), ("live", not, None));
+        let taken = Shape::Placeholder(Placeholder::TakenOver);
+        let elsewhere = Some("This session is being viewed elsewhere.".to_owned());
+        assert_eq!(said(taken), ("placeholder", not, elsewhere));
+        let unheld = Shape::Placeholder(Placeholder::NotControlled);
+        let not_here = Some("This session is not controlled here.".to_owned());
+        assert_eq!(said(unheld), ("placeholder", not, not_here));
+        let history = Some("history");
+        assert_eq!(said(screen(Control::Ended)), ("history", history, None));
+        assert_eq!(said(Shape::Kept(None)), ("history", history, None));
+        let lost = "Connection lost".to_owned();
+        assert_eq!(
+            said(Shape::Kept(Some(lost.clone()))),
+            ("history", history, Some(lost.clone()))
+        );
+        assert_eq!(
+            said(Shape::Nothing(lost.clone())),
+            ("empty", None, Some(lost))
+        );
+
+        let controlled = stands(screen(Control::Controlling));
+        assert_eq!(controlled.period, Some((7, 3)));
+        assert!(!controlled.restoring);
+        let unheld = Shape::Screen(Some(Control::Controlling)).stands(String::new(), None);
+        assert_eq!(unheld.period, None);
+        let restoring = stands(screen(Control::Restoring));
+        assert_eq!((restoring.period, restoring.restoring), (None, true));
+        for shape in [
+            Shape::Screen(None),
+            screen(Control::Acquiring),
+            screen(Control::NotControlling),
+            screen(Control::Ended),
+            Shape::Placeholder(Placeholder::TakenOver),
+            Shape::Placeholder(Placeholder::NotControlled),
+            Shape::Kept(None),
+            Shape::Nothing(String::new()),
+        ] {
+            let stands = stands(shape);
+            assert_eq!(
+                (stands.period, stands.restoring),
+                (None, false),
+                "{stands:?}"
+            );
+        }
+        // Each control is known by the label the library gives it.
+        let labels = CONTROLS.map(|(control, _)| control.label());
+        let known = [
+            "Acquiring",
+            "Restoring",
+            "Controlling",
+            "Not controlling",
+            "Ended",
+        ];
+        assert_eq!(labels, known);
+        assert_eq!(
+            known.map(labelled),
+            CONTROLS.map(|(control, _)| Some(control))
+        );
+        assert_eq!(labelled("Unknown"), None);
+    }
+
+    /// A session's shape is its canvas: its own screen, or none yet,
+    /// under the control the library names; the placeholder; or no
+    /// content, with what its row says.
+    #[test]
+    fn a_sessions_shape_is_what_its_canvas_shows() {
+        for says in [Placeholder::TakenOver, Placeholder::NotControlled] {
+            let placeholder = Canvas::Placeholder(says);
+            assert_eq!(
+                Shape::of("Not controlling", &placeholder),
+                Shape::Placeholder(says)
+            );
+        }
+        let nothing = Shape::Nothing("Starting".to_owned());
+        let starting = Canvas::NoContent("Starting", None);
+        assert_eq!(Shape::of("Not controlling", &starting), nothing);
+        let acquiring = Shape::Screen(Some(Control::Acquiring));
+        assert_eq!(Shape::of("Acquiring", &Canvas::Nothing), acquiring);
+        assert_eq!(Shape::of("", &Canvas::Nothing), Shape::Screen(None));
+        let rejected = library::Recovery::Rejected("Rejected by the test".to_owned());
+        assert_eq!(recovering(&rejected), "Rejected by the test");
+    }
+
+    /// A save is answered once, whichever session its web view selected:
+    /// `gone` for a session that is not listed, and for one whose
+    /// annotations cannot be changed now what the library says of it, as
+    /// the session's row says it too. A web view that is gone is answered
+    /// nothing.
+    #[test]
+    fn a_save_is_answered_once_whatever_its_web_view_shows() {
+        use crate::annotating::Save;
+        use library::annotations::{Change, Color};
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        let save = |session: &str| {
+            let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
+            let session = session.to_owned();
+            Ask::Request(Request::Save(Save { session, change }))
+        };
+        let not_connected = || {
+            Err(Refusal {
+                code: Code::Unavailable,
+                text: Some("Not connected".to_owned()),
+            })
+        };
+        // It selected nothing.
+        line.ask(save("0000"));
+        stood.turn();
+        assert_eq!(line.answer(), Some(Err(refusal(Code::Gone))));
+        line.ask(save(LOCAL));
+        stood.turn();
+        assert_eq!(line.answer(), Some(not_connected()));
+        stood.turn();
+        assert_eq!(line.answer(), None, "it is answered once");
+        // It selected the session.
+        assert_eq!(stood.chooses(&line, LOCAL), Ok(()));
+        line.ask(save(LOCAL));
+        stood.turn();
+        assert_eq!(line.answer(), Some(not_connected()));
+        // One that is gone before its answer is left none, and the next
+        // web view is not answered in its place.
+        line.ask(save("0000"));
+        drop(line);
+        let next = stood.exchange.line(VIEWED);
+        stood.turn();
+        assert_eq!(next.answer(), None);
+        assert_eq!(stood.stepped.saved(), []);
+    }
+
+    /// A web view that is away waits for no answer: the one that comes to
+    /// its save is given to nobody, and another web view that waits for the
+    /// same change has its own.
+    #[test]
+    fn a_web_view_that_is_away_waits_for_no_save() {
+        use library::annotations::{Annotated, Change, Color};
+        let mut stood = Stood::new();
+        let id = stood.stepped.monitor.rows()[0].id.clone();
+        let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
+        let away = stood.stepped.join();
+        let stays = stood.stepped.join();
+        for holder in [away, stays] {
+            let saves = &mut stood.stepped.saves;
+            saves.awaits(holder, id.clone(), change.clone());
+        }
+        stood.stepped.lapse(away);
+        let result = Ok(());
+        let saved = Event::Annotations(id, Annotated::Saved { change, result });
+        stood.stepped.hears(vec![saved]);
+        assert_eq!(stood.stepped.saved(), [(stays, Ok(()))]);
+    }
+
+    /// A restoration of the library's is handed on with its size, and
+    /// why there is none is said as it is. Only keys are asked of the
+    /// library as input that it keeps.
+    #[test]
+    fn what_the_library_answers_is_handed_on_as_it_is() {
+        let restoration = library::Restoration {
+            cols: 90,
+            rows: 20,
+            bytes: b"bytes".to_vec(),
+            older_omitted: true,
+        };
+        let handed = Restored {
+            size: (90, 20),
+            bytes: b"bytes".to_vec(),
+            older_omitted: true,
+        };
+        assert_eq!(restored(Ok(restoration)), Ok(handed));
+        let nothing = Err(library::Unrestored::Nothing);
+        assert_eq!(restored(nothing), Err(Unrestored::Nothing));
+        let large = library::Unrestored::TooLarge {
+            needed: 9,
+            budget: 8,
+        };
+        assert_eq!(restored(Err(large)), Err(Unrestored::TooLarge));
+
+        assert_eq!(
+            drive(Kind::Keys, b"k".to_vec()),
+            Drive::Input(b"k".to_vec())
+        );
+        assert_eq!(
+            drive(Kind::Pointer, b"m".to_vec()),
+            Drive::Pointer(b"m".to_vec())
+        );
+    }
+}

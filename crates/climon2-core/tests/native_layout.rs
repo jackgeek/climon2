@@ -547,6 +547,7 @@ fn assertions() -> Assertions {
         DIAGNOSTIC,
         CLIPBOARD,
         ANNOTATIONS,
+        LAST_SCREEN_BEGIN,
         ATTACH,
         TAKE_CONTROL,
         HAND_BACK,

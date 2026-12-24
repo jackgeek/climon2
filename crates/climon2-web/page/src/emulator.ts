@@ -1,0 +1,178 @@
+// The terminal that draws a session: xterm.js, unmodified, set up so that it
+// draws cells and does nothing else (ADR 0012, ADR 0021). Nothing it knows
+// is read back but what the user typed and where in its history the user is.
+//
+// The session daemon answers what a program asks its terminal. So this one
+// answers nothing: each question it would answer is dropped as it is read,
+// and so is what it says of the keyboard focus, which the web monitor hears
+// in a `report`.
+//
+// The web monitor sends text and cell control and nothing else. This is the
+// second layer behind it: given anything else all the same, it draws the
+// text around it and does no more. It takes up no string, so it tells no
+// title and makes no text a link, and it would open no link. As xterm.js
+// comes it performs no window operation, and it is given no addon that
+// copies, shows an image or finds addresses in text.
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { Terminal } from "@xterm/xterm";
+import { Alternate } from "./alternate";
+import { type Place, Reading } from "./reading";
+import type { Screen } from "./showing";
+import { KEYS, type Kind, POINTER } from "./typed";
+
+/** The font of the page's stylesheet, and its size in CSS pixels. */
+export const FONT = '"JetBrains Mono"';
+export const FONT_SIZE = 15;
+
+/**
+ * How many rows of history it holds: the most that `history.max_rows` can
+ * have the web monitor keep of a session.
+ */
+const HISTORY = 100_000;
+
+/** The control sequences that ask the terminal something: attributes, status, a mode. */
+const QUESTIONS = [
+  { final: "c" },
+  { prefix: ">", final: "c" },
+  { final: "n" },
+  { prefix: "?", final: "n" },
+  { intermediates: "$", final: "p" },
+  { prefix: "?", intermediates: "$", final: "p" },
+];
+/**
+ * The operating-system commands that xterm.js has a use for. Each is dropped:
+ * a title (0 to 2), a link (8), and a colour, asked for or set (4, 10 to 12)
+ * or put back (104, 110 to 112). It has no use for any other string.
+ */
+const COMMANDS = [0, 1, 2, 4, 8, 10, 11, 12, 104, 110, 111, 112];
+/** What xterm.js asks before it opens a link. No text is one, and this opens nothing. */
+const NO_LINKS = { activate: () => {} };
+
+/** Ends whatever sequence or character the terminal is in the middle of. */
+const CANCEL = Uint8Array.of(0x18);
+const HIDE_CURSOR = "\x1b[?25l";
+
+/** What it says when the keyboard focus comes and goes. */
+const FOCUS = ["\x1b[I", "\x1b[O"];
+/** A mouse report in the form that has no limit on the size. No key makes one. */
+const REPORT = /^\x1b\[<\d+;\d+;\d+[Mm]$/;
+
+/** What becomes of what the user does in the terminal. */
+export type User = {
+  /** The user typed `input`, or the mouse reported it. */
+  typed(kind: Kind, input: Uint8Array): void;
+  /** The user pasted `text`, which has at least one character. */
+  pasted(text: string): void;
+  /** The user is at another place of the session. */
+  reads(place: Place): void;
+};
+
+export class Emulator implements Screen {
+  readonly terminal: Terminal;
+  /** Where in the session's history the user is, and what moves them there. */
+  readonly reading: Reading;
+  /** What the wheel and a finger do over the alternate screen. */
+  readonly alternate: Alternate;
+
+  constructor(private readonly user: User) {
+    this.terminal = new Terminal({
+      // The one proposed interface used is the choice of character widths.
+      allowProposedApi: true,
+      altClickMovesCursor: false,
+      drawBoldTextInBrightColors: false,
+      fontFamily: `${FONT}, monospace`,
+      fontSize: FONT_SIZE,
+      linkHandler: NO_LINKS,
+      scrollback: HISTORY,
+      theme: { background: "#14161b" },
+    });
+    this.terminal.loadAddon(new Unicode11Addon());
+    this.terminal.unicode.activeVersion = "11";
+    this.reading = new Reading(this.terminal, HISTORY, (place) => this.user.reads(place));
+    this.alternate = new Alternate(this.terminal);
+    this.drawsOnly();
+    this.hears();
+  }
+
+  private drawsOnly(): void {
+    const { parser } = this.terminal;
+    const dropped = () => true;
+    for (const question of QUESTIONS) {
+      parser.registerCsiHandler(question, dropped);
+    }
+    for (const command of COMMANDS) {
+      parser.registerOscHandler(command, dropped);
+    }
+    parser.registerDcsHandler({ intermediates: "$", final: "q" }, dropped);
+    // A program that resets its terminal begins anew too. xterm.js resets.
+    parser.registerEscHandler({ final: "c" }, () => {
+      this.anew();
+      this.reading.clears();
+      return false;
+    });
+  }
+
+  private hears(): void {
+    const encoder = new TextEncoder();
+    this.terminal.onData((text) => {
+      if (!FOCUS.includes(text)) {
+        this.typed(REPORT.test(text) ? POINTER : KEYS, encoder.encode(text));
+      }
+    });
+    // The older form of a mouse report, whose characters are its bytes.
+    this.terminal.onBinary((text) => {
+      this.typed(POINTER, Uint8Array.from(text, (one) => one.charCodeAt(0)));
+    });
+  }
+
+  private typed(kind: Kind, input: Uint8Array): void {
+    this.reading.typed();
+    this.user.typed(kind, input);
+  }
+
+  /**
+   * The user pasted `text`. xterm.js would bracket it by itself, so it is
+   * told nothing. As typing does, this shows the newest output again.
+   */
+  pastes(text: string): void {
+    if (text) {
+      this.reading.typed();
+      this.reading.latest();
+      this.user.pasted(text);
+    }
+  }
+
+  /** Nothing that was set or done in the picture before counts any more. */
+  private anew(): void {
+    this.reading.begins();
+    this.alternate.begins();
+  }
+
+  begin(columns: number, rows: number, begun: () => void): void {
+    const { terminal } = this;
+    // What came before is drawn first, so that nothing of it comes after.
+    terminal.write(CANCEL, () => {
+      terminal.resize(columns, rows);
+      // A program sets these two as modes, and a reset leaves them.
+      terminal.options.convertEol = false;
+      terminal.options.cursorBlink = false;
+      // The reset tells where the user reads, which is the new picture's.
+      this.anew();
+      terminal.reset();
+      begun();
+    });
+  }
+
+  draw(bytes: Uint8Array, drawn: () => void): void {
+    this.terminal.write(bytes, () => {
+      this.reading.draws();
+      drawn();
+    });
+  }
+
+  blank(): void {
+    const { terminal } = this;
+    this.begin(terminal.cols, terminal.rows, () => {});
+    terminal.write(HIDE_CURSOR);
+  }
+}

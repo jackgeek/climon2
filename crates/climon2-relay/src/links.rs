@@ -492,8 +492,14 @@ impl Links {
 /// The Hello this relay states, under `name`: the longest record it
 /// accepts is `relay.limits.payload.wire_frame_bytes`, `largest`.
 fn largest(name: &str, largest: u32) -> Hello {
-    Hello::new(env!("CARGO_PKG_VERSION"), name, largest).expect("this release's Hello is valid")
+    Hello::new(env!("CARGO_PKG_VERSION"), name, largest)
+        .and_then(|hello| hello.listing(CAPABILITIES))
+        .expect("this release's Hello is valid")
 }
+
+/// The link capabilities this relay lists: `yield-v1`, which carries Yield
+/// and Retake (#1312; ADR 0019).
+const CAPABILITIES: [&str; 1] = [climon2_link::client::YIELD];
 
 impl Drop for Links {
     /// Every link closes as "relay stopping", and the listener closes once
@@ -607,6 +613,9 @@ fn connection(
         doing.turn("recording the link");
         held.lapsed(end, &doing);
         keep(end, relay, &mut held)?;
+        if let Link::Established(peer) = end.link() {
+            streams.carrying(&peer.shared);
+        }
         place.settled(held.key.is_some());
         doing.turn("advertising sessions");
         let next = advertise(end, &relay.sessions, &mut advertising);
@@ -643,9 +652,13 @@ fn connection(
     let waited = over(&end, relay, number, address);
     logs::link_lost(waited.as_deref(), noted.cause());
     forsaken(end.link(), relay, held.key);
+    // Every client is asked to part before the socket lingers: a Yield a
+    // client owes its session is with the library before a newer link of
+    // the same hub monitor, already up, can have a Retake answered late
+    // for want of it (#1312).
+    streams.close();
     wire.finish();
     held.counted(&end, &wire, relay);
-    streams.close();
     while !streams.idle() {
         running.still(streams.running());
         streams.serve(&mut Over, relay.clock.instant());
@@ -1053,6 +1066,16 @@ impl Randomness for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1312: the relay's Hello lists the `yield-v1` link capability, and
+    /// nothing else, with the name and the ceiling it is given.
+    #[test]
+    fn the_relays_hello_lists_the_yield_capability() {
+        let hello = largest("forge", 16_384);
+        let listed: Vec<&str> = hello.capabilities().iter().map(String::as_str).collect();
+        assert_eq!(listed, ["yield-v1"]);
+        assert_eq!((hello.name(), hello.largest_record()), ("forge", 16_384));
+    }
     use crate::advertise::{
         Found,
         tests::{id, live},
@@ -2411,6 +2434,82 @@ mod tests {
         let fake = crate::streams::tests::the_fake(0x22);
         destroyed(fake);
         assert!(fake.calls().contains(&"shutdown".to_owned()));
+    }
+
+    /// #1312: when a link ends, its clients are asked to part before its
+    /// socket is given the time to send what still waits, so a Yield a
+    /// client owes its session is with the client library first. A hub
+    /// monitor that lists `yield-v1` controls a session and drops its
+    /// link: the relay records the Yield before the counters it records
+    /// once the socket is done with. Once the Yield is answered the client
+    /// leaves.
+    #[test]
+    fn a_links_clients_part_before_its_socket_is_finished_with() {
+        use crate::streams::tests::{monitor_open, parting, plain, submits, the_fake};
+        crate::tests::everywhere();
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "yielder");
+        let hello = Hello::new("9.9.9", "yielder", LARGEST_RECORD).unwrap();
+        let hello = hello.listing([climon2_link::client::YIELD]).unwrap();
+        let identity = relay.identity.public();
+        let mut hub = HubEnd::dialling(Revisions::published(), own, identity, hello);
+        let before = relay.fed.started();
+        let (mut fed, mut asked, mut answered) = (false, false, false);
+        let on = |record| HubRecord { stream: 1, record };
+        let mut between = |hub: &mut HubEnd| {
+            if !fed && relay.fed.started() > before {
+                relay.fed.feed(Heard::Found(live(0x98, "vim")));
+                fed = true;
+            }
+            // The library answers Take control once it has it.
+            if asked && !answered && !submits(the_fake(0x98)).is_empty() {
+                let granted = plain(climon2_core::native::GRANTED);
+                the_fake(0x98).deliver(vec![parting::opened_with(parting::YIELD), granted]);
+                answered = true;
+            }
+            let mut next = Next::Wait;
+            for record in hub.records() {
+                next = Next::Step;
+                match record {
+                    RelayRecord::Advertisement(Advertisement::Session(_)) => {
+                        let open = OpenStream {
+                            session: id(0x98).bytes(),
+                            generation: 5,
+                            credit: 1 << 20,
+                        };
+                        hub.send(&on(HubStream::Open(open))).unwrap();
+                    }
+                    RelayRecord::Stream {
+                        stream: 1,
+                        record: RelayStream::Opened(_),
+                    } => {
+                        hub.send(&on(monitor_open())).unwrap();
+                        asked = true;
+                    }
+                    RelayRecord::Stream {
+                        stream: 1,
+                        record: RelayStream::Event(event),
+                    } if matches!(event.data, climon2_link::client::Data::Granted(_)) => {
+                        return Ok(Next::Stop);
+                    }
+                    _ => {}
+                }
+            }
+            Ok(next)
+        };
+        drive(&mut hub, &mut relay.dial(), &mut System, &mut between).unwrap();
+
+        let yielded = format!("session yielded as its link ended session={}", id(0x98));
+        let counters = "relay link counters hub=\"yielder\"";
+        wait_for("the link's counters to be recorded", || {
+            crate::tests::everywhere().contains(counters).then_some(())
+        });
+        let log = crate::tests::everywhere();
+        let (parted, finished) = (log.find(&yielded), log.find(counters));
+        assert!(parted.is_some() && parted < finished, "{log}");
+        let fake = the_fake(0x98);
+        fake.deliver(vec![parting::yielded(2)]);
+        destroyed(fake);
     }
 
     /// Waits until `fake`'s client is destroyed, once its owner thread has

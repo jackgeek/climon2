@@ -209,13 +209,16 @@ impl Session {
         }
     }
 
-    /// The same session, detached by its client's escape prefix.
+    /// An idle session, detached by its client's escape prefix once its
+    /// application answered typed input. `ECHO-READY` alone does not show
+    /// that the client takes keys: it can be part of the restoration, and
+    /// the client drops keys typed before that ends, a detach among them
+    /// (#2154).
     pub fn detached(package: &Package, root: &Path) -> Self {
-        let mut session = Self::idle(package, root);
-        session.terminal.send(super::DETACH).unwrap();
-        assert_eq!(session.terminal.wait_exit().unwrap(), 0);
-        let notice = format!("climon2: detached from session {}", session.id);
-        session.terminal.wait_for_bytes(notice.as_bytes()).unwrap();
+        let answering = ["await-input", "PROBE", "print", "TAKES-KEYS"];
+        let mut session = Self::running(package, root, &answering, &[], &[]);
+        super::type_until(&mut session.terminal, "PROBE", "TAKES-KEYS");
+        super::detach(&mut session.terminal, &session.id);
         session
     }
 
@@ -441,6 +444,7 @@ pub fn begin(period: u64, restoration: u64) -> Value {
             "period": counter(period),
             "restoration_id": counter(restoration),
             "geometry": { "cols": 80, "rows": 24 },
+            "last_screen": false,
         }),
     )
 }

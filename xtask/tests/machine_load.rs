@@ -32,6 +32,22 @@ fn machine_load(args: &[&str]) -> Output {
     output
 }
 
+/// The control group the /proc folders of [`proc_folder`] put the sampler in.
+const GROUP: &str = "system.slice/runner.service";
+
+/// Says in `proc` that the system has been up `uptime` seconds, and in the control groups'
+/// folder `cgroups` that the sampler's has used `own` seconds of CPU time.
+fn own_cpu(proc: &Path, cgroups: &Path, uptime: u64, own: u64) {
+    fs::write(proc.join("uptime"), format!("{uptime}.50 99.00\n")).unwrap();
+    let group = cgroups.join(GROUP);
+    fs::create_dir_all(&group).unwrap();
+    fs::write(
+        group.join("cpu.stat"),
+        format!("usage_usec {own}000000\nuser_usec 1\nsystem_usec 2\n"),
+    )
+    .unwrap();
+}
+
 /// A /proc folder with two CPUs, `busy` and `idle` ticks spread over the fields that count
 /// as busy and as waiting, `load` as the 1-minute load average and `available` KiB of
 /// 16 GiB free.
@@ -42,6 +58,9 @@ fn proc_folder(root: &Path, load: &str, busy: u64, idle: u64, available: u64) {
         format!("{load} 2.00 1.00 3/400 999\n"),
     )
     .unwrap();
+    fs::write(root.join("uptime"), "100.00 99.00\n").unwrap();
+    fs::create_dir_all(root.join("self")).unwrap();
+    fs::write(root.join("self/cgroup"), format!("0::/{GROUP}\n")).unwrap();
     // user nice system idle iowait irq softirq steal guest guest_nice: guest ticks are
     // already in user's, so they are not counted twice.
     let (user, iowait) = (busy - 3, idle / 4);
@@ -69,6 +88,8 @@ fn sample(log: &Path, proc: &Path) {
         "1",
         "--proc",
         proc.to_str().unwrap(),
+        "--cgroups",
+        proc.with_file_name("cgroup").to_str().unwrap(),
     ]);
 }
 
@@ -95,7 +116,9 @@ fn samples_are_appended_and_summarized_as_load_cpu_busy_share_and_peak_memory() 
     let fields: Vec<_> = first.split(' ').collect();
     assert_eq!(
         fields[1..],
-        ["4.0", "2", "1000", "2000", "8388608", "16777216"]
+        [
+            "4.0", "2", "1000", "2000", "8388608", "16777216", "-", "100.0"
+        ]
     );
 
     let text = summary(&log);
@@ -107,6 +130,35 @@ fn samples_are_appended_and_summarized_as_load_cpu_busy_share_and_peak_memory() 
     );
     assert!(
         text.contains("Memory in use 12.0 GiB peak of 16.0 GiB."),
+        "{text}"
+    );
+    // No control group's CPU time was there to read.
+    assert!(!text.contains("The gate itself"), "{text}");
+}
+
+/// The PC's figures count the VM and agents' builds, so the summary also says how many CPUs
+/// the gate used itself: those of the control group the sampler runs in. Each stretch counts
+/// for as long as it was, and a sample that could not say is left out.
+#[test]
+fn the_gates_own_cpus_are_told_apart_from_the_machines() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name);
+    let (proc, cgroups, log) = (path("proc"), path("cgroup"), path("load"));
+    proc_folder(&proc, "4.00", 1000, 1000, 8 * 1024 * 1024);
+    own_cpu(&proc, &cgroups, 1000, 500);
+    sample(&log, &proc);
+    // 300 CPU seconds in 30: 10 CPUs.
+    own_cpu(&proc, &cgroups, 1030, 800);
+    sample(&log, &proc);
+    fs::remove_dir_all(&cgroups).unwrap();
+    sample(&log, &proc);
+    // 1,440 in 90: 16 CPUs.
+    own_cpu(&proc, &cgroups, 1120, 2240);
+    sample(&log, &proc);
+
+    let text = summary(&log);
+    assert!(
+        text.contains("The gate itself used 14.5 CPUs mean, 16.0 peak."),
         "{text}"
     );
 }

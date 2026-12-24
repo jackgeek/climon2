@@ -16,12 +16,13 @@
 //! amount. A message is made only once the one before it has been handed
 //! to the connection, so at most one waits, of
 //! [`crate::socket::MESSAGE_MOST`] bytes at most, with a pointer to each
-//! row the web view was told of. What is left to
-//! [#1382](https://github.com/jackgeek/climon2/issues/1382) is a session's
-//! own bytes, with their window and queue, and that a browser that takes
-//! little but is there is never let go: so far one that takes a message
-//! more slowly than its silence lasts may be. How many web views there may
-//! be is [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
+//! row the web view was told of. Of its session's bytes no more is sent
+//! than its window has room for ([`window`]), and what waits behind them
+//! is bounded too ([`crate::showing`]). So a `ping` is never behind more
+//! than a window of bytes, and a browser that draws slowly is not let go
+//! while something comes from it at least every 15 seconds: an `ack` for
+//! each message it drew is enough. How many web views there may be is
+//! [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
 //!
 //! A web view starts, approves and cancels the pairing of its own paired
 //! browser and of no other place, and is shown that pairing alone
@@ -44,9 +45,11 @@ use crate::{
     hello::{self, Message, PreferenceSet},
     pairing::Starter,
     passkeys::Passkeys,
+    policy::{Seen, Violations},
     preferences::{Choice, Preferences},
     push::Subscribers,
     setup::Setup,
+    showing::{Exchange, Said},
     site::Site,
     socket::{Heard, Socket, close},
     telling::Told,
@@ -56,11 +59,18 @@ use climon2_platform::waiting::{Interest, Watch};
 use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
+mod annotating;
 mod browsers;
+mod lingering;
 mod notifications;
 mod pairing;
 mod passkeys;
+mod pasting;
+mod policy;
 mod revoking;
+mod showing;
+mod stopping;
+mod window;
 
 pub(crate) use browsers::Arrived;
 use pairing::{approves, starts};
@@ -79,6 +89,7 @@ const CLOSE_WITHIN: Duration = Duration::from_secs(10);
 
 const PING: &str = "{\"type\":\"ping\"}";
 const PONG: &str = "{\"type\":\"pong\"}";
+const INPUT_DISCARDED: &str = "{\"type\":\"input_discarded\"}";
 
 /// What every web view of a turn is told, and when, and what it may
 /// change.
@@ -87,6 +98,8 @@ pub(crate) struct News<'a> {
     pub(crate) now: Now,
     /// The newest state of the monitor.
     pub(crate) shown: &'a Arc<Shown>,
+    /// Where a web view asks for a session, and is told what it shows.
+    pub(crate) lines: &'a Exchange,
     pub(crate) setup: &'a Setup,
     pub(crate) preferences: &'a mut Preferences,
     /// The paired browsers, of which a web view may revoke one.
@@ -102,6 +115,9 @@ pub(crate) struct News<'a> {
     /// The newest `browsers` message: the list of paired browsers and
     /// passkeys, with who is connected.
     pub(crate) browsers: &'a str,
+    /// What the web views reported of their content security policy
+    /// since the last whole minute.
+    pub(crate) violations: &'a mut Violations,
 }
 
 /// The paired browser of a web view.
@@ -136,6 +152,20 @@ struct Open {
     told: Told,
     /// The passkey it began, which it may add.
     passkey: passkeys::Begun,
+    /// The session it shows.
+    shows: showing::Shows,
+    /// The paste it began, whose text has not come whole yet.
+    paste: Option<pasting::Begun>,
+    /// The cases of a policy violation it reported.
+    violations: Seen,
+}
+
+/// What a web view is said next.
+enum Next {
+    /// A text message.
+    Text(String),
+    /// A binary message: bytes of the session it shows.
+    Bytes(Vec<u8>),
 }
 
 /// One web view's connection.
@@ -167,9 +197,17 @@ impl Stage {
         }
     }
 
-    /// Whether the web view has a `result` to come.
+    /// Whether nothing more is read from the web view for now: it has a
+    /// `result` to come, or as many of its asks wait for the library's
+    /// thread as may.
     fn owes(&self) -> bool {
-        matches!(self, Self::Open(open) if open.requests.owes())
+        matches!(self, Self::Open(open) if open.requests.owes() || open.shows.line().full())
+    }
+
+    /// Whether something of its session waits that its window has room
+    /// for.
+    fn waits(&self) -> bool {
+        matches!(self, Self::Open(open) if open.shows.waits())
     }
 
     /// Takes the message `text`, which came in the turn of `news`. False
@@ -178,8 +216,9 @@ impl Stage {
         match (self, hello::read(text)) {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
-            (stage @ Self::Greeting(_), Some(Message::Hello(_))) => {
-                *stage = Self::Open(Box::new(Open::at(news.now.monotonic)));
+            (stage @ Self::Greeting(_), Some(Message::Hello(hello))) => {
+                let line = news.lines.line(hello.report());
+                *stage = Self::Open(Box::new(Open::at(news.now.monotonic, line)));
                 true
             }
             (Self::Open(open), Some(message)) => open.takes(message, browser, news),
@@ -192,8 +231,21 @@ impl Stage {
     fn allows(&mut self, heard: &Heard, browser: &Member, news: &mut News<'_>) -> bool {
         match heard {
             Heard::Said(text) => self.takes(text, browser, news),
+            Heard::Bytes(bytes) => self.types(bytes),
             Heard::TooLong => false,
             _ => true,
+        }
+    }
+
+    /// Takes the binary message `bytes`. False when the protocol does not
+    /// allow it: before `hello`, and what [`showing::Shows::typed`]
+    /// refuses.
+    fn types(&mut self, bytes: &[u8]) -> bool {
+        match self {
+            // What a browser sent before it read the close is discarded.
+            Self::Closing(_) => true,
+            Self::Open(open) => open.shows.typed(bytes),
+            Self::Greeting(_) => false,
         }
     }
 }
@@ -210,14 +262,18 @@ fn chooses(name: &str, value: Value, preferences: &mut Preferences) -> Option<An
 }
 
 impl Open {
-    /// A web view that said `hello` at `now`.
-    fn at(now: Duration) -> Self {
+    /// A web view that said `hello` at `now`, and asks for its session on
+    /// `line`.
+    fn at(now: Duration, line: crate::showing::Line) -> Self {
         Self {
             heartbeat: Heartbeat::from(now),
             asked: false,
             requests: Requests::default(),
             told: Told::default(),
             passkey: passkeys::Begun::default(),
+            shows: showing::Shows::on(line),
+            paste: None,
+            violations: Seen::default(),
         }
     }
 
@@ -238,7 +294,12 @@ impl Open {
         browser: &Member,
         news: &mut News<'_>,
     ) -> Result<Message, bool> {
-        let message = self.settles(message, news)?;
+        let message = self
+            .shows(message)
+            .and_then(|message| self.reports(message, browser, news))
+            .and_then(|message| self.pastes(message))
+            .and_then(|message| self.annotates(message))
+            .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
         let message = self.notifies(message, browser, news)?;
@@ -354,22 +415,53 @@ impl Open {
     }
 
     /// The next message for the web view of `browser`. None when there is
-    /// nothing to say.
-    fn next(&mut self, browser: &Member, news: &News<'_>) -> Option<String> {
+    /// nothing to say. What it draws of its session comes last: a `show`
+    /// and its bytes follow everything else there is to tell.
+    fn next(&mut self, browser: &Member, news: &News<'_>) -> Option<Next> {
+        let told = self.next_text(browser, news).map(Next::Text);
+        told.or_else(|| self.shows.next().map(drawn))
+    }
+
+    /// The `result` that is still to be said.
+    fn answers(&mut self) -> Option<String> {
+        self.answered();
+        self.requests.result()
+    }
+
+    /// The `input_discarded` message, when its session could not take some
+    /// of its input since it was last told so.
+    fn discards(&mut self) -> Option<String> {
+        let discarded = self.shows.line().discarded();
+        discarded.map(|()| INPUT_DISCARDED.to_owned())
+    }
+
+    /// The next text message for the web view of `browser` that is not
+    /// about what it draws.
+    fn next_text(&mut self, browser: &Member, news: &News<'_>) -> Option<String> {
         if std::mem::take(&mut self.asked) {
             return Some(PONG.to_owned());
         }
         if self.heartbeat.pings(news.now.monotonic) {
             return Some(PING.to_owned());
         }
-        let result = self.requests.result();
+        let input = self.acknowledges().or_else(|| self.discards());
+        let result = input.or_else(|| self.answers());
         result.or_else(|| {
             let offered = news.notifications.is_offered();
             let setup = || news.setup.message(&browser.paired, offered);
             let pairing = news.site.standing(&browser.place, news.now);
-            let lists = [news.preferences.message(), news.browsers];
+            let selection = self.shows.line().selection();
+            let lists = [&selection, news.preferences.message(), news.browsers];
             self.told.next(news.shown, lists, &pairing, setup)
         })
+    }
+}
+
+/// What is said of a session, as the message that says it.
+fn drawn(said: Said) -> Next {
+    match said {
+        Said::Show { message, .. } => Next::Text(message),
+        Said::Bytes(bytes) => Next::Bytes(bytes),
     }
 }
 
@@ -453,6 +545,13 @@ impl View {
         self.stage = Stage::Closing(now + CLOSE_WITHIN);
     }
 
+    /// Closes its socket with `code` at `now`, unless it is closed already.
+    fn parts(&mut self, code: u16, now: Duration) {
+        if !matches!(self.stage, Stage::Closing(_)) {
+            self.closes(code, now);
+        }
+    }
+
     /// Writes what waits, then what there is to say, one message at a time
     /// and no more than the browser takes. False when its connection is
     /// over.
@@ -469,26 +568,49 @@ impl View {
         if self.socket.unsent() {
             return true;
         }
-        let next = open.next(&self.browser, news);
-        next.is_none_or(|next| self.socket.say(&self.stream, next))
-    }
-
-    /// What it is waited on for: what it sends, and room while something
-    /// waits to be written to it. Nothing it sends is waited for while it
-    /// has a `result` to come.
-    fn interest(&self) -> Interest {
-        if self.stage.owes() {
-            Interest::Write
-        } else if self.socket.unsent() {
-            Interest::ReadWrite
-        } else {
-            Interest::Read
+        match open.next(&self.browser, news) {
+            Some(Next::Text(text)) => self.socket.say(&self.stream, text),
+            Some(Next::Bytes(bytes)) => self.socket.send(&self.stream, bytes),
+            None => true,
         }
     }
 
-    /// Whether its socket may hold a message that is to be read now.
+    /// What it is waited on for: what it sends, and room while something
+    /// waits to be written to it. While it has a `result` to come, or as
+    /// many asks wait as may, nothing it sends is read, so it is waited
+    /// on for room alone, and for nothing when nothing waits to be
+    /// written: what its browser sends meanwhile wakes no wait. The
+    /// answer is found in the loop's next turn, which a tick brings.
+    fn interest(&self) -> Option<Interest> {
+        wanted(!self.stage.owes(), self.socket.unsent())
+    }
+
+    /// Its slot of a wait, which is idle while it is waited on for
+    /// nothing.
+    fn watch(&self) -> Watch<'_> {
+        let watching = |interest| Watch::new(&self.stream, interest);
+        self.interest().map_or_else(Watch::idle, watching)
+    }
+
+    /// Whether it is to be attended to without waiting for its
+    /// connection: its socket may hold a message that is to be read now,
+    /// or something of its session waits that its connection has room
+    /// for.
     fn held(&self) -> bool {
-        self.socket.may_hold_more() && !self.stage.owes()
+        let read = self.socket.may_hold_more() && !self.stage.owes();
+        read || (self.stage.waits() && !self.socket.unsent())
+    }
+}
+
+/// What a connection is waited on for when what it sends `reads` now and
+/// something `writes` that waits to be written to it. Nothing when
+/// neither.
+fn wanted(reads: bool, writes: bool) -> Option<Interest> {
+    match (reads, writes) {
+        (true, true) => Some(Interest::ReadWrite),
+        (true, false) => Some(Interest::Read),
+        (false, true) => Some(Interest::Write),
+        (false, false) => None,
     }
 }
 
@@ -496,6 +618,9 @@ impl View {
 #[derive(Debug, Default)]
 pub(crate) struct Views {
     views: Vec<View>,
+    /// The lines of web views whose connections were lost, for their
+    /// grace.
+    lingering: lingering::Lingering,
 }
 
 impl Views {
@@ -512,9 +637,7 @@ impl Views {
     /// A wait slot for each web view, in order: for what it sends, and
     /// for room to write what waits to be written to it.
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
-        self.views
-            .iter()
-            .map(|view| Watch::new(&view.stream, view.interest()))
+        self.views.iter().map(View::watch)
     }
 
     /// For each web view, in the order of [`Self::watches`]: whether it
@@ -532,8 +655,10 @@ impl Views {
     /// that one is told that it was done.
     /// A browser that one renames is known by its new name to every web
     /// view before that one is told that it was done. Lets go of those
-    /// whose connections are over.
+    /// whose connections are over: the line of one whose connection was
+    /// lost is kept for its grace (`lingering`).
     pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
+        self.lingering.turn(news.now.monotonic);
         let mut ready = ready.iter().copied();
         let mut stay = Vec::with_capacity(self.views.len());
         for index in 0..self.views.len() {
@@ -543,7 +668,12 @@ impl Views {
             stay.push(reached && self.views[index].speaks(news));
         }
         let mut stay = stay.into_iter();
-        self.views.retain(|_| stay.next().unwrap_or_default());
+        let over = self
+            .views
+            .extract_if(.., |_| !stay.next().unwrap_or_default());
+        for view in over {
+            self.lingering.lost(view, news.now.monotonic);
+        }
     }
 
     /// How many web views are connected.
@@ -599,7 +729,7 @@ mod tests {
         // protocol's Framing, Requests and Errors sections.
         use super::{AT, FIRST, Frame, HERE, Hall, MILLI, SECOND, WALL, quiet, said, set, told};
         use crate::{
-            asked::tests::CODES,
+            asked::{Code, tests::CODES},
             browsers,
             clock::Now,
             hello::tests::knows,
@@ -854,7 +984,45 @@ mod tests {
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
         fn built() -> Vec<Built> {
+            // What the thread that owns the monitor library answers is
+            // given in its place by the test.
             vec![
+                Built {
+                    kind: "session_select",
+                    request: |id| json!({ "type": "session_select", "id": id, "session": "0b7c" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("gone", |hall| hall.answers = Some(Err(Code::Gone)))],
+                },
+                Built {
+                    kind: "session_take_control",
+                    request: |id| json!({ "type": "session_take_control", "id": id, "session": "0b7c" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
+                    })],
+                },
+                Built {
+                    kind: "annotations_set",
+                    request: |id| json!({ "type": "annotations_set", "id": id, "session": "0b7c", "name": "api" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "paste",
+                    request: |id| json!({ "type": "paste", "id": id, "session": "0b7c", "restoration": 1 }),
+                    before: |hall| {
+                        hall.answers = Some(Ok(()));
+                        a_session_is_shown(hall);
+                    },
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
+                    })],
+                },
                 Built {
                     kind: "preference_set",
                     request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
@@ -911,7 +1079,8 @@ mod tests {
                     },
                     fails: vec![
                         ("gone", |hall| {
-                            browsers::remove(hall.home.path(), ID_OF_DOUBLED).unwrap();
+                            browsers::remove(hall.home.path(), ID_OF_DOUBLED, &mut || false)
+                                .unwrap();
                         }),
                         ("unavailable", |hall| {
                             std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
@@ -928,7 +1097,8 @@ mod tests {
                     },
                     fails: vec![
                         ("gone", |hall| {
-                            browsers::remove(hall.home.path(), ID_OF_DOUBLED).unwrap();
+                            browsers::remove(hall.home.path(), ID_OF_DOUBLED, &mut || false)
+                                .unwrap();
                         }),
                         ("unavailable", |hall| {
                             std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
@@ -954,7 +1124,9 @@ mod tests {
                     before: a_passkey_is_kept,
                     fails: vec![
                         ("gone", |hall| {
-                            hall.passkeys.remove(PASSKEY_OF_DOUBLED).unwrap();
+                            hall.passkeys
+                                .remove(PASSKEY_OF_DOUBLED, &mut || false)
+                                .unwrap();
                         }),
                         ("unavailable", passkeys_damaged),
                     ],
@@ -999,6 +1171,22 @@ mod tests {
                     ],
                 },
             ]
+        }
+
+        /// The one web view was sent a `show`, with the number 1.
+        fn a_session_is_shown(hall: &mut Hall) {
+            let view = hall.lines.asked()[0].view;
+            let mut show = crate::showing::tests::show(1, b"");
+            show.message = json!({ "type": "show" }).to_string();
+            hall.lines.show(view, show);
+            hall.turn(&[false], AT);
+        }
+
+        /// What follows `request`, when it goes on in another message.
+        fn goes_on(request: &Value) -> Option<Frame> {
+            let (id, text) = (&request["id"], "x");
+            let part = json!({ "type": "part", "id": id, "number": 0, "text": text, "last": true });
+            (request["type"] == "paste").then(|| Frame::text(part.to_string()))
         }
 
         /// The device these tests' passkeys are made by, and the challenge
@@ -1074,6 +1262,15 @@ mod tests {
         /// the code of its `result`.
         fn refused_as_said() -> Vec<Said> {
             vec![
+                // A name of 65 characters.
+                (
+                    "annotations_set",
+                    |id| {
+                        let name = "n".repeat(65);
+                        json!({ "type": "annotations_set", "id": id, "session": "0b7c", "name": name })
+                    },
+                    "invalid",
+                ),
                 // No passkey was begun on its connection.
                 (
                     "passkey_add",
@@ -1158,7 +1355,8 @@ mod tests {
                             request: Value,
                             code: &str| {
                 let kind = request["type"].as_str().unwrap().to_owned();
-                let sent = vec![Frame::text(request.to_string())];
+                let mut sent = vec![Frame::text(request.to_string())];
+                sent.extend(goes_on(&request));
                 hall.sent(browser.get_ref(), sent, AT);
                 let mut told = all(hall, browser);
                 let results = told.remove("result").unwrap_or_default();
@@ -1242,11 +1440,9 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 17] = [
-            Asked::Request("annotations_set"),
+        const TO_COME: [Asked; 11] = [
             Asked::Request("attention_jump"),
             Asked::Request("clipboard_pull"),
-            Asked::Request("paste"),
             Asked::Request("relay_disconnect"),
             Asked::Request("relay_edit"),
             Asked::Request("relay_forget"),
@@ -1254,12 +1450,8 @@ mod tests {
             Asked::Request("relay_reconnect"),
             Asked::Request("session_acknowledge"),
             Asked::Request("session_delete"),
-            Asked::Request("session_select"),
-            Asked::Request("session_take_control"),
-            Asked::Report("report"),
             Asked::Report("toast_blocked"),
             Asked::Report("toast_dismissed"),
-            Asked::Bytes,
         ];
 
         /// Whether the web monitor takes a binary message from a web view that
@@ -1267,10 +1459,13 @@ mod tests {
         fn takes_bytes() -> bool {
             let mut hall = Hall::new();
             let browser = hall.opened();
-            let bytes = Frame::binary(vec![0, 0, 0, 1, b'a']);
+            let view = hall.lines.asked()[0].view;
+            hall.lines.show(view, crate::showing::tests::show(1, b""));
+            hall.turn(&[false], AT);
+            let bytes = Frame::binary(vec![0, 0, 0, 1, 0, b'a']);
             hall.sent(browser.get_ref(), vec![bytes], AT);
             hall.turn(&[true], AT + 10 * SECOND);
-            hall.views.len() == 1
+            hall.views.len() == 1 && hall.lines.asked()[0].asks.len() == 1
         }
 
         /// WMSG-03 (B, LB, W10): each message that carries an action of the
@@ -1326,6 +1521,14 @@ mod tests {
         /// The `browsers` message that the web views are told.
         pub(super) browsers: String,
         pub(super) home: Home,
+        /// Where the web views ask for their sessions.
+        pub(super) lines: Exchange,
+        /// What each request that the library's thread answers is answered at the end of its turn,
+        /// in place of the thread that owns the monitor library. With
+        /// none, a test reads what the web views asked itself.
+        pub(super) answers: Option<Result<(), Code>>,
+        /// What the web views reported of their policy.
+        pub(super) violations: Violations,
     }
 
     /// The `web` folder of a test's own home, which only its user can
@@ -1367,6 +1570,9 @@ mod tests {
                 revoking: Revoking::of(home.path()),
                 browsers: LISTED.to_owned(),
                 home,
+                lines: Exchange::default(),
+                answers: None,
+                violations: Violations::default(),
                 views: Views::default(),
                 shown: shown(0, &[]),
                 setup: Setup::of(&WebConfig::parse(b"").unwrap()),
@@ -1400,6 +1606,15 @@ mod tests {
         /// pairing, then the web views, then whether a pairing's paired
         /// browser is still there.
         pub(super) fn turn(&mut self, ready: &[bool], now: Duration) {
+            self.attend(ready, now);
+            // The answer is told in the loop's next turn, which comes
+            // because the web view's connection has room.
+            if self.answer() {
+                self.attend(&vec![false; ready.len()], now);
+            }
+        }
+
+        fn attend(&mut self, ready: &[bool], now: Duration) {
             let now = Now {
                 monotonic: now,
                 wall: WALL,
@@ -1408,6 +1623,7 @@ mod tests {
             let mut news = News {
                 now,
                 shown: &self.shown,
+                lines: &self.lines,
                 setup: &self.setup,
                 preferences: &mut self.preferences,
                 site: &mut self.site,
@@ -1415,9 +1631,31 @@ mod tests {
                 notifications: &mut self.notifications,
                 passkeys: &self.passkeys,
                 browsers: &self.browsers,
+                violations: &mut self.violations,
             };
             self.views.attend(ready, &mut news);
             self.site.attended(self.views.places(), now);
+        }
+
+        /// Answers each `session_select`, `session_take_control`, `paste` and
+        /// `annotations_set` that was asked, when the test said how ([`Self::answers`]).
+        /// Whether there was one.
+        fn answer(&self) -> bool {
+            let Some(answers) = self.answers else {
+                return false;
+            };
+            let answers = || answers.map_err(|code| Refusal { code, text: None });
+            let mut answered = false;
+            for asked in self.lines.asked() {
+                use crate::showing::Ask;
+                let answered_later = asked.asks.iter();
+                let answered_later = answered_later.filter(|ask| matches!(ask, Ask::Request(_)));
+                answered_later.for_each(|_| {
+                    self.lines.answer(asked.view, answers());
+                    answered = true;
+                });
+            }
+            answered
         }
 
         /// Whether the web view at `index` has something to read.
@@ -1425,6 +1663,15 @@ mod tests {
             let mut watches: Vec<_> = self.views.watches().collect();
             let waited = climon2_platform::waiting::wait(&mut watches, Duration::ZERO);
             waited.is_ok() && watches[index].ready()
+        }
+
+        /// Whether something has come from the browser of the web view at
+        /// `index`, whether or not the web view is waited on for it.
+        pub(super) fn reached(&self, index: usize) -> bool {
+            let stream = &self.views.views[index].stream;
+            let mut watches = [Watch::new(stream, Interest::Read)];
+            let waited = climon2_platform::waiting::wait(&mut watches, Duration::ZERO);
+            waited.is_ok() && watches[0].ready()
         }
 
         /// The one web view's browser sends `messages`, and a turn at `now`
@@ -1770,6 +2017,16 @@ mod tests {
         }
     }
 
+    /// A connection is waited on for what is read from it now and for
+    /// room while something waits to be written, and for nothing else.
+    #[test]
+    fn a_connection_is_waited_on_only_for_what_can_be_done_with_it() {
+        assert_eq!(wanted(true, true), Some(Interest::ReadWrite));
+        assert_eq!(wanted(true, false), Some(Interest::Read));
+        assert_eq!(wanted(false, true), Some(Interest::Write));
+        assert_eq!(wanted(false, false), None);
+    }
+
     /// A browser that takes nothing holds one message at most, however
     /// much changes: it is waited on for room, others are told meanwhile,
     /// and once it takes what waited it is told the newest state alone.
@@ -1806,8 +2063,8 @@ mod tests {
             let (back, types) = reading.join().unwrap();
             quick = back;
             assert_eq!(types, ["monitor", "sessions"]);
-            assert!(matches!(hall.views.views[1].interest(), Interest::Read));
-            if matches!(hall.views.views[0].interest(), Interest::ReadWrite) {
+            assert_eq!(hall.views.views[1].interest(), Some(Interest::Read));
+            if hall.views.views[0].interest() == Some(Interest::ReadWrite) {
                 stuck = stuck.or(Some(change));
             }
         }

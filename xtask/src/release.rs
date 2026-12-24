@@ -5,7 +5,7 @@ use crate::quality;
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 #[cfg(unix)]
@@ -23,6 +23,24 @@ pub(crate) const PACKAGES: &[(&str, &str)] = &[
     ("climon2-relay", "climon2-relay"),
     ("climon2-web", "climon2-web"),
 ];
+/// The packages a Windows release builds, each with its binary: the
+/// launcher, the installer, then the version folder's programs.
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_PACKAGES: &[(&str, &str)] = &[
+    ("climon2-launcher", "c2"),
+    ("climon2-install", "climon2-install"),
+    ("climon2-cli", "climon2-cli"),
+    ("climon2-daemon", "climon2-daemon"),
+    ("climon2-client", "climon2-client"),
+    ("climon2-monitor-tui", "climon2-monitor"),
+    ("climon2-relay", "climon2-relay"),
+];
+/// What each archive is built for. Either Mac builds both slices of the
+/// universal binaries.
+pub(crate) const LINUX_TARGETS: &[&str] = &["x86_64-unknown-linux-gnu"];
+pub(crate) const MACOS_TARGETS: &[&str] = &["aarch64-apple-darwin", "x86_64-apple-darwin"];
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 
 /// Where every production build goes: one directory kept between builds, so
 /// each build after the first is incremental, and apart from the test builds,
@@ -33,12 +51,9 @@ pub(crate) fn production_directory(root: &Path) -> io::Result<PathBuf> {
     Ok(directory)
 }
 
-pub(crate) fn build(
-    root: &Path,
-    directory: &Path,
-    package: &str,
-    target: Option<&str>,
-) -> io::Result<()> {
+/// Cargo on the workspace at `root`, free of the settings of the build or
+/// the test run around it.
+pub(crate) fn cargo(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO"));
     command
         .current_dir(root)
@@ -49,11 +64,25 @@ pub(crate) fn build(
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .env_remove("LLVM_PROFILE_FILE")
+        .env_remove("LLVM_PROFILE_FILE");
+    command
+}
+
+/// Builds `package` and returns Cargo's JSON messages about what it compiled.
+pub(crate) fn build(
+    root: &Path,
+    directory: &Path,
+    package: &str,
+    target: Option<&str>,
+) -> io::Result<String> {
+    let mut command = cargo(root);
+    command
         .args([
             "build",
             "--release",
             "--locked",
+            "--message-format",
+            "json-render-diagnostics",
             "-p",
             package,
             "--target-dir",
@@ -65,7 +94,9 @@ pub(crate) fn build(
     if let Some(target) = target {
         command.args(["--target", target]);
     }
-    quality::run(&mut command)
+    eprintln!("> {command:?}");
+    let output = quality::output(command.stderr(Stdio::inherit()))?;
+    String::from_utf8(output.stdout).map_err(io::Error::other)
 }
 
 pub(crate) fn has_marker(bytes: &[u8]) -> bool {

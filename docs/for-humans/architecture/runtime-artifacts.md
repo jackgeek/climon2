@@ -29,7 +29,7 @@ flowchart TB
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
-        browser(["Browser with xterm.js<br/>future external consumer"])
+        browser(["Browser with xterm.js<br/>external consumer"])
 
         launcher -->|"execs current version"| cli
         cli -->|"starts for every exec"| daemon
@@ -52,10 +52,9 @@ flowchart TB
         web -->|"loads session-version library, as the monitor does"| library
         relay -->|"hello probes for discovery on its own machine, only while linked"| daemon
         relay -->|"loads session-version library through the shared loader, on its own machine; one owner thread per session stream's client"| library
-        browser -.->|"web view over WebSocket; planned"| web
+        browser -->|"web view over WebSocket"| web
     end
 
-    style browser stroke-dasharray: 5 5
 ```
 
 `v` represents a [session](../../../GLOSSARY.md#sessions)'s installed version, not necessarily the current
@@ -175,7 +174,15 @@ poses as a web monitor for the tests of those checks. It builds
 `c2 web pair` in the terminal of the Rust tests, for the page tests. And
 `climon2-page-impostor`: the
 [impostor stand-in](../../../GLOSSARY.md#testing) for the page tests, which
-answers at loopback ports that a test names.
+answers at loopback ports that a test names. And `climon2-page-model`: it
+draws bytes into the monitor library's terminal model, with which the page
+tests compare what the page draws.
+
+`climon2-transport-stand-in` builds `climon2-page-transport` as test
+tooling, never as a release payload. It runs the
+[transport stand-in](../../../GLOSSARY.md#testing) for the page tests: a
+front over HTTPS on this machine, which gives a test's web monitor a public
+address and can change one byte of a file on its way to the browser.
 
 `climon2-test-term` builds `climon2-test-owned` as test tooling on Linux and
 macOS, never as a release payload. It opens one test-owned file descriptor
@@ -446,13 +453,12 @@ Dashed arrows above point from consumer to provider, not in the direction
 No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed in
 the [web view protocol](../protocol/web-view/README.md), and implemented
-there as far as the list of sessions;
+there as far as the list of sessions and the session a web view selects;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. Of the web monitor its start, its page's files, the checks on every
 request, pairing, signing in and the list of sessions are built (#1325,
-#1329, #1331, #1332, #1333 and #1337, below). It shows no session yet, and
-the page does not sign in yet, so the dashed arrow from the browser is still
-planned.
+#1329, #1331, #1332, #1333 and #1337, below), and a web view is sent the
+session its user selects (#1339), which its page draws (#1340).
 
 **Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-web` executable. `c2 web` and `c2 w` reach it through the
@@ -524,6 +530,12 @@ passkey from `web/passkeys.json`, and a web view can ask for the same. The
 web monitor keeps no copy of that file and reads it whenever it is asked
 about a passkey. Every change of it is made while holding
 `web/passkeys.lock`, an empty owner-only file of its own.
+
+**Current (#1357):** no process waits for either lock without a limit. A
+command waits 5 seconds for a lock that another process holds, and a
+running web monitor a tenth of a second. A process that does not have the
+lock by then changes nothing in that file and reports a failure.
+`c2 web revoke --all` alone removes the files whoever holds a lock.
 
 **Current (#1337):** the web monitor runs a whole monitor of its own, beside
 any monitor in a terminal: it finds the sessions of its climon2 home, loads

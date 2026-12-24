@@ -20,9 +20,9 @@
 //!   navigates and resizes").
 //! - The whole-run privacy sweep (`WIN-13`: log privacy and ADR 0003's private files and folders).
 //!
-//! They run beside the old tests they were cut from (`packaged_windows.rs`,
-//! `shells_windows.rs`, `fullscreen_windows.rs`, `sessions_windows.rs`)
-//! until the Windows switch. Every wait is give-up code or a terminal wait
+//! The tests they were cut from (`packaged_windows.rs`, `shells_windows.rs`,
+//! `fullscreen_windows.rs`, `sessions_windows.rs`) run only where Windows
+//! runs its full tests. Every wait is give-up code or a terminal wait
 //! that only ends a hung test: no step depends on how fast the machine runs.
 //!
 //! cargo runs tests in a job that refuses breakaway, and so does the CI
@@ -45,15 +45,19 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
-use support::{Home, Package, pwsh_arguments, quoted, wait};
+use support::{
+    Home, Package,
+    processes::{Leader, ends_as_its_app},
+    pwsh_arguments, quoted, wait,
+};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 climon2_test_term::outside_relay!();
 
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
-/// `0xC000013A`, `STATUS_CONTROL_C_EXIT`: how each shell, and Edit, ends
-/// when its console closes.
+/// `0xC000013A`, `STATUS_CONTROL_C_EXIT`: how each shell ends when its
+/// console closes.
 const CONTROL_C_EXIT: u32 = 0xC000_013A;
 /// [`CONTROL_C_EXIT`] as both shells show a status: a signed 32-bit number.
 const CLOSED: &str = "-1073741510";
@@ -750,15 +754,14 @@ fn win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
 }
 
 /// `WIN-02` for the full-screen apps: `c2 kill` hangs up a session whose
-/// command is the app, and its attached client exits with the app's close
-/// status through the CLI and the launcher: vim's own `0x1` from its close
-/// handler, which writes as it ends, and Edit's `0xC000013A`.
+/// command is the app, and its attached client exits with the status Windows
+/// keeps for the app, through the CLI and the launcher ([`ends_as_its_app`]).
 #[test]
 fn win_02_kill_ends_an_apps_attached_client_with_the_apps_close_status() {
     if rerun_outside() {
         return;
     }
-    for (app, status) in [(App::Vim, 0x1), (App::Edit, CONTROL_C_EXIT)] {
+    for app in [App::Vim, App::Edit] {
         let (package, home) = (Package::new(), Home::new());
         let document = document(&home);
         let mut command = c2(&package, &home, &[OsStr::new("exec")]);
@@ -768,16 +771,11 @@ fn win_02_kill_ends_an_apps_attached_client_with_the_apps_close_status() {
         let mut terminal = Terminal::spawn(command, SIZE.0, SIZE.1).unwrap();
         wait(&mut terminal, &home, ORIGINAL);
         let session = one_session(&home);
+        let leader = Leader::of(session.daemon_pid, &app.program().unwrap());
 
         let killed = run(&package, &home, &["kill", session.session_id.as_str()]);
         assert_eq!(killed.status.code(), Some(0), "{app:?} {killed:?}");
-        assert_eq!(
-            terminal.wait_exit().unwrap(),
-            status,
-            "{app:?}: {}\nLOGS:\n{}",
-            terminal.screen(),
-            home.logs()
-        );
+        ends_as_its_app(app, &leader, &mut terminal, &home);
         no_sessions(&home);
     }
 }

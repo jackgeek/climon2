@@ -348,6 +348,21 @@ fn first_minute() -> Vec<(String, u64)> {
         .to_vec()
 }
 
+/// Asserts that no record of `log` names one of the visitors' own `ports`.
+/// The start record is made before any visitor comes, and holds numbers,
+/// such as a limit of 524288 bytes, whose digits a port may have.
+fn assert_names_no_port(log: &str, ports: &[u16]) {
+    let records = log
+        .lines()
+        .filter(|line| !line.contains("web monitor started"));
+    for record in records {
+        for port in ports {
+            let named = record.contains(&format!(":{port}"));
+            assert!(!named, "a visitor's own port, {port}: {record}");
+        }
+    }
+}
+
 /// One run of WLOG-03, with a log that takes the records passing `filter`.
 /// Gives the log at the end.
 fn counted_in_one_summary(filter: Option<&str>) -> String {
@@ -401,9 +416,7 @@ fn counted_in_one_summary(filter: Option<&str>) -> String {
     for told in [FORWARDED, DESCRIPTION] {
         assert!(!log.contains(told), "{told}");
     }
-    for port in ports {
-        assert!(!log.contains(&format!(":{port}")), "a visitor's own port");
-    }
+    assert_names_no_port(&log, &ports);
     // The terminal has one line for each summary, by reason.
     let output = web.stop(Signal::SIGTERM);
     let printed = lines(&output.stdout);

@@ -37,8 +37,8 @@ pub const OPTIONAL: [&str; 7] = [
 ];
 
 /// Yield and Retake (ADR 0019), which a local monitor Open also asks for.
-/// A hub monitor does not ask for it across a link, whose own capability
-/// carries Yield and Retake (#1312).
+/// A hub monitor asks for it across a link only where the link's own
+/// `yield-v1` capability, which carries Yield and Retake, is in use (#1312).
 pub const YIELD: &str = "yield-v1";
 
 /// What an instance is for.

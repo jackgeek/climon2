@@ -392,9 +392,16 @@ instance's snapshot counters at those values, and `wire-ids:<last>` makes
 each new connection's first wire request ID `last` plus one, both to
 reach exhaustion (#99); `hold-open:<path>` holds each Open, before it reads
 the session's metadata, until a file is at `path`, so that a session can end
-while its client is still connecting (#1095). Release builds
+while its client is still connecting (#1095); `hold-receive:<path>` holds
+each connection as it handles a frame, while a file is at `path`, so that
+what its daemon does next stays unread meanwhile (#2143). Release builds
 start no workers: an instance's connection runs on its owner thread, inside
 `run`.
+
+The library's deadlines are read on the hook clock `CLIMON2_CLIENT_CLOCK`
+names (`src/library/clock.rs`), compiled with the feature `test-clock`, which
+`test-hooks` turns on. The second-release fixture enables `test-clock` alone:
+it has the clock and none of the faults (#2167).
 
 ### Passive monitor connections (#93)
 
@@ -642,6 +649,15 @@ delivered with reason `CM1_RETAKE_CONTROL`, and its success is
 `CM1_RETAKEN` with `changed` 1 and the authority now held; a declined one
 is `CM1_RETAKE_DECLINED` with no result member. Any other result fails the
 connection with transport `invalid_record`.
+
+A Restoration begin that says `last_screen` (#1913) is delivered as
+`CM1_LAST_SCREEN_BEGIN`, with the layout of `CM1_RESTORATION_BEGIN`, and its
+Display and completion as usual. The library takes it once, only for a role
+whose Open selected `yield-v1` and that holds no control, and the role
+holds none through it or after it. A last screen out of place, a Display
+under its IDs once it is complete, and a grant before it is complete each
+fail the connection with transport `invalid_record`
+(`src/library/stream/yielding.rs`).
 
 ### Annotations (#850)
 

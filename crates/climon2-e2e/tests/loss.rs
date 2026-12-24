@@ -6,7 +6,7 @@
 //! the hub monitor keeps its rows' history and redials by itself, and the
 //! relay takes the hub monitor's new connection in place of a half-dead
 //! one, and the hub monitor takes control back by itself only of the
-//! selected session it controlled that nobody controls since.
+//! selected session it controlled, whoever has controlled it since.
 //! Expectations come from the link loss (#198), authority (#197) and
 //! keepalive (#477) resolutions.
 //!
@@ -34,7 +34,7 @@ use support::{
     library::archive,
     pair::{
         RelayHome, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file, lists,
-        pair, pair_piped, rename, says, strip,
+        pair, pair_piped, rename, says, strip, times,
     },
     proxy::{Direction, Proxy},
     remote::*,
@@ -522,13 +522,12 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
     hub.assert_clean();
 }
 
-/// Three sessions on the relay's machine that the hub monitor controls:
-/// Alpha with a local attachment that had control, Beta with a local
-/// monitor that had control, and Gamma, an ordinary session with no other
-/// client.
+/// Three sessions on the relay's machine: Alpha with a local attachment
+/// that had control, Beta, a kept session, and Gamma, an ordinary session
+/// with no other client. The hub monitor controls the one it shows, and
+/// has yielded the others (ADR 0019, #1312).
 struct Controlled {
     attach: Terminal,
-    local: Terminal,
     ids: Vec<String>,
 }
 
@@ -537,42 +536,31 @@ impl Controlled {
         let alpha = watched(&relay.package, "Alpha");
         let beta = watched(&relay.package, "Beta");
         let gamma = ordinary(&relay.package, "Gamma");
-        // The local monitor first, since its first selection may acquire
-        // Alpha: the attachment then had control of Alpha last.
-        let mut local = local_monitor(&relay.package);
-        local.send("\x1dg").unwrap();
-        lists(&mut local, &[&["Alpha"], &["Beta"], &["Gamma"], &[RELAYED]]);
-        chosen(&mut local, "Beta");
-        local.send("\x1b\x1b[I").unwrap();
-        shows(&mut local, "SIZE 27 110");
         let mut attach = relay.package.command("c2");
         attach.args(["attach", &alpha]);
         let mut attach = Terminal::spawn(attach, 24, 80).unwrap();
         shows(&mut attach, "SIZE 24 80");
         Self {
             attach,
-            local,
             ids: vec![alpha, beta, gamma],
         }
     }
 
-    /// The hub monitor takes control of each, from whoever had it.
-    fn taken_by(&mut self, monitor: &mut Terminal) {
-        for title in ["Alpha", "Beta", "Gamma"] {
-            chosen(monitor, title);
-            shows(monitor, &hub_size());
-        }
+    /// The hub monitor takes control of Alpha from its local attachment.
+    fn alpha_taken_by(&mut self, monitor: &mut Terminal) {
+        chosen(monitor, "Alpha");
+        shows(monitor, &hub_size());
         shows(&mut self.attach, VIEWED_ELSEWHERE);
-        shows(&mut self.local, VIEWED_ELSEWHERE);
     }
 
-    /// Each has been left to its succession: control went back to the
-    /// local attachment and to the local monitor, which show the session
-    /// at their own sizes again, and every session runs on, Gamma with no
-    /// client at all.
+    /// Every session runs on, and Alpha's local attachment has control
+    /// again and shows the session at its own size.
     fn left(&mut self, relay: &RelayHome) {
         shows(&mut self.attach, "SIZE 24 80");
-        shows(&mut self.local, "SIZE 27 110");
+        self.all_run(relay);
+    }
+
+    fn all_run(&self, relay: &RelayHome) {
         let listed = listed(&relay.package);
         for id in &self.ids {
             assert!(listed.contains(id), "{id} ended: {listed:?}");
@@ -580,8 +568,6 @@ impl Controlled {
     }
 
     fn finish(mut self, relay: &RelayHome) {
-        self.local.send("\x1dx").unwrap();
-        assert_eq!(self.local.wait_exit().unwrap(), 0);
         finish(&relay.package);
         assert_eq!(self.attach.wait_exit().unwrap(), 0);
     }
@@ -598,14 +584,15 @@ fn running() -> [&'static [&'static str]; 4] {
     ]
 }
 
-/// LOSS-02 at the Pair and Fault layers (L1-3): however the link ends,
-/// here lost to silence and then closed by a stopping hub monitor, the
-/// relay leaves every session it holds for the hub monitor at once. No
-/// session ends: control passes to the local attachment, the local
-/// monitor's passive connection is promoted, and the ordinary session
-/// with nobody else runs on detached, as it would not had the relay gone
-/// without leaving. The relay holds no instance through the gap: each
-/// stream ended with its link.
+/// LOSS-02 at the Pair and Fault layers (L1-3; ADR 0019, #1312): however
+/// the link ends, here lost to silence and then closed by a stopping hub
+/// monitor, the relay leaves every session it holds for the hub monitor at
+/// once, and no session ends. The hub monitor controls only the session it
+/// shows: Alpha when the link is lost, whose local attachment has control
+/// again afterwards, and Gamma, the ordinary session with nobody else,
+/// when the hub monitor stops, which runs on detached, as it would not had
+/// the relay gone without leaving. The relay holds no instance through the
+/// gap: each stream ended with its link.
 #[test]
 fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     let clocks = Clocks::new();
@@ -615,7 +602,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     readdress(&hub, &cutting.proxy.address().to_string());
     let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
     lists(&mut monitor, &running());
-    controlled.taken_by(&mut monitor);
+    controlled.alpha_taken_by(&mut monitor);
 
     // The proxy refuses the redial until the test has seen what the relay
     // did with its sessions while the link was down. In a test build the
@@ -646,9 +633,15 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     relay.wait_for(&format!(" Linked with {}", host_name()));
     monitor.send("\x1dg").unwrap();
     lists(&mut monitor, &running());
-    controlled.taken_by(&mut monitor);
+    chosen(&mut monitor, "Gamma");
+    shows(&mut monitor, &hub_size());
+    controlled_until(&relay.package, &controlled.ids[2], true);
     leave(monitor);
-    controlled.left(&relay);
+    says(&relay.package, "relay-", "session stream ended", 8);
+    // Gamma, which only the hub monitor had open, has no controller any
+    // more and runs on with the others.
+    controlled_until(&relay.package, &controlled.ids[2], false);
+    controlled.all_run(&relay);
 
     controlled.finish(&relay);
     drop(cutting);
@@ -660,7 +653,8 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
 /// leaves nothing. The ordinary session whose only participant it was
 /// ends, as it does when a monitor is killed; the kept session and the
 /// session with a local attachment are unaffected, the attachment taking
-/// its session back.
+/// its session back. An ordinary session the hub monitor had yielded runs
+/// on (ADR 0019).
 #[test]
 fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     let (hub, mut relay) = linked(&["yak"]);
@@ -673,14 +667,31 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     shows(&mut attach, "SIZE 24 80");
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &running());
-    for title in ["Alpha", "Beta", "Gamma"] {
+    // The hub monitor controls only what it shows (ADR 0019, #1312), so
+    // the relay is killed twice: while it shows Alpha, having yielded
+    // Beta and Gamma, and then while it shows Gamma.
+    for title in ["Beta", "Gamma", "Alpha"] {
         chosen(&mut monitor, title);
         shows(&mut monitor, &hub_size());
     }
     shows(&mut attach, VIEWED_ELSEWHERE);
+    controlled_until(&relay.package, &gamma, false);
 
     relay.kill();
     shows(&mut attach, "SIZE 24 80");
+    let all = listed(&relay.package);
+    assert!(
+        all.contains(&alpha) && all.contains(&kept) && all.contains(&gamma),
+        "a yielded ordinary session runs on: {all:?}"
+    );
+
+    relay.start_again();
+    monitor.send("\x1dg").unwrap();
+    lists(&mut monitor, &running());
+    chosen(&mut monitor, "Gamma");
+    shows(&mut monitor, &hub_size());
+    controlled_until(&relay.package, &gamma, true);
+    relay.kill();
     let reached = climon2_test_term::give_up::poll_for(|| {
         (!listed(&relay.package).contains(&gamma)).then_some(())
     });
@@ -1059,14 +1070,16 @@ fn rows() -> [&'static [&'static str]; 3] {
 }
 
 /// LOSS-06 at the Pair and Fault layers (L9): the hub monitor controls
-/// Beta, then Alpha, which stays selected. The link drops; the relay
-/// leaves both, so neither has a controller. Once the link is back the
+/// Beta, then Alpha, which stays selected, and yields Beta as it leaves
+/// it. The link drops; the relay leaves both, so neither has a controller. Once the link is back the
 /// hub monitor takes control of Alpha again by itself, and not of Beta,
 /// which was not selected. Then the link drops again and a local client
 /// takes control of Alpha during the gap: after the reconnect the hub
-/// monitor shows the placeholder, and the local client keeps control.
+/// monitor, which shows Alpha, takes control of it again all the same
+/// (owner decision, 2026-12-22), and the local client shows that the
+/// session is viewed elsewhere.
 #[test]
-fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
+fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
     let clocks = Clocks::new();
     let (hub, mut relay) = linked_on(&clocks);
     let alpha = watched(&relay.package, "Alpha");
@@ -1080,7 +1093,8 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         shows(&mut monitor, &hub_size());
     }
     controlled_until(&relay.package, &alpha, true);
-    controlled_until(&relay.package, &beta, true);
+    // Beta was yielded when the hub monitor came to show Alpha (#1312).
+    controlled_until(&relay.package, &beta, false);
 
     let at = gap(
         (&clocks, 0),
@@ -1119,21 +1133,16 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         },
     );
     let mut attach = attach.unwrap();
-    // Whether to take control back is settled once, as Alpha's new client
-    // opens, in the step that would start taking it; the placeholder shows
-    // only after a step that took nothing, so nothing is taken by itself.
-    shows(&mut monitor, PLACEHOLDER);
+    // The hub monitor takes Alpha back from the local client, as Alpha's
+    // new client opens.
+    shows(&mut attach, VIEWED_ELSEWHERE);
+    shows(&mut monitor, &hub_size());
     assert!(
-        monitor.screen().contains(PLACEHOLDER),
+        !monitor.screen().contains(PLACEHOLDER),
         "{}",
         monitor.screen()
     );
-    assert!(
-        !attach.screen().contains(VIEWED_ELSEWHERE),
-        "{}",
-        attach.screen()
-    );
-    assert!(controlled(&relay.package, &alpha), "the local client's");
+    assert!(controlled(&relay.package, &alpha), "the hub monitor's");
 
     leave(monitor);
     finish(&relay.package);
@@ -1187,6 +1196,69 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     assert!(!controlled(&relay.package, &alpha));
 
     leave(monitor);
+    finish(&relay.package);
+    drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// What the relay logs for each session it yields as its link ends.
+const YIELDED: &str = "session yielded as its link ended";
+
+/// LOSS-02 at the Pair and Fault layers (ADR 0019, #1312): a local
+/// monitor on the relay's machine shows Beta, so its connection to Alpha
+/// is a passive one, and the hub monitor controls Alpha. The link drops.
+/// The relay yields Alpha, once, before it leaves it, and Alpha has no
+/// controller through the gap. Once the link is back, the hub monitor
+/// takes control of Alpha again, which it shows.
+///
+/// A Leave alone would promote the local monitor's passive connection,
+/// which that monitor would yield at once (CTL-04), so the session has no
+/// controller afterwards either way. What tells the two apart here is the
+/// relay's record of its Yield; that a Yield promotes nobody is the
+/// session daemon's rule, and that the relay leaves only once its Yield is
+/// answered is proven at the Relay layer (`streams.rs`, `tests::parting`).
+#[test]
+fn loss_02_a_relay_yields_the_session_it_controls_before_it_leaves_it() {
+    let clocks = Clocks::new();
+    let (hub, mut relay) = linked_on(&clocks);
+    let alpha = watched(&relay.package, "Alpha");
+    let beta = watched(&relay.package, "Beta");
+    let mut local = local_monitor(&relay.package);
+    local.send("\x1dg").unwrap();
+    lists(&mut local, &[&["Alpha"], &["Beta"], &[RELAYED]]);
+    chosen(&mut local, "Beta");
+    local.send("\x1b\x1b[I").unwrap();
+    shows(&mut local, "SIZE 27 110");
+    controlled_until(&relay.package, &alpha, false);
+    let cutting = Cutting::new(&relay);
+    readdress(&hub, &cutting.proxy.address().to_string());
+    let mut monitor = gapped(&hub, &clocks);
+    lists(&mut monitor, &rows());
+    chosen(&mut monitor, "Alpha");
+    shows(&mut monitor, &hub_size());
+    controlled_until(&relay.package, &alpha, true);
+
+    gap(
+        (&clocks, 0),
+        (&hub, &mut relay),
+        &mut monitor,
+        (&cutting, 0),
+        |machine| {
+            says(machine, "relay-", YIELDED, 1);
+            // Every stream ended, so the relay has left Alpha.
+            says(machine, "relay-", "session stream ended", 3);
+            controlled_until(machine, &alpha, false);
+            assert!(controlled(machine, &beta), "the local monitor's");
+        },
+    );
+    controlled_until(&relay.package, &alpha, true);
+    shows(&mut monitor, &hub_size());
+    assert_eq!(times(&relay.package, "relay-", YIELDED), 1);
+
+    leave(monitor);
+    local.send("\x1dx").unwrap();
+    assert_eq!(local.wait_exit().unwrap(), 0);
     finish(&relay.package);
     drop(cutting);
     relay.stop();

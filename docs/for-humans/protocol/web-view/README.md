@@ -63,6 +63,17 @@ Use the [overview](../README.md), the
 | [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
+| [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
+| [session-take-control.md](session-take-control.md) | `session_take_control`: a web view takes control from its take control screen. |
+| [annotations-set.md](annotations-set.md) | `annotations_set`: a web view saves a session's name, colour or note. |
+| [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
+| [part.md](part.md) | `part`: one part of the text of that paste. |
+| [part-ack.md](part-ack.md) | `part_ack`: the web monitor has taken parts of a paste. |
+| [input-discarded.md](input-discarded.md) | `input_discarded`: the session could not take some of a web view's input. |
+| [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
+| [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
+| [report.md](report.md) | `report`: a web view says how it presents its session. |
+| [policy-violation.md](policy-violation.md) | `policy_violation`: a web view says that its browser refused the page something under the content security policy. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
 | [browsers.md](browsers.md) | `browsers`: every paired browser and passkey, and who is connected. |
@@ -172,22 +183,90 @@ text. The page shows it as text and never as markup.
 
 ### Terminal bytes
 
+Implemented ([#1339](https://github.com/jackgeek/climon2/issues/1339)).
+
 | Direction | Layout | Meaning |
 |---|---|---|
-| Web monitor -> web view | The bytes alone | They belong to the latest `show`. C1 controls and every [OSC](../TERMS.md#osc) sequence are already removed. |
-| Web view -> web monitor | Restoration number (`u32`, [big endian](../TERMS.md#big-endian)), then the bytes | Input, exactly as xterm.js encoded it. |
+| Web monitor -> web view | The bytes alone | They belong to the latest [`show`](show.md). |
+| Web view -> web monitor | Restoration number (`u32`, [big endian](../TERMS.md#big-endian)), then one byte for the kind, then at least one byte of input | Input made on the `show` with that number. Kind 0 is keys, exactly as xterm.js encoded them. Kind 1 is a mouse report. |
 
-The web monitor drops input whose restoration number is not the current one,
-and all input until the web view has acknowledged the whole of the current
-[restoration](../../../../GLOSSARY.md#restoration-and-presentation).
+What the web monitor sends is text and cell control only. Before a byte of
+a session reaches a browser, the web monitor removes every
+[C1](../TERMS.md#c1-and-del) control, in its one-byte form and as a
+character, every [OSC](../TERMS.md#osc) sequence and every other string
+sequence with its content, and every byte that is not well-formed
+[UTF-8](../TERMS.md#unicode-and-utf-8). A page must still treat the bytes as
+untrusted: this is one of two checks, and the page's own is the other.
+
+The web monitor decides which input reaches a session:
+
+- Input for the latest `show` is taken once the web view has acknowledged
+  the whole of that
+  [restoration](../../../../GLOSSARY.md#restoration-and-presentation)
+  ([`ack`](ack.md)). Until then it is dropped.
+- A change of size restores the session again and brings a new `show`. Keys
+  typed on the picture before it, or on the new one before it is
+  acknowledged, are kept and reach the session in order and once when the
+  new restoration is ready. At most 64 KiB is kept. This holds only when the
+  picture before was acknowledged whole, and only within one
+  [control period](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
+- A mouse report is never kept. It is dropped unless it was made on the
+  latest `show`, that restoration is acknowledged whole, and the web view
+  still reports the size of that `show`.
+- A web view that [falls behind](#the-acknowledged-window) may still type.
+  Keys typed on the picture it has, or on the new one before it is
+  acknowledged, reach the session at once, so that a user can stop a program
+  that writes faster than their browser draws. This holds within the same
+  limits as over a change of size. A mouse report or a [`paste`](paste.md)
+  made meanwhile reaches no session.
+- After any other new `show`, of another session or after control was lost
+  and gained again, input for an older restoration number is dropped and
+  reaches no session.
+- Dropped input is not an error and gets no answer.
+- There is no limit on how fast input may come. What the session cannot take
+  is discarded, is not sent later, and the web view is told with
+  [`input_discarded`](input-discarded.md).
+- A binary message is a protocol violation when it is shorter than six
+  bytes, has another kind, comes before the first `show`, or names a
+  restoration number above that of the latest `show`.
 
 ### The acknowledged window
 
-The web view sends `ack` with the number of bytes xterm.js has drawn since the
-latest `show`. The web monitor keeps at most 512 KiB unacknowledged and queues
-at most 1 MiB behind it. When both are full it discards the queue, and sends a
-new `show` once acknowledgements resume. A web view is never closed for being
-slow.
+Implemented ([#1382](https://github.com/jackgeek/climon2/issues/1382)).
+
+A page cannot hold back what a [WebSocket](../TERMS.md#websocket) brings it.
+So the web view says with [`ack`](ack.md) how many bytes of its session it has
+drawn, and the web monitor sends no more than the web view keeps up with:
+
+- **512 KiB unacknowledged.** The web monitor sends a binary message only
+  when that message and every byte the web view has not acknowledged are
+  524,288 bytes together at most. The bytes of an older `show` count too,
+  until an `ack` names the latest one.
+- **A restoration larger than that** is sent like any other bytes: a part, and
+  more as the web view acknowledges. It is never cut short for the window.
+- **1 MiB queued.** What the session writes meanwhile waits behind the
+  restoration, 1,048,576 bytes at most. What is left of the restoration waits
+  too and does not count toward that number.
+- **Falling behind.** When more would wait, the web monitor discards
+  everything that waits, what is left of the restoration too. Nothing of the
+  session is sent until acknowledgements resume: the first `ack` that says
+  that more was drawn, or at once when nothing is unacknowledged. Then one new
+  [`show`](show.md) comes, of the session as it is by then.
+- **Input while behind:** keys reach the session, and nothing else does
+  ([Terminal bytes](#terminal-bytes)). The session does not count as viewed.
+- **Text messages do not wait for the window.** Pings, answers, state messages
+  and `show` itself are sent as the connection takes them. For a web view
+  whose connection takes nothing, only the newest of each state message
+  waits.
+
+A web view is never closed for being slow. It is closed for silence: 15
+seconds in which nothing at all came from it ([`ping`](ping.md)). A ping
+arrives behind the bytes that were sent before it, so on a slow connection the
+acknowledgements are what shows that the web view is there. One that sends an
+`ack` for each message it drew stays as long as a message of 64 KiB takes less
+than 15 seconds to reach it and be drawn.
+
+One web view that is behind slows neither its session nor another web view.
 
 ### Parts
 
@@ -204,6 +283,13 @@ pings and other messages pass between parts.
 Text is cut between [Unicode scalar values](../TERMS.md#unicode-scalar-value).
 Nothing of a run is used until its last part has arrived. A lost connection
 ends every run, and none is resumed.
+
+The side that takes a run acknowledges its parts with
+[`part_ack`](part-ack.md), and one of them stands for every part before it
+too. The last part has none: what completes the run follows it. A part that
+is not the last holds text.
+
+So far only a paste travels so ([`paste`](paste.md)).
 
 Lists have no such run. `sessions` and `relays` send each changed row on its
 own, many to a message.
@@ -239,12 +325,16 @@ the web monitor keeps only the newest of each.
 | [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
-A row of `sessions` is `{session, name, title, command, colour, note, state,
-status, changed, order, history, copy, delete, annotate}`:
+A row of `sessions` is `{session, machine, name, title, command, colour,
+note, state, letter, status, changed, order, history, copy, delete,
+annotate}`:
 
+- `machine` is the name of the session's relay, or null for a session of the
+  serving machine.
 - `name`, `title`, `colour` and `note` are null when unset. A long title or
   command is cut with `…`, so that a row always fits a message.
-- `state` is the status as a closed set of words, and `status` its text.
+- `state` is the status as a closed set of words, `letter` the letter that
+  stands for it on a session shown as a circle, and `status` its text.
 - `changed` is when the status changed. The page sorts by `order`, a number,
   then by `changed` with the newest first, then by session ID. That is the
   monitor's order.
@@ -260,14 +350,14 @@ half of its session reference.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `show` | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
+| [`show`](show.md) | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
 | `part` | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
-| `part_ack` | `id`, `number` | The web monitor has taken this part of a paste. |
+| [`part_ack`](part-ack.md) | `id`, `number` | The web monitor has taken this part of a paste, and every one before it. |
 | [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
 | `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
 | `announcement` | `id`, `kind`, `browser`, `by`, `address`, `method` | A pairing, revocation, expiry or added passkey. It is never dropped or dismissed by another web view. |
 | [`notice`](notice.md) | `text` | A brief message for this web view alone. |
-| `input_discarded` | | The web monitor could not take input. |
+| [`input_discarded`](input-discarded.md) | | The session could not take some of the web view's input. |
 
 ## Messages from the web view
 
@@ -281,14 +371,14 @@ Reports have no answer.
 | [`hello`](hello.md) | `opened`, `session`, `notification`, `report` | Start. See [Hello](#hello). |
 | [`pong`](pong.md) | | Answers `ping`. |
 | [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
-| `ack` | `restoration`, `bytes` | Bytes drawn since that `show`. |
+| [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
 | `part_ack` | `id`, `number` | The page has taken this part. |
-| `report` | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}` or null with no room. |
+| [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | `acted` | | The user did something that sends nothing else. At most one every 10 seconds. |
 | `toast_shown` | `toast` | The toast is fully drawn and visible. |
 | `toast_blocked` | `toast` | The toast has no room or no clear spot. |
 | `toast_dismissed` | `toast` | The user dismissed it. |
-| `policy_violation` | `directive`, `blocked` | The browser refused something under the content security policy. |
+| [`policy_violation`](policy-violation.md) | `directive`, `blocked` | The browser refused something under the content security policy. |
 
 ### Requests
 
@@ -300,13 +390,13 @@ never sent again.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `session_select` | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
+| [`session_select`](session-select.md) | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
 | `attention_jump` | | Select the newest session needing attention. |
-| `session_take_control` | `session` | Take control from the placeholder. |
+| [`session_take_control`](session-take-control.md) | `session` | Take control from the placeholder. |
 | `session_acknowledge` | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
 | `session_delete` | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
-| `annotations_set` | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
-| `paste` | `session`, `restoration` | Begin a paste. Its `part` messages follow. |
+| [`annotations_set`](annotations-set.md) | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
+| [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
 | `clipboard_pull` | `session` | Fetch the session's clipboard copy, as parts. |
 | `snapshot_take` | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
 | `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
@@ -330,11 +420,13 @@ never sent again.
 | [`notifications_off`](notifications-off.md) | | Unsubscribe this browser. |
 | [`notifications_hide_names`](notifications-hide-names.md) | `hide` | Use fixed words in this browser's notifications. |
 
-The web view's own `part` is `{id, number, text, last}`, for a paste.
+The web view's own [`part`](part.md) is `{id, number, text, last}`, for a paste.
 
 Each action of the monitor library has exactly one message above, with two
 exceptions. Scrolling happens inside the page, which reports `scrolled`. A
-change of size is part of `report`.
+change of size is part of `report`. Keys and mouse reports are both the bytes
+of a binary message, which says which of the two it carries
+([Terminal bytes](#terminal-bytes)).
 
 ## Rules for particular messages
 
@@ -362,11 +454,23 @@ sends a `show`.
 | `history` | Retained history, read-only. `message` says whether it reconnects. |
 | `placeholder` | Controlled elsewhere, or held by another web view. No session content. |
 | `empty` | No terminal content is available. |
-| `too_large` | The screen alone is larger than the web view's limit. |
+| `too_large` | The screen alone is larger than the web view's limit. `message` says so. No session content. |
 
 `control` is `controlling`, `not_controlling`, `acquiring`, `restoring`,
 `history` or null. Losing a session to another web view arrives as a new
 `selection`, with no separate event.
+
+A session can come back to a web view that did not ask for it. When the web
+view that holds a session selects another one, the session goes back to the
+web view that held it before and still has it selected. When the holding web
+view's connection is lost, the web monitor keeps control of the session for
+15 seconds and sends it nothing, and then the session goes back the same
+way. A web view that gets a session back is sent a `selection` and a
+[`show`](show.md), as after its own
+[`session_select`](session-select.md). It is never given a session that
+another client controls: it stays on the take control screen until its user
+takes control. With no web view to go back to, the web monitor gives up
+control of the session.
 
 ### Keys
 
@@ -452,6 +556,11 @@ close code after an accepted upgrade. The close reason text is always empty.
 | 4006 | No room for another web view | Stops and offers Reconnect. |
 | 4007 | Protocol violation | Stops, shows an error and offers Reload. |
 
+- 4002 comes to every web view when a signal stops the web monitor, also to
+  one that has not said `hello`. Nothing follows it, and nothing the web view
+  sends from then on is acted on. The web monitor waits 2 seconds at most for
+  its web views to answer the close. A web view that reads too slowly to have
+  it by then finds an uncertain loss instead.
 - The web view sends only 4007, or 1000 when the user leaves the page.
 - Any other code, and a socket that ends without one, is an uncertain loss.
   The page retries on the usual schedule: 1 second doubling to 30, with no
@@ -475,5 +584,5 @@ A web view that the user just opened, with one local session:
 <- {"type":"show","restoration":1,"session":"0b7c…","columns":120,"rows":40}
 <- binary: the restoration
 -> {"type":"ack","restoration":1,"bytes":18211}
--> binary: 00 00 00 01 6c 73 0d        the user types "ls" and Enter
+-> binary: 00 00 00 01 00 6c 73 0d     the user types "ls" and Enter
 ```

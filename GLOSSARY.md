@@ -552,6 +552,10 @@ _Avoid_: Mock plugin, fake plugin, malicious plugin
 A clearly labelled, test-only program that takes the name of the command-line tool a transport plugin drives, plays one scripted run of it and records how it was called and stopped; it is never shipped.
 _Avoid_: Mock provider, fake tailscale, stub
 
+**Session daemon stand-in**:
+A clearly labelled, test-only program that lists a session and answers on its socket as a session daemon would, exact or carrying one deliberate defect, and is never shipped; it stands for a session daemon of another release and for a faulty one.
+_Avoid_: Fake daemon, mock session
+
 **Browser stand-in**:
 A clearly labelled, test-only program that speaks a web monitor's protocol as a browser would, exact or carrying one deliberate defect, and is never shipped; it stands for every visitor and every faulty or hostile client.
 _Avoid_: Mock browser, fake client, headless browser
@@ -581,7 +585,7 @@ A recording of one scripted real session, holding the client interface events it
 _Avoid_: Session capture, sample data
 
 **Second-release fixture**:
-A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, a session daemon with its release compiled in and a private behaviour of its own, and an installer that installs it as that release, so that a call or a connection crossing releases shows. Its daemon does not offer `annotations-v1`, as a release from before that family would. It is never shipped.
+A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks but the hook clock, a session daemon with its release compiled in and a private behaviour of its own, and an installer that installs it as that release, so that a call or a connection crossing releases shows. Its daemon does not offer `annotations-v1`, as a release from before that family would. It is never shipped.
 _Avoid_: Fake release, old version
 
 **Terminal oracle**:

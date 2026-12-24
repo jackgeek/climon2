@@ -218,17 +218,18 @@ fn pair_needs_a_running_web_monitor_and_a_terminal() {
     assert!(!state.socket.exists(), "the command socket is left behind");
 }
 
-/// The command socket takes this user's commands alone, and each end
-/// checks who is at the other before a byte is read. No test can connect
-/// as a second user, so the platform's hook has one end take its peer
-/// for another user's (`climon2_platform::peer::hook`).
+/// WCMD-07 (W12), with the identity of another user: the command socket
+/// takes this user's commands alone, and each end checks who is at the
+/// other before a byte is read. No test can connect as a second user, so
+/// the platform's hook has one end take its peer for another user's
+/// (`climon2_platform::peer::hook`).
 ///
 /// - A web monitor that takes its peers for foreign closes the command's
 ///   connection unread: the command fails and no pairing starts.
 /// - A command that takes its peer for foreign says that the socket is
 ///   not this user's and sends nothing: no pairing starts.
 #[test]
-fn the_command_socket_is_for_this_users_processes_alone() {
+fn wcmd_07_the_command_socket_is_for_this_users_processes_alone() {
     use climon2_platform::peer::hook::FOREIGN;
     let home = Isolation::new();
     let mut wary = home.command(&*WEB);
@@ -722,7 +723,9 @@ fn a_run_records_its_start_and_its_stop_and_dates_its_lines_in_local_time() {
     web.move_clock(&clock, 90_000);
     let (port, since) = (web.port(), web.state().since);
     let log = web.log_file();
-    let stopped = web.stop(Signal::SIGTERM);
+    // The clock stands still for the stop, whose time is judged.
+    web.signal(Signal::SIGTERM);
+    let stopped = web.ended();
     let log = fs::read_to_string(log).unwrap();
     let records = |what: &str| -> Vec<&str> {
         let records = log.lines().filter(|line| line.contains(what));

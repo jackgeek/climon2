@@ -161,7 +161,9 @@ Each session has one job object with `JOB_OBJECT_LIMIT_BREAKAWAY_OK` and
 allowed so a nested `c2 exec` can start its own daemon outside the session.
 
 The daemon learns that the command ended by waiting on the leader's process
-handle. It never polls the job for emptiness.
+handle, on a thread of its own that wakes the daemon's loop. It never polls the
+job for emptiness. The end of the console's output is not the command's end: a
+command may leave its console and go on, and the session goes on with it.
 
 Hang-up, whether from the [leave policy](../../../GLOSSARY.md) or `c2 kill`:
 
@@ -178,10 +180,13 @@ pipe until the job ends it
 ([#328](https://github.com/jackgeek/climon2/issues/328)).
 
 The probes recorded the leader's status after a close as `0xC000013A` for
-`pwsh`, `powershell`, `cmd.exe` and Edit, and `0x1` for vim. Windows' own
-five-second kill of console processes after `CTRL_CLOSE_EVENT` races the
-grace; either way the processes are gone after about five seconds, and
-scenarios assert outcomes, never which mechanism won.
+`pwsh`, `powershell` and `cmd.exe`, and `0x1` for vim. Edit ends in one of two
+ways, whichever comes first: on its own with `0`, or ended by Windows with
+`0xC000013A` ([#2179](https://github.com/jackgeek/climon2/issues/2179)). The
+session reports the status the program ended with. Windows' own five-second
+kill of console processes after `CTRL_CLOSE_EVENT` races the grace; either way
+the processes are gone after about five seconds, and scenarios assert
+outcomes, never which mechanism won.
 
 When the host closes while a client is attached, the client, the CLI and the
 launcher end with 129 (see [Hand-offs](#hand-offs)). The daemon is not on the
@@ -364,6 +369,14 @@ short-lived detached helper, its own executable with the private
 outside the session job, and the daemon does not wait for it. In the probes a
 default-handler program ended with `0xC000013A` and the shell survived, with
 the helper inside or outside the session job.
+
+The leader joins its console only as it starts up, so a break can come before
+it is there. `AttachConsole` then fails with `ERROR_GEN_FAILURE`, and the
+helper looks again every 10 ms until the leader has joined
+([#1788](https://github.com/jackgeek/climon2/issues/1788)). It gives up, with
+exit status 125, when the leader ends first or has no console, as a program
+with only windows of its own has none.
+
 Windows Terminal also sends a key-up record carrying `0x03` with Ctrl+Break;
 ignoring key-up records keeps it from arriving as Ctrl+C.
 

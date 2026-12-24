@@ -99,6 +99,45 @@ fn host() -> vt100::Parser {
     vt100::Parser::new(size(37), size(91), 0)
 }
 
+/// CTL-05 (Contract: a restoration goes on as the session does, #1892). A
+/// program keeps the last row still, as a package manager keeps its
+/// progress, by scrolling only the rows above it. A terminal that attaches
+/// after the program chose those rows shows the output that follows as the
+/// first terminal would.
+#[test]
+fn output_after_an_attach_scrolls_the_rows_the_program_chose() {
+    let session = Session::start("script");
+    let mut first = ready_attachment(&session, &[]);
+    let still = "print \\e[2J\\e[1;36r\\e[37;1HProgress: 40%\\e[35;1H";
+    crate::script(&session, still);
+    crate::script(&session, "text unpacking one");
+    // The terminal turns the line feed into its own carriage return and one.
+    first.until_displayed(b"unpacking one\r\r\n", 1);
+    let mut second = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
+    second.confirm_ready();
+    let mark = second.display.len();
+    crate::script(&session, "text unpacking two");
+    crate::script(&session, "text unpacking three");
+    second.until_displayed(b"unpacking three\r\r\n", 1);
+    // Judged once the session is over: a failure must not leave it waiting.
+    end_by_kill(session);
+    let mut stayed = host();
+    stayed.process(&first.display);
+    stayed.process(&second.display[mark..]);
+    let mut attached = host();
+    attached.process(&second.display);
+    assert_eq!(attached.screen().contents(), stayed.screen().contents());
+    let rows: Vec<String> = attached.screen().rows(0, 91).collect();
+    let last = [
+        "unpacking one",
+        "unpacking two",
+        "unpacking three",
+        "",
+        "Progress: 40%",
+    ];
+    assert_eq!(rows[32..], last);
+}
+
 /// COM-03 (Contract, Acquire) and CTL-05 (Contract: a revoked controller).
 /// Section 6.2 over revision 1: a newer interactive Open takes control. The
 /// old controller's release leaves the alternate screen it entered, once,
@@ -493,7 +532,37 @@ fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
     flood.0.finish();
 }
 
-/// A flood session whose failed test kills its daemon and command at once
+/// #2142: a command closes its terminal as it exits, a moment before it can
+/// be reaped, so the daemon can read the end of its output while it still
+/// runs. Its exit then comes just before a held wait, with nothing more to
+/// come from the terminal, and must still end that wait: the saturation test
+/// above hung there once. Here the command closes its terminal itself and
+/// exits only once the daemon stands before that wait.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn the_commands_end_just_before_a_held_wait_ends_the_session() {
+    let (session, _clock) = crate::timed_with("close-terminal", |command, home| {
+        command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+        super::stand_status_clock(command, home);
+    });
+    let mut ending = Flood(session);
+    let home = ending.0.directory.path().to_path_buf();
+    let mut attached = ready_attachment(&ending.0, &[]);
+    crate::wait_file(&home.join("terminal-closed"));
+    // The turn that answers a hello reads the terminal before it answers,
+    // so the daemon has now read the end of the output.
+    crate::advertised(&ending.0);
+    fs::write(home.join("tick-hold"), b"").unwrap();
+    super::just_before_a_held_wait(&ending.0, |_| {
+        let command = super::fixture_pid(&ending.0);
+        fs::write(home.join("finish"), b"").unwrap();
+        super::exited_unreaped(command);
+    });
+    attached.ended(&exited(3));
+    ending.0.finish();
+}
+
+/// A session holding its ticks whose failed test kills its daemon and command at once
 /// and reaps the daemon (#1833). The SIGTERM [`Session`]'s drop sends would
 /// hang the command up, and then the daemon would wait out the hang-up's
 /// grace on a timers clock standing still: it would outlive the test and

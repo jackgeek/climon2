@@ -15,6 +15,9 @@ pub(crate) const VARIABLE: &str = "CLIMON2_MUTATION_RECORD";
 /// The folder, relative to the workspace.
 pub(crate) const FOLDER: &str = "target/mutation-record";
 
+/// The file in it that holds the mutator's limit on a mutant's whole run, in seconds.
+const LIMIT: &str = "limit";
+
 /// How many of the runs that are no proof a report names.
 const NAMED: usize = 20;
 
@@ -33,6 +36,8 @@ pub(crate) fn prepare(folder: &Path) -> io::Result<()> {
 pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
     let mut kills: BTreeMap<String, usize> = BTreeMap::new();
     let (mut failed, mut skipped) = (Vec::new(), 0);
+    let limit = fs::read_to_string(folder.join(LIMIT)).ok();
+    let limit = limit.and_then(|text| text.trim().parse().ok());
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         if path.extension().is_none_or(|extension| extension != "run") {
@@ -45,13 +50,17 @@ pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
             ("passed", _) => {}
             ("killed", _) => *kills.entry(file_of(mutant)).or_default() += 1,
             // The mutator's own timeout ended the script while the mutant's tests ran, as a
-            // stage's timeout would have: a hung test is a failed one.
-            ("running", what) if what.starts_with("test ") => {
+            // stage's timeout would have: a hung test is a failed one. Where builds had used
+            // up the time the test was given, it may only have been slow (#2174).
+            ("running", what) if what.starts_with("test ") && had_its_time(&text, limit) => {
                 *kills.entry(file_of(mutant)).or_default() += 1;
             }
             ("skipped", _) => skipped += 1,
             ("failed", reason) => failed.push(format!("{mutant}: {reason}")),
-            _ => failed.push(format!("{mutant}: its run was ended while `{end}`")),
+            _ => failed.push(format!(
+                "{mutant}: its run was ended while `{end}`{}",
+                taken(&text, limit)
+            )),
         }
     }
     failed.sort();
@@ -76,6 +85,57 @@ pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
         report.push_str(&format!("\n{skipped} later mutants were not run"));
     }
     Err(io::Error::other(report))
+}
+
+/// Whether the test that the run `text` was in had all the time it was given when the mutator
+/// ended the run at `limit`; so taken where either was not noted.
+fn had_its_time(text: &str, limit: Option<f64>) -> bool {
+    match (noted(text, "at "), noted(text, "given "), limit) {
+        (Some(began), Some(given), Some(limit)) => began + given <= limit,
+        _ => true,
+    }
+}
+
+/// The number the last line of the run `text` that starts with `name` holds.
+fn noted(text: &str, name: &str) -> Option<f64> {
+    let mut lines = text.lines().rev();
+    lines.find_map(|line| line.strip_prefix(name)?.parse().ok())
+}
+
+/// How long what the run `text` did last had taken when the mutator ended it at `limit`, in
+/// seconds from the run's start: nothing where the run or the baseline did not note it. The
+/// ended script could not say so itself (#2168).
+fn taken(text: &str, limit: Option<f64>) -> String {
+    let began = noted(text, "at ");
+    let (Some(began), Some(limit)) = (began, limit) else {
+        return String::new();
+    };
+    format!(
+        ", which began {began:.0} s into the run and had taken about {:.0} s at the mutator's \
+         limit of {limit:.0} s for the whole run",
+        (limit - began).max(0.0)
+    )
+}
+
+/// What to say of the mutants whose tests were stopped for the memory they held, of the runs
+/// recorded in `folder`: each mutant, and what held it. None where there is none. They count
+/// as killed, but a test that takes memory without end is worth finding (#2037).
+pub(crate) fn stopped_for_memory(folder: &Path) -> io::Result<Option<String>> {
+    let mut stopped = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let text = String::from_utf8_lossy(&fs::read(entry?.path())?).into_owned();
+        let mutant = text.lines().next().unwrap_or_default();
+        let held = text.lines().filter_map(|line| line.strip_prefix("memory "));
+        stopped.extend(held.map(|held| format!("\n  {mutant}: {held}")));
+    }
+    stopped.sort();
+    Ok((!stopped.is_empty()).then(|| {
+        format!(
+            "{} mutants were stopped for memory, and count as killed:{}",
+            stopped.len(),
+            stopped.concat()
+        )
+    }))
 }
 
 /// The files of which `log` reports more mutants killed than `kills` holds.
@@ -158,6 +218,39 @@ mod tests {
         verdict(&[BUILD, TEST, ""]).unwrap_err();
     }
 
+    /// #2168: the report says how long the build had taken, and what the limit was.
+    #[test]
+    fn a_run_ended_in_its_build_is_reported_with_the_builds_time_and_the_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("limit"), "379.0").unwrap();
+        let cut = "crates/a/src/lib.rs:9\npreparing\nat 0.1\nrunning copy warm build\n\
+                   at 45.2\nrunning build --lib\n";
+        fs::write(folder.path().join("1.run"), cut).unwrap();
+        let error = verify(folder.path(), "").unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "crates/a/src/lib.rs:9: its run was ended while `running build --lib`, which \
+                 began 45 s into the run and had taken about 334 s at the mutator's limit of \
+                 379 s for the whole run"
+            ),
+            "{error}"
+        );
+    }
+
+    /// #2174: a run's limit covers its builds, so a slow one can leave a test too little time.
+    #[test]
+    fn a_test_ended_because_builds_used_up_its_time_is_no_kill() {
+        for (began, proven) in [(100.0, true), (100.1, false)] {
+            let folder = tempfile::tempdir().unwrap();
+            fs::write(folder.path().join("limit"), "400.0").unwrap();
+            let ended =
+                format!("crates/a/src/lib.rs:9\nat {began}\ngiven 300.0\nrunning test --lib\n");
+            fs::write(folder.path().join("1.run"), ended).unwrap();
+            let verdict = verify(folder.path(), "KILLED    crates/a/src/lib.rs:9 1 -> 0\n");
+            assert_eq!(verdict.is_ok(), proven, "{verdict:?}");
+        }
+    }
+
     /// A script that never started, or could not write, leaves no file.
     #[test]
     fn a_reported_kill_with_no_run_is_no_proof() {
@@ -165,6 +258,28 @@ mod tests {
         assert!(
             error.contains("crates/a/src/lib.rs: 2 mutants reported killed, 1 by a build or test"),
             "{error}"
+        );
+    }
+
+    /// #2037: such a run is a kill like any other, and the log names its mutant.
+    #[test]
+    fn mutants_stopped_for_memory_are_kills_and_are_named() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("failed"), "").unwrap();
+        fs::write(folder.path().join("1.run"), BUILD).unwrap();
+        assert_eq!(stopped_for_memory(folder.path()).unwrap(), None);
+
+        let stopped = "crates/a/src/lib.rs:9\nrunning test --lib\nmemory its tests held 9 MiB\n\
+                       killed test --lib exit 137\n";
+        verdict(&[BUILD, stopped, SURVIVOR]).unwrap();
+        fs::write(folder.path().join("2.run"), stopped).unwrap();
+        let earlier = stopped.replace(":9", ":3");
+        fs::write(folder.path().join("3.run"), earlier).unwrap();
+        assert_eq!(
+            stopped_for_memory(folder.path()).unwrap().unwrap(),
+            "2 mutants were stopped for memory, and count as killed:\n  \
+             crates/a/src/lib.rs:3: its tests held 9 MiB\n  \
+             crates/a/src/lib.rs:9: its tests held 9 MiB"
         );
     }
 

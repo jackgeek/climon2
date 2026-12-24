@@ -650,6 +650,7 @@ dependencies = [
  "climon2-platform",
  "libc",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -676,6 +677,7 @@ dependencies = [
  "climon2-platform",
  "climon2-relay",
  "climon2-test-net",
+ "climon2-vt",
  "climon2-web",
  "hkdf",
  "httparse",

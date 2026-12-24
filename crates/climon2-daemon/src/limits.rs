@@ -45,6 +45,12 @@ pub(crate) fn attach_over(deadline: Duration, session: Duration) -> bool {
     over
 }
 
+/// Whether the wait for a first client runs on a clock of its own, which
+/// only a look at its file sees move.
+pub(crate) fn attach_watched() -> bool {
+    read(Limit::Attach).is_some()
+}
+
 /// A limit with a clock of its own.
 #[derive(Clone, Copy)]
 enum Limit {
@@ -229,6 +235,7 @@ mod tests {
         let short = deadline - Duration::from_millis(1);
         assert!(!attach_over(deadline, short));
         assert!(attach_over(deadline, deadline));
+        assert!(!attach_watched());
     }
 
     /// Without a clock of its own, the start-up reads the system's, which

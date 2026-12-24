@@ -28,9 +28,49 @@ export function inOrder(one: Row, other: Row): number {
   );
 }
 
+/** The title of a session, or its command while it has none. */
+export function titled(row: Row): string {
+  return row.title ?? row.command;
+}
+
 /** What a row is called: its name, else its title, else its command. */
 export function label(row: Row): string {
-  return row.name ?? row.title ?? row.command;
+  return row.name ?? titled(row);
+}
+
+/** What a session is called in full: `name • title` when it has both. */
+export function full(row: Row): string {
+  return row.name !== null && row.title !== null ? `${row.name} • ${row.title}` : label(row);
+}
+
+/** One text of a drawn row, and what it is of the session. */
+export type Cell = { kind: "name" | "title" | "machine" | "status"; text: string };
+
+/** A session's row in the sidebar: two lines, whatever the session has. */
+export function lines(row: Row): Cell[][] {
+  return [
+    [
+      { kind: "name", text: label(row) },
+      { kind: "status", text: row.status },
+    ],
+    [
+      // An unnamed session is called by its title on the first line.
+      { kind: "title", text: row.name === null ? "" : titled(row) },
+      { kind: "machine", text: row.machine ?? "" },
+    ],
+  ];
+}
+
+/** A session's row in the large list: one line of four columns. */
+export function columns(row: Row): Cell[][] {
+  return [
+    [
+      { kind: "name", text: row.name ?? "" },
+      { kind: "title", text: titled(row) },
+      { kind: "machine", text: row.machine ?? "" },
+      { kind: "status", text: row.status },
+    ],
+  ];
 }
 
 /** The rows of one connection. */

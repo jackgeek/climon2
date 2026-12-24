@@ -8,6 +8,7 @@
 // held at the Web layer (`tests/web_revoke.rs`): the page has no control for
 // either yet.
 import type { Page } from "@playwright/test";
+import { PREFERENCES, feed, row, sessions } from "../fed";
 import { expect, test } from "../harness";
 import { ASK_EVERY, approve, checkNumber, enterCode, pair, shownCode, signedIn } from "../pairing";
 
@@ -40,23 +41,20 @@ function keptRecords(page: Page): Promise<number> {
 
 /**
  * Has the page of a browser that has signed in list a session with the
- * title `TITLE`, as the web monitor would tell it of one: the harness starts
- * no session yet.
+ * title `TITLE` and show it, as the web monitor would tell it to, and
+ * searches for it in the large list.
  */
 async function listsASession(page: Page): Promise<void> {
-  const script = await page.locator("script[type=module]").getAttribute("src");
-  await page.evaluate(
-    async ([script, title]) => {
-      const { signedIn } = await import(script);
-      const socket = { onmessage: null as ((event: object) => void) | null, send() {}, close() {} };
-      signedIn(socket, () => {});
-      const row = { session: "1", name: null, title, command: "bash", status: "Running" };
-      const message = { type: "sessions", rows: [{ ...row, changed: 1, order: 1 }], gone: [] };
-      socket.onmessage?.({ data: JSON.stringify({ ...message, complete: true }) });
-    },
-    [script as string, TITLE],
-  );
+  await feed(page, [
+    PREFERENCES,
+    sessions([row("1", { title: TITLE, status: "Running" })]),
+    { type: "selection", session: "1", view: "live", control: "controlling", message: null },
+  ]);
   await expect(page.locator("#sessions li")).toHaveText([`${TITLE} Running`]);
+  // It is found by a search too, which the page holds while the list is open.
+  await page.getByRole("button", { name: "Sessions list" }).click();
+  await page.keyboard.type(TITLE);
+  await expect(page.locator("#list-rows li")).toHaveText([`${TITLE} Running`]);
 }
 
 /** Waits until `page` shows the pairing page with the agreed sentence, and nothing else. */
@@ -70,6 +68,8 @@ async function noLongerPaired(page: Page): Promise<void> {
   // Nothing of a session is left in the document, shown or hidden.
   await expect(page.locator("#sessions > *")).toHaveCount(0);
   await expect(page.locator("#terminal > *")).toHaveCount(0);
+  await expect(page.locator("#list-rows > *")).toHaveCount(0);
+  await expect(page.locator("#search")).toHaveValue("");
   expect(await page.content()).not.toContain(TITLE);
 }
 

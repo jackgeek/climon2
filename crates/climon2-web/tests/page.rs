@@ -5,7 +5,7 @@
 //!
 //! WREQ-18 at Contract: two builds of the same files give the same build,
 //! a changed file gives another, the bundle holds xterm.js 6.0.0 and its
-//! fit addon beside climon2's own code and nothing else, their licences
+//! two addons beside climon2's own code and nothing else, their licences
 //! are in the notices, and no source map is served. Every expectation is
 //! written here from the acceptance row, ADR 0021 and the packages' own
 //! files, never taken from the build under test.
@@ -153,11 +153,11 @@ fn wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another()
 }
 
 /// WREQ-18 (A4-5): beside climon2's own code, the script and the
-/// stylesheet hold xterm.js 6.0.0 and its fit addon and nothing else. The
-/// page names exactly those two packages, each at one exact version, and
+/// stylesheet hold xterm.js 6.0.0 and its fit and unicode11 addons and nothing
+/// else. The page names exactly those three packages, each at one exact version, and
 /// the lockfile holds no other.
 #[test]
-fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
+fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
     let built = built("bundle");
     let inputs = fs::read_to_string(built.folder.join("inputs.txt")).unwrap();
     let (own, packaged): (Vec<_>, Vec<_>) =
@@ -165,11 +165,23 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
     assert_eq!(
         own,
         [
+            "src/alternate.ts",
+            "src/browsing.ts",
             "src/bytes.ts",
+            "src/choices.ts",
             "src/code.ts",
+            "src/colours.ts",
             "src/connection.ts",
             "src/credential.ts",
+            "src/emulator.ts",
+            "src/finger.ts",
             "src/foreign.ts",
+            "src/header.ts",
+            "src/history.ts",
+            "src/input.ts",
+            "src/keys.ts",
+            "src/large-list.ts",
+            "src/layout.ts",
             "src/link.ts",
             "src/list.ts",
             "src/main.css",
@@ -178,17 +190,42 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
             "src/name.ts",
             "src/pairing-page.ts",
             "src/pairing.ts",
+            "src/panels.ts",
+            "src/parts.ts",
+            "src/pasting.ts",
+            "src/phone.css",
+            "src/pointer.ts",
+            "src/reading.ts",
+            "src/report.ts",
+            "src/requests.ts",
+            "src/rows.css",
             "src/rows.ts",
+            "src/said.ts",
+            "src/screen.ts",
+            "src/search.ts",
             "src/secure.ts",
+            "src/settled.ts",
+            "src/sheet.ts",
+            "src/showing.ts",
             "src/signin.ts",
             "src/store.ts",
+            "src/strip.ts",
+            "src/swipe.ts",
+            "src/take.ts",
+            "src/too-large.ts",
+            "src/typed.ts",
+            "src/typing.ts",
+            "src/uncovered.ts",
             "src/versions.ts",
+            "src/view.ts",
+            "src/violations.ts",
         ]
     );
     assert_eq!(
         packaged,
         [
             "node_modules/@xterm/addon-fit/lib/addon-fit.mjs",
+            "node_modules/@xterm/addon-unicode11/lib/addon-unicode11.mjs",
             "node_modules/@xterm/xterm/css/xterm.css",
             "node_modules/@xterm/xterm/lib/xterm.mjs",
         ]
@@ -201,15 +238,23 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
     };
     assert_eq!(version("@xterm/xterm"), "6.0.0");
     assert_eq!(version("@xterm/addon-fit"), "0.11.0");
+    assert_eq!(version("@xterm/addon-unicode11"), "0.9.0");
     assert_eq!(held(&installed), ["@xterm"]);
-    assert_eq!(held(&installed.join("@xterm")), ["addon-fit", "xterm"]);
+    assert_eq!(
+        held(&installed.join("@xterm")),
+        ["addon-fit", "addon-unicode11", "xterm"]
+    );
 
     let page = Path::new(CRATE).join("page");
     let manifest = fs::read_to_string(page.join("package.json")).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(
         manifest["dependencies"],
-        serde_json::json!({ "@xterm/addon-fit": "0.11.0", "@xterm/xterm": "6.0.0" })
+        serde_json::json!({
+            "@xterm/addon-fit": "0.11.0",
+            "@xterm/addon-unicode11": "0.9.0",
+            "@xterm/xterm": "6.0.0",
+        })
     );
     for absent in [
         "devDependencies",
@@ -225,9 +270,16 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
         .filter_map(|line| line.trim().strip_prefix('"')?.split_once("\": [\""))
         .map(|(_, rest)| rest.split_once('"').unwrap().0)
         .collect();
-    assert_eq!(locked, ["@xterm/addon-fit@0.11.0", "@xterm/xterm@6.0.0"]);
+    assert_eq!(
+        locked,
+        [
+            "@xterm/addon-fit@0.11.0",
+            "@xterm/addon-unicode11@0.9.0",
+            "@xterm/xterm@6.0.0",
+        ]
+    );
     // Each locked package states the hash of its archive.
-    assert_eq!(lock.matches("\"sha512-").count(), 2, "{lock}");
+    assert_eq!(lock.matches("\"sha512-").count(), 3, "{lock}");
 }
 
 /// A file of a package goes into the page only if it is pinned with its
@@ -319,6 +371,79 @@ fn a_reference_to_a_file_the_page_lacks_fails_the_build() {
     );
 }
 
+/// The integrity hash of `bytes` as a document states it: SHA-384, in
+/// base64 (Subresource Integrity).
+fn integrity(bytes: &[u8]) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha384};
+    format!("sha384-{}", STANDARD.encode(Sha384::digest(bytes)))
+}
+
+/// The tags of `document` that begin with `<name `, each up to its `>`.
+fn tags<'a>(document: &'a str, name: &str) -> Vec<&'a str> {
+    let opening = format!("<{name} ");
+    let begun = document.split(opening.as_str()).skip(1);
+    begun.map(|tag| tag.split('>').next().unwrap()).collect()
+}
+
+/// The value of the attribute `name` of `tag`.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let (_, value) = tag.split_once(&format!("{name}=\""))?;
+    value.split('"').next()
+}
+
+/// WREQ-14 at Contract (A14): the document loads one script and one
+/// stylesheet, and states for each the hash of exactly the bytes that are
+/// served at its path. It loads no other script or stylesheet, and has
+/// none written into it.
+#[test]
+fn wreq_14_the_document_states_the_hash_of_its_script_and_its_stylesheet() {
+    let built = built("integrity");
+    let document = fs::read_to_string(built.file("/")).unwrap();
+    let scripts = tags(&document, "script");
+    let links = tags(&document, "link");
+    let sheets: Vec<&&str> = links
+        .iter()
+        .filter(|link| attribute(link, "rel") == Some("stylesheet"))
+        .collect();
+    let ([script], [sheet]) = (scripts.as_slice(), sheets.as_slice()) else {
+        panic!("not one script and one stylesheet: {scripts:?} {sheets:?}");
+    };
+    for (tag, names, ending) in [(script, "src", ".js"), (*sheet, "href", ".css")] {
+        let path = attribute(tag, names).expect("a path");
+        assert!(path.starts_with("/assets/main.") && path.ends_with(ending));
+        let served = fs::read(built.file(path)).unwrap();
+        assert_eq!(attribute(tag, "integrity"), Some(&*integrity(&served)));
+    }
+    assert_eq!(document.matches("<script").count(), 1);
+    assert_eq!(document.matches("<style").count(), 0);
+    assert_eq!(document.matches("integrity=").count(), 2);
+}
+
+/// A14: a document that does not load the script or the stylesheet
+/// fails the build, so none is built that vouches for neither.
+#[test]
+fn a_document_without_its_script_or_its_stylesheet_fails_the_build() {
+    for (name, tag, file) in [
+        (
+            "no-script",
+            "<script type=\"module\" src=\"/assets/main.js\"></script>",
+            "main.js",
+        ),
+        (
+            "no-sheet",
+            "<link rel=\"stylesheet\" href=\"/assets/main.css\">",
+            "main.css",
+        ),
+    ] {
+        let changed = Changed::new(name);
+        changed.replace("src/index.html", tag, "");
+        let refused = changed.build(&xterm_pin()).unwrap_err().to_string();
+        let expected = format!("src/index.html does not load /assets/{file}");
+        assert!(refused.contains(&expected), "{refused}");
+    }
+}
+
 /// WREQ-18 (A6): the script's source map is a build output that is not
 /// among the served files, and no served file points at one.
 #[test]
@@ -338,12 +463,17 @@ fn wreq_18_the_source_map_is_built_and_not_served() {
 
 /// WREQ-18 (A6, LK12): the notices hold the licence of each package in
 /// the bundle, word for word as the package states it, and the font's.
-/// The script and the stylesheet are headed by the packages' licences.
+/// The script and the stylesheet are headed by the packages' licences, and
+/// by that of the icons in the document.
 #[test]
 fn wreq_18_the_notices_hold_the_licences_of_what_the_page_includes() {
     let built = built("notices");
     let installed = built.folder.join("../page/node_modules");
-    for package in ["@xterm/xterm", "@xterm/addon-fit"] {
+    let icons = Path::new(CRATE).join("page/src/icons/fluent.LICENSE.txt");
+    let icons = fs::read_to_string(icons).unwrap();
+    assert!(icons.contains("Copyright (c) 2020 Microsoft Corporation"));
+    assert!(NOTICES.contains(icons.trim()));
+    for package in ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-unicode11"] {
         let licence = fs::read_to_string(installed.join(package).join("LICENSE")).unwrap();
         assert!(licence.contains("Permission is hereby granted, free of charge"));
         assert!(
@@ -366,6 +496,13 @@ fn wreq_18_the_notices_hold_the_licences_of_what_the_page_includes() {
                 );
             }
             assert!(head.contains(&format!(" * {package} ")), "{path}");
+            let icons = icons.trim().lines();
+            for line in icons.chain(["Fluent UI System Icons"]) {
+                assert!(
+                    head.contains(format!(" * {line}").trim_end()),
+                    "{path} lacks {line:?}"
+                );
+            }
         }
     }
     for line in [

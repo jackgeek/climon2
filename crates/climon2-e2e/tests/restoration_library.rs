@@ -36,7 +36,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
-use support::{Package, detach};
+use support::{Package, detach, type_until};
 
 /// The program the session runs: each line it reads has it write
 /// [`LINES`] numbered lines in changing colours and renditions, now and then
@@ -46,7 +46,8 @@ use support::{Package, detach};
 const WRITER: &str = r#"stty -echo
 printf 'READY\r\n'
 batch=0
-while read -r _; do
+while read -r word; do
+  if [ "$word" = probe ]; then printf 'TAKES-KEYS\r\n'; continue; fi
   batch=$((batch+1))
   i=0
   while [ $i -lt 150 ]; do
@@ -360,6 +361,13 @@ impl Watching {
         self.monitor.taking(&self.viewing).is_some()
     }
 
+    /// Whether the session's command has ended.
+    fn ended(&self) -> bool {
+        let rows = self.monitor.rows();
+        let session = self.monitor.session(&rows);
+        session.is_some_and(|session| session.control == Control::Ended.label())
+    }
+
     /// Types `bytes`, once the monitor takes input.
     fn types(&mut self, bytes: &[u8]) {
         wait_for("the monitor to take input", || {
@@ -404,6 +412,20 @@ fn controlling(package: &Package) -> Watching {
     watching
 }
 
+/// Shuts the monitor down and waits until it has left its session.
+fn leave(watching: Watching) {
+    let Watching {
+        mut monitor, clock, ..
+    } = watching;
+    let standing = clock.began;
+    monitor.shut_down();
+    wait_for("the monitor to leave", || {
+        monitor.waited();
+        monitor.waiting(standing).is_none().then_some(())
+    });
+    assert_eq!(monitor.left(), Verdict::Clean);
+}
+
 #[test]
 fn copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints() {
     let Some(bash) = controlled_bash() else {
@@ -416,6 +438,7 @@ fn copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints
     command.args(["--noprofile", "--norc", "-c", WRITER]);
     let mut session = Terminal::spawn(command, SIZE.rows, SIZE.cols).unwrap();
     session.wait_for_text("READY").unwrap();
+    type_until(&mut session, "probe\n", "TAKES-KEYS");
     let id = package.metadata().session_id.to_string();
     detach(&mut session, &id);
     drop(session);
@@ -446,26 +469,77 @@ fn copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints
     watching.types(b"\x04");
     wait_for("the command to end", || {
         watching.compared();
-        let rows = watching.monitor.rows();
-        let session = watching.monitor.session(&rows);
-        session
-            .is_some_and(|session| session.control == Control::Ended.label())
-            .then_some(())
+        watching.ended().then_some(())
     });
     watching.copies.restore(&mut watching.monitor, &watching.id);
     watching
         .copies
         .assert_equal(&watching.monitor, watching.steps);
 
-    let Watching {
-        mut monitor, clock, ..
-    } = watching;
-    let standing = clock.began;
-    monitor.shut_down();
-    wait_for("the monitor to leave", || {
-        monitor.waited();
-        monitor.waiting(standing).is_none().then_some(())
+    leave(watching);
+    package.assert_clean();
+}
+
+/// A program that appends every byte it receives to `$HOME/got`, keeps its
+/// size in `$HOME/size` and ends once `$HOME/finish` exists.
+const RECORDER: &str = r#"stty raw -echo
+cat </dev/tty >"$HOME/got" &
+until [ -e "$HOME/finish" ]; do
+  stty size >"$HOME/size.new" && mv "$HOME/size.new" "$HOME/size"
+  sleep 0.05
+done
+kill $!"#;
+
+/// CTL-05 (Contract, #1919): a key typed before the monitor hears of the
+/// restoration a resize brings, one typed while that restoration is on its
+/// way and one typed once it takes input reach the session in order, each
+/// once. The test alone steps the monitor, so each key is typed in its
+/// window however slow the machine: the session has its new size before the
+/// monitor hears anything of it, and no frame is painted before the monitor
+/// has heard the restoration begin.
+#[test]
+fn keys_typed_around_a_resize_reach_the_session_in_order_and_once() {
+    let package = Package::new();
+    let home = package.isolation.home().to_owned();
+    let read = |name: &str| std::fs::read(home.join(name)).unwrap_or_default();
+    let args = ["exec", "--detached", "/bin/bash", "-c", RECORDER];
+    let output = support::scripted_to(&package, "c2", &args, std::process::Stdio::piped());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let mut watching = controlling(&package);
+    let first = format!("{} {}\n", SIZE.rows, SIZE.cols);
+    wait_for("the session's first size", || {
+        watching.round();
+        (read("size") == first.as_bytes() && watching.taking()).then_some(())
     });
-    assert_eq!(monitor.left(), Verdict::Clean);
+    let before = watching.monitor.authority();
+    watching.viewing = Viewing(LARGER);
+    watching.act(Action::Drive(Drive::Resize));
+    let resized = format!("{} {}\n", LARGER.rows, LARGER.cols);
+    wait_for("the session's new size", || {
+        (read("size") == resized.as_bytes()).then_some(())
+    });
+    assert_eq!(watching.monitor.authority(), before);
+    watching.act(Action::Drive(Drive::Input(b"a".to_vec())));
+
+    wait_for("the restoration to begin", || {
+        watching.monitor.step(&watching.clock, &watching.viewing);
+        (watching.monitor.authority() != before).then_some(())
+    });
+    assert!(!watching.taking(), "the restoration is not painted");
+    watching.act(Action::Drive(Drive::Input(b"b".to_vec())));
+
+    watching.types(b"c");
+    wait_for("the last key", || {
+        watching.round();
+        read("got").ends_with(b"c").then_some(())
+    });
+    assert_eq!(read("got").escape_ascii().to_string(), "abc");
+    std::fs::write(home.join("finish"), b"").unwrap();
+    wait_for("the command to end", || {
+        watching.round();
+        watching.ended().then_some(())
+    });
+    leave(watching);
     package.assert_clean();
 }

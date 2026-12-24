@@ -80,10 +80,15 @@ const MUTATION_LOAD_ROUNDS: &str = "5";
 const TICKET_MUTATION_LOAD_ROUNDS: &str = "1";
 /// A mutant's test run times out, counting as killed, after this multiple of the baseline run;
 /// each earlier test stage likewise after this multiple of its own baseline run.
-/// `tools/test-mutation.py` ends a mutant's whole run after this multiple of the suite's
+/// `tools/test-mutation.py` ends the tests of a mutant's run after this multiple of the suite's
 /// unloaded run, so that it, not the mutator, kills a hung run with every process the run
 /// started (#401).
 const MUTATION_TIMEOUT_FACTOR: &str = "10";
+/// The mutator's own timeout for a mutant's whole run, its builds included, in unloaded
+/// unmutated runs. `tools/test-mutation.py` ends a hung test after the factor above, which
+/// builds do not count against, so this one must leave them room: a run it ends in a build,
+/// or in a test that builds left too little time, proves nothing (#2174).
+const MUTATOR_LIMIT_FACTOR: &str = "20";
 /// Each earlier test stage's timeout, and the suite's, measured before the load rounds that
 /// rehearse the stages and read by the mutation workers.
 const STAGE_TIMEOUTS: &str = "target/mutation-stage-timeouts.json";
@@ -190,6 +195,16 @@ impl Scope {
         };
         targets.retain(|target| self.keeps(&target.path));
         Ok(targets)
+    }
+
+    /// What the gate says when it has no file to mutate. The native gate that selects changes
+    /// gets this far only with a changed native source, which CRAP has scored, so it says that
+    /// source's changes select nothing, not that there is none (#451).
+    fn nothing_to_mutate(self, selection: Selection) -> String {
+        if self == Self::Native && !selection.whole_files() {
+            return "The changed native Rust source selects nothing to mutate.".to_owned();
+        }
+        selection.nothing_to_mutate()
     }
 
     /// Whether the native gate has a selected native source to qualify: one it mutates, or,
@@ -625,7 +640,7 @@ fn mutation_command(root: &Path) -> io::Result<Command> {
     let mut command = tool(root, "mutator");
     own_targets(&mut command)
         .args(["--test-command", &test_command(&venv_python(root))?])
-        .args(["--timeout-factor", MUTATION_TIMEOUT_FACTOR]);
+        .args(["--timeout-factor", MUTATOR_LIMIT_FACTOR]);
     Ok(command)
 }
 
@@ -642,14 +657,13 @@ fn test_command(python: &Path) -> io::Result<String> {
     Ok(format!(r#""{python}" tools/test-mutation.py"#))
 }
 
-/// The suite the gate runs on macOS and Windows since their switches (#1662, #1663, #1613
-/// points 1, 4 and 15): what each one's Platform job runs. The `climon2-platform`
-/// package's tests alone cover and judge its platform files; the installer's and the
-/// launcher's own tests cover theirs. Each run comes after the builds its tests need
-/// ([`crate::mutant_runs::needed_builds`]): the launcher first, as the installer's Unix
-/// tests install the `c2` its run builds. A mutant's own package's runs still come first
-/// in its build (`tools/test-mutation.py`), so a mutant of the installer dies before the
-/// long runs.
+/// The suite the gate runs on macOS and Windows (#1662, #1663, #1613 points 1, 4 and 15):
+/// what each one's Platform job runs. The `climon2-platform` package's tests alone cover and
+/// judge its platform files; the installer's and the launcher's own tests cover theirs. Each
+/// run comes after the builds its tests need ([`crate::mutant_runs::needed_builds`]): the
+/// launcher first, as the installer's Unix tests install the `c2` its run builds. A mutant's
+/// own package's runs still come first in its build (`tools/test-mutation.py`), so a mutant
+/// of the installer dies before the long runs.
 pub(crate) const PLATFORM_SUITE: &[&[&str]] = &[
     &["-p", "climon2-launcher"],
     &["-p", "climon2-install"],
@@ -721,6 +735,12 @@ fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command
     Ok(command)
 }
 
+/// The flags `.cargo/config.toml` gives Windows builds. A worker's folder lies inside the
+/// workspace, so Cargo finds that file there and again in the workspace itself, and joins
+/// the two lists. To Cargo the doubled flags are others, so it built every crate of a copied
+/// build again (#2168). `RUSTFLAGS` replaces both lists, in the warm build and the workers.
+const WINDOWS_RUSTFLAGS: &str = "-C target-feature=+crt-static";
+
 /// Names the suite of `os` to the quality scripts when it is only part of the workspace;
 /// without it they test the whole workspace. It also applies the worker job limit, and
 /// says how many test programs a worker runs at once.
@@ -736,6 +756,9 @@ fn suite_environment<'a>(command: &'a mut Command, os: &str, workers: &str) -> &
             "CLIMON2_MUTATION_SUITE",
             serde_json::to_string(suite).expect("the suite serializes"),
         );
+    }
+    if os == "windows" {
+        command.env("RUSTFLAGS", WINDOWS_RUSTFLAGS);
     }
     worker_limits(command, env::var_os(WORKER_JOBS_VARIABLE))
 }
@@ -955,8 +978,8 @@ fn shipped_sources(root: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// The runner whose own source `path` is: a platform file's by its suffix (`.unix.rs` is
-/// Linux's, #1613 point 5), else a file's line in the registry; None for shared source.
-/// During the move a file is a platform file by either (#1616 point 5).
+/// Linux's, #1613 point 5), a launcher or installer file's by its line in
+/// `native-sources.txt`; None for shared source.
 pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
     platform_file::owner(path).or_else(|| registered_os(path))
 }
@@ -1129,7 +1152,7 @@ pub fn plan(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
 }
 
 /// Whether the system `os` runs the gate of `scope`: macOS and Windows gate only their own
-/// platform files since their switches (#1662, #1663). Their suite is what their Platform
+/// platform files (#1662, #1663). Their suite is what their Platform
 /// jobs run, which cannot judge shared source.
 fn gates_on(os: &str, scope: Scope) -> io::Result<()> {
     if os != "linux" && scope != Scope::Native {
@@ -1227,7 +1250,7 @@ fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Re
         .arg(&stage_timeouts))?;
     }
     if targets.is_empty() {
-        eprintln!("{}", selection.nothing_to_mutate());
+        eprintln!("{}", scope.nothing_to_mutate(selection));
         return Ok(());
     }
     let run = scanned_plan(root, targets.clone())?;
@@ -1235,7 +1258,7 @@ fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Re
     if run.targets.is_empty() {
         return Ok(());
     }
-    verify_worker_baseline(root, os, &sources, &workers)?;
+    verify_worker_baseline(root, os, &sources, &workers, &run)?;
     let uncovered = uncovered_platform_mutants(root, &run, &report)?;
     for mutant in &uncovered {
         eprintln!("{mutant}");
@@ -1327,7 +1350,7 @@ fn coverage_report(root: &Path, suite: &[&[&str]]) -> io::Result<PathBuf> {
 const PLATFORM_PACKAGE: &[&[&str]] = &[&["-p", "climon2-platform"]];
 
 /// `cargo xtask uncovered-platform-mutants`: prints each mutant of this system's own platform
-/// files, registry-listed ones included, that no test of the `climon2-platform` package alone
+/// files that no test of the `climon2-platform` package alone
 /// reaches (#1613 point 16). A worklist: what it finds fails nothing. Its coverage run
 /// replaces the gate's report.
 pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
@@ -1355,10 +1378,10 @@ pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the worklist on `os` lists `path`: a platform file `os` owns, by suffix or
-/// registry, but no launcher or installer file, which keeps its own package's tests.
+/// Whether the worklist on `os` lists `path`: a platform file `os` owns by its suffix. A
+/// listed launcher or installer file has none, and keeps its own package's tests.
 fn worklisted(path: &Path, os: &str) -> bool {
-    native_source_os(path) == Some(os) && !crate::mutant_runs::keeps_own_tests(path)
+    platform_file::owner(path) == Some(os)
 }
 
 /// Whether the mutator's own run of the unmutated suite, which it makes unloaded before
@@ -1382,7 +1405,8 @@ fn timed<'a>(
 ) -> &'a mut Command {
     mutation
         .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
-        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR);
+        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR)
+        .env("CLIMON2_MUTATION_LIMIT_FACTOR", MUTATOR_LIMIT_FACTOR);
     if baseline_measures(os, scope) {
         mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
     }
@@ -1445,6 +1469,9 @@ fn mutate(
     // The mutator prints its results when it ends. They are shown once they are proven.
     let ended = mutation.stderr(Stdio::inherit()).output()?;
     let log = String::from_utf8_lossy(&ended.stdout);
+    if let Some(stopped) = mutation_record::stopped_for_memory(&record)? {
+        println!("{stopped}");
+    }
     if let Err(error) = mutation_record::verify(&record, &log) {
         // Nor may a later run of the mutator carry them forward.
         clear_mutation_history(root)?;
@@ -1493,13 +1520,38 @@ fn verify_worker_baseline(
     os: &str,
     sources: &[PathBuf],
     workers: &str,
+    run_plan: &RunPlan,
 ) -> io::Result<()> {
-    run(suite_environment(
-        own_targets(&mut python_script(root, "check-mutation-workspace.py")),
+    let mut check = python_script(root, "check-mutation-workspace.py");
+    run(warming(
+        suite_environment(own_targets(&mut check), os, workers),
         os,
         workers,
+        run_plan,
     )
     .args(sources))
+}
+
+/// On Windows, where a worker's build is kept from one gate to the next or starts from
+/// nothing, has `check` make the build of each worker that `run_plan` will use before the
+/// mutator starts. The mutator's limit on a mutant's run is taken from a run in a warm
+/// build, and a build from nothing would count against it (#2168).
+fn warming<'a>(
+    check: &'a mut Command,
+    os: &str,
+    workers: &str,
+    run_plan: &RunPlan,
+) -> &'a mut Command {
+    // The mutator takes one file at a time, with a worker for each mutant up to the cap.
+    let most = run_plan.targets.iter().map(|planned| planned.mutants).max();
+    let used = most.unwrap_or(0).min(workers.parse().unwrap_or(usize::MAX));
+    if os != "windows" || used == 0 {
+        return check.env_remove("CLIMON2_MUTATION_WARM");
+    }
+    let paths = || run_plan.targets.iter().map(|planned| &*planned.target.path);
+    let sources: Vec<_> = paths().map(crate::mutant_runs::slashed).collect();
+    let asked = serde_json::json!({ "workers": used, "sources": sources });
+    chosen_runs(check, paths()).env("CLIMON2_MUTATION_WARM", asked.to_string())
 }
 
 pub fn probe(root: &Path) -> io::Result<()> {
@@ -2336,9 +2388,9 @@ case "$*" in
         if [ "$LOAD_GATE_COPY_FAILS" = yes ]; then
             end='failed cp: no room'
         else
-            end='killed test --lib exit 101'
+            end='killed test --lib exit 137'
         fi
-        printf '%s:1\n%s\n' "$LOAD_GATE_SOURCE" "$end" > "$CLIMON2_MUTATION_RECORD/one.run"
+        printf '%s:1\nmemory its tests held 9 MiB\n%s\n' "$LOAD_GATE_SOURCE" "$end" > "$CLIMON2_MUTATION_RECORD/one.run"
         ;;
     *test-mutation.py*)
         build_environment stages
@@ -2434,7 +2486,7 @@ esac
         );
         assert_eq!(
             run.option("load", "--timeout-factor"),
-            run.option("mutation", "--timeout-factor")
+            MUTATION_TIMEOUT_FACTOR
         );
     }
 
@@ -2585,6 +2637,12 @@ esac
                 assert_eq!(
                     run.output.contains(":1: cp: no room"),
                     copy_fails,
+                    "{os}: {}",
+                    run.output
+                );
+                // #2037: which tests took memory without end shows either way.
+                assert!(
+                    run.output.contains(".rs:1: its tests held 9 MiB"),
                     "{os}: {}",
                     run.output
                 );
@@ -2830,6 +2888,10 @@ esac
         let crapper = &run.events[run.started("crapper").unwrap()];
         assert!(crapper.ends_with(".rs"), "{crapper}");
         assert_eq!(run.started("mutation"), None, "{:?}", run.events);
+        // #451: it says the changed source selects nothing, not that none changed.
+        let said = "The changed native Rust source selects nothing to mutate.\n";
+        assert!(run.output.contains(said), "{}", run.output);
+        assert!(!run.output.contains("No changed shipped"), "{}", run.output);
         let run = run_gate(Gate {
             scope: "native",
             ..Gate::default()
@@ -2906,7 +2968,12 @@ esac
             assert_eq!(measurements.count(), 1, "{:?}", run.events);
             // `stages TIMEOUT_FACTOR STAGE_TIMEOUTS SOURCE...`
             let measured: Vec<_> = run.events[stages].split(' ').skip(1).collect();
-            assert_eq!(measured[0], run.option("mutation", "--timeout-factor"));
+            assert_eq!(measured[0], MUTATION_TIMEOUT_FACTOR);
+            // The mutator ends a run only after its tests have had their time (#2174).
+            assert_eq!(
+                run.option("mutation", "--timeout-factor"),
+                MUTATOR_LIMIT_FACTOR
+            );
             let file = measured[1];
             assert!(
                 file.ends_with("target/mutation-stage-timeouts.json"),
@@ -3643,6 +3710,73 @@ No selected line holds a mutation site; nothing to mutate.
                 "{os} {scope:?}"
             );
         }
+    }
+
+    /// #2168: the warm build and the workers' copies of it are made with the same flags, those
+    /// of every other Windows build.
+    #[test]
+    fn windows_workers_build_with_the_configured_flags_once() {
+        let config =
+            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.cargo/config.toml"))
+                .unwrap();
+        let (_, windows) = config
+            .split_once("[target.x86_64-pc-windows-msvc]\nrustflags = ")
+            .unwrap();
+        let configured: Vec<String> =
+            serde_json::from_str(windows.lines().next().unwrap()).unwrap();
+        assert_eq!(WINDOWS_RUSTFLAGS, configured.join(" "));
+        for (os, flags) in [
+            ("windows", Some(WINDOWS_RUSTFLAGS)),
+            ("linux", None),
+            ("macos", None),
+        ] {
+            let mut command = Command::new("check");
+            suite_environment(&mut command, os, "8");
+            let given = command
+                .get_envs()
+                .find(|(name, _)| *name == "RUSTFLAGS")
+                .and_then(|(_, value)| value);
+            assert_eq!(given, flags.map(OsStr::new), "{os}");
+        }
+    }
+
+    /// #2168: on Windows the builds of the workers the run will use are made before the
+    /// mutator starts: one for each mutant of the file with the most, up to the cap.
+    #[test]
+    fn the_windows_workers_that_will_run_are_made_warm_before_the_mutator_starts() {
+        let planned = |path: &str, mutants| Planned {
+            target: Target {
+                path: path.into(),
+                items: None,
+            },
+            lines: None,
+            mutants,
+        };
+        let asked = |os: &str, workers: &str, mutants: [usize; 2]| {
+            let run_plan = RunPlan {
+                targets: vec![
+                    planned("crates/a/src/one.rs", mutants[0]),
+                    planned("crates/a/src/two.rs", mutants[1]),
+                ],
+            };
+            let mut check = Command::new("check");
+            warming(&mut check, os, workers, &run_plan);
+            let found = check
+                .get_envs()
+                .find(|(key, _)| *key == "CLIMON2_MUTATION_WARM");
+            let value = found.expect("an inherited value never counts").1?;
+            Some(serde_json::from_str::<serde_json::Value>(value.to_str().unwrap()).unwrap())
+        };
+        let sources = ["crates/a/src/one.rs", "crates/a/src/two.rs"];
+        for (workers, mutants, used) in [("8", [2, 7], 7), ("3", [7, 2], 3)] {
+            assert_eq!(
+                asked("windows", workers, mutants),
+                Some(serde_json::json!({ "workers": used, "sources": sources }))
+            );
+        }
+        assert_eq!(asked("windows", "8", [0, 0]), None);
+        assert_eq!(asked("linux", "8", [2, 7]), None);
+        assert_eq!(asked("macos", "8", [2, 7]), None);
     }
 
     /// #1623: the mutator's workers are told the runs chosen for the files that have

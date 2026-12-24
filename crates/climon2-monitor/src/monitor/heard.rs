@@ -106,7 +106,7 @@ impl Monitor {
     pub(super) fn unlinked(&mut self, relay: PublicKey) {
         let mut open = self.registry.held(relay);
         open.retain(|id| self.registry.connected(id));
-        self.reacquire.unlinked(open, self.selected.as_ref());
+        self.holders.unlinked(&open);
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
@@ -114,7 +114,7 @@ impl Monitor {
     /// has ended, if nothing said so yet.
     pub(super) fn relinked(&mut self, relay: PublicKey, now: SystemTime) {
         self.unlinked(relay);
-        self.reacquire.relinked(relay);
+        self.holders.relinked(relay);
         for id in self.registry.relinked(relay, now) {
             self.supervisor.forget(id);
         }
@@ -147,8 +147,9 @@ impl Monitor {
 
     /// Control, display and every request's answer go to the session's
     /// terminal, a save's answer to its consumer too, a confirmed
-    /// Delete's end dismisses its row (#117), and every other event goes to
-    /// [`Monitor::beside`].
+    /// Delete's end dismisses its row (#117), that the session's stream
+    /// fell behind goes to the take-back (#2139), and every other event
+    /// goes to [`Monitor::beside`].
     pub(super) fn report(
         &mut self,
         id: &SessionAt,
@@ -163,6 +164,7 @@ impl Monitor {
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
+            ClientEvent::FellBehind => self.holders.behind(id),
             event => self.beside(id, event, now, consumer),
         }
     }
@@ -178,7 +180,7 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match event {
-            ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
+            ClientEvent::Controlled(_) => self.holders.found(id),
             ClientEvent::Copy(copy) => self.copied(id, copy),
             ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
             event => self.client(id, event, now, consumer),
@@ -196,7 +198,7 @@ impl Monitor {
         now: SystemTime,
         consumer: &dyn Consumer,
     ) {
-        let viewed = self.viewed(consumer) == Some(id);
+        let viewed = self.views(id, consumer);
         let opened = self.opening(id, &event);
         if let Some(presentation) = ending(&event) {
             self.lost(id, &event);
@@ -205,20 +207,37 @@ impl Monitor {
         if let Some(news) = self.registry.client(id, event, now) {
             self.announce(id, news, viewed);
         }
-        if opened && self.taken_back(id) {
-            self.acquire(id, consumer);
+        if opened {
+            self.reopened(id, consumer);
         }
     }
 
-    /// `id`'s new client is open: whether to take control of it back now,
-    /// settled once (#505). A test build logs what was settled
-    /// (`hooks::take_back`), so that a packaged scenario knows the monitor
-    /// will take nothing more by itself.
-    fn taken_back(&mut self, id: &SessionAt) -> bool {
-        let taken = self.reacquire.opened(id);
+    /// `id`'s client is open: control of it is taken as its holder does.
+    /// One that takes control of what it shows does so now, or once it has
+    /// room ([`Monitor::resize`]), unless that is withheld
+    /// ([`Terminal::opened`]).
+    fn reopened(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
+        let taken = self.taken(id);
         #[cfg(feature = "test-hooks")]
         crate::hooks::take_back(&id.id, taken);
-        taken
+        #[cfg(not(feature = "test-hooks"))]
+        let _ = taken;
+        self.resize(consumer);
+    }
+
+    /// Whether control of `id`, whose client is open, is to be taken by
+    /// itself, settled once (#505). A test build logs what was settled
+    /// (`hooks::take_back`), so that a packaged scenario knows the monitor
+    /// will take nothing more by itself.
+    fn taken(&mut self, id: &SessionAt) -> bool {
+        match self.holders.opened(id) {
+            Some(Returning::TakeControl) => self.terminal(id).opened(),
+            Some(Returning::Retake) => {
+                self.retake(id);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether `event` opened `id`'s client: a new connection selects
@@ -233,13 +252,14 @@ impl Monitor {
     }
 
     /// `id`'s client ended as `event` says: its unanswered saves are told
-    /// so (#1203), and a remote session the monitor controlled while it was
-    /// selected may be taken back after its relay links again (#505).
+    /// so (#1203), and what a holder that retakes a session needs is
+    /// noted: whether the monitor controlled it (#505). A client the
+    /// monitor dropped itself, for an update its model refused (#119),
+    /// does not count.
     pub(super) fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
-        let selected = self.selected.as_ref() == Some(id);
-        let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
         if matches!(event, ClientEvent::Ended) {
-            self.reacquire.lost(id, selected, held);
+            let held = self.held_at_the_end(id);
+            self.holders.lost(id, held);
             self.clipboard.lost(id);
             for saved in self.annotations.lost(id) {
                 self.events.push(Event::Annotations(id.clone(), saved));
@@ -247,11 +267,27 @@ impl Monitor {
         }
     }
 
+    /// Whether the monitor controls `id`, whose client ended, so that its
+    /// next client takes it back. The control period of a session shown
+    /// until now is remembered for that.
+    fn held_at_the_end(&mut self, id: &SessionAt) -> bool {
+        let shown = self.holders.showing(id).is_some();
+        let terminal = self.terminals.get_mut(id);
+        let Some(terminal) = terminal.filter(|terminal| terminal.takes_back()) else {
+            return false;
+        };
+        if shown {
+            terminal.remember();
+        }
+        true
+    }
+
     /// A confirmed Delete is done (#117): the row is dismissed for the run
     /// and its retained cache discarded. A selected row's selection falls
     /// back to the row now at its place, else the one before it, else none,
     /// and its consumer hears of the removal to move its own highlight;
-    /// neither acquires anything.
+    /// the row the selection falls to is taken as a row chosen is
+    /// ([`Monitor::fall`]).
     pub(super) fn dismiss(&mut self, id: &SessionAt) {
         let before = self.registry.rows();
         self.registry.dismiss(id);
@@ -259,9 +295,7 @@ impl Monitor {
         self.clipboard.forget(id);
         self.annotations.forget(id);
         let after = self.registry.rows();
-        if self.selected.as_ref() == Some(id) {
-            self.select(delete::fallback(id, &ids(&before), &ids(&after)));
-        }
+        self.fall_each(id, &before, &after);
         self.events.push(Event::Removed {
             id: id.clone(),
             before,
@@ -403,7 +437,7 @@ mod tests {
     /// Selects `last`, and asks for control of it while its row is
     /// connected, as Enter does.
     fn selects(monitor: &mut Monitor, last: u8) {
-        monitor.choose(remote(last));
+        monitor.choose(HolderId::SOLE, &remote(last));
         if monitor.registry.connected(&remote(last)) {
             monitor.acquire(&remote(last), &Viewing);
         }
@@ -473,11 +507,12 @@ mod tests {
         monitor.control(&remote(1)) == Control::Acquiring
     }
 
-    /// LOSS-06 (#737): a selection moved away and back after the link
-    /// ended leaves recovery passive, also before the end of the session's
-    /// old client is heard, whichever way the link's end is heard.
+    /// LOSS-06 (#1963): a session the selection moved away from and back to
+    /// after the link ended is taken too: the user selected it while it had
+    /// no client. So it is before the end of the session's old client is
+    /// heard, whichever way the link's end is heard.
     #[test]
-    fn loss_06_a_selection_moved_before_the_clients_end_is_a_change() {
+    fn loss_06_a_session_selected_again_before_the_clients_end_is_taken() {
         use Step::*;
         for steps in [
             [Down, AwayAndBack, Ended, Relinked],
@@ -486,9 +521,9 @@ mod tests {
             [Down, Relinked, AwayAndBack, Ended],
             [Down, Ended, AwayAndBack, Relinked],
         ] {
-            assert!(!taken_back(&steps), "{steps:?}");
+            assert!(taken_back(&steps), "{steps:?}");
         }
-        assert!(!taken_back(&[Relinked, AwayAndBack, Ended]));
+        assert!(taken_back(&[Relinked, AwayAndBack, Ended]));
     }
 
     /// LOSS-06 (#737, #1163): with nothing but the link ended, the session
@@ -507,6 +542,66 @@ mod tests {
             &[Down, Ended, Relinked, Down, Relinked],
         ] {
             assert!(taken_back(steps), "{steps:?}");
+        }
+    }
+
+    /// LOSS-06 (ADR 0019): a holder that takes nothing from anyone has the
+    /// session it shows retaken after a reconnect only where the monitor
+    /// controlled it as its client ended, and once.
+    #[test]
+    fn loss_06_a_holder_that_retakes_has_back_only_what_was_controlled() {
+        for controlled in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            monitor.part(HolderId::SOLE);
+            let holder = monitor.join(Returning::Retake);
+            advertises(&mut monitor);
+            opens(&mut monitor, 1);
+            monitor.choose(holder, &remote(1));
+            if controlled {
+                granted(&mut monitor, 1);
+            }
+            for step in [Step::Ended, Step::Relinked] {
+                take(&mut monitor, step);
+            }
+            says(&mut monitor, 1, ClientEvent::Controlled(false));
+            assert_eq!(monitor.taken(&remote(1)), controlled);
+            assert!(!monitor.taken(&remote(1)), "once");
+        }
+    }
+
+    /// LIM-15 (#2139): a holder that retakes has the session it shows and
+    /// controls retaken, by the control period it held, as the session's
+    /// new client opens after its stream fell behind, with no reconnect;
+    /// once for that end. After any other end of the client without a
+    /// reconnect, nothing is asked.
+    #[test]
+    fn lim_15_a_holder_that_retakes_has_back_a_session_whose_stream_fell_behind() {
+        for behind in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            monitor.part(HolderId::SOLE);
+            let holder = monitor.join(Returning::Retake);
+            let yielding = || ClientEvent::Presentation(Presentation::Yielding);
+            advertises(&mut monitor);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            monitor.choose(holder, &remote(1));
+            granted(&mut monitor, 1);
+            if behind {
+                says(&mut monitor, 1, ClientEvent::FellBehind);
+            }
+            says(&mut monitor, 1, ClientEvent::Ended);
+            assert_eq!(monitor.control(&remote(1)), Control::NotControlling);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            let asked = monitor.control(&remote(1)) == Control::Acquiring;
+            assert_eq!(asked, behind, "asked by itself");
+            says(&mut monitor, 1, ClientEvent::Ended);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            let again = monitor.control(&remote(1)) == Control::Acquiring;
+            assert!(!again, "the next end did not fall behind");
         }
     }
 }

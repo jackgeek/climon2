@@ -6,7 +6,7 @@ import json
 import re
 import sys
 
-from affected import affected
+from affected import affected, needs_full_tests
 from ci_github import ApiError, fixture_api, gh_api
 from quality_paths import gates_for, needs_checks, needs_dependency_check, required_gates
 
@@ -77,31 +77,75 @@ def opted_out(jobs, scope, step):
     )
 
 
-# Each system's jobs that run on every pull request, and those that run when its
-# change affects that system (#1612 points 6 and 9, #1662, #1663).
-MACOS_ALWAYS = ["Release artifact / macos-universal", "Smoke / macos-15"]
-MACOS_AFFECTED = ["Platform / macos-15", "Scenarios / macos-15"]
+# Each system's jobs that run on every pull request, those that run when its
+# change affects that system (#1612 points 6 and 9, #1662, #1663), and those that
+# run when it needs that system's full tests (#2009). A macOS job's name has its
+# machine in place of `{}`.
+MACOS_ARTIFACT = "Release artifact / macos-universal"
+MACOS_ALWAYS = ["Smoke / {}"]
+MACOS_AFFECTED = ["Platform / {}", "Scenarios / {}"]
+MACOS_FULL = ["{} / bash 5"]
+MACOS_ARCHIVE = "Final archive / {} / bash 5"
+# The hosted machines an attempt of check.yml's macOS jobs asks for, first
+# choice first, and each one's processor (tools/check-platforms.sh, #1914).
+MACOS_RUNNERS = {"macos-15": "Apple silicon", "macos-15-intel": "Intel", "macos-26": "Apple silicon"}
 WINDOWS_ALWAYS = ["Windows dist / windows-2025", "Smoke / windows-2025"]
 WINDOWS_AFFECTED = ["Platform / windows-2025", "Scenarios / windows-2025"]
+WINDOWS_FULL = ["Windows test / windows-2025", "Windows test hooks / windows-2025"]
+
+
+def on_its_machine(jobs, kind):
+    """The macOS job of this kind in the run's latest attempt, which names its machine."""
+    names = [kind.format(runner) for runner in MACOS_RUNNERS]
+    return next((name for name in names if name in jobs), names[0])
+
+
+def archives_run(jobs):
+    """Whether the archive jobs run: only for a change to packaging, a tag or a
+    release (#1794). Accept their skip only from the Archive scope's opt-out."""
+    return not opted_out(jobs, "Archive scope", "Archive scope excludes the archive jobs")
+
+
+def macos_checks(jobs, paths):
+    full = "macos" in affected(paths, needs_full_tests)
+    kinds = list(MACOS_ALWAYS)
+    if full or "macos" in affected(paths):
+        kinds += MACOS_AFFECTED
+    if full:
+        kinds += MACOS_FULL
+        if archives_run(jobs):
+            kinds.append(MACOS_ARCHIVE)
+    return [MACOS_ARTIFACT, *(on_its_machine(jobs, kind) for kind in kinds)]
+
+
+def machine(job):
+    """The machine a macOS job asked for, or None for one this rule does not know."""
+    labels = job.get("labels")
+    known = isinstance(labels, list) and len(labels) == 1 and labels[0] in MACOS_RUNNERS
+    return labels[0] if known else None
+
+
+def other_machines(used):
+    """Says which machines but the first choice ran macOS jobs, so that a pass never hides it."""
+    others = [f"{runner} ({cpu})" for runner, cpu in list(MACOS_RUNNERS.items())[1:] if runner in used]
+    return "; macOS jobs on " + ", ".join(others) if others else ""
 
 
 def hosted_checks(args, jobs, paths):
     required = [
         "Platforms", "ubuntu-24.04 / bash 5", "Platform-neutral / ubuntu-24.04",
         "Archive scope", "Release artifact / linux-x86_64-gnu",
-        *MACOS_ALWAYS, *WINDOWS_ALWAYS,
+        *macos_checks(jobs, paths), *WINDOWS_ALWAYS,
     ]
-    # The same rule the Platforms job asks (tools/affected.py), here over the
+    # The same rules the Platforms job asks (tools/affected.py), here over the
     # pull request's changed paths.
-    systems = affected(paths)
-    if "macos" in systems:
-        required.extend(MACOS_AFFECTED)
-    # Only a change to packaging, a tag or a release runs the archive jobs
-    # (#1794). Accept their skip only from the Archive scope's opt-out.
-    archives = not opted_out(jobs, "Archive scope", "Archive scope excludes the archive jobs")
+    full = "windows" in affected(paths, needs_full_tests)
+    archives = archives_run(jobs)
     if archives:
         required.append("Final archive / ubuntu-24.04 / bash 5")
-    if "windows" in systems:
+    if full:
+        required.extend(WINDOWS_FULL)
+    if full or "windows" in affected(paths):
         required.extend(WINDOWS_AFFECTED)
         if archives:
             required.append("Windows archive / windows-2025")
@@ -132,6 +176,7 @@ def verdict(api, args, pr):
     if response.get("total_count", len(runs)) > len(runs):
         raise ValueError("Incomplete workflow run list")
     pending = []
+    note = ""
     for workflow, names in required.items():
         run = latest(runs, workflow, pr, args.repo)
         if not run or run["status"] != "completed":
@@ -147,9 +192,15 @@ def verdict(api, args, pr):
             job = jobs.get(name)
             if not job or job["status"] != "completed" or job["conclusion"] != "success":
                 return "failure", f"Missing or unsuccessful: {name}"
+        if workflow == "check":
+            used = {name: machine(jobs[name]) for name in macos_checks(jobs, paths)}
+            for name, runner in used.items():
+                if not runner:
+                    return "failure", f"On a machine this rule does not know: {name}"
+            note = other_machines(used.values())
     if pending:
         return "pending", "Waiting for " + ", ".join(pending)
-    return "success", success(pr)
+    return "success", success(pr) + note
 
 
 def publish(api, args):
@@ -190,7 +241,8 @@ def verified_status(api, args):
     if (
         status["state"] != "success"
         or status["creator"]["login"] != "github-actions[bot]"
-        or status["description"] != success(pr)
+        # A pass may go on to say which other machines ran the macOS jobs.
+        or not (status["description"] + ";").startswith(success(pr) + ";")
     ):
         raise ValueError(f"{CONTEXT} missing a trusted pass for this PR and current main")
     return status

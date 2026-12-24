@@ -84,7 +84,7 @@ flowchart TB
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
 | `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
 | `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS, Linux and Windows (#548), with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
-| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and serves its page, an empty terminal so far; it checks every request and refuses what fails a check, pairs a browser that `c2 web pair`, the same binary, approves ([#1332](https://github.com/jackgeek/climon2/issues/1332)), lets a paired browser sign in on its WebSocket ([#1333](https://github.com/jackgeek/climon2/issues/1333)), tells it what the monitor library lists ([#1337](https://github.com/jackgeek/climon2/issues/1337)), and shows no session yet. The crate holds the page's sources, and its build script builds them with Bun and compiles the result in ([#1329](https://github.com/jackgeek/climon2/issues/1329)). It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
+| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and serves its page, which draws the session its user selects; it checks every request and refuses what fails a check, pairs a browser that `c2 web pair`, the same binary, approves ([#1332](https://github.com/jackgeek/climon2/issues/1332)), lets a paired browser sign in on its WebSocket ([#1333](https://github.com/jackgeek/climon2/issues/1333)), tells it what the monitor library lists ([#1337](https://github.com/jackgeek/climon2/issues/1337)), and sends a web view the session its user selects ([#1339](https://github.com/jackgeek/climon2/issues/1339)). The crate holds the page's sources, and its build script builds them with Bun and compiles the result in ([#1329](https://github.com/jackgeek/climon2/issues/1329)). It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
 | `climon2-link` | The link code of [monitor links](../../../GLOSSARY.md#monitor-links): what a hub monitor and a relay say to each other over a plain byte stream. It performs no input or output and takes the time and its randomness from its caller. It holds the opening exchange, the pinned-key handshake, framing and pairing, which the monitor library and the relay run over their TCP connections. |
 
 ## Planned dependencies
@@ -119,8 +119,8 @@ bundler in one program, which builds the page
 ([ADR 0021](../../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
 The crate's build script fetches the one release that `pins/bun.txt` names
 and runs no Bun whose hash differs from the one pinned there. Bun installs
-the page's two packages, xterm.js and its fit addon, at the versions and
-hashes the crate locks. No crate depends on Bun or on those packages, so
+the page's three packages, xterm.js and its fit and unicode11 addons, at the
+versions and hashes the crate locks. No crate depends on Bun or on those packages, so
 neither is in the diagrams. [Development](../development.md#what-you-need)
 says what the build needs from the machine.
 Its browser tests, in `crates/climon2-e2e/browser`, run on Node and
@@ -188,6 +188,7 @@ flowchart TB
     relay -.->|"dev, Unix"| test_term
     web -.->|"dev, Unix"| test_term
     test_term --> test_net
+    test_term --> vt
     monitor -.->|"dev"| test_net
     tui -.->|"dev"| test_net
     transport -.->|"dev"| test_term

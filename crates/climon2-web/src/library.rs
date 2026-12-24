@@ -3,38 +3,46 @@
 //! beside any TUI monitor of the home, and puts what web views are told of
 //! it on the [`Board`]; it never waits for a browser and knows of none.
 //!
-//! So far no web view shows a session
-//! ([#1339](https://github.com/jackgeek/climon2/issues/1339)), so the
-//! monitor has nothing selected, controls nothing and views nothing: the
-//! web monitor takes no session from anyone by starting.
+//! The monitor selects nothing by itself, so the web monitor takes no
+//! session from anyone by starting. Each web view is a holder of the
+//! monitor's: it takes control of a session when its user chooses one,
+//! and what it then draws is decided in [`viewers`]. What the web views
+//! ask, and what they are told and draw, crosses between the threads on
+//! the board's lines ([`crate::showing`]).
 use crate::{
     board::{Board, Row, Shown, fitted},
     push::{Notifier, Sighting, Standing},
+    showing::Exchange,
 };
 use climon2_core::{
     config::{Limits, web::WebConfig},
     layout::{ExecutableHome, HomeLayout, VersionBinary},
-    protocol::TerminalSize,
 };
 /// What a shutdown of the monitor proved.
 pub(crate) use climon2_monitor::Verdict;
 /// How a file that climon2 remembers choices in is read and replaced.
 pub(crate) use climon2_monitor::saved;
 use climon2_monitor::{
-    self as library, Consumer, Detail, Inputs, Machine, Monitor, Offer, Presence, SessionAt,
-    SessionState, System, TICK, View, toast::Toast,
+    self as library, Detail, Inputs, Machine, Monitor, Offer, SessionAt, SessionState, System,
+    TICK, View,
 };
 use climon2_platform::home;
 use serde_json::{Value, json};
 use std::{
     io,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     thread::{self, JoinHandle},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use stepped::Stepped;
+use viewers::Viewers;
+
+mod grace;
+mod leaving;
+mod saving;
+mod shared;
+mod stepped;
+mod viewers;
 
 /// What the client libraries log when `CLIMON2_LOG` sets nothing, as in
 /// the TUI monitor.
@@ -55,39 +63,10 @@ pub(crate) fn descriptors(limits: &Limits, connections: usize) -> u64 {
     library::descriptors_needed(limits) + connections as u64
 }
 
-/// The consumer of a monitor that no web view shows a session of: nothing
-/// is painted, focused or placed.
-struct Nobody;
-
-impl Consumer for Nobody {
-    fn presence(&self) -> Presence {
-        Presence::Covered
-    }
-
-    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
-        None
-    }
-
-    fn focused(&self) -> bool {
-        false
-    }
-
-    fn size(&self) -> Option<TerminalSize> {
-        None
-    }
-
-    fn fits(&self, _: &Toast) -> bool {
-        false
-    }
-
-    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-        false
-    }
-}
-
 /// The library's thread.
 pub(crate) struct Library {
-    stop: Arc<AtomicBool>,
+    /// Where it finds that the web monitor stops.
+    lines: Exchange,
     thread: JoinHandle<Verdict>,
 }
 
@@ -106,21 +85,27 @@ impl Library {
         let inputs = inputs(home, executables, config, dispatch.clone());
         let mut monitor = Monitor::start(inputs)?;
         monitor.selects_nothing();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::clone(&stop);
+        // A web view that says `hello` before the thread's first step is
+        // told every state message too.
+        board.put(Seen::of(&monitor).shown());
+        let lines = board.lines().clone();
+        let operation = config.monitor().settings().limits.library().operation_ms;
+        let operation = Duration::from_millis(operation.into());
+        let views = Viewers::new(config.web().limits.show_bytes as usize);
         let owned = move || {
             let left = Left(board);
-            let step = || owned(monitor, &left.0, notifier, &stopped);
+            let step = || owned(Stepped::new(monitor), views, &left.0, notifier, operation);
             tracing::dispatcher::with_default(&dispatch, step)
         };
         let thread = thread::Builder::new().name("monitor".into()).spawn(owned)?;
-        Ok(Self { stop, thread })
+        Ok(Self { lines, thread })
     }
 
-    /// Stops the monitor: every client leaves its session, within the
+    /// Stops the monitor, unless the loop said already that the web
+    /// monitor stops: every client leaves its session, within the
     /// monitor's one deadline. What that proved.
     pub(crate) fn stop(self) -> Verdict {
-        self.stop.store(true, Ordering::Release);
+        self.lines.stops();
         let joined = self.thread.join();
         joined.unwrap_or_else(|_| Verdict::FailStop("the monitor's thread failed".to_owned()))
     }
@@ -157,19 +142,20 @@ fn inputs(
     }
 }
 
-/// Steps `monitor` until it is `stopped`, and shuts it down.
+/// Steps the monitor of `sessions` for `views` until the web monitor
+/// stops, hands over what was given for the sessions (`leaving`) for as
+/// long as one `operation` may take, and shuts the monitor down.
 fn owned(
-    mut monitor: Monitor,
+    mut sessions: Stepped,
+    mut views: Viewers<library::HolderId>,
     board: &Board,
     mut notifier: Notifier,
-    stopped: &AtomicBool,
+    operation: Duration,
 ) -> Verdict {
     let mut last = None;
-    while !stopped.load(Ordering::Acquire) {
-        // What the events are about, a selection, a toast or a copy, no
-        // web view has yet.
-        monitor.step(&System, &Nobody);
-        let seen = Seen::of(&monitor);
+    while !board.lines().stopping() {
+        views.turn(&mut sessions, board.lines());
+        let seen = Seen::of(&sessions.monitor);
         if last.as_ref() != Some(&seen) {
             notifier.saw(|| seen.rows.iter().map(Listed::sighting).collect());
             board.put(seen.shown());
@@ -177,6 +163,8 @@ fn owned(
         }
         System.pause(TICK);
     }
+    leaving::hands_over(&mut sessions, &mut views, board.lines(), operation);
+    let mut monitor = sessions.monitor;
     monitor.shut_down();
     while monitor.waiting(library::shutdown_now()).is_some() {
         System.pause(TICK);
@@ -265,16 +253,20 @@ impl Listed {
         let annotations = &view.annotations;
         let json = json!({
             "session": session,
+            // The library calls this machine `local`, as a relay may be
+            // called too: only a relay's session is said to have one.
+            "machine": view.id.machine.relay().and(view.machine.as_deref()),
             "name": annotations.name.as_ref().map(|name| name.as_str()),
             "title": detail.title.as_deref().map(fitted),
             "command": fitted(&detail.command),
             "colour": annotations.color.map(|colour| colour.token()),
             "note": annotations.note.as_ref().map(|note| note.as_str()),
             "state": word(view.state),
+            "letter": view.state.letter(),
             "status": view.status,
             "changed": millis(detail.changed),
             "order": detail.order,
-            // No web view shows a session, so nothing of one is kept.
+            // No web view is shown history yet, so none is said to be kept.
             "history": false,
             // Copies come with #1411.
             "copy": null,
@@ -383,12 +375,17 @@ pub(crate) mod tests {
         fn asked(action: &Action) -> Asked {
             match action {
                 Action::Choose(Choice::Select(_)) => Asked::Request("session_select"),
+                // A web view whose connection came back says so in its `hello`,
+                // and the web monitor asks for its session on its behalf.
+                Action::Choose(Choice::Return(_)) => Asked::Never,
                 Action::Choose(Choice::Jump) => Asked::Request("attention_jump"),
                 Action::Choose(Choice::Delete(_)) => Asked::Request("session_delete"),
                 Action::Choose(Choice::Copy) => Asked::Request("clipboard_pull"),
                 Action::Drive(Drive::TakeControl) => Asked::Request("session_take_control"),
-                Action::Drive(Drive::Input(_)) => Asked::Bytes,
-                Action::Drive(Drive::Paste(_)) => Asked::Request("paste"),
+                Action::Drive(Drive::Input(_) | Drive::Pointer(_)) => Asked::Bytes,
+                Action::Drive(Drive::PasteWhole(_)) => Asked::Request("paste"),
+                // A web view's paste is whole before it is asked for.
+                Action::Drive(Drive::Paste(_)) => Asked::Never,
                 // The protocol's two exceptions: a change of size and scrolling
                 // are part of a report.
                 Action::Drive(Drive::Resize) | Action::Look(Look::Scroll(_)) => {
@@ -397,6 +394,8 @@ pub(crate) mod tests {
                 Action::Look(Look::Toast(Toasting::Dismiss)) => Asked::Report("toast_dismissed"),
                 Action::Look(Look::Toast(Toasting::Requeue)) => Asked::Report("toast_blocked"),
                 Action::Look(Look::Toast(Toasting::Notice(..))) => Asked::Never,
+                // The web monitor announces a pairing or a revocation itself.
+                Action::Look(Look::Toast(Toasting::Announce(..))) => Asked::Never,
                 Action::Look(Look::Acknowledge) => Asked::Request("session_acknowledge"),
                 Action::Link(Linking::Pair { .. }) => Asked::Request("relay_pair"),
                 Action::Link(Linking::Relay(_, Change::Edit { .. })) => {
@@ -434,11 +433,13 @@ pub(crate) mod tests {
             let toasts = [
                 Toasting::Dismiss,
                 Toasting::Notice(Kind::Notice, String::new()),
+                Toasting::Announce(Vec::new(), String::new()),
                 Toasting::Requeue,
             ];
             let changes = [edit, Change::Disconnect, Change::Reconnect, Change::Forget];
             let chosen = [
                 Choice::Select(session()),
+                Choice::Return(session()),
                 Choice::Jump,
                 Choice::Delete(session()),
                 Choice::Copy,
@@ -446,7 +447,9 @@ pub(crate) mod tests {
             let driven = [
                 Drive::TakeControl,
                 Drive::Input(Vec::new()),
+                Drive::Pointer(Vec::new()),
                 Drive::Paste(paste),
+                Drive::PasteWhole(Vec::new()),
                 Drive::Resize,
             ];
             let unset = annotations::Change::new(Some(None), None, None).unwrap();
@@ -482,19 +485,37 @@ pub(crate) mod tests {
 
         /// WMSG-03 (B, LB, W10): every action of the monitor library has exactly
         /// one message of the protocol, and no two share one, except scrolling
-        /// and a change of size, which are part of `report`. A notice is asked
-        /// for by no message: the web monitor makes its own.
+        /// and a change of size, which are part of `report`, and keys and mouse
+        /// reports, which are both the session's own bytes. A notice, an
+        /// announcement and the return to a session are asked for by no
+        /// message: the web monitor asks for them itself. Nor is one part of a paste: the library is
+        /// given a paste whole.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 19);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 23);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
-            let never = vec![Action::Look(Look::Toast(notice))];
+            let announcement = Toasting::Announce(Vec::new(), String::new());
+            let returned =
+                SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
+            let part = Paste {
+                starts: true,
+                bytes: Vec::new(),
+                ends: true,
+            };
+            let never = vec![
+                Action::Choose(Choice::Return(returned)),
+                Action::Drive(Drive::Paste(part)),
+                Action::Look(Look::Toast(notice)),
+                Action::Look(Look::Toast(announcement)),
+            ];
+            let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
             for (asked, actions) in &carried {
                 match asked {
                     Asked::Report("report") => assert_eq!(*actions, scrolling),
                     Asked::Never => assert_eq!(*actions, never),
+                    Asked::Bytes => assert_eq!(*actions, typed),
                     _ => assert_eq!(actions.len(), 1, "{asked:?}: {actions:?}"),
                 }
             }
@@ -513,7 +534,7 @@ pub(crate) mod tests {
     use climon2_test_term::give_up;
     use std::{fs, path::Path, time::Duration};
 
-    const LOCAL: &str = "0d5c0000-0000-4000-8000-000000000001";
+    pub(super) const LOCAL: &str = "0d5c0000-0000-4000-8000-000000000001";
 
     fn id() -> SessionId {
         LOCAL.parse().unwrap()
@@ -572,10 +593,10 @@ pub(crate) mod tests {
         assert_eq!(
             json_of(&full()),
             json!({
-                "session": LOCAL, "name": "api", "title": "Build",
+                "session": LOCAL, "machine": null, "name": "api", "title": "Build",
                 "command": "cargo build", "colour": "bright-blue",
                 "note": "look <b>here</b>", "state": "needs_attention",
-                "status": "Needs attention", "changed": 1_797_498_720_123_u64,
+                "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
                 "order": 0, "history": false, "copy": null,
                 "delete": "terminate", "annotate": null,
             })
@@ -583,9 +604,9 @@ pub(crate) mod tests {
         assert_eq!(
             json_of(&bare()),
             json!({
-                "session": LOCAL, "name": null, "title": null,
+                "session": LOCAL, "machine": null, "name": null, "title": null,
                 "command": "cargo build", "colour": null, "note": null,
-                "state": "disconnected", "status": "Disconnected",
+                "state": "disconnected", "letter": "D", "status": "Disconnected",
                 "changed": 1_797_498_720_123_u64, "order": 6,
                 "history": false, "copy": null, "delete": "pending",
                 "annotate": "Not connected",
@@ -595,6 +616,20 @@ pub(crate) mod tests {
         row.offer = Some(Offer::Remove);
         assert_eq!(json_of(&row)["delete"], "remove");
         assert_eq!(row.row().session, LOCAL);
+    }
+
+    /// WANN-11 (AN41, LK36): a row's colour is one of the sixteen names
+    /// of the protocol, each for its own colour, and the library holds no
+    /// other colour that a row could name.
+    #[test]
+    fn wann_11_a_rows_colour_is_one_of_the_sixteen_names() {
+        for (number, name) in (1..).zip(crate::annotating::tests::COLOURS) {
+            let mut row = full();
+            row.view.annotations.color = Color::from_number(number);
+            assert_eq!(json_of(&row)["colour"], name);
+        }
+        assert_eq!(Color::from_number(0), None);
+        assert_eq!(Color::from_number(17), None);
     }
 
     /// A relay's session is named by the relay's whole public key and its
@@ -608,6 +643,22 @@ pub(crate) mod tests {
         assert_eq!(reference(&SessionAt::remote(relay, id())), expected);
     }
 
+    /// WUI-05: a row names its machine when that is a relay, whatever the
+    /// relay is called. A session of this machine has none, whatever the
+    /// library calls this one.
+    #[test]
+    fn wui_05_a_row_names_the_relay_it_comes_from_and_no_other_machine() {
+        let mut row = full();
+        row.view.machine = Some(library::LOCAL.to_owned());
+        assert_eq!(json_of(&row)["machine"], Value::Null);
+        let relay = library::PublicKey::from_bytes([7; 32]);
+        row.view.id = SessionAt::remote(relay, id());
+        for name in ["laptop", library::LOCAL] {
+            row.view.machine = Some(name.to_owned());
+            assert_eq!(json_of(&row)["machine"], name);
+        }
+    }
+
     /// The largest row fits a message: a title and a command that go on
     /// are cut, and nothing else is as large.
     #[test]
@@ -619,6 +670,7 @@ pub(crate) mod tests {
         row.detail.command = "\\".repeat(100_000);
         let relay = library::PublicKey::from_bytes([1; 32]);
         row.view.id = SessionAt::remote(relay, id());
+        row.view.machine = Some("\"".repeat(64));
         row.read_only = Some(library::annotations::ReadOnly::Unsupported.to_string());
         let sent = row.row().json;
         assert!(
@@ -703,25 +755,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Nothing is painted, focused or placed for a monitor whose sessions
-    /// no web view shows.
-    #[test]
-    fn nobody_shows_a_session() {
-        assert_eq!(Nobody.presence(), Presence::Covered);
-        assert_eq!(Nobody.highlighted(&[]), None);
-        assert!(!Nobody.focused());
-        assert_eq!(Nobody.size(), None);
-        let toast = Toast {
-            kind: climon2_monitor::toast::Kind::Notice,
-            session: None,
-            label: "A notice".to_owned(),
-            detail: None,
-        };
-        assert!(!Nobody.fits(&toast), "it has no room for a toast");
-        assert!(!Nobody.obscures(&toast, None));
-        assert!(!Nobody.obscures(&toast, Some((80, 24))));
-    }
-
     /// The web monitor's own connections are beside its monitor's.
     #[test]
     fn the_descriptors_are_the_monitors_and_the_connections() {
@@ -735,7 +768,7 @@ pub(crate) mod tests {
     /// Session metadata in `home` that discovery can judge neither live nor
     /// ended, so its row is there and no client starts: nothing listens on
     /// its socket, and its daemon is this test's own process.
-    fn uncertain(home: &Path) {
+    pub(super) fn uncertain(home: &Path) {
         let pid = std::process::id();
         let started = climon2_platform::process::start_time(pid).unwrap().unwrap();
         let metadata: SessionMetadata = serde_json::from_value(json!({
@@ -755,23 +788,44 @@ pub(crate) mod tests {
         .unwrap();
     }
 
-    /// A library on a home of its own, its board, and that home.
-    fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+    /// A home of its own, which `prepare` filled, and its layout and
+    /// executable home.
+    pub(super) fn home(
+        prepare: impl FnOnce(&Path),
+    ) -> (tempfile::TempDir, HomeLayout, ExecutableHome) {
         let folder = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(folder.path()).unwrap();
         prepare(&root);
         let executables = root.join("executables");
         fs::create_dir_all(&executables).unwrap();
+        let layout = HomeLayout::at(&root).unwrap();
+        (folder, layout, ExecutableHome::new(&executables).unwrap())
+    }
+
+    /// A monitor on a home of its own, which `prepare` filled, as the
+    /// library's thread starts it.
+    pub(super) fn monitor(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Monitor) {
+        let (folder, layout, executables) = home(prepare);
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        let config = WebConfig::parse(b"").unwrap();
+        let mut monitor = Monitor::start(inputs(layout, executables, &config, dispatch)).unwrap();
+        monitor.selects_nothing();
+        (folder, monitor)
+    }
+
+    /// A library on a home of its own, its board, and that home.
+    fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+        let (folder, layout, executables) = home(prepare);
         let board = Board::default();
+        let config = WebConfig::parse(b"").unwrap();
         let library = Library::start(
-            HomeLayout::at(&root).unwrap(),
-            ExecutableHome::new(&executables).unwrap(),
-            &WebConfig::parse(b"").unwrap(),
+            layout,
+            executables,
+            &config,
             board.clone(),
             Notifier::silent(),
-        )
-        .unwrap();
-        (folder, board, library)
+        );
+        (folder, board, library.unwrap())
     }
 
     /// ADR 0011: a thread of its own steps the monitor and puts each new
@@ -800,6 +854,18 @@ pub(crate) mod tests {
         );
     }
 
+    /// WMSG-01: a web view can say `hello` as soon as the library has
+    /// started, and is then told every state message, so the board has a
+    /// `monitor` message before the thread's first step.
+    #[test]
+    fn wmsg_01_the_board_has_the_monitors_state_once_the_library_has_started() {
+        let (_folder, board, library) = started(uncertain);
+        let first = board.newest();
+        assert_eq!(library.stop(), Verdict::Clean);
+        let monitor: Value = serde_json::from_str(&first.monitor).expect("a state");
+        assert_eq!(monitor["type"], "monitor");
+    }
+
     /// A thread that failed proves nothing of its clients, so its verdict
     /// is a fail-stop, and the board says that nothing newer comes.
     #[test]
@@ -807,7 +873,7 @@ pub(crate) mod tests {
         let board = Board::default();
         let left = Left(board.clone());
         let library = Library {
-            stop: Arc::default(),
+            lines: board.lines().clone(),
             thread: thread::spawn(move || {
                 let _left = left;
                 panic!("the test's own")

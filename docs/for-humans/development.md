@@ -68,7 +68,7 @@ You do not install Bun. The crate's build script does this instead:
    `CLIMON2_BUN_CACHE` names another folder.
 3. It checks the program's hash again before every use. A program that
    differs is never run.
-4. It has Bun install the page's two packages, at the versions and hashes
+4. It has Bun install the page's three packages, at the versions and hashes
    that `crates/climon2-web/page/bun.lock` holds, into a copy of the page
    under Cargo's output folder. No package's install script runs, and the
    source tree is never written.
@@ -129,6 +129,28 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    [trace.playwright.dev](https://trace.playwright.dev), which reads the file
    in your browser and uploads nothing.
 
+A test also fails when its browser crashes, though neither the page nor the
+test need be at fault. The failure then has a second error that says so, below
+the one that names the step which failed:
+
+```text
+Error: The browser crashed: firefox-1586 (process 1240296) ended by itself, with SIGSEGV. No test closed it.
+```
+
+- `firefox-1586` is Playwright's name and number for that build of the
+  browser. The number changes when Playwright is upgraded.
+- WebKit is started by a shell script, whose process this is, so its signal
+  reads `with status 139, which stands for SIGSEGV`.
+- `A page crashed` means that the process which showed the page ended and the
+  browser lived on. Playwright does not say with which signal.
+
+The test is not run again, because a page that crashes a browser is a fault to
+find. On a system that keeps core dumps with systemd,
+`coredumpctl info 1240296` shows the stack of that process. For WebKit and for
+a page, find the process in `coredumpctl list` by the time of the failure.
+[Issue #2106](https://github.com/jackgeek/climon2/issues/2106) describes a
+crash of Firefox: compare a new one with it.
+
 WebKit needs system libraries that your machine may lack, and Playwright then
 names them. The step `Install Linux packages` in
 `.github/workflows/check.yml` lists their Ubuntu packages.
@@ -142,6 +164,19 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   `crates/climon2-e2e/browser/plain-transport.ts` then brings the browser to
   one of them over plain HTTP, where a browser gives the page no secure
   context: `tests/secure-context.spec.ts` shows how.
+- `carried()` from `crates/climon2-e2e/browser/transport.ts` gives tests
+  whose web monitor lists the public address of the transport stand-in, and
+  whose browser reaches it there over HTTPS: `transport.address` is where
+  the page is opened, and `pair(page, web, clocks, used, address)` pairs
+  there. `carried(".js")` has the stand-in change one byte of each file
+  whose path ends so. The front's certificate is made for the test and
+  nothing vouches for it, so the browser is told to take it.
+  `tests/policy.spec.ts` and `tests/integrity.spec.ts` show both.
+- The page's content security policy is tested in `tests/policy.spec.ts`.
+  Its scenario WREQ-11 uses the page a part at a time from the list `PARTS`.
+  A change that adds a panel or a control to the page adds a part there, so
+  that the scenario holds for it at `localhost` and through the transport
+  stand-in, in all three browsers.
 - `web.pause()` stops the web monitor as a user stops it, and `web.resume()`
   starts it again in the same home and on the same port. In between,
   `Impostor.start([web.port])` from `crates/climon2-e2e/browser/impostor.ts`
@@ -165,6 +200,16 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   the command's dialog. `web.terminal` runs any other `c2` command of the
   test's climon2 home in a terminal. A key is sent to the approval dialog
   only after `dialogReadsKeys`, which waits as the Rust tests do.
+- `Program.start` from `crates/climon2-e2e/browser/program.ts` starts a
+  session of the test's climon2 home whose program writes what the test
+  gives it and keeps what is typed into it. `shown` from `shown.ts` also
+  pairs the browser and selects that session.
+- `drawn` from `crates/climon2-e2e/browser/drawn.ts` reads the cells and the
+  cursor that the browser shows of a session. Compare them with cells you
+  write by hand, and never read xterm.js. The page draws only as its clock
+  moves, so wait with `shows` or `drawing`, which move it. Until then what
+  came for the page is not drawn, and `Frames` from `frames.ts` says what
+  came.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 
@@ -193,13 +238,21 @@ has; macOS has one, Apple's vim and `less` in a session, and Windows's are the
 console, shell, relay and hub monitor scenarios in its two scenario files
 ([Windows quality](windows/quality.md)). `tools/affected.py` decides when a
 change affects macOS or Windows ([Quality runners](quality-runners.md)). A
-push to `main`, a tag and a release also run the full test suite on both
+pull request that changes a test file only one of them compiles, such as
+`exec_windows.rs`, also runs that system's full test suite
+([One system's test files](quality-runners.md#one-systems-test-files)). A
+push to `main`, a tag and a release run the full test suite on both
 systems, and the end-to-end tests against their final archives, so a
 difference that shows only on one of them is found on `main`.
 
-No pull request job runs on Intel macOS; only
+A pull request's macOS jobs ask for `macos-15` first. When GitHub has no
+such runner, rerunning the failed jobs asks for `macos-15-intel`, and then
+for `macos-26`
+([Quality runners](quality-runners.md#when-github-has-no-macos-runner)); each
+job's name or summary says where it ran. Apart from that, Intel macOS is
+tested only by
 [release qualification](distribution.md#release-qualification) and the
-Measure workflow do. Each platform tests the archive its own build uploaded,
+Measure workflow. Each platform tests the archive its own build uploaded,
 without waiting for another platform's build.
 
 Three documents describe Windows support:
@@ -220,16 +273,18 @@ The [quality runners](quality-runners.md) run two more checks:
   **survivor**.
 
 Linux checks shared and Linux-only source. Windows and macOS check their
-own registered files with `cargo xtask mutate --native-only`. A push that
-changes only shared source needs neither native mutation runner.
+own [platform files](architecture/platform-files.md), and the launcher's and
+the installer's files for that system, with `cargo xtask mutate --native-only`.
+A push that changes only shared source needs neither native mutation runner.
 `tools/affected.py` holds the rules for which machines a push needs and for
 when a change affects macOS or Windows
 ([Quality runners](quality-runners.md)). This does
 not narrow the runtime tests, the unchanged worker baseline or the release
 checks.
 
-After each push to `main` and each release, the quality runners also run the
-[release-timing suite](quality-runners.md#release-timing). It checks the
+Once a day on `main` and at each release, the quality runners also run the
+[release-timing suite](quality-runners.md#release-timing) (until 2026-12-22,
+after each push to `main`). It checks the
 times in seconds the spec promises, against the release archive. A release
 archive has no test hooks, so these are the only checks that read the real
 clock. They run only while no gate loads the machine.
@@ -278,7 +333,10 @@ tree check, the hosted jobs the changed files select,
 the dependency check when the pull request changes what it reads, and the
 [selected quality gates](quality-runners.md#what-runs-where). A successful
 workflow with a missing or skipped required job does not pass. The archive
-jobs may be skipped only when their scope job's log says it left them out. A different
+jobs may be skipped only when their scope job's log says it left them out. A macOS job
+that passed on another of GitHub's machines than `macos-15` counts, and the
+status then names the machine
+([Quality runners](quality-runners.md#when-github-has-no-macos-runner)). A different
 pull request's results cannot stand in for this one's. Code from forks
 needs review and a trusted branch in this repository before it can get
 the private runners' results.
@@ -387,7 +445,8 @@ It comes in two levels:
 
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
-chooses as the ticket gate does, and does not measure load.
+chooses as the ticket gate does, and also chooses the functions that a file's
+changed tests name. It does not measure load.
 
 **The web monitor's page.** The page's logic is TypeScript, and the gate holds
 it to the same two rules. It also checks the types of all the web
@@ -527,8 +586,11 @@ not pull in its own changes. For committed work, set it to the target branch
 or the merge base, for example
 `CLIMON2_MUTATION_BASE=origin/main cargo xtask check --full`.
 
-Code for one platform must live in source files registered for that platform.
-Shared files must not hide macOS-only code that Linux cannot check.
+Code for one platform must live in a [platform
+file](architecture/platform-files.md), which the gate knows by its suffix, such
+as `.macos.rs`. The launcher and the installer keep their own layout:
+`xtask/src/native-sources.txt` lists their files for one platform. Shared files
+must not hide macOS-only code that Linux cannot check.
 
 ## Building release archives
 
@@ -542,6 +604,11 @@ same universal archive. Published archives are built on Apple Silicon, by the
 - Linux builds check that the programs are native ELF files. Published Linux
   builds are made on Ubuntu 24.04, not Arch, to set the lowest glibc version
   they need.
+
+Every archive also holds `THIRD-PARTY-LICENSES.txt`, the licences of the crates
+built into it. `dist` makes it, and
+[Third-party licences](distribution.md#third-party-licences) says what to do
+when a new crate fails its check.
 
 Both builds keep the packages without test hooks apart. They write the
 platform's archive, a stamped `install.sh` and `SHA256SUMS` to `target/dist/`.

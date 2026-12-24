@@ -17,20 +17,7 @@ pub(crate) enum Judge {
 /// The packages whose listed files keep their layout and get a choice of their own.
 const OWN_AND_SMOKE: &[&str] = &["climon2-launcher", "climon2-install"];
 
-/// The systems whose switch (#1662, #1663) has landed: on them a launcher or installer
-/// mutant runs its package's tests and the smoke test, which exists from the switch on.
-/// Each switch adds its system here, and its smoke test to [`smoke_runs`].
-const SWITCHED: &[&str] = &["macos", "windows"];
-
-/// Whether `path` is a launcher or installer file, which keeps its own package's tests.
-pub(crate) fn keeps_own_tests(path: &Path) -> bool {
-    OWN_AND_SMOKE
-        .iter()
-        .any(|package| path.starts_with(Path::new("crates").join(package)))
-}
-
 /// What judges a mutant of `path`, a workspace-relative source, on the system `os`.
-/// During the move a file known only by the registry keeps the suite (#1616 point 5).
 pub(crate) fn judge(path: &Path, os: &str) -> Judge {
     if crate::platform_file::is_platform_file(path) {
         return Judge::Platform;
@@ -44,9 +31,9 @@ pub(crate) fn judge(path: &Path, os: &str) -> Judge {
         .map_or(Judge::Suite, |package| Judge::OwnAndSmoke(package))
 }
 
-/// The `cargo test` runs that judge a mutant of `path` on `os` once the systems in
-/// `switched` have switched, or None where its mutants keep the suite.
-fn runs(path: &Path, os: &str, switched: &[&str]) -> Option<Vec<Vec<String>>> {
+/// The `cargo test` runs that judge a mutant of `path` on `os`, or None where its mutants
+/// keep the suite.
+fn runs(path: &Path, os: &str) -> Option<Vec<Vec<String>>> {
     let owned = |runs: &[&[&str]]| {
         runs.iter()
             .map(|run| run.iter().map(|&argument| argument.to_owned()).collect())
@@ -54,13 +41,13 @@ fn runs(path: &Path, os: &str, switched: &[&str]) -> Option<Vec<Vec<String>>> {
     };
     match judge(path, os) {
         Judge::Platform => Some(owned(&[&["-p", "climon2-platform"]])),
-        Judge::OwnAndSmoke(package) if switched.contains(&os) => {
+        Judge::OwnAndSmoke(package) => {
             let mut runs = owned(needed_builds(package));
             runs.extend(owned(&[&["-p", package]]));
             runs.extend(smoke_runs(os));
             Some(runs)
         }
-        _ => None,
+        Judge::Suite => None,
     }
 }
 
@@ -121,20 +108,16 @@ fn smoke_runs(os: &str) -> Vec<Vec<String>> {
 
 /// What `tools/test-mutation.py` is told in `CLIMON2_MUTATION_RUNS`: each of `paths` that
 /// has runs of its own, with them, as a JSON object; None where none has.
-fn told<'a>(
-    paths: impl IntoIterator<Item = &'a Path>,
-    os: &str,
-    switched: &[&str],
-) -> Option<String> {
+fn told<'a>(paths: impl IntoIterator<Item = &'a Path>, os: &str) -> Option<String> {
     let chosen: std::collections::BTreeMap<_, _> = paths
         .into_iter()
-        .filter_map(|path| Some((slashed(path), runs(path, os, switched)?)))
+        .filter_map(|path| Some((slashed(path), runs(path, os)?)))
         .collect();
     (!chosen.is_empty()).then(|| serde_json::to_string(&chosen).expect("the runs serialize"))
 }
 
 /// `path` with `/` between its parts on every system, as the worker names its source.
-fn slashed(path: &Path) -> String {
+pub(crate) fn slashed(path: &Path) -> String {
     let parts: Vec<_> = path
         .components()
         .map(|part| part.as_os_str().to_string_lossy())
@@ -144,7 +127,7 @@ fn slashed(path: &Path) -> String {
 
 /// [`told`] for the mutants of `paths` on this system.
 pub(crate) fn told_here<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<String> {
-    told(paths, std::env::consts::OS, SWITCHED)
+    told(paths, std::env::consts::OS)
 }
 
 #[cfg(test)]
@@ -153,8 +136,8 @@ mod tests {
 
     const PLATFORM: &[&[&str]] = &[&["-p", "climon2-platform"]];
 
-    fn chosen(path: &str, os: &str, switched: &[&str]) -> Option<Vec<Vec<String>>> {
-        runs(Path::new(path), os, switched)
+    fn chosen(path: &str, os: &str) -> Option<Vec<Vec<String>>> {
+        runs(Path::new(path), os)
     }
 
     fn owned(runs: &[&[&str]]) -> Option<Vec<Vec<String>>> {
@@ -171,17 +154,26 @@ mod tests {
             let path = format!("crates/climon2-platform/src/host_name.{suffix}.rs");
             assert_eq!(judge(Path::new(&path), "linux"), Judge::Platform, "{path}");
             for os in ["linux", "macos", "windows"] {
-                assert_eq!(chosen(&path, os, &[]), owned(PLATFORM), "{path} on {os}");
+                assert_eq!(chosen(&path, os), owned(PLATFORM), "{path} on {os}");
             }
         }
     }
 
-    /// During the move a file still listed in the registry keeps today's runs.
+    /// Every other platform file is known by its suffix alone (#1612 point 1). A file of
+    /// another package listed here would be judged on macOS and Windows by a suite that
+    /// does not run that package's tests.
     #[test]
-    fn a_file_known_only_by_the_registry_keeps_the_suite() {
-        let path = "crates/climon2-daemon/src/pty/windows.rs";
-        assert_eq!(judge(Path::new(path), "windows"), Judge::Suite);
-        assert_eq!(chosen(path, "windows", &["macos", "windows"]), None);
+    fn the_registry_lists_only_launcher_and_installer_files() {
+        for line in include_str!("native-sources.txt").lines() {
+            let (os, path) = line.split_once(' ').unwrap();
+            assert!(
+                OWN_AND_SMOKE
+                    .iter()
+                    .any(|package| path.starts_with(&format!("crates/{package}/src/"))),
+                "{line}"
+            );
+            assert!(["linux", "macos", "windows"].contains(&os), "{line}");
+        }
     }
 
     #[test]
@@ -194,23 +186,21 @@ mod tests {
             "crates/climon2-core/src/unix_time.rs",
         ] {
             assert_eq!(judge(Path::new(path), "macos"), Judge::Suite, "{path}");
-            assert_eq!(chosen(path, "macos", &["macos"]), None, "{path}");
+            assert_eq!(chosen(path, "macos"), None, "{path}");
         }
     }
 
-    /// A listed launcher or installer file is judged by its own package's tests and the
-    /// smoke test, once its system has switched: until then the smoke test does not exist
-    /// and the file keeps today's runs.
+    /// A listed launcher or installer file is judged by its own package's tests and its
+    /// system's smoke test.
     #[test]
-    fn a_launcher_or_installer_file_runs_its_package_and_the_smoke_test_once_switched() {
+    fn a_launcher_or_installer_file_runs_its_package_and_the_smoke_test() {
         let launcher = "crates/climon2-launcher/src/handoff/windows.rs";
         assert_eq!(
             judge(Path::new(launcher), "windows"),
             Judge::OwnAndSmoke("climon2-launcher")
         );
-        assert_eq!(chosen(launcher, "windows", &["macos"]), None);
         assert_eq!(
-            chosen(launcher, "windows", &["windows"]),
+            chosen(launcher, "windows"),
             owned(&[
                 &["-p", "climon2-launcher"],
                 &["-p", "climon2-daemon", "--test", "windows", "--no-run"],
@@ -238,9 +228,8 @@ mod tests {
             judge(Path::new(installer), "macos"),
             Judge::OwnAndSmoke("climon2-install")
         );
-        assert_eq!(chosen(installer, "macos", &[]), None);
         assert_eq!(
-            chosen(installer, "macos", &["macos"]),
+            chosen(installer, "macos"),
             owned(&[
                 &["-p", "climon2-launcher", "--no-run"],
                 &["-p", "climon2-install"],
@@ -251,8 +240,8 @@ mod tests {
     }
 
     /// The installer's Unix tests install the launcher's own `c2` from the same build, so
-    /// an installer mutant's runs build the launcher before its own tests, on each system
-    /// that has switched; the launcher's tests need no other package's build.
+    /// an installer mutant's runs build the launcher before its own tests, on macOS
+    /// and Windows; the launcher's tests need no other package's build.
     #[test]
     fn an_installer_mutant_builds_the_launcher_before_its_own_tests() {
         assert_eq!(
@@ -265,7 +254,7 @@ mod tests {
             ("macos", "crates/climon2-install/src/platform/macos.rs"),
             ("windows", "crates/climon2-install/src/windows.rs"),
         ] {
-            let runs = chosen(path, os, SWITCHED).unwrap();
+            let runs = chosen(path, os).unwrap();
             let own = runs
                 .iter()
                 .position(|run| run == &["-p", "climon2-install"])
@@ -278,19 +267,18 @@ mod tests {
         }
     }
 
-    /// #1662, #1663: macOS and Windows have switched, so on each system's list its
-    /// installer and launcher files run their package's tests and that system's smoke test.
+    /// The workers are told that a listed launcher or installer file runs its package's
+    /// tests and its system's smoke test, on macOS and on Windows (#1662, #1663).
     #[test]
-    fn macos_and_windows_have_switched() {
-        assert_eq!(SWITCHED, ["macos", "windows"]);
+    fn the_workers_are_told_a_launcher_or_installer_files_runs() {
         let installer = Path::new("crates/climon2-install/src/platform/macos.rs");
-        let macos = told([installer], "macos", SWITCHED).unwrap();
+        let macos = told([installer], "macos").unwrap();
         assert!(
             macos.contains(r#"["-p","climon2-e2e","--test","smoke_macos"]"#),
             "{macos}"
         );
         let launcher = Path::new("crates/climon2-launcher/src/handoff/windows.rs");
-        let windows = told([launcher], "windows", SWITCHED).unwrap();
+        let windows = told([launcher], "windows").unwrap();
         assert!(
             windows.contains(r#"["-p","climon2-launcher"],"#)
                 && windows.ends_with(r#"["-p","climon2-cli","--test","smoke_windows"]]}"#),
@@ -304,14 +292,14 @@ mod tests {
     fn a_launcher_or_installer_file_keeps_the_suite_on_linux_or_unlisted() {
         let linux = "crates/climon2-install/src/platform/linux.rs";
         assert_eq!(judge(Path::new(linux), "linux"), Judge::Suite);
-        assert_eq!(chosen(linux, "linux", &["linux"]), None);
+        assert_eq!(chosen(linux, "linux"), None);
         let neutral = "crates/climon2-launcher/src/main.rs";
         assert_eq!(judge(Path::new(neutral), "windows"), Judge::Suite);
-        assert_eq!(chosen(neutral, "windows", &["windows"]), None);
+        assert_eq!(chosen(neutral, "windows"), None);
     }
 
     /// The workers learn the chosen runs of only the files that have them, keyed by path;
-    /// with none, they are told nothing and keep today's runs.
+    /// with none, they are told nothing and run the suite.
     #[test]
     fn the_workers_are_told_the_runs_of_only_the_files_that_have_them() {
         let paths = [
@@ -319,12 +307,12 @@ mod tests {
             Path::new("crates/climon2-platform/src/host_name.linux.rs"),
         ];
         assert_eq!(
-            told(paths, "linux", &[]),
+            told(paths, "linux"),
             Some(
                 r#"{"crates/climon2-platform/src/host_name.linux.rs":[["-p","climon2-platform"]]}"#
                     .to_owned()
             )
         );
-        assert_eq!(told([paths[0]], "linux", &[]), None);
+        assert_eq!(told([paths[0]], "linux"), None);
     }
 }

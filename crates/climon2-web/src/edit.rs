@@ -10,6 +10,11 @@
 //! - It changes the file of paired browsers itself ([`crate::browsers`]),
 //!   at every address that browser was paired at, so it works whether a
 //!   web monitor runs or not. Nothing else of the pairing changes.
+//! - It reads the file, changes it and writes it back, so it changes
+//!   nothing without the file's lock. A lock that another program holds
+//!   is waited for, for 5 seconds by the command's clock at most
+//!   ([`crate::lock`]). Then the command renames nobody, names the lock
+//!   and fails with the climon2 error code.
 //! - It then asks a web monitor that runs to read the file again
 //!   ([`crate::question`]), which takes the name before it answers. One
 //!   that does not answer is left as it is: the command fails with the
@@ -18,7 +23,7 @@ use crate::{
     Error,
     browsers::{self, Paired, Unnamed},
     clock::{self, Clock},
-    question,
+    lock, question,
     revoke::{failure, shared},
     supplied::Supplied,
 };
@@ -53,7 +58,9 @@ fn carried(
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
     let name = Supplied::name(name).ok_or_else(|| failure(NO_NAME))?;
-    let (id, were) = renamed(folder, named, &name)?;
+    let mut over = None;
+    let waits = &mut || lock::waits(clock, &mut over);
+    let (id, were) = renamed(folder, named, &name, waits)?;
     for was in &were {
         let was = &was.browser.name;
         writeln!(said, "Renamed {was} to {name} (browser ID {id}).")?;
@@ -63,12 +70,28 @@ fn carried(
 
 /// Gives the browser that `named` names in the file of the `web` folder
 /// `folder` the name `name`: its browser ID, and each of its entries as
-/// it was.
-fn renamed(folder: &Path, named: &str, name: &Supplied) -> Result<(String, Vec<Paired>), Error> {
+/// it was. The file's lock is waited for as `waits` says, and nobody is
+/// renamed without it.
+fn renamed(
+    folder: &Path,
+    named: &str,
+    name: &Supplied,
+    waits: &mut dyn FnMut() -> bool,
+) -> Result<(String, Vec<Paired>), Error> {
     let paired = browsers::read(folder)?;
     let id = browsers::named(&paired, named).map_err(|unnamed| refusal(named, unnamed))?;
-    let were = browsers::rename(folder, &id, name)?;
+    let were = browsers::rename(folder, &id, name, waits).map_err(unrenamed)?;
     Ok((id, were))
+}
+
+/// Why the command fails when the file was not changed, for `failed`. Of
+/// a lock that another program held to the end ([`lock::late`]) it says
+/// that nobody was renamed.
+fn unrenamed(failed: io::Error) -> Error {
+    match lock::late(&failed) {
+        Some(late) => failure(format!("{late}, so no browser was renamed")),
+        None => Error::from(failed),
+    }
 }
 
 /// How the command ends: with a failure when the browser that `named`
@@ -224,6 +247,26 @@ mod tests {
         let damaged = "browsers.json is damaged: no browser was added or removed";
         let ended = run(&folder, "Phone", "Desk", &mut clock);
         assert_eq!(ended, (Err(damaged.to_owned()), String::new()));
+    }
+
+    /// C5: a lock that another program goes on holding is waited for
+    /// until 5 seconds are over by the command's clock. Then the command
+    /// fails, names the lock and has renamed nobody.
+    #[test]
+    fn a_lock_that_is_never_let_go_fails_the_command_and_renames_nobody() {
+        let folder = home();
+        let lock = folder.path().join("browsers.lock");
+        let _held = climon2_platform::home_lock::wait(&lock).unwrap();
+        let mut clock = Stepping::by(SECOND);
+        let (ended, said) = run(&folder, "Laptop", "Desk", &mut clock);
+        let why = format!(
+            "{}: another program holds it and did not let go of it within 5 seconds, so no \
+             browser was renamed",
+            lock.display()
+        );
+        assert_eq!((ended, said.as_str()), (Err(why), ""));
+        assert_eq!(names(&folder), ["Phone", "Laptop", "Phone, away"]);
+        assert_eq!(clock.ended, 5, "a wait for each of the 5 seconds");
     }
 
     /// WCMD-04 (C5): a web monitor that runs is asked to read the file

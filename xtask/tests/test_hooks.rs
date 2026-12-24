@@ -21,7 +21,7 @@ use std::{
 use suite::{Suite, end_to_end_suite, unhandled_hooks};
 
 /// Whether a `cfg` predicate holds in a build with the `test-hooks`
-/// feature that would not hold without it.
+/// feature, or the `test-clock` it turns on, that would not hold without it.
 fn enables_hooks(predicate: &syn::Meta) -> bool {
     match predicate {
         syn::Meta::NameValue(pair) => {
@@ -29,7 +29,7 @@ fn enables_hooks(predicate: &syn::Meta) -> bool {
                 && matches!(&pair.value, syn::Expr::Lit(syn::ExprLit {
                     lit: syn::Lit::Str(feature),
                     ..
-                }) if feature.value() == "test-hooks")
+                }) if ["test-hooks", "test-clock"].contains(&feature.value().as_str()))
         }
         syn::Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => list
             .parse_args_with(

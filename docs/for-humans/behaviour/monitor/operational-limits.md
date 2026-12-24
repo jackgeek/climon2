@@ -981,13 +981,14 @@ What the relay does within these limits:
 - **Stopping.** A relay that stops, or restarts for an upgrade, waits for
   its loads to return and its client instances to end: 30 seconds at most,
   for all its links together. If `relay.limits` gives a client longer than
-  that to end (`deadlines.leave_ms`, then `deadlines.cleanup_ms`, then
+  that to end (`deadlines.operation_ms` for the answer to a Yield it owes
+  its session, then `deadlines.leave_ms`, then `deadlines.cleanup_ms`, then
   5 seconds), it waits that long instead. The 30 seconds are a chosen
   default, not a measured bound. They are longer than the 24 seconds that
   starting a new program once took on a Windows machine that checks new
   programs, the slowest start this project has recorded
   ([#740](https://github.com/jackgeek/climon2/issues/740)), and than the
-  20 seconds a client may take by default. A load cannot be cancelled, and
+  25 seconds a client may take by default. A load cannot be cancelled, and
   nothing else bounds one. After that the relay ends anyway, with the status
   it would have had, and its log says how many loads and clients had not
   ended ([#1275](https://github.com/jackgeek/climon2/issues/1275)). They

@@ -123,6 +123,22 @@ mod tests {
         assert!(at(Ipv4Addr::UNSPECIFIED.into()));
     }
 
+    /// #1992: Windows discards what a connection had received once the
+    /// connection is reset, so a read after a failed send is the reset's
+    /// error and a link's end cannot read a Close the other end sent
+    /// before it left. That link stays lost: a limit the Close page of
+    /// the monitor-link protocol states.
+    #[test]
+    fn a_reset_discards_what_had_arrived() {
+        let read = crate::link_socket::tests::read_after_a_failed_send();
+        let kind = read.unwrap_err().kind();
+        let reset = [
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::ConnectionReset,
+        ];
+        assert!(reset.contains(&kind), "{kind:?}");
+    }
+
     fn option(listener: &TcpListener) -> i32 {
         let mut value: i32 = 0;
         let mut length = size_of::<i32>() as i32;

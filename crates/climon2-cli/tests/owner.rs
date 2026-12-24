@@ -120,6 +120,47 @@ fn issue133_a_home_another_host_owns_is_refused_before_anything_else() {
     assert_eq!(fs::read_to_string(home.join("owner")).unwrap(), FOREIGN);
 }
 
+/// #441 / ADR 0014: a refused command opens its own general log before the
+/// owner check, so the refusal is recorded and can name it. That log is all
+/// it writes to the other host's home: the owner record stays as it was,
+/// and nothing else is created.
+#[test]
+fn issue441_a_refused_command_leaves_only_its_own_log_in_the_home() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("owner"), FOREIGN).unwrap();
+    let commands = [
+        &["list"][..],
+        &["exec", "--detached", "--", "climon2-no-such-command"],
+        &["attach", "1"],
+        &["kill", "1"],
+        &["monitor"],
+    ];
+    for arguments in commands {
+        let output = cli(root.path(), arguments);
+        assert_eq!(output.status.code(), Some(125), "{arguments:?}: {output:?}");
+    }
+    let names = |folder: &Path| {
+        let entries = fs::read_dir(folder).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&home), ["logs", "owner"]);
+    assert_eq!(fs::read_to_string(home.join("owner")).unwrap(), FOREIGN);
+    assert_eq!(names(&home.join("logs")), ["general"]);
+    let logs = names(&home.join("logs").join("general"));
+    assert_eq!(logs.len(), commands.len(), "{logs:?}");
+    for log in logs {
+        assert!(log.ends_with(".log"), "{log}");
+        let text = fs::read_to_string(home.join("logs").join("general").join(&log)).unwrap();
+        assert!(text.contains("role=cli"), "{log}: {text}");
+    }
+}
+
 /// #482: whether another host's process still runs cannot be told here, so a
 /// command that uses that host's home with `--force`, and `c2 home`, which
 /// does not check whose it is, delete none of its logs. The host that owns

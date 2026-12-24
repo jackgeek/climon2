@@ -127,6 +127,37 @@ pub fn script_with(package: &Package, root: &Path, steps: Value, options: Value)
     scenario(package, "script", &input, None)
 }
 
+/// Startup `diagnostics` that log to `log`, where the library says which
+/// deadlines it kept on its hook clock.
+pub fn logged_to(log: &Path) -> Value {
+    let path = json!({ "present": 1, "value": { "bytes": log.to_str().unwrap() } });
+    json!({ "log_path": path, "filter": "info" })
+}
+
+/// The step that stands the library's clock `millis` past its origin.
+pub fn clock_at(millis: u64) -> Value {
+    json!({ "do": "library_clock", "to_ms": millis })
+}
+
+/// [`clock_at`], then the wait until the instance that logs to `log` kept a
+/// deadline there: it has set one by then, no later than `millis`.
+pub fn kept_at(millis: u64, log: &Path) -> Value {
+    let mut step = clock_at(millis);
+    step["kept_in"] = json!(log.to_str().unwrap());
+    step
+}
+
+/// Every step of the library's clock did what it says; against a release
+/// archive, whose library has no such clock, none did, and its limits run
+/// out in real time.
+pub fn assert_clock_moved(report: &Value, steps: &Value) {
+    for (index, moved) in steps.as_array().unwrap().iter().enumerate() {
+        if moved["do"] == "library_clock" {
+            assert_eq!(*step(report, index), !archive(), "{moved}: {report:#}");
+        }
+    }
+}
+
 pub fn step(report: &Value, index: usize) -> &Value {
     &report["steps"][index]
 }

@@ -97,6 +97,41 @@ fn a_request_is_carried_with_its_headers_as_told_and_the_answer_comes_back() {
     }
 }
 
+/// A front that changes the files whose path ends as it is told sends
+/// the request for one on without its `Accept-Encoding` header, and turns
+/// over one bit of the eighth byte of the answer's body. A request for
+/// any other path, and its answer, pass as they came, and so does
+/// everything through a front that changes nothing.
+#[test]
+fn a_front_that_changes_a_file_changes_one_byte_of_it_and_of_no_other() {
+    const FILE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
+    const CHANGED: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456689";
+    let request = |path: &str, host: &str| {
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: gzip, br\r\n\r\n")
+    };
+    let (monitor, heads) = backend(answering(FILE));
+    let changing = Transport::open_changing(NAME, Headers::PASSED, ".js");
+    changing.forward_to(monitor);
+    let host = changing.host();
+
+    let script = request("/assets/main.0f.js", &host);
+    assert_eq!(asked(changing.door(), script.as_bytes()), CHANGED);
+    let sent = format!("GET /assets/main.0f.js HTTP/1.1\r\nHost: {host}\r\n\r\n");
+    assert_eq!(heads.recv().unwrap(), sent);
+
+    for path in ["/assets/main.0f.css", "/assets/main.js.map", "/", "/.js/"] {
+        let other = request(path, &host);
+        assert_eq!(asked(changing.door(), other.as_bytes()), FILE, "{path}");
+        assert_eq!(heads.recv().unwrap(), other, "{path}");
+    }
+
+    let plain = Transport::open(NAME, Headers::PASSED);
+    plain.forward_to(monitor);
+    let script = request("/assets/main.0f.js", &plain.host());
+    assert_eq!(asked(plain.door(), script.as_bytes()), FILE);
+    assert_eq!(heads.recv().unwrap(), script);
+}
+
 /// After the request's headers the connection is carried both ways for
 /// as long as both ends keep it, as a WebSocket needs, a megabyte at a
 /// time included. When the browser's side ends, so does the web

@@ -2,7 +2,7 @@
 // own, for one page test. It is `climon2_test_term::web` for TypeScript, and
 // like it knows the web monitor only by what it leaves on disk and on the
 // network.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,6 +19,9 @@ const TRIES = 10;
 /** The status `c2 web` ends with on SIGTERM. */
 const TERMINATED = 143;
 
+/** What the clock of a session's daemon reads, which nothing moves: 2027-01-15T08:00:00Z. */
+const SESSIONS_CLOCK = 1_800_000_000_000;
+
 /** How long to pause after each poll, in ms; the last goes on repeating. */
 const PAUSES = [10, 20, 50, 100];
 
@@ -26,7 +29,7 @@ const PAUSES = [10, 20, 50, 100];
  * Polls `find` until it gives something, and returns that. The configuration's
  * limit ends a wait that hangs.
  */
-async function waitFor<T>(what: string, find: () => Promise<T | undefined>): Promise<T> {
+export async function waitFor<T>(what: string, find: () => Promise<T | undefined>): Promise<T> {
   let found: T | undefined;
   const look = async () => {
     found = await find();
@@ -45,7 +48,7 @@ function named(variable: string): string {
 }
 
 /** What `path` holds, or nothing if there is no such file. */
-async function contents(path: string): Promise<string | undefined> {
+export async function contents(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
   } catch (error) {
@@ -93,6 +96,8 @@ export class WebMonitor {
   private paused = false;
   /** The terminals of its home's commands, which end when it stops. */
   private readonly terminals: Terminal[] = [];
+  /** What ends each of its home's sessions, which is done when it stops. */
+  private readonly endings: (() => Promise<void>)[] = [];
   /** All that every process of it has printed so far. */
   private output = "";
   private process: ChildProcess;
@@ -146,11 +151,15 @@ export class WebMonitor {
   /**
    * Starts `c2 web` on a free port, its clock stopped at its start. It
    * lists the public addresses `addresses`, each written as the
-   * `web.addresses` setting has it: `https://` and a host name.
+   * `web.addresses` setting has it: `https://` and a host name. Each of
+   * `settings` is one more line of its `config.toml`.
    */
-  static async start(addresses: readonly string[] = []): Promise<WebMonitor> {
+  static async start(
+    addresses: readonly string[] = [],
+    settings: readonly string[] = [],
+  ): Promise<WebMonitor> {
     for (let tries = 1; ; tries += 1) {
-      const started = await WebMonitor.tried(await freePort(), addresses);
+      const started = await WebMonitor.tried(await freePort(), addresses, settings);
       if (started instanceof WebMonitor) {
         return started;
       }
@@ -164,12 +173,14 @@ export class WebMonitor {
   private static async tried(
     port: number,
     addresses: readonly string[],
+    settings: readonly string[],
   ): Promise<WebMonitor | string> {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
     await mkdir(home);
     const listed = `web.addresses = ${JSON.stringify(addresses)}`;
-    await writeFile(join(home, "config.toml"), `web.port = ${port}\n${listed}\n`);
+    const lines = [`web.port = ${port}`, listed, ...settings, ""];
+    await writeFile(join(home, "config.toml"), lines.join("\n"));
     await writeFile(clockFile(folder), "0");
     const web = new WebMonitor(home, folder, port, addresses);
     if (await web.serves()) {
@@ -212,7 +223,12 @@ export class WebMonitor {
    */
   get hosts(): string[] {
     const local = ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
-    return [...local, ...this.addresses.map((address) => new URL(address).host)];
+    return [...local, ...this.publicHosts];
+  }
+
+  /** The host of each public address it lists, with its port when the address names one. */
+  get publicHosts(): string[] {
+    return this.addresses.map((address) => new URL(address).host);
   }
 
   /**
@@ -223,6 +239,35 @@ export class WebMonitor {
     const terminal = Terminal.start(c2(), args, this.folder, environment(this.folder));
     this.terminals.push(terminal);
     return terminal;
+  }
+
+  /**
+   * Starts a session of its home that runs `script` in a shell, detached,
+   * and returns its session ID. When the web monitor stops, `end` has the
+   * script end: `c2 kill` would first give it the grace of a hang-up.
+   */
+  async session(script: string, end: () => Promise<void>): Promise<string> {
+    const clock = join(this.folder, "sessions-clock");
+    await writeFile(clock, `${SESSIONS_CLOCK}`);
+    const session = await this.c2(["exec", "--detached", "/bin/bash", "-c", script], {
+      CLIMON2_DAEMON_CLOCK: clock,
+    });
+    this.endings.push(end);
+    return session;
+  }
+
+  /** What `c2` prints for `args` in its home, with `more` in its environment. */
+  private c2(args: string[], more: NodeJS.ProcessEnv = {}): Promise<string> {
+    const options = { cwd: this.folder, env: { ...environment(this.folder), ...more } };
+    return new Promise((resolve, reject) => {
+      execFile(c2(), args, options, (error, printed, said) => {
+        if (error) {
+          reject(new Error(`c2 ${args[0]} failed: ${error.message} ${said}`));
+        } else {
+          resolve(printed.trim());
+        }
+      });
+    });
   }
 
   /** What its file of paired browsers holds: each browser as the file has it. */
@@ -282,14 +327,36 @@ export class WebMonitor {
     if (!this.paused) {
       await this.end();
     }
+    for (const end of this.endings) {
+      await end();
+    }
+    const kept = join(this.home, "sessions");
+    await waitFor("the sessions to end", async () => {
+      const left = this.endings.length > 0 ? await readdir(kept) : [];
+      return left.some((name) => name.endsWith(".pty")) ? undefined : true;
+    });
   }
 
-  /** Ends its process, and fails unless it ends as one told to does. */
+  /**
+   * Ends its process, and fails unless it ends as one told to does. A web
+   * monitor that stops gives its pages a bounded time on its clock to answer
+   * their close, and a page may be gone or stand still: the clock is moved on
+   * until the process has ended.
+   */
   private async end(): Promise<void> {
     if (!this.ended()) {
       this.process.kill("SIGTERM");
     }
-    await waitFor("the web monitor to end", async () => (this.ended() ? true : undefined));
+    const file = clockFile(this.folder);
+    await waitFor("the web monitor to end", async () => {
+      if (this.ended()) {
+        return true;
+      }
+      const stood = Number((await contents(file)) ?? 0);
+      await writeFile(`${file}.new`, `${stood + 1000}`);
+      await rename(`${file}.new`, file);
+      return undefined;
+    });
     const { exitCode, signalCode } = this.process;
     if (exitCode !== TERMINATED) {
       throw new Error(`the web monitor ended with ${exitCode ?? signalCode}: ${this.printed()}`);

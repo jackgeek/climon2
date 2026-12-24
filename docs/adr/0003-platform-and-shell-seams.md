@@ -18,9 +18,8 @@ the test harness as shell profiles.
 ## Platform seams
 
 Amended on 2026-12-19 ([#1581](https://github.com/jackgeek/climon2/issues/1581));
-see [Amended 2026-12-19](#amended-2026-12-19). The tree is being moved to
-these rules seam by seam, and a workspace test,
-`cargo test -p xtask --test platform_files`, holds what has moved.
+see [Amended 2026-12-19](#amended-2026-12-19). A workspace test,
+`cargo test -p xtask --test platform_files`, checks these rules.
 
 ### Platform files
 
@@ -230,7 +229,10 @@ Decided in [Define Windows I/O and transport architecture](https://github.com/ja
   qualified on the Linux development host.
 - **Multiplexing.** One thread per blocking handle: ConPTY output and input,
   console input and console output. Sockets stay on `WSAPoll` inside the
-  existing tick loops. Thread channels are bounded to the byte limits the Unix
+  existing tick loops, which hear of a thread through a socket it raises: the
+  daemon's output thread, and the thread that waits for its command's end,
+  raise one the loop's wait watches ([#1926](https://github.com/jackgeek/climon2/issues/1926)).
+  Thread channels are bounded to the byte limits the Unix
   loops already enforce, and a full channel behaves like a full Unix buffer.
   Nothing relies on `CancelSynchronousIo`: the console input thread waits on
   its handle with a timeout and a stop flag, the ConPTY reader ends on a broken
@@ -325,7 +327,7 @@ Decided in [Define Windows I/O and transport architecture](https://github.com/ja
   - *Client library log.* The final-component rule applies at the caller's
     path; the caller's folder is not checked. A refusal is the existing
     "log_path cannot be created as a new file" failure.
-  - *Evidence.* Tests in registered `windows.rs` files: a dangling file link
+  - *Evidence.* Tests in `.windows.rs` platform files: a dangling file link
     at the final name is refused and nothing appears at its target; an
     existing file is refused; a junction or directory link standing in for
     `logs` is refused and pruning leaves its target alone; a folder with the
@@ -408,8 +410,6 @@ The Windows shell profiles, the host models and the scenarios they run are speci
 - Which tests run on which operating system, and what the quality gate
   measures there, is
   [ADR 0026](0026-platform-files-are-tested-on-their-own-operating-system.md).
-  Until each system has switched to it, that system runs what
-  [development](../for-humans/development.md) says it runs.
 - Local full quality gates must pass for the exact release commit before
   tagging; this maintainer-owned check is not duplicated or certified by CI.
 - One release publishes the Linux, macOS and Windows archives only after every

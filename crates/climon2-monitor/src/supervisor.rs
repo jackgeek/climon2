@@ -44,6 +44,7 @@
 mod backlog;
 pub(crate) mod backoff;
 mod client;
+mod pasted;
 mod queue;
 
 use crate::registry::{Answer, Final, Outcome, Recovery, Report, Termination, Verdict};
@@ -83,11 +84,12 @@ use climon2_platform::{
     notifier, process,
     waiting::{self, Watch},
 };
+use pasted::Pasted;
 use queue::{Condition, Entry, Lane, Queue};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -340,6 +342,8 @@ pub(crate) struct Supervisor {
     shutdown: Duration,
     /// The clock the shutdown deadline runs on.
     deadlines: Deadlines,
+    /// The runtime directory every client's socket is in.
+    runtime: PathBuf,
     /// How many rounds the supervisor thread has finished: the tests'
     /// barrier.
     #[cfg(test)]
@@ -353,6 +357,7 @@ impl Supervisor {
         let (report, reports) = mpsc::channel();
         let (waits, waiting) = mpsc::channel();
         let (shutdown, deadlines) = (context.shutdown, Arc::clone(&context.deadlines));
+        let runtime = context.runtime.clone();
         let backlog = Arc::new(Backlog::<SessionAt>::default());
         let reserved = Arc::new(AtomicU64::new(0));
         let rounds = Arc::new(Rounds::default());
@@ -379,6 +384,7 @@ impl Supervisor {
             waiting,
             shutdown,
             deadlines,
+            runtime,
             #[cfg(test)]
             rounds,
             thread: Some(thread),
@@ -401,6 +407,11 @@ impl Supervisor {
     /// ([`footprint`]): its client may be drained into them again.
     pub(crate) fn processed(&self, id: &SessionAt, bytes: usize) {
         self.backlog.release(id, bytes);
+    }
+
+    /// The runtime directory every client's socket is in.
+    pub(crate) fn runtime(&self) -> &Path {
+        &self.runtime
     }
 
     /// Asks for a passive client for `subject`'s session.
@@ -699,6 +710,8 @@ struct Instance {
     /// Its application input: chunks, pastes and what a truncated paste
     /// owes.
     stream: Stream,
+    /// The part of a paste that awaits its answer.
+    pasted: Pasted,
     /// Its owner thread, told once its handles are released, so it may
     /// destroy.
     owner: Owner,
@@ -875,10 +888,12 @@ impl State {
     fn input_pending(&self) -> bool {
         self.instances.values().any(|instance| {
             matches!(instance.phase, Phase::Open(_))
-                && instance
-                    .pending
-                    .values()
-                    .any(|pending| matches!(pending, Pending::Request(Request::Input(..))))
+                && instance.pending.values().any(|pending| {
+                    matches!(
+                        pending,
+                        Pending::Request(Request::Input(..) | Request::Pointer(..))
+                    )
+                })
         })
     }
 
@@ -1239,13 +1254,34 @@ impl State {
     fn submit(&mut self, id: &SessionAt, request: Request) {
         let chunk = self.chunk(id);
         let mut stream = self.stream(id);
+        let part = pasted::part(&request);
         let refused = stream.submit(request, chunk, &mut |request| self.submit_one(id, request));
         self.restore(id, stream);
+        if let Some((authority, instance)) = part.zip(self.instances.get_mut(id)) {
+            instance.pasted.submitted(authority, refused.is_some());
+        }
         if let Some((request, declined)) = refused {
             self.tell(
                 id,
                 ClientEvent::Presentation(Presentation::Answered(request, Err(declined))),
             );
+        }
+        self.part_answered(id);
+    }
+
+    /// The part of a paste that `id`'s client was last given is answered
+    /// once none of its input awaits an answer.
+    fn part_answered(&mut self, id: &SessionAt) {
+        let answered = self.instances.get_mut(id).and_then(|instance| {
+            let input = |pending: &Pending| match pending {
+                Pending::Request(request) => pasted::is_input(request),
+                Pending::Kill => false,
+            };
+            let awaited = instance.pending.values().any(input);
+            instance.pasted.answered(awaited)
+        });
+        if let Some(answered) = answered {
+            self.report(id, ClientEvent::Presentation(answered));
         }
     }
 
@@ -1313,9 +1349,11 @@ impl State {
             Some(Pending::Request(request)) => {
                 let result = answer.result();
                 let result = result.map_err(|declined| instance.declined(declined));
+                instance.pasted.heard(&request, &result);
                 let answered = Presentation::Answered(request, result);
                 self.report(id, ClientEvent::Presentation(answered));
                 self.settle(id);
+                self.part_answered(id);
             }
             Some(Pending::Kill) => self.killed(id, answer),
             None => {}
@@ -1712,6 +1750,7 @@ impl State {
                     pending: BTreeMap::new(),
                     next: Some(self.context.first.request),
                     stream: Stream::default(),
+                    pasted: Pasted::default(),
                     owner,
                     started: self.now(),
                     evidence: Evidence::default(),
@@ -1854,8 +1893,10 @@ impl State {
         let attempt = self.attempts.get(&id).copied().unwrap_or_default();
         let delay = backoff::delay(self.context.retry, attempt, backoff::random());
         self.attempts.insert(id.clone(), attempt.saturating_add(1));
+        // Read before the record: a clock moved after it makes the retry due.
+        let due = self.now() + delay;
         tracing::info!(session = %id, delay_ms = delay.as_millis(), "client retry scheduled");
-        self.retrying.insert(id, (self.now() + delay, subject));
+        self.retrying.insert(id, (due, subject));
     }
 
     /// Each retry whose backoff has passed starts again: a fresh client
@@ -2023,7 +2064,7 @@ impl State {
             Stop::Empty => {}
             Stop::Terminal(message, retry, terminal) => {
                 let gone = client::gone(&terminal.error);
-                self.evidence(id, |evidence| evidence.terminal = Some(terminal));
+                self.departed(id, terminal);
                 self.terminal(id, message, retry);
                 if gone {
                     self.vanished(id);
@@ -2031,6 +2072,23 @@ impl State {
             }
             Stop::Failed(error) => self.fail(id, format!("cannot drain the client: {error}")),
         }
+    }
+
+    /// Records `id`'s terminal evidence. A connection it proves was dropped
+    /// was lost earlier, even if shutdown has begun meanwhile (#2143), unless
+    /// a Kill is in doubt.
+    fn departed(&mut self, id: &SessionAt, terminal: shutdown::Terminal) {
+        let earlier = shutdown::dropped(&terminal) && !self.kill_in_doubt(id);
+        self.evidence(id, |evidence| {
+            evidence.current &= !earlier;
+            evidence.terminal = Some(terminal);
+        });
+    }
+
+    /// Whether a Kill of `id` was sent and its outcome is not known.
+    fn kill_in_doubt(&self, id: &SessionAt) -> bool {
+        let removal = self.removing.get(id);
+        removal.is_some_and(|removal| matches!(removal.kill, Kill::Pending | Kill::Unconfirmed))
     }
 
     /// `id`'s session metadata is gone, so the session is over (#293,
@@ -2549,6 +2607,8 @@ mod tests {
         ends_unopened: Option<&'static [u8]>,
         /// The terminal evidence's error has library origin and this code.
         code: Option<&'static [u8]>,
+        /// The terminal evidence's error has transport origin and this code.
+        transport: Option<&'static [u8]>,
         /// Run ends with terminal evidence right after Open's success (and
         /// any presentation): the connection is lost.
         drops: bool,
@@ -2857,11 +2917,15 @@ mod tests {
                 connection_closed: 1,
                 reserved: [0; 2],
                 error: Error {
-                    origin: [native::ORIGIN_NONE, native::ORIGIN_LIBRARY]
-                        [usize::from(script.code.is_some())],
+                    origin: match (script.transport, script.code) {
+                        (Some(_), _) => native::ORIGIN_TRANSPORT,
+                        (None, Some(_)) => native::ORIGIN_LIBRARY,
+                        (None, None) => native::ORIGIN_NONE,
+                    },
                     code: bytes_of(
                         script
-                            .code
+                            .transport
+                            .or(script.code)
                             .or(script.client_fails.map(|_| &b"timeout"[..]))
                             .unwrap_or_default(),
                     ),
@@ -3930,6 +3994,66 @@ mod tests {
         assert_eq!(report.verdict(), shutdown::Verdict::Clean);
     }
 
+    /// EXT-04 (Fault; #2143): a connection the daemon ended before any
+    /// Leave was sent, which the monitor learns only once its shutdown has
+    /// begun, is an earlier loss: its departure is not judged. A Leave that
+    /// was sent and lost still is, and so is a session whose Kill was never
+    /// answered or whose answer was lost: closure proves neither.
+    #[test]
+    fn a_connection_dropped_before_its_leave_is_an_earlier_loss_unless_a_kill_is_in_doubt() {
+        let [closed, cut, left, asked, unsure] = [1, 2, 3, 4, 5].map(|index| session(0xe4, index));
+        let dropped = Script {
+            leave: Some(native::LEAVE_NOT_REQUIRED),
+            client_fails: Some(b"closed"),
+            transport: Some(b"io_error"),
+            ..Script::default()
+        };
+        let truncated = Script {
+            transport: Some(b"truncated_frame"),
+            ..dropped
+        };
+        let lost = Script {
+            leave: Some(native::LEAVE_INDETERMINATE),
+            ..dropped
+        };
+        let killed = |kills| Script { kills, ..dropped };
+        let scripts = [
+            (&closed, dropped),
+            (&cut, truncated),
+            (&left, lost),
+            (&asked, killed(Killing::Ignores)),
+            (&unsure, killed(Killing::Loses)),
+        ];
+        let mut supervised = supervisor(5, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        let subject = |id| metadata(id, "2026-11-13T10:00:00.000Z");
+        for (id, how) in scripts {
+            script(id, how);
+            supervisor.start_client(subject(id));
+            reported_until(supervisor, id, &ClientEvent::Opened { status: false });
+        }
+        supervisor.remove(subject(&asked), true);
+        supervisor.remove(subject(&unsure), true);
+        let unconfirmed = ClientEvent::Termination(Termination::Unconfirmed("timeout".into()));
+        reported_until(supervisor, &unsure, &unconfirmed);
+        let report = supervisor.stop();
+        let judged: Vec<_> = report
+            .instances
+            .iter()
+            .filter(|(_, evidence)| evidence.current)
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert_eq!(judged, [left.clone(), asked.clone(), unsure.clone()]);
+        let failed = "client failed: io_error: closed";
+        assert_eq!(
+            report.verdict(),
+            shutdown::Verdict::Failed(format!(
+                "monitor shutdown unconfirmed: session {left}: Leave unconfirmed, {failed}; \
+                 session {asked}: {failed}; session {unsure}: {failed}"
+            ))
+        );
+    }
+
     /// EXT-02 (Fault, #118; #455): an instance that has deliveries without
     /// end once shutdown is asked is drained only until the shutdown
     /// deadline: then the supervisor reports, leaving it unconfirmed, so its
@@ -4655,7 +4779,7 @@ mod tests {
         for request in requests {
             supervisor.request(&id, request.clone());
             let answer = if matches!(request, Asked::Ready(_)) {
-                Err("stale".into())
+                Err(Declined::rejected("stale".into()))
             } else {
                 Ok(())
             };
@@ -4948,6 +5072,46 @@ mod tests {
         );
     }
 
+    /// #1376: a part of a paste has its answer once its own input has. A
+    /// Kill that awaits one, which goes to its Delete, does not hold it up.
+    #[test]
+    fn a_part_of_a_paste_is_answered_beside_an_unanswered_kill() {
+        let id = session(9, 3);
+        let script = Script {
+            kills: Killing::Ignores,
+            ..Script::default()
+        };
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = opened_with(&id, script);
+        let held = Authority {
+            generation: 1,
+            period: 5,
+            restoration: 6,
+        };
+        let part = |bytes: &[u8]| crate::terminal::Paste {
+            bracketed: false,
+            starts: false,
+            bytes: bytes.to_vec(),
+            ends: false,
+        };
+        supervisor.remove(metadata(&id, "2026-11-13T10:00:00.000Z"), true);
+        supervisor.request(&id, Asked::Paste(held, part(b"paste")));
+        let accepted = |request| {
+            let answered = presented(Presentation::Answered(request, Ok(())));
+            assert_eq!(next(&supervisor), (id.clone(), answered));
+        };
+        accepted(Asked::Input(held, b"paste".to_vec()));
+        // Whatever is asked for next is answered after the part.
+        supervisor.request(&id, Asked::Acquire);
+        accepted(Asked::Paste(held, part(b"")));
+        accepted(Asked::Acquire);
+        assert_eq!(kills(&id).len(), 1, "the Kill was pending");
+        supervisor.stop();
+    }
+
     /// COM-04 (#1281): where `request_bytes` has no room for a chunk of
     /// `chunk_bytes` beside the 64 bytes a request costs, typing and a paste
     /// with its markers go in chunks that fit with it.
@@ -4995,6 +5159,18 @@ mod tests {
             let answered = presented(Presentation::Answered(input, Ok(())));
             assert_eq!(next(&supervisor), (id.clone(), answered));
         }
+        // Then the paste itself is answered, once and with none of it.
+        let part = crate::terminal::Paste {
+            bracketed: false,
+            starts: false,
+            bytes: Vec::new(),
+            ends: false,
+        };
+        let whole = presented(Presentation::Answered(Asked::Paste(held, part), Ok(())));
+        assert_eq!(next(&supervisor), (id.clone(), whole));
+        supervisor.request(&id, Asked::Acquire);
+        let acquired = presented(Presentation::Answered(Asked::Acquire, Ok(())));
+        assert_eq!(next(&supervisor), (id.clone(), acquired));
         supervisor.stop();
     }
 

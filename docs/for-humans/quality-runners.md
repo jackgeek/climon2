@@ -22,7 +22,7 @@ selects to have succeeded.
 | Machine | Runner labels | Gate | What it qualifies |
 | --- | --- | --- | --- |
 | Omarchy PC (Arch Linux) | `self-hosted`, `Linux`, `X64`, `climon2-quality` | `cargo xtask mutate` | Shared source and Linux-only source |
-| Windows 11 VM on that PC | `self-hosted`, `Windows`, `X64`, `climon2-quality` | `cargo xtask mutate --native-only` | Registered Windows files |
+| Windows 11 VM on that PC | `self-hosted`, `Windows`, `X64`, `climon2-quality` | `cargo xtask mutate --native-only` | Windows-only source |
 | 2019 MacBook (Intel) | `self-hosted`, `macOS`, `X64`, `climon2-quality` | `cargo xtask mutate --native-only` | macOS-only source |
 
 A push gates only work that is ready for review (owner decision, 2026-12-20,
@@ -58,9 +58,10 @@ branch it compares the whole branch with its last common commit with
 - Windows and macOS run only when a platform file of their own system
   changes. A **platform file** is a source file compiled for some operating
   systems only. It is one whose name carries a suffix: `.macos.rs` for the
-  MacBook and `.windows.rs` for the Windows machine. A file still listed for
-  that system in `xtask/src/native-sources.txt` counts too. A `.unix.rs`
-  file is mutated by the Linux gate only.
+  MacBook and `.windows.rs` for the Windows machine. The launcher's and the
+  installer's files for one system carry no suffix: the list
+  `xtask/src/native-sources.txt` names them and their system, and they count
+  too. A `.unix.rs` file is mutated by the Linux gate only.
 - Editing that list alongside crate source selects both machines, because
   the branch and `main` can disagree on which files are native. Moving the
   list alone needs no native runner.
@@ -81,11 +82,8 @@ from `main`, or deliberately run the full comparison with
 machines. It does not replace the need
 to be [up to date before merging](development.md#merge-readiness).
 
-Three features' branches are gated differently, whatever their pull
-requests: see
-[The monitor links feature's branches](#the-monitor-links-features-branches),
-[The TUI redo feature's branches](#the-tui-redo-features-branches) and
-[The TUI look feature's branches](#the-tui-look-features-branches).
+One feature's branches are gated differently, whatever their pull requests:
+see [The TUI look feature's branches](#the-tui-look-features-branches).
 
 ## What a gate mutates
 
@@ -118,7 +116,10 @@ file kept the Linux gate busy for one to two hours.
   code names, methods included, under its old and its new version. A
   weakened or removed test therefore still has to kill the mutants of the
   functions it covered. If a changed test names no function of the file, the
-  whole file is mutated. The local ticket gate does not apply this rule.
+  whole file is mutated. Only tests in the shipped file itself select this
+  way: a changed test in another file, such as an integration test under
+  `crates/*/tests/`, selects nothing. The local ticket gate does not apply
+  this rule.
 - **Whole files.** A new file is mutated whole. So is a file in any of these
   cases:
   - its base version is not valid Rust;
@@ -158,9 +159,9 @@ file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
   `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
   tests and that system's [smoke test](../../GLOSSARY.md). An installer
   mutant builds the launcher first, because the installer's tests install the
-  launcher's own `c2`. Both systems have switched. On macOS the smoke test installs the workspace's own test build,
-  so the mutant builds the whole workspace first. On Windows, where the whole
-  workspace does not build, it first makes test builds of the daemon, the
+  launcher's own `c2`. On macOS the smoke test installs the workspace's own
+  test build, so the mutant builds the whole workspace first. On Windows,
+  where the whole workspace does not build, it first makes test builds of the daemon, the
   client, the launcher, the monitor and the relay, which the smoke test lays
   out as an installed product.
 - A mutant of any other file runs the suite: the whole workspace on Linux; on
@@ -168,9 +169,7 @@ file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
   and the installer's, as their Platform jobs run them (`PLATFORM_SUITE`). The
   launcher's run comes before the installer's, for the same reason.
 
-While platform code moves into platform files, a file still listed in
-`xtask/src/native-sources.txt` without a suffix keeps the suite. The gate
-passes the chosen runs to `tools/test-mutation.py` in
+The gate passes the chosen runs to `tools/test-mutation.py` in
 `CLIMON2_MUTATION_RUNS`. The rule lives in `xtask/src/mutant_runs.rs`.
 
 **Whose platform file it is.** Each runner scores and mutates its own
@@ -178,8 +177,10 @@ platform files, known by the suffix: Linux the `.unix.rs` and `.linux.rs`
 files, macOS the `.macos.rs` files, Windows the `.windows.rs` files. macOS
 compiles the `.unix.rs` files and runs their tests, but leaves their score
 and their mutants to Linux
-([#1613](https://github.com/jackgeek/climon2/issues/1613)). A file still listed
-in `xtask/src/native-sources.txt` belongs to the system its line names.
+([#1613](https://github.com/jackgeek/climon2/issues/1613)). A launcher or
+installer file listed in `xtask/src/native-sources.txt` belongs to the system
+its line names. No other package's file is listed there: a test in
+`xtask/src/mutant_runs.rs` checks it.
 
 **An uncovered mutant of a platform file fails the gate.** A mutant is
 **uncovered** when it sits on a line that no test reaches in the gate's
@@ -193,20 +194,17 @@ neutral, launcher or installer, an uncovered mutant is skipped as before. The
 [rolling full mutation pass](#the-rolling-full-mutation-pass) lists them all.
 
 **Coverage on each system.** Linux measures coverage over the whole
-workspace. macOS and Windows, since their switches, measure it over their
-suite alone: the `climon2-platform` package's tests cover their platform
+workspace. macOS and Windows measure it over their suite alone: the `climon2-platform` package's tests cover their platform
 files, and the launcher's and the installer's own tests cover theirs. The
 smoke test and the platform scenarios count for no coverage.
 
 **The worklist.** `cargo xtask uncovered-platform-mutants` measures coverage
-of `cargo test -p climon2-platform` alone, the suite each system uses after
-its switch. On macOS and Windows, which have switched, the gate itself now
-fails on what it lists. It then prints every mutant of this system's own platform
-files, registry-listed ones included, that no test of that package reaches.
-The launcher's and the installer's files are left out, because they keep
-their own package's tests. The command fails on nothing it finds; it is a
-list of unit tests to write. Its coverage run replaces the gate's report in
-`target/coverage/rust/lcov.info`.
+of `cargo test -p climon2-platform` alone. It then prints every mutant of this
+system's own platform files that no test of that package reaches. On macOS and
+Windows the gate fails on each of them. The launcher's and the installer's
+files are left out, because they keep their own package's tests. The command
+fails on nothing it finds; it is a list of unit tests to write. Its coverage
+run replaces the gate's report in `target/coverage/rust/lcov.info`.
 
 **One run, so one baseline.** A gate starts the mutator once for every file.
 Each run first passes the whole unchanged workspace once (the baseline), which
@@ -229,14 +227,17 @@ and more:
 | --- | --- | --- |
 | `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
 | `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
-| `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release |
-| `off` | Nothing on the system | A pull request into a feature branch whose change does not affect the system, and the cases in the feature sections below |
+| `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release; and a pull request into `main` that changes a test file only this system compiles, when no `platform` job runs it ([One system's test files](#one-systems-test-files)) |
+| `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch; and, on both, a pull request into a ticket branch of [the TUI look](#the-tui-look-features-branches) |
 
 `tools/check-platforms.sh` names each system's tier, and every macOS and
-Windows job asks for it. `merge-ready` requires each system's Release
+Windows job asks for it. The macOS jobs run on `macos-15`, or on another of
+GitHub's machines after a rerun
+([When GitHub has no macOS runner](#when-github-has-no-macos-runner)). `merge-ready` requires each system's Release
 artifact (Windows dist) and Smoke of every pull request into `main`, and
 Platform and Scenarios (and on Windows its archive job, when packaging
-changed) of one whose change affects that system.
+changed) of one whose change affects that system, and the full tests' jobs too
+of one with the `full` tier.
 
 The full run on `main` keeps the standing guard the pull requests lost: a
 difference in shared code that shows only on macOS or Windows fails on
@@ -246,140 +247,236 @@ decisions on [#1662](https://github.com/jackgeek/climon2/issues/1662) and
 repository variables `CLIMON2_MACOS_TESTS` and `CLIMON2_WINDOWS_TESTS`, which
 once turned each system's tests on and off, are retired.
 
+### One system's test files
+
+Some test files are compiled for one system only, such as
+`crates/climon2-cli/tests/exec_windows.rs`. Most of them run in the full tests
+alone, so a pull request that changes one has that system's `full` tier
+([#2009](https://github.com/jackgeek/climon2/issues/2009)). Without it, the
+changed test would first run on `main`, after the merge.
+
+`tools/affected.py` recognises such a file by its path: `windows` or `macos` is
+a word of its name, or of a folder's name below `tests/`
+(`exec_windows.rs`, `shared_home_windows/faults.rs`), or its suffix
+(`running.windows.tests.rs`). It also lists the helpers that only one system's
+test files include. A new test file follows this naming.
+`cargo test -p xtask --test one_system_tests` reads what every test file is
+compiled for and which tests each job runs, and fails when a file breaks the
+naming or no job runs it.
+
+These cases do not ask for the full tests:
+
+- a test file the system's Platform, Smoke or Scenarios job already runs;
+- a test file Linux compiles too, a Unix one included: the pull request's Linux
+  job runs it;
+- a pull request into a feature branch, which keeps
+  [its own rule](#feature-branches). The pull request that merges the feature
+  branch into `main` has the full tier for every such file the feature changed.
+
+## When GitHub has no macOS runner
+
+GitHub's `macos-15` machines, which are Apple silicon, are sometimes all
+busy: on 2026-12-22 a pull request waited over an hour for its macOS release
+build ([#1914](https://github.com/jackgeek/climon2/issues/1914)). GitHub ends
+a job it has no machine for, after 15 to 25 minutes that day, with "The job
+was not acquired by Runner of type hosted", and a job cannot change machine
+while it waits.
+
+So each **attempt** of a run asks for the next hosted machine. A run's first
+attempt is the run itself, and each rerun of its failed jobs is one more. The
+macOS jobs of `check.yml` on a pull request and on a push to `main` ask for:
+
+| Attempt | Machine | Processor | macOS |
+| --- | --- | --- | --- |
+| 1, 4, 7, … | `macos-15` | Apple silicon | 15 |
+| 2, 5, 8, … | `macos-15-intel` | Intel | 15 |
+| 3, 6, 9, … | `macos-26` | Apple silicon | 26 |
+
+Intel comes second because GitHub's Intel machines are a pool apart: on
+2026-12-22 `macos-26` waited as long as `macos-15` did, and
+`macos-15-intel` started within 3 to 13 minutes.
+
+What starts the next attempt is a rerun of the run's failed jobs: **Re-run
+failed jobs** on the run's page, `gh run rerun <run> --failed`, or
+`tools/agents/ci-failure.sh`, which reruns a job that got no runner. Nothing
+reruns by itself, so no workflow needs permission to start runs. A rerun
+repeats only the failed jobs and those that waited for them: a job that
+passed in an earlier attempt keeps its result and its machine.
+
+A rerun asks for the next machine whatever failed the job. A test that fails
+on `macos-15` is rerun on `macos-15-intel`, which runs the other half of the
+archive; when it passes there, look at the first attempt's failure before
+taking the pass.
+
+GitHub works out a job's name only when the job starts. A macOS job that is
+skipped therefore shows its name unevaluated in GitHub's list, as
+`Smoke / ${{ (fromJSON(…))[github.run_attempt] || 'macos-15' }}`; that is no
+fault, and nothing reads a skipped job's name.
+
+**A check says where it ran.** A job's name ends with its machine, such as
+`Smoke / macos-26`, and the Release artifact job, whose name is the
+archive's, says it in its summary. Every macOS job runs
+`tools/runner-machine.sh` first, which fails the job unless the processor is
+the one its machine's label names, and writes a line like this in the job's
+summary:
+
+```text
+Ran on `macos-15-intel`: Intel (x86_64), attempt 2 of this run.
+```
+
+`merge-ready` takes a required macOS job that passed on any of the three
+machines, and on no other. When one ran elsewhere than `macos-15`, its
+status says so after the pass:
+
+```text
+PR #7 passed against main 0123…; macOS jobs on macos-15-intel (Intel)
+```
+
+**What each machine proves.** The macOS archive is universal: every binary
+holds an Apple silicon half and an Intel half, and a machine runs only its
+own half. Any of the three builds the same archive, checks both halves'
+signatures and exported symbols, and loads its own half of the client
+library. Smoke and Scenarios on `macos-26` test the Apple silicon half on a
+newer macOS; on `macos-15-intel` they test the Intel half alone. So a pull
+request whose Smoke passed only on its second attempt has not run the Apple
+silicon half, and its status says so.
+
+**A release never moves.** A tag's and a release's jobs ask for `macos-15`
+on every attempt: `tools/check-platforms.sh` lists other machines only for a
+pull request and a push to `main`, and never for a release's call. A release
+therefore builds its archive on Apple silicon, runs the full tests there,
+and [qualifies](distribution.md#release-qualification) the archive on both
+`macos-15` and `macos-15-intel`. When GitHub has no `macos-15` runner, those
+jobs fail and nothing is published; the qualification verdict blocks a
+release with no Apple silicon evidence.
+
+**The owner's MacBook runs none of this.** The owner allowed it as a last
+resort (2026-12-22), and it is not used, for three reasons:
+
+- It is an Intel Mac, so it proves what `macos-15-intel` proves, on a
+  machine that is not thrown away after each job.
+- `check.yml` runs on `pull_request`, where a fork's pull request runs the
+  fork's copy of the workflow. No job of `check.yml` names a machine of the
+  owner's, which is the rule the gates keep
+  ([Why the jobs run on push](#why-the-jobs-run-on-push)).
+- The MacBook's mutation gate and [release timing](#release-timing) keep
+  the machine to themselves.
+
+GitHub keeps `macos-15-intel` until it retires the macOS 15 image, which it
+has announced for autumn 2027, and supports no Intel Mac after that
+([announcement](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)).
+The second machine then has to go.
+
+Homebrew has no ready-made bash for Intel Macs and built it from source in
+every job there, which took ten minutes in one job and hung in another. So on
+a hosted Intel Mac the `controlled-bash` action builds the GNU bash that
+`pins/bash.txt` names, from the official source archive checked against the
+pinned SHA-256, and keeps the program in the Actions cache for later jobs.
+When `ftp.gnu.org` does not answer, it fetches the same archive from a GNU
+mirror; the pinned hash decides whether the file is used.
+The step has a 15-minute limit in `check.yml`. A machine with bash 5 already
+installed, as the owner's MacBook has, uses that and builds nothing.
+
+The release timing workflow's own macOS release build
+([Release timing](#release-timing)) still asks for `macos-15` alone.
+
 ## Feature branches
 
 A large feature lands on a feature branch, `feature/<name>`, through pull
 requests into it, and merges into `main` once, when it is complete. A pull
-request into any feature branch runs Linux, plus the platform tier of each
-system its change affects, and no job of a system it does not affect
+request into any feature branch runs Linux, plus Windows's platform tier
+when its change affects Windows
 ([#1612](https://github.com/jackgeek/climon2/issues/1612) point 11,
-[#1663](https://github.com/jackgeek/climon2/issues/1663)). The platform
-tier's Scenarios job tests the archive the Release artifact job builds, so
-that job and Smoke run with it. The pull request that merges a feature
-branch into `main` is where its platform changes are proved, as any pull
-request into `main` is. `feature/web-monitor` and `feature/tui-look` follow
-this rule. The older features below keep named cases for their ticket
-branches until the transition's closing ticket removes them.
+[#1663](https://github.com/jackgeek/climon2/issues/1663)). The pull request
+that merges a feature branch into `main` is where its platform changes are
+proved, as any pull request into `main` is. `feature/web-monitor` and
+`feature/tui-look` follow this rule. The TUI look's ticket branches have
+[rules of their own](#the-tui-look-features-branches).
 
-## The monitor links feature's branches
+### macOS runs after the merge
 
-The monitor links feature
-([#488](https://github.com/jackgeek/climon2/issues/488)) is too large for one
-pull request. It lands on a feature branch, `feature/monitor-links`, which
-merges into `main` once, when the feature is complete. Each ticket of the
-feature has its own branch, a ticket branch, whose pull request targets the
-feature branch or another ticket branch. A chain of ticket branches, each
-based on the one before, is a stack.
+A pull request into a feature branch runs no macOS job and merges without
+waiting for GitHub's macOS machines (owner decision, 2026-12-22,
+[#1940](https://github.com/jackgeek/climon2/issues/1940)). Until then it ran
+macOS's platform tier when its change affected macOS, and waited hours for a
+machine on a busy day. A pull request into `main` keeps every macOS job, so
+everything has passed on macOS before it reaches `main`.
 
-A ticket branch must be named `monitor-links/<ticket>-<slug>`, for example
-`monitor-links/489-link-crate`. The name is how the workflow recognises the
-branch on a push, which has no pull request to look at.
+The macOS jobs run after the merge instead. The push that merges the pull
+request starts `check.yml` on the feature branch. That run has macOS's
+platform tier (Release artifact, Smoke, Platform and Scenarios) when what the
+push changed affects macOS, as `tools/affected.py` decides against the commit
+the push replaced, and no job at all otherwise. It has no Linux and no
+Windows job: the pull request ran those. Its jobs change machine on a rerun
+as any macOS job does
+([When GitHub has no macOS runner](#when-github-has-no-macos-runner)).
 
-Stack W is the feature's Windows work: the tickets that build monitor links
-on Windows. Its ticket branches are named `monitor-links/win-<ticket>-<slug>`,
-for example `monitor-links/win-544-windows-ci`. The `win-` is how the
-workflows tell a Stack W branch from the rest (owner decision, 2026-11-28).
+No push cancels an earlier push's run, even one still waiting for a machine.
+Each run tests only what its own push changed, so a cancelled run's failure
+would be lost. The cost is one run for each merge that affects macOS, which
+most merges do not.
 
-These branches are gated as follows (owner decisions, 2026-11-27 and
-2026-11-28):
+A failed run is found in three places:
 
-| Branch | On a push | On a manual run |
-| --- | --- | --- |
-| `monitor-links/win-*` | No gate | The Linux gate and the Windows gate. Each mutates the branch's difference from `feature/monitor-links` |
-| Any other `monitor-links/*` | No gate | The Linux gate alone. It mutates the branch's difference from `feature/monitor-links` |
-| `feature/monitor-links` | No gate | Every gate. Each mutates the branch's difference from `main` |
+- GitHub marks the merged commit on the feature branch with a red cross, and
+  the run is under Actions > Checks, filtered by the branch.
+- `tools/agents/feature-macos.sh` lists each failed run of the feature
+  branches the coordinator merges into, with the merged commit, the failed
+  jobs and the run's address. It reruns a run whose jobs got no runner, up to
+  six times.
+- `tools/agents/merge-loop.sh` runs that script on every pass and stops with
+  its report, which wakes the coordinator. The fix is a pull request into
+  the feature branch.
 
-A push runs no gate because a gate per push would mutate again, on every push,
-all the source the feature has changed so far. Instead, one manual run on the
-top branch of a stack gates every ticket branch beneath it:
-
-```sh
-gh workflow run quality.yml --ref monitor-links/489-link-crate
-```
-
-A manual run on `feature/monitor-links` is the full check before the feature
-merges into `main`. Its merge follows the same selection as other merges.
-
-The script `tools/quality-scope.sh` holds these rules. The workflow's first
-job runs it, and the gates read its answer.
-
-The feature's pull requests also run fewer hosted checks in
-`.github/workflows/check.yml`. A pull request whose base is
-`feature/monitor-links` or a `monitor-links/*` branch runs no macOS job,
-whatever it changes. Its Windows jobs depend on its head:
-
-- From a Stack W branch it runs Windows's platform tier.
-- From any other branch it runs Windows's platform tier only when its change
-  affects Windows, as `tools/affected.py` decides against the pull request's
-  base, so that a Windows edit never merges untested.
-  Otherwise it runs Linux only.
-
-The Windows Quality job never runs on these pull requests: the manual runs
-above gate them. Every platform runs on the pull request that merges
-`feature/monitor-links` into `main`. The script `tools/check-platforms.sh`
-holds these rules, and the workflow's first job runs it.
-
-## The TUI redo feature's branches
-
-The TUI redo ([#845](https://github.com/jackgeek/climon2/issues/845)), the
-rework of the monitor's terminal interface, lands the same way as monitor
-links: on the feature branch `feature/monitor-ui-redo`, through ticket
-branches named `monitor-ui-redo/<ticket>-<slug>`, for example
-`monitor-ui-redo/850-annotations-daemon`. Its pull requests are tested on
-Linux alone, and the pull request that merges the feature branch into `main`
-is tested on every platform (owner decision, 2026-12-11). It has no Stack W:
-a `win-` in a ticket branch's name changes nothing.
-
-The gates on the owner's machines run as follows:
-
-| Branch | On a push | On a manual run |
-| --- | --- | --- |
-| `monitor-ui-redo/*` | No gate | The Linux gate alone. It mutates the branch's difference from `feature/monitor-ui-redo` |
-| `feature/monitor-ui-redo` | No gate | Every gate. Each mutates the branch's difference from `main` |
-
-As for monitor links, one manual run on the top branch of a stack gates every
-ticket branch beneath it, and a manual run on `feature/monitor-ui-redo` is the
-full check before the feature merges into `main`.
-
-In `.github/workflows/check.yml`, a pull request whose base is
-`feature/monitor-ui-redo` or a `monitor-ui-redo/*` branch runs no macOS job
-and no Windows job, whatever the repository variables say and whatever it
-changes, Windows-only code included. Every platform runs on the pull request
-that merges `feature/monitor-ui-redo` into `main`. The scripts
-`tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules
-alongside the monitor links ones.
+The MacBook's macOS gate keeps its rules, but a pull request into a feature
+branch does not wait for it either: `tools/agents/ci-failure.sh` names the
+gate while it waits or runs and takes the pull request for green without
+it. A gate that has already failed still stops the merge. One that fails
+after the merge shows on its own run only, and again on the gates of the
+pull request that merges the feature branch into `main`.
 
 ## The TUI look feature's branches
 
 The TUI look ([#1455](https://github.com/jackgeek/climon2/issues/1455)) gives
-the monitor's terminal interface the web view's look. It lands as the TUI
-redo did: on the feature branch `feature/tui-look`, through ticket branches
-named `tui-look/<ticket>-<slug>`, for example `tui-look/1460-drawers`. Pull
-requests into its ticket branches are tested on Linux and macOS but not
-Windows (owner decision, 2026-12-18); pull requests into the feature branch
-follow the rule of [Feature branches](#feature-branches), and the pull
-request that merges the feature branch into `main` is tested as any other. It has no Stack W: a `win-` in a
-ticket branch's name changes nothing.
+the monitor's terminal interface the web view's look. It lands on the feature
+branch `feature/tui-look`. Each ticket of the feature has its own branch, a
+**ticket branch**, whose pull request targets the feature branch or another
+ticket branch. A chain of ticket branches, each based on the one before, is a
+**stack**.
 
-The gates on the owner's machines run as follows:
+A ticket branch must be named `tui-look/<ticket>-<slug>`, for example
+`tui-look/1460-drawers`. The name is how the workflow recognises the branch
+on a push, which has no pull request to look at.
+
+The gates on the owner's machines run as follows (owner decision,
+2026-12-18):
 
 | Branch | On a push | On a manual run |
 | --- | --- | --- |
 | `tui-look/*` | No gate | The Linux and macOS gates. Each mutates the branch's difference from `feature/tui-look` |
 | `feature/tui-look` | No gate | Every gate. Each mutates the branch's difference from `main` |
 
-As for the TUI redo, one manual run on the top branch of a stack gates every
-ticket branch beneath it, and a manual run on `feature/tui-look` is the full
-check before the feature merges into `main`.
+A push runs no gate because a gate per push would mutate again, on every push,
+all the source the feature has changed so far. Instead, one manual run on the
+top branch of a stack gates every ticket branch beneath it:
+
+```sh
+gh workflow run quality.yml --ref tui-look/1460-drawers
+```
+
+A manual run on `feature/tui-look` is the full check before the feature merges
+into `main`.
 
 In `.github/workflows/check.yml`, a pull request whose base is a
 `tui-look/*` branch runs no Windows job, whatever it changes, Windows-only
-code included. Its macOS jobs are any pull request's
-([Which macOS and Windows jobs a run has](#which-macos-and-windows-jobs-a-run-has)).
+code included, and no macOS job: its change reaches macOS with the push that
+merges it into `feature/tui-look`
+([macOS runs after the merge](#macos-runs-after-the-merge)).
 A pull request into `feature/tui-look` itself follows the rule of
-[Feature branches](#feature-branches). Every platform runs on the pull
-request that merges `feature/tui-look` into `main`. The scripts
-`tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules.
+[Feature branches](#feature-branches). The pull request that merges
+`feature/tui-look` into `main` is tested as any other. The scripts
+`tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules, and
+the first job of each workflow runs its script.
 
 ## Skipping a squash-merge's gates on main
 
@@ -463,7 +560,7 @@ Each machine mutates the files of the slice that it qualifies:
 | Machine | Slice pass | What it mutates |
 | --- | --- | --- |
 | Omarchy PC | `cargo xtask mutate --mutate-slice <k>` | The slice's shared and Linux-only files |
-| Windows VM | `cargo xtask mutate --native-only --mutate-slice <k>` | The slice's registered Windows files |
+| Windows VM | `cargo xtask mutate --native-only --mutate-slice <k>` | The slice's Windows-only files |
 | MacBook | `cargo xtask mutate --native-only --mutate-slice <k>` | The slice's macOS-only files |
 
 A native machine whose slice holds none of its files passes at once. On the
@@ -575,11 +672,29 @@ that the suite's own files are outside the timing rules.
 
 The workflow `.github/workflows/release-timing.yml` runs the suite:
 
-- on every push to `main`, against archives it builds on hosted runners;
+- once a day on `main`, at 04:23 UTC, against archives it builds on hosted
+  runners. A day on which `main` did not change runs nothing: the run first
+  asks `tools/release-timing-due.py` whether a daily or manual run already
+  timed `main`'s head commit;
+- by hand, from the workflow's page or with `gh workflow run
+  release-timing.yml`, on any branch;
 - on every release, from `release.yml`, against the release's own archives.
   It does not hold up publishing;
 - never on pull requests, for the reason in
-  [Why the jobs run on push](#why-the-jobs-run-on-push).
+  [Why the jobs run on push](#why-the-jobs-run-on-push), and no longer on a
+  push.
+
+Until 2026-12-22 it ran on every push to `main`. Each run takes every own
+machine in turn, and `main` changes many times a day, so the owner moved it
+to once a day
+([#1940](https://github.com/jackgeek/climon2/issues/1940)). A bound that a
+change breaks is now found within a day, by the next daily run, and before
+any release.
+
+None of the three starts is open to code from a fork. GitHub runs a schedule
+only from the default branch of the repository that holds the workflow, so a
+fork's copy runs in the fork, which has none of these machines. Only people
+with write access can start a run by hand or push a release's tag.
 
 Each system runs on its own machine while `CLIMON2_OWN_RUNNERS` lists it,
 and only while no gate loads that machine. Every gate job in `quality.yml`
@@ -600,7 +715,7 @@ group:
 The rolling full mutation pass has no such group, so a slice can still run
 beside a release-timing job of another system.
 
-A failed bound fails the job on `main`. Its fix gets its own ticket, which
+A failed bound fails the daily run's job on `main`. Its fix gets its own ticket, which
 goes ahead of the queue as CI tickets do.
 
 To add a bound, mark its two moments in the scenario where the test read the
@@ -821,8 +936,12 @@ entry builds, as the CLI's tests start the daemon. Before any mutant runs,
 `tools/test-mutation.py` times each stage once, unloaded. On Windows that
 timing is not a run of its own: the mutator runs the unchanged suite once
 itself before it starts any mutant, and that run is the one timed. Each earlier stage
-then gets 10 times its run, and the mutant's whole run gets 10 times one run
-of the suite, which keeps it inside the mutator's own timeout. On Windows each
+then gets 10 times its run, and all of the mutant's tests together get 10
+times one run of the suite. Builds do not count: a slow one once left the tests
+after it no time, and they were ended at once and passed for hung
+([#2174](https://github.com/jackgeek/climon2/issues/2174)). The mutator's own
+timeout covers the builds too, and is 20 times its unmutated run, so that a
+hung test is ended by the script first. On Windows each
 entry of the suite also gets 10 times its own run, and at least a minute, so a
 mutant that makes one crate's tests hang ends after that entry's time, not
 after the whole suite's. A mutant that outlives a timeout counts as killed, as
@@ -834,7 +953,9 @@ run's timeout is left over them.
 The mutator runs several mutants at once, each in a **worker**: a folder that
 stands in for the checkout, with a copy of the one file being mutated. When a
 worker moves to another file, the mutator removes its folder and makes a new
-one. On Windows a worker's build is not removed with it. It is
+one. The worker's build is not removed with it. On Linux and macOS it waits
+beside the folder and is first
+[brought back to the gate's build](#where-a-gates-time-goes). On Windows it is
 kept in `target/mutation-kept`, one folder for each worker, and Cargo reaches
 whichever worker is current through one fixed path there. A worker therefore
 copies the gate's build once and afterwards builds only what a mutant
@@ -843,8 +964,28 @@ several gigabytes and building every crate again, about a minute and a half
 for each file. Before any mutant runs, the gate builds and tests the unchanged
 source in one worker, to tell a broken worker from a killed mutant; that
 check has a kept build of the same kind. A kept build stays for the next
-gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes.
+gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes, or
+when it has passed [its limit](#the-builds-a-gate-keeps).
 Deleting `target/mutation-kept` is always safe.
+
+A worker's folder lies inside the checkout, so Cargo reads `.cargo/config.toml`
+in both and joins their lists of compiler flags. On Windows, the only system
+with flags there, that made the worker's flags differ from the gate's, and
+Cargo built every crate of the copy again. The gate now names the flags in
+`RUSTFLAGS`, which replaces both lists, so a worker uses what it copied.
+
+A kept build that starts again can take minutes on a busy PC, and the mutator's timeout covers
+a mutant's build as well as its tests. That timeout was 10 times a run in a
+build that was already made, so on a busy PC a worker's first mutant could
+reach it while still building. One Windows gate lost all 8 of its mutants that
+way ([#2168](https://github.com/jackgeek/climon2/issues/2168)). So on Windows
+the gate now builds the unchanged source in each worker's kept build before
+the mutator starts, under no timeout, and a mutant's own build makes only what
+that mutant changed. The log says how long each took:
+
+```text
+Made the build of worker-0 warm: 1.8s to copy or clean, 17.1s to build.
+```
 
 When a stage ends, whether it passed, failed or timed out, the script ends
 every process its tests started. That includes a `climon2-daemon` that left
@@ -882,6 +1023,68 @@ that reaches it, ends the job's processes, and the runner takes the next job.
 The Linux limit was 240 minutes until 2026-12-17, when #1257, which combines
 eighteen pull requests and has 893 mutants, reached it without a hang. The
 Windows limit was 120 minutes.
+
+## Memory
+
+On 2026-12-23 a mutant made one test program take memory without end. It
+reached 35 GB on the Linux PC, which has 60 GB, and everything else on the PC
+was pushed out to swap
+([#2037](https://github.com/jackgeek/climon2/issues/2037)). So a run of a
+mutant's tests now has a memory limit on Linux: 4 GiB for all its processes
+together, test programs and the daemons they start alike.
+
+`tools/test-mutation.py` adds up what those processes hold about twice a
+second. Over the limit, it ends the run with every process it started. The
+mutant then counts as killed, as one that outlives a timeout does. The gate's
+log names each such mutant and the largest processes, with the crate whose
+tests started them, before the mutator's results:
+
+```text
+1 mutants were stopped for memory, and count as killed:
+  crates/climon2-web/src/lib.rs:43: its tests held 4310 MiB of memory, over the limit of 4096 MiB; the largest of 21 processes: 4102 MiB server-1f2bffb6c07614f7 (tests of climon2-web), 31 MiB climon2-daemon (tests of climon2-web), 27 MiB python3.14
+```
+
+Where the same limit ends a run of the unmutated code, whether the mutator's
+own or the one that measures the timeouts, the gate fails and its log says
+`Stopped for memory: the unmutated code`.
+
+**What counts.** The limit bounds the memory the processes hold, in RAM or
+swapped out, and counts once what several of them share. Some tests fork over
+2,000 processes from one of about 40 MB. Added up one by one they seem to hold
+80 GB, when together they hold 0.6 GB. The limit does not bound:
+
+- **Address space:** memory a program reserves and does not use costs nothing.
+- **Files:** neither the pages Linux caches, which it can drop, nor what tests
+  write to `/tmp`, which on the PC is memory.
+- **The time between two looks:** a program can write about 4 GB a second on
+  the PC, so it can pass the limit by some 2 GB before it is seen, and by more
+  when the machine is loaded.
+- **Everything else in a gate:** builds, the coverage run, the load rounds and
+  the check of a worker with unchanged code.
+
+**Why 4 GiB.** The whole suite, run on 2026-12-23 as a worker runs it, with 8
+programs at once and 4 test threads each, held 0.84 GiB at its peak. The
+largest single test program held 0.6 GiB, and the eight largest would hold
+2.6 GiB if their peaks fell together. Eight workers at 4 GiB each hold 32 GiB,
+under the 40 GiB below. To try another limit, set
+`CLIMON2_MUTATION_MEMORY_LIMIT` to a number of MiB; to change it for good, change
+`MEMORY_LIMIT_MIB` in the script.
+
+Outside that limit, this is what bounds a gate's memory on each machine:
+
+| Machine | One mutant's tests | The whole gate |
+| --- | --- | --- |
+| Linux PC | 4 GiB, as above | 40 GiB with no swap: the runner's systemd service has `MemoryMax=40G` and `MemorySwapMax=0` |
+| Windows VM | Nothing | Nothing but the VM's own memory, 30 GB, and its page file. The rest of the PC is safe, but other work in the VM is not |
+| MacBook | Nothing | Nothing: the runner's launch daemon sets no limit, so a test can fill the laptop's memory and swap |
+
+On Windows and macOS a mutant that takes memory without end is stopped only by
+its [timeout](#timeouts), or when an allocation fails.
+
+The Linux limit is not a control group (cgroup) of its own for each mutant,
+which the kernel would enforce with no time between looks. The runner's account
+may not make one: its service does not delegate its cgroup (`Delegate=no`),
+and the account has no systemd user session.
 
 ## Sharing the PC
 
@@ -1147,11 +1350,14 @@ while it mutates, with `tools/machine-load.py`, and ends its step with a
 line such as:
 
 ```text
-Machine load: 120 samples over 60 min. Load average 20.1 mean, 59.6 peak. CPUs busy 33% mean (10.6 of 32), 45% peak (14.4). Memory in use 30.2 GiB peak of 60.6 GiB.
+Machine load: 120 samples over 60 min. Load average 20.1 mean, 59.6 peak. CPUs busy 33% mean (10.6 of 32), 45% peak (14.4). The gate itself used 8.9 CPUs mean, 12.3 peak. Memory in use 30.2 GiB peak of 60.6 GiB.
 ```
 
-The same line goes to the job's summary. It counts the whole PC: the VM's
-work and agents' builds too.
+The same line goes to the job's summary. It counts the whole PC, the VM's
+work and agents' builds too, except for the CPUs the gate itself used. Those
+come from the control group of the runner's service, which holds the gate and
+every process it starts. They are the figure to hold against the 16 CPUs the
+gate aims for.
 
 ### Eight workers or more
 
@@ -1180,7 +1386,7 @@ The gate whose command that was had taken 80 minutes over the same 491
 mutants, also with 8 workers
 ([#1878](https://github.com/jackgeek/climon2/issues/1878)). The mutator prints
 its results only when it ends, so the log could not say why. Now each Linux
-gate and slice notes every build and test its workers run. Passed or failed,
+or Windows gate and slice notes every build and test its workers run. Passed or failed,
 it ends its step with a summary by `tools/mutation-timings.py`:
 
 - the mutants killed in each 5 minutes;
@@ -1190,14 +1396,25 @@ it ends its step with a summary by `tools/mutation-timings.py`:
 - the ten slowest builds and tests.
 
 The noted times are kept with the run, in the artifact
-`mutation-timings-linux`, or with a slice's log.
+`mutation-timings-linux` or `mutation-timings-windows`, or with a slice's log.
 
 **Copying the build.** Each worker starts from a copy of the gate's own build
-in `target/mutation-tests`. When it moves to another file, the mutator deletes
-the worker's folder, that copy included, and the worker copies the build
-again. In the runs by hand, changing files took 4% of the workers' time at 8
-workers and 39% at 16. A copy leaves out the build's `tmp`, where tests make
-their folders ([#1886](https://github.com/jackgeek/climon2/issues/1886)).
+in `target/mutation-tests`. A copy leaves out the build's `tmp`, where tests
+make their folders ([#1886](https://github.com/jackgeek/climon2/issues/1886)).
+When a worker moved to another file, the mutator used to delete the worker's
+folder, that copy included, and the worker copied the build again. In four
+gates of 2026-12-22 and 23 with 8 workers, deleting and copying took 20%, 21%,
+24% and 45% of the workers' time, while under 1% was idle.
+
+So a worker now keeps its build when it changes files
+([#1571](https://github.com/jackgeek/climon2/issues/1571)). Each mutant's run
+ends by moving the build out of the worker's folder, and the next run moves it
+back. If the next mutant is of another file, the worker first compares its
+build with the gate's, and replaces every file whose size, permissions or time
+of last change differs. The next file's mutants are therefore built from the
+same files as with a new copy, and most of the build is not copied again. A
+worker whose last run the mutator killed still copies the whole build. The
+summary counts the two kinds of copy apart.
 
 **Why that gate was slow.** The gate keeps `target` from one run to the next,
 and nothing removed old builds from it. The first gate with this summary, on
@@ -1251,8 +1468,10 @@ fails when a file vanishes while it copies.
 So on every platform the gate now asks for proof of each kill. Each mutant's
 run writes a file in `target/mutation-record` that says how it ended, and
 `cargo xtask` compares those files with the mutator's results. A kill needs a
-build or test of that mutant that failed, or a test still running at the
-mutator's time limit. If anything else ended a run, such as a failed copy, the
+build in which one of its crates did not compile, a test that failed, tests
+stopped for their [memory](#memory), or a test still running at the mutator's
+time limit after all the time it was given. A build that fails for another
+reason, such as a command Cargo refuses, kills nothing. If anything else ended a run, such as a failed copy, the
 gate fails and gives the reason:
 
 ```text
@@ -1261,7 +1480,15 @@ gate fails and gives the reason:
 12 later mutants were not run
 ```
 
-The mutants after the first such failure are not run. The mutator's results
+A run the mutator's timeout ended during a build is no kill either. The report
+then also says how long that build had taken and what the timeout was:
+
+```text
+  crates/climon2-platform/src/process.windows.rs:62: its run was ended while `running build -p climon2-platform`, which began 45 s into the run and had taken about 334 s at the mutator's limit of 379 s for the whole run
+```
+
+After a run that failed by itself, such as in a copy, the later mutants are not
+run. The mutator's results
 are not shown, and its saved ones are deleted, so no later run reuses them.
 
 ## The Mac's test threads

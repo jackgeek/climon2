@@ -4,95 +4,207 @@
 // worker of such a program controls the page it reloads, or stops, and
 // does nothing else (foreign.ts). A browser that is not paired is then
 // shown the pairing page. A paired one signs in and is shown the web view:
-// so far the list of the user's sessions above an empty terminal that fills
-// the page, xterm.js with its fit addon in the shipped font. Everything else
-// a web view does arrives with later tickets of spec #1300.
+// the terminal that draws the session they choose and takes what they type, or
+// the take control screen of a session that is shown elsewhere, with the
+// user's sessions beside it in the wide layout and in a sheet on a phone. Everything else a
+// web view does arrives with later tickets of spec #1300.
+//
+// From its first line the script keeps what the browser refuses it under the
+// content security policy, and reports it on a connection it has signed in
+// on, and nowhere else (violations.ts). A page whose stylesheet the browser
+// refused does not start: the document goes on saying so.
 //
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import type { Bytes } from "./bytes";
+import { Choices } from "./choices";
 import { type Wire, begin } from "./connection";
 import { credential, made } from "./credential";
+import { Emulator } from "./emulator";
 import { forget, removed } from "./foreign";
+import { Layout } from "./layout";
 import { Once, scanned } from "./link";
-import { draw } from "./list";
-import { hello } from "./messages";
+import { HistoryView } from "./history";
+import { type Preferences, type Size, hello } from "./messages";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
 import { pairingPage } from "./pairing-page";
+import { Pasting } from "./pasting";
+import { Reports, reported, room } from "./report";
+import { Requests } from "./requests";
 import { Rows } from "./rows";
-import { secured } from "./secure";
+import { Said } from "./said";
+import { opened } from "./screen";
+import { secured, styled } from "./secure";
+import { Settled } from "./settled";
+import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
+import { type Told, View } from "./view";
+import { Violations } from "./violations";
 
-const FONT = '"JetBrains Mono", monospace';
-
-/**
- * Opens a terminal in `host`, sized to it, and keeps it sized to it. Returns
- * what discards it, with everything it holds.
- */
-export function open(host: HTMLElement): () => void {
-  const terminal = new Terminal({ fontFamily: FONT, theme: { background: "#14161b" } });
-  const fit = new FitAddon();
-  terminal.loadAddon(fit);
-  terminal.open(host);
-  fit.fit();
-  const sized = new ResizeObserver(() => fit.fit());
-  sized.observe(host);
-  return () => {
-    sized.disconnect();
-    terminal.dispose();
-  };
-}
+/** What the browser refused the page under its policy, from the script's first line on. */
+const violations = new Violations();
+document.addEventListener("securitypolicyviolation", (event) => violations.seen(event));
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
-/** Discards the terminal that is open, if one is. */
-let discard: (() => void) | undefined;
+/** Discards the web view that is shown, with everything it holds, if one is. */
+let discard = () => {};
 
 /**
- * Shows the web view, and lists in it the sessions that the web monitor
- * tells of on `wire`, on which the page has just answered its challenge.
- * `lost` is called once, when the connection is over; the rows stay as they
- * were.
+ * Shows the web view, and in it what the web monitor tells of on `wire`, on
+ * which the page has just answered its challenge: the list of the user's
+ * sessions, and the one the user chooses. It is shown once the web monitor
+ * has told the user's preferences, so that it never moves on the way.
+ * `lost` is called once, when the connection is over; what the page shows
+ * stays as it was.
  */
 export function signedIn(wire: Wire, lost: () => void): void {
-  const list = element("sessions");
-  const host = element("terminal");
+  discard();
   element("pairing").hidden = true;
-  host.hidden = false;
-  discard ??= open(host);
+
+  const send = (message: string | Bytes) => wire.send(message);
+  const requests = new Requests(send);
+  const told: Told = { rows: undefined, selection: undefined, back: false, incomplete: null };
+  let size: Size | null = null;
+  // The web monitor says it before anything else.
+  let wideFrom = 0;
+  let shown: { view: View; layout: Layout; choices: Choices } | undefined;
+  const report = () =>
+    reported({
+      visible: document.visibilityState === "visible",
+      focused: document.hasFocus(),
+      presence: shown?.view.presence ?? "covered",
+      size,
+      scrolled: told.back,
+    });
+  const first = report();
+  const reports = new Reports(first, send);
+  const says = () => reports.now(report());
+
+  const emulator = new Emulator({
+    typed: (kind, input) => showing.typed(kind, input),
+    pasted: (text) => showing.pasted(text),
+    reads(place) {
+      told.back = place.back;
+      history.shows(place);
+      shown?.view.draw();
+      says();
+    },
+  });
+  const history = new HistoryView(element("terminal"), emulator);
+  const said = new Said(element("said"));
+  const pasting = new Pasting(send, () => requests.number(), (text) => said.say(text));
+  const showing = new Showing(send, emulator, pasting);
   const rows = new Rows();
-  begin(wire, hello(document.visibilityState === "visible", document.hasFocus()), {
+  const settled = new Settled<Size | null>((fits) => {
+    size = fits;
+    says();
+  });
+  let close = () => emulator.terminal.dispose();
+
+  const show = (preferences: Preferences) => {
+    const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
+    const layout = new Layout(choices);
+    const page = {
+      choose: (session: string) => void requests.make("session_select", { session }),
+      take: (session: string) => requests.make("session_take_control", { session }),
+      focus: () => emulator.terminal.focus(),
+      presents: says,
+      holds: (held: boolean) => (held ? settled.hold() : settled.release()),
+    };
+    shown = { view: new View(layout, choices, page, told, wideFrom), layout, choices };
+    close = opened(element("terminal"), emulator, (fitted) => settled.changed(room(fitted)));
+  };
+
+  begin(wire, hello(first), {
     told(message) {
-      if (message.type === "sessions") {
-        rows.take(message);
-        draw(list, rows.listed());
-        list.hidden = false;
+      switch (message.type) {
+        case "setup":
+          wideFrom = message.wide_from_px;
+          return;
+        case "sessions":
+          rows.take(message);
+          told.rows = rows.listed();
+          break;
+        case "monitor":
+          told.incomplete = message.discovery_error;
+          break;
+        case "selection":
+          told.selection = message;
+          emulator.reading.omits(message.older_omitted);
+          showing.told(message);
+          break;
+        case "show":
+          showing.told(message);
+          return;
+        case "part_ack":
+          pasting.acknowledged(message);
+          return;
+        case "input_discarded":
+          said.say("Some input was not sent: the session could not take it");
+          return;
+        case "result":
+          pasting.answered(message);
+          shown?.choices.answered(message);
+          shown?.view.answered(message.id);
+          break;
+        case "preferences":
+          if (shown) {
+            shown.choices.tells(message);
+            shown.layout.told();
+          } else {
+            show(message);
+          }
+          break;
+        default:
+          return;
+      }
+      shown?.view.draw();
+      says();
+    },
+    bytes: (data) => showing.bytes(data),
+    lost() {
+      violations.lost();
+      lost();
+    },
+  });
+  // After `hello`, which is the first message of a connection.
+  violations.connected(send);
+
+  const heard = new AbortController();
+  const { signal } = heard;
+  document.addEventListener("visibilitychange", says, { signal });
+  window.addEventListener("focus", says, { signal });
+  window.addEventListener("blur", says, { signal });
+  // Where the keyboard is in the page. One that leaves a place for another is
+  // told of by the place it comes to: in between it is nowhere.
+  document.addEventListener("focusin", says, { signal });
+  document.addEventListener(
+    "focusout",
+    ({ relatedTarget }) => {
+      if (!relatedTarget) {
+        says();
       }
     },
-    lost,
-  });
-}
-
-/**
- * Discards everything of the user's sessions that the page holds: the list
- * and the terminal, with what it showed and its history.
- */
-function clear(): void {
-  const list = element("sessions");
-  list.hidden = true;
-  list.replaceChildren();
-  element("terminal").hidden = true;
-  discard?.();
-  discard = undefined;
+    { signal },
+  );
+  discard = () => {
+    heard.abort();
+    settled.stop();
+    history.close();
+    said.clear();
+    close();
+    shown?.view.close();
+    discard = () => {};
+  };
 }
 
 /** Shows that the page is out of date, and a button that loads it again. */
 function stop(): void {
-  clear();
+  discard();
   element("pairing").hidden = true;
   element("out-of-date").hidden = false;
   element("reload").focus();
@@ -117,7 +229,7 @@ function page(): Page {
   const versions = new Versions({ storage: () => sessionStorage, reload, stop });
   let pairing: Pairing;
   const show = pairingPage(section, (code) => pairing.enter(code));
-  const opened: Page = {
+  const own: Page = {
     kept: async () => {
       const pair = await kept(indexedDB);
       return pair && credential(pair);
@@ -126,7 +238,7 @@ function page(): Page {
     address: location.origin,
     pair(refused) {
       // Nothing of a session stays on a page that is not signed in.
-      clear();
+      discard();
       pairing = new Pairing({
         make: made,
         keep: ({ pair }) => keep(indexedDB, pair),
@@ -142,7 +254,7 @@ function page(): Page {
         },
         name: suggested(navigator.userAgent),
         show,
-        paired: (credential) => enter(opened, credential),
+        paired: (credential) => enter(own, credential),
       });
       section.hidden = false;
       show({ at: "entering", said: refused ? "revoked" : null });
@@ -155,12 +267,15 @@ function page(): Page {
     match: () => versions.match(),
     differ: () => versions.differ(),
   };
-  return opened;
+  return own;
 }
 
-if (document.getElementById("pairing")) {
-  // The script has started, so the document's text that it did not goes.
-  element("not-started").remove();
+/** Starts the page, whose stylesheet the browser has taken. */
+function open(): void {
+  // The document's text for a page that did not start. It stays until the
+  // page starts, or says something of its own in its place: a page that
+  // stops says nothing but this.
+  const text = element("not-started");
   // Nothing of the page is made before this: a page that refuses has read
   // and kept nothing. One that runs starts only when every worker but the
   // web monitor's own is gone, the page cache is empty and no worker
@@ -176,15 +291,21 @@ if (document.getElementById("pairing")) {
         storage: () => sessionStorage,
       }).then((next) => {
         if (next === "start") {
-          const opened = page();
+          const own = page();
           forget(() => sessionStorage);
-          start(opened);
+          text.remove();
+          start(own);
         } else if (next === "reload") {
           location.reload();
         }
       }),
     refuse() {
+      text.remove();
       element("not-secure").hidden = false;
     },
   });
+}
+
+if (document.getElementById("pairing")) {
+  styled(document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]'), open);
 }

@@ -10,6 +10,7 @@ use crate::{
     listing::Listing,
     page,
     passkeys::Passkeys,
+    policy::Violations,
     preferences::Preferences,
     push::Subscribers,
     records::Records,
@@ -31,6 +32,8 @@ use std::{
     path::Path,
     time::Duration,
 };
+
+mod stopping;
 
 /// How long one wait for a connection or for bytes lasts before the stop
 /// is checked again.
@@ -80,6 +83,9 @@ struct Hall<'a> {
     /// told it.
     listing: Listing,
     notifications: &'a mut Subscribers,
+    /// What the web views reported of their content security policy
+    /// since the last whole minute.
+    violations: Violations,
 }
 
 impl<'a> Hall<'a> {
@@ -100,14 +106,16 @@ impl<'a> Hall<'a> {
             uses: Uses::of(doors.folder, doors.life),
             listing: Listing::of(doors.folder, doors.life),
             notifications: doors.notifications,
+            violations: Violations::default(),
         })
     }
 }
 
 /// Serves behind `doors` until `stopped` names the signal that stops the
-/// web monitor, and returns that signal, or until the monitor library's
-/// thread ends by itself, which is a failure. Each turn reads `clock` once,
-/// after its wait, and `records` records what is due then.
+/// web monitor, closes its web views (`stopping`) and returns that signal,
+/// or until the monitor library's thread ends by itself, which is a
+/// failure. Each turn reads `clock` once, after its wait, and `records`
+/// records what is due then.
 pub(crate) fn until_stopped(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
@@ -117,7 +125,7 @@ pub(crate) fn until_stopped(
     let mut hall = Hall::behind(doors)?;
     loop {
         if let Some(signal) = stopped() {
-            return Ok(signal);
+            return stopping::stop(&mut hall, clock).map(|()| signal);
         }
         timed(&mut hall, clock, records)?;
     }
@@ -191,6 +199,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let mut news = News {
         now,
         shown: &hall.board.newest(),
+        lines: hall.board.lines(),
         setup: hall.setup,
         preferences: hall.preferences,
         site,
@@ -198,6 +207,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         notifications: hall.notifications,
         passkeys: &hall.passkeys,
         browsers: hall.listing.message(),
+        violations: &mut hall.violations,
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
@@ -229,6 +239,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         notifications.read_again();
     });
     records.visitors(now, site.refused());
+    records.violations(now, &mut hall.violations);
     listed(hall, now);
     Ok(())
 }
@@ -257,15 +268,19 @@ fn ready(hall: &Hall<'_>) -> io::Result<Vec<bool>> {
     let calling = calling.chain(hall.control.watches());
     let mut watches: Vec<_> = listening.chain(calling).collect();
     let held = held(hall);
-    // An interrupted wait leaves every watch as it was made: not ready.
-    if let Err(error) = waiting::wait(&mut watches, patience(&held))
-        && error.kind() != io::ErrorKind::Interrupted
-    {
-        return Err(error);
-    }
+    uninterrupted(waiting::wait(&mut watches, patience(&held)))?;
     let held = held.into_iter().chain(iter::repeat(false));
     let ready = watches.iter().zip(held);
     Ok(ready.map(|(watch, held)| watch.ready() | held).collect())
+}
+
+/// What `waited` came to, for which an interrupted wait is no failure: it
+/// leaves every watch as it was made, not ready.
+fn uninterrupted(waited: io::Result<usize>) -> io::Result<()> {
+    match waited {
+        Err(error) if error.kind() != io::ErrorKind::Interrupted => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// For each listener, then each visitor, then each web view, in the
@@ -803,7 +818,7 @@ pub(crate) mod tests {
     }
 
     /// The stop is checked before anything else, and a stopped web monitor
-    /// returns its signal.
+    /// returns its signal. With nobody connected it waits for nobody.
     #[test]
     fn a_stop_is_checked_first() {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
@@ -812,7 +827,11 @@ pub(crate) mod tests {
         let doors = place.doors(&listeners);
         let stopped = until_stopped(doors, &mut clock, &mut unread(START), || Some(2));
         assert_eq!(stopped.unwrap(), 2);
-        assert_eq!((clock.read, clock.ended), (0, 0));
+        assert_eq!(
+            (clock.ended, clock.read),
+            (0, 1),
+            "no turn, and the stop's own time"
+        );
     }
 
     /// A monitor that ended by itself ends the web monitor, which would
@@ -844,7 +863,11 @@ pub(crate) mod tests {
             (checks.get() > 3).then_some(15)
         });
         assert_eq!(stopped.unwrap(), 15);
-        assert_eq!((clock.read, clock.ended), (3, 3));
+        assert_eq!(
+            (clock.read - 1, clock.ended),
+            (3, 3),
+            "and the stop reads its own"
+        );
 
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let mut failing = Turns {
@@ -1183,6 +1206,58 @@ pub(crate) mod tests {
         });
     }
 
+    /// WCMD-07 (W12): nothing that comes in at the web monitor's
+    /// listeners reaches the command socket. A message of the web-control
+    /// protocol from a web view that signed in closes its socket as a
+    /// message that is not allowed, and the lines of a command sent to a
+    /// listener are no request and get no answer. The command socket
+    /// holds no connection throughout, and is asked nothing.
+    #[test]
+    fn wcmd_07_nothing_a_browser_sends_reaches_the_command_socket() {
+        let commands = [
+            format!("{{\"type\":\"hello\",\"build\":\"{}\"}}", page::BUILD),
+            "{\"type\":\"reread\"}".to_owned(),
+            "{\"type\":\"list\"}".to_owned(),
+            "{\"type\":\"pair\",\"address\":\"http://localhost:7280\"}".to_owned(),
+            "{\"type\":\"approve\",\"name\":\"Mine\"}".to_owned(),
+            "{\"type\":\"cancel\"}".to_owned(),
+        ];
+        for command in &commands {
+            challenged(|hall, mut stream, sign_in| {
+                let both = framed(vec![Message::text(sign_in), Message::text(command.clone())]);
+                stream.write_all(&both).unwrap();
+                let closed = sent_to(hall, stream, 4);
+                assert_eq!(closed, closing(close::VIOLATION), "{command}");
+                assert_eq!(hall.control.len(), 0, "{command}");
+                assert!(!hall.control.lists(), "{command}");
+
+                // The same as lines, to the listener itself.
+                let mut visitor = TcpStream::connect(stream.peer_addr().unwrap()).unwrap();
+                let lines = format!("{}\n{command}\n", commands[0]);
+                visitor.write_all(lines.as_bytes()).unwrap();
+                visitor.set_nonblocking(true).unwrap();
+                let mut answer = Vec::new();
+                give_up::wait_for("the connection to end", || {
+                    turn_of(hall);
+                    let mut buffer = [u8::default(); 512];
+                    match visitor.read(&mut buffer) {
+                        Ok(0) => Some(()),
+                        Ok(read) => {
+                            answer.extend_from_slice(&buffer[..read]);
+                            None
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+                        Err(_) => Some(()),
+                    }
+                });
+                assert_eq!(answer.escape_ascii().to_string(), "", "{command}");
+                assert_eq!(hall.control.len(), 0, "{command}");
+                assert!(!hall.control.lists(), "{command}");
+                assert!(hall.site.events().is_empty(), "{command}");
+            });
+        }
+    }
+
     /// A command that has sent nothing has nothing to act on, as a
     /// listener that nobody came to: both are waited on.
     #[test]
@@ -1221,6 +1296,7 @@ pub(crate) mod tests {
 
         fn turn_ended(&mut self) -> io::Result<()> {
             self.ended += 1;
+            assert!(self.ended < 1000, "the loop does not end");
             match self.failing {
                 true => Err(io::Error::other("turn not ended")),
                 false => Ok(()),
@@ -1671,7 +1747,7 @@ pub(crate) mod tests {
             assert_eq!(found.count(), 1, "{}", String::from_utf8_lossy(&told));
 
             let new = Supplied::name("Desk").unwrap();
-            browsers::rename(&folder, &laptop.id(), &new).unwrap();
+            browsers::rename(&folder, &laptop.id(), &new, &mut || false).unwrap();
             let known = |hall: &Hall<'_>| -> Vec<String> {
                 let viewing = hall.views.viewing();
                 let names = viewing.iter().map(|view| view.browser.browser.name.text());
@@ -1682,7 +1758,7 @@ pub(crate) mod tests {
             assert_eq!(rows(&renamed), of(2, "Desk"), "the file is read each time");
 
             let mine = Supplied::name("Mine").unwrap();
-            browsers::rename(&folder, &phone.id(), &mine).unwrap();
+            browsers::rename(&folder, &phone.id(), &mine, &mut || false).unwrap();
             assert_eq!(known(&hall), ["Phone", "Phone"]);
             let done = answered(&mut hall, &folder, "reread");
             assert_eq!(done, serde_json::json!({ "type": "reread_done" }));

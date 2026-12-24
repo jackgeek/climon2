@@ -1,18 +1,20 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `preference_set`, `pairing_start`, `pairing_approve`,
-//! `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
+//! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `paste` with its `part`,
+//! `annotations_set`,
+//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
 //! that is not exactly what the protocol says of its fields, is a protocol
 //! violation.
 //!
-//! What a `hello` says is read and checked here and acted on by the
-//! tickets that show a session, from
-//! [#1339](https://github.com/jackgeek/climon2/issues/1339) on.
+//! Of what a `hello` says, its report is acted on
+//! ([`crate::showing`]). Why the page connected and the session it
+//! showed last are read and checked here, and acted on by the tickets
+//! that bring a web view back to its session.
+use crate::{annotating::AnnotationsSet, showing};
 use serde::Deserialize;
 use serde_json::Value;
-use std::num::NonZeroU16;
 
 /// A message of a web view.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
@@ -22,6 +24,44 @@ pub(crate) enum Message {
     // With braces: a unit variant would let unknown fields pass.
     Ping {},
     Pong {},
+    /// How the web view presents its session from now on.
+    Report(Report),
+    /// The web view has drawn `bytes` bytes since the `show` with the
+    /// restoration number `restoration`.
+    Ack {
+        restoration: u32,
+        bytes: u64,
+    },
+    /// The browser refused the page something under its content security
+    /// policy: the rule, and where what it refused would have come from.
+    /// Both are a page's text, of any length that a message has: what is
+    /// kept of them is [`crate::policy`]'s to say.
+    PolicyViolation {
+        directive: String,
+        blocked: String,
+    },
+    /// A request to select the session with the session reference
+    /// `session`, and to take it.
+    SessionSelect {
+        id: u64,
+        session: String,
+    },
+    /// A request to take control of the session with the session
+    /// reference `session`, made on its take control screen.
+    SessionTakeControl {
+        id: u64,
+        session: String,
+    },
+    /// A request to paste into the session `session`, as the `show` with
+    /// the number `restoration` drew it. Its text follows in a [`Part`].
+    Paste {
+        id: u64,
+        session: String,
+        restoration: u32,
+    },
+    Part(Part),
+    /// A request to save one field of a session's annotations.
+    AnnotationsSet(AnnotationsSet),
     PreferenceSet(PreferenceSet),
     /// A request to start pairing another browser, for `address`.
     PairingStart {
@@ -92,6 +132,18 @@ pub(crate) enum Message {
     },
 }
 
+/// One part of the content of the request with the number `id`.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Part {
+    pub(crate) id: u64,
+    /// Which part it is, from 0.
+    pub(crate) number: u32,
+    pub(crate) text: String,
+    /// No part follows it.
+    pub(crate) last: bool,
+}
+
 /// A request to change one web view preference. Whether there is one of
 /// that name that may have that value is [`crate::preferences`]'s to say.
 ///
@@ -119,6 +171,13 @@ pub(crate) struct Hello {
     report: Report,
 }
 
+impl Hello {
+    /// What the web view reports of itself as it starts.
+    pub(crate) fn report(&self) -> showing::Report {
+        self.report.shown()
+    }
+}
+
 /// Why the page connected.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -131,7 +190,7 @@ enum Opened {
 /// How the web view presents its session.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Report {
+pub(crate) struct Report {
     visible: bool,
     focused: bool,
     presence: Presence,
@@ -150,11 +209,71 @@ enum Presence {
     Viewed,
 }
 
+/// The size a web view has room for: one that a session can have, so
+/// that a session is shown at exactly the size its web view reported.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Room")]
 struct Size {
-    columns: NonZeroU16,
-    rows: NonZeroU16,
+    columns: u16,
+    rows: u16,
+}
+
+/// The fewest and the most columns, and the most rows, of a session: the
+/// session daemon's own bounds, which a session of any size is held to.
+const COLUMNS: (u16, u16) = (2, 500);
+const ROWS_MOST: u16 = 200;
+
+/// A size as a web view writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Room {
+    columns: u16,
+    rows: u16,
+}
+
+impl TryFrom<Room> for Size {
+    type Error = &'static str;
+
+    fn try_from(Room { columns, rows }: Room) -> Result<Self, Self::Error> {
+        let (fewest, most) = COLUMNS;
+        let fits = (fewest..=most).contains(&columns) && (1..=ROWS_MOST).contains(&rows);
+        fits.then_some(Self { columns, rows })
+            .ok_or("no session has this size")
+    }
+}
+
+impl Report {
+    /// It as the monitor library is told of it. A page that cannot be
+    /// seen covers its session whatever else it says, and has no focus.
+    /// One that is scrolled back shows older output, so its session is
+    /// seen at most.
+    pub(crate) fn shown(&self) -> showing::Report {
+        showing::Report {
+            presence: self.presence.said().min(self.most()),
+            focused: self.focused && self.visible,
+            size: self.size.as_ref().map(|size| (size.columns, size.rows)),
+        }
+    }
+
+    /// The most that the page shows of its session, whatever it says.
+    fn most(&self) -> showing::Presence {
+        match (self.visible, self.scrolled) {
+            (false, _) => showing::Presence::Covered,
+            (true, true) => showing::Presence::Glanced,
+            (true, false) => showing::Presence::Viewed,
+        }
+    }
+}
+
+impl Presence {
+    /// What the page says of its session, as the monitor library is told.
+    fn said(&self) -> showing::Presence {
+        match self {
+            Self::Covered => showing::Presence::Covered,
+            Self::Glanced => showing::Presence::Glanced,
+            Self::Viewed => showing::Presence::Viewed,
+        }
+    }
 }
 
 /// The message `text` holds. None for a protocol violation.
@@ -188,6 +307,14 @@ pub(crate) mod tests {
             "hello",
             "ping",
             "pong",
+            "report",
+            "ack",
+            "policy_violation",
+            "session_select",
+            "session_take_control",
+            "paste",
+            "part",
+            "annotations_set",
             "preference_set",
             "pairing_start",
             "pairing_approve",
@@ -205,7 +332,7 @@ pub(crate) mod tests {
         for kind in read {
             assert!(knows(kind), "{kind}");
         }
-        for kind in ["sign_in", "session_select", "report", "result", ""] {
+        for kind in ["sign_in", "session_acknowledge", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
     }
@@ -222,10 +349,7 @@ pub(crate) mod tests {
             scrolled: false,
             highlighted: highlighted.map(str::to_owned),
         };
-        let size = |columns, rows| Size {
-            columns: NonZeroU16::new(columns).unwrap(),
-            rows: NonZeroU16::new(rows).unwrap(),
-        };
+        let size = |columns, rows| Size { columns, rows };
         let user = Hello {
             opened: Opened::User,
             session: None,
@@ -258,6 +382,45 @@ pub(crate) mod tests {
         assert_eq!(read(" {\"type\": \"pong\"} "), Some(Message::Pong {}));
         assert_eq!(read("{\"type\":\"ping\",\"id\":1}"), None);
         assert_eq!(read("{\"type\":\"pong\",\"type\":\"pong\"}"), None);
+    }
+
+    /// A `paste` has a number, a session and a restoration number, and a
+    /// `part` a number, its place, its text and whether it is the last,
+    /// each once and nothing else.
+    #[test]
+    fn a_paste_and_its_part_are_read_as_the_protocol_says() {
+        let paste = r#"{"type":"paste","id":7,"session":"0b7c","restoration":2}"#;
+        let begun = Message::Paste {
+            id: 7,
+            session: "0b7c".to_owned(),
+            restoration: 2,
+        };
+        assert_eq!(read(paste), Some(begun));
+        let part = r#"{"type":"part","id":7,"number":0,"text":"a\r\nb","last":true}"#;
+        let one = Part {
+            id: 7,
+            number: 0,
+            text: "a\r\nb".to_owned(),
+            last: true,
+        };
+        assert_eq!(read(part), Some(Message::Part(one)));
+        for (text, field, wrong) in [
+            (paste, "\"id\":7,", ""),
+            (paste, "\"session\":\"0b7c\",", ""),
+            (paste, ",\"restoration\":2", ""),
+            (paste, ":2", ":4294967296"),
+            (paste, ":2", ":2,\"text\":\"a\""),
+            (part, "\"id\":7,", ""),
+            (part, "\"number\":0,", ""),
+            (part, ",\"last\":true", ""),
+            (part, "true", "null"),
+            (part, "true", "true,\"rows\":[]"),
+            (part, "a\\r", "\\ud800"),
+        ] {
+            let changed = text.replacen(field, wrong, 1);
+            assert_ne!(changed, text, "{field}");
+            assert_eq!(read(&changed), None, "{changed}");
+        }
     }
 
     /// A request to change a preference has a number, a name and a value,
@@ -515,6 +678,160 @@ pub(crate) mod tests {
         }
     }
 
+    /// The report of [`HELLO`], alone.
+    const REPORT: &str = r#"{"type":"report","visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}"#;
+
+    /// A `report` has the six fields of a `hello`'s report and no other,
+    /// and says what that one says.
+    #[test]
+    fn a_report_is_read_as_the_protocol_says() {
+        let Some(Message::Hello(hello)) = read(HELLO) else {
+            panic!("the protocol's hello");
+        };
+        let Some(Message::Report(report)) = read(REPORT) else {
+            panic!("the protocol's report");
+        };
+        assert_eq!(report, hello.report);
+        assert_eq!(report.shown(), hello.report());
+        for (part, wrong) in [
+            ("\"visible\":true,", ""),
+            ("\"focused\":true,", ""),
+            ("\"presence\":\"viewed\",", ""),
+            ("\"size\":{\"columns\":120,\"rows\":40},", ""),
+            ("\"scrolled\":false,", ""),
+            (",\"highlighted\":null", ""),
+            ("\"visible\":true,", "\"visible\":true,\"id\":1,"),
+            ("\"visible\":true,", "\"visible\":1,"),
+            ("viewed", "seen"),
+            ("\"rows\":40", "\"rows\":40,\"rows\":40"),
+        ] {
+            assert!(REPORT.contains(part), "{part}");
+            assert_eq!(read(&REPORT.replacen(part, wrong, 1)), None, "{wrong}");
+        }
+    }
+
+    /// A size is one a session can have: 2 to 500 columns and 1 to 200
+    /// rows. Any other is a violation, in a `report` and in a `hello`.
+    #[test]
+    fn a_size_is_one_that_a_session_can_have() {
+        let sized = |text: &str, columns: u32, rows: u32| {
+            let size = format!("{{\"columns\":{columns},\"rows\":{rows}}}");
+            read(&text.replace("{\"columns\":120,\"rows\":40}", &size))
+        };
+        for (columns, rows) in [(2, 1), (500, 200), (2, 200), (500, 1), (80, 24)] {
+            let Some(Message::Report(report)) = sized(REPORT, columns, rows) else {
+                panic!("{columns} by {rows}");
+            };
+            let size = Some((columns as u16, rows as u16));
+            assert_eq!(report.shown().size, size);
+            assert!(sized(HELLO, columns, rows).is_some(), "{columns} by {rows}");
+        }
+        for (columns, rows) in [
+            (1, 24),
+            (0, 24),
+            (501, 24),
+            (80, 0),
+            (80, 201),
+            (65_536, 24),
+        ] {
+            assert_eq!(sized(REPORT, columns, rows), None, "{columns} by {rows}");
+            assert_eq!(sized(HELLO, columns, rows), None, "{columns} by {rows}");
+        }
+        let none = REPORT.replace("{\"columns\":120,\"rows\":40}", "null");
+        let Some(Message::Report(report)) = read(&none) else {
+            panic!("no room");
+        };
+        assert_eq!(report.shown().size, None);
+        let extra = "{\"columns\":120,\"rows\":40,\"pixels\":1}";
+        let more = REPORT.replace("{\"columns\":120,\"rows\":40}", extra);
+        assert_eq!(read(&more), None);
+    }
+
+    /// What a report says of the session's presence: as the page names
+    /// it, but covered while the page cannot be seen, and seen at most
+    /// while it is scrolled back. Focus needs a page that can be seen.
+    #[test]
+    fn a_page_that_is_hidden_or_scrolled_back_does_not_view_its_session() {
+        use showing::Presence::{Covered, Glanced, Viewed};
+        let shown = |presence: &str, visible: bool, scrolled: bool, focused: bool| {
+            let report = REPORT
+                .replace("viewed", presence)
+                .replace("\"visible\":true", &format!("\"visible\":{visible}"))
+                .replace("\"scrolled\":false", &format!("\"scrolled\":{scrolled}"))
+                .replace("\"focused\":true", &format!("\"focused\":{focused}"));
+            let Some(Message::Report(report)) = read(&report) else {
+                panic!("{report}");
+            };
+            let shown = report.shown();
+            assert_eq!(shown.size, Some((120, 40)));
+            (shown.presence, shown.focused)
+        };
+        for (named, presence) in [
+            ("covered", Covered),
+            ("glanced", Glanced),
+            ("viewed", Viewed),
+        ] {
+            assert_eq!(shown(named, true, false, true), (presence, true));
+            assert_eq!(shown(named, true, false, false), (presence, false));
+            assert_eq!(shown(named, false, false, true), (Covered, false));
+            assert_eq!(shown(named, false, true, false), (Covered, false));
+            let scrolled = presence.min(Glanced);
+            assert_eq!(shown(named, true, true, true), (scrolled, true));
+        }
+    }
+
+    /// An `ack` names a restoration and a count of bytes, and a
+    /// `session_select` and a `session_take_control` have a number and a
+    /// session reference, each once and nothing else.
+    #[test]
+    fn an_ack_and_a_session_select_are_read_as_the_protocol_says() {
+        let ack = r#"{"type":"ack","restoration":4294967295,"bytes":18211}"#;
+        let select = r#"{"type":"session_select","id":7,"session":"0b7c"}"#;
+        let acked = Message::Ack {
+            restoration: u32::MAX,
+            bytes: 18_211,
+        };
+        assert_eq!(read(ack), Some(acked));
+        let selected = Message::SessionSelect {
+            id: 7,
+            session: "0b7c".to_owned(),
+        };
+        assert_eq!(read(select), Some(selected));
+        let take = r#"{"type":"session_take_control","id":8,"session":"0b7c"}"#;
+        let taken = Message::SessionTakeControl {
+            id: 8,
+            session: "0b7c".to_owned(),
+        };
+        assert_eq!(read(take), Some(taken));
+        for (whole, part, wrong) in [
+            (take, "\"id\":8,", ""),
+            (take, ",\"session\":\"0b7c\"", ""),
+            (take, "\"0b7c\"", "null"),
+            (take, "\"id\":8", "\"id\":-8"),
+            (take, "}", ",\"session\":\"0b7c\"}"),
+            (take, "}", ",\"restoration\":1}"),
+            (ack, "\"restoration\":4294967295,", ""),
+            (ack, ",\"bytes\":18211", ""),
+            (ack, "4294967295", "4294967296"),
+            (ack, "4294967295", "-1"),
+            (ack, "18211", "-1"),
+            (ack, "18211", "1.5"),
+            (ack, "18211", "\"18211\""),
+            (ack, "}", ",\"id\":1}"),
+            (ack, "}", ",\"bytes\":1}"),
+            (select, "\"id\":7,", ""),
+            (select, ",\"session\":\"0b7c\"", ""),
+            (select, "\"0b7c\"", "null"),
+            (select, "\"0b7c\"", "7"),
+            (select, "\"id\":7", "\"id\":-7"),
+            (select, "}", ",\"session\":\"0b7c\"}"),
+            (select, "}", ",\"take\":true}"),
+        ] {
+            assert!(whole.contains(part), "{part}");
+            assert_eq!(read(&whole.replacen(part, wrong, 1)), None, "{wrong}");
+        }
+    }
+
     /// Anything else is a violation: no JSON, no object, another type or
     /// none, and a `hello` with a field that is missing, unknown, given
     /// twice or out of range.
@@ -539,6 +856,7 @@ pub(crate) mod tests {
             ("viewed", "seen"),
             ("\"rows\":40", "\"rows\":0"),
             ("\"columns\":120", "\"columns\":65536"),
+            ("\"columns\":120", "\"columns\":501"),
             ("\"notification\":null", "\"notification\":-1"),
             ("\"session\":null", "\"session\":1"),
         ] {

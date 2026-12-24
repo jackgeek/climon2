@@ -10,27 +10,36 @@
 //! While it stands still, a test build's log also says when the bridge's
 //! wait ran its course at a reading with nothing to do (#1703): a client
 //! that waits there is idle, and one that spins never says so.
+//!
+//! The feature `test-clock` compiles the hook clock and nothing else;
+//! `test-hooks` turns it on. The second-release fixture, which has none of
+//! the faults, has the clock alone (#2167).
 
 /// Now, on the system's clock.
-#[cfg(not(feature = "test-hooks"))]
+#[cfg(not(feature = "test-clock"))]
 pub(crate) fn now() -> std::time::Instant {
     std::time::Instant::now()
 }
 
 /// A deadline of `what` had not passed at `now`: a test build's log says
 /// so when the clock stands still.
-#[cfg(not(feature = "test-hooks"))]
+#[cfg(not(feature = "test-clock"))]
 pub(crate) fn kept(_what: &'static str, _now: std::time::Instant) {}
 
+#[cfg(feature = "test-clock")]
+pub(crate) use hooked::{kept, now, waited};
+
+/// For the client executable's bridge, which only its own package has.
 #[cfg(feature = "test-hooks")]
-pub(crate) use hooked::{kept, now, resting, waited};
+pub(crate) use hooked::resting;
 
 /// The longest a wait lasts, while the clock stands still, before it looks
 /// at the clock again.
-#[cfg(feature = "test-hooks")]
+#[cfg(feature = "test-clock")]
 const LOOK: std::time::Duration = std::time::Duration::from_millis(20);
 
-#[cfg(feature = "test-hooks")]
+#[cfg(feature = "test-clock")]
+#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
 mod hooked {
     use super::LOOK;
     use climon2_platform::hook_clock::{self, HookClock};

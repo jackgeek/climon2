@@ -13,10 +13,11 @@ See the [overview](../README.md), [glossary](../../../../GLOSSARY.md),
 ## Body
 
 One [JSON](../TERMS.md#json) [frame](../TERMS.md#frame), all fields required:
-`period: Counter`, `restoration_id: Counter`, `geometry: Geometry`.
+`period: Counter`, `restoration_id: Counter`, `geometry: Geometry`,
+`last_screen: boolean`.
 
 ```json
-{"period":"2","restoration_id":"3","geometry":{"cols":80,"rows":24}}
+{"period":"2","restoration_id":"3","geometry":{"cols":80,"rows":24},"last_screen":false}
 ```
 
 ## Order and guarantees
@@ -87,3 +88,47 @@ current restoration, before readiness too. Once the connection is ready, a
 when it applies, by [Geometry](event-geometry.md) and at once by a replacement
 Restoration begin at that geometry, within the same period, before any
 Display at it; readiness then needs a new [Ready](request-ready.md).
+
+## Last screen
+
+With `last_screen: true` the record begins the **last screen** of a session
+that is ending ([#1913](https://github.com/jackgeek/climon2/issues/1913)),
+not a restoration that comes with control. `last_screen` is `false` on
+every other Restoration begin.
+
+- **What is sent.** The session's screen and
+  [retained history](../../../../GLOSSARY.md#restoration-and-presentation),
+  with [canonical presentation](../../../../GLOSSARY.md#restoration-and-presentation)
+  at the session geometry: this record, zero or more
+  [Display](event-display.md) chunks, then
+  [Restoration complete](event-restoration-complete.md), all under the same
+  authority IDs.
+- **To whom.** One connection at most: the monitor-mode connection that
+  [yielded](request-yield.md) control of the session last, while no
+  [control period](../../../../GLOSSARY.md#attachment-and-control) has
+  started since that yield and the connection is still open as a
+  [passive monitor connection](../../../../GLOSSARY.md#attachment-and-control).
+  A connection that never controlled the session receives none. Neither
+  does one that yielded an attachment without control, nor one whose
+  yielded session another client has controlled since, whether or not that
+  control has ended too.
+- **When.** Once, when the command's result becomes final, right before
+  that connection's [Command final](event-command-final.md). All of its
+  records are queued in one step, so the session daemon waits for no
+  reader, and neither its end nor any other connection is delayed.
+- **What it grants.** Nothing. No [Control granted](event-control-granted.md)
+  precedes it. The connection stays passive: it is no attachment, holds no
+  authority and may send no [Input](request-input.md). `period` is the
+  control period the connection yielded and `restoration_id` is new, so the
+  IDs name these records only. A [Ready](request-ready.md) under them is
+  rejected as any request from a connection that is not attached.
+- **Limits.** The last screen is not sent when, with what is already queued
+  for the connection, it would pass 8 MiB, half the live queue limit; when
+  a synchronized update is pending as the result becomes final; or when
+  the session can issue no further restoration ID. The connection then
+  receives its Command final alone.
+- **While the session runs** a yielded connection receives no Display, as
+  before.
+
+A session that ends without a confirmed command result sends no last
+screen.

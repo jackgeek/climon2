@@ -7,7 +7,9 @@
 // It writes into the folder:
 //
 //   site/          every file the web monitor serves, each at its path, and
-//                  beside a text file its Brotli (.br) and gzip (.gz) copies
+//                  beside a text file its Brotli (.br) and gzip (.gz) copies.
+//                  The document states the integrity hash of the script and
+//                  of the stylesheet
 //   files.txt      the served paths, one a line; the document is `/`
 //   build.txt      the build: a hash of the served files
 //   inputs.txt     every file that went into the script and the stylesheet
@@ -72,6 +74,29 @@ export function linked(text: string, names: Names): string {
   });
 }
 
+/** The integrity hash of `bytes`, as a document states it: SHA-384 in base64. */
+export function integrity(bytes: Bytes): string {
+  return `sha384-${createHash("sha384").update(bytes).digest("base64")}`;
+}
+
+/**
+ * `document` with the integrity hash of each of `files`, a served path to
+ * its bytes, stated wherever the document names that path, so that a
+ * browser refuses any other bytes there. A document that does not load one
+ * of them fails the build.
+ */
+export function vouched(document: string, files: Served): string {
+  let stated = document;
+  for (const [path, bytes] of files) {
+    const named = `"${path}"`;
+    if (!stated.includes(named)) {
+      throw new Error(`src/index.html does not load ${path.replace(/\.[0-9a-f]+(\.\w+)$/, "$1")}`);
+    }
+    stated = stated.replaceAll(named, `${named} integrity="${integrity(bytes)}"`);
+  }
+  return stated;
+}
+
 /** The pinned files of `pins/xterm.txt`: path below node_modules to hash. */
 export function pinned(text: string): Map<string, string> {
   const files = new Map<string, string>();
@@ -120,12 +145,14 @@ function notice(licences: string[]): string {
   const lines = [
     "climon2's web view: https://github.com/jackgeek/climon2",
     "",
-    "It includes xterm.js and its fit addon, unmodified, under the licences",
-    "below. xterm.js includes parts of Visual Studio Code, Copyright (c)",
-    "Microsoft Corporation, under the MIT License. The terminal's font is",
+    "It includes xterm.js, its fit addon and its unicode11 addon, unmodified,",
+    "under the licences below. xterm.js includes parts of Visual Studio Code,",
+    "Copyright (c) Microsoft Corporation, under the MIT License. The terminal's",
+    "font is",
     "JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors",
     "(https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font",
     "License, Version 1.1: https://openfontlicense.org",
+    "The page's icons are Fluent UI System Icons, under the last licence below.",
     ...licences.flatMap((licence) => ["", ...licence.trimEnd().split("\n")]),
   ];
   return `/*!\n${lines.map((line) => ` * ${line}`.trimEnd()).join("\n")}\n */\n`;
@@ -207,9 +234,12 @@ async function main(): Promise<void> {
   const out = argument("out");
   process.chdir(import.meta.dir);
 
+  const icons = await readFile("src/icons/fluent.LICENSE.txt", "utf8");
   const banner = notice([
     await licence("@xterm/xterm", pins),
     await licence("@xterm/addon-fit", pins),
+    await licence("@xterm/addon-unicode11", pins),
+    `Fluent UI System Icons\n\n${icons}`,
   ]);
   const script = await bundle("src/main.ts", banner);
   const sheet = await bundle("src/main.css", banner);
@@ -228,12 +258,19 @@ async function main(): Promise<void> {
   for (const source of STATIC) {
     asset(basename(source), await readFile(source));
   }
-  asset("main.js", script.bytes);
-  asset("main.css", encoder.encode(linked(new TextDecoder().decode(sheet.bytes), names)));
+  // The two files that the document vouches for.
+  const code: Served = new Map();
+  for (const [name, bytes] of [
+    ["main.js", script.bytes],
+    ["main.css", encoder.encode(linked(new TextDecoder().decode(sheet.bytes), names))],
+  ] as const) {
+    asset(name, bytes);
+    code.set(hashedPath(name, bytes), bytes);
+  }
   served.set("/manifest.webmanifest", await text("src/manifest.webmanifest"));
   // The build is a hash of the document as written here, before it states
   // the build itself.
-  const document = new TextDecoder().decode(await text("src/index.html"));
+  const document = vouched(new TextDecoder().decode(await text("src/index.html")), code);
   if (!document.includes(BUILD_SLOT)) {
     throw new Error(`src/index.html has no ${BUILD_SLOT}`);
   }

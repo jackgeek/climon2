@@ -436,6 +436,9 @@ It does not refresh stale terminal content or authorize screen mirroring.
 Grant precedes [Restoration begin](event-restoration-begin.md), zero or more
 matching [Display](event-display.md) chunks, then
 [Restoration complete](event-restoration-complete.md).
+One Restoration begin follows no grant: the
+[last screen](event-restoration-begin.md#last-screen) of a session that
+ends, sent once to the monitor connection that yielded it, with no control.
 Live Display uses the same authority IDs. Metadata may interleave without
 changing terminal-byte order. A newer begin or revocation invalidates previous
 readiness; superseded restoration gets no fabricated completion. No

@@ -11,8 +11,10 @@
 //! Each request is taken by [`Requests::answers`], or by
 //! [`Requests::gives`] when its `result` holds something of its own:
 //! then the request names each field its `result` may hold, and a
-//! `result` holds no other. No `result` is made anywhere else. What a request does is its own
-//! module's to say.
+//! `result` holds no other. One whose answer comes later is taken by
+//! [`Requests::awaits`], and one that goes on over several messages by
+//! [`Requests::begins`]. No `result` is made anywhere else. What a request
+//! does is its own module's to say.
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -65,6 +67,8 @@ pub(crate) struct Requests {
     last: Option<u64>,
     /// The `result` of the last one while it is still to be said.
     result: Option<String>,
+    /// The number of the one whose answer is not known yet.
+    awaited: Option<u64>,
 }
 
 impl Requests {
@@ -107,9 +111,50 @@ impl Requests {
         true
     }
 
-    /// Whether the last request's `result` is still to be said.
+    /// Takes the request with the number `id`, whose answer comes later
+    /// ([`Self::settles`]): until then it has its one `result` to come.
+    /// False for a protocol violation: `id` is not above the number of the
+    /// request before.
+    pub(crate) fn awaits(&mut self, id: u64) -> bool {
+        let begun = self.begins(id);
+        if begun {
+            self.ends(id);
+        }
+        begun
+    }
+
+    /// Takes the request with the number `id`, which goes on in messages
+    /// that follow: other requests may come between them. False for a
+    /// protocol violation, as in [`Self::awaits`].
+    pub(crate) fn begins(&mut self, id: u64) -> bool {
+        let rises = self.last.is_none_or(|last| id > last);
+        if rises {
+            self.last = Some(id);
+        }
+        rises
+    }
+
+    /// The last message of the request `id`, which was taken with
+    /// [`Self::begins`], has come: from now on its answer is awaited.
+    pub(crate) fn ends(&mut self, id: u64) {
+        self.awaited = Some(id);
+    }
+
+    /// Whether what a request came to is awaited.
+    pub(crate) fn is_awaiting(&self) -> bool {
+        self.awaited.is_some()
+    }
+
+    /// The request whose answer is awaited came to `answer`. With none
+    /// such, nothing is said.
+    pub(crate) fn settles(&mut self, answer: &Answer) {
+        let id = self.awaited.take();
+        self.result = id.map(|id| result(id, answer, Vec::new()));
+    }
+
+    /// Whether a `result` is still to be said.
     pub(crate) fn owes(&self) -> bool {
-        self.result.is_some()
+        self.result.is_some() || self.is_awaiting()
     }
 
     /// The `result` that is still to be said, which is said from now on.
@@ -232,6 +277,71 @@ pub(crate) mod tests {
         assert!(!requests.gives(9, ["key"], || None));
         assert!(!requests.owes());
         assert!(requests.gives(5, ["key"], || Some(Ok([json!("")]))));
+    }
+
+    /// A request whose answer comes later owes its one `result` from the
+    /// moment it is taken, and says it once the answer is there. It is
+    /// held to the rule of all requests, and the next request to it.
+    #[test]
+    fn wmsg_03_a_request_that_is_answered_later_has_exactly_one_result() {
+        let mut requests = Requests::default();
+        assert!(!requests.is_awaiting());
+        // An answer to nothing says nothing.
+        requests.settles(&Ok(()));
+        assert!(!requests.owes());
+        assert!(requests.awaits(0), "the first may have any number");
+        assert!(requests.owes() && requests.is_awaiting());
+        assert_eq!(requests.result(), None, "there is no answer yet");
+        assert!(requests.owes());
+        let gone = Refusal {
+            code: Code::Gone,
+            text: None,
+        };
+        requests.settles(&Err(gone));
+        assert!(requests.owes() && !requests.is_awaiting());
+        let error = json!({ "code": "gone", "text": null });
+        let result = json!({ "type": "result", "id": 0, "error": error });
+        assert_eq!(said(&mut requests), result);
+        assert!(!requests.owes());
+        // A second answer to it says nothing more.
+        requests.settles(&Ok(()));
+        assert!(!requests.owes());
+        assert_eq!(requests.result(), None);
+
+        for wrong in [0, 4] {
+            let mut requests = Requests::default();
+            assert!(requests.answers(4, || Some(Ok(()))));
+            requests.result();
+            assert!(!requests.awaits(wrong), "{wrong}");
+            assert!(!requests.owes() && !requests.is_awaiting(), "{wrong}");
+        }
+        assert!(requests.awaits(5));
+        requests.settles(&Ok(()));
+        let result = json!({ "type": "result", "id": 5, "error": null });
+        assert_eq!(said(&mut requests), result);
+        assert!(!requests.answers(5, || Some(Ok(()))), "5 was a request");
+        assert!(requests.awaits(u64::MAX));
+    }
+
+    /// A request that goes on over several messages owes its `result` only
+    /// once it is whole. Meanwhile other requests are taken and answered,
+    /// each under its own number, and the rule of all requests holds.
+    #[test]
+    fn wmsg_03_a_request_in_parts_is_answered_under_its_own_number() {
+        let mut requests = Requests::default();
+        assert!(requests.begins(3));
+        assert!(!requests.owes() && !requests.is_awaiting());
+        assert!(!requests.begins(3) && !requests.awaits(2));
+        assert!(requests.answers(4, || Some(Ok(()))));
+        assert_eq!(said(&mut requests)["id"], 4);
+        requests.ends(3);
+        assert!(requests.owes() && requests.is_awaiting());
+        requests.settles(&Ok(()));
+        let result = json!({ "type": "result", "id": 3, "error": null });
+        assert_eq!(said(&mut requests), result);
+        assert!(!requests.owes());
+        assert!(!requests.begins(4), "4 was a request");
+        assert!(requests.begins(5));
     }
 
     /// The codes are the protocol's own: the Errors table of its

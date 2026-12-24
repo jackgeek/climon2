@@ -48,6 +48,7 @@ pub mod release_timing;
 #[cfg(unix)]
 mod shell;
 pub mod shown;
+pub mod sign_in;
 mod signals;
 #[cfg(unix)]
 mod temp_home;

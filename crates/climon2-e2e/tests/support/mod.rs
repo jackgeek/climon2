@@ -4,6 +4,11 @@ pub mod control;
 /// The large sessions drawer as a host shows it (#858).
 #[allow(dead_code)]
 pub mod drawer;
+/// Only the suites that make a relay's stream fall behind use it (#514,
+/// #2127).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod falling;
 /// Only the suites that write or install executables use it (#1594).
 #[allow(dead_code)]
 pub mod forker;
@@ -19,9 +24,17 @@ pub mod passive;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;
+/// The session daemon stand-in: only the web monitor's suite of
+/// annotations uses it (#1403).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod session_daemon;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;
+/// Only the web monitor's suites that show a session use it (#1382).
+#[allow(dead_code)]
+pub mod view;
 /// The Web layer: only the web monitor's suites use it (#1325).
 #[allow(dead_code)]
 pub mod web;
@@ -806,7 +819,9 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
 /// reattach hint on stderr. The client must already have confirmed its
 /// restoration, or it discards the keys: a client just attached or granted
 /// control proves that first, by the session's answer to a harmless command
-/// ([`type_until`]) or to an acknowledgement file.
+/// ([`type_until`]), by live output ([`remote::past_restoration`]) or by an
+/// acknowledgement file. Text the session wrote before the client attached
+/// proves nothing: the restoration shows it too (#2154).
 #[allow(dead_code)]
 pub fn detach(terminal: &mut Terminal, id: &str) {
     terminal.wait_for_input_ready().unwrap();
@@ -870,6 +885,7 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
         format!("{root}/{version}/climon2-web"),
         format!("{root}/{version}/{LIBRARY}"),
         format!("{root}/LICENSE"),
+        format!("{root}/THIRD-PARTY-LICENSES.txt"),
         format!("{root}/README.md"),
     ];
     let mut files: Vec<_> = listing

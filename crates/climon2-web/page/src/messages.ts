@@ -6,14 +6,30 @@
 export type Row = {
   /** Its session ID, with its relay's public key and `/` before it if it is a relay's. */
   session: string;
+  /** The name of its relay if it is a relay's. */
+  machine: string | null;
   name: string | null;
   title: string | null;
   command: string;
+  /** The token of its colour, such as `bright-blue`. */
+  colour: string | null;
+  note: string | null;
+  /** Its status as one word of a closed set, such as `needs_attention`. */
+  state: string;
+  /** The letter that stands for its status in a circle. */
+  letter: string | null;
   status: string;
   /** When its status changed, in milliseconds since the Unix epoch. */
   changed: number;
   /** Its place among the monitor's groups, the first the smallest. */
   order: number;
+};
+
+/** What does not change while the page is connected, as far as the page uses it. */
+export type Setup = {
+  type: "setup";
+  /** The least width of the wide layout, in CSS pixels. */
+  wide_from_px: number;
 };
 
 /** The monitor as a whole. */
@@ -52,12 +68,48 @@ export type Preferences = {
   phone_zoom: boolean;
 };
 
+/** What the web view shows. */
+export type Selection = {
+  type: "selection";
+  /** The session reference of the session it selected, if any. */
+  session: string | null;
+  /** What it draws in the session's place: the session itself for `live` alone. */
+  view: "none" | "live" | "history" | "placeholder" | "empty" | "too_large";
+  control: string | null;
+  message: string | null;
+  older_omitted: boolean;
+};
+
+/** A session to draw from the start. Its bytes follow in binary messages. */
+export type Show = {
+  type: "show";
+  /** The restoration number, above that of every earlier `show`. */
+  restoration: number;
+  session: string;
+  columns: number;
+  rows: number;
+};
+
+/** The one answer to a request. */
+export type Result = {
+  type: "result";
+  id: number;
+  error: { code: string; text: string | null } | null;
+};
+
+/** The part `number` of the request `id` came, and every one before it. */
+export type PartAck = { type: "part_ack"; id: number; number: number };
+
 /** What the web monitor sends after `hello`. */
 export type Message =
-  | { type: "setup" }
+  | Setup
   | Monitor
   | Sessions
-  | { type: "selection" }
+  | Selection
+  | Show
+  | Result
+  | PartAck
+  | { type: "input_discarded" }
   | Preferences
   // What the page does with these three comes with the Settings panel (#1360).
   | { type: "browsers" }
@@ -66,23 +118,33 @@ export type Message =
   | { type: "ping" }
   | { type: "pong" };
 
+/** A terminal's size, in cells. */
+export type Size = { columns: number; rows: number };
+
+/** How the web view presents its session. */
+export type Report = {
+  /** Whether the page can be seen. */
+  visible: boolean;
+  /** Whether it has the keyboard focus. */
+  focused: boolean;
+  presence: "covered" | "glanced" | "viewed";
+  /** The size it can show a session at. Null when it has no room for one. */
+  size: Size | null;
+  /** Whether it is scrolled back from the newest output. */
+  scrolled: boolean;
+  highlighted: string | null;
+};
+
 /**
  * The page's first message once it has signed in, from a page that the user
  * opened and that shows no session yet.
  */
-export function hello(visible: boolean, focused: boolean): string {
+export function hello(report: Report): string {
   return JSON.stringify({
     type: "hello",
     opened: "user",
     session: null,
     notification: null,
-    report: {
-      visible,
-      focused,
-      presence: "covered",
-      size: null,
-      scrolled: false,
-      highlighted: null,
-    },
+    report,
   });
 }

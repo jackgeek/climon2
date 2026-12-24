@@ -10,6 +10,7 @@ use crate::{
     control, heartbeat,
     log::Log,
     pairing::{self, Ending, Event, Happened, Starter},
+    policy::{self, Case, Violations},
     refused::{self, Counts, Minutes, Reason},
     request,
     running::StillRunning,
@@ -65,6 +66,8 @@ pub(crate) struct Records {
     running: StillRunning,
     /// When the next summary of the visitors is due.
     minutes: Minutes,
+    /// When the next count of policy violations is due.
+    counting: Minutes,
 }
 
 impl Records {
@@ -75,6 +78,7 @@ impl Records {
             terminal,
             running: StillRunning::since(started.monotonic),
             minutes: Minutes::since(started.monotonic),
+            counting: Minutes::since(started.monotonic),
         }
     }
 
@@ -98,6 +102,8 @@ impl Records {
             pairing_approval_ms_most = pairing::APPROVAL_WITHIN.as_millis(),
             commands_most = control::MOST,
             command_message_bytes_most = control::LINE_MOST,
+            policy_cases_most = policy::CASES_MOST,
+            policy_records_minute_most = policy::LISTED_MOST,
             hello_ms_most = views::HELLO_WITHIN.as_millis(),
             ping_ms = heartbeat::EVERY.as_millis(),
             silence_ms_most = heartbeat::SILENCE.as_millis(),
@@ -161,6 +167,23 @@ impl Records {
         let line = format!("visitors refused: {} ({})", counts.total(), counts.said());
         self.say(now, &line);
         self.tell_trouble(now);
+    }
+
+    /// A turn of the web monitor's loop ends at `now`, with `violations`
+    /// holding what the web views reported of their content security
+    /// policy since the last whole minute of the run (D10). At each whole
+    /// minute the reports that had no record of their own leave as one
+    /// record, a number, and the next minute has room for its records. A
+    /// minute without such a report leaves nothing. The terminal is told
+    /// nothing of any of it.
+    pub(crate) fn violations(&mut self, now: Now, violations: &mut Violations) {
+        if !self.counting.due(now.monotonic) {
+            return;
+        }
+        if let Some(count) = violations.take() {
+            tracing::info!(count, "policy violations counted");
+            self.tell_trouble(now);
+        }
     }
 
     /// What there is to say of notifications at `now` (resolution #1130,
@@ -323,6 +346,16 @@ pub(crate) fn visitor_refused(reason: Reason) {
     }
 }
 
+/// A web view of the paired browser with the browser ID `browser`
+/// reported `case`, a case of a policy violation that is new to its
+/// connection (D10). The record holds the browser ID and what
+/// [`crate::policy`] kept of the report: a rule's name and an origin,
+/// cleaned and cut, and nothing else that the page wrote.
+pub(crate) fn policy_violation(browser: &str, case: &Case) {
+    let Case { directive, blocked } = case;
+    tracing::info!(browser, %directive, %blocked, "policy violation reported");
+}
+
 /// Where a pairing is started with `c2 web pair`.
 const SERVING_MACHINE: &str = "this machine";
 /// The method of a pairing that a code started.
@@ -453,6 +486,65 @@ pub(crate) mod tests {
         );
     }
 
+    /// WREQ-17 (D10): the reports of a policy violation that had no record
+    /// of their own leave as one record at each whole minute of the run,
+    /// and not a millisecond before. Nothing is left to count twice, a
+    /// minute without one leaves nothing, and the terminal is told nothing.
+    #[test]
+    fn wreq_17_the_reports_without_a_record_are_one_number_a_minute() {
+        let milli_before = Now {
+            monotonic: Duration::from_millis(59_999),
+            ..after(59)
+        };
+        let case = || Case::of("img-src", "inline");
+        let mut seen = policy::Seen::default();
+        let mut violations = Violations::default();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            let listed = violations.reported(&mut seen, case()).unwrap();
+            policy_violation("0b7c0b7c", &listed);
+            (0..3).for_each(|_| assert_eq!(violations.reported(&mut seen, case()), None));
+            records.violations(milli_before, &mut violations);
+            assert_ne!(violations, Violations::default(), "not due yet");
+            records.violations(after(60), &mut violations);
+            assert_eq!(violations, Violations::default(), "taken");
+            // None was reported in the second minute.
+            records.violations(after(120), &mut violations);
+            // Reported in the third, and told at its end.
+            assert_eq!(violations.reported(&mut seen, case()), None);
+            records.violations(after(179), &mut violations);
+            records.violations(after(180), &mut violations);
+            records.violations(after(180), &mut violations);
+        });
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 3, "{log}");
+        assert!(records.iter().all(|record| record.contains(" INFO ")));
+        let reported = "policy violation reported browser=\"0b7c0b7c\" \
+                        directive=\"img-src\" blocked=\"inline\"";
+        assert!(records[0].ends_with(reported), "{log}");
+        assert!(records[1].ends_with("policy violations counted count=3"));
+        assert!(records[2].ends_with("policy violations counted count=1"));
+        assert_eq!(printed, "");
+    }
+
+    /// D13: a count that the log has no room for is said on the terminal
+    /// as any lost record is.
+    #[test]
+    fn wreq_17_a_count_that_is_lost_is_told_of() {
+        let mut violations = Violations::default();
+        let mut seen = policy::Seen::default();
+        let (log, printed) = recorded(0, |records| {
+            let case = Case::of("img-src", "inline");
+            violations.reported(&mut seen, case.clone());
+            violations.reported(&mut seen, case);
+            records.violations(after(60), &mut violations);
+        });
+        assert_eq!(log, "");
+        assert!(
+            printed.contains("the log cannot be written") && printed.lines().count() == 1,
+            "{printed}"
+        );
+    }
+
     /// WLOG-03 (D5, D7, D8): one refusal is one record at the most detailed
     /// level, which holds its reason and nothing else, and no record at the
     /// normal level. A failed credential check has no record of its own at
@@ -515,6 +607,8 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "pairing_wrong_codes_most"), "5");
         assert_eq!(field(&log, "pairing_approval_ms_most"), "300000");
         assert_eq!(field(&log, "commands_most"), "16");
+        assert_eq!(field(&log, "policy_cases_most"), "8");
+        assert_eq!(field(&log, "policy_records_minute_most"), "16");
         assert_eq!(field(&log, "command_message_bytes_most").trim(), "65536");
         let lines: Vec<&str> = printed.lines().collect();
         assert_eq!(

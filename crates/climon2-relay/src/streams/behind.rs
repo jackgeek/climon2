@@ -1,5 +1,6 @@
 //! A stream that falls behind (LIM-11; resolution #412, item 11): when the
-//! relay leaves it, and what its Stream ended asks of the hub monitor.
+//! relay leaves it, what its Stream ended asks of the hub monitor, and what
+//! the log says of the Yield that comes first where one is owed (LIM-15).
 use climon2_embed::instance::Retry;
 use climon2_link::EndReason;
 use std::time::Duration;
@@ -25,9 +26,28 @@ pub(super) fn retried(reason: EndReason, retry: Retry) -> Retry {
     }
 }
 
+/// What the relay's log says of a session it yields as it leaves the
+/// session's stream, which ends for `reason`: because the stream fell
+/// behind (LIM-15, #2127), or else because its link ended (#1312).
+pub(super) fn said(reason: Option<EndReason>) -> &'static str {
+    match reason {
+        Some(EndReason::FellBehind) => "session yielded as its stream fell behind",
+        _ => "session yielded as its link ended",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_says_why_a_session_was_yielded() {
+        let behind = "session yielded as its stream fell behind";
+        let ended = "session yielded as its link ended";
+        assert_eq!(said(Some(EndReason::FellBehind)), behind);
+        assert_eq!(said(Some(EndReason::ClientEnded)), ended);
+        assert_eq!(said(None), ended);
+    }
 
     /// LIM-11 (L4): a stream left as fallen behind, whose client was shut
     /// down and so asks for no retry, asks the hub monitor for a passive

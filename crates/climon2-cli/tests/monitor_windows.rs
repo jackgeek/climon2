@@ -79,7 +79,7 @@ while (-not (Test-Path "$Dir\finish")) {
     if (Test-Path "$Dir\$Name.flood") { $i++; [Console]::Write("tick $i $('x' * 2000)`r`n") }
     $s = "$([Console]::WindowHeight) $([Console]::WindowWidth)"
     if ($s -ne $p) { [Console]::Write("$e" + "7$e[2;1HSIZE $s$e[K$e" + "8"); $p = $s }
-    $r = $null; if (Test-Path "$Dir\$Name.state") { $r = [IO.File]::ReadAllText("$Dir\$Name.state") }
+    $r = Read-Handed "$Dir\$Name.state"
     if ($r -and $r -ne $w) { [Console]::Write("$e]7501;state=$r$e\"); $w = $r }
     while ([Console]::KeyAvailable) {
         $k = [Console]::ReadKey($true)
@@ -110,7 +110,8 @@ fn setup() -> Option<(Package, Home, PathBuf)> {
     fs::create_dir_all(home.home()).unwrap();
     fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
     fs::create_dir_all(work(&home)).unwrap();
-    fs::write(work(&home).join("watched.ps1"), WATCHED).unwrap();
+    let script = support::handed::reading(WATCHED);
+    fs::write(work(&home).join("watched.ps1"), script).unwrap();
     Some((package, home, pwsh))
 }
 
@@ -122,26 +123,13 @@ fn work(home: &Home) -> PathBuf {
 /// Starts a kept session running [`WATCHED`] as `name`, and returns
 /// its id.
 fn kept(package: &Package, home: &Home, pwsh: &Path, name: &str) -> String {
-    let output =
-        climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
-            .args(["exec", "--detached"])
-            .arg(pwsh)
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ])
-            .arg(work(home).join("watched.ps1"))
-            .arg(name)
-            .arg(work(home))
-            .env("CLIMON2_HOME", home.home())
-            .env("LOCALAPPDATA", home.local())
-            .output()
-            .unwrap();
-    assert!(output.status.success(), "{output:?}\n{}", home.logs());
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let work = work(home);
+    home.detached(
+        &package.launcher(),
+        pwsh,
+        &work.join("watched.ps1"),
+        &[name.as_ref(), work.as_os_str()],
+    )
 }
 
 /// Makes `name`'s program report `state` next.
@@ -151,76 +139,38 @@ fn report_state(home: &Home, name: &str, state: &str) {
     fs::rename(staged, work(home).join(format!("{name}.state"))).unwrap();
 }
 
-/// The codes of the characters `name`'s program has read so far, after the
-/// probes and the mark [`keys_flow`] typed.
+/// The codes of the characters `name`'s program has read so far.
 fn got(home: &Home, name: &str) -> String {
-    let codes = fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default();
-    let mut rest = probed(&codes);
-    if let Some(after) = rest.strip_prefix(MARK_CODE) {
-        rest = after;
-    }
-    rest.to_owned()
+    fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default()
 }
 
-/// `codes` after the probes they start with.
-fn probed(codes: &str) -> &str {
-    let mut rest = codes;
-    while let Some(after) = rest.strip_prefix(PROBE_CODE) {
-        rest = after;
-    }
-    rest
-}
-
-/// What [`keys_flow`] types, and its code as the session program keeps it.
-const PROBE: &str = "~";
-const PROBE_CODE: &str = "126 ";
-/// What [`keys_flow`] types once a probe arrived, and its code: keys arrive
-/// in order, so once it has, every probe typed before it has too.
-const MARK: &str = "`";
-const MARK_CODE: &str = "96 ";
-
-/// Waits until keys typed into the monitor reach `name`'s program, by
-/// typing a probe until it arrives: keys typed while the monitor is still
-/// restoring a session's screen reach no session, as the monitor
-/// specification says.
-fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
-    let path = work(home).join(format!("{name}.got"));
-    let reached = climon2_test_term::give_up::poll_for(|| {
-        if fs::read_to_string(&path).is_ok_and(|codes| codes.starts_with(PROBE_CODE)) {
-            return Some(());
-        }
-        terminal.send(PROBE).unwrap();
-        None
+/// Waits until the session just selected takes keys: the monitor shows that
+/// it controls it, and the session's screen under that, at the size the
+/// monitor gave it. Keys typed before that reach no session. It types none
+/// itself: a test that typed a key every 10 ms until one arrived had 16 of
+/// them unanswered whenever the session's daemon got no CPU for a moment,
+/// and the monitor then refuses the next key, as it should (#1847).
+fn takes_keys(terminal: &mut Terminal, home: &Home) {
+    let size = format!("SIZE {} {COLS}", ROWS - 1);
+    let settled = terminal.wait_for_screen(|screen| {
+        let mut rows = screen.lines();
+        rows.next().is_some_and(|row| row.contains(CONTROLLING))
+            && rows.any(|row| row.trim_end() == size)
     });
-    let codes = || fs::read_to_string(&path).unwrap_or_default();
-    assert!(
-        reached.is_some(),
-        "no key reached {name}: it read {:?}\nLOGS:\n{}",
-        codes(),
-        home.logs()
-    );
-    // A probe typed last may still be on its way: the mark comes after it.
-    terminal.send(MARK).unwrap();
-    let marked = climon2_test_term::give_up::poll_for(|| {
-        let codes = fs::read_to_string(&path).unwrap_or_default();
-        probed(&codes).starts_with(MARK_CODE).then_some(())
-    });
-    assert!(
-        marked.is_some(),
-        "the mark never reached {name}: it read {:?}\nLOGS:\n{}",
-        codes(),
-        home.logs()
-    );
+    if let Err(error) = settled {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
 }
 
-/// Waits until `name`'s program has read exactly `codes` after the probes.
-fn got_exactly(home: &Home, name: &str, codes: &str) {
+/// Waits until `name`'s program has read exactly `codes`. A failure shows
+/// the screen, whose top row says why input was refused.
+fn got_exactly(terminal: &Terminal, home: &Home, name: &str, codes: &str) {
     climon2_test_term::give_up::poll_for(|| (got(home, name) == codes).then_some(()));
-    let read = fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default();
     assert_eq!(
         got(home, name),
         codes,
-        "{name} read {read:?}\nLOGS:\n{}",
+        "what {name} read\nSCREEN:\n{}\nLOGS:\n{}",
+        terminal.screen(),
         home.logs()
     );
 }
@@ -371,6 +321,26 @@ fn the_monitor_needs_a_console_and_a_missing_one_names_its_version() {
     assert!(diagnostic.contains(" (logs: "), "{diagnostic}");
 }
 
+/// #2156: [`WATCHED`] reads its state file while a handle with delete access,
+/// such as the one that renamed it, is still open on it.
+#[test]
+fn a_watched_session_reads_a_state_file_still_open_with_delete_access() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().to_str().unwrap();
+    let script = support::handed::reading(WATCHED);
+    let Some(mut terminal) = support::handed::run(work.path(), &script, &["Alpha", folder]) else {
+        return;
+    };
+    let _held = support::handed::renamed_and_held(work.path(), "Alpha.state", "blocked");
+    let blocked = HostSignal::Osc7501(b"\x1b]7501;state=blocked\x1b\\".to_vec());
+    let reported = terminal.wait_for_host_signals(|signals| signals.contains(&blocked));
+    if let Err(error) = reported {
+        panic!("{error}\n{}", terminal.screen());
+    }
+    fs::write(work.path().join("finish"), "").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+}
+
 /// WINM-13, WINM-14 and WINM-16's exit (Monitor, terminal-facing): with two
 /// sessions running, `c2 m` opens the monitor and lists both; the selector
 /// switches between them, and typed keys, Ctrl+C among them as 0x03, reach
@@ -385,13 +355,13 @@ fn opens_lists_switches_and_types_only_into_the_selected_session(model: HostMode
     let beta = kept(&package, &home, &pwsh, "Beta");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Alpha");
-    keys_flow(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
     terminal.send("ab\x03").unwrap();
-    got_exactly(&home, "Alpha", "97 98 3 ");
+    got_exactly(&terminal, &home, "Alpha", "97 98 3 ");
     select(&mut terminal, &home, "Beta");
-    keys_flow(&mut terminal, &home, "Beta");
+    takes_keys(&mut terminal, &home);
     terminal.send("cd").unwrap();
-    got_exactly(&home, "Beta", "99 100 ");
+    got_exactly(&terminal, &home, "Beta", "99 100 ");
     assert_eq!(got(&home, "Alpha"), "97 98 3 ");
 
     exit_monitor(&mut terminal, &home);
@@ -433,7 +403,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
     kept(&package, &home, &pwsh, "Flood");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Flood");
-    keys_flow(&mut terminal, &home, "Flood");
+    takes_keys(&mut terminal, &home);
     fs::write(work(&home).join("Flood.flood"), b"").unwrap();
     wait(&mut terminal, &home, "tick 5");
     terminal.stop_reading();
@@ -453,7 +423,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
         .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
     top_row_starts(&mut terminal, &home, "Flood");
     terminal.send("ab").unwrap();
-    got_exactly(&home, "Flood", "97 98 ");
+    got_exactly(&terminal, &home, "Flood", "97 98 ");
     // Waits for it: the session's output redraws the screen (#1170).
     top_row_contains(&mut terminal, &home, CONTROLLING);
     let logs = home.logs();

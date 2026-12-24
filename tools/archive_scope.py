@@ -40,6 +40,9 @@ PACKAGING = (
     "xtask/src/release.rs",
     "xtask/src/release/",
     "xtask/src/pe.rs",
+    # What makes the licence texts it holds, and those crates do not ship.
+    "xtask/src/licences.rs",
+    "pins/crate-licences/",
     "crates/climon2-core/src/layout.rs",
     # The release profile, the version every package ships under, the
     # dependencies built into the shipped programs, the toolchain.

@@ -47,6 +47,8 @@ pub(crate) const UPGRADE_HEADERS: [&str; 4] = [
 pub(crate) mod close {
     /// The page is of another build: it reloads itself.
     pub(crate) const RELOAD: u16 = 4000;
+    /// The web monitor stopped.
+    pub(crate) const STOPPED: u16 = 4002;
     /// The browser is not paired, or did not prove that it is.
     pub(crate) const NOT_PAIRED: u16 = 4003;
     /// The web view sent what the protocol does not allow, or not then.
@@ -80,8 +82,10 @@ fn upgrade(minor: u8, values: [&[u8]; 4]) -> Option<Request<()>> {
 /// What one read of a socket came to.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Heard {
-    /// A message. A binary one is heard as no text at all.
+    /// A text message.
     Said(String),
+    /// A binary message.
+    Bytes(Vec<u8>),
     /// A frame that is no message: there may be more to read at once.
     Quiet,
     /// Nothing more for now.
@@ -189,6 +193,18 @@ impl Socket {
         self.wrote(written) && self.flush(stream)
     }
 
+    /// Sends the binary message `bytes`. False when the connection is
+    /// over, and for more than [`MESSAGE_MOST`] bytes, of which nothing is
+    /// written.
+    pub(crate) fn send(&mut self, mut stream: &TcpStream, bytes: Vec<u8>) -> bool {
+        if bytes.len() > MESSAGE_MOST {
+            return false;
+        }
+        // A write is flushed as far as the browser takes it (see `after`).
+        let written = self.context.write(&mut stream, Message::binary(bytes));
+        self.wrote(written)
+    }
+
     /// Closes the socket with `code` and no reason text. False when the
     /// connection is over before the close could be written.
     pub(crate) fn close(&mut self, mut stream: &TcpStream, code: u16) -> bool {
@@ -228,7 +244,7 @@ impl Heard {
     /// Whether the read that gave this may have left more behind it,
     /// held by the socket.
     fn may_be_followed(&self) -> bool {
-        matches!(self, Self::Said(_) | Self::Quiet)
+        matches!(self, Self::Said(_) | Self::Bytes(_) | Self::Quiet)
     }
 
     /// What one read of a socket that still reads messages came to.
@@ -245,7 +261,7 @@ impl Heard {
     fn of(message: Message) -> Self {
         match message {
             Message::Text(text) => Self::Said(text.as_str().to_owned()),
-            Message::Binary(_) => Self::Said(String::new()),
+            Message::Binary(bytes) => Self::Bytes(bytes.to_vec()),
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => Self::Quiet,
             Message::Close(_) => Self::Over,
         }
@@ -385,7 +401,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// A text message is heard as its text, a binary one as no text, and
+    /// A text message is heard as its text, a binary one as its bytes, and
     /// a ping as nothing to act on, which is answered when the socket is
     /// next written. What came with the upgrade request is heard first.
     #[test]
@@ -405,7 +421,8 @@ pub(crate) mod tests {
         let said = |text: &str| Heard::Said(text.to_owned());
         assert_eq!(socket.hear(&monitor), said("early"));
         assert_eq!(heard(&mut socket, &monitor), said("{\"type\":\"sign_in\"}"));
-        assert_eq!(heard(&mut socket, &monitor), said(""));
+        assert_eq!(heard(&mut socket, &monitor), Heard::Bytes(vec![1, 2, 3]));
+        assert!(socket.may_hold_more(), "after a binary message too");
         assert_eq!(heard(&mut socket, &monitor), Heard::Quiet);
         assert_eq!(heard(&mut socket, &monitor), Heard::Quiet);
         assert_eq!(heard(&mut socket, &monitor), said(""));
@@ -559,6 +576,57 @@ pub(crate) mod tests {
         let mut browser = browser(stream);
         assert_eq!(browser.read().unwrap(), Message::text("one"));
         assert_eq!(browser.read().unwrap(), Message::text("two"));
+    }
+
+    /// A binary message is written when it is sent, with nothing more
+    /// asked of the socket: a browser has it though the web monitor says
+    /// nothing after it.
+    #[test]
+    fn a_binary_message_is_written_when_it_is_sent() {
+        let (stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        assert!(socket.send(&monitor, vec![1, 2, 3]));
+        assert!(!socket.unsent());
+        monitor.shutdown(Shutdown::Write).unwrap();
+        // A binary frame of three bytes, whole and unmasked.
+        assert_eq!(rest(&stream), [0x82, 3, 1, 2, 3]);
+    }
+
+    /// WMSG-02 (W4): the web monitor sends a binary message of 65,536
+    /// bytes, as one binary message with exactly those bytes, and none of
+    /// one byte more. Nothing of that one is written, and the connection
+    /// is over. One that the browser does not take yet is kept.
+    #[test]
+    fn wmsg_02_bytes_are_sent_as_one_binary_message_of_65_536_bytes_at_most() {
+        let (stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        let reading = std::thread::spawn(move || {
+            let mut browser = browser(stream);
+            let read = [browser.read().unwrap(), browser.read().unwrap()];
+            (read, rest(browser.get_ref()))
+        });
+        assert!(socket.send(&monitor, vec![0x1b, b'[', b'm', 0xff]));
+        assert!(!socket.unsent());
+        let most: Vec<u8> = (0..MESSAGE_MOST).map(|byte| byte as u8).collect();
+        assert!(socket.send(&monitor, most.clone()));
+        give_up::wait_for("all of it to be written", || {
+            assert!(socket.flush(&monitor));
+            (!socket.unsent()).then_some(())
+        });
+        assert!(!socket.send(&monitor, [&most[..], &[0]].concat()));
+        assert!(!socket.unsent());
+        drop(monitor);
+        let (read, rest) = reading.join().unwrap();
+        let sent = [vec![0x1b, b'[', b'm', 0xff], most];
+        assert_eq!(read, sent.map(Message::binary));
+        assert_eq!(rest, b"");
+
+        let (stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        drop(stream);
+        give_up::wait_for("the write to fail", || {
+            (!socket.send(&monitor, vec![7; MESSAGE_MOST])).then_some(())
+        });
     }
 
     /// WMSG-02 (W4): the web monitor sends a message of 65,536 bytes and

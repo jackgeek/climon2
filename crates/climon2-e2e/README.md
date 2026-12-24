@@ -75,8 +75,9 @@ session that must stay Idle reports `clear` instead, and a scenario with
 several sessions starts the monitor empty, so the first session to appear
 is the initial selection whatever the statuses. Only the restoration
 scenario (`keys_and_resizes_during_a_restoration_reach_no_session`), which
-holds the daemon with its `CLIMON2_DAEMON_HOLD` test hook, also returns
-early in archive mode.
+holds the daemon with its `CLIMON2_DAEMON_HOLD` test hook, and the resize
+scenario (`keys_and_a_prefix_typed_around_a_host_resize_reach_the_session`),
+which holds the interface's clock, also return early in archive mode.
 
 From release two, set `CLIMON2_E2E_PREVIOUS_ARCHIVE` to the actual published
 previous release archive for that platform as well. The compatibility gate starts its real
@@ -184,6 +185,18 @@ the library sent, so a replay or an early Open shows. Ordering uses trigger
 files and observable completion, never sleeps; every peer wait is bounded and
 an expired wait is recorded.
 
+A host's libraries set and check their limits on a clock that stands still
+(`library::host` names one of the host's own in `CLIMON2_CLIENT_CLOCK`,
+#2167), so no limit, the two seconds for a daemon's hello among them, runs
+out because the machine is slow. A scenario that needs a limit to run out
+moves that clock from inside the host: the fake peer's `hold_past` lets a
+limit pass once it holds what the library waits for, its `pause` sets a
+time, and the script's `library_clock` step sets one and waits for the
+library's log to say it kept a deadline there, which shows that the library
+has set the limit when its daemon is a real one, stopped. A release archive's
+library has no hook clock, so there no variable is set and those limits run
+out in real time.
+
 `tests/control.rs` and `tests/control_faults.rs` (#94) drive control and
 display the same way: interactive Open, Acquire, Input, Resize, Ready and
 Focus under the authority the host last drained, against real sessions
@@ -210,7 +223,8 @@ installs, in its own executable home and with the real installer, the
 sibling version folder: this build's other executables with the test-only
 `climon2-second-release` crate's library and session daemon. The library is
 the client library source built with its own release identity and without
-test hooks. The daemon is the daemon library behind a thin main that serves
+the `test-hooks` faults; it has the hook clock alone (`test-clock`), so the
+host's still clock holds for both releases' libraries (#2167). The daemon is the daemon library behind a thin main that serves
 only 0.0.97 and gives its session's command `CLIMON2_SECOND_RELEASE_DAEMON`;
 each test session turns that into its title, so a library relays over
 `title-v1` which release's daemon it is connected to. Each release's CLI
@@ -269,9 +283,9 @@ macOS and run against the final archive by the archive job:
   and `less` in a session: `installed_real_vim_edits_and_saves` and
   `installed_real_less_navigates_and_resizes`.
 
-Until the macOS switch, their twins in `tests/packaged.rs` run too, on
-Linux and macOS. At the switch `packaged.rs` becomes Linux-only and these
-two files are all macOS runs of this crate.
+They are all a pull request runs of this crate on macOS, unless it changes a
+test file only macOS compiles. A push to `main`, a tag and a release also run
+their twins in `tests/packaged.rs` there, with the rest of the crate's tests.
 
 ## Specification mapping
 
@@ -467,6 +481,26 @@ the `Instance` interface, as a monitor does.
 | CTL-07 Contract: once its Yield handed control back to the terminal client, the consumer learns that its Retake was declined | `an_embedding_consumer_learns_that_its_retake_was_declined` |
 | CTL-06 and CTL-07 Contract, a daemon that withholds `yield-v1` by its test hook (test build only): Yield and Retake are refused as unsupported, and the consumer keeps its control | `an_embedding_consumer_keeps_its_control_without_the_family` |
 
+### The monitor yields and takes control (`tests/yielding_monitor.rs`, ADR 0019, #1310)
+
+Each scenario drives the packaged monitor through a terminal, with the
+installed libraries and real session daemons. A session daemon's own
+report of its attachments and controller (`c2 list`) is the proof that
+control was given up or kept.
+
+| Scenario | Named test |
+|---|---|
+| CTL-02 Monitor: choosing another session leaves the first with no attachment and no controller, and keys reach only the session shown; choosing it again takes control of it, and so does choosing a yielded session that another client controlled and left | `ctl_02_switching_away_yields_and_choosing_again_takes_control` |
+| CTL-04 Monitor: a monitor promoted for a session it is not showing yields at once, the selection and the keys stay where they were, and choosing the session later takes control of it | `ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once` |
+| CTL-08 Monitor: an ordinary and a kept session, each left by the monitor that was its only attachment, run on with no controller; the row of the one left still follows its status; both outlive the monitor's exit and can be attached again | `ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor` |
+| CTL-09 Monitor: while another client controls a yielded session, choosing it takes control from that client, which shows that the session is viewed elsewhere | `ctl_09_choosing_a_session_another_client_controls_takes_control_of_it` |
+| CTL-02 Monitor: a confirmed Delete of the session shown lets the selection fall to another session, which the monitor takes control of: one it yielded, and one another client controls, which then shows that the session is viewed elsewhere | `ctl_02_a_selection_that_falls_to_a_session_takes_control_of_it` |
+| CTL-09 Monitor: two monitors show one session; the one whose user chose it last controls it, the other shows the placeholder and takes nothing back whatever is printed or typed, and its take-control key takes it again | `ctl_09_two_monitors_showing_one_session_settle` |
+| CTL-09 Monitor and Fault, a switch away and back before the Yield is answered (the session daemon stopped meanwhile): the monitor shows none of the session's content and delivers no key until the daemon serves the Yield and then the Take control | `ctl_09_a_switch_away_and_back_before_the_yield_is_answered_takes_control` |
+| CTL-09 Monitor and Fault, a switch away and back while the client has no room for the Yield (the session daemon stopped, keys typed until one is refused): the session shows as Acquiring, and once the daemon runs the Yield goes, then the Take control, and keys reach the session | `ctl_09_a_switch_away_and_back_with_no_room_for_the_yield_takes_control` |
+| CTL-09 Monitor (#1913): a session that ends while yielded shows its outcome and its last screen, with what it printed after the yield; one the monitor never controlled shows its outcome and no terminal content | `ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_last_screen` |
+| CTL-10 Monitor and Fault, session daemons that withhold `yield-v1` by their test hook (test build only): switching keeps control in the background, a promotion stays controlled in the background, and choosing either again shows it | `ctl_10_a_daemon_without_the_family_keeps_control_in_the_background` |
+
 ### Clipboard copies (`tests/clipboard.rs`, #476, #1273)
 
 Packaged, against real daemons, with no test hook, so each runs in a test
@@ -508,6 +542,7 @@ records every clipboard store it is asked for.
 | LIB-01 Library (exact-version lookup and one shared load; private-dependency resolution not exercised, releases ship none): both releases installed; with `current`, the working directory, `LD_LIBRARY_PATH` and `DYLD_FALLBACK_LIBRARY_PATH` naming the other release, one process loads each by its exact version folder, in both orders; two instances of each register passively with a session of their own release at the same time, relay the title only their own release's daemon produces, and leave; a second load of each release shares the first, and exactly the two files are loaded once each | `mixed_releases_load_by_exact_version_and_run_side_by_side_whatever_current_cwd_and_search_paths` |
 | LIB-01 Library (exact-release pairing): the second-release fixture's daemon, with its release compiled in, starts no session for a CLI of another release (folder 0.0.98) | `second_release_daemon_serves_only_its_compiled_in_release` |
 | LIB-03 Library, identity separation: beside registered instances of both releases, a create expecting the other release fails `CM1_RELEASE_MISMATCH` without handles, and an Open of the other release's session, served by the other release's daemon, is refused `release_mismatch`, permanently, before any role | `mixed_release_instances_keep_their_own_release_identity_side_by_side` |
+| LIB-03 Library (#2167), test builds only: beside the other release, each release's library waits for a held hello by the clock the test moves: at 1,999 ms it still waits and the late answer opens the connection, at 2,000 ms the Open is rejected `timeout` | `a_held_hello_runs_out_only_on_the_clock_the_test_moves_in_either_release` |
 | LIB-03 Fault, fault containment: `panic:receive`, once per hooked image, cannot reach the second-release fixture's instance, which opens and receives its Initial metadata before the hooked release's instance is submitted; that instance then fails (`internal_error`) and the second-release fixture's instance leaves | `a_fault_in_one_release_never_reaches_the_other_releases_instances` |
 
 ### Session continuity (plan section 6.1)
@@ -540,6 +575,17 @@ records every clipboard store it is asked for.
 | Behaviour | Test |
 |---|---|
 | Story 61 Contract, with a real session daemon: copies made from restorations the monitor library gives before, while and after a session writes, each fed the presentation after it, paint what the library's own model paints after every step: Displays cut inside sequences and characters, a resize between that supersedes the copies, and the view frozen at the command's end | `copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints` |
+| CTL-05 Contract, with a real session daemon (#1919): a key typed before the monitor hears of a resize's restoration, one typed while it is on its way and one typed once it takes input reach the session in order, each once | `keys_typed_around_a_resize_reach_the_session_in_order_and_once` |
+
+### Several shown sessions at once (`tests/holders_library.rs`, #1314)
+
+| Behaviour | Test |
+|---|---|
+| Contract, with real session daemons: two holders on two sessions, each session with its own view's size and keys; an automatic return to a session another holder shows takes nothing from it: the holder that came back gives up its own session and shows the placeholder that says the session is not controlled here (#1369) | `two_holders_show_two_sessions_and_a_return_takes_neither` |
+| #1369 Contract, with real session daemons: a session goes back to the holder that held it before and still has it selected, when the holder that took it chooses another session and when it parts, among three holders in order, at that holder's size and in the control period the monitor already had; with no such holder it is given up | `a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period` |
+| #1368 Contract, with real session daemons: a choice takes the session another holder shows, at the choosing view's size and in the control period the monitor already had; the holder that lost it shows the placeholder that says it is viewed elsewhere, and what is typed there reaches no session; the session the choosing view showed before is given up; Take control takes it back the same way, once | `a_choice_takes_a_session_from_another_holder_in_the_same_control_period` |
+| ADR 0019, #1137 Contract, with real session daemons: an automatic return takes back a session nobody controlled since, and leaves one another client controlled free, with the placeholder, until an explicit choice | `an_automatic_return_takes_back_only_what_nobody_controlled_since` |
+| ADR 0019, #1314 Contract, with real session daemons: an automatic return while the client has no room for the Yield (the session daemon stopped, keys submitted until one is refused) controls the session once the daemon runs, and keys reach it | `an_automatic_return_with_no_room_for_the_yield_takes_the_session_back` |
 
 ### Monitor (#74, spec #73)
 
@@ -588,6 +634,7 @@ earlier run would, so they open on the empty state.
 | INP-02 (Escape) a cursor key split right after its Escape or after its introducer never closes the large sessions drawer or a dialog; a lone Escape closes it when the next key arrives; Escape then a key in one read closes it and the key reaches the session (many frames: only the title itself is checked afterwards) | `split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both` |
 | Spec #73 exit (owner decisions on #109 and #118) a stuck session's unanswered key, read with prefix+x, holds exit no longer than the operation deadline inside the shutdown deadline; EXT-02 and EXT-04 its connection failing during shutdown, no Leave confirmed, exits 125 naming the session | `a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline` |
 | EXT-01, EXT-03 (orderly exit), EXT-04 (#118) prefix+x leaves a passive and a controlling client on one path, each kind of evidence logged alone; 0, host restored and root-cleared, nothing printed | `exit_leaves_every_client_and_records_each_kind_of_evidence_alone` |
+| EXT-04 Fault (#2143; hooked library `hold-receive:`) the daemon drops a client and the monitor quits before the client has read that: 0, nothing printed, the Leave logged as not required, never as confirmed | `a_client_dropped_before_the_monitor_quits_does_not_fail_the_exit` |
 | EXT-02, LIB-06 (#118) an unanswered Leave stalls past the deadline, which runs on a clock the test moves (#1224); `Exiting: waiting for 1 session`; repeated prefix+x and signals restart nothing and reach no shell; restored and cleared, then a 125 fail-stop naming what is unconfirmed | `a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated` |
 | EXT-02, LIB-06 Fault, EXT-03 Fault (#118; hooked) unconfirmed worker cleanup and destroy, a discovery pass that never ends: 125 fail-stop naming them; a host release that never ends: 125 after `final_host_ms`, never restored | `unconfirmed_worker_cleanup_fail_stops_without_claiming_it`, `debug_hook_stalled_discovery_fail_stops_at_the_deadline`, `debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance` |
 | LIB-06 Fault (#118; hooked library `abort:receive`) a native abort ends the whole disposable monitor, 134 | `a_native_abort_in_a_client_library_ends_the_whole_monitor` |
@@ -597,7 +644,7 @@ earlier run would, so they open on the empty state.
 | COM-04 (Fault; #1281) with `chunk_bytes` as large as `request_bytes`, a paste of a full chunk is cut to fit with the request's cost: its first chunk arrives and the session stays open to typing | `a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit` |
 | INP-04 (Fault) revocation, a new restoration and a too-small host in the middle of a paste, and revocation with a prefix pending, discard the rest and the prefix; after the restoration (once ready) and the too-small host (at once) the application gets the end marker (owner decision on #111) | `a_target_change_discards_the_rest_of_a_paste_and_a_pending_prefix` |
 | INP-04 (Fault: disconnect) the selected session's daemon killed with a prefix pending discards the prefix; the next key is no exit and reaches no other session | `a_disconnect_discards_a_pending_prefix` |
-| REC-01 (Fault: transport loss), REC-02 (Fault), COM-03, COM-05, DSC-05 (#116) a fake daemon's lost connection keeps its history read-only under exactly `Reconnecting...` while the retry is scheduled and while it runs; the reconnect shows the placeholder and the new client was sent nothing but its Leave | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` |
+| REC-01 (Fault: transport loss), REC-02 (Fault), COM-03, COM-05, DSC-05 (#116) a fake daemon's lost connection keeps its history read-only under exactly `Reconnecting...` while the retry is scheduled and while it runs; the reconnect shows the placeholder and the new client was sent nothing but its Leave | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_the_reconnect_takes_control` |
 | REC-02, REC-01, HDL-01, COM-06, DSC-05 (#116) a killed daemon's history read-only under `Reconnecting...`, then `Session no longer exists` with retries stopped, the wheel scrolling it; `c2 kill` leaves a final row selectable read-only with no content, never retried; discovery continues | `killed_and_ended_sessions_stay_read_only_and_are_never_retried` |
 | REC-01 (Fault: missing library, repaired installation, permanent rejection, backoff with jitter and cap), LIB-02, DSC-05 (Fault) (#116) | `failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good` |
 | REC-01 (Fault: contained panic), LIB-05 (#116; hooked only) | `a_contained_panic_is_retried_on_its_own_row` |
@@ -617,10 +664,10 @@ earlier run would, so they open on the empty state.
 | TRM-06 (owner decision on #112) labels that fit exactly are whole, one cell longer truncated with `…`, wide and combining text cell-safe, an empty title keeping the latest, a status change moving nothing | `overflowing_titles_are_truncated_statically_with_an_ellipsis` |
 | TRM-01 (#108's note on #112) underline styles, cursor shape, blink and visibility, the 1049 alternate screen and a synchronized update spanning two writes reach the host | `underline_styles_cursor_styles_screens_and_synchronized_updates_reach_the_host` |
 | TRM-04 resizes to a narrower host, a too-small one and back under continuous output show only coherent frames, and the session gets every size sent and none while too small | `resizes_under_continuous_output_show_only_coherent_frames` |
-| DEL-01, DEL-02 (#117; Remove for a gone session, owner decision on #116) default Cancel, no leak, nothing sent on cancel; a confirmed Kill removes only its session after its daemon ended, logs kept; a non-acquiring fallback; a gone session only removed and its stale metadata never listed again | `delete_terminates_or_removes_only_the_confirmed_session` |
+| DEL-01, DEL-02 (#117; Remove for a gone session, owner decision on #116) default Cancel, no leak, nothing sent on cancel; a confirmed Kill removes only its session after its daemon ended, logs kept; a fallback that takes control (owner decision, 2026-12-22); a gone session only removed and its stale metadata never listed again | `delete_terminates_or_removes_only_the_confirmed_session` |
 | INP-01, NOT-03 (Delete-dialog cases, owner decision on #117) prefix+s and prefix+? inert, prefix+j cancels and jumps, prefix+x exits; cancelling Delete never acknowledges | `inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits` |
 | DEL-01, DEL-02 (Fault, #117) a held Kill sent once, a repeated Delete opening nothing, other sessions usable; a refused Kill keeps its row with why | `a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why` |
-| DEL-02 (Fault, #117) a lost Kill never resent, the passive client learning the outcome, the row kept until the held Leave is answered, a fallback never sent Acquire, no rediscovery of a still-answering daemon | `a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup` |
+| DEL-02 (Fault, #117) a lost Kill never resent, the passive client learning the outcome, the row kept until the held Leave is answered, a fallback sent one Acquire, no rediscovery of a still-answering daemon | `a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup` |
 | DEL-01, DEL-02 (Fault, #117) a session ending while asked offers Remove for the same session through a reorder; no Kill; removal after its held Leave | `a_session_ending_while_asked_is_only_removed_after_its_cleanup` |
 | DEL-01 (Fault, #117) a dialog whose never-connected row discovery drops closes, retargeting nothing; EXT-02 (Monitor, Fault, #118) that row's client, still waiting for its Open at prefix+x, fail-stops at the deadline with 125 naming it | `a_dialog_whose_row_is_dropped_closes_without_retargeting` |
 
@@ -675,6 +722,14 @@ macOS. The monitor-link scenarios are
 | SEC-06 Pair: only the pinned key links, wherever the relay is; an impostor at the remembered address changes nothing | `tests/security.rs`: `sec_06_only_the_pinned_key_links_wherever_the_relay_is` |
 | ADV-02 Pair: each advertised session carries what it ran and nothing private, read by a stand-in hub monitor on a clock that stands still | `tests/advertisement.rs`: `adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private` |
 | LOSS-02 and AUTH-04 Pair: the upgrade restart leaves each session to its succession, and the hub monitor links again without a PIN | `tests/upgrade.rs`: `loss_02_the_upgrade_restart_leaves_each_session_to_its_succession` |
+| LOSS-02 Pair and Fault (ADR 0019, #1312): a relay yields the session it controls for the hub monitor, once, before it leaves it at a lost link, and the session has no controller through the gap | `tests/loss.rs`: `loss_02_a_relay_yields_the_session_it_controls_before_it_leaves_it` |
+| LOSS-02 Pair, the upgrade restart (ADR 0019, #1312): a session the hub monitor shows and controls at the restart is yielded and goes back to its local attachment, which keeps it until the hub monitor links again and takes it once more | `tests/upgrade.rs`: `loss_02_the_upgrade_restart_hands_the_session_shown_back_to_its_attachment`; Windows: `climon2-cli`'s `tests/upgrade_windows.rs`, the same name |
+| STR-11 Pair (ADR 0019, #1312): the hub monitor yields a remote session it stops showing, keys reach only the session shown, and choosing it again takes control | `tests/yielding_link.rs`: `a_remote_session_the_hub_monitor_stops_showing_is_yielded` |
+| STR-12 Pair (#1913, #1312): a remote session that ends while yielded shows its outcome and its last screen | `tests/yielding_link.rs`: `a_remote_session_that_ends_while_yielded_shows_its_last_screen` |
+| STR-11 and LOSS-02 Relay (ADR 0019, #1312), a packaged relay, a real session daemon and stand-in hub monitors: without the link capability the relay sends no Yield; with it a Retake by the period held is granted, also after a link lost while controlling and while a local monitor holds a passive connection that a Leave alone would promote, and one by a period no longer the latest is declined | `tests/relay_limits.rs`: `a_retake_across_a_link_is_granted_only_while_no_period_started_since` |
+| LIM-15 Pair and Fault (#2127, ADR 0019): the hub monitor controls a session whose stream falls behind while both it and a local monitor watching another session are stopped; the relay yields the session before it leaves it, so the local monitor's passive connection is not promoted and the session has no attachment and no controller, which a relay that only logged a Yield would not leave it in; resumed, the hub monitor reopens the stream and takes control again | `tests/behind_yields.rs`: `lim_15_a_controlled_stream_that_falls_behind_is_yielded_before_it_is_left` |
+| LIM-15 Relay and Fault (#2127), a packaged relay, a real session daemon and stand-in hub monitors: without the link capability a stream that falls behind is only left; with it the session is yielded first, so a Retake by the period held is granted on the next stream though a local monitor held a passive connection, and declined once a local monitor took control meanwhile, which keeps it | `tests/behind_yields.rs`: `lim_15_a_retake_after_a_stream_fell_behind_is_granted_only_if_nobody_took_control` |
+| LIM-15 Pair and Fault (#2139), a packaged relay, a real session daemon and the monitor library as the hub monitor in the test's process, its one holder a holder that retakes: the session it controls is yielded as its stream falls behind, and it controls it again once the stream is open again, with nobody asking; after a second fall, with a local monitor taking control meanwhile, its Retake is declined, the local monitor keeps control and the holder shows the placeholder | `tests/behind_yields.rs`: `lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_control` |
 | PAIR-07 Pair: a hub monitor stopped by Ctrl+C before its first link never says paired and remembers nothing; the relay consumed the invitation and keeps it | `tests/pair.rs`: `pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay` |
 
 ### Deliberately reused preceding boundary evidence

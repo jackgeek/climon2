@@ -1,6 +1,7 @@
-# xterm.js 6.0.0 and its fit addon 0.11.0 (ADR 0021): the only code in the web
-# monitor's page that climon2 did not write. They are the npm packages
-# @xterm/xterm and @xterm/addon-fit, whose versions and package hashes
+# xterm.js 6.0.0, its fit addon 0.11.0 and its unicode11 addon 0.9.0 (ADR
+# 0021): the only code in the web monitor's page that climon2 did not write.
+# They are the npm packages @xterm/xterm, @xterm/addon-fit and
+# @xterm/addon-unicode11, whose versions and package hashes
 # crates/climon2-web/page/bun.lock locks. Each `file` line is a path below
 # node_modules and its SHA-256 in lowercase hex. The page's build
 # (crates/climon2-web/page/build.ts) puts no file of another package into the
@@ -12,3 +13,5 @@ file @xterm/xterm/css/xterm.css 854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f2
 file @xterm/xterm/LICENSE b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd
 file @xterm/addon-fit/lib/addon-fit.mjs 2d87e1bddc73be9111de8beee5370c3bb7aac9c94e18e6f245f02ca741ef1769
 file @xterm/addon-fit/LICENSE e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f
+file @xterm/addon-unicode11/lib/addon-unicode11.mjs 37bb2d573c615661c875398be2a3497e02bd21d7202a5d1159f6ab70a8cfc2f2
+file @xterm/addon-unicode11/LICENSE e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f

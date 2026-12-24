@@ -97,7 +97,7 @@ impl Uses {
         }
         self.judged = second;
         let ends = |paired: &Paired| paired.ended(self.life, now.wall) && !self.has(paired);
-        let ended = browsers::end(&self.folder, ends);
+        let ended = browsers::end(&self.folder, &mut crate::lock::briefly(), ends);
         let failed = ended.as_ref().err();
         if let (Some(error), false) = (failed, self.failing) {
             records::ended_not_removed(error);

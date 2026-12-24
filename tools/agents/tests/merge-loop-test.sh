@@ -35,7 +35,16 @@ case $args in
   *) echo "fake gh: unexpected: $args" >&2; exit 1 ;;
 esac
 GH
-  chmod +x "$d/agents/land.sh" "$d/bin/gh"
+  # feature-macos.sh has tests of its own; here it prints $FIX/macos, when
+  # there is one, and fails as a report does.
+  cat > "$d/agents/feature-macos.sh" <<'MACOS'
+#!/usr/bin/env bash
+echo "feature-macos $*" >> "$FIX/macos-calls"
+[ -e "$FIX/macos" ] || exit 0
+cat "$FIX/macos"
+exit 1
+MACOS
+  chmod +x "$d/agents/land.sh" "$d/agents/feature-macos.sh" "$d/bin/gh"
   printf '%s\n' '# comment' '#13 held' 11 12 > "$d/coord/merge-main.txt"
   # 11 and 12 are drafts up to date with main; each has one push run, which
   # selected no gate.
@@ -110,6 +119,21 @@ check "and names the pull request" "#11: main does not merge in cleanly" "$out"
 check "and is reported once per head" $'11\taaa' "$(cat "$d/coord/merge-loop.reported")"
 run_loop "$d" --once
 check "a reported head holds the queue" "0:" "$code:$acts"
+rm -rf "$d"
+
+# #1940: every pass reads the feature branches' macOS runs.
+d=$(setup)
+: > "$d/coord/merge-main.txt"
+run_loop "$d" --dry-run
+check "dry run: the macOS runs are read without acting" "0:feature-macos --dry-run" "$code:$(cat "$d/fix/macos-calls")"
+rm "$d/fix/macos-calls"
+run_loop "$d" --once
+check "a pass with no macOS failure ends quietly" "0::feature-macos " "$code:$out:$(cat "$d/fix/macos-calls")"
+printf '%s\n' 'feature/web-monitor: macOS failure after the merge of abcdef012: Scenarios / macos-15' '  https://example/runs/7' > "$d/fix/macos"
+run_loop "$d" --once
+check "a macOS failure on a feature branch wakes the coordinator" 1 "$code"
+check "with the reporter's lines" "$(cat "$d/fix/macos")" "$out"
+check "and one line in the log" 1 "$(grep -c 'feature/web-monitor: macOS failure after the merge of abcdef012: Scenarios / macos-15 (reported)$' "$d/coord/merge-loop.log")"
 rm -rf "$d"
 
 [ "$failures" -eq 0 ] && echo "all passed" || { echo "$failures failed"; exit 1; }

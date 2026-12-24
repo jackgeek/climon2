@@ -38,11 +38,12 @@ pub(crate) enum Live {
     Superseded,
 }
 
-/// Whether a consumer keeps a copy of the model, and what it is to hear
-/// next.
+/// Whether a consumer follows the model, with a copy of it or to hear when
+/// one can be made, and what it is to hear next.
 #[derive(Debug, Default)]
 pub(super) struct Presenting {
-    /// A restoration was made, and nothing has superseded it since.
+    /// A restoration was made, or refused as too large, and nothing has
+    /// superseded it since.
     copied: bool,
     live: Option<Live>,
 }
@@ -70,9 +71,12 @@ impl Presenting {
 impl Terminal {
     /// A restoration of the model within `budget` bytes, after which the
     /// bytes the model takes are offered ([`Terminal::take_live`]) until a
-    /// change of another kind supersedes it.
+    /// change of another kind supersedes it. They are offered after one
+    /// that is too large too: by them, or by what supersedes it, the
+    /// consumer knows when another may be made.
     pub(crate) fn restoration(&mut self, budget: usize) -> Result<Restoration, Unrestored> {
         let model = self.model.as_mut().ok_or(Unrestored::Nothing)?;
+        self.presenting.copied = true;
         let redraw = model
             .restoration(budget)
             .map_err(|too| Unrestored::TooLarge {
@@ -80,7 +84,6 @@ impl Terminal {
                 budget: too.budget,
             })?;
         let geometry = model.geometry();
-        self.presenting.copied = true;
         Ok(Restoration {
             cols: geometry.cols(),
             rows: geometry.rows(),
@@ -261,23 +264,42 @@ mod tests {
         assert!(cut.bytes.len() < whole.bytes.len());
     }
 
-    /// A screen over the budget makes no restoration, says what it needs, and
-    /// starts no copy: the bytes after it are not offered.
+    /// A screen over the budget makes no restoration and says what it needs.
+    /// The model is followed from then on as after one that was made, so
+    /// that the consumer hears when to ask again: the bytes that may have
+    /// changed the screen's size are offered.
     #[test]
-    fn a_screen_over_the_budget_is_not_restored_and_starts_no_copy() {
+    fn a_screen_over_the_budget_is_not_restored_and_is_followed_all_the_same() {
         let mut terminal = restored(b"text");
         let needed = terminal.restoration(usize::MAX).unwrap().bytes.len();
         let mut terminal = restored(b"text");
-        assert_eq!(
-            terminal.restoration(needed - 1),
-            Err(Unrestored::TooLarge {
-                needed,
-                budget: needed - 1
-            })
-        );
-        assert_eq!(displayed(&mut terminal, b"more"), None);
+        let refused = Err(Unrestored::TooLarge {
+            needed,
+            budget: needed - 1,
+        });
+        assert_eq!(terminal.restoration(needed - 1), refused);
+        assert_eq!(terminal.take_live(), None, "a refusal is no news");
+        let live = displayed(&mut terminal, b"\x1b[2J");
+        assert_eq!(live, Some(Live::Bytes(b"\x1b[2J".to_vec())));
+        assert!(terminal.restoration(needed - 1).is_ok(), "it fits again");
         let mut terminal = restored(b"text");
         assert!(terminal.restoration(needed).is_ok(), "exactly the budget");
+    }
+
+    /// A screen that was too large while the session took a new size is
+    /// heard of once it has that size, as is one of a new control period.
+    #[test]
+    fn a_refused_restoration_is_superseded_by_the_screen_that_replaces_it() {
+        let mut parser = Parser::new();
+        let mut terminal = restored(b"old size");
+        let next = authority(2, 4);
+        terminal.present(&mut parser, Presentation::Geometry(geometry(12, 4)));
+        assert!(terminal.restoration(1).is_err());
+        terminal.present(&mut parser, Presentation::Begin(next, geometry(12, 4)));
+        assert_eq!(displayed(&mut terminal, b"new"), None, "staged");
+        terminal.present(&mut parser, Presentation::Complete);
+        assert_eq!(terminal.take_live(), Some(Live::Superseded));
+        assert_eq!(displayed(&mut terminal, b"x"), None, "superseded once");
     }
 
     /// A terminal with no model has nothing to restore.

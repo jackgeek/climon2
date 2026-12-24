@@ -11,8 +11,8 @@
 //!   of the metadata's fields;
 //! - `hello`: the reply (`{"json": ...}` merged over a valid revision-1
 //!   reply, less the members `without` names, or `{"frame": action}`, sent
-//!   once the file `after` names exists, if it names one), or `"close"` or
-//!   `"hold"`;
+//!   once the file `after` names exists, if it names one), or `"close"`,
+//!   `"hold"` or `{"hold_past": n}`;
 //! - `open` and `leave`: the actions after the library's Open, and after
 //!   each Leave; `leaves`, a list of action lists, overrides `leave` for the
 //!   first Leaves in turn, as `<kind>_each` does for any other request
@@ -51,9 +51,12 @@
 //! library's read meets a reset, as a daemon closing on a request it never
 //! read gives it, #292; recorded as `reset_expired` if none arrive), or
 //! `"hold"` (stop answering; keep the connection until the library closes
-//! it).
+//! it), or `{"hold_past": n}` (the same, and let `n` milliseconds pass on the
+//! library's clock, so that a limit of `n` the library set before it sent
+//! what it now waits on runs out, #2167; a release archive's library has no
+//! hook clock, and waits that long itself).
 
-use super::abi::hex;
+use super::{abi::hex, clock};
 use climon2_core::{
     protocol::{self, HelloRequest},
     wire::{FrameLimit, read_frame},
@@ -298,6 +301,7 @@ impl Serving {
         match &reply {
             Value::String(word) if word == "close" => Next::Close,
             Value::String(word) if word == "hold" => Next::Hold,
+            Value::Object(held) if held.contains_key("hold_past") => hold_past(&reply),
             Value::Object(reply) if reply.contains_key("frame") => {
                 self.act(stream, &reply["frame"])
             }
@@ -415,6 +419,9 @@ impl Serving {
                     self.pause(pause);
                     return Next::Continue;
                 }
+                if action.get("hold_past").is_some() {
+                    return hold_past(action);
+                }
                 let bytes = self.bytes(action);
                 self.write(stream, &bytes)
             }
@@ -480,10 +487,7 @@ impl Serving {
         if let Some(path) = pause["after"].as_str() {
             self.wait(path);
         }
-        if let Some(clock) = std::env::var_os(CLIENT_CLOCK) {
-            let until = pause["until_ms"].as_u64().expect("a time");
-            set_clock(Path::new(&clock), until);
-        }
+        clock::set(pause["until_ms"].as_u64().expect("a time"));
         if let Some(mark) = pause["hold"].as_str() {
             release_timing::hold(mark);
         }
@@ -550,15 +554,11 @@ fn unread(stream: &UnixStream) -> bool {
     climon2_fixtures::readable(stream.as_raw_fd())
 }
 
-/// The variable naming the file of the library's hook clock.
-const CLIENT_CLOCK: &str = "CLIMON2_CLIENT_CLOCK";
-
-/// Stands the hook clock of `file` still `millis` past its origin, the
-/// file replaced whole so that no reading finds it half written.
-fn set_clock(file: &Path, millis: u64) {
-    let staged = file.with_extension("staged");
-    fs::write(&staged, format!("={millis}")).expect("the clock is written");
-    fs::rename(&staged, file).expect("the clock is set");
+/// Lets the library's time pass a limit of `hold_past` milliseconds, and
+/// answers nothing more.
+fn hold_past(held: &Value) -> Next {
+    clock::pass(held["hold_past"].as_u64().expect("milliseconds"));
+    Next::Hold
 }
 
 /// Waits, bounded, for `path` to exist: whether it does.

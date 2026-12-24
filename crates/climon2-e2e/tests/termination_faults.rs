@@ -479,7 +479,7 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
         ),
         indeterminate(
             "held",
-            killed(vec![json!("hold")]),
+            killed(vec![json!({ "hold_past": 300 })]),
             json!({ "limits": { "kill_ms": 300 } }),
             library("timeout"),
         ),
@@ -555,7 +555,7 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
         ),
         refused(
             "silent",
-            json!({ "hello": "hold" }),
+            json!({ "hello": { "hold_past": 300 } }),
             json!({ "limits": { "kill_ms": 300 } }),
             library("timeout"),
             RETRY_PASSIVE,
@@ -586,7 +586,7 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
         Case {
             name: "second",
             steps: submitted(
-                killed(vec![json!("hold")]),
+                killed(vec![json!({ "hold_past": 1000 })]),
                 json!({ "limits": { "kill_ms": 1000 } }),
                 &[kill(1, &[]), kill(2, &[])],
             ),
@@ -734,7 +734,7 @@ fn installed_library_keeps_an_opened_role_through_each_kill_failure() {
         },
         Alongside {
             name: "late",
-            auxiliary: killed(vec![json!("hold")]),
+            auxiliary: killed(vec![json!({ "hold_past": 300 })]),
             startup: fast.clone(),
             kills: vec![kill(2, &[])],
             answers: vec![Expect::Answer(
@@ -832,7 +832,7 @@ fn installed_library_keeps_an_opened_role_through_each_kill_failure() {
         },
         Alongside {
             name: "second",
-            auxiliary: killed(vec![json!("hold")]),
+            auxiliary: killed(vec![json!({ "hold_past": 300 })]),
             startup: fast,
             kills: vec![kill(2, &[]), kill(3, &[])],
             answers: vec![

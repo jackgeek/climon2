@@ -311,7 +311,7 @@ impl Terminal {
     pub fn wait_for_output_blocked(&self) -> io::Result<()> {
         let room = buffer_size(&self.output)?;
         let waited = crate::give_up::poll_for(|| match unread(&self.output) {
-            Ok(unread) => (unread >= room).then_some(Ok(())),
+            Ok(unread) => (self.parked() && unread >= room).then_some(Ok(())),
             Err(error) => Some(Err(error)),
         });
         waited.unwrap_or_else(|| {

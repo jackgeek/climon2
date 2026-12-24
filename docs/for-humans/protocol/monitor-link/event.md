@@ -1,6 +1,6 @@
-# Event — `0x81` to `0x90`
+# Event — `0x81` to `0x91`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517) and rewritten in place, before any release, by [#1273](https://github.com/jackgeek/climon2/issues/1273): a notice or a pulled copy's bytes, with the Clipboard result that answers a pull. Annotations `0x90` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the relay forwards it unchanged and the hub monitor checks each one against the annotations limits before it reads it ([#862](https://github.com/jackgeek/climon2/issues/862)).**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517) and rewritten in place, before any release, by [#1273](https://github.com/jackgeek/climon2/issues/1273): a notice or a pulled copy's bytes, with the Clipboard result that answers a pull. Annotations `0x90` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the relay forwards it unchanged and the hub monitor checks each one against the annotations limits before it reads it ([#862](https://github.com/jackgeek/climon2/issues/862)). Last screen begin `0x91` and the results of Yield and Retake are added by [#1312](https://github.com/jackgeek/climon2/issues/1312) under the `yield-v1` link capability.**
 The [relay](../../../../GLOSSARY.md#monitor-links) sends one client interface
 [event](../TERMS.md#event) on a
 [session stream](../../../../GLOSSARY.md#monitor-links), exactly as the
@@ -58,6 +58,7 @@ A union is encoded as its active member alone.
 | `0x8e` | [Diagnostic](../monitor-client/event-diagnostic.md) | `error`. |
 | `0x8f` | [Clipboard copy](../monitor-client/event-clipboard.md) | Kind `u32`, copy number `u64`, size `u64`, copied `bytes`. A field the kind does not name is zero or empty. |
 | `0x90` | [Annotations](../monitor-client/event-annotations.md) | Colour `u32`, then name and note, each as Optional text. |
+| `0x91` | [Last screen begin](../monitor-client/event-last-screen.md) | Period `u64`, restoration ID `u64`, Geometry. Only with the [`yield-v1`](README.md#capabilities) link capability in use. |
 
 ### Response results
 
@@ -71,9 +72,9 @@ states. Each member is encoded as:
 | None | Nothing. |
 | Opened | Connection ID 16 bytes, selected `tokens`. |
 | Accepted bytes | `u32`. |
-| Authority result | Changed `u8`, period `u64`, restoration ID `u64`. |
+| Authority result | Changed `u8`, period `u64`, restoration ID `u64`. A granted Retake's result, `CM1_RETAKEN`, uses it too; a declined one, `CM1_RETAKE_DECLINED`, has no member. |
 | Flag result | Changed `u8`, value `u8`, accepted bytes `u32`. |
-| Changed | `u8`. Set annotations' result, `CM1_ANNOTATIONS_RESULT`, uses it too. |
+| Changed | `u8`. Set annotations' result, `CM1_ANNOTATIONS_RESULT`, and Yield's, `CM1_YIELDED`, use it too. |
 | Attachment detached | `u8`. |
 | Termination | Optional command, cleanup `u32`. |
 | Known final | Command result. |
@@ -157,6 +158,24 @@ generation 3: kind 1, copy number 3, size 5, and no bytes.
   the family, and the hub monitor selects it with no size condition. A
   session's annotations are unavailable only when its daemon lacks the
   family.
+- With the [`yield-v1`](README.md#capabilities) link capability in use,
+  the results of Yield and Retake cross as ordinary Responses, and a
+  [last screen](../monitor-client/event-last-screen.md) crosses as
+  ordinary events: Last screen begin `0x91`, then Display and Restoration
+  complete under its IDs. Without it in use, the relay sends none of them,
+  and one that arrives is an unknown tag or an unknown result tag: a
+  [protocol violation](README.md#protocol-violations) that ends the link.
+- The hub monitor checks a last screen as the client library does. It
+  takes a Last screen begin once on a stream, and only on a stream whose
+  Open selected the `yield-v1` family. Any other is a
+  [stream violation](README.md#protocol-violations), and so is an answer
+  to Open that selects the `yield-v1` family when the hub monitor's Open
+  did not ask for it. A last screen grants
+  nothing: the hub monitor shows it read-only, ignores one for a session it
+  controls, and bounds it by its own memory limits, as for a local session.
+- A relay may show a hub monitor a false last screen of its own session,
+  or none, as it may lie about that session's display. Neither can be
+  detected, and the threat model allows both.
 - A relay may lie about its own sessions' annotations, or drop a change,
   and nothing else. Neither can be detected, and the threat model allows
   both.
@@ -168,4 +187,6 @@ generation 3: kind 1, copy number 3, size 5, and no bytes.
 Owned by [#195](https://github.com/jackgeek/climon2/issues/195) for what is
 carried and [#480](https://github.com/jackgeek/climon2/issues/480) for the
 encoding. [#616](https://github.com/jackgeek/climon2/issues/616) owns
-Annotations on a link.
+Annotations on a link, and
+[#1312](https://github.com/jackgeek/climon2/issues/1312) Yield, Retake and
+the last screen.

@@ -8,6 +8,8 @@
 //! installing with `install.ps1` is the Windows Archive job's (#329).
 /// The large sessions drawer as a host shows it (#858).
 pub mod drawer;
+/// The files a test hands to a session program (#2156).
+pub mod handed;
 /// A hub monitor paired with link peer stand-ins (#549).
 pub mod hub;
 /// A packaged relay in a home of its own, for the Pair layer (#550).
@@ -29,7 +31,9 @@ use climon2_test_term::{ConPty, Terminal, end_process, give_up, local_app_data};
 use portable_pty::CommandBuilder;
 use std::{
     cell::RefCell,
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -242,6 +246,37 @@ impl Home {
             .collect()
     }
 
+    /// Starts a kept session with `c2 exec --detached`, run by the product
+    /// `c2` names: `pwsh` running `script` with `arguments`. Its id.
+    ///
+    /// In a test build the start has as long as it needs: every limit on it
+    /// runs on a clock standing still ([`give_up::session_limits`]). A
+    /// release archive reads no such clock, so there the product's five real
+    /// seconds hold (#2113). It logs its start's steps only when asked, so
+    /// it is asked, as a test build logs them unasked: the logs of a start
+    /// that failed then say which step it had reached, and when.
+    pub fn detached(&self, c2: &Path, pwsh: &Path, script: &Path, arguments: &[&OsStr]) -> String {
+        let output = climon2_test_term::process_outside_any_session(&mut Command::new(c2))
+            .args(["exec", "--detached"])
+            .arg(pwsh)
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(script)
+            .args(arguments)
+            .env("CLIMON2_HOME", self.home())
+            .env("LOCALAPPDATA", self.local())
+            .env("CLIMON2_LOG", "trace")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", self.logs());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
     /// `pwsh` with the shell profile's start-up, prompt `prompt`, no line
     /// predictions and no saved history, with the package on `PATH`.
     pub fn pwsh(&self, package: &Package, pwsh: &Path, prompt: &str) -> CommandBuilder {
@@ -291,6 +326,9 @@ impl Drop for Home {
             // What the home's relay and monitors logged goes with the
             // failure: a hosted runner keeps nothing else of it (#1116).
             eprintln!("{}", failed_logs(&home));
+        }
+        if std::thread::panicking() {
+            eprint!("{}", handed::refused(&self.0.path().join("work")));
         }
         for session in self.sessions() {
             if process::is_same_daemon(&session).unwrap_or(false) {

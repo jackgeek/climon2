@@ -8,6 +8,10 @@ pub(super) const LIVE_LIMIT: usize = 16 * 1024 * 1024;
 const RESTORE_WINDOW: usize = 1024 * 1024;
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
 const RESTORE_RATE: usize = 4 * 1024 * 1024;
+/// What a session's last screen (#1913) and the output already queued for
+/// its connection may come to together: half the live queue limit, so its
+/// frames always fit the connection's write window.
+const LAST_SCREEN_LIMIT: usize = LIVE_LIMIT / 2;
 /// The terminal bytes one Display carries at most.
 pub(super) const DISPLAY_CHUNK: usize = 65_535;
 
@@ -231,6 +235,17 @@ impl Delivery {
             .is_some_and(|granted| granted.restoration.is_some())
     }
 
+    /// Work the session loop looks at every tick: a restoration in
+    /// progress or awaiting `Ready` under its deadline, or a host resize
+    /// to present.
+    pub fn timed(&self) -> bool {
+        self.resized.is_some()
+            || self
+                .granted
+                .as_ref()
+                .is_some_and(|granted| granted.awaiting_ready.is_some() || self.restoring())
+    }
+
     /// The authority whose restoration deadline (section 1.10) passed
     /// without `Ready` by `now` on the turn clock.
     pub fn expired(&self, now: Duration) -> Option<Authority> {
@@ -244,6 +259,12 @@ impl Delivery {
 fn deadline(started: Duration, prefix_bytes: usize) -> Duration {
     let allowance = Duration::from_secs((prefix_bytes / RESTORE_RATE) as u64);
     started + RESTORE_TIMEOUT + allowance
+}
+
+/// Whether a last screen that brings a connection's queue to `bytes` is
+/// sent: up to [`LAST_SCREEN_LIMIT`].
+pub(super) fn last_screen_fits(bytes: usize) -> bool {
+    bytes <= LAST_SCREEN_LIMIT
 }
 
 /// The one live queue limit: queued bytes up to `LIVE_LIMIT` are within it.
@@ -316,6 +337,17 @@ mod tests {
         let mut delivery = Delivery::new(host);
         delivery.restore(vt, authority(1), host, Duration::ZERO);
         delivery
+    }
+
+    /// #1913: a last screen is sent only while it brings its connection's
+    /// queue to at most 8 MiB, half the live queue limit.
+    #[test]
+    fn a_last_screen_fits_up_to_half_the_live_queue_limit() {
+        const EIGHT_MIB: usize = 8 * 1024 * 1024;
+        assert!(last_screen_fits(0));
+        assert!(last_screen_fits(EIGHT_MIB));
+        assert!(!last_screen_fits(EIGHT_MIB + 1));
+        assert!(within_limit(2 * EIGHT_MIB).is_ok());
     }
 
     #[test]
@@ -464,6 +496,29 @@ mod tests {
         let presented = text(&delivery.produce(&mut vt, 0, false));
         assert!(presented.starts_with("L[\x1b[?2026l"), "{presented}");
         assert_eq!(delivery.live(&vt, b"x".to_vec(), 0), Ok(Vec::new()));
+    }
+
+    /// #1461: the session loop looks every tick while a delivery has work
+    /// it does not wait for output to do: a restoration in progress, one
+    /// awaiting `Ready` under its deadline, or a host resize to present.
+    #[test]
+    fn a_delivery_is_timed_while_restoring_awaiting_ready_or_resized() {
+        let mut vt = vt(20, 4);
+        assert!(!Delivery::new(size(20, 4)).timed());
+        let mut delivery = granted(&mut vt, size(20, 4));
+        delivery.ready();
+        assert!(delivery.timed());
+        restore(&mut delivery, &mut vt);
+        assert!(!delivery.timed());
+        let mut delivery = granted(&mut vt, size(20, 4));
+        restore(&mut delivery, &mut vt);
+        assert!(delivery.timed());
+        delivery.ready();
+        assert!(!delivery.timed());
+        delivery.resize(size(30, 6));
+        assert!(delivery.timed());
+        delivery.produce(&mut vt, 0, false);
+        assert!(!delivery.timed());
     }
 
     #[test]

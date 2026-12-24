@@ -1,0 +1,193 @@
+// The two layouts: what of each shows, and what each command does to it
+// (resolutions #241, #916, #1137 and #1139; WUI-01, WUI-02 and WUI-04 of the
+// web monitor acceptance documents). The page's width alone chooses between
+// them, and a touch device gets the key row in both. The choices of the wide
+// layout are web view preferences, which every web view shares: the phone
+// layout neither uses nor changes them. Which panel is open is this page's
+// alone, and the same in both layouts.
+import type { Choices } from "./choices";
+import type { Preferences } from "./messages";
+import { type Panel, Panels, SHEETS } from "./panels";
+
+/** The least width of the expanded sidebar, in CSS pixels, as all here are. */
+export const SIDEBAR_LEAST = 160;
+/** What the sidebar leaves of the page, where there is that much. */
+export const SESSION_LEAST = 320;
+/** How far one key press moves the sidebar's edge. */
+export const STEP = 16;
+
+export type Sidebar = Preferences["sidebar"];
+
+/**
+ * A place that can have the keyboard. At `rest` it is on a control that
+ * takes no text, so that no on-screen keyboard comes up.
+ */
+export type Place = "session" | "sidebar" | "panel" | "rest";
+
+/** The parts of the page around the session. */
+export type Part = "sidebar" | "header" | "wayBack" | "strip" | "keyRow";
+
+/** The width of a sidebar that is to be `width` wide, on a page `room` wide. */
+function fitted(width: number, room: number): number {
+  return Math.max(SIDEBAR_LEAST, Math.min(Math.round(width), room - SESSION_LEAST));
+}
+
+export class Layout {
+  /** Whether the page has the wide layout, and not the phone layout. */
+  wide = true;
+  /** Whether the device is touch-primary: it is used by a finger first. */
+  touch = false;
+  private readonly panels = new Panels(SHEETS);
+  /** What the sidebar is, or was before it was closed. */
+  private unclosed: Exclude<Sidebar, "closed"> = "expanded";
+  /** The width to which the user has dragged the sidebar, until they let go. */
+  private dragged: number | undefined;
+
+  constructor(private readonly choices: Choices) {
+    this.told();
+  }
+
+  /** The web monitor told the preferences. */
+  told(): void {
+    this.remember(this.choices.now.sidebar);
+  }
+
+  /** Whether the header and the sidebar are hidden. */
+  get hidden(): boolean {
+    return this.choices.now.drawers_hidden;
+  }
+
+  /** What the sidebar is when it is not hidden. */
+  get sidebar(): Sidebar {
+    return this.choices.now.sidebar;
+  }
+
+  /** The panel that covers the session, if one is open. */
+  get panel(): Panel | undefined {
+    return this.panels.top;
+  }
+
+  /** Which parts of the page show. */
+  get shown(): Record<Part, boolean> {
+    const { wide, touch } = this;
+    const drawers = wide && !this.hidden;
+    return {
+      sidebar: drawers && this.sidebar !== "closed",
+      header: drawers,
+      wayBack: wide && this.hidden,
+      strip: !wide,
+      keyRow: touch,
+    };
+  }
+
+  /**
+   * Where the keyboard is when nothing else has it: in the session, but not
+   * where that would bring up an on-screen keyboard that nobody asked for.
+   */
+  get home(): Place {
+    return this.touch ? "rest" : "session";
+  }
+
+  /** The page is `wide` or not, on a `touch` device or not. */
+  arranged(wide: boolean, touch: boolean): void {
+    this.wide = wide;
+    this.touch = touch;
+  }
+
+  /** The width of the expanded sidebar on a page `room` wide. */
+  width(room: number): number {
+    return fitted(this.dragged ?? this.choices.now.sidebar_width, room);
+  }
+
+  /**
+   * Open sessions drawer (`sessions.focus`), with the keyboard `within` the
+   * sidebar or not: opens a closed or hidden one, moves the keyboard into
+   * one that is open, and closes the one that has it. The phone layout has
+   * no drawer, and opens the sessions list. Returns where the keyboard goes.
+   * Under a panel it does nothing, as every command here but `open`.
+   */
+  sessions(within: boolean): Place | undefined {
+    if (this.panel) {
+      return undefined;
+    }
+    return this.wide ? this.drawer(within) : this.open("sessions", false);
+  }
+
+  private drawer(within: boolean): Place {
+    if (!this.hidden && within) {
+      this.set("closed");
+      return "session";
+    }
+    this.choices.choose("drawers_hidden", false);
+    this.set(this.unclosed);
+    return "sidebar";
+  }
+
+  /** Swaps the expanded and the collapsed sidebar. The keyboard stays where it is. */
+  collapse(): void {
+    this.set(this.sidebar === "collapsed" ? "expanded" : "collapsed");
+  }
+
+  /**
+   * Hide all drawers (`drawers.toggle`): hides them, or brings them back as
+   * they were. The phone layout has none, and its strip stays.
+   */
+  drawers(): Place | undefined {
+    if (this.panel || !this.wide) {
+      return undefined;
+    }
+    this.choices.choose("drawers_hidden", !this.hidden);
+    return "session";
+  }
+
+  /** Opens `panel`, with the keyboard `within` the sidebar or not. Another tab of an open sheet takes its place. */
+  open(panel: Panel, within: boolean): Place {
+    this.panels.show(panel, within ? "sidebar" : "session");
+    return "panel";
+  }
+
+  /** Closes the top panel and returns where the keyboard goes: where it was, if that is still there. */
+  close(): Place | undefined {
+    const from = this.panels.close();
+    return from && (from === "sidebar" && this.shown.sidebar ? from : this.home);
+  }
+
+  /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
+  chose(): Place {
+    return this.panels.close() ? this.home : "session";
+  }
+
+  /** The user drags the sidebar's edge, which is at `width` now. */
+  drag(width: number, room: number): void {
+    this.dragged = fitted(width, room);
+  }
+
+  /** The user let go of the edge, so the width is chosen. */
+  drop(): void {
+    this.choices.choose("sidebar_width", this.dragged ?? this.choices.now.sidebar_width);
+    this.dragged = undefined;
+  }
+
+  /** The drag was taken from the user, and chose nothing. */
+  cancel(): void {
+    this.dragged = undefined;
+  }
+
+  /** Makes the expanded sidebar `by` pixels wider, as it is on a page `room` wide. */
+  widen(by: number, room: number): void {
+    if (this.sidebar === "expanded") {
+      this.choices.choose("sidebar_width", fitted(this.width(room) + by, room));
+    }
+  }
+
+  private set(sidebar: Sidebar): void {
+    this.choices.choose("sidebar", sidebar);
+    this.remember(sidebar);
+  }
+
+  private remember(sidebar: Sidebar): void {
+    if (sidebar !== "closed") {
+      this.unclosed = sidebar;
+    }
+  }
+}

@@ -54,9 +54,9 @@ fn presented(presentation: &Presentation) -> usize {
 /// The input or paste bytes a request carries.
 fn requested(request: &Request) -> usize {
     match request {
-        Request::Input(_, bytes) | Request::Paste(_, crate::terminal::Paste { bytes, .. }) => {
-            bytes.capacity()
-        }
+        Request::Input(_, bytes)
+        | Request::Pointer(_, bytes)
+        | Request::Paste(_, crate::terminal::Paste { bytes, .. }) => bytes.capacity(),
         _ => 0,
     }
 }
@@ -136,6 +136,13 @@ mod tests {
             ),
             (
                 ClientEvent::Presentation(Presentation::Answered(
+                    Request::Pointer(held, Vec::with_capacity(18)),
+                    Ok(()),
+                )),
+                18,
+            ),
+            (
+                ClientEvent::Presentation(Presentation::Answered(
                     Request::Paste(
                         held,
                         Paste {
@@ -153,6 +160,7 @@ mod tests {
             ),
             (ClientEvent::Presentation(Presentation::Complete), 0),
             (ClientEvent::Ended, 0),
+            (ClientEvent::FellBehind, 0),
         ];
         for (event, carried) in cases {
             assert_eq!(footprint(&id(1), &event), record() + carried, "{event:?}");

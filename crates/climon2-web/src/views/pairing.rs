@@ -676,7 +676,12 @@ mod tests {
         assert_eq!(browsers::read(hall.home.path()).unwrap(), held);
 
         let last = browsers::tests::numbered(32).key.browser_id();
-        assert_eq!(browsers::remove(hall.home.path(), &last).unwrap().len(), 32);
+        assert_eq!(
+            browsers::remove(hall.home.path(), &last, &mut || false)
+                .unwrap()
+                .len(),
+            32
+        );
         browsers::tests::fill(hall.home.path(), 31, WALL);
         asks(&mut hall, 0, &view, start(2), AT);
         assert_eq!(told(&mut view), done(2));

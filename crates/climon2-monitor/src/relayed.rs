@@ -22,12 +22,12 @@ use crate::registry::ClientEvent;
 use climon2_core::{SessionId, native};
 use climon2_embed::{
     instance::{self, Cleanup, Declined, Drain, Instance, KILL_ID, OPEN_ID, Reader, Retry, Stop},
-    owner::{OPTIONAL, REQUIRED},
+    owner::{OPTIONAL, REQUIRED, YIELD},
     request::Request,
 };
 use climon2_link::{
-    Advertisement, Cause, HubRecord, HubStream, OpenStream, PublicKey, RelayStream, StreamEnded,
-    StreamOpened, StreamRefused,
+    Advertisement, Cause, EndReason, HubRecord, HubStream, OpenStream, PublicKey, RelayStream,
+    StreamEnded, StreamOpened, StreamRefused,
     client::{self, Arguments, Event},
 };
 use climon2_platform::notifier::Notifier;
@@ -36,7 +36,7 @@ pub(crate) use loss::ENDED_BY_RELAY;
 use loss::lost;
 pub(crate) use loss::{Loss, ended_by_relay};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io,
     num::NonZeroU32,
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
@@ -49,9 +49,9 @@ const LOST: &str = "the link to the relay ended";
 const UNANSWERED: &str = "the relay did not end the session's stream";
 /// Why a stream cannot open.
 const UNLINKED: &str = "the relay is not linked";
-/// Why Yield or Retake is not submitted (ADR 0019): the monitor link
-/// carries neither until #1312.
-const UNCARRIED: &str = "the monitor link does not carry Yield or Retake";
+/// Why Yield or Retake is not submitted (ADR 0019): the link to the relay
+/// does not have the `yield-v1` link capability in use (#1312).
+const UNCARRIED: &str = "the link to the relay does not carry Yield or Retake";
 
 /// What a remote client's owner, its relay's link, tells the supervisor:
 /// as a local instance's owner thread does.
@@ -131,6 +131,10 @@ struct State {
     /// The link connection established now, by its number.
     connection: Option<u64>,
     connections: u64,
+    /// Whether that connection has the `yield-v1` link capability in use:
+    /// its streams then ask for the `yield-v1` family and carry Yield and
+    /// Retake (#1312).
+    yields: bool,
     /// The next stream number on this connection.
     next: u32,
     /// Records for the link thread to send on this connection.
@@ -221,6 +225,8 @@ enum Item {
     /// What Stream opened said: the relay found the session with a
     /// controller, or not (#505).
     Controlled(bool),
+    /// What Stream ended said: the stream fell behind (#2139).
+    FellBehind,
     Event(Event, u32),
     /// A request the relay's library did not accept: its ID and why.
     Refused(u64, Declined),
@@ -276,13 +282,21 @@ impl Relayed {
         Ok((connection, number))
     }
 
-    /// The link thread's link connection is established: streams number
-    /// from 1 on it. Its number.
+    /// A link connection with no link capability in use is established.
+    #[cfg(test)]
     pub(crate) fn linked(&self) -> u64 {
+        self.established(&BTreeSet::new())
+    }
+
+    /// The link thread's link connection is established with the link
+    /// capabilities `shared` in use: streams number from 1 on it. Its
+    /// number.
+    pub(crate) fn established(&self, shared: &BTreeSet<String>) -> u64 {
         let mut state = self.state();
         state.connections += 1;
         let connection = state.connections;
         state.connection = Some(connection);
+        state.yields = shared.contains(client::YIELD);
         state.next = 1;
         state.outbox.clear();
         state.violations.clear();
@@ -380,11 +394,13 @@ impl Relayed {
         key: (u64, u32),
         opened: &StreamOpened,
     ) {
+        let yields = state.yields;
         let live = state.streams.get_mut(&key).expect("a live stream");
         live.opened = true;
         live.items.push_back(Item::Controlled(opened.controlled));
+        live.checked.asking(yields);
         self.notifier.set(true);
-        let request = first(live.kill_only);
+        let request = first(live.kill_only, yields);
         let (generation, read) = (live.generation, live.read);
         let tell = Arc::clone(&live.tell);
         state.outbox.push_back(HubRecord {
@@ -402,10 +418,15 @@ impl Relayed {
     }
 
     /// `key`'s stream has ended with its client's run report. Its owner is
-    /// told before the lock is released ([`Relayed::lost`]).
+    /// told before the lock is released ([`Relayed::lost`]). That it fell
+    /// behind, where the relay gives that reason, is the last thing
+    /// drained before its end (#2139).
     fn ended(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), ended: StreamEnded) {
         let live = state.streams.get_mut(&key).expect("a live stream");
         let workers = Cleanup::of(ended.workers_cleanup).result();
+        if ended.reason == EndReason::FellBehind {
+            live.items.push_back(Item::FellBehind);
+        }
         live.end = End::Ended(Ended::Report(ended));
         (live.tell)(Said::Stopped(Ok(()), workers));
         self.notifier.set(true);
@@ -456,15 +477,20 @@ impl Relayed {
 /// monitor Open, with the families a local monitor asks for (a
 /// clipboard copy's notices and pulled bytes and annotations cross a link
 /// as ordinary records, #517, #862, ADR 0023),
-/// or a Kill-only client's Kill.
-fn first(kill_only: bool) -> client::Request {
+/// or a Kill-only client's Kill. On a link that `yields`, Open asks for
+/// `yield-v1` too, as a local monitor Open does (#1312); on any other it
+/// does not, so the session is never yielded.
+fn first(kill_only: bool, yields: bool) -> client::Request {
     if kill_only {
         return client::Request {
             id: KILL_ID,
             arguments: Arguments::Kill(Vec::new()),
         };
     }
-    let tokens = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let tokens =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_owned()).collect() };
+    let mut optional = tokens(&OPTIONAL);
+    optional.extend(yields.then(|| YIELD.to_owned()));
     client::Request {
         id: OPEN_ID,
         arguments: Arguments::Open(client::Open {
@@ -474,7 +500,7 @@ fn first(kill_only: bool) -> client::Request {
                 rows: 0,
             },
             required: tokens(&REQUIRED),
-            optional: tokens(&OPTIONAL),
+            optional,
         }),
     }
 }
@@ -631,8 +657,14 @@ impl Instance for Remote {
         });
     }
 
+    /// A request its link does not carry is declined, and nothing is
+    /// sent: Yield and Retake without the `yield-v1` link capability in
+    /// use.
     fn submit(&self, request_id: u64, request: &Request) -> Result<(), Declined> {
-        let request = record::request(request_id, request, self.generation).ok_or(UNCARRIED)?;
+        let request = record::request(request_id, request, self.generation);
+        if request.capability().is_some() && !self.relayed.state().yields {
+            return Err(UNCARRIED.into());
+        }
         self.send(request)?;
         Ok(())
     }
@@ -665,6 +697,7 @@ impl Remote {
     fn events(&self, id: &SessionId, item: Item) -> Vec<ClientEvent> {
         match item {
             Item::Controlled(controlled) => vec![ClientEvent::Controlled(controlled)],
+            Item::FellBehind => vec![ClientEvent::FellBehind],
             Item::Event(event, _) => record::read(&event, |record| (self.read)(id, record)),
             Item::Refused(request_id, declined) => vec![refusal(request_id, declined)],
         }
@@ -1368,18 +1401,118 @@ mod tests {
         assert!(relayed.outgoing().is_empty());
     }
 
-    /// ADR 0019: a remote instance declines Yield and Retake, which its
-    /// link does not carry yet (#1312): nothing is sent, the refusal is not
-    /// a want of room, and the stream goes on.
+    /// #2139: a stream the relay ended because it fell behind says so, once,
+    /// after everything else it carried and before its run report. One
+    /// that ended for any other reason says nothing of the kind.
     #[test]
-    fn a_remote_instance_declines_yield_and_retake() {
+    fn a_stream_that_fell_behind_says_so_before_its_end() {
+        let reasons = [
+            EndReason::FellBehind,
+            EndReason::ClientEnded,
+            EndReason::StreamViolation,
+        ];
+        for reason in reasons {
+            let relayed = relayed();
+            let told = told();
+            let connection = relayed.linked();
+            relayed.open(opening(&told, false)).unwrap();
+            relayed.heard(connection, 1, opened());
+            let remote = answered(&told);
+            relayed.heard(connection, 1, RelayStream::Event(display(b"last")));
+            let report = StreamEnded {
+                reason,
+                ..ended(native::RETRY_PASSIVE, native::CLEANUP_COMPLETE)
+            };
+            relayed.heard(connection, 1, RelayStream::Ended(report));
+            assert!(
+                matches!(remote.drain(&id()), Drain::Events(_)),
+                "its output"
+            );
+            if reason == EndReason::FellBehind {
+                let Drain::Events(said) = remote.drain(&id()) else {
+                    panic!("that it fell behind");
+                };
+                assert_eq!(said, [ClientEvent::FellBehind]);
+            }
+            let stop = remote.drain(&id());
+            assert!(
+                matches!(stop, Drain::Stop(Stop::Terminal(..))),
+                "{reason:?}"
+            );
+            assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
+        }
+    }
+
+    /// The link capabilities of a link with `yield-v1` in use, among
+    /// others.
+    fn yielding() -> BTreeSet<String> {
+        ["other-v1".to_owned(), client::YIELD.to_owned()].into()
+    }
+
+    /// The optional families of the monitor Open among `sent`.
+    fn asked_for(sent: &[HubRecord]) -> Vec<String> {
+        let mut opens = sent.iter().filter_map(|record| match &record.record {
+            HubStream::Request(client::Request {
+                arguments: Arguments::Open(open),
+                ..
+            }) => Some(open.optional.clone()),
+            _ => None,
+        });
+        opens.next_back().expect("a monitor Open")
+    }
+
+    /// ADR 0019 (#1312): on a link with the `yield-v1` link capability in
+    /// use, monitor Open asks for the `yield-v1` family after the others,
+    /// and Yield and Retake go out as their records in the stream's
+    /// generation. The next connection of the same relay, without the
+    /// capability, carries neither again.
+    #[test]
+    fn a_link_with_the_capability_carries_yield_and_retake() {
         let relayed = relayed();
-        let connection = relayed.linked();
+        let connection = relayed.established(&yielding());
         let told = told();
         relayed.open(opening(&told, false)).unwrap();
         relayed.heard(connection, 1, opened());
         let remote = answered(&told);
-        relayed.outgoing();
+        let mut optional: Vec<String> = OPTIONAL.iter().map(|name| (*name).to_owned()).collect();
+        optional.push("yield-v1".to_owned());
+        assert_eq!(asked_for(&relayed.outgoing()), optional);
+        assert_eq!(remote.submit(5, &Request::Yield), Ok(()));
+        assert_eq!(remote.submit(6, &Request::Retake(4)), Ok(()));
+        let sent = |id, arguments| HubRecord {
+            stream: 1,
+            record: HubStream::Request(client::Request { id, arguments }),
+        };
+        let retake = Arguments::Retake(client::Retake {
+            generation: 3,
+            period: 4,
+        });
+        assert_eq!(
+            relayed.outgoing(),
+            [sent(5, Arguments::Yield(3)), sent(6, retake)]
+        );
+
+        relayed.lost(connection, Loss::Lost);
+        let connection = relayed.linked();
+        relayed.open(opening(&told, false)).unwrap();
+        relayed.heard(connection, 1, opened());
+        assert_eq!(asked_for(&relayed.outgoing()).len(), OPTIONAL.len());
+    }
+
+    /// ADR 0019: on a link without the `yield-v1` link capability in use,
+    /// monitor Open does not ask for the `yield-v1` family, and a remote
+    /// instance declines Yield and Retake: nothing is sent, the refusal is
+    /// not a want of room, and the stream goes on.
+    #[test]
+    fn a_link_without_the_capability_carries_neither() {
+        let relayed = relayed();
+        let connection = relayed.established(&["other-v1".to_owned()].into());
+        let told = told();
+        relayed.open(opening(&told, false)).unwrap();
+        relayed.heard(connection, 1, opened());
+        let remote = answered(&told);
+        let optional: Vec<String> = OPTIONAL.iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(asked_for(&relayed.outgoing()), optional);
         for request in [Request::Yield, Request::Retake(4)] {
             assert_eq!(remote.submit(5, &request), Err(UNCARRIED.into()));
         }

@@ -3,6 +3,7 @@
 // Every test ends with the two blanket checks (blanket.ts).
 import { type Page, test as base, expect } from "@playwright/test";
 import { Requests, Used, found } from "./blanket";
+import { Crashes } from "./crashes";
 import { WebMonitor } from "./web-monitor";
 
 export { expect } from "@playwright/test";
@@ -43,6 +44,11 @@ interface Fixtures {
    * says otherwise.
    */
   addresses: string[];
+  /**
+   * More lines of the web monitor's `config.toml`, each a setting by its
+   * whole path. None, unless a file's `test.use` says otherwise.
+   */
+  settings: string[];
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -55,6 +61,12 @@ interface Fixtures {
    */
   sites: string[];
   blanket: undefined;
+  crash: undefined;
+}
+
+/** What the tests get that one worker runs, one after the other in one browser. */
+interface Shared {
+  crashes: Crashes;
 }
 
 /**
@@ -62,10 +74,30 @@ interface Fixtures {
  * `judge` given what they found.
  */
 function scenarios(judge: (faults: string[]) => void) {
-  return base.extend<Fixtures>({
+  return base.extend<Fixtures, Shared>({
+    crashes: [
+      async ({ browser }, use) => {
+        await use(new Crashes(browser));
+      },
+      { scope: "worker" },
+    ],
+    // The first of the test's fixtures, so that it ends after all others: the
+    // browser may crash in any of them. Its error stands beside the first.
+    crash: [
+      async ({ crashes }, use, info) => {
+        crashes.begin();
+        await use(undefined);
+        const crash = info.errors.length > 0 && (await crashes.found());
+        if (crash) {
+          throw new Error(crash);
+        }
+      },
+      { auto: true },
+    ],
     addresses: [[], { option: true }],
-    web: async ({ addresses }, use) => {
-      const web = await WebMonitor.start(addresses);
+    settings: [[], { option: true }],
+    web: async ({ addresses, settings }, use) => {
+      const web = await WebMonitor.start(addresses, settings);
       await use(web);
       await web.stop();
       await web.remove();

@@ -35,7 +35,7 @@ after it has [signed in](sign-in.md).
 
 | Method and path | Answer | Cached |
 |---|---|---|
-| `GET /` | The document. | `no-store` |
+| `GET /` | The document. It states a SHA-384 hash of the script and of the stylesheet, and a browser refuses either file when its bytes are not those. | `no-store` |
 | `GET /assets/<name>.<hash>.<extension>` | The script, the stylesheet, the terminal font (regular and bold), the icons (192 and 512 pixels, and maskable) and the logo. `<hash>` is of the file's content. | One year, `immutable` |
 | `GET /manifest.webmanifest` | The web app manifest. | `no-store` |
 | `GET /notify/worker.js` | The notification worker's script. Its scope is `/notify/`, which holds no page. | `no-store` |

@@ -18,7 +18,7 @@
 //!
 //! Revoking is the only way to cut a browser off: nothing here closes a
 //! web view and leaves its browser paired.
-use super::{News, Stage, View, Views};
+use super::{News, View, Views};
 use crate::{
     asked::{Answer, Code, Refusal},
     browsers::{self, Paired},
@@ -61,7 +61,7 @@ impl Revoking {
     /// nobody is revoked then.
     pub(crate) fn revokes(&mut self, id: &str) -> Answer {
         let refused = |code, text| Err(Refusal { code, text });
-        match browsers::remove(&self.folder, id) {
+        match browsers::remove(&self.folder, id, &mut crate::lock::briefly()) {
             Ok(gone) if gone.is_empty() => refused(Code::Gone, None),
             Ok(gone) => {
                 self.gone.extend(gone);
@@ -78,23 +78,16 @@ impl Revoking {
     }
 }
 
-impl View {
-    /// Closes its socket with 4003 at `now`, unless it is closed already.
-    fn parts(&mut self, now: Duration) {
-        if !matches!(self.stage, Stage::Closing(_)) {
-            self.closes(close::NOT_PAIRED, now);
-        }
-    }
-}
-
 impl Views {
     /// Closes with 4003, at `now`, every web view of a browser of which
     /// `goes` says that its pairing is gone, and cancels the pairing of
-    /// `site` when that browser started it.
+    /// `site` when that browser started it. A web view of such a browser
+    /// whose connection was lost has no grace any more.
     fn part(&mut self, goes: impl Fn(&Paired) -> bool, now: Duration, site: &mut Site) {
+        self.lingering.part(&goes);
         let gone = |view: &&mut View| goes(&view.browser.paired);
         for view in self.views.iter_mut().filter(gone) {
-            view.parts(now);
+            view.parts(close::NOT_PAIRED, now);
             site.cancel(&view.browser.place);
         }
     }
@@ -281,13 +274,14 @@ mod tests {
         // A request that it sent before it read the close does nothing.
         let late = json!({ "type": "browser_revoke", "id": 1, "browser": ID_OF_BASE });
         let mut stream = silent.get_ref();
-        let late = framed(vec![Frame::text(late.to_string())]);
+        let typed = Frame::binary(b"late".to_vec());
+        let late = framed(vec![Frame::text(late.to_string()), typed]);
         stream.write_all(&late).unwrap();
         give_up::wait_for("it to arrive", || hall.arrived(2).then_some(()));
         hall.shown = shown(1, &[]);
         let _ = answers.flush();
         give_up::wait_for("the answer to the close", || {
-            hall.turn(&[true; 3], AT + SECOND);
+            hall.turn(&[true; 3], AT + 2 * SECOND);
             (hall.views.len() == 2).then_some(())
         });
         assert_eq!(names(&hall), ["Phone", "Desk"], "nobody else was revoked");
@@ -494,7 +488,7 @@ mod tests {
         let (hall, paired) = hall();
         let revoking = Revoking::of(hall.home.path());
         assert_eq!(revoking.paired(), paired);
-        browsers::remove(hall.home.path(), ID_OF_BASE).unwrap();
+        browsers::remove(hall.home.path(), ID_OF_BASE, &mut || false).unwrap();
         assert_eq!(revoking.paired(), paired[1..]);
         fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
         assert_eq!(revoking.paired(), []);

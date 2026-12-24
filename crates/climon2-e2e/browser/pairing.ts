@@ -92,10 +92,20 @@ export async function signedIn(page: Page): Promise<void> {
 /**
  * Pairs the browser of `page` with `web` and waits until it has signed in:
  * opens the page, enters the code of a `c2 web pair`, and approves there.
+ * The page is opened at `address`, one of the web monitor's: at `localhost`
+ * unless a public address is given.
  */
-export async function pair(page: Page, web: WebMonitor, clocks: Clocks, used: Used): Promise<void> {
-  await page.goto(web.address);
-  const terminal = web.terminal(["web", "pair"]);
+export async function pair(
+  page: Page,
+  web: WebMonitor,
+  clocks: Clocks,
+  used: Used,
+  address: string = web.address,
+): Promise<void> {
+  await page.goto(address);
+  // A pairing for a public address is started for that address.
+  const at = address === web.address ? [] : ["--address", new URL(address).origin];
+  const terminal = web.terminal(["web", "pair", ...at]);
   await enterCode(page, await shownCode(terminal, used));
   await approve(terminal, await checkNumber(page), "keys");
   await clocks.advance(ASK_EVERY);

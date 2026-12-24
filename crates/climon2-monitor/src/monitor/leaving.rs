@@ -21,6 +21,16 @@ impl Monitor {
         });
     }
 
+    /// Whether something a consumer typed or pasted is still to be sent:
+    /// keys that wait for a restoration, or the rest of a paste. A step
+    /// and its frame send it once the session takes it. A shutdown sends
+    /// none of it ([`Monitor::shut_down`] settles only what was sent), so a
+    /// consumer that accepted it for someone else steps on until there is
+    /// none, for as long as it chooses (#1414).
+    pub fn sending(&self) -> bool {
+        self.terminals.values().any(Terminal::sending)
+    }
+
     /// One round of a shutdown under way, at `now` on the shutdown's clock
     /// ([`crate::shutdown_now`]): how many sessions it still waits for, or
     /// none once it is over. Its consumer waits a moment its own way, then
@@ -77,9 +87,15 @@ fn waits(deadline: Instant, reported: bool, discovered: bool, now: Instant) -> b
 }
 
 /// What shutdown knows when the supervisor itself never finished: nothing
-/// is confirmed of the sessions it last waited for.
+/// is confirmed of the sessions it last waited for. Each may have an active
+/// connection, for nothing says otherwise, so its missing terminal evidence
+/// is named as the supervisor's own report would name it (#1935).
 fn unfinished(waiting: Vec<SessionAt>) -> shutdown::Report {
-    let evidence = shutdown::Evidence::default;
+    let evidence = || shutdown::Evidence {
+        current: true,
+        published: true,
+        ..shutdown::Evidence::default()
+    };
     shutdown::Report {
         instances: waiting.into_iter().map(|id| (id, evidence())).collect(),
         unfinished: vec!["client supervisor".to_owned()],

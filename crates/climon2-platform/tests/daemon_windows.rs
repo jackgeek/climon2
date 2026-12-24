@@ -6,7 +6,7 @@
 #![cfg(windows)]
 
 use climon2_platform::daemon::{self, Readiness, ReadinessWriter};
-use climon2_test_term::{JobShape, Outside, fixture_args};
+use climon2_test_term::{JobShape, Outside, fixture_args, give_up};
 use std::{
     io::{self, Read},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -74,7 +74,8 @@ fn owned_daemon_fixture() {
 /// The starter's role: starts a daemon in the mode `CLIMON2_DAEMON_STARTER`
 /// names and prints one line for each thing it saw: how the start went,
 /// the reply, whether the ready daemon is in any job, and its exit status
-/// once stopped.
+/// once stopped. The start's five seconds stand still: no mode is about them,
+/// and a daemon a loaded machine starts late still answers (#2113).
 #[test]
 #[ignore = "owned subprocess fixture"]
 fn owned_starter_fixture() {
@@ -84,6 +85,8 @@ fn owned_starter_fixture() {
         .args(fixture_args("owned_daemon_fixture"))
         .env_clear()
         .env(MODE, &mode);
+    let (startup, clock) = give_up::daemon_startup();
+    command.env(startup, clock);
     let pending = match daemon::spawn(command, |command, number| {
         command.env(READINESS, number.to_string());
     }) {

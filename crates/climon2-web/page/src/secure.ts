@@ -4,7 +4,8 @@
 // makes no key, and asks the web monitor for nothing more.
 //
 // This is the first thing the script decides, before any other part of the
-// page is made.
+// page is made, once the browser has taken the page's stylesheet: a page
+// whose stylesheet the browser refused does not start at all.
 
 /** What the page is opened with. */
 export type Opening = {
@@ -25,5 +26,47 @@ export function secured({ secure, run, refuse }: Opening): void {
     run();
   } else {
     refuse();
+  }
+}
+
+/** A stylesheet's rules. */
+interface Rules {
+  readonly cssRules: { readonly length: number };
+}
+
+/** What the page uses of the document's link to its stylesheet. */
+export interface Sheet {
+  /** The stylesheet, whose rules a browser may refuse to give before it has come. */
+  readonly sheet: Rules | null;
+  addEventListener(type: "load", listener: () => void, options: { once: true }): void;
+}
+
+/**
+ * Calls `start` once the browser has taken the stylesheet that `link`
+ * names, so that its rules are in the page: at once when it has, and when
+ * it comes otherwise. The document states the hash of its stylesheet, and a
+ * browser refuses bytes that are not those: then, and for a document with
+ * no link, `start` is never called, and the document goes on saying that
+ * climon2 could not start. A browser that refused the file may keep a
+ * stylesheet with no rule in its place, which is none.
+ */
+export function styled(link: Sheet | null, start: () => void): void {
+  /** Starts if the rules are there, and says whether they are. */
+  const taken = (): boolean => {
+    try {
+      // No stylesheet, and one whose rules the browser does not give, end
+      // this in the same way: nothing starts.
+      const { cssRules } = (link as Sheet).sheet as Rules;
+      if (cssRules.length > 0) {
+        start();
+        return true;
+      }
+    } catch {
+      // Not there.
+    }
+    return false;
+  };
+  if (!taken()) {
+    link?.addEventListener("load", taken, { once: true });
   }
 }

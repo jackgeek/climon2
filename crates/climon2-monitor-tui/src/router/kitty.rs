@@ -96,7 +96,7 @@ fn numbers(parameters: &[u8]) -> Option<(Option<u32>, u16)> {
 /// A cursor key, F1, F2, F4 or keypad Begin: its first parameter, if any,
 /// is 1.
 fn cursor_or_function(last: u8, first: Option<u32>, modifiers: u16) -> Option<Option<Token>> {
-    let key = functional(&[last], modifiers, true);
+    let key = functional(&[last], modifiers);
     first
         .is_none_or(|first| first == 1)
         .then_some(Some(Token::Key(key)))
@@ -106,20 +106,20 @@ fn cursor_or_function(last: u8, first: Option<u32>, modifiers: u16) -> Option<Op
 /// keeps its number.
 fn tilde(number: u32, modifiers: u16) -> Token {
     if number == 13 {
-        return Token::Key(functional(b"R", modifiers, true));
+        return Token::Key(functional(b"R", modifiers));
     }
     let body = format!("{number}~");
-    Token::Key(functional(body.as_bytes(), modifiers, false))
+    Token::Key(functional(body.as_bytes(), modifiers))
 }
 
 /// A cursor, editing or function key, its body without its modifier, as
 /// a legacy host sends it: the lock bits dropped, unmodified as itself (a
-/// cursor key, or `ESC O` for F1 to F4 when `ss3`), modified with xterm's
+/// cursor key, or `ESC O` for F1 to F4), modified with xterm's
 /// parameter.
-fn functional(body: &[u8], modifiers: u16, ss3: bool) -> Key {
+fn functional(body: &[u8], modifiers: u16) -> Key {
     let modifiers = modifiers & !LOCKS;
     if modifiers == 0 {
-        return unmodified(body, ss3);
+        return unmodified(body);
     }
     let (last, number) = body.split_last().expect("a final byte");
     let number = [number, b"1"][usize::from(number.is_empty())];
@@ -129,12 +129,12 @@ fn functional(body: &[u8], modifiers: u16, ss3: bool) -> Key {
 }
 
 /// An unmodified cursor, editing or function key: a cursor key as such,
-/// F1 to F4 as `ESC O` and its final byte when `ss3`, any other `ESC [`
+/// F1 to F4 as `ESC O` and its final byte, any other `ESC [`
 /// and `body`.
-fn unmodified(body: &[u8], ss3: bool) -> Key {
+fn unmodified(body: &[u8]) -> Key {
     match body {
         [last] if CURSOR.contains(last) => Key::Cursor(*last),
-        [last] if ss3 & b"PQRS".contains(last) => Key::Bytes(vec![ESC, b'O', *last]),
+        [last] if b"PQRS".contains(last) => Key::Bytes(vec![ESC, b'O', *last]),
         _ => Key::Bytes([&[ESC, b'['], body].concat()),
     }
 }
@@ -179,7 +179,6 @@ fn keypad(code: u32, modifiers: u16) -> Option<Token> {
         Some(functional(
             KEYPAD_MOVES.get(index - KEYPAD.len())?,
             modifiers,
-            false,
         ))
     };
     let key = KEYPAD.get(index).map(|last| Key::Keypad(*last));

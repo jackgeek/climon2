@@ -153,12 +153,16 @@ its job, and leaves a stale session `c2 list` reclaims; and with tracing on,
 no environment, argument or typed secret reaches a log, while every log,
 metadata file and managed folder carries the private descriptor. The Windows
 Test job runs it; the Windows gate leaves it out of each mutant's run.
+`tests/idle_windows.rs` (#1926, #1921) counts the turns of a session's daemon
+on clocks that stand still: one for each step of the clock, while its command
+prints nothing and after its command left the console. It needs the daemon's
+test hooks, so the Windows test hooks job runs it.
 `tests/fullscreen_windows.rs` (#328) runs the pinned vim and Microsoft Edit
 (`climon2-test-term`'s `App`) under both host models: from a session's `pwsh`
 each opens a document, adds a line, detaches, reattaches restored, follows a
 resize, saves and quits to the shell's restored main screen; and `c2 kill` of
-a session running either ends its client with its close status, vim's `0x1`
-or Edit's `0xC000013A`. Like `sessions_windows.rs`, it stays out of each mutant's run.
+a session running either ends its client with the status Windows keeps for the
+app: `0x1` for vim, `0` or `0xC000013A` for Edit (#2179). Like `sessions_windows.rs`, it stays out of each mutant's run.
 `tests/shells_windows.rs` (#328) runs the shell subset: from Windows
 PowerShell 5.1 and from `cmd.exe`, a session of the same shell starts, runs a
 command, passes a child's status, is interrupted by Ctrl+C, detaches,
@@ -173,7 +177,8 @@ by its scenario ID, in the Scenarios job of a pull request whose change
 affects Windows. Both run against the zip `CLIMON2_E2E_ARCHIVE` names. The
 files they were cut from, and the CLI's other Windows tests, run in the full
 Windows Test job on a push to `main`, a tag and a release (owner decision on
-#1663, 2026-12-21). Those that check more in a test build than against the zip
+#1663, 2026-12-21), and on a pull request that changes one of them or
+`tests/support/` (#2009). Those that check more in a test build than against the zip
 run again beside it on programs built with their test hooks, in the Windows
 Test hooks job (#1827). The smoke test also judges a mutant of the launcher's or
 the installer's listed Windows file; the platform scenarios stay out of each
@@ -357,8 +362,8 @@ clock of their own past the product's:
 - `a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at`
   (#437; uses `CLIMON2_CLI_HOLD`). `tests/exec_windows.rs` has a test of the
   same name, and also
-  `a_nested_session_is_released_only_once_its_client_has_attached` (uses
-  `CLIMON2_CLI_HOLD`) and
+  `a_held_cli_leaves_its_session_without_a_client_until_it_goes_on`, which
+  shows what `CLIMON2_CLI_HOLD` holds back, and
   `the_tests_start_exec_outside_the_session_they_run_in`, which runs again
   with `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_DEPTH` set and shows the
   tests' builders clear them.
@@ -456,7 +461,7 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | #600 (list): NAME, and `name`, `color` and `note` in JSON, come from the one hello reply; no control sequence reaches the terminal, and a session that does not answer takes no other's name away | `tests/list.rs`: `list_names_each_session_and_prints_no_control_sequence`, `list_json_adds_the_name_color_and_note_or_null`, `list_names_sessions_from_the_hello_reply_alone` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
 | WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a kept session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_kept_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
-| WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the app's (vim `0x1`, Edit `0xC000013A`) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |
+| WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the status Windows keeps for the app (vim `0x1`; Edit `0` or `0xC000013A`, whichever way it ended) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |
 | WIN-03 Contract: a job that allows breakaway leaves the session alive after the host; a job that refuses it, or `pwsh`'s `Start-Process -Wait`, exits 125; under Windows PowerShell 5.1's `Start-Process -Wait` no daemon stays in the job | `tests/packaged_windows.rs`: `from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host`, `from_a_job_that_refuses_breakaway_exec_exits_125`, `through_start_process_wait_from_pwsh_exec_exits_125`, `through_start_process_wait_from_windows_powershell_no_daemon_stays_in_the_job` |
 | WIN-04 Contract: the key table reaches the session as the expected bytes under each host model | `tests/host_models_windows.rs`: `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal`, `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code` |
 | WIN-05 Contract: `exec` and `attach` refuse a redirected stdin or stdout | `tests/host_models_windows.rs`: `exec_and_attach_refuse_a_redirected_stdin_or_stdout` |
@@ -552,7 +557,7 @@ comment names the scenarios it proves.
 | LOSS-02 Pair: every ending leaves each session to its succession | `tests/loss_windows.rs`: `loss_02_every_ending_leaves_each_session_to_its_succession` |
 | LOSS-04 Pair: a killed relay ends only the ordinary session it alone held | `tests/loss_windows.rs`: `loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held` |
 | LOSS-05 Pair: both ends notice a lost link | `tests/loss_windows.rs`: `loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end` |
-| LOSS-06 Pair: only the selected session nobody took is taken back; one not controlled at the drop recovers passively | `tests/gaps_windows.rs`: `loss_06_only_the_selected_session_nobody_took_is_taken_back`, `loss_06_a_session_not_controlled_at_the_drop_recovers_passively` |
+| LOSS-06 Pair: only the selected session is taken back, whoever took it meanwhile; one not controlled at the drop recovers passively | `tests/gaps_windows.rs`: `loss_06_only_the_selected_session_is_taken_back_whoever_took_it`, `loss_06_a_session_not_controlled_at_the_drop_recovers_passively` |
 | LOSS-07 Pair: a lost relay is redialled by the backoff, and a refusing one every 60 seconds | `tests/loss_windows.rs`: `loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns`, `loss_07_a_refusing_relay_is_redialled_every_60_seconds` |
 | LOSS-08 Pair: an address edit or a reconnect dials a waiting relay at once | `tests/gaps_windows.rs`: `loss_08_an_address_edit_by_command_dials_at_once`, `loss_08_an_address_edit_and_reconnect_dial_at_once` |
 | LOSS-09 Pair: a new connection supersedes a half-dead one, and the screen of a link lost to silence | `tests/loss_windows.rs`: `loss_09_a_new_connection_supersedes_a_half_dead_one`, `loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end` |

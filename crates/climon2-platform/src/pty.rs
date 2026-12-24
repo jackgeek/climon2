@@ -20,6 +20,7 @@
 //! no startup socket. Ctrl+Break reaches the command's console through the
 //! daemon's own executable, started as a short-lived helper (#317, #326;
 //! `pty.windows.rs`, `pty.start.windows.rs`).
+use crate::waiting::Watch;
 use climon2_core::exit::ExitStatus;
 use std::{
     ffi::{OsStr, OsString},
@@ -162,17 +163,31 @@ impl Hosted {
 
     /// Reads the command's output without waiting: `WouldBlock` when there
     /// is none yet, and an error [`output_ended`] knows once it ended. Only
-    /// while the terminal is open.
+    /// while the terminal is open. A command that closed its terminal and
+    /// goes on may open it again, so its output ends only once
+    /// [`Self::try_wait`] reported its status.
     pub fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
         self.0.read(bytes)
     }
 
-    /// Waits at most `timeout` for output, or its end, without reading it.
-    /// False, at once, when there is nothing left to wait on, on Unix after
-    /// hang-up: the caller then waits on its own clock. On Windows the wait
-    /// passes `timeout` itself once nothing reads the output.
-    pub fn wait_readable(&self, timeout: Duration) -> bool {
-        self.0.wait_readable(timeout)
+    /// Waits at most `timeout` for output, or its end, without reading it, or
+    /// for any of `others`; on Windows also for the command's end. False, at
+    /// once, when there is no terminal left to wait on, on Unix after hang-up:
+    /// the caller then waits on its own clock. On Windows, after hang-up, the wait passes `timeout`
+    /// itself, unless the command ends.
+    pub fn wait_readable<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) -> bool {
+        self.0.wait_readable(others, timeout)
+    }
+
+    /// Waits at most `timeout` for output or its end, without reading it, or
+    /// for any of `others`: everything the session loop's next turn may have
+    /// work from (#1461). A failed or interrupted wait only ends early. After
+    /// hang-up only `others` are watched, and on Windows the command's end,
+    /// which there is announced here, as no signal tells of it (#1926). It
+    /// ends the next wait even when it came before that began. On Windows
+    /// `others` are sockets.
+    pub fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.0.wait(others, timeout);
     }
 
     /// The command's status once its leader has exited, without waiting.

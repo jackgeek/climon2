@@ -68,7 +68,18 @@ Two other boundaries have their own records and are not repeated here:
   a user who chooses one must put it where no other user can replace it. On
   Linux and macOS each daemon also checks that every connection comes from the
   same OS user; on Windows the directory's access control is the only barrier
-  ([ADR 0003](../adr/0003-platform-and-shell-seams.md)).
+  ([ADR 0003](../adr/0003-platform-and-shell-seams.md)). Every connection a
+  daemon accepts is therefore the user's own. A daemon sends a session's
+  screen to a connection that does not control the session in one case
+  only without being asked: once, as the session ends, to the one
+  connection that [yielded](../../GLOSSARY.md#attachment-and-control)
+  control of it last, and only if nobody has controlled the session since
+  ([last screen](protocol/daemon-client/event-restoration-begin.md#last-screen)).
+  It grants that connection nothing. A connection that never controlled the
+  session receives none, and no connection receives a running session's
+  output without controlling it. This is not a defence against another
+  program of the same user, which can take control of a session and read
+  its screen.
 - **Monitor links** between machines treat the network as hostile and encrypt
   end to end ([monitor link protocol](protocol/monitor-link/README.md), threat
   model on [#192](https://github.com/jackgeek/climon2/issues/192)).
@@ -457,6 +468,14 @@ and recorded in
   needs it.
 - Where the browser supports it, the page's own code cannot turn text into
   markup ([THR-07](#thr-07)).
+- When the browser refuses the page something under the policy, the page
+  tells the web monitor on the connection it has signed in on, and nowhere
+  else: the policy names no address for reports ([THR-09](#thr-09)). The web
+  monitor trusts nothing of such a report. It keeps the name of the rule
+  and the origin that was refused, cleaned and cut, in its log, once for
+  each distinct case of a connection, and counts the rest. No web view
+  shows one. A report cannot fill the log, and nothing of a session, no
+  path and no name is recorded with it.
 - Every response also tells the browser which of its features the page may
   ask for. The page may read and write the clipboard, use passkeys, fill the
   screen and keep the screen awake, each at its own address only: a page of
@@ -482,13 +501,16 @@ and recorded in
   signs in, removes every worker but the notification worker and empties
   the browser's page cache. A page that finds a worker in control of it
   does nothing else under that worker: no sign-in, no pairing and no
-  request. It reloads once, when the browser says the worker's registration
-  is removed, and the load that follows is under no worker. When the
-  browser does not say so, or the page is still under a worker after that
-  reload, or the tab allows no session storage, the page stops and says that climon2 could not start and to clear
-  the site's data. Both happen only when the browser next reaches
-  the web monitor, and neither undoes what was done before then: that is
-  why such a browser is paired again ([Outside the model](#outside-the-model)).
+  request. It reloads once, when the browser lists no worker of another
+  program after the page asked it to remove them, and the load that follows
+  is under no worker. When one is still listed, or the browser does not say,
+  or the page is still under a worker after that reload, or the tab allows
+  no session storage, the page stops, and the document goes on saying that
+  climon2 could not start and to clear the site's data. A page starts only
+  under no worker, whatever the browser answered. Both happen only when the
+  browser next reaches the web monitor, and neither undoes what was done
+  before then: that is why such a browser is paired again
+  ([Outside the model](#outside-the-model)).
 - An address should not stay reachable while the web monitor is stopped,
   because an impostor could answer there. The web monitor says so when it
   starts: stop the transport when you stop the web monitor, and take
@@ -606,6 +628,11 @@ use up ever refuses a paired browser.
   too large for that size is not shown in the web view.
 - A slow browser is never disconnected for being slow, and never slows a
   session or another web view.
+- A web view whose connection is lost keeps its session for 15 seconds, and
+  the session is sent nothing in that time. At most 16 web views are waited
+  for at once. A browser whose pairing is revoked is not waited for, and a
+  session that comes back to a web view by itself is never taken from
+  another client.
 - One paired browser receives at most five notifications a minute, then one
   that says more events occurred. A session does not repeat that it needs
   attention until the user has looked at it. The notification of a new
@@ -664,9 +691,18 @@ another release, and are untrusted like everything else a session supplies.
 
 - The web monitor checks every name, note and colour it receives against the
   limits a session daemon applies, before any browser sees it. One that fails
-  is shown as not set.
+  is shown as not set ([THR-07](#thr-07)). The session is still listed, and
+  nothing of the value that failed is sent to a browser. The monitor ends
+  the connection on which such a value came, so the session may show as not
+  connected, with its other annotations not set either. The check is made
+  for every message that carries one of the three: a session's row, and the
+  label of a notification, which is made from that row.
 - A colour reaches the page only as one of sixteen known names. Anything
   else is no colour.
+- Whoever may see a session may change its annotations: any web view of a
+  paired browser, whichever session it shows and whether or not it controls
+  one. Of two saves the last one a session daemon takes wins, and every web
+  view is told the stored value.
 - A web view shows a name and a note as plain text wherever they appear. They
   cannot change the order of the text beside them, and an address written in
   a note is not a link ([THR-07](#thr-07)).
@@ -674,7 +710,13 @@ another release, and are untrusted like everything else a session supplies.
   the browser's storage. Text the user has typed but not saved stays in the
   open page's memory only ([THR-10](#thr-10)).
 - The web monitor applies the same limits to a name, a note and a colour
-  that a web view sends, before the session daemon sees them.
+  that a web view sends, before the session daemon sees them. A value that
+  fails reaches no session. The refusal names the field and never repeats
+  the value, and the web monitor writes no name and no note to its log.
+- When a session daemon or a relay refuses a save, or does not answer, the
+  web view is told why in that party's own words. They are untrusted too:
+  the web monitor cuts them to a fixed length and the web view shows them as
+  plain text ([THR-07](#thr-07)).
 - Every field of a web view that the user types into, whatever it is for,
   asks the browser not to remember, suggest, correct or spell-check what is
   typed.

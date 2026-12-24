@@ -147,5 +147,44 @@ code=$?
 check "activation waits for an actual successful status" "$((code != 3))" "exit $code"
 rm -rf "$d"
 
+# #1940: a pull request into a feature branch does not wait for the MacBook's
+# macOS gate. Its Checks and Docs runs passed; its Quality run still runs.
+d=$(setup)
+gate="macOS-only CRAP and mutation / own hardware"
+printf '11\tcompleted\tsuccess\tTests\n' > "$d/fix/jobs-1"
+printf '1\tpull_request\tcompleted\tChecks\t2026-12-13T01:00:00Z\n2\tpush\tcompleted\tDocs\t2026-12-13T01:00:00Z\n3\tpush\tin_progress\tQuality\t2026-12-13T01:00:00Z\n' > "$d/fix/runs"
+echo 'pull/1033/merge' > "$d/fix/log-11"
+quality() { # <linux gate's status> <its conclusion> <macOS gate's status> <its conclusion>
+  printf '30\tcompleted\tsuccess\tSelect the gates and the changed-source mutation base\n31\t%s\t%s\tLinux CRAP and mutation / own hardware\n32\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$gate" > "$d/fix/jobs-3"
+}
+feature() { printf 'abc123\tOPEN\t2026-12-13T00:00:00Z\t%s\n' "$1" > "$d/fix/pr"; }
+feature feature/web-monitor
+quality completed success in_progress -
+run_script "$d"
+check "feature: a running macOS gate is not waited for" "$((code != 0))" "exit $code"
+check "feature: and is named" "$(grep -q "^not waited for: $gate (run 3, job 32)" <<< "$out"; echo $?)" "not named"
+quality completed success queued -
+run_script "$d"
+check "feature: a queued macOS gate is not waited for" "$((code != 0))" "exit $code"
+quality in_progress - in_progress -
+run_script "$d"
+check "feature: the Linux gate is still waited for" "$((code != 3))" "exit $code"
+printf '30\tcompleted\tsuccess\tSelect the gates and the changed-source mutation base\n' > "$d/fix/jobs-3"
+run_script "$d"
+check "feature: a run whose gates are not listed yet is waited for" "$((code != 3))" "exit $code"
+quality completed success completed failure
+printf '1\tpull_request\tcompleted\tChecks\t2026-12-13T01:00:00Z\n2\tpush\tcompleted\tDocs\t2026-12-13T01:00:00Z\n3\tpush\tcompleted\tQuality\t2026-12-13T01:00:00Z\n' > "$d/fix/runs"
+echo 'error: mutants survived' > "$d/fix/log-32"
+run_script "$d"
+check "feature: a macOS gate that has failed is a failure" "$((code != 1))" "exit $code"
+printf '1\tpull_request\tcompleted\tChecks\t2026-12-13T01:00:00Z\n2\tpush\tcompleted\tDocs\t2026-12-13T01:00:00Z\n3\tpush\tin_progress\tQuality\t2026-12-13T01:00:00Z\n' > "$d/fix/runs"
+quality completed success in_progress -
+for base in main bundle/x x/feature/y; do
+  feature "$base"
+  run_script "$d"
+  check "$base: a running macOS gate is waited for" "$((code != 3))" "exit $code"
+done
+rm -rf "$d"
+
 if [ "$failures" -ne 0 ]; then echo "$failures failed"; exit 1; fi
 echo "all passed"

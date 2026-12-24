@@ -1,7 +1,10 @@
 /* The page's one stylesheet: xterm.js's own styles, the terminal's font and
-   the page's layout. A font is named by its plain name under /assets/, and
+   the page's layout. The rows of the sessions are in rows.css, and what the
+   phone layout has of its own in phone.css. A font is named by its plain name under /assets/, and
    the build writes the name with its content hash in its place. */
 @import "@xterm/xterm/css/xterm.css";
+@import "./rows.css";
+@import "./phone.css";
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -85,28 +88,484 @@ body {
   font-weight: 700;
 }
 
-#sessions {
-  box-sizing: border-box;
-  max-height: 50%;
-  margin: 0;
-  padding: 0.5rem;
-  overflow: auto;
+/* The web view: the sidebar and, beside it, the header above the session.
+   The first row is one band: the sidebar's heading, the header and the
+   heading of the large list are one height with one line under them, so the
+   headings grow when the header folds. A panel that is docked to the top
+   takes its rows from this grid too. */
+#view {
+  display: grid;
+  flex: 1;
+  grid-template: auto minmax(0, 1fr) auto auto / auto minmax(0, 1fr);
+  min-height: 0;
   color: #d8dbe2;
-  font-family: "JetBrains Mono", monospace;
+  font: 14px/1.35 system-ui, sans-serif;
+}
+
+#view[hidden],
+#view [hidden] {
+  display: none;
+}
+
+#view button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+#view button:disabled {
+  opacity: 0.4;
+}
+
+#view button:enabled:hover {
+  background: #2a2f3a;
+}
+
+#view button:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -2px;
+}
+
+#view svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  margin: auto;
+  fill: currentcolor;
+}
+
+#sidebar,
+#list {
+  display: grid;
+  grid-template-rows: subgrid;
+  background: #1c1f26;
+}
+
+#sidebar {
+  position: relative;
+  box-sizing: border-box;
+  grid-area: 1 / 1 / -1 / 2;
+  grid-template-columns: minmax(0, 1fr);
+  border-right: 1px solid #3a3f4b;
+}
+
+/* One line of the band: what it holds is in the middle of its 51 pixels. */
+.heading,
+#header .items,
+#header .tools {
+  display: flex;
+  align-items: center;
+  height: 51px;
+}
+
+.heading {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 52px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid #3a3f4b;
+  align-items: start;
+}
+
+.heading .name {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 51px;
+}
+
+.heading button {
+  width: 36px;
+  height: 36px;
+  margin-top: 8px;
+}
+
+#collapse svg:last-child,
+#sidebar.collapsed #collapse svg:first-child,
+#sidebar.collapsed .name,
+#sidebar.collapsed #open-list,
+#sidebar.collapsed #edge {
+  display: none;
+}
+
+#sidebar.collapsed #collapse svg:last-child {
+  display: block;
+}
+
+#sidebar.collapsed .heading {
+  padding: 0 8px;
+}
+
+#sessions,
+#list-rows {
+  margin: 0;
+  padding: 0;
+  overflow: auto;
   list-style: none;
 }
 
-#sessions[hidden] {
+#sessions {
+  grid-row: 2 / -1;
+}
+
+#sessions:focus,
+#list-rows:focus {
+  outline: none;
+}
+
+#sidebar.collapsed #sessions {
+  padding: 0.5rem;
+}
+
+/* A session of the collapsed sidebar is one circle in its colour, which
+   holds the letter of its status. */
+#sidebar.collapsed #sessions button {
+  display: block;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 8px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--circle);
+  color: var(--letter);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 28px;
+  text-align: center;
+}
+
+#sidebar.collapsed #sessions button::before {
+  content: attr(data-letter);
+}
+
+#sidebar.collapsed #sessions button > span {
   display: none;
 }
 
+#sidebar.collapsed #sessions button[aria-current="true"] {
+  box-shadow: 0 0 0 2px #1c1f26, 0 0 0 4px #d8dbe2;
+}
+
+#sidebar.collapsed #sessions button:focus-visible {
+  outline-offset: 4px;
+}
+
+#edge {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  z-index: 1;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+/* The way back from Hide all drawers. It has a column of its own, so that it
+   never covers a cell of the session. */
+#view #show-drawers {
+  grid-area: 1 / 1 / -1 / 2;
+  width: 14px;
+  border-radius: 0;
+  background: #1c1f26;
+}
+
+#show-drawers svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The header folds when its items have less than 480 pixels beside its
+   tools: then the tools, the links slot at their left, are the second row.
+   Nothing that a session says has a part in that, neither its label nor its
+   status. A session takes another size when the header folds, and what it
+   says then could unfold it again. The links slot must not change its width
+   with the session either. */
+#header {
+  display: flex;
+  grid-area: 1 / 2;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  align-items: start;
+  min-width: 0;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid #3a3f4b;
+  background: #1c1f26;
+}
+
+#header .items {
+  flex: 9999 1 480px;
+  gap: 12px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+#header .tools {
+  flex: 1 0 auto;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+#header .items > * {
+  flex: none;
+}
+
+#header .items > :empty {
+  display: none;
+}
+
+#header #label,
+#header #error {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#label {
+  font-weight: 600;
+}
+
+#error {
+  color: #d58b91;
+}
+
+#header button {
+  width: 36px;
+  height: 36px;
+}
+
+#toolbar {
+  display: flex;
+}
+
+/* The terminal is as large as its session, which may be more than there is
+   room for until the session has taken a new size. */
 #terminal {
-  flex: 1;
+  grid-area: 2 / 2;
+  position: relative;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  /* One finger is the page's: it scrolls the history. */
+  touch-action: pinch-zoom;
 }
 
-#terminal[hidden] {
+/* What the page says over a session that is scrolled back, or whose older
+   history is not shown and that has none to scroll to. It lies over the last
+   rows, beside the scroll bar, so that the session keeps its room. The words
+   take no click from the session. */
+#history {
+  display: flex;
+  position: absolute;
+  right: 22px;
+  bottom: 8px;
+  z-index: 1;
+  align-items: center;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #1c1f26;
+  pointer-events: none;
+}
+
+#older {
+  padding: 6px 12px;
+}
+
+#view #live {
+  padding: 6px 12px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+
+/* What is said in place of a session that is too large. It lies over the
+   terminal, which keeps its size under it and shows nothing of the session. */
+#too-large {
+  display: flex;
+  z-index: 1;
+  grid-area: 2 / 2;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+  background: #14161b;
+  text-align: center;
+}
+
+#too-large p {
+  margin: 0;
+}
+
+/* The take control screen lies over the terminal, which keeps its size
+   under it and shows nothing of the session. Its foot is left free for
+   what the page says there (#said), so that neither hides the other. */
+#take-control {
+  display: flex;
+  z-index: 1;
+  grid-area: 2 / 2;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+  background: #14161b;
+  text-align: center;
+}
+
+#take-control p {
+  margin: 0;
+}
+
+#view #take-control button {
+  padding: 6px 16px;
+  border: 1px solid #3a3f4b;
+}
+
+/* What the page tells the user of what they just did. It lies over the
+   bottom of the session, and takes no click from it. */
+#said {
+  z-index: 1;
+  grid-area: 2 / 2;
+  align-self: end;
+  justify-self: center;
+  margin: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #3a3f4b;
+  border-radius: 0.375rem;
+  background: #1c1f26;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+#said:empty {
   display: none;
+}
+
+/* What stands for a panel that is still to come. */
+.later {
+  padding: 16px;
+  color: #a9aebb;
+}
+
+.later p {
+  margin: 0;
+}
+
+/* The key row lies under the session in both layouts, and shortens it. */
+#key-row {
+  display: flex;
+  grid-area: 4 / 2;
+  gap: 6px;
+  padding: 6px;
+  overflow-x: auto;
+  border-top: 1px solid #3a3f4b;
+  background: #1c1f26;
+}
+
+#key-row button {
+  width: 44px;
+  height: 40px;
+}
+
+/* A panel lies over the whole view, which keeps its size under it. The scrim
+   is all of the view that a sheet leaves, and takes every touch there. */
+#scrim {
+  z-index: 2;
+  grid-area: 1 / 1 / -1 / -1;
+  background: rgb(0 0 0 / 50%);
+  touch-action: none;
+}
+
+#list {
+  z-index: 2;
+  grid-area: 1 / 1 / -1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+}
+
+#list > :not(.heading) {
+  grid-row: 2 / -1;
+}
+
+#pane-sessions {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 30vh;
+}
+
+#search {
+  flex: none;
+  margin: 12px 12px 0;
+  padding: 7px 10px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: inherit;
+}
+
+#search::placeholder {
+  color: #9ba1ae;
+  opacity: 1;
+}
+
+#search:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+/* It has a place of its own, so that the rows stay where they are. */
+#search-said {
+  flex: none;
+  height: 20px;
+  margin: 4px 22px;
+  color: #a9aebb;
+}
+
+#annotations {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  box-sizing: border-box;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  align-content: start;
+  height: 30vh;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  overflow: auto;
+  border-top: 1px solid #3a3f4b;
+  background: #1c1f26;
+}
+
+#annotations dt {
+  color: #9ba1ae;
+}
+
+#annotations dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Each letter stays in the cell its program wrote it to: the browser would
+   put a run of right-to-left letters in another order. */
+#terminal .xterm-rows span {
+  unicode-bidi: bidi-override;
 }
 
 /* The pairing page, and what a page says that is out of date or has no
