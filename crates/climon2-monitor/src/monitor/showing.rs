@@ -441,8 +441,10 @@ pub(super) mod tests {
             (alpha.clone(), Request::Paste(held, paste))
         };
         let whole = [&[b'a'; 65_536][..], b"rest"].concat();
+        assert!(!two.monitor.sending());
         assert_eq!(two.act(0, paste(&whole)), []);
         assert_eq!(two.asked(), [part(true, &whole[..65_536], false)]);
+        assert!(two.monitor.sending());
         let unsent = [Event::Unsent(alpha.clone())];
         for act in [
             paste(b"more"),
@@ -460,6 +462,7 @@ pub(super) mod tests {
         let (_, answered) = part(false, b"", false);
         two.accepted(&alpha, answered);
         assert_eq!(two.asked(), [part(false, b"rest", true)]);
+        assert!(!two.monitor.sending(), "all of it went");
         assert_eq!(two.act(0, Action::Drive(Drive::Pointer(b"m".to_vec()))), []);
         let report = Request::Pointer(held, b"m".to_vec());
         assert_eq!(two.asked(), [(alpha.clone(), report)]);

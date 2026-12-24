@@ -45,13 +45,18 @@ impl Terminal {
     /// Whether `bytes` of input typed now are refused, which the error slot
     /// says: part of a paste still has to go.
     pub(crate) fn refuses(&mut self, bytes: usize) -> bool {
-        let pasting = self.pasting.as_ref();
-        let refused = pasting.is_some_and(|pasting| !pasting.rest.is_empty());
+        let refused = self.parts_left();
         if refused {
             self.error = Some(not_sent(bytes, "a paste is under way"));
             self.unsent = true;
         }
         refused
+    }
+
+    /// Whether part of a paste still has to go.
+    pub(super) fn parts_left(&self) -> bool {
+        let pasting = self.pasting.as_ref();
+        pasting.is_some_and(|pasting| !pasting.rest.is_empty())
     }
 
     /// The next part of the paste under way, which `starts` it or not.
