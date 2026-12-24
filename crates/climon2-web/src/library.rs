@@ -40,6 +40,7 @@ use stepped::Stepped;
 use viewers::Viewers;
 
 mod grace;
+mod saving;
 mod shared;
 mod stepped;
 mod viewers;
@@ -603,6 +604,20 @@ pub(crate) mod tests {
         row.offer = Some(Offer::Remove);
         assert_eq!(json_of(&row)["delete"], "remove");
         assert_eq!(row.row().session, LOCAL);
+    }
+
+    /// WANN-11 (AN41, LK36): a row's colour is one of the sixteen names
+    /// of the protocol, each for its own colour, and the library holds no
+    /// other colour that a row could name.
+    #[test]
+    fn wann_11_a_rows_colour_is_one_of_the_sixteen_names() {
+        for (number, name) in (1..).zip(crate::annotating::tests::COLOURS) {
+            let mut row = full();
+            row.view.annotations.color = Color::from_number(number);
+            assert_eq!(json_of(&row)["colour"], name);
+        }
+        assert_eq!(Color::from_number(0), None);
+        assert_eq!(Color::from_number(17), None);
     }
 
     /// A relay's session is named by the relay's whole public key and its
