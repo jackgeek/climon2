@@ -83,6 +83,14 @@ so VS Code sends it Escape as `CSI 27 u`. That matters because ConPTY drops a
 plain Escape byte when a focus report is right behind it in one read
 ([#1853](https://github.com/jackgeek/climon2/issues/1853)).
 
+The Windows Terminal model does not answer the kitty keyboard protocol, but
+the real application does: version 1.25.3551.0, measured in December 2026,
+answers it, and sends Escape in the protocol's form once the monitor turns it
+on. So in that version one Escape closes the sessions list at once. Under the
+model, as in a terminal without the protocol, Escape takes effect when the
+next key arrives, and the scenarios press one after it. How the real
+application sends its other keys with the protocol on is not measured.
+
 Both models load the same pinned ConPTY package that climon2 ships: one
 version and one hash for the product and the harness. The real hosts ship
 their own ConPTY versions, which deliver close events in different orders, so
