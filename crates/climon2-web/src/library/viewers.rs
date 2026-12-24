@@ -114,6 +114,9 @@ pub(super) enum Heard {
     /// The last restoration of the session with this reference is one no
     /// more: what followed it follows it no longer.
     Superseded(String),
+    /// The session with this reference could not take some of its input,
+    /// which is lost.
+    Unsent(String),
 }
 
 /// What this module asks of the monitor library.
@@ -396,6 +399,7 @@ impl<H> Viewer<H> {
                 self.superseded(session);
                 None
             }
+            Heard::Unsent(_) => None,
         }
     }
 
@@ -724,9 +728,23 @@ impl<H: Copy + Eq> Viewers<H> {
     /// session is handed what passes of it. One that falls behind by it
     /// is behind from here on, before any input it sends is judged.
     fn hears(&mut self, heard: &Heard, exchange: &Exchange) {
+        self.unsent(heard, exchange);
         for (view, viewer) in &mut self.views {
             if let Some(passed) = viewer.hears(heard) {
                 viewer.behind = exchange.live(*view, &passed);
+            }
+        }
+    }
+
+    /// When the library said that a session could not take input, each web
+    /// view that selected that session is told so.
+    fn unsent(&self, heard: &Heard, exchange: &Exchange) {
+        let Heard::Unsent(session) = heard else {
+            return;
+        };
+        for (view, viewer) in &self.views {
+            if viewer.selected.as_ref() == Some(session) {
+                exchange.discards(*view);
             }
         }
     }
@@ -1521,6 +1539,22 @@ mod tests {
         shown.played.heard.push(live(SESSION, "g"));
         shown.turn();
         assert_eq!(shown.said(), [""; 0], "the restoration left a string open");
+    }
+
+    /// WTERM-06 (M23): the web view of a session that could not take some of
+    /// its input is told so, and no other is.
+    #[test]
+    fn wterm_06_the_web_view_of_the_session_hears_that_input_was_lost() {
+        let mut shown = Shown::painted();
+        let other = shown.exchange.line(VIEWED);
+        shown.played.heard.push(Heard::Unsent(OTHER.to_owned()));
+        shown.turn();
+        assert!(!shown.line.discarded());
+        shown.played.heard.push(Heard::Unsent(SESSION.to_owned()));
+        shown.turn();
+        assert!(shown.line.discarded());
+        assert!(!shown.line.discarded(), "it is said once");
+        assert!(!other.discarded());
     }
 
     /// A web view is told its `selection` as the protocol has it whenever it

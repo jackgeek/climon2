@@ -84,6 +84,7 @@ const CLOSE_WITHIN: Duration = Duration::from_secs(10);
 
 const PING: &str = "{\"type\":\"ping\"}";
 const PONG: &str = "{\"type\":\"pong\"}";
+const INPUT_DISCARDED: &str = "{\"type\":\"input_discarded\"}";
 
 /// What every web view of a turn is told, and when, and what it may
 /// change.
@@ -145,7 +146,7 @@ struct Open {
     passkey: passkeys::Begun,
     /// The session it shows.
     shows: showing::Shows,
-    /// The paste it began, whose text has not come yet.
+    /// The paste it began, whose text has not come whole yet.
     paste: Option<pasting::Begun>,
 }
 
@@ -408,6 +409,19 @@ impl Open {
         told.or_else(|| self.shows.next().map(drawn))
     }
 
+    /// The `result` that is still to be said.
+    fn answers(&mut self) -> Option<String> {
+        self.answered();
+        self.requests.result()
+    }
+
+    /// The `input_discarded` message, when its session could not take some
+    /// of its input since it was last told so.
+    fn discards(&mut self) -> Option<String> {
+        let discarded = self.shows.line().discarded();
+        discarded.then(|| INPUT_DISCARDED.to_owned())
+    }
+
     /// The next text message for the web view of `browser` that is not
     /// about what it draws.
     fn next_text(&mut self, browser: &Member, news: &News<'_>) -> Option<String> {
@@ -417,8 +431,8 @@ impl Open {
         if self.heartbeat.pings(news.now.monotonic) {
             return Some(PING.to_owned());
         }
-        self.answered();
-        let result = self.requests.result();
+        let input = self.acknowledges().or_else(|| self.discards());
+        let result = input.or_else(|| self.answers());
         result.or_else(|| {
             let offered = news.notifications.is_offered();
             let setup = || news.setup.message(&browser.paired, offered);
