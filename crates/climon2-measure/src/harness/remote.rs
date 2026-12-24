@@ -204,19 +204,13 @@ pub(super) fn pairing(address: &str) -> [&str; 5] {
     ["monitor", "pair", address, "--name", NAME]
 }
 
-/// Waits until the relay shows the address it listens on, and gives it,
-/// read from the very screen the wait ended on.
+/// Waits until the relay shows the address it listens on, and gives it.
 fn listening(terminal: &mut Terminal) -> io::Result<SocketAddr> {
-    let shown = std::cell::Cell::new(None);
     terminal.wait_for_screen_within(SETUP, |screen| {
         let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-        let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-        let detail = rows.get(1).filter(|_| whole);
-        shown.set(detail.and_then(|detail| listen_address(detail)));
-        shown.get().is_some()
+        rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
     })?;
-    shown
-        .get()
+    listen_address(&terminal.row(1))
         .ok_or_else(|| io::Error::other(format!("no listen address:\n{}", terminal.screen())))
 }
 
