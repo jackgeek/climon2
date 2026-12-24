@@ -1641,8 +1641,7 @@ mod tests {
             for asked in self.lines.asked() {
                 use crate::showing::Ask;
                 let answered_later = asked.asks.iter();
-                let answered_later =
-                    answered_later.filter(|ask| matches!(ask, Ask::Request(_) | Ask::Save(_)));
+                let answered_later = answered_later.filter(|ask| matches!(ask, Ask::Request(_)));
                 answered_later.for_each(|_| {
                     self.lines.answer(asked.view, answers());
                     answered = true;

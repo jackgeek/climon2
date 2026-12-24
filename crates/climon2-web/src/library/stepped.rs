@@ -747,7 +747,7 @@ mod tests {
         let save = |session: &str| {
             let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
             let session = session.to_owned();
-            Ask::Save(Save { session, change })
+            Ask::Request(Request::Save(Save { session, change }))
         };
         let not_connected = || {
             Err(Refusal {

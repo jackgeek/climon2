@@ -11,7 +11,10 @@
 //! take control screen. Annotations are a session's, and whoever may see
 //! the session may change them (resolution #1138).
 use super::Open;
-use crate::{hello::Message, showing::Ask};
+use crate::{
+    hello::Message,
+    showing::{Ask, Request},
+};
 
 impl Open {
     /// Takes `message` when it is an `annotations_set`. Gives whether it
@@ -22,7 +25,7 @@ impl Open {
             other => return Ok(other),
         };
         Err(match set.save() {
-            Ok((id, save)) => self.asks(id, Ask::Save(save)),
+            Ok((id, save)) => self.asks(id, Ask::Request(Request::Save(save))),
             Err((id, refusal)) => self.requests.answers(id, || Some(Err(refusal))),
         })
     }
@@ -72,10 +75,10 @@ mod tests {
     }
 
     fn save(change: Option<Change>) -> Ask {
-        Ask::Save(Save {
+        Ask::Request(Request::Save(Save {
             session: SESSION.to_owned(),
             change: change.expect("a change of one field"),
-        })
+        }))
     }
 
     /// The `result` of the request `id` that was refused with `code` and
