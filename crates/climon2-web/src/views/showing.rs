@@ -92,10 +92,8 @@ impl Shows {
     /// a `show` that the web view was not sent.
     pub(super) fn typed(&mut self, message: &[u8]) -> bool {
         let latest = self.drawing.as_ref().map(|drawing| drawing.number);
-        let typed = typed::read(message).filter(|typed| match typed {
-            Ask::Typed { restoration, .. } => latest.is_some_and(|latest| *restoration <= latest),
-            _ => false,
-        });
+        let sent = |typed: &Ask| matches!(typed, Ask::Typed { restoration, .. } if latest.is_some_and(|latest| *restoration <= latest));
+        let typed = typed::read(message).filter(sent);
         typed.is_some_and(|typed| {
             self.line.ask(typed);
             true
@@ -413,6 +411,25 @@ mod tests {
         assert_eq!(asked(&hall).asks, [Ask::Report(reported)]);
         assert_ne!(reported, VIEWED);
         assert!(super::super::tests::quiet(browser.get_ref()));
+    }
+
+    /// A web view whose session has something to say that its connection
+    /// has room for is attended to without waiting, and not once that is
+    /// said.
+    #[test]
+    fn what_waits_of_a_session_is_said_without_waiting_for_the_connection() {
+        let mut hall = Hall::new();
+        let (mut browser, view) = opened(&mut hall);
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [false]);
+        hall.lines.show(view, show(1, b"restored"));
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [true]);
+        hall.turn(&[false], AT);
+        assert_eq!(browser.read().unwrap(), Message::text("show 1"));
+        assert_eq!(
+            browser.read().unwrap(),
+            Message::binary(b"restored".to_vec())
+        );
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [false]);
     }
 
     /// A `session_select` goes to the library's thread and has its one

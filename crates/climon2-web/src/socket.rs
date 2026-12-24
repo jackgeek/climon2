@@ -575,6 +575,20 @@ pub(crate) mod tests {
         assert_eq!(browser.read().unwrap(), Message::text("two"));
     }
 
+    /// A binary message is written when it is sent, with nothing more
+    /// asked of the socket: a browser has it though the web monitor says
+    /// nothing after it.
+    #[test]
+    fn a_binary_message_is_written_when_it_is_sent() {
+        let (stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        assert!(socket.send(&monitor, vec![1, 2, 3]));
+        assert!(!socket.unsent());
+        monitor.shutdown(Shutdown::Write).unwrap();
+        // A binary frame of three bytes, whole and unmasked.
+        assert_eq!(rest(&stream), [0x82, 3, 1, 2, 3]);
+    }
+
     /// WMSG-02 (W4): the web monitor sends a binary message of 65,536
     /// bytes, as one binary message with exactly those bytes, and none of
     /// one byte more. Nothing of that one is written, and the connection

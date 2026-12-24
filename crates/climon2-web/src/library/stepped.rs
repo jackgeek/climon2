@@ -491,7 +491,15 @@ mod tests {
             stood.stepped.restoration(holder, 4096),
             Err(Unrestored::Nothing)
         );
-        assert_eq!(stood.stepped.standing(holder), Standing::default());
+        let nowhere = Standing {
+            session: None,
+            view: "none",
+            control: None,
+            message: None,
+            period: None,
+            restoring: false,
+        };
+        assert_eq!(stood.stepped.standing(holder), nowhere);
         assert_eq!(stood.chooses(&line, LOCAL), Ok(()));
         assert_eq!(
             stood.stepped.restoration(holder, 4096),

@@ -544,6 +544,16 @@ pub(crate) mod tests {
         assert_eq!(said(&line), [shown]);
     }
 
+    /// Bytes follow a `show`: before the first, not one byte is sent.
+    #[test]
+    fn nothing_is_sent_before_the_first_show() {
+        let exchange = Exchange::default();
+        let line = exchange.line(VIEWED);
+        exchange.live(line.view, b"x");
+        assert!(!line.waits());
+        assert_eq!(said(&line), []);
+    }
+
     /// Behind its restoration 1 MiB waits and no byte more. Then all that
     /// waits is dropped, the `show` included, and nothing is queued until
     /// the next `show`. The web view asks for that one once, when its

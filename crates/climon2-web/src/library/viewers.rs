@@ -256,7 +256,9 @@ impl<H> Viewer<H> {
             },
             selected: None,
             numbered: 0,
-            due: false,
+            // Whatever it begins as: no `show` is made before a size is
+            // reported, and the first size makes one due.
+            due: bool::default(),
             choosing: false,
             too_large: false,
             screen: None,
@@ -298,10 +300,9 @@ impl<H> Viewer<H> {
 
     /// It fell behind: what it drew is no picture of its session any
     /// more.
-    fn behind(&mut self) -> bool {
+    fn behind(&mut self) {
         self.screen = None;
         self.due = true;
-        true
     }
 
     /// Its user chose a session: what it drew is of no use any more.
@@ -593,7 +594,8 @@ impl<H: Copy + Eq> Viewers<H> {
                     .for_each(|(kind, bytes)| sessions.typed(holder, kind, bytes, self));
             }
             Ask::CaughtUp => {
-                self.change(view, Viewer::behind);
+                let viewer = self.views.get_mut(&view);
+                viewer.into_iter().for_each(Viewer::behind);
             }
             // Done before this.
             Ask::Report(_) | Ask::Select(_) => {}
@@ -1428,6 +1430,12 @@ mod tests {
         shown.superseded(SESSION);
         assert_eq!(shown.said(), [""; 0]);
         assert_eq!(selection(&shown.line)["view"], "live");
+        // What the session writes then follows no picture, so none of it
+        // is sent.
+        let written = Heard::Bytes(SESSION.to_owned(), b"written".to_vec());
+        shown.played.heard.push(written);
+        shown.turn();
+        assert_eq!(shown.said(), [""; 0]);
         // Only a screen that was too large is said to be.
         let mut shown = Shown::painted();
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
@@ -1437,6 +1445,36 @@ mod tests {
         shown.played.stands.insert(1, ended);
         shown.turn();
         assert_eq!(selection(&shown.line)["view"], "history");
+    }
+
+    /// A web view that has asked for nothing yet is as one that reported
+    /// nothing: covered, not focused and without a size. Control is taken
+    /// only for a choice, and only a restoration says that a screen is
+    /// too large: a web view whose holder is on a session from its first
+    /// turn takes nothing and is told how the session stands.
+    #[test]
+    fn a_new_web_view_chose_nothing_and_drew_nothing() {
+        let new = Viewer::new(1);
+        assert_eq!(
+            (new.presence(), new.focused(), new.size()),
+            (Presence::Covered, false, None)
+        );
+        for view in ["placeholder", "live"] {
+            let exchange = Exchange::default();
+            let line = exchange.line(VIEWED);
+            let mut played = Played::default();
+            let stands = Standing {
+                view,
+                period: None,
+                ..controlled(SESSION, (1, 1))
+            };
+            played.stands.insert(1, stands);
+            let mut views = Viewers::new(BUDGET);
+            views.turn(&mut played, &exchange);
+            let asked = played.asked();
+            assert!(!asked.contains(&"take 1".to_owned()), "{asked:?}");
+            assert_eq!(selection(&line)["view"], view);
+        }
     }
 
     /// A `session_select` that the library refuses is answered so, and
