@@ -19,7 +19,8 @@ how to write one.
 | `transport.ts` | The transport stand-in, run by the test tool `climon2-page-transport`: a public address over HTTPS for the test's web monitor, the browser's proxy to it, and one byte of a file changed on the way when a test asks. `carried()` gives the tests that use it. |
 | `policy.ts` | The page's content security policy: what the browser refused a page, what the page reported of it, and what the web monitor recorded. |
 | `impostor.ts` | The impostor stand-in, run by the test tool `climon2-page-impostor`: a hostile site at an address of its own, or a program at the web monitor's address while that one is stopped. |
-| `pairing.ts` | A pairing as a user makes it, and `pair`, which gives a test a browser that is paired and has signed in. |
+| `pairing.ts` | A pairing as a user makes it, `pair`, which gives a test a browser that is paired and has signed in, and `another`, which gives it a second browser. |
+| `paired.ts` | The paired browsers in Settings, and a pairing that a web view starts there. |
 | `program.ts` | A program in a session of the test's climon2 home, which writes what the test gives it and keeps what is typed into it. |
 | `input-method.ts` | The browser events that an input method, a dead key, an on-screen keyboard and a paste bring, where a test cannot have the real one. |
 | `drawn.ts` | What the page draws of a session: its cells and its cursor, read from the browser and never from xterm.js. |

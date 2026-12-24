@@ -86,7 +86,7 @@ async function waiting(code = "7KQ2MZ4T") {
     ["show", { at: "sending" }],
     ["make"],
     ["post", "/pair", { code, key: BASE_POINT_TEXT, name: "Safari, iPhone" }],
-    ["show", { at: "waiting", check: "249 807" }],
+    ["show", { at: "waiting", check: "249 807", by: null }],
   ]);
   return { browser, pairing };
 }
@@ -207,7 +207,7 @@ test("a code whose answer is lost is entered again with the same key", async () 
   expect(browser.since()).toEqual([
     ["show", { at: "sending" }],
     sent,
-    ["show", { at: "waiting", check: "249 807" }],
+    ["show", { at: "waiting", check: "249 807", by: null }],
   ]);
 });
 
@@ -254,4 +254,27 @@ test("a page that goes out of date while it waits asks no more", async () => {
   expect(browser.since()).toEqual([ASKED]);
   await after(10 * ASK_EVERY);
   expect(browser.since()).toEqual([]);
+});
+
+test("WSIGN-08: a browser that waits says where its approval is waited for, as the web monitor names it", async () => {
+  for (const [started_by, by] of [
+    ["Laptop", "Laptop"],
+    // The name is text from another browser: it is cleaned as every name is.
+    [" Desk\u001b[2J\u0007 ", "Desk[2J"],
+    ["x".repeat(100), "x".repeat(64)],
+    // A pairing that the serving machine started names no browser, and neither does anything that is no name.
+    [null, null],
+    ["", null],
+    ["\u0000 ", null],
+    [7, null],
+    [undefined, null],
+  ] as const) {
+    const browser = new Fake();
+    const pairing = new Pairing(browser);
+    browser.answers.push({ result: "waiting", started_by } as Answer);
+    const shown = browser.waiting();
+    await pairing.enter("7KQ2MZ4T");
+    await shown;
+    expect(browser.since().at(-1)).toEqual(["show", { at: "waiting", check: "249 807", by }]);
+  }
 });

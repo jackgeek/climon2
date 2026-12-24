@@ -10,7 +10,7 @@
 import type { Page } from "@playwright/test";
 import { PREFERENCES, feed, row, sessions } from "../fed";
 import { expect, test } from "../harness";
-import { ASK_EVERY, approve, checkNumber, enterCode, pair, shownCode, signedIn } from "../pairing";
+import { ASK_EVERY, approve, checkNumber, enterCode, keptRecords, pair, shownCode, signedIn } from "../pairing";
 
 /** What a page says whose browser is paired no longer. */
 const NO_LONGER_PAIRED =
@@ -18,26 +18,6 @@ const NO_LONGER_PAIRED =
 
 /** A session's title, which the page lists. */
 const TITLE = "quarterly-figures.ods";
-
-/** How many records the browser's databases hold, all told. */
-function keptRecords(page: Page): Promise<number> {
-  return page.evaluate(async () => {
-    const done = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    let records = 0;
-    for (const { name } of await indexedDB.databases()) {
-      const database = await done(indexedDB.open(name as string));
-      for (const store of database.objectStoreNames) {
-        records += await done(database.transaction(store).objectStore(store).count());
-      }
-      database.close();
-    }
-    return records;
-  });
-}
 
 /**
  * Has the page of a browser that has signed in list a session with the

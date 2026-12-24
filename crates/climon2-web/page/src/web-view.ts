@@ -12,6 +12,7 @@
 // the new one. Whatever the user did in between was thrown away, and what
 // they chose on the page alone gives way to what the web monitor says.
 import type { Bar } from "./bar";
+import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
 import { type Live, type Wire, begin } from "./connection";
@@ -20,7 +21,17 @@ import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
 import { Layout } from "./layout";
 import { Loss, type Outage, typed } from "./loss";
-import { type Message, type Preferences, type Setup, type Size, hello } from "./messages";
+import {
+  type Browser,
+  type Invited,
+  type Message,
+  type Preferences,
+  type Setup,
+  type Size,
+  hello,
+} from "./messages";
+import { PairDialog } from "./pair-dialog";
+import { Answers } from "./paired";
 import { Pasting } from "./pasting";
 import { Reports, reported, room } from "./report";
 import { Requests } from "./requests";
@@ -36,7 +47,17 @@ import type { Violations } from "./violations";
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What of the page the web view shares with what comes before and after it. */
-export type Around = { bar: Bar; outage: Outage; violations: Violations };
+export type Around = {
+  bar: Bar;
+  outage: Outage;
+  violations: Violations;
+  /**
+   * The user has the browser forget its key: it deletes the key and then
+   * calls what it is given, which asks the web monitor to revoke this
+   * browser.
+   */
+  forgets: (revoke: () => void) => void;
+};
 
 /** Everything of one connection. Nothing of it is ever another's. */
 type Link = {
@@ -49,8 +70,13 @@ type Link = {
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
-  news: Pick<Told, "rows" | "selection" | "incomplete">;
+  news: Pick<Told, "rows" | "selection" | "incomplete" | "pairing">;
   setup: Setup;
+  /** The requests about the paired browsers and a pairing that wait for their result. Their numbers are this connection's. */
+  answers: Answers;
+  /** The paired browsers, once it told them, and how a pairing that this browser started stands. */
+  browsers: readonly Browser[] | undefined;
+  pairing: Invited | null | undefined;
 };
 
 /** The web view on the page. */
@@ -61,7 +87,7 @@ export type WebView = {
   close(): void;
 };
 
-export function webView({ bar, outage, violations }: Around): WebView {
+export function webView({ bar, outage, violations, forgets }: Around): WebView {
   /** The latest connection: the one that is there or on its way, or was lost last. */
   let link: Link | undefined;
   let shown: { view: View; layout: Layout; choices: Choices; setup: Setup } | undefined;
@@ -74,6 +100,7 @@ export function webView({ bar, outage, violations }: Around): WebView {
     back: false,
     incomplete: null,
     lost: false,
+    pairing: false,
   };
 
   /** Whether what the user just did is thrown away, for there is no connection. The bar says so. */
@@ -140,7 +167,11 @@ export function webView({ bar, outage, violations }: Around): WebView {
       pasting,
       showing: new Showing(send, screen, pasting, told.lost),
       rows: new Rows(),
-      news: { rows: undefined, selection: undefined, incomplete: null },
+      // The dialog of a pairing stays as it is until this connection says how the pairing stands.
+      news: { rows: undefined, selection: undefined, incomplete: null, pairing: told.pairing },
+      answers: new Answers(),
+      browsers: undefined,
+      pairing: undefined,
       // The web monitor says it before anything else.
       setup: {
         type: "setup",
@@ -153,6 +184,19 @@ export function webView({ bar, outage, violations }: Around): WebView {
       },
     };
   };
+
+  // What the user asks of the paired browsers, and of a pairing of another.
+  // Nothing of it is sent while the connection is lost (loss.ts).
+  const asks = {
+    ask(type: string, fields: object, done?: string) {
+      const { answers, requests } = link as Link;
+      answers.awaits(requests.make(type, fields), done);
+    },
+    forget: () =>
+      forgets(() => void link?.requests.make("browser_revoke", { browser: link.setup.browser })),
+  };
+  const browsers = new BrowsersPanel(asks, () => shown?.setup ?? (link as Link).setup);
+  const dialog = new PairDialog(asks);
 
   /** What the view asks of the page. */
   const page = {
@@ -169,6 +213,12 @@ export function webView({ bar, outage, violations }: Around): WebView {
     acknowledge: (session: string) => void (link as Link).requests.make("session_acknowledge", { session }),
     remove: (session: string, offer: string) =>
       (link as Link).requests.make("session_delete", { session, offer }),
+    unpair() {
+      told.pairing = false;
+      if (!thrown()) {
+        asks.ask("pairing_cancel", {});
+      }
+    },
     focus: () => emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {
@@ -222,6 +272,14 @@ export function webView({ bar, outage, violations }: Around): WebView {
     }
   };
 
+  /** Shows how the pairing stands that `link` told of, if it told of one: it may be approved and cancelled again. */
+  const invites = ({ pairing }: Link) => {
+    if (pairing !== undefined) {
+      dialog.loses(false);
+      dialog.tells(pairing);
+    }
+  };
+
   /** `link` has told its state, with `preferences`: it is there, and the view shows it. */
   const arrives = (link: Link, preferences: Preferences) => {
     link.loss.arrives();
@@ -235,6 +293,14 @@ export function webView({ bar, outage, violations }: Around): WebView {
     outage.over();
     Object.assign(told, link.news);
     selects(link);
+    // The web monitor tells the paired browsers and the pairing after the
+    // preferences. Until it has, the list is the last that was told, and
+    // the dialog of a pairing asks for nothing.
+    browsers.loses(false);
+    if (link.browsers) {
+      browsers.lists(link.browsers);
+    }
+    invites(link);
     if (shown) {
       renew(preferences, link.setup);
     } else {
@@ -287,7 +353,24 @@ export function webView({ bar, outage, violations }: Around): WebView {
         link.pasting.answered(message);
         unsaved(shown?.choices.answered(message));
         unsaved(shown?.view.answered(message));
+        unsaved(link.answers.answered(message));
         break;
+      case "browsers":
+        link.browsers = message.browsers;
+        if (link.loss.there) {
+          browsers.lists(message.browsers);
+        }
+        return;
+      case "pairing":
+        link.pairing = message.pairing;
+        news.pairing = message.pairing !== null;
+        if (link.loss.there) {
+          invites(link);
+        }
+        break;
+      case "notice":
+        said.say(message.text);
+        return;
       case "preferences":
         if (link.loss.there) {
           shown?.choices.tells(message);
@@ -320,6 +403,8 @@ export function webView({ bar, outage, violations }: Around): WebView {
       }
     });
     bar.show(outage.ends(code, heard));
+    browsers.loses(true);
+    dialog.loses(true);
     shown?.view.draw();
   };
 
@@ -370,6 +455,8 @@ export function webView({ bar, outage, violations }: Around): WebView {
       pane.close();
       said.clear();
       screen.close();
+      browsers.close();
+      dialog.close();
       shown?.view.close();
     },
   };

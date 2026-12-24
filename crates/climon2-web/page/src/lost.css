@@ -8,7 +8,7 @@
 #lost {
   display: grid;
   position: relative;
-  z-index: 3;
+  z-index: 4;
   box-sizing: border-box;
   grid-area: 1 / 1 / -1 / -1;
   /* What is lost, then how the page stands with it, then what it says of
@@ -141,7 +141,9 @@
 #view.stale #strip,
 #view.stale #said,
 #view.stale #list-rows,
-#view.stale #annotations {
+#view.stale #annotations,
+#view.stale #browsers,
+#view.stale #pair-states {
   opacity: 0.6;
 }
 

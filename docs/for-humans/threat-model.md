@@ -26,8 +26,10 @@ or at one the user listed
 subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
 on the serving machine, `c2 web list`, and the list that a web view is told
 are implemented
-([#1356](https://github.com/jackgeek/climon2/issues/1356)); the page does
-not draw it yet. Nothing else here is implemented.** It comes from
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), and the page
+draws the browsers of it, though not yet the passkeys
+([#1360](https://github.com/jackgeek/climon2/issues/1360)). Nothing else
+here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),

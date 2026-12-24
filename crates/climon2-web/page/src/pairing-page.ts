@@ -2,7 +2,9 @@
 // number while the browser waits for approval, and what came of a pairing.
 // What is typed where, and what the browser then does, is decided in
 // code.ts and pairing.ts. The check number is text, and every text is set
-// as text.
+// as text, the name of the browser that started the pairing too. "Forget
+// this browser" is offered to a browser that keeps a key which the web
+// monitor refused, while it enters no code.
 import { EMPTY, type Entry, erased, typed, whole } from "./code";
 import type { Said, State } from "./pairing";
 
@@ -19,22 +21,30 @@ const SAID: Record<Said, string> = {
   unkept: "This browser did not keep its key, so it cannot stay paired.",
   revoked:
     "This browser is no longer paired with this web monitor. It was revoked, or went unused too long.",
+  forgotten:
+    "This browser has deleted its key and is no longer paired. If it is still listed among the paired browsers, revoke it there.",
+  undeleted:
+    "This browser could not delete its key. Clear this site's data in the browser's settings to delete it.",
 };
 
 /**
  * Makes `section` the pairing page, which gives `enter` each code the user
- * enters. Returns what shows a state of the pairing on it.
+ * enters, and calls `forget` when the user has the browser forget its key.
+ * Returns what shows a state of the pairing on it, for a browser that has
+ * `kept` a key or has none.
  */
 export function pairingPage(
   section: HTMLElement,
   enter: (code: string) => void,
-): (state: State) => void {
+  forget: () => void,
+): (state: State, kept: boolean) => void {
   const find = <E extends HTMLElement>(id: string) => section.querySelector(`#${id}`) as E;
   const entry = find("pairing-entry");
   const check = find("pairing-check");
   const number = find("pairing-number");
   const said = find("pairing-said");
   const button = find<HTMLButtonElement>("pairing-enter");
+  const forgetting = find<HTMLButtonElement>("pairing-forget");
   const boxes = Array.from(section.querySelectorAll<HTMLInputElement>(".box"));
   let held = EMPTY;
 
@@ -65,14 +75,18 @@ export function pairingPage(
     });
   });
   button.addEventListener("click", entered);
+  forgetting.addEventListener("click", forget);
 
-  return (state) => {
+  return (state, kept) => {
     const waiting = state.at === "waiting";
     const entering = state.at === "entering";
     entry.hidden = waiting;
     check.hidden = !waiting;
     number.textContent = waiting ? state.check : "";
-    said.textContent = waiting ? WAITING : entering && state.said ? SAID[state.said] : "";
+    const approval = waiting && state.by !== null ? `${WAITING} in ${state.by}` : WAITING;
+    said.textContent = waiting ? approval : entering && state.said ? SAID[state.said] : "";
+    // Not while a code is on its way: a pairing that completes keeps a new key.
+    forgetting.hidden = !(entering && kept);
     for (const box of boxes) {
       box.disabled = !entering;
     }

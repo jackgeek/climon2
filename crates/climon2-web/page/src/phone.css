@@ -44,8 +44,9 @@
   border-radius: 14px 14px 0 0;
 }
 
-/* A confirmation is as high as what it says. */
-#view.phone > #delete-panel:not([hidden]) {
+/* A confirmation is as high as what it says, and so is the pairing's dialog. */
+#view.phone > #delete-panel:not([hidden]),
+#view.phone > #pair-panel:not([hidden]) {
   height: auto;
 }
 
@@ -53,6 +54,11 @@
 #view.phone .buttons button {
   flex: 1;
   min-height: 48px;
+}
+
+#view.phone .acts button,
+#view.phone :is(.renaming input, #pair-name) {
+  min-height: 44px;
 }
 
 #view.phone > [role="dialog"] .heading {
@@ -71,7 +77,8 @@
 }
 
 .phone #settings-title,
-.phone #delete-title {
+.phone #delete-title,
+.phone #pair-title {
   padding-left: 12px;
 }
 

@@ -272,11 +272,11 @@ What it promises:
 What it does not do yet: a revocation leaves no record and no line on the
 terminal ([#1429](https://github.com/jackgeek/climon2/issues/1429)), is not
 announced in the other web views
-([#1400](https://github.com/jackgeek/climon2/issues/1400)), and the page has
-no control that sends `browser_revoke`
-([#1360](https://github.com/jackgeek/climon2/issues/1360)). The browser's
+([#1400](https://github.com/jackgeek/climon2/issues/1400)). The browser's
 own key is never removed by the web monitor: a revoked browser still holds
-it, and it is refused.
+it, and it is refused. [Paired browsers in Settings](#paired-browsers-in-settings)
+says how a web view revokes a browser, and how a browser deletes its own
+key.
 
 ## Revoking everything
 
@@ -400,8 +400,9 @@ What it does not do yet:
   off`, come with [#1423](https://github.com/jackgeek/climon2/issues/1423).
 - When a passkey was last used is not kept, so a passkey has no last use.
   The browser that one paired has its own, and its record names the passkey.
-- The page keeps the `browsers` message and draws nothing of it until the
-  Settings panel ([#1360](https://github.com/jackgeek/climon2/issues/1360)).
+- The page draws the browsers of the `browsers` message
+  ([Paired browsers in Settings](#paired-browsers-in-settings)) and not its
+  passkeys ([#1363](https://github.com/jackgeek/climon2/issues/1363)).
 - While a web view is connected, or a command asks, the web monitor reads
   both files once in each turn of its loop.
 - A file that was changed by hand to hold a list longer than one message
@@ -1916,10 +1917,12 @@ What it promises:
 - **A panel stays open when the layout changes.**
 
 A panel can lie over another. The one underneath is then under the scrim and
-cannot be used, and closing the one on top leaves it as it was. The only panel
-that opens over another is the confirmation of [Delete](#deleting-a-session).
-It is also the only one with a Cancel, because no other has anything to
-abandon.
+cannot be used, and closing the one on top leaves it as it was. Two panels
+open over another. The confirmation of [Delete](#deleting-a-session) has a
+Cancel that abandons it. The dialog of
+[a pairing of another browser](#paired-browsers-in-settings) opens over
+whatever is open, and closing it, in any of the ways above, cancels the
+pairing.
 
 In `page/src/`, `panels.ts` holds which panels are open, `modal.ts` what is
 true of every open panel, and `spot.ts` what gets the keyboard back.
@@ -1989,10 +1992,10 @@ row. It opens at its first tab.
 
 | Tab | What it holds now | What comes |
 |---|---|---|
-| This browser | The browser ID, and the address the browser was paired at, as `setup` tells them. | Its name, Rename and Forget this browser ([#1360](https://github.com/jackgeek/climon2/issues/1360)). |
+| This browser | Its name, its browser ID and the address it was paired at, with Rename and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Add a passkey ([#1363](https://github.com/jackgeek/climon2/issues/1363)). |
 | Notifications | One line: that notifications are off on the serving machine, or that they cannot be turned on from this page yet. | The switches, and what is said where a browser refuses them ([#1424](https://github.com/jackgeek/climon2/issues/1424)). |
 | Key row | One line that says it cannot be changed yet. | The key row's editor ([#1394](https://github.com/jackgeek/climon2/issues/1394)). |
-| Paired browsers | One line that says they are not shown yet. | The list, and pairing, renaming and revoking from it ([#1360](https://github.com/jackgeek/climon2/issues/1360)). |
+| Paired browsers | Pair a browser, and a card for each paired browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Whether a browser has notifications on, and turning them off ([#1423](https://github.com/jackgeek/climon2/issues/1423), [#1424](https://github.com/jackgeek/climon2/issues/1424)). |
 | Passkeys | One line that says none can be added yet. | Adding, listing and revoking them ([#1363](https://github.com/jackgeek/climon2/issues/1363)). |
 
 In the wide layout it is 880 pixels wide, or 92% of a narrower page. On a
@@ -2000,17 +2003,147 @@ phone it is a sheet of one height for all five tabs, whose row of tabs goes
 sideways. The five tabs are one stop for `Tab`: the left and right arrow keys,
 `Home` and `End` go from one to another.
 
-A setting gets its control with the ticket that makes it do something, so
-there is no control in Settings yet. `page/src/settings.ts` draws what the
-tabs say.
+A setting gets its control with the ticket that makes it do something.
+`page/src/settings.ts` draws what the tabs say of `setup`.
 
 What it does not do yet:
 
 - A narrow window without a touch screen has no key row, and so no button that
   opens Settings. The command for it comes with the palette
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
-- On a phone the line that says what could not be saved lies under an open
-  sheet. Nothing in a sheet changes a preference yet.
+- What the page says of what was just done lies over an open panel, at the
+  foot of the session's room. On a phone that is in the upper part of a
+  sheet. Toasts take its place
+  ([#1399](https://github.com/jackgeek/climon2/issues/1399)).
+
+### Paired browsers in Settings
+
+The tab Paired browsers lists every
+[paired browser](../../GLOSSARY.md#web-monitor) of the climon2 home, as the
+[`browsers`](../../docs/for-humans/protocol/web-view/browsers.md) message
+tells them ([#1360](https://github.com/jackgeek/climon2/issues/1360)). The
+list is live: it changes when a browser connects, leaves, is renamed, paired
+or revoked, whoever did it.
+
+What the user sees:
+
+| Part | What it holds |
+|---|---|
+| A card | The browser's name, `This browser` on the card of the browser in use, and `Connected` or `Not connected`. Two browsers may share a name; each has its card. |
+| An open card | Its browser ID, how many web views it has and since when, when it was paired, when it was last used, and the address it was paired at. Then Rename, and Revoke. This browser's card has Forget this browser in place of Revoke. |
+| Above the cards | Pair a browser, and one line that says how many browsers are paired and how many are connected. A screen reader is told when that line changes. |
+| The tab This browser | This browser's name, browser ID and address, with Rename and Forget this browser. |
+
+What each control does:
+
+- **Rename** opens a field with the name, Save and Cancel. Enter saves and
+  Escape abandons. The page sends the name as the web monitor keeps one:
+  without control characters, without the spaces around it, and at most 64
+  bytes long. A name with nothing left is not sent.
+- **Revoke** revokes the browser at once. Nothing is asked first.
+- **Forget this browser** deletes this browser's key, unregisters its
+  notification worker, asks the web monitor to revoke this browser, and
+  shows the [pairing page](#the-pairing-page). Nothing is asked first.
+- **Pair a browser** starts a pairing for the address this browser was
+  paired at. Its dialog is described below.
+
+**The dialog of a pairing.** While a pairing that this paired browser
+started is under way, every web view of this browser shows its dialog, over
+whatever else is open, and no other browser's web view shows anything of
+it. A web view that connects while the pairing is under way gets the dialog
+too.
+
+1. **The code.** The [pairing code](../../GLOSSARY.md#web-monitor) as two
+   groups of four, the address to open in the new browser, and the time the
+   code has left, which the page counts down on its own clock.
+2. **The check number.** Once a browser has entered the code, the dialog
+   shows that browser's [check number](../../GLOSSARY.md#web-monitor) as
+   text, in two groups of three, the address that browser used, and a field
+   with the name it suggested. A screen reader is told the address and the
+   check number. The new browser's page shows the same number and `Waiting
+   for approval in <name>`, with the name of the browser that started the
+   pairing.
+3. **Approve and Cancel.** Approve pairs the browser under the name in the
+   field. Cancel, the dialog's Close button, Escape and a click outside the
+   dialog each cancel the pairing.
+
+What it promises:
+
+- **Only Approve admits a browser.** Cancel has the keyboard when the dialog
+  opens and still has it when the check number appears. Enter in the name
+  field approves nobody.
+- **No button moves.** Both states of the dialog have their room from the
+  start, and Approve is there, disabled, while the code shows. A press that
+  began before the check number was drawn approves nobody.
+- **The code and the check number are shown and not kept.** They are text
+  in the dialog while it shows them. The page puts them in no address, in
+  no storage and in no message of its own.
+- **A name is only ever text.** A browser's name comes from another
+  browser. The page cleans it again before it shows it, as it cleans one
+  before it sends it, and never reads it as markup.
+- **Only "Forget this browser" deletes the key.** A refusal leaves the key
+  where the browser kept it, and so does a pairing that fails. A completed
+  pairing puts the new key in its place. The pairing page offers Forget
+  this browser to a browser whose key the web monitor refused.
+- **The list says who is connected now.** It has no history of connections
+  or refusals, says nothing of which session a browser shows, and offers
+  nothing that ends a connection but Revoke.
+
+While [the connection is lost](#a-lost-connection):
+
+- The list is the last that was told, dimmed. Pair a browser, Save and
+  Revoke are disabled.
+- An open dialog shows what it was last told, dimmed, with a line that says
+  that nothing can be approved or cancelled from this page now. Approve and
+  Cancel are disabled. Closing it closes it on this page and cancels
+  nothing: the lost-connection bar flashes. The pairing goes on at the web
+  monitor.
+- Forget this browser still works: it deletes the key in this browser. The
+  web monitor is not told, so the pairing page then says to revoke the
+  browser where it is still listed.
+
+Once the page is connected again, the list is the web monitor's and its
+controls work. The dialog shows the pairing as it stands then: the code,
+the check number of a browser that entered it meanwhile, or nothing if the
+pairing ended. A request that was sent on the connection before is not
+answered on the new one, and nothing is said of it.
+
+After Forget this browser the page ends its connection and makes no other,
+until it is paired again or loaded again.
+
+What it does not defend:
+
+- The check number shows that the browser being approved is the one in
+  front of the user only where that browser shows climon2's own page. The
+  [threat model](../../docs/for-humans/threat-model.md#how-a-browser-is-paired)
+  states this limit. The dialog shows the address that the new browser
+  used, for the user to check.
+- Anyone who can see the screen of the browser that started the pairing can
+  read the code while the dialog shows it.
+- A key that the browser could not delete stays in the browser. The pairing
+  page says so, and says how to clear the site's data.
+
+What it does not do yet:
+
+- The dialog has no QR code and no choice among several public addresses:
+  the pairing is for the address this browser was paired at.
+- Passkeys are not listed
+  ([#1363](https://github.com/jackgeek/climon2/issues/1363)), and a card
+  does not say whether its browser has notifications on
+  ([#1423](https://github.com/jackgeek/climon2/issues/1423)).
+- A pairing, a revocation and a new name are not announced in the other
+  web views beyond the list
+  ([#1400](https://github.com/jackgeek/climon2/issues/1400)).
+- No browser registers a notification worker yet
+  ([#1424](https://github.com/jackgeek/climon2/issues/1424)), so Forget
+  this browser finds none to unregister.
+
+In `page/src/`, `paired.ts` holds what a card says, how a name is cleaned
+and what is said of an answer, and `browsers-panel.ts` draws the cards.
+`admitting.ts` holds what the dialog shows and which press of Approve
+counts, and `pair-dialog.ts` draws it. `forgetting.ts` holds what Forget
+this browser does, with `drop` in `store.ts` and `withdrawn` in
+`foreign.ts`.
 
 ### A lost connection
 
@@ -2035,7 +2168,7 @@ What the user sees:
 | [The size of the text](#the-size-of-the-text) | Its buttons work. The size holds on this page and is not sent, then or later. |
 | [Full screen](#full-screen) | Its button works. |
 | [The device's screen](#keeping-the-screen-awake) | It is no longer kept on. |
-| Panels | They open and close as before, [Settings](#settings) too. A preference chosen meanwhile, such as a collapsed sidebar, holds on this page and is not sent, then or later. |
+| Panels | They open and close as before, [Settings](#settings) too. A preference chosen meanwhile, such as a collapsed sidebar, holds on this page and is not sent, then or later. [Paired browsers in Settings](#paired-browsers-in-settings) says what the list and the dialog of a pairing do meanwhile. |
 
 The bar is no banner. The banner of
 [a session that is not connected](#reading-a-session-that-ended-or-is-not-connected)
@@ -2314,7 +2447,8 @@ with a box for each character of the
 3. **The check number.** While it waits the page shows the key's
    [check number](../../GLOSSARY.md#web-monitor) as text, in two groups of
    three, with `Waiting for approval`, and asks every two seconds what
-   became of its pairing.
+   became of its pairing. For a pairing that a paired browser started it
+   says `Waiting for approval in <name>`, with that browser's name as text.
 4. **Paired.** Once the pairing is approved where it was started, the page
    keeps the key pair, signs in with it and shows the web view. A pairing
    that was refused, cancelled or left unanswered brings the boxes back with
@@ -2346,7 +2480,9 @@ refused, at sign-in or later, the page discards the list of sessions and the
 terminal with all it showed, and the pairing page says `This browser is no
 longer paired with this web monitor. It was revoked, or went unused too
 long.` ([#1355](https://github.com/jackgeek/climon2/issues/1355)). The key
-stays where it was kept until the browser is paired again.
+stays where it was kept until the browser is paired again, or until the
+user chooses Forget this browser, which the page offers under that sentence
+([Paired browsers in Settings](#paired-browsers-in-settings)).
 
 The check number shows that the browser being approved is the one in front
 of the user, provided that browser shows climon2's own page: the
@@ -3009,9 +3145,48 @@ The licences of the packages, the font and the icons are in
   no socket by itself afterwards, a reload is refused the same way, and a
   new pairing brings the web view back. The composer and its drafts
   ([#1348](https://github.com/jackgeek/climon2/issues/1348) and later) do
-  not exist yet, so the row's draft is not held; and revoking from a web
-  view has no control in the page yet, so those two cases are held at the
-  Web layer alone.
+  not exist yet, so the row's draft is not held. Revoking from another
+  paired browser's web view and from the browser itself is held in
+  `browsers.spec.ts` and `forget.spec.ts`, below.
+- `crates/climon2-e2e/browser/tests/browsers.spec.ts` holds the Page layer
+  of WREV-05 and WREV-06 in Chromium, as far as the page is built: two real
+  browsers that share a name, each with its card; the mark on this browser;
+  the facts of an open card; a browser that opens a second web view, renames
+  itself by the keyboard and leaves; a name that looks like markup, shown
+  as text; that nothing in Settings names a session; that a browser which
+  connects changes the list, leaves a record and a line and no toast; that
+  a refused code shows nowhere; and that Revoke cuts the other browser off
+  with nothing asked. The passkeys and the notifications of the row are not
+  drawn yet. `page/tests/paired.test.ts` holds the cards, the names and the
+  answers in the page's logic.
+- `crates/climon2-e2e/browser/tests/pair-browser.spec.ts` holds the Page
+  layer of WSIGN-04 for a pairing that a web view starts, in Chromium,
+  Firefox and WebKit, and of WSIGN-08 in Chromium. Each browser is a
+  browser context with its own key. The code is entered in the four ways of
+  the row; both sides show the same check number; the approval is by a
+  click and by the keyboard alone, under a changed name and the suggested
+  one; Enter alone, Escape, a click outside, Close and another code pair
+  nobody; an unanswered pairing ends at five minutes and a code at two, on
+  the test's clocks; a press that began before the check number was drawn
+  approves nobody, and no button moves, in both layouts. For WSIGN-08 the
+  web view that started the pairing loses its connection, the code is
+  entered 100 seconds later, the dialog returns with the check number in
+  that web view once it has connected again and in another web view of the
+  same browser, and another paired browser's web view holds neither the
+  code nor the check number; a pairing
+  whose browser was away five minutes is cancelled, with the new browser
+  still waiting a millisecond before. `page/tests/admitting.test.ts` holds
+  the dialog's logic.
+- `crates/climon2-e2e/browser/tests/forget.spec.ts` holds the Page layer of
+  WSIGN-13 in Chromium, Firefox and WebKit: a browser revoked while it
+  showed no page of the web monitor keeps its key through the refusal that
+  meets it as it returns, a refused code and a cancelled pairing; Forget this browser deletes it and unregisters the
+  notification worker, on the pairing page, in both tabs of Settings and
+  during a loss; and a completed pairing keeps a new key. The browser's
+  answers about its workers are set by the test, because no browser
+  registers the notification worker yet. `page/tests/forgetting.test.ts`,
+  `page/tests/store.test.ts` and `page/tests/foreign.test.ts` hold the same
+  in the page's logic.
 - `crates/climon2-e2e/browser/tests/pairing.spec.ts` holds the Page layer
   of WSIGN-03 and, for a pairing that `c2 web pair` starts, of WSIGN-04, in
   Chromium, Firefox and WebKit. A real browser's page enters the code typed

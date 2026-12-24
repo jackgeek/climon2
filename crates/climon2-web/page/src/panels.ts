@@ -16,7 +16,8 @@ export type Panel =
   | "key-row"
   | "paired-browsers"
   | "passkeys"
-  | "delete";
+  | "delete"
+  | "pair";
 
 /** The panels of each sheet of tabs, in their order. The second is Settings. */
 export const SHEETS: readonly (readonly Panel[])[] = [
@@ -24,8 +25,8 @@ export const SHEETS: readonly (readonly Panel[])[] = [
   ["this-browser", "notifications", "key-row", "paired-browsers", "passkeys"],
 ];
 
-/** The panels of every sheet: those of tabs, and each confirmation, which has a sheet of its own and no tab. */
-export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["delete"]];
+/** The panels of every sheet: those of tabs, and each that has a sheet of its own and no tab: a confirmation, and the pairing of another browser, which lies over all. */
+export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["delete"], ["pair"]];
 
 /** An open sheet: the panel that it shows, what had the keyboard before it, and the sheet it lies over. */
 type Open<Name, From> = { panel: Name; from: From; over: Open<Name, From> | undefined };

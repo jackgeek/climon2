@@ -5,6 +5,7 @@
 // key is kept only once the browser is paired.
 import { base64url } from "./bytes";
 import { type Credential, checkNumber } from "./credential";
+import { named } from "./paired";
 
 /** How long the browser waits before it asks after its pairing again, in ms. */
 export const ASK_EVERY = 2_000;
@@ -13,9 +14,18 @@ export const ASK_EVERY = 2_000;
  * Why the browser is not paired: the code was `refused`, the pairing went
  * `unanswered` for five minutes or `ended` otherwise, the web monitor
  * `failed` to answer, the browser left its key `unkept`, or its pairing was
- * `revoked` or ran out.
+ * `revoked` or ran out. Or the user had the browser forget its key: it is
+ * `forgotten`, or the browser left it `undeleted`.
  */
-export type Said = "refused" | "unanswered" | "ended" | "failed" | "unkept" | "revoked";
+export type Said =
+  | "refused"
+  | "unanswered"
+  | "ended"
+  | "failed"
+  | "unkept"
+  | "revoked"
+  | "forgotten"
+  | "undeleted";
 
 /** What the pairing page shows. */
 export type State =
@@ -23,8 +33,12 @@ export type State =
   | { at: "entering"; said: Said | null }
   /** A code is on its way. */
   | { at: "sending" }
-  /** The check number, such as `041 977`, while the browser waits for approval. */
-  | { at: "waiting"; check: string };
+  /**
+   * The check number, such as `041 977`, while the browser waits for
+   * approval. `by` is the name of the paired browser that started the
+   * pairing, where one did: the approval is waited for there.
+   */
+  | { at: "waiting"; check: string; by: string | null };
 
 /** What a browser is to a pairing. */
 export type Browser = {
@@ -38,13 +52,25 @@ export type Browser = {
    * answer came. It gives null when the page is out of date: the page then
    * reloads or stops, and the pairing does nothing more.
    */
-  post(path: string, body: Record<string, string>): Promise<{ result?: unknown } | null>;
+  post(
+    path: string,
+    body: Record<string, string>,
+  ): Promise<{ result?: unknown; started_by?: unknown } | null>;
   /** What the browser calls itself. */
   name: string;
   show(state: State): void;
   /** The browser is paired, and `credential` is kept. */
   paired(credential: Credential): void;
 };
+
+/**
+ * The name of the paired browser that started the pairing, as the web
+ * monitor's answer gives it in `started_by`: text from another browser,
+ * cleaned as every name is. Null where the answer names none.
+ */
+function starter(started_by: unknown): string | null {
+  return (typeof started_by === "string" && named(started_by)) || null;
+}
 
 /** One showing of the pairing page, from the boxes to a paired browser. */
 export class Pairing {
@@ -80,7 +106,8 @@ export class Pairing {
     if (answer.result !== "waiting") {
       return "refused";
     }
-    this.browser.show({ at: "waiting", check: await checkNumber(credential.publicKey) });
+    const check = await checkNumber(credential.publicKey);
+    this.browser.show({ at: "waiting", check, by: starter(answer.started_by) });
     this.later(credential, key);
     return null;
   }

@@ -105,6 +105,158 @@
   overflow: auto;
 }
 
+/* What can be done to a browser, side by side, and under each other where
+   there is no room. A button of them is one for a thumb. */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 0 16px 16px;
+}
+
+#pane-paired-browsers > .acts {
+  padding-top: 16px;
+}
+
+.acts p {
+  margin: 0;
+  color: #a9aebb;
+}
+
+#view .acts button {
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 1px solid #5b6270;
+}
+
+#view .acts .danger {
+  border-color: #b5545c;
+}
+
+.renaming:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+#view :is(.renaming input, #pair-name) {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: inherit;
+}
+
+#view :is(.renaming input, #pair-name):focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+/* The paired browsers: a card for each, which opens to its facts. */
+#browsers {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 16px 16px;
+  list-style: none;
+}
+
+#browsers li {
+  border: 1px solid #3a3f4b;
+  border-radius: 8px;
+}
+
+#view #browsers .card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  text-align: start;
+}
+
+#browsers .name {
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+/* What a card says of its browser in a word. The word says it, not the colour. */
+.tag {
+  padding: 1px 8px;
+  border: 1px solid #5b6270;
+  border-radius: 999px;
+  color: #a9aebb;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tag.on {
+  border-color: #6fbf73;
+  color: #d8dbe2;
+}
+
+/* The pairing of another browser. Its two states lie in one place, so that
+   the dialog is as high for the code as for the check number, and Cancel
+   and Approve never move. */
+#pair-panel p {
+  margin: 0;
+}
+
+/* For a screen reader: the dialog shows the same beside it. */
+#pair-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#pair-states {
+  display: grid;
+  padding: 12px 16px 0;
+}
+
+#pair-states > div {
+  display: grid;
+  grid-area: 1 / 1;
+  gap: 8px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+#pair-states > .off {
+  visibility: hidden;
+}
+
+#pair-code,
+#pair-number {
+  font: 700 28px/1.2 "JetBrains Mono", monospace;
+  letter-spacing: 0.08em;
+  min-height: 1.2em;
+  user-select: all;
+}
+
+#pair-left,
+#pair-lost {
+  color: #a9aebb;
+}
+
+#pair-lost {
+  padding: 12px 16px 0;
+}
+
 /* A confirmation: what it is about, and its buttons with Cancel first. What
    a session calls itself has three lines at most, so that the buttons are
    always in sight. */

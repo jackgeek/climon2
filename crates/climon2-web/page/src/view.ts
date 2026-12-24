@@ -42,6 +42,8 @@ export type Page = {
   acknowledge(session: string): void;
   /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
   remove(session: string, offer: string): number;
+  /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
+  unpair(): void;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -72,6 +74,8 @@ export type Told = {
   incomplete: string | null;
   /** Whether the connection is lost: then this is the last that was told, and nothing is asked. */
   lost: boolean;
+  /** Whether a pairing of another browser that this browser started is under way: its dialog is open then. */
+  pairing: boolean;
 };
 
 export class View {
@@ -182,7 +186,7 @@ export class View {
     while (this.layout.close()) {
       // Each panel holds something of a session's.
     }
-    this.told = { ...this.told, rows: undefined, selection: undefined, back: false, incomplete: null };
+    this.told = { ...this.told, rows: undefined, selection: undefined, back: false, incomplete: null, pairing: false };
     this.draw();
     settings(undefined);
     element("view").hidden = true;
@@ -220,6 +224,11 @@ export class View {
     const { layout } = this;
     const { panels, shown, sidebar, wide } = layout;
     const collapsed = sidebar === "collapsed";
+    if (this.told.pairing !== panels.has("pair")) {
+      // The dialog of a pairing is open for as long as the web monitor says that one is under way.
+      this.moved(this.told.pairing ? layout.open("pair", this.spot) : layout.close());
+      return;
+    }
     element("view").hidden = false;
     element("view").classList.remove("empty");
     element("view").classList.toggle("phone", !wide);
@@ -343,6 +352,9 @@ export class View {
 
   /** The user closes the top panel. */
   private closes(): void {
+    if (this.layout.panel === "pair") {
+      this.page.unpair();
+    }
     const browsed = this.layout.panel === "sessions";
     const place = this.layout.close();
     if (browsed) {
@@ -490,6 +502,7 @@ export class View {
     for (const way of ["open-list", "strip-sessions", "key-sessions"]) {
       element(way).addEventListener("click", () => this.opens("sessions"), { signal });
     }
+    element("pair-cancel").addEventListener("click", () => this.closes(), { signal });
     for (const way of ["settings", "key-settings"]) {
       element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
     }

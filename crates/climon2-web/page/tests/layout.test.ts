@@ -184,6 +184,19 @@ test("WUI-08: a confirmation lies over the panel it was asked for in, and closes
   }
 });
 
+test("the pairing's dialog opens over Settings, which is there again when it closes", () => {
+  const { mine } = layout();
+  const [beside, within] = [spot(), spot()];
+  mine.open("paired-browsers", beside);
+  expect(mine.open("pair", within)).toBe("panel");
+  expect(mine.panels.open).toEqual(["paired-browsers", "pair"]);
+  expect(mine.panels.has("pair")).toBe(true);
+  expect(mine.close()).toBe(within);
+  expect(mine.panels.open).toEqual(["paired-browsers"]);
+  expect(mine.panels.has("pair")).toBe(false);
+  expect(mine.close()).toBe(beside);
+});
+
 test("the panels of one sheet are its tabs", () => {
   const { mine } = layout({}, false);
   mine.open("sessions", spot());
