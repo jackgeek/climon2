@@ -501,13 +501,16 @@ and recorded in
   signs in, removes every worker but the notification worker and empties
   the browser's page cache. A page that finds a worker in control of it
   does nothing else under that worker: no sign-in, no pairing and no
-  request. It reloads once, when the browser says the worker's registration
-  is removed, and the load that follows is under no worker. When the
-  browser does not say so, or the page is still under a worker after that
-  reload, or the tab allows no session storage, the page stops and says that climon2 could not start and to clear
-  the site's data. Both happen only when the browser next reaches
-  the web monitor, and neither undoes what was done before then: that is
-  why such a browser is paired again ([Outside the model](#outside-the-model)).
+  request. It reloads once, when the browser lists no worker of another
+  program after the page asked it to remove them, and the load that follows
+  is under no worker. When one is still listed, or the browser does not say,
+  or the page is still under a worker after that reload, or the tab allows
+  no session storage, the page stops, and the document goes on saying that
+  climon2 could not start and to clear the site's data. A page starts only
+  under no worker, whatever the browser answered. Both happen only when the
+  browser next reaches the web monitor, and neither undoes what was done
+  before then: that is why such a browser is paired again
+  ([Outside the model](#outside-the-model)).
 - An address should not stay reachable while the web monitor is stopped,
   because an impostor could answer there. The web monitor says so when it
   starts: stop the transport when you stop the web monitor, and take

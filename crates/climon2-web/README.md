@@ -1695,9 +1695,14 @@ Two things need no script
   and is gone, whether or not the script has started.
 - **The text for a script that did not start.** Under the load screen the
   document says `climon2 could not start in this browser.` and to clear the
-  site's data and reload the page. The script removes the text when it
-  starts. A script that takes longer to arrive than the load screen lasts
-  leaves the text in sight until then.
+  site's data and reload the page. The script removes the text when the
+  page starts, or when it shows the card of [a page with no secure
+  context](#a-page-with-no-secure-context) in its place. On an ordinary
+  load that is while the load screen covers the page. A page that takes
+  longer to start than the load screen lasts leaves the text in sight until
+  then, and a page that [stops under another program's
+  worker](#a-page-under-another-programs-worker) leaves it for good
+  ([#2129](https://github.com/jackgeek/climon2/issues/2129)).
 
 The text also stays when the browser refuses the script or the stylesheet,
 because its bytes are not those whose hash the document states
@@ -1817,16 +1822,25 @@ until the page is loaded again. A page that finds itself controlled does
 nothing else on that load: it takes no pairing code out of its address,
 shows no pairing page, asks for nothing and does not sign in.
 
-1. When the browser says that it removed the registration of the worker
-   that controls the page, the page leaves a marker, `released`, in the
-   tab's session storage and reloads. The marker holds nothing else.
+1. The page asks the browser to remove the workers, waits for its answers
+   and then asks which are left. When none of another program is left, the
+   page leaves a marker, `released`, in the tab's session storage and
+   reloads. The marker holds nothing else.
 2. The next page is under no worker. It takes a pairing code out of its
    address, deletes the marker and starts.
 3. A page that is under a worker and finds the marker deletes it and stops.
-   So does one whose browser did not say that the registration was removed,
-   or whose tab allows no session storage. The document goes on saying that
-   climon2 could not start in this browser and to clear the site's data.
-   A reload by the user tries once more.
+   So does one that finds a worker of another program still registered, or
+   whose browser does not say which are left, or whose tab allows no
+   session storage. The document goes on saying that climon2 could not
+   start in this browser and to clear the site's data. A reload by the user
+   tries once more.
+
+What is left decides, not what the browser answered to each request
+([#2129](https://github.com/jackgeek/climon2/issues/2129)). A browser may
+remove a worker by itself just before the page asks. It then lists none, or
+answers that there was nothing to remove, and one reload frees the page all
+the same. Nothing rests on that reload: only a page that no worker controls
+starts, and the marker allows one reload and no more.
 
 ### A page that is out of date
 
@@ -2354,11 +2368,19 @@ The licences of the packages, the font and the icons are in
   the browser holds neither at the moment the page opens its socket, and
   no worker controls the page then. Under such a worker the page of a
   pairing link reloads before it takes the code out of its address, and
-  asks the web monitor for nothing until then. With one that answers every
-  page load itself, the browser asks for its script, gets the worker that
-  removes itself, and the page that then loads is the web monitor's. Either
-  way the browser holds no worker and no cache afterwards, and the next
-  load is under no worker.
+  asks the web monitor for nothing until then. A page whose worker is gone
+  already when it asks, with the browser listing none or answering that it
+  removed none, reloads once and starts. A page whose worker the browser
+  does not remove, and one that is under a worker after its one reload,
+  stops: the document's text is in sight, the address is as it was opened
+  and nothing was asked of the web monitor. **What is simulated:** in those
+  four tests the test sets the browser's answers about its workers and
+  leaves no worker, because the browser may remove a real one at any
+  moment. With
+  a worker that answers every page load itself, the browser asks for its
+  script, gets the worker that removes itself, and the page that then loads
+  is the web monitor's. With a real worker of either kind the browser holds
+  no worker and no cache afterwards, and the next load is under no worker.
 - `crates/climon2-e2e/browser/tests/secure-context.spec.ts` holds WREQ-07 in
   Chromium. The web monitor is real and lists a public address, and the
   browser reaches it there over plain HTTP through a stand-in for a transport
