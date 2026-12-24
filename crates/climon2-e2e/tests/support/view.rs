@@ -1,0 +1,245 @@
+//! A browser stand-in's page, as far as it shows a session (web view
+//! protocol, `session_select`, `show`, `ack`, `report` and Terminal bytes),
+//! and the [`watched`](super::remote::watched) session it shows. It draws
+//! what it is sent into a terminal model of its own.
+use super::Package;
+use climon2_test_term::{
+    blanket::web::session_text,
+    browser_pairing::Browser,
+    browser_signin::{BINARY, Heard, PONG_MESSAGE, Socket},
+    give_up,
+};
+use climon2_vt::{Geometry, Limits, Model, Parser, view::Screen};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fs};
+
+/// The most frames a wait reads before it gives up: far more than any
+/// step here brings.
+const FRAMES: usize = 4096;
+
+/// A page's part of the web view protocol, as far as a session is shown.
+pub struct Page {
+    pub view: Socket,
+    /// The latest `show`.
+    pub show: Value,
+    /// What it drew since that `show`.
+    model: Option<(Model, Parser)>,
+    /// How many bytes it was sent since that `show`.
+    pub drawn: u64,
+    /// Every byte it was ever sent as terminal bytes.
+    pub bytes: Vec<u8>,
+    /// The latest `selection`, and every `result`.
+    pub selection: Value,
+    results: Vec<Value>,
+    /// The title of each session it was told of, by session reference.
+    pub titles: BTreeMap<String, String>,
+    /// How many `ping` messages it answered.
+    pub pings: usize,
+    pongs: usize,
+}
+
+impl Page {
+    /// A web view of `browser` that reports `columns` by `rows`.
+    pub fn open(browser: &Browser, columns: u16, rows: u16) -> Self {
+        let mut page = Self {
+            view: browser.view(),
+            show: Value::Null,
+            model: None,
+            drawn: 0,
+            bytes: Vec::new(),
+            selection: Value::Null,
+            results: Vec::new(),
+            titles: BTreeMap::new(),
+            pings: 0,
+            pongs: 0,
+        };
+        page.reports(columns, rows);
+        page
+    }
+
+    /// Reports that the page is seen, focused and `columns` by `rows`.
+    pub fn reports(&mut self, columns: u16, rows: u16) {
+        let report = json!({
+            "type": "report", "visible": true, "focused": true, "presence": "viewed",
+            "size": { "columns": columns, "rows": rows }, "scrolled": false,
+            "highlighted": null,
+        });
+        self.view.say(&report.to_string());
+    }
+
+    /// Takes the next frame: a `show` begins a blank picture of its size,
+    /// and terminal bytes are drawn into the picture.
+    fn hears(&mut self) {
+        let Heard::Frame(frame) = self.view.hear() else {
+            panic!("the socket ended");
+        };
+        if frame.kind == BINARY {
+            let (model, parser) = self.model.as_mut().expect("bytes before any show");
+            model.feed(parser, &frame.payload).unwrap();
+            self.drawn += frame.payload.len() as u64;
+            self.bytes.extend(&frame.payload);
+            return;
+        }
+        let text = frame.text().unwrap_or_else(|| panic!("{frame:?}"));
+        let message: Value = serde_json::from_str(text).unwrap();
+        match message["type"].as_str().unwrap() {
+            "ping" => {
+                self.view.say(PONG_MESSAGE);
+                self.pings += 1;
+            }
+            "sessions" => {
+                for row in message["rows"].as_array().unwrap() {
+                    let title = row["title"].as_str().unwrap_or_default();
+                    let session = row["session"].as_str().unwrap();
+                    self.titles.insert(session.to_owned(), title.to_owned());
+                }
+            }
+            "pong" => self.pongs += 1,
+            "result" => self.results.push(message),
+            "selection" => self.selection = message,
+            "show" => {
+                let size = |field: &str| u16::try_from(message[field].as_u64().unwrap()).unwrap();
+                let geometry = Geometry::for_host(size("columns"), size("rows")).unwrap();
+                let limits = Limits {
+                    bytes: 1 << 30,
+                    history_rows: 100_000,
+                };
+                self.model = Some((Model::new(geometry, limits).unwrap(), Parser::new()));
+                self.drawn = 0;
+                self.show = message;
+            }
+            _ => {}
+        }
+    }
+
+    /// Reads until `holds`, which `what` names.
+    pub fn until(&mut self, what: &str, holds: impl Fn(&Self) -> bool) {
+        for _ in 0..FRAMES {
+            if holds(self) {
+                return;
+            }
+            self.hears();
+        }
+        panic!("{what} never came: {} {}", self.show, self.selection);
+    }
+
+    /// Reads everything that the web monitor sent before it answers a
+    /// `ping` of the page's own.
+    pub fn caught_up(&mut self) {
+        let pongs = self.pongs;
+        self.view.say("{\"type\":\"ping\"}");
+        self.until("the pong", |page| page.pongs > pongs);
+    }
+
+    /// The rows of the picture, as text.
+    pub fn rows(&self) -> Vec<String> {
+        let (model, _) = self.model.as_ref().expect("no show yet");
+        let view = model.view();
+        let rows = match view.screen() {
+            Screen::Normal { rows, .. } | Screen::Alternate { rows } => rows,
+        };
+        rows.iter().map(|row| row.text()).collect()
+    }
+
+    pub fn shows(&self, text: &str) -> bool {
+        self.model.is_some() && self.rows().iter().any(|row| row.contains(text))
+    }
+
+    /// Asks for `session` with the request number `id`, and gives the
+    /// error of its one `result`.
+    pub fn selects(&mut self, id: u64, session: &str) -> Value {
+        let select = json!({ "type": "session_select", "id": id, "session": session });
+        self.view.say(&select.to_string());
+        let before = self.results.len();
+        self.until("the result", |page| page.results.len() > before);
+        assert_eq!(self.results[before]["id"], id);
+        self.results[before]["error"].clone()
+    }
+
+    /// Reads until the `show` with the number `restoration`, which is of
+    /// `session` at exactly `columns` by `rows`, and then until its
+    /// picture shows `text`.
+    pub fn shown(
+        &mut self,
+        restoration: u64,
+        session: &str,
+        (columns, rows): (u16, u16),
+        text: &str,
+    ) {
+        self.until("the show", |page| page.show["restoration"] == restoration);
+        let show = json!({
+            "type": "show", "restoration": restoration, "session": session,
+            "columns": columns, "rows": rows,
+        });
+        assert_eq!(self.show, show);
+        self.until(text, |page| page.shows(text));
+    }
+
+    /// Draws until its picture shows `text`, and says after each message
+    /// how much it drew, as a page does: a restoration larger than the
+    /// acknowledged window comes no other way.
+    pub fn draws(&mut self, text: &str) {
+        for _ in 0..FRAMES {
+            if self.shows(text) {
+                return;
+            }
+            let drawn = self.drawn;
+            self.hears();
+            if self.drawn != drawn {
+                self.says_drawn();
+            }
+        }
+        panic!("{text} never came");
+    }
+
+    /// Says how much it drew of the latest `show`.
+    fn says_drawn(&mut self) {
+        let ack = json!({
+            "type": "ack", "restoration": self.show["restoration"], "bytes": self.drawn,
+        });
+        self.view.say(&ack.to_string());
+    }
+
+    /// Says that it drew everything it was sent of the latest `show`,
+    /// once it read all that the web monitor had sent of it.
+    pub fn acks(&mut self) {
+        self.caught_up();
+        self.says_drawn();
+    }
+
+    /// Sends `input` as made on the `show` with the number `restoration`:
+    /// keys, or a mouse report.
+    pub fn sends(&mut self, restoration: u32, kind: u8, input: &str) {
+        let message = [&restoration.to_be_bytes()[..], &[kind], input.as_bytes()].concat();
+        assert!(self.view.send(BINARY, &message));
+    }
+
+    pub fn types(&mut self, restoration: u32, keys: &str) {
+        self.sends(restoration, 0, keys);
+    }
+}
+
+/// What the [`watched`](super::remote::watched) session `title` was sent so far.
+pub fn got(package: &Package, title: &str) -> String {
+    let got = package.isolation.home().join(format!("{title}.got"));
+    fs::read_to_string(got).unwrap_or_default()
+}
+
+/// Waits until the [`watched`](super::remote::watched) session `title` was sent exactly `all`,
+/// and never anything that `all` does not begin with.
+pub fn gets(package: &Package, title: &str, all: &str) {
+    give_up::wait_for("the session to get what was typed", || {
+        let got = got(package, title);
+        assert!(all.starts_with(&got), "{title} got {got:?}, not {all:?}");
+        (got == all).then_some(())
+    });
+}
+
+/// Has the [`watched`](super::remote::watched) session `title` show `text` on its third row.
+pub fn says(package: &Package, title: &str, text: &str) {
+    session_text(text);
+    let home = package.isolation.home();
+    let staged = home.join(format!("{title}.say.new"));
+    fs::write(&staged, text).unwrap();
+    fs::rename(staged, home.join(format!("{title}.say"))).unwrap();
+}

@@ -521,6 +521,7 @@ The parts:
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
+| `src/views/window.rs` | The acknowledged window's arithmetic: how much a web view was sent and has not said that it drew. |
 | `src/views/showing.rs` | `session_select`, `report`, `ack` and binary messages: each is held to what the web view was sent, and passed to the library's thread. |
 | `src/views/pairing.rs` | The requests that pair another browser: what each asks of the pairing, and its answer. |
 | `src/views/notifications.rs` | The requests about a browser's own notifications, and their answers. See [Notifications](#notifications). |
@@ -582,9 +583,13 @@ What it promises:
 - A message that says more than the web view can know closes its socket: an
   acknowledgement of bytes it was not sent, and input for a `show` it was
   not sent.
-- What waits for a web view of its session is bounded. Over the bound all of
-  it is dropped, and the web view is shown the session anew once its
-  connection has room.
+- A slow browser costs itself frames and nothing else
+  ([#1382](https://github.com/jackgeek/climon2/issues/1382)). A web view is
+  sent 512 KiB at most that it has not acknowledged, and 1 MiB at most of
+  what its session writes waits behind that. Over it everything that waits is
+  dropped, the web view's input reaches no session, and it is shown the
+  session anew once it acknowledges again. Its session and the other web
+  views go on meanwhile, and it is not closed for being slow.
 
 What it does not do yet:
 
@@ -595,9 +600,10 @@ What it does not do yet:
   session, and the wait before one is let go, come with
   [#1369](https://github.com/jackgeek/climon2/issues/1369).
 - Retained history is named in `selection` and not drawn.
-- The acknowledged window that holds bytes back for a slow page comes with
-  [#1382](https://github.com/jackgeek/climon2/issues/1382). Until then the
-  bound above stands in for it.
+- A session that goes on writing more than 1 MiB in the time that a browser
+  takes to draw a restoration whole leaves that browser behind each time: it
+  sees parts of pictures, and its input reaches no session until the session
+  writes less.
 - Nothing is defended against a paired browser's own page: a browser that is
   paired may type into every session it selects.
 
@@ -773,10 +779,10 @@ rename, and a listing of the climon2 home for what an interrupted save left.
 The web monitor reads nothing more from a web view that has a `result` to
 come, so each web view causes one save a turn at most.
 
-What is left: a session's own bytes, with their window and queue
-([#1382](https://github.com/jackgeek/climon2/issues/1382)). Until then a
-browser that takes longer than 15 seconds over what waits for it may be let
-go, because it cannot answer in time.
+A session's own bytes have a window and a queue of their own
+([Showing a session](#showing-a-session)). One limit is left: a browser that
+takes 15 seconds or longer over a single message of 64 KiB may be let go,
+because nothing comes from it in that time.
 
 ## Notifications
 
@@ -1166,8 +1172,10 @@ What it promises:
   the web view shows no live session any more, the terminal is blank.
 - Each `show` begins a blank picture of the stated size. Nothing the last
   one drew, no mode it set and no sequence it left half written is in it.
-- The page acknowledges bytes once xterm.js has read them all. The browser
-  shows them with its next frame.
+- The page acknowledges a `show` once its blank picture is there, and bytes
+  once xterm.js has read them all. The browser shows them with its next frame.
+  Bytes of a session that it draws no longer are acknowledged too, in their
+  turn: the web monitor sends no more to a page that is silent about them.
 - Input names the `show` whose picture the user saw when typing it, not the
   latest that came.
 - The page sends what the user typed and what the mouse reported, and never
@@ -1653,6 +1661,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01),
   `crates/climon2-e2e/tests/web_show.rs` (WTERM-04 for a choice, a change of
   size and a switch, and WTERM-02),
+  `crates/climon2-e2e/tests/web_slow.rs` (WLIM-07),
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
@@ -1702,10 +1711,8 @@ The licences of the packages, the font and the icons are in
   file holds WTERM-04 in Chromium for a switch and a resize: with the page's
   clock stopped, the next picture has come and is not drawn, and keys are
   typed. Those of a switch reach no session, those of a resize reach it once
-  and in order, and nothing of the picture before is left. Reconnecting and
-  falling behind come with
-  [#1369](https://github.com/jackgeek/climon2/issues/1369) and
-  [#1382](https://github.com/jackgeek/climon2/issues/1382).
+  and in order, and nothing of the picture before is left. Reconnecting
+  comes with [#1369](https://github.com/jackgeek/climon2/issues/1369).
 - `crates/climon2-e2e/browser/tests/layout.spec.ts` holds the Page layer of
   WUI-02 and WUI-03 in Chromium, Firefox and WebKit. On real sessions the
   sidebar is collapsed, expanded, dragged and closed, by the mouse and by
@@ -1716,7 +1723,8 @@ The licences of the packages, the font and the icons are in
   For WUI-03 the window goes from 1200 to 860 pixels and back, a pixel at a
   time: the header folds at one width, the same in both directions. The key
   row of WUI-02 comes with
-  [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test fills the links slot itself until
+  [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test
+  fills the links slot itself until
   [#1408](https://github.com/jackgeek/climon2/issues/1408).
 - `crates/climon2-e2e/browser/tests/widths.spec.ts` holds the Page layer of
   WREQ-19 in Chromium. The page and the monitor library's model, run by the
@@ -1938,7 +1946,7 @@ scenario say `supplement` there instead of a layer.
 | WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Its Web layer comes with the requests | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_session_select_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
 | WTERM-02 Web: a session writes titles, links, clipboard writes, images, private strings, window operations and questions, in their escaped and their one-byte forms, before it is shown and while it is; the stand-in holds every byte it is sent, in the restoration and after it, to its own list of what may pass: well-formed text, no one-byte control in either form, no operating-system command and no other string, and none of the text those carried; the text around them is drawn. That the page's terminal answers nothing is held already (#1340); the rest of its Page layer comes with #1378 | `wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-02 (supplement, #1339), in the crate: the filter over every kind of string, every one-byte control in both forms, malformed and cut-off characters, an escape with controls before the byte that finishes it, and any cut of the stream into parts; a restoration and the bytes after it are one stream | `wterm_02_text_and_cell_control_pass_unchanged`, `wterm_02_no_one_byte_control_passes`, `wterm_02_no_operating_system_command_or_other_string_passes`, `wterm_02_an_escape_in_a_string_begins_something_new`, `wterm_02_a_control_does_not_finish_an_escape`, `wterm_02_bytes_that_are_no_text_do_not_pass`, `wterm_02_what_passes_does_not_depend_on_how_the_bytes_are_cut`, `wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control`, `wterm_02_the_pages_tests_have_what_the_filter_passes` (`src/filter.rs`), `wterm_02_everything_a_web_view_draws_passed_the_filter` (`src/library/viewers.rs`) |
-| WTERM-04 Web, a choice, a change of size and a switch, with each acknowledgement delayed and keys typed throughout: each is one `show` with a higher number at exactly the reported size, at the smallest and the largest size a session has too, and nothing of the picture before is in the one after; what is typed before a restoration is acknowledged, and for the `show` of another session, reaches no session; keys typed over a change of size reach the session in order and once, and a mouse report made then does not; a session another web view shows is refused, one not listed is gone, and input for a `show` that was never sent closes the socket. Reconnecting and falling behind come with #1369 and #1382. Its Page layer is held for a switch and a resize (`browser/tests/terminal.spec.ts`, above) | `wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session` (`climon2-e2e/tests/web_show.rs`) |
+| WTERM-04 Web, a choice, a change of size and a switch, with each acknowledgement delayed and keys typed throughout: each is one `show` with a higher number at exactly the reported size, at the smallest and the largest size a session has too, and nothing of the picture before is in the one after; what is typed before a restoration is acknowledged, and for the `show` of another session, reaches no session; keys typed over a change of size reach the session in order and once, and a mouse report made then does not; a session another web view shows is refused, one not listed is gone, and input for a `show` that was never sent closes the socket. Falling behind is with WLIM-07 below; reconnecting comes with #1369. Its Page layer is held for a switch and a resize (`browser/tests/terminal.spec.ts`, above) | `wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-04 (supplement, #1339), in the crate, against a monitor library the test plays: a `show` only at the reported size and only of a controlled session; input dropped until the restoration is whole; keys and mouse reports over a change of size; every case that begins anew; a session too large; each web view a holder of its own; a chosen session that could not be taken at once; what an `ack` and a binary message may say | `wterm_04_a_show_is_at_exactly_the_reported_size`, `wterm_04_a_web_view_without_a_size_is_shown_nothing`, `wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole`, `wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not`, `wterm_04_a_change_of_size_never_shows_more_than_was_reported`, `wterm_04_nothing_is_kept_over_a_change_of_size_of_a_picture_that_was_never_whole`, `wterm_04_input_for_an_older_restoration_reaches_no_session`, `wterm_04_a_session_that_is_not_controlled_takes_nothing`, `wterm_04_a_selection_is_told_as_the_session_stands`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be`, `wterm_04_each_web_view_is_a_holder_of_its_own`, `wterm_04_a_chosen_session_that_was_not_connected_is_taken_once_it_is` (`src/library/viewers.rs`), `wterm_04_only_a_controlled_session_has_a_period_to_draw_in`, `a_sessions_shape_is_what_its_canvas_shows`, `what_the_library_answers_is_handed_on_as_it_is`, `a_web_view_answers_for_its_own_holder_and_nobody_for_any_other`, `what_the_monitor_says_of_a_sessions_bytes_is_heard_once` (`src/library/stepped.rs`), `wterm_04_a_restoration_is_painted_once_all_of_it_is_acknowledged`, `wterm_04_an_ack_of_what_was_not_sent_is_a_violation`, `wterm_04_input_is_passed_on_with_its_restoration_number`, `wterm_04_a_selection_is_told_when_it_changes_and_a_show_after_the_state` (`src/views/showing.rs`) |
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
@@ -1985,6 +1993,8 @@ scenario say `supplement` there instead of a layer.
 | WCMD-03 Web, `--address`: by its long or its short form it names the address and nothing is asked; an address the web monitor does not serve exits 125 with the addresses it does serve, and one that is no public address is a usage error; neither starts a pairing | `wcmd_03_address_skips_the_question` (`climon2-e2e/tests/web_pair_address.rs`) |
 | WCMD-03 Web, the end by expiry: at two minutes on the test's clock the command says that the code expired and exits 125 | `wsign_06_a_code_dies_at_two_minutes_and_not_a_millisecond_before` (`climon2-e2e/tests/web_pairing_code.rs`) |
 | WCMD-03 (supplement, #1354): which address is chosen, and each refusal; the question and what answers it; the QR code of a known link, row for row, which a reader that is no part of climon2 read back; the sizes at which it is drawn and is not; the text of the QR code in the `code` message; the addresses in the state file; and the same in a real terminal at the executable | the tests of `src/pair/choice.rs` and `src/pair/invitation.rs`, `a_pairing_for_a_public_address_is_told_the_text_of_its_qr_code` (`src/control.rs`), `the_state_file_is_owner_only_and_goes_with_the_web_monitor` (`src/state.rs`), `tests/pair_address.rs` |
+| WLIM-07 Web: a web view stops acknowledging while its session writes 4 MiB twice: 512 KiB at most, and more than a message less than that, is unacknowledged; it is told its session's new title meanwhile, and stays while it answers pings for 20 seconds of the test's clock; another web view types into another session and sees what that shows; at the next acknowledgement one `show` comes, of the session as it is then, with a restoration larger than the window; what was typed on the picture before, while behind and after, reaches no session (WTERM-04 for falling behind). The bell is not built: #1401 holds that part | `wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else` (`climon2-e2e/tests/web_slow.rs`) |
+| WLIM-07 (supplement, #1382): the arithmetic of the window and of the queue at each limit and a byte past it; a violation; what an older `show` still counts; one new `show` for one falling behind, none meanwhile, and at once when nothing is unacknowledged; no wait that returns at once while a web view waits for an `ack`; only the newest state for a connection that takes nothing | `wlim_07_the_window_has_room_for_512_kib_that_are_not_acknowledged`, `wlim_07_what_an_older_show_was_sent_counts_until_the_new_one_is_acknowledged`, `wlim_07_a_restoration_is_whole_at_its_last_byte_and_once`, `wlim_07_an_ack_of_what_was_not_sent_or_that_falls_is_refused` (`src/views/window.rs`), `wlim_07_bytes_that_wait_are_held_in_whole_messages`, `wlim_07_a_message_is_said_when_the_window_has_room_for_all_of_it`, `wlim_07_over_1_mib_everything_that_waits_is_dropped_until_one_new_show` (`src/showing.rs`), `wlim_07_a_restoration_larger_than_the_window_is_sent_as_it_is_acknowledged`, `wlim_07_one_new_show_is_asked_for_when_acknowledgements_resume`, `wlim_07_a_new_show_waits_for_no_ack_and_its_bytes_do` (`src/views/showing.rs`), `wlim_07_a_web_view_that_is_behind_takes_no_input_until_its_one_new_show_is_drawn` (`src/library/viewers.rs`), `a_browser_that_takes_nothing_holds_one_message_and_slows_no_other` (`src/views.rs`) |
 | WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
 | WLIM-04 and WLOG-03 (supplement, #1351), on the test's clock, through a transport stand-in that connects to the web monitor before anything has come over TLS: a visitor that never begins TLS, one that stops within its handshake, its headers or its body, and one that opened the socket and does not sign in each hold one of the 64 places for 10 seconds at most and not a millisecond less, while a web view at the public address stays; each refusal at the public address is counted once, by its reason; no record names what a visitor sent, and every address in a record is one the web monitor is served at | `visitors_through_a_transport_are_bound_and_counted_as_at_localhost` (`climon2-e2e/tests/web_visitors.rs`) |

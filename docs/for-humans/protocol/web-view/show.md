@@ -31,7 +31,8 @@ bytes as they come.
 
 ## The web view answers
 
-[`ack`](ack.md), as it draws the bytes.
+[`ack`](ack.md): with no bytes once its blank picture is there, and then as it
+draws the bytes.
 
 ## Rules
 
@@ -48,6 +49,11 @@ bytes as they come.
 - A new `show` replaces everything of the one before that the web monitor has
   not sent yet. Bytes of the old `show` that are already on their way arrive
   before the new `show`, never after it.
+- A restoration may be larger than the web monitor sends without an `ack`. The
+  rest comes as the web view acknowledges.
+- A web view that fell behind gets one new `show`, when it acknowledges
+  again. Until then it gets none, whatever else changes: a `show` for another
+  session or size comes at that moment too.
 - A `show` follows every state message that is due: the
   [`selection`](selection.md) that names the session comes before the `show`
   of that session.

@@ -8,56 +8,26 @@
 //! that it was not sent. A message that says otherwise is a protocol
 //! violation. Whether what the user typed reaches the session is decided
 //! where the session is ([`crate::library`]).
-use super::Open;
+use super::{Open, window::Window};
 use crate::{
     hello::Message,
-    showing::{Ask, Line, Said},
+    showing::{Ask, Line, Said, Typed},
     typed,
 };
-use std::cmp::Ordering;
-
-/// What a web view was sent of its latest `show`, and what it drew.
-#[derive(Debug, Eq, PartialEq)]
-struct Drawing {
-    /// The restoration number of the `show`.
-    number: u32,
-    /// How many of the bytes after the `show` are its restoration.
-    restoration: u64,
-    /// How many bytes it was sent after the `show`.
-    sent: u64,
-    /// How many of them it says that it drew.
-    drawn: u64,
-}
-
-impl Drawing {
-    /// The web view says that it drew `bytes` bytes since the `show`.
-    /// Gives whether that made its restoration whole. None for a
-    /// violation: more than it was sent, or fewer than it said before.
-    fn draws(&mut self, bytes: u64) -> Option<bool> {
-        if bytes > self.sent || bytes < self.drawn {
-            return None;
-        }
-        let whole = |drawn| drawn >= self.restoration;
-        let completes = !whole(self.drawn) && whole(bytes);
-        self.drawn = bytes;
-        Some(completes)
-    }
-}
 
 /// One web view's session: its line to the library's thread, and what it
-/// drew of the latest `show`.
+/// was sent and drew.
 #[derive(Debug)]
 pub(super) struct Shows {
     line: Line,
-    /// None until its first `show`.
-    drawing: Option<Drawing>,
+    window: Window,
 }
 
 impl Shows {
     pub(super) fn on(line: Line) -> Self {
         Self {
             line,
-            drawing: None,
+            window: Window::default(),
         }
     }
 
@@ -66,24 +36,25 @@ impl Shows {
         &self.line
     }
 
+    /// Whether something of its session waits that may be sent now.
+    pub(super) fn waits(&self) -> bool {
+        self.line.waits(self.window.room())
+    }
+
     /// Takes an `ack` of `bytes` bytes for the `show` with the number
-    /// `restoration`. One for an older `show` says nothing any more. False
-    /// for a violation: a `show` the web view was not sent, or what
-    /// [`Drawing::draws`] refuses.
+    /// `restoration`. False for a violation, which is what
+    /// [`Window::acked`] refuses.
     fn acked(&mut self, restoration: u32, bytes: u64) -> bool {
-        let Some(drawing) = &mut self.drawing else {
+        let Some(acked) = self.window.acked(restoration, bytes) else {
             return false;
         };
-        match restoration.cmp(&drawing.number) {
-            Ordering::Greater => false,
-            Ordering::Less => true,
-            Ordering::Equal => drawing.draws(bytes).is_some_and(|completes| {
-                if completes {
-                    self.line.ask(Ask::Painted(restoration));
-                }
-                true
-            }),
+        if acked.whole {
+            self.line.ask(Ask::Painted(restoration));
         }
+        if acked.frees {
+            self.line.resumes();
+        }
+        true
     }
 
     /// Takes the binary message `message`: what the user typed, or the
@@ -91,39 +62,30 @@ impl Shows {
     /// violation: a message that is not as the protocol has it, or one for
     /// a `show` that the web view was not sent.
     pub(super) fn typed(&mut self, message: &[u8]) -> bool {
-        let latest = self.drawing.as_ref().map(|drawing| drawing.number);
-        let typed = typed::read(message).filter(|typed| match typed {
-            Ask::Typed { restoration, .. } => latest.is_some_and(|latest| *restoration <= latest),
-            _ => false,
-        });
+        let latest = self.window.latest();
+        let sent = |typed: &Typed| latest.is_some_and(|latest| typed.restoration <= latest);
+        let typed = typed::read(message).filter(sent);
         typed.is_some_and(|typed| {
-            self.line.ask(typed);
+            self.line.ask(Ask::Typed(typed));
             true
         })
     }
 
     /// The next of its session to say to the web view, which it was sent
-    /// from now on.
+    /// from now on. One that fell behind with nothing left to acknowledge
+    /// will send no `ack`, so it is due its new `show` at once.
     pub(super) fn next(&mut self) -> Option<Said> {
-        let said = self.line.next()?;
+        if self.window.is_clear() {
+            self.line.resumes();
+        }
+        let said = self.line.next(self.window.room())?;
         match &said {
             Said::Show {
                 number,
                 restoration,
                 ..
-            } => {
-                self.drawing = Some(Drawing {
-                    number: *number,
-                    restoration: *restoration as u64,
-                    sent: 0,
-                    drawn: 0,
-                });
-            }
-            Said::Bytes(bytes) => {
-                if let Some(drawing) = &mut self.drawing {
-                    drawing.sent += bytes.len() as u64;
-                }
-            }
+            } => self.window.shows(*number, *restoration),
+            Said::Bytes(bytes) => self.window.sends(bytes.len()),
         }
         Some(said)
     }
@@ -256,6 +218,133 @@ mod tests {
         }
     }
 
+    /// The `ack` of `bytes` bytes for the `show` `restoration`.
+    fn acks(restoration: u32, bytes: usize) -> Frame {
+        text(&json!({ "type": "ack", "restoration": restoration, "bytes": bytes }))
+    }
+
+    /// Reads messages until `bytes` bytes of the session came, and has the
+    /// web monitor turn meanwhile, as often as it says that it needs no
+    /// wait.
+    fn draws(hall: &mut Hall, browser: WebSocket<TcpStream>, bytes: usize) -> WebSocket<TcpStream> {
+        let mut browser = browser;
+        let reading = std::thread::spawn(move || {
+            let mut drawn = 0;
+            while drawn < bytes {
+                drawn += browser.read().unwrap().into_data().len();
+            }
+            assert_eq!(drawn, bytes);
+            browser
+        });
+        give_up::wait_for("the session's bytes", || {
+            hall.turn(&[false], AT);
+            reading.is_finished().then_some(())
+        });
+        reading.join().unwrap()
+    }
+
+    /// Whether the web view is attended to without a wait.
+    fn is_held(hall: &Hall) -> bool {
+        hall.views.held().any(|held| held)
+    }
+
+    /// WLIM-07 (M17, M20): a restoration larger than the window is sent as
+    /// far as 512 KiB are unacknowledged and not a byte more, whatever
+    /// waits. The web view is told everything else meanwhile, stays while
+    /// it answers pings, and what waits for it wakes no wait. An `ack`
+    /// that leaves a byte less room than the next message needs sends
+    /// nothing, and one more byte sends it.
+    #[test]
+    fn wlim_07_a_restoration_larger_than_the_window_is_sent_as_it_is_acknowledged() {
+        let mut hall = Hall::new();
+        let (mut browser, view) = opened(&mut hall);
+        hall.lines.show(view, show(1, &vec![b'r'; 589_829]));
+        hall.turn(&[false], AT);
+        assert_eq!(browser.read().unwrap(), Message::text("show 1"));
+        let mut browser = draws(&mut hall, browser, 524_288);
+        hall.turn(&[false], AT);
+        assert!(super::super::tests::quiet(browser.get_ref()));
+        assert!(!is_held(&hall), "it waits for an ack");
+
+        for seconds in [5, 10, 15, 20] {
+            let now = AT + std::time::Duration::from_secs(seconds);
+            hall.turn(&[false], now);
+            assert_eq!(said(&mut browser), "ping");
+            let pong = text(&json!({ "type": "pong" }));
+            hall.sent(browser.get_ref(), vec![pong], now);
+        }
+        let selected = json!({ "type": "selection", "session": "0b7c" });
+        hall.lines.select(view, selected.to_string());
+        hall.turn(&[false], AT);
+        assert_eq!(told(&mut browser), selected);
+
+        sends(&mut hall, &browser, acks(1, 65_535));
+        assert!(super::super::tests::quiet(browser.get_ref()));
+        assert!(!is_held(&hall));
+        sends(&mut hall, &browser, acks(1, 65_536));
+        let browser = draws(&mut hall, browser, 65_536);
+        assert!(super::super::tests::quiet(browser.get_ref()));
+        assert_eq!(asked(&hall).asks, []);
+        sends(&mut hall, &browser, acks(1, 65_541));
+        let browser = draws(&mut hall, browser, 5);
+        sends(&mut hall, &browser, acks(1, 589_829));
+        assert_eq!(asked(&hall).asks, [Ask::Painted(1)]);
+        assert_eq!(hall.views.len(), 1);
+    }
+
+    /// WLIM-07 (M18, M20): a web view that fell behind is asked for a new
+    /// `show` once, at its next `ack` that says it drew more, and not by
+    /// one that says nothing new. One that has acknowledged everything
+    /// sends no `ack` any more, and is due its `show` at once.
+    #[test]
+    fn wlim_07_one_new_show_is_asked_for_when_acknowledgements_resume() {
+        let mut hall = Hall::new();
+        let (mut browser, view) = opened(&mut hall);
+        shown(&mut hall, &mut browser, view, 1, b"restored");
+        assert!(hall.lines.live(view, &vec![b'l'; 1_048_577]));
+        assert!(!is_held(&hall));
+        hall.turn(&[false], AT);
+        sends(&mut hall, &browser, acks(1, 0));
+        assert_eq!(asked(&hall).asks, [], "it drew nothing yet");
+        sends(&mut hall, &browser, acks(1, 1));
+        assert_eq!(asked(&hall).asks, [Ask::CaughtUp]);
+        sends(&mut hall, &browser, acks(1, 8));
+        assert_eq!(asked(&hall).asks, [Ask::Painted(1)], "it asks once");
+
+        shown(&mut hall, &mut browser, view, 2, b"again");
+        sends(&mut hall, &browser, acks(2, 5));
+        assert_eq!(asked(&hall).asks, [Ask::Painted(2)]);
+        assert!(hall.lines.live(view, &vec![b'l'; 1_048_577]));
+        hall.turn(&[false], AT);
+        hall.turn(&[false], AT);
+        assert_eq!(asked(&hall).asks, [Ask::CaughtUp]);
+        assert!(super::super::tests::quiet(browser.get_ref()));
+        assert_eq!(hall.views.len(), 1);
+    }
+
+    /// WLIM-07 (M17): what is on its way of an older `show` takes room in
+    /// the window until the new one is acknowledged, for which an `ack` of
+    /// no bytes is enough. The new `show` itself waits for nothing.
+    #[test]
+    fn wlim_07_a_new_show_waits_for_no_ack_and_its_bytes_do() {
+        let mut hall = Hall::new();
+        let (mut browser, view) = opened(&mut hall);
+        hall.lines.show(view, show(1, &vec![b'r'; 524_288]));
+        hall.turn(&[false], AT);
+        assert_eq!(browser.read().unwrap(), Message::text("show 1"));
+        let mut browser = draws(&mut hall, browser, 524_288);
+        hall.lines.show(view, show(2, b"new"));
+        hall.turn(&[false], AT);
+        assert_eq!(browser.read().unwrap(), Message::text("show 2"));
+        hall.turn(&[false], AT);
+        sends(&mut hall, &browser, acks(1, 524_288));
+        assert!(super::super::tests::quiet(browser.get_ref()));
+        sends(&mut hall, &browser, acks(2, 0));
+        assert_eq!(browser.read().unwrap(), Message::binary(b"new".to_vec()));
+        assert_eq!(asked(&hall).asks, []);
+        assert_eq!(hall.views.len(), 1);
+    }
+
     /// What a web view drew is whole once it says that it drew as many
     /// bytes as its restoration has, in one `ack` or in several, and the
     /// library's thread hears that once. Bytes that followed the
@@ -358,10 +447,12 @@ mod tests {
         sends(&mut hall, &browser, keys(3, b"old"));
         let report = Frame::binary(vec![0, 0, 0, 4, 1, 0x1b, b'[', b'M']);
         sends(&mut hall, &browser, report);
-        let typed = |restoration, kind, bytes: &[u8]| Ask::Typed {
-            restoration,
-            kind,
-            bytes: bytes.to_vec(),
+        let typed = |restoration, kind, bytes: &[u8]| {
+            Ask::Typed(Typed {
+                restoration,
+                kind,
+                bytes: bytes.to_vec(),
+            })
         };
         assert_eq!(
             asked(&hall).asks,
@@ -413,6 +504,25 @@ mod tests {
         assert_eq!(asked(&hall).asks, [Ask::Report(reported)]);
         assert_ne!(reported, VIEWED);
         assert!(super::super::tests::quiet(browser.get_ref()));
+    }
+
+    /// A web view whose session has something to say that its connection
+    /// has room for is attended to without waiting, and not once that is
+    /// said.
+    #[test]
+    fn what_waits_of_a_session_is_said_without_waiting_for_the_connection() {
+        let mut hall = Hall::new();
+        let (mut browser, view) = opened(&mut hall);
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [false]);
+        hall.lines.show(view, show(1, b"restored"));
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [true]);
+        hall.turn(&[false], AT);
+        assert_eq!(browser.read().unwrap(), Message::text("show 1"));
+        assert_eq!(
+            browser.read().unwrap(),
+            Message::binary(b"restored".to_vec())
+        );
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [false]);
     }
 
     /// A `session_select` goes to the library's thread and has its one

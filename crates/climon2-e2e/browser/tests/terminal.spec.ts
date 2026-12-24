@@ -256,3 +256,30 @@ test("WTERM-04: a switch and a resize each show one new picture, and no input go
   const numbers = frames.typed.map(([restoration]) => restoration);
   expect(numbers).toEqual([...numbers].sort((one, other) => one - other));
 });
+
+test("WTERM-04: a page that falls behind its session is shown one new picture of it", async ({ page, web, clocks, used }) => {
+  const frames = new Frames(page);
+  const program = await shown(page, web, clocks, used);
+  await page.keyboard.type("one");
+  await program.gets("one");
+  const before = await drawn(page);
+  const count = frames.shows.length;
+
+  // The clocks stand, so the page draws and acknowledges nothing of far
+  // more than may wait for it. The session writes on, and its title comes
+  // as state.
+  used.sessionText("Flooded");
+  await program.runs("yes FALLING-BEHIND | head -n 400000");
+  await program.writes(`\x1b]2;Flooded\x07${CLEAR}the end`);
+  await expect(page.locator("#sessions")).toContainText("Flooded");
+  expect(texts(await drawn(page))).toEqual(texts(before));
+  expect(frames.shows.length).toBe(count);
+  expect(frames.latest.bytes.length).toBeLessThanOrEqual(2 * 524_288);
+  await page.keyboard.type("lost");
+
+  const after = await shows(page, clocks, "the end");
+  expect(filled(after.rows)).toEqual({ 0: cells(0, "the end") });
+  expect(frames.shows.length).toBe(count + 1);
+  await page.keyboard.type("two");
+  await program.gets("onetwo");
+});

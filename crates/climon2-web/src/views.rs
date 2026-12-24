@@ -16,12 +16,13 @@
 //! amount. A message is made only once the one before it has been handed
 //! to the connection, so at most one waits, of
 //! [`crate::socket::MESSAGE_MOST`] bytes at most, with a pointer to each
-//! row the web view was told of. What is left to
-//! [#1382](https://github.com/jackgeek/climon2/issues/1382) is a session's
-//! own bytes, with their window and queue, and that a browser that takes
-//! little but is there is never let go: so far one that takes a message
-//! more slowly than its silence lasts may be. How many web views there may
-//! be is [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
+//! row the web view was told of. Of its session's bytes no more is sent
+//! than its window has room for ([`window`]), and what waits behind them
+//! is bounded too ([`crate::showing`]). So a `ping` is never behind more
+//! than a window of bytes, and a browser that draws slowly is not let go
+//! while something comes from it at least every 15 seconds: an `ack` for
+//! each message it drew is enough. How many web views there may be is
+//! [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
 //!
 //! A web view starts, approves and cancels the pairing of its own paired
 //! browser and of no other place, and is shown that pairing alone
@@ -63,6 +64,7 @@ mod pairing;
 mod passkeys;
 mod revoking;
 mod showing;
+mod window;
 
 pub(crate) use browsers::Arrived;
 use pairing::{approves, starts};
@@ -188,9 +190,10 @@ impl Stage {
         matches!(self, Self::Open(open) if open.requests.owes() || open.shows.line().full())
     }
 
-    /// Whether something of its session waits to be said to the web view.
+    /// Whether something of its session waits that its window has room
+    /// for.
     fn waits(&self) -> bool {
-        matches!(self, Self::Open(open) if open.shows.line().waits())
+        matches!(self, Self::Open(open) if open.shows.waits())
     }
 
     /// Takes the message `text`, which came in the turn of `news`. False

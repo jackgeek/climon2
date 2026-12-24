@@ -5,10 +5,10 @@ A web view says how much of its session it has drawn. See the
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1339](https://github.com/jackgeek/climon2/issues/1339)). The web monitor
-uses it to know when a restoration is drawn whole. It does not yet hold bytes
-back for a web view that acknowledges slowly
-([The acknowledged window](README.md#the-acknowledged-window)).**
+([#1339](https://github.com/jackgeek/climon2/issues/1339),
+[#1382](https://github.com/jackgeek/climon2/issues/1382)).** The web monitor
+uses it to know when a restoration is drawn whole, and how much more it may
+send ([The acknowledged window](README.md#the-acknowledged-window)).
 
 ## The web view sends
 
@@ -24,7 +24,8 @@ these fields:
 
 ## The web monitor answers
 
-Nothing.
+Nothing. It may send more of the session now, or a new [`show`](show.md) when
+the web view had fallen behind.
 
 ## Rules
 
@@ -35,9 +36,17 @@ Nothing.
   drawn whole. Only then does the web monitor count the session as seen by
   this web view, and only then does it take input for that `show`
   ([Terminal bytes](README.md#terminal-bytes)).
-- A web view should send an `ack` as soon as it has drawn the last byte it
-  holds, so that a restoration is acknowledged whole without waiting for more
-  output.
+- A web view must send an `ack` at each of these moments. Without them the
+  web monitor may wait for an `ack` that never comes, and send nothing more:
+  - for each `show`, with `bytes` 0, once it has drawn or dropped all that came
+    before it. That says that nothing sent before the `show` is on its way any
+    more;
+  - when it has drawn the last byte it holds.
+- It should also send one for each binary message it has drawn, so that more
+  is on its way while it draws. It need not send one more often.
+- It goes on acknowledging the latest `show` until the next one comes, also
+  after its user selected another session and while it is hidden. Bytes that it
+  drops because it shows that session no longer count as drawn.
 - An `ack` for a `show` before the latest one says nothing any more and is
   ignored.
 - An `ack` proves nothing to the web monitor about what the user saw. The web
@@ -52,6 +61,7 @@ Nothing.
 ```text
 <- {"type":"show","restoration":1,"session":"0b7c…","columns":120,"rows":40}
 <- binary: 18,211 bytes, the restoration
+-> {"type":"ack","restoration":1,"bytes":0}
 -> {"type":"ack","restoration":1,"bytes":18211}
 <- binary: 40 bytes
 -> {"type":"ack","restoration":1,"bytes":18251}
