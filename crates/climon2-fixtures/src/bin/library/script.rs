@@ -41,7 +41,9 @@
 //!   writes the value to its `.ack` sibling, once the turn that read it has
 //!   queued its records (#95); `await_file`: wait, up to 30 s, until the
 //!   test creates `path`, so later steps follow what the test does outside
-//!   the host, such as attaching an ordinary client (#102);
+//!   the host, such as attaching an ordinary client (#102); `await_log`:
+//!   wait, bounded, until the log at `path` says `says`, so later steps
+//!   follow what an instance did that no record shows (#2191);
 //! - `await_peer` until it received `frames` frames;
 //! - `limit_descriptors` so that exactly `free` more descriptors can be
 //!   created in the host, until `restore_descriptors` (#99);
@@ -131,6 +133,10 @@ impl World<'_> {
             "clock" => return daemon_clock(step),
             "library_clock" => return library_clock(step),
             "await_file" => return await_file(step),
+            "await_log" => {
+                let log = step["path"].as_str().expect("a log");
+                return json!(logged(log, step["says"].as_str().expect("its words")));
+            }
             "probe" => return hello_state(Path::new(step["socket"].as_str().expect("a socket"))),
             "limit_descriptors" => {
                 let free = step["free"].as_u64().expect("a count") as usize;
@@ -467,8 +473,13 @@ fn library_clock(step: &Value) -> Value {
         return json!(true);
     };
     let kept = format!("deadline kept at {millis} ms on a clock standing still");
-    let said = || fs::read_to_string(log).is_ok_and(|log| log.contains(&kept));
-    json!(climon2_fixtures::poll_for(|| said().then_some(())).is_some())
+    json!(logged(log, &kept))
+}
+
+/// Waits, bounded, until the log at `path` says `words`: whether it does.
+fn logged(path: &str, words: &str) -> bool {
+    let said = || fs::read_to_string(path).is_ok_and(|log| log.contains(words));
+    climon2_fixtures::poll_for(|| said().then_some(())).is_some()
 }
 
 fn await_peer(instance: &Instance, step: &Value) -> Value {
