@@ -131,12 +131,15 @@ export class Reading {
 
   private get place(): Place {
     const back = this.normal && this.behind && !this.returns;
-    return { back, older: (back || this.bare) && this.cut };
+    return { back, older: (back || this.drawn) && this.cut };
   }
 
-  /** Whether the normal screen shows, is drawn and has no history before it. */
-  private get bare(): boolean {
-    return this.normal && !this.blank && this.terminal.buffer.normal.baseY === 0;
+  /**
+   * Whether the normal screen shows and is drawn. Its oldest row is then in
+   * sight at the newest output too, when there is no history before it.
+   */
+  private get drawn(): boolean {
+    return this.normal && !this.blank;
   }
 
   /** Whether the oldest row is in sight and older ones were lost. A full history counts as one that lost some. */
