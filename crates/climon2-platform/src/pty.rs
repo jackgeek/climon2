@@ -170,13 +170,13 @@ impl Hosted {
         self.0.read(bytes)
     }
 
-    /// Waits at most `timeout` for output, or its end, without reading it; on
-    /// Windows also for the command's end. False, at once, when there is
-    /// nothing left to wait on, on Unix after hang-up: the caller then waits
-    /// on its own clock. On Windows, after hang-up, the wait passes `timeout`
+    /// Waits at most `timeout` for output, or its end, without reading it, or
+    /// for any of `others`; on Windows also for the command's end. False, at
+    /// once, when there is no terminal left to wait on, on Unix after hang-up:
+    /// the caller then waits on its own clock. On Windows, after hang-up, the wait passes `timeout`
     /// itself, unless the command ends.
-    pub fn wait_readable(&self, timeout: Duration) -> bool {
-        self.0.wait_readable(timeout)
+    pub fn wait_readable<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) -> bool {
+        self.0.wait_readable(others, timeout)
     }
 
     /// Waits at most `timeout` for output or its end, without reading it, or

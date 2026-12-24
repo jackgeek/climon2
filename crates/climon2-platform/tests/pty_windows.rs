@@ -441,6 +441,6 @@ fn after_a_hang_up_a_program_writing_on_the_close_ends_with_its_own_status() {
     // The command's end ends a wait even now, whatever `others` there are.
     hosted.wait(Vec::new(), Duration::MAX);
     // Nothing else is left to wait for, and the wait says it waited.
-    assert!(hosted.wait_readable(Duration::ZERO));
+    assert!(hosted.wait_readable(Vec::new(), Duration::ZERO));
     assert_eq!(hosted.end_hangup().unwrap(), ExitStatus::Command(9));
 }

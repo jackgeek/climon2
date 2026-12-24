@@ -203,8 +203,8 @@ fn copy_bytes(options: &Options) -> usize {
 /// under way that nothing it waits on announces.
 const TICK: Duration = Duration::from_millis(2);
 
-/// How long a polled loop ([`crate::startup::polled`]) waits for output,
-/// while the terminal is open, before its next turn starts anyway: a
+/// How long a polled loop ([`crate::startup::polled`]) waits for output or a
+/// signal, while the terminal is open, before its next turn starts anyway: a
 /// [`TICK`], or an hour while the test hook holds ticks. A closed terminal
 /// waits a [`TICK`] all the same, so a hang-up reaches its grace with ticks
 /// held (#1837).
@@ -332,7 +332,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn wait(&mut self, now: Instant) {
         #[cfg(feature = "test-hooks")]
         if crate::startup::polled() {
-            return self.pty.wait_readable(open_tick(), TICK);
+            let signals = self.signals.watch();
+            return self.pty.wait_readable(signals, open_tick(), TICK);
         }
         let rest = self.rest(now);
         let mut watches = vec![

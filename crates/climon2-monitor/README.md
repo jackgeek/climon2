@@ -1259,7 +1259,12 @@ None stands in for another.
   shutdown began but whose Leave was rejected, failed or lost, whose client
   failed, or that ended with no terminal evidence: `monitor shutdown
   unconfirmed: session <id>: <what>`. A link that times out, is lost or
-  ends any other way still leaves its sessions' Leave unconfirmed.
+  ends any other way still leaves its sessions' Leave unconfirmed. A client
+  whose session daemon had ended the connection before any Leave was sent is
+  an earlier loss, even when the monitor hears of it only after shutdown has
+  begun (#2143): its connection was not active, so it does not fail the exit,
+  unless a Kill of that session is unanswered or its answer was lost. A Leave
+  that was sent, or that the ended connection refused, stays unconfirmed.
 - **125 by fail-stop** when cleanup cannot be confirmed: an instance not
   cleaned up and joined by the deadline, one whose worker cleanup or
   destroy failed (now or earlier in the run), a release load or discovery
@@ -1746,7 +1751,12 @@ says what follows (`Holder::opened`), by its `Returning`:
   link, then a new client's Stream opened (`ClientEvent::Controlled`, drained
   first, `relayed.rs`; what it says no longer decides anything), settles it.
   A holder that retakes asks for a remote session by its period as that
-  client opens, where the link carries Retake (#1312).
+  client opens, where the link carries Retake (#1312). It does the same
+  with no new link after a stream that fell behind (#2139): the relay's
+  reason in Stream ended is drained as `ClientEvent::FellBehind`, the last
+  thing before the client's end (`relayed.rs`), and `Reacquire::behind`
+  has that end wait for the new client alone. No other end is ever taken
+  for it.
 
 `tests/streams.rs` proves LOSS-06 through the library, `src/monitor/heard.rs`
 each order of those ends and `src/monitor/choosing.rs` the rest; the Pair
@@ -2416,6 +2426,7 @@ library through its own interface.
 | EXT-02 and LIB-06 (Fault; #118; hooked): worker cleanup past `cleanup_ms` and a busy destroy fail-stop without claiming them; a discovery pass that never ends fail-stops at the deadline; a host release that never ends exits 125 after `final_host_ms`, never described as restored | `unconfirmed_worker_cleanup_fail_stops_without_claiming_it`, `debug_hook_stalled_discovery_fail_stops_at_the_deadline`, `debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance` (e2e, hooked only) |
 | LIB-06 (Monitor, Fault; #118; hooked library): a native abort in a client library, in this disposable monitor process, ends the whole monitor (134) | `a_native_abort_in_a_client_library_ends_the_whole_monitor` (e2e, hooked only) |
 | EXT-04 (Monitor, #118): an earlier transport loss, cleaned up and reconnected, does not fail the later clean exit | `a_lost_connection_keeps_its_history_read_only_until_the_reconnect_takes_control` (e2e) |
+| EXT-04 (Monitor, Fault; #2143): a connection the daemon ended before any Leave was sent, heard of only after shutdown began, does not fail the exit; a lost Leave, an unanswered Kill and a client that gave up by itself do | `a_client_dropped_before_the_monitor_quits_does_not_fail_the_exit` (e2e, hooked only), `a_connection_dropped_before_its_leave_is_an_earlier_loss_unless_a_kill_is_in_doubt` (`src/supervisor.rs`), `only_a_transport_that_ended_before_any_leave_was_dropped` (`src/shutdown.rs`) |
 | Client supervisor: `scheduling.starts` at its bound starts that many clients and holds the next session (no client, no log directory) until one opens | `client_starts_never_exceed_the_start_lane` (`src/supervisor.rs`) |
 | Client supervisor: terminal evidence before Open's response makes the row Unavailable with its message, or a stated reason when it is empty | `terminal_evidence_before_open_says_why_the_session_is_unavailable` (`src/supervisor.rs`) |
 | Own-session scenario (confirmed 2026-11-08; hidden, owner decision on #110), DSC-06 (Monitor), HDL-01 (Monitor rows), CTL-01 (controlled elsewhere), TRM-06 (wide labels), DRW-02 (cell-safe clipping): the own session is never listed and gets no client, while nested and controlled sessions appear | `the_own_session_is_hidden_while_nested_and_controlled_sessions_appear` (e2e) |
@@ -2667,6 +2678,7 @@ library through its own interface.
 | STR-10 (Monitor, Pair, Fault, #943): behind a packaged relay, a session of the second-release fixture, whose daemon withholds `annotations-v1`, is read-only in the hub monitor's editor with `This session's daemon cannot store a name, colour or note.`, no reason of the relay's own and no value it was never sent; typing changes nothing | `str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only` (e2e, `tests/annotations_link.rs`) |
 | LOSS-06 (Monitor, #505, #1163, #1963): the selected session is taken after a reconnect, in whichever order the link's end, the client's end and the relink are heard, also after the selection moved away and back; not one another client took before the drop, nor one not selected | the `loss_06_` tests of `tests/streams.rs`; `loss_06_a_session_selected_again_before_the_clients_end_is_taken`, `loss_06_an_unmoved_selection_is_taken_back_in_any_order` (`src/monitor/heard.rs`) |
 | LOSS-06 for a view that retakes (#505, #737, #1314): only a session controlled at the drop, with no selection change since the link ended | the `loss_06_` tests of `src/reacquire.rs`; `a_session_lost_while_selected_is_retaken_for_its_holder` (`src/monitor/holder.rs`) |
+| LIM-15 for a view that retakes (#2139): a session whose stream fell behind is asked for again as its new client opens, once, only if it was selected and controlled at that end with no selection change since; the reason is the relay's, said once before the stream's end, and no other end counts | the `lim_15_` tests of `src/reacquire.rs`; `lim_15_a_holder_that_retakes_has_back_a_session_whose_stream_fell_behind` (`src/monitor/heard.rs`); `a_stream_that_fell_behind_says_so_before_its_end` (`src/relayed.rs`) |
 | CTL-02, CTL-09, TRM-04, LIM-03 (Contract, #1963): a selected row is taken as its client opens, once, local or remote, selected by Enter or by a fall, first started or connecting again; not one left meanwhile, one another client took, or one whose client the monitor dropped, until the user asks; on a too small host once there is room | `ctl_02_a_row_selected_while_starting_is_taken_as_its_client_opens`, `ctl_02_an_unavailable_row_is_taken_as_it_connects_again`, `ctl_02_a_session_left_before_its_client_opens_is_not_taken`, `ctl_09_a_session_another_client_took_is_not_taken_as_its_client_opens`, `lim_03_a_session_the_monitor_dropped_is_not_taken_as_its_client_opens`, `trm_04_a_session_that_opens_on_a_too_small_host_is_taken_once_there_is_room` (`src/monitor/choosing.rs`) |
 | LOSS-10 (Pair, Fault, #862): a lost link keeps the last values read-only, `Not connected: changes not saved` for a draft and `Not connected` afresh; a change made in the gap arrives with the new stream's first Annotations record | `loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns` (e2e, `tests/annotations_link.rs`) |
 | LIM-14 (Monitor, #862): `payload.wire_frame_bytes` or `queues.event_bytes` below 16,384 is refused at start, naming the setting; at 16,384 the hub monitor links and the largest annotations record crosses both ways | `lim_14_a_ceiling_or_event_queue_below_16384_is_refused_at_start` (`src/startup.rs`); `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e, `tests/monitor.rs`); `lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings` (e2e, `tests/annotations_link.rs`) |

@@ -757,14 +757,9 @@ fn holding_ticks() -> (Session, StillClock) {
 /// not on the system's clock: only the length its log says tells the two
 /// apart (#1874).
 ///
-/// The signal alone is not sure to start the turn that sees it: one that
-/// comes after a turn looked for it and before the turn's wait begins
-/// interrupts nothing, and the held wait then lasts until the command's
-/// output or end (#1872). So the command prints from after the signal until
-/// the hang-up, and that output starts a turn whichever moment the signal
-/// came at.
+/// The command prints nothing, so the signal alone starts the turn that
+/// sees it, whichever moment it came at (#1872).
 fn ends_at_its_grace(mut session: Session, timers: &StillClock) {
-    fs::write(session.directory.path().join("output-asked"), b"").unwrap();
     terminating(&session);
     let grace = u64::try_from(HANGUP_GRACE.as_millis()).unwrap();
     timers.set(grace - 1);
@@ -799,35 +794,11 @@ fn sigterm_ends_a_daemon_holding_its_ticks_at_its_grace() {
 }
 
 /// #1872: the same when SIGTERM comes at the one moment it interrupts no
-/// wait, after a turn looked for it and before the turn's wait begins. A
-/// SIGINT, which the daemon ignores, ends its held wait and so starts a
-/// turn; ptrace stops the daemon as it has looked at the tick hold, the
-/// last thing before the next wait, and SIGTERM comes there.
+/// wait, after a turn looked for it and before the turn's wait begins.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn sigterm_just_before_a_held_wait_ends_the_daemon_at_its_grace() {
     let (session, timers) = holding_ticks();
-    // To the session loop's thread: a plain kill gives a signal to another
-    // thread while this one is stopped.
-    let signal = |signal: libc::c_int| {
-        let loops = session.pid as libc::pid_t;
-        let sent = unsafe { libc::syscall(libc::SYS_tgkill, loops, loops, signal) };
-        assert_eq!(sent, 0);
-    };
-    let hold = session.directory.path().join("tick-hold");
-    let hold = std::os::unix::ffi::OsStrExt::as_bytes(hold.as_os_str());
-    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
-    signal(libc::SIGINT);
-    loop {
-        let call = tracer.next_entry();
-        if call.number == libc::SYS_statx as u64
-            && tracer.memory(call.arguments[1], hold.len() as u64) == hold
-        {
-            break;
-        }
-    }
-    tracer.finish_syscall();
-    signal(libc::SIGTERM);
-    tracer.detach();
+    super::just_before_a_held_wait(&session, |signal| signal(libc::SIGTERM));
     ends_at_its_grace(session, &timers);
 }

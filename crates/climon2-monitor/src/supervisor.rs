@@ -2036,7 +2036,7 @@ impl State {
             Stop::Empty => {}
             Stop::Terminal(message, retry, terminal) => {
                 let gone = client::gone(&terminal.error);
-                self.evidence(id, |evidence| evidence.terminal = Some(terminal));
+                self.departed(id, terminal);
                 self.terminal(id, message, retry);
                 if gone {
                     self.vanished(id);
@@ -2044,6 +2044,23 @@ impl State {
             }
             Stop::Failed(error) => self.fail(id, format!("cannot drain the client: {error}")),
         }
+    }
+
+    /// Records `id`'s terminal evidence. A connection it proves was dropped
+    /// was lost earlier, even if shutdown has begun meanwhile (#2143), unless
+    /// a Kill is in doubt.
+    fn departed(&mut self, id: &SessionAt, terminal: shutdown::Terminal) {
+        let earlier = shutdown::dropped(&terminal) && !self.kill_in_doubt(id);
+        self.evidence(id, |evidence| {
+            evidence.current &= !earlier;
+            evidence.terminal = Some(terminal);
+        });
+    }
+
+    /// Whether a Kill of `id` was sent and its outcome is not known.
+    fn kill_in_doubt(&self, id: &SessionAt) -> bool {
+        let removal = self.removing.get(id);
+        removal.is_some_and(|removal| matches!(removal.kill, Kill::Pending | Kill::Unconfirmed))
     }
 
     /// `id`'s session metadata is gone, so the session is over (#293,
@@ -2562,6 +2579,8 @@ mod tests {
         ends_unopened: Option<&'static [u8]>,
         /// The terminal evidence's error has library origin and this code.
         code: Option<&'static [u8]>,
+        /// The terminal evidence's error has transport origin and this code.
+        transport: Option<&'static [u8]>,
         /// Run ends with terminal evidence right after Open's success (and
         /// any presentation): the connection is lost.
         drops: bool,
@@ -2870,11 +2889,15 @@ mod tests {
                 connection_closed: 1,
                 reserved: [0; 2],
                 error: Error {
-                    origin: [native::ORIGIN_NONE, native::ORIGIN_LIBRARY]
-                        [usize::from(script.code.is_some())],
+                    origin: match (script.transport, script.code) {
+                        (Some(_), _) => native::ORIGIN_TRANSPORT,
+                        (None, Some(_)) => native::ORIGIN_LIBRARY,
+                        (None, None) => native::ORIGIN_NONE,
+                    },
                     code: bytes_of(
                         script
-                            .code
+                            .transport
+                            .or(script.code)
                             .or(script.client_fails.map(|_| &b"timeout"[..]))
                             .unwrap_or_default(),
                     ),
@@ -3941,6 +3964,66 @@ mod tests {
             assert!(!evidence.current, "{id}: {evidence:?}");
         }
         assert_eq!(report.verdict(), shutdown::Verdict::Clean);
+    }
+
+    /// EXT-04 (Fault; #2143): a connection the daemon ended before any
+    /// Leave was sent, which the monitor learns only once its shutdown has
+    /// begun, is an earlier loss: its departure is not judged. A Leave that
+    /// was sent and lost still is, and so is a session whose Kill was never
+    /// answered or whose answer was lost: closure proves neither.
+    #[test]
+    fn a_connection_dropped_before_its_leave_is_an_earlier_loss_unless_a_kill_is_in_doubt() {
+        let [closed, cut, left, asked, unsure] = [1, 2, 3, 4, 5].map(|index| session(0xe4, index));
+        let dropped = Script {
+            leave: Some(native::LEAVE_NOT_REQUIRED),
+            client_fails: Some(b"closed"),
+            transport: Some(b"io_error"),
+            ..Script::default()
+        };
+        let truncated = Script {
+            transport: Some(b"truncated_frame"),
+            ..dropped
+        };
+        let lost = Script {
+            leave: Some(native::LEAVE_INDETERMINATE),
+            ..dropped
+        };
+        let killed = |kills| Script { kills, ..dropped };
+        let scripts = [
+            (&closed, dropped),
+            (&cut, truncated),
+            (&left, lost),
+            (&asked, killed(Killing::Ignores)),
+            (&unsure, killed(Killing::Loses)),
+        ];
+        let mut supervised = supervisor(5, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        let subject = |id| metadata(id, "2026-11-13T10:00:00.000Z");
+        for (id, how) in scripts {
+            script(id, how);
+            supervisor.start_client(subject(id));
+            reported_until(supervisor, id, &ClientEvent::Opened { status: false });
+        }
+        supervisor.remove(subject(&asked), true);
+        supervisor.remove(subject(&unsure), true);
+        let unconfirmed = ClientEvent::Termination(Termination::Unconfirmed("timeout".into()));
+        reported_until(supervisor, &unsure, &unconfirmed);
+        let report = supervisor.stop();
+        let judged: Vec<_> = report
+            .instances
+            .iter()
+            .filter(|(_, evidence)| evidence.current)
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert_eq!(judged, [left.clone(), asked.clone(), unsure.clone()]);
+        let failed = "client failed: io_error: closed";
+        assert_eq!(
+            report.verdict(),
+            shutdown::Verdict::Failed(format!(
+                "monitor shutdown unconfirmed: session {left}: Leave unconfirmed, {failed}; \
+                 session {asked}: {failed}; session {unsure}: {failed}"
+            ))
+        );
     }
 
     /// EXT-02 (Fault, #118; #455): an instance that has deliveries without
