@@ -377,6 +377,35 @@ the platform's own part is covered where the table says.
 | A wide host presents the session's rectangle | Shared presentation code |
 | A tall host scrolls the session's rectangle | Shared presentation code |
 
+The [monitor's new look](https://github.com/jackgeek/climon2/issues/1455) has
+37 scenarios of the [monitor acceptance matrix](../behaviour/monitor/acceptance.md)
+that are shared code only, so their full tests run on Linux and macOS and not
+on Windows (owner decision,
+[#1509](https://github.com/jackgeek/climon2/issues/1509)). All but CHR-16 also
+have tests inside the monitor's own crates, which run on Windows too. Where
+one touches something Windows decides, the table names the scenario that
+proves that part; [the look's Windows forms](#the-looks-windows-forms) are
+below.
+
+| Look scenarios | Why not applicable |
+| --- | --- |
+| CHR-01, CHR-02, CHR-13, CHR-14, CHR-15 | What the top band and the status bar hold, and at which width: shared layout |
+| CHR-04, CHR-05 | Hiding and showing the band and frame, and notices as toasts: shared state; the saved choice is CHR-03's form |
+| CHR-06 | Clicks on the band: shared; mouse reports are DRW-04's form |
+| CHR-07, CHR-12, DRW-11 | Animations: shared frames |
+| CHR-08, CHR-10, CHR-11 | Tints, plain colours, and what is dimmed or brightened: shared colour arithmetic; the host's answers are CHR-09's form, and the 24-bit look runs at each host model's defaults |
+| CHR-16 | A bad `tui.status_bar.items` is refused: shared configuration code |
+| DRW-01, DRW-02, DRW-09, DRW-12, DRW-13 | The sessions drawer's states, rows, widths and scroll marks: shared layout and state |
+| DRW-08, DRW-10 | Deleting a session from the drawer, and the jump to one: shared; ending a session is `WIN-02` and `exec_windows.rs` |
+| TST-01 to TST-06, TST-08 | Where toasts go, their queue, and a click to dismiss one: shared |
+| TST-09 | Which tip shows and how often: shared; the saved count is TST-10's form |
+| ANN-01, ANN-02, ANN-06, ANN-07, ANN-08 | The annotations editor's opening, layout, failed saves, changes from another monitor and read-only fields: shared |
+| ANN-09, ANN-10 | The editor on a host that shrinks: shared; a resize by a size record is in `monitor_windows.rs` |
+
+Five more run on Windows in part, and the rest of each is shared code:
+STA-10 and DRW-06 in `monitor_links_windows.rs`, DRW-07 in that file and
+`monitor_windows.rs`, and TST-07 and KEY-15 in `monitor_windows.rs`.
+
 ### Windows-only scenarios
 
 | ID | Group | Required result | Layer |
@@ -477,12 +506,14 @@ win32-input-mode specification and xterm.
 
 Every scenario in the [monitor acceptance matrix](../behaviour/monitor/acceptance.md),
 which covers the client library, the monitor and detached `exec` (about 210
-scenarios in fifteen test files), runs in the Windows Test job. The programs
+scenarios in fifteen test files), belongs in the Windows Test job, except the
+look's scenarios that
+[have no Windows form](#scenarios-with-no-windows-form). The programs
 inside its sessions run under `pwsh`; the shell subset above does not apply.
 
 | Host model | Scenarios |
 | --- | --- |
-| Windows Terminal model | All of them |
+| Windows Terminal model | All of those |
 | VS Code model | The terminal-facing monitor scenarios: rendering, input routing, resize, the selector, toasts, the bell and attention reports |
 
 A scenario that cannot pass on Windows needs an explicit, documented decision,
@@ -567,7 +598,8 @@ are in `docs/research/windows-terminal-look.md`.
 ### The look's Windows forms
 
 Most of the look's scenarios are shared code, which the Linux suites and the
-monitor's own tests prove. Windows can decide a scenario differently in three
+monitor's own tests prove; they are
+[listed above](#scenarios-with-no-windows-form). Windows can decide a scenario differently in three
 places: what the monitor writes and reads crosses ConPTY, its input arrives
 as console records, and its files live in the Windows home. The scenarios
 that depend on one of those have a Windows form
