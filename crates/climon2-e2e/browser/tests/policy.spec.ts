@@ -13,6 +13,7 @@ import type { Page } from "@playwright/test";
 import type { Used } from "../blanket";
 import { choose, shows } from "../drawn";
 import { type Clocks, expect, test } from "../harness";
+import { cards, dialog, settings, starts } from "../paired";
 import { pair, signedIn } from "../pairing";
 import { SETTINGS } from "../panels";
 import { Asked, POLICY, keepViolations, recorded, violations } from "../policy";
@@ -22,7 +23,7 @@ import { carried } from "../transport";
 import type { WebMonitor } from "../web-monitor";
 
 /** What a user does in a web view, a part at a time. */
-const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> }[] = [
+const PARTS: { name: string; use: (page: Page, clocks: Clocks, used: Used) => Promise<void> }[] = [
   {
     name: "the session takes what is typed",
     async use(page) {
@@ -117,6 +118,30 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
     },
   },
   {
+    // The cards are made by the script, and the dialog of a pairing lies over Settings.
+    name: "this browser is renamed in the list of paired browsers, and a pairing is started and cancelled",
+    async use(page, _, used) {
+      await settings(page, "Paired browsers");
+      const card = page.locator("#browsers > li");
+      await expect(card).toHaveCount(1);
+      await card.locator(".card").click();
+      await expect(card.locator("dd").first()).toHaveText(/^[0-9a-f]{8}$/);
+      await card.getByRole("button", { name: "Rename" }).click();
+      await card.getByRole("textbox", { name: "New name" }).fill("Renamed");
+      await card.getByRole("button", { name: "Save" }).click();
+      await expect(cards(page, "Renamed")).toHaveCount(1);
+      await page.getByRole("tab", { name: "This browser", exact: true }).click();
+      await expect(page.locator("#browser-name")).toHaveText("Renamed");
+      await page.getByRole("tab", { name: "Paired browsers", exact: true }).click();
+      await starts(page, used);
+      await dialog(page).getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(dialog(page)).toBeHidden();
+      await expect(page.locator("#said")).toHaveText("No browser was paired: it was cancelled.");
+      await page.locator("#close-settings").click();
+      await expect(page.locator("#settings-panel")).toBeHidden();
+    },
+  },
+  {
     // The last part: the page can report nothing while its connection is
     // lost, so what it broke until then is read here, before it is loaded
     // again.
@@ -167,7 +192,7 @@ async function used(
   await choose(page, "Fixture");
   await shows(page, clocks, "ready");
   for (const part of PARTS) {
-    await test.step(part.name, () => part.use(page, clocks));
+    await test.step(part.name, () => part.use(page, clocks, used));
   }
 
   // The control: the browser refuses to turn text into markup, and tells

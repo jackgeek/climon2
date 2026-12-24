@@ -24,10 +24,10 @@ export const PANELS: readonly Panel[] = [
   { name: "Keys", dialog: "#list", tab: "tab-keys", shows: "text=The key bindings are not shown on this page yet." },
   ...[
     { name: "This browser", tab: "tab-this-browser", shows: "#browser-id" },
-    // Each of these four is filled by the ticket named beside its part in the document.
+    // Each of the three that hold one line is filled by the ticket named beside its part in the document.
     { name: "Notifications", tab: "tab-notifications", shows: "#notifications-later" },
     { name: "Key row", tab: "tab-key-row", shows: "text=The key row cannot be changed on this page yet." },
-    { name: "Paired browsers", tab: "tab-paired-browsers", shows: "text=The paired browsers are not shown on this page yet." },
+    { name: "Paired browsers", tab: "tab-paired-browsers", shows: "#pair-browser" },
     { name: "Passkeys", tab: "tab-passkeys", shows: "text=Passkeys cannot be added on this page yet." },
   ].map((panel) => ({ ...panel, title: "Settings", dialog: "#settings-panel" })),
 ];

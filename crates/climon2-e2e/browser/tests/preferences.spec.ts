@@ -4,10 +4,10 @@
 // the Web layer (`tests/web_preferences.rs`). A ticket that brings the page
 // another one adds how a user changes it to `CHANGES`.
 import { chmod } from "node:fs/promises";
-import type { Browser, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { stored } from "../blanket";
 import { type Clocks, expect, test } from "../harness";
-import { pair, signedIn } from "../pairing";
+import { another, pair, signedIn } from "../pairing";
 
 /** How long the page says what could not be done, in ms: as long as a toast stays. */
 const SAID = 3_000;
@@ -92,14 +92,6 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
     then: { sidebar: "collapsed", width: 53, hidden: false, font: 15 },
   },
 ];
-
-/** A page of another browser, whose clock stands still with the others. */
-async function another(browser: Browser, clocks: Clocks): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-  const page = await context.newPage();
-  await clocks.joins(page);
-  return page;
-}
 
 test("WPREF-01: a change applies at once in every open web view, and is what a reload and a new browser get @all", async ({ page, browser, web, clocks, used }) => {
   await pair(page, web, clocks, used);
