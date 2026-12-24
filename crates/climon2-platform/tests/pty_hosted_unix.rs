@@ -321,13 +321,15 @@ fn a_hang_up_ends_the_command_with_sighup() {
 }
 
 /// A command that ignores SIGHUP outlives the hang-up's grace; its end kills
-/// it, and every member of its terminal session, and reaps it.
+/// it, and every member of its terminal session, and reaps it. The command is
+/// no shell that waits for the other member: killed first, that one would let
+/// the shell end by itself (#2159).
 #[test]
 fn the_end_of_a_hang_up_kills_what_ignores_it() {
     let mut hosted = start(&[
         "sh",
         "-c",
-        "trap '' HUP; sleep 600 & printf 'ready\\n'; wait",
+        "trap '' HUP; sleep 600 & printf 'ready\\n'; exec sleep 600",
     ]);
     read_until(&hosted, "ready");
     let pid = hosted.pid();
