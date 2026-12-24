@@ -110,29 +110,31 @@ mod tests {
         });
     }
 
-    /// WLIFE-02 (L24): what a browser sends after the close, more than a
-    /// turn reads, is thrown away and holds nothing up: its answer behind
-    /// it is found. Only a web view whose connection has something is
-    /// read.
+    /// WLIFE-02 (L24): what a browser sends after the close is thrown away
+    /// and holds nothing up: its answer behind it is found, in the same
+    /// turn when it is within what a turn reads, and in a later one when it
+    /// is not. Only a web view whose connection has something is read.
     #[test]
     fn wlife_02_what_a_browser_sends_after_the_close_is_read_and_not_done() {
-        let mut hall = Hall::new();
-        let mut browser = hall.signs_in();
-        hall.views.stop(AT);
-        let mut sent = vec![Frame::text(crate::hello::tests::HELLO); TURN_MESSAGES + 1];
-        sent.push(Frame::Close(None));
-        browser.write_all(&framed(sent)).unwrap();
-        give_up::wait_for("all of it to arrive", || hall.arrived(0).then_some(()));
-        hall.views.stopped(&[false]);
-        assert_eq!(hall.views.len(), 1, "it was not read");
-        hall.views.stopped(&[true]);
-        assert_eq!(hall.views.len(), 1, "a turn's worth and no more");
-        give_up::wait_for("the answer to the close", || {
-            turn(&mut hall);
-            (hall.views.len() == 0).then_some(())
-        });
-        assert_eq!(rest(&browser), closing(4002));
-        assert!(hall.lines.asked().is_empty(), "nothing was done");
+        for (texts, left) in [(TURN_MESSAGES - 1, 0), (TURN_MESSAGES, 1)] {
+            let mut hall = Hall::new();
+            let mut browser = hall.signs_in();
+            hall.views.stop(AT);
+            let mut sent = vec![Frame::text(crate::hello::tests::HELLO); texts];
+            sent.push(Frame::Close(None));
+            browser.write_all(&framed(sent)).unwrap();
+            give_up::wait_for("all of it to arrive", || hall.arrived(0).then_some(()));
+            hall.views.stopped(&[false]);
+            assert_eq!(hall.views.len(), 1, "it was not read");
+            hall.views.stopped(&[true]);
+            assert_eq!(hall.views.len(), left, "{texts}");
+            give_up::wait_for("the answer to the close", || {
+                turn(&mut hall);
+                (hall.views.len() == 0).then_some(())
+            });
+            assert_eq!(rest(&browser), closing(4002));
+            assert!(hall.lines.asked().is_empty(), "nothing was done");
+        }
     }
 
     /// WLIFE-02 (L24): a browser that does not read has the close behind

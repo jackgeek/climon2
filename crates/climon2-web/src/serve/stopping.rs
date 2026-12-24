@@ -74,7 +74,8 @@ mod tests {
     }
 
     /// A clock that gives each of `readings` once and then stays at the
-    /// last, and counts the turns that ended.
+    /// last, and counts the turns that ended. A stop that never ends
+    /// fails its test at a turn that none needs.
     struct Readings {
         readings: Vec<Duration>,
         ended: usize,
@@ -99,6 +100,7 @@ mod tests {
 
         fn turn_ended(&mut self) -> io::Result<()> {
             self.ended += 1;
+            assert!(self.ended < 1000, "the stop does not end");
             Ok(())
         }
     }

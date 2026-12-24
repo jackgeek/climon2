@@ -1296,6 +1296,7 @@ pub(crate) mod tests {
 
         fn turn_ended(&mut self) -> io::Result<()> {
             self.ended += 1;
+            assert!(self.ended < 1000, "the loop does not end");
             match self.failing {
                 true => Err(io::Error::other("turn not ended")),
                 false => Ok(()),
