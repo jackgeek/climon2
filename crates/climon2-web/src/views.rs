@@ -1854,18 +1854,19 @@ mod tests {
     /// the browser sent after it is discarded.
     #[test]
     fn wmsg_01_a_message_out_of_turn_closes_with_4007() {
-        let before = ["{\"type\":\"ping\"}", "{\"type\":\"pong\"}", "hello", ""];
+        let before = ["{\"type\":\"ping\"}", "{\"type\":\"pong\"}", "hello", ""].map(Frame::text);
+        let before = Vec::from_iter(before.into_iter().chain([Frame::binary(HELLO)]));
         for message in before {
             let mut hall = Hall::new();
             let stream = hall.signs_in();
-            let sent = vec![Frame::text(message), Frame::text(HELLO)];
+            let sent = vec![message.clone(), Frame::text(HELLO)];
             hall.sent(&stream, sent, AT);
             hall.shown = shown(1, &[]);
             hall.turn(&[true], AT + 9 * SECOND);
             assert_eq!(hall.views.len(), 1, "it may still answer the close");
             hall.turn(&[true], AT + 10 * SECOND);
             assert_eq!(hall.views.len(), 0);
-            assert_eq!(rest(&stream), closing(4007), "{message}");
+            assert_eq!(rest(&stream), closing(4007), "{message:?}");
         }
         let after = [
             Frame::text(HELLO),
