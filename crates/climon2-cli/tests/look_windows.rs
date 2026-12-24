@@ -1211,3 +1211,115 @@ fn inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat_under_vs_code() {
         inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat(HostModel::VsCode);
     }
 }
+
+/// The tip that is left with key hints off, as a host 120 columns wide
+/// shows its second line, and the field that counts it.
+const TIP: (&str, &str) = (
+    "palette, freezes the screen to copy text",
+    "tip_snapshot_mode_shown",
+);
+
+/// `c2 m` with no session, on a clock that stands still unless the release
+/// zip, whose programs read no hook, is under test.
+fn tipping(look: &Look, model: HostModel) -> (Terminal, Option<StillClock>) {
+    let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+    let still = || StillClock::stopped(look.work().join("interface-clock"));
+    let clock = (!archive).then(still);
+    let terminal = look.hooked(model, Options::default(), clock.as_ref());
+    (terminal, clock)
+}
+
+/// Exits the monitor with prefix+x.
+fn exit(look: &Look, terminal: &mut Terminal) {
+    terminal.send("\x1dx").unwrap();
+    wait(terminal, &look.home, "OUTER-STATUS=0");
+}
+
+/// TST-10 (Monitor, Fault) on Windows: the count of a tip is saved in the
+/// Windows home once its text shows, and kept across restarts with the
+/// count of a tip this release does not know; a broken file counts as
+/// none and is replaced, with a backup beside it; and where the file
+/// cannot be read, as a folder at its name cannot whatever the reader's
+/// privileges, the monitor says so, shows no tip and leaves it alone.
+fn tst_10_a_tips_count_is_kept_in_the_windows_home(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    // Key hints off leave one tip and no first-run toast; without
+    // animations a toast shows its whole text in its first frame.
+    let settings = "tui.animations = false\ntui.show_key_hints = false\n";
+    fs::write(look.home.home().join("config.toml"), settings).unwrap();
+    let file = look.home.home().join("monitor-preferences.toml");
+    let tipped = |terminal: &Terminal| terminal.screen().contains(TIP.0);
+    let saved = format!("{INTRODUCED}tip_of_a_later_release_shown = 7 # kept\n");
+    fs::write(&file, &saved).unwrap();
+    for times in 1..=2 {
+        let (mut terminal, _clock) = tipping(&look, model);
+        let counted = format!("{saved}{} = {times}\n", TIP.1);
+        look.until(&terminal, "the tip, counted", |terminal| {
+            tipped(terminal) && look.preferences() == counted
+        });
+        exit(&look, &mut terminal);
+        assert_eq!(look.preferences(), counted);
+    }
+
+    let (broken, backup) = ("not = [toml", file.with_extension("toml.1.bak"));
+    fs::write(&file, broken).unwrap();
+    let (mut terminal, clock) = tipping(&look, model);
+    look.until(&terminal, "the notice", |terminal| {
+        terminal.screen().contains("Monitor preferences: not TOML")
+    });
+    // The tip comes once the notice's hold is over, on a clock that
+    // stands still a second at a time.
+    let now = std::cell::Cell::new(0);
+    look.until(&terminal, "the tip", |terminal| {
+        let shown = tipped(terminal);
+        if let Some(clock) = clock.as_ref().filter(|_| !shown) {
+            now.set(now.get() + 1000);
+            clock.set(now.get());
+        }
+        shown
+    });
+    look.until(&terminal, "the tip, counted anew", |_| {
+        look.preferences().contains(&format!("{} = 1\n", TIP.1))
+    });
+    exit(&look, &mut terminal);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
+
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    let (mut terminal, clock) = tipping(&look, model);
+    let notice = "Monitor preferences: cannot read";
+    look.until(&terminal, "the notice", |terminal| {
+        terminal.screen().contains(notice)
+    });
+    if let Some(clock) = clock {
+        // Past the notice's hold, where a tip would take its place; the
+        // palette's frames come after those it would be in.
+        clock.set(60_000);
+        look.until(&terminal, "the notice gone", |terminal| {
+            !terminal.screen().contains(notice)
+        });
+        terminal.send("\x10").unwrap();
+        look.until(&terminal, "command palette", |terminal| {
+            dialog::palette(&terminal.screen()).is_some()
+        });
+        assert!(!tipped(&terminal), "{}", terminal.screen());
+    }
+    exit(&look, &mut terminal);
+    assert!(file.is_dir());
+}
+
+#[test]
+fn tst_10_a_tips_count_is_kept_in_the_windows_home_under_windows_terminal() {
+    if !rerun_outside() {
+        tst_10_a_tips_count_is_kept_in_the_windows_home(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn tst_10_a_tips_count_is_kept_in_the_windows_home_under_vs_code() {
+    if !rerun_outside() {
+        tst_10_a_tips_count_is_kept_in_the_windows_home(HostModel::VsCode);
+    }
+}
