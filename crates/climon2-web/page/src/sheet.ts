@@ -11,10 +11,12 @@
 // Which panel is open is decided in layout.ts and panels.ts. To add a panel
 // as a tab, name it in `SHEETS` and here, and give the document its tab
 // `tab-<panel>` and its part `pane-<panel>`. A panel of another sheet, such
-// as a confirmation, has a dialog of its own in the document, after the
-// others, and is named in `DIALOGS`; a button of it with the class `close`
-// closes it, and its Cancel calls `Around.close`. What a panel holds is its
-// own file's, as the sessions list is large-list.ts's.
+// as the pairing of another browser, has a dialog of its own in the document,
+// after the others, and is named in `ALL` and in `DIALOGS`; a button of it
+// with the class `close` closes it, its Cancel calls `Around.close`, and
+// `FIRST` names what gets the keyboard as it opens. What a panel holds is its
+// own file's, as the sessions list is large-list.ts's and the pairing's
+// dialog pair-dialog.ts's.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
 
@@ -33,7 +35,11 @@ const DIALOGS: Record<Panel, string> = {
   "key-row": "settings-panel",
   "paired-browsers": "settings-panel",
   passkeys: "settings-panel",
+  pair: "pair-panel",
 };
+
+/** What gets the keyboard as a panel without a tab opens: the Cancel of the pairing. */
+const FIRST: Partial<Record<Panel, string>> = { pair: "pair-cancel" };
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
 const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
@@ -161,7 +167,10 @@ export class Sheet {
    * that would bring up an on-screen keyboard on a `touch` device.
    */
   enter(panel: Panel, touch: boolean): void {
-    if (panel !== "sessions") {
+    const first = FIRST[panel];
+    if (first) {
+      element(first).focus();
+    } else if (panel !== "sessions") {
       this.keeps(panel);
     } else {
       element(touch ? "list-rows" : "search").focus();
@@ -170,7 +179,7 @@ export class Sheet {
 
   /** Has all of the tab of `panel` in sight, where not all tabs of its sheet are. */
   sees(panel: Panel): void {
-    element(`tab-${panel}`).scrollIntoView({ block: "nearest", inline: "nearest" });
+    document.getElementById(`tab-${panel}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   /** Gives the tab of `panel` the keyboard, and has all of it in sight, or the close button where there are no tabs. */

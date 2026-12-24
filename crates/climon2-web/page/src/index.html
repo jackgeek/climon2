@@ -21,7 +21,7 @@
 <div class="card">
 <h1 id="pairing-title">Pair this browser</h1>
 <div id="pairing-entry">
-<p>Run <code>c2 web pair</code> on the machine that serves this page, and type the pairing code it shows.</p>
+<p>Run <code>c2 web pair</code> on the machine that serves this page, or choose Pair a browser in the Settings of a browser that is paired, and type the pairing code it shows.</p>
 <div id="pairing-code" role="group" aria-label="Pairing code">
 <input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 1 of 8">
 <input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 2 of 8">
@@ -40,6 +40,7 @@
 <p>Approve this browser only where the pairing was started, and only if the same number is shown there.</p>
 </div>
 <p id="pairing-said" role="status"></p>
+<button id="pairing-forget" type="button" hidden>Forget this browser</button>
 </div>
 </section>
 <section id="out-of-date" role="alert" aria-labelledby="out-of-date-title" hidden>
@@ -150,8 +151,9 @@ screen (#1395) are there. -->
 </div>
 </section>
 <!-- Settings. A tab whose ticket is still to come holds one line that says
-so: the notification switches are #1424's, the key row's editor #1394's, the
-paired browsers and what is done to them #1360's, and the passkeys #1363's. -->
+so: the notification switches are #1424's, the key row's editor #1394's, and
+the passkeys #1363's. The script makes a card for each paired browser, and
+what is done to this browser beside its facts. -->
 <section id="settings-panel" class="docked right" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" hidden>
 <div class="heading">
 <h1 id="settings-title" class="name">Settings</h1>
@@ -167,9 +169,11 @@ paired browsers and what is done to them #1360's, and the passkeys #1363's. -->
 </div>
 <div id="pane-this-browser" hidden>
 <dl class="facts">
+<dt>Name</dt><dd><bdi id="browser-name"></bdi></dd>
 <dt>Browser ID</dt><dd><code id="browser-id"></code></dd>
 <dt>Address</dt><dd id="browser-address"></dd>
 </dl>
+<div id="browser-acts" class="acts"></div>
 </div>
 <div id="pane-notifications" class="later" hidden>
 <p id="notifications-off">Notifications are off on the serving machine.</p>
@@ -178,12 +182,45 @@ paired browsers and what is done to them #1360's, and the passkeys #1363's. -->
 <div id="pane-key-row" class="later" hidden>
 <p>The key row cannot be changed on this page yet.</p>
 </div>
-<div id="pane-paired-browsers" class="later" hidden>
-<p>The paired browsers are not shown on this page yet.</p>
+<div id="pane-paired-browsers" hidden>
+<div class="acts">
+<button type="button" id="pair-browser">Pair a browser</button>
+<p id="browsers-summary" role="status"></p>
+</div>
+<ul id="browsers" aria-label="Paired browsers"></ul>
 </div>
 <div id="pane-passkeys" class="later" hidden>
 <p>Passkeys cannot be added on this page yet.</p>
 </div>
+</div>
+</section>
+<!-- The pairing of another browser that this browser started. Its two
+states have their room at once, and Approve is there from the start, so that
+no button moves when a browser enters the code. -->
+<section id="pair-panel" role="dialog" aria-modal="true" aria-labelledby="pair-title" tabindex="-1" hidden>
+<div class="heading">
+<h1 id="pair-title" class="name">Pair a browser</h1>
+<button type="button" id="close-pair" class="close" title="Close" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z"/></svg></button>
+</div>
+<p id="pair-said" role="status"></p>
+<div id="pair-states">
+<div id="pair-entering">
+<p>On the other browser, open <bdi id="pair-address"></bdi> and type this pairing code.</p>
+<p id="pair-code"></p>
+<p id="pair-left"></p>
+</div>
+<div id="pair-checking">
+<p>A browser entered the code at <bdi id="pair-from"></bdi>. Its check number:</p>
+<p id="pair-number"></p>
+<p>Approve it only if the browser in front of you shows the same number, at an address of yours.</p>
+<label for="pair-name">Name</label>
+<input id="pair-name" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+</div>
+</div>
+<p id="pair-lost" hidden>The connection is lost. Nothing can be approved or cancelled from this page now.</p>
+<div class="buttons">
+<button type="button" id="pair-cancel">Cancel</button>
+<button type="button" id="pair-approve">Approve</button>
 </div>
 </section>
 </div>

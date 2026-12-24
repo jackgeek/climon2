@@ -488,9 +488,10 @@ body {
 }
 
 /* What the page tells the user of what they just did. It lies over the
-   bottom of the session, and takes no click from it. */
+   bottom of the session and over a panel that covers it, and takes no click
+   from either. */
 #said {
-  z-index: 1;
+  z-index: 3;
   grid-area: 2 / 2;
   align-self: end;
   justify-self: center;
@@ -724,4 +725,15 @@ body {
 #pairing-said {
   min-height: 1.5em;
   margin: 1rem 0 0;
+}
+
+/* It reads as a link, and is a button: it does something and leads nowhere. */
+#pairing #pairing-forget {
+  margin-top: 1rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7aa2f7;
+  font-weight: 400;
+  text-decoration: underline;
 }

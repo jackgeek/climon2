@@ -98,7 +98,9 @@
 #view.stale #strip,
 #view.stale #said,
 #view.stale #list-rows,
-#view.stale #annotations {
+#view.stale #annotations,
+#view.stale #browsers,
+#view.stale #pair-states {
   opacity: 0.6;
 }
 

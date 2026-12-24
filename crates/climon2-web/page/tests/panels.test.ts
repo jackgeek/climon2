@@ -1,7 +1,7 @@
 // Which panels are open, how they share a sheet, and how a row of tabs is
 // walked by the keyboard.
 import { expect, test } from "bun:test";
-import { Panels, SHEETS, turned } from "../src/panels";
+import { ALL, Panels, SHEETS, turned } from "../src/panels";
 
 /** Panels of a page whose first sheet has three tabs. */
 function panels() {
@@ -13,6 +13,10 @@ test("the panels of the page are the tabs of two sheets, in their order", () => 
     ["sessions", "commands", "keys"],
     ["this-browser", "notifications", "key-row", "paired-browsers", "passkeys"],
   ]);
+});
+
+test("the pairing of another browser has a sheet of its own, after the sheets of tabs", () => {
+  expect(ALL).toEqual([...SHEETS, ["pair"]]);
 });
 
 test("a panel opens and closes, and gives back where the keyboard was", () => {

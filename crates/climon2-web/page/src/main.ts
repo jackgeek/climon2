@@ -18,12 +18,14 @@
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
 import { Bar } from "./bar";
+import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
 import { type Wire, begin } from "./connection";
 import { credential, made } from "./credential";
 import { Emulator } from "./emulator";
-import { forget, removed } from "./foreign";
+import { forget, removed, withdrawn } from "./foreign";
+import { forgotten } from "./forgetting";
 import { Layout } from "./layout";
 import { Once, scanned } from "./link";
 import { Loss, typed } from "./loss";
@@ -31,7 +33,9 @@ import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
 import { type Preferences, type Setup, type Size, hello } from "./messages";
 import { suggested } from "./name";
-import { Pairing } from "./pairing";
+import { PairDialog } from "./pair-dialog";
+import { Answers } from "./paired";
+import { Pairing, type Said as Unpaired } from "./pairing";
 import { pairingPage } from "./pairing-page";
 import { Pasting } from "./pasting";
 import { Reports, reported, room } from "./report";
@@ -43,7 +47,7 @@ import { secured, styled } from "./secure";
 import { Settled } from "./settled";
 import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
-import { keep, kept } from "./store";
+import { drop, keep, kept } from "./store";
 import { Versions } from "./versions";
 import { presence } from "./viewing";
 import { type Told, View } from "./view";
@@ -65,9 +69,15 @@ let discard = () => {};
  * `lost` is called once, when the connection is over. What the page shows
  * then stays under the lost-connection bar, to be read: nothing of this
  * connection is sent from then on, and what the user types, pastes or
- * chooses is thrown away (loss.ts, bar.ts).
+ * chooses is thrown away (loss.ts, bar.ts). `forgets` is called when the
+ * user has the browser forget its key: it deletes the key and then calls
+ * what it is given, which asks the web monitor to revoke this browser.
  */
-export function signedIn(wire: Wire, lost: () => void): void {
+export function signedIn(
+  wire: Wire,
+  lost: () => void,
+  forgets: (revoke: () => void) => void = () => {},
+): void {
   discard();
   element("pairing").hidden = true;
 
@@ -89,6 +99,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     back: false,
     incomplete: null,
     lost: false,
+    pairing: false,
   };
   let size: Size | null = null;
   // Whether the page has let go of everything of this connection.
@@ -144,6 +155,14 @@ export function signedIn(wire: Wire, lost: () => void): void {
     }
   };
   let screen: Opened = { measures() {}, close: () => emulator.terminal.dispose() };
+  // What the user asks of the paired browsers, and of a pairing of another.
+  const answers = new Answers();
+  const asks = {
+    ask: (type: string, fields: object, done?: string) => answers.awaits(requests.make(type, fields), done),
+    forget: () => forgets(() => void requests.make("browser_revoke", { browser: setup.browser })),
+  };
+  const browsers = new BrowsersPanel(asks, () => setup);
+  const dialog = new PairDialog(asks);
 
   const show = (preferences: Preferences) => {
     const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
@@ -158,6 +177,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
       },
       take: (session: string) => requests.make("session_take_control", { session }),
       acknowledge: (session: string) => void requests.make("session_acknowledge", { session }),
+      unpair() {
+        told.pairing = false;
+        if (!thrown()) {
+          asks.ask("pairing_cancel", {});
+        }
+      },
       focus: () => emulator.terminal.focus(),
       presents: says,
       sizes(pixels: number) {
@@ -211,8 +236,19 @@ export function signedIn(wire: Wire, lost: () => void): void {
         case "result":
           pasting.answered(message);
           unsaved(shown?.choices.answered(message));
+          unsaved(answers.answered(message));
           shown?.view.answered(message.id);
           break;
+        case "browsers":
+          browsers.lists(message.browsers);
+          return;
+        case "pairing":
+          dialog.tells(message.pairing);
+          told.pairing = message.pairing !== null;
+          break;
+        case "notice":
+          said.say(message.text);
+          return;
         case "preferences":
           if (shown) {
             shown.choices.tells(message);
@@ -246,6 +282,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
         }
       });
       bar.show(loss.lose(code));
+      browsers.loses();
+      dialog.loses();
       shown?.view.draw();
       lost();
     },
@@ -279,6 +317,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
     pane.close();
     said.clear();
     bar.clear();
+    browsers.close();
+    dialog.close();
     screen.close();
     shown?.view.close();
     discard = () => {};
@@ -311,42 +351,78 @@ function page(): Page {
   element("reload").addEventListener("click", reload);
   const versions = new Versions({ storage: () => sessionStorage, reload, stop });
   let pairing: Pairing;
-  const show = pairingPage(section, (code) => pairing.enter(code));
+  // Whether the browser keeps a key that the web monitor refused.
+  let held = false;
+  // Whether the user had the browser forget its key on the socket that is
+  // open: what that socket says from then on is nothing to the page.
+  let left = false;
+  let forgetting = false;
+  /**
+   * "Forget this browser": deletes the browser's key and unregisters the
+   * notification worker, then has `revoke` ask the web monitor to revoke
+   * this browser, where a web view asks, and shows the pairing page. It is
+   * the one place that deletes the key.
+   */
+  const forgets = async (revoke: () => void = () => {}) => {
+    if (forgetting) {
+      return;
+    }
+    forgetting = true;
+    const said = await forgotten({
+      drop: () => drop(indexedDB),
+      withdraw: () => withdrawn(location.origin, navigator.serviceWorker),
+    });
+    revoke();
+    pairs(said, said === "undeleted");
+    left = true;
+    forgetting = false;
+  };
+  const show = pairingPage(section, (code) => pairing.enter(code), () => void forgets());
+  /** Shows the pairing page and nothing else, which says `said`, in a browser that has `kept` a key or has none. */
+  const pairs = (said: Unpaired | null, kept: boolean) => {
+    // Nothing of a session stays on a page that is not signed in.
+    discard();
+    held = kept;
+    pairing = new Pairing({
+      make: made,
+      keep: ({ pair }) => keep(indexedDB, pair),
+      async post(path, body) {
+        const answer = await fetch(`${path}?build=${build}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          cache: "no-store",
+          credentials: "omit",
+        });
+        return versions.read(answer);
+      },
+      name: suggested(navigator.userAgent),
+      show: (state) => show(state, held),
+      paired: (credential) => enter(own, credential),
+    });
+    section.hidden = false;
+    show({ at: "entering", said }, held);
+    const code = linked.take();
+    if (code !== null) {
+      void pairing.enter(code);
+    }
+  };
   const own: Page = {
     kept: async () => {
       const pair = await kept(indexedDB);
       return pair && credential(pair);
     },
-    connect: () => new WebSocket(`${location.origin.replace(/^http/, "ws")}/socket?build=${build}`),
+    connect() {
+      left = false;
+      return new WebSocket(`${location.origin.replace(/^http/, "ws")}/socket?build=${build}`);
+    },
     address: location.origin,
     pair(refused) {
-      // Nothing of a session stays on a page that is not signed in.
-      discard();
-      pairing = new Pairing({
-        make: made,
-        keep: ({ pair }) => keep(indexedDB, pair),
-        async post(path, body) {
-          const answer = await fetch(`${path}?build=${build}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-            cache: "no-store",
-            credentials: "omit",
-          });
-          return versions.read(answer);
-        },
-        name: suggested(navigator.userAgent),
-        show,
-        paired: (credential) => enter(own, credential),
-      });
-      section.hidden = false;
-      show({ at: "entering", said: refused ? "revoked" : null });
-      const code = linked.take();
-      if (code !== null) {
-        void pairing.enter(code);
+      if (!left) {
+        pairs(refused ? "revoked" : null, refused);
       }
     },
-    view: (wire) => signedIn(wire, () => {}),
+    view: (wire) => signedIn(wire, () => {}, (revoke) => void forgets(revoke)),
     match: () => versions.match(),
     differ: () => versions.differ(),
   };

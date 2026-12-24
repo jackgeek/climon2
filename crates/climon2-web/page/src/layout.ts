@@ -7,7 +7,7 @@
 // alone, and the same in both layouts.
 import type { Choices } from "./choices";
 import type { Preferences } from "./messages";
-import { type Panel, Panels, SHEETS } from "./panels";
+import { ALL, type Panel, Panels } from "./panels";
 import type { Spot } from "./spot";
 
 /** The least width of the expanded sidebar, in CSS pixels, as all here are. */
@@ -54,7 +54,7 @@ export class Layout {
   constructor(
     private readonly choices: Choices,
     /** The panels that are open over the session. */
-    readonly panels = new Panels<Panel, Spot>(SHEETS),
+    readonly panels = new Panels<Panel, Spot>(ALL),
   ) {
     this.told();
   }

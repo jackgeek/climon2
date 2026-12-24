@@ -165,8 +165,10 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
     assert_eq!(
         own,
         [
+            "src/admitting.ts",
             "src/alternate.ts",
             "src/bar.ts",
+            "src/browsers-panel.ts",
             "src/browsing.ts",
             "src/bytes.ts",
             "src/choices.ts",
@@ -177,6 +179,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/emulator.ts",
             "src/finger.ts",
             "src/fit.ts",
+            "src/forgetting.ts",
             "src/foreign.ts",
             "src/header.ts",
             "src/history-pane.ts",
@@ -195,6 +198,8 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/messages.ts",
             "src/modal.ts",
             "src/name.ts",
+            "src/pair-dialog.ts",
+            "src/paired.ts",
             "src/pairing-page.ts",
             "src/pairing.ts",
             "src/panels.css",
