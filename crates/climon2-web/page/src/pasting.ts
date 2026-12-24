@@ -17,7 +17,7 @@ const PASTE_MOST = 1_048_576;
 export type Seen = { session: string; restoration: number };
 
 export class Pasting {
-  /** The latest paste, whose parts may still have to go. */
+  /** The paste under way. One that has all gone is let go of, with its text. */
   private run: Run | undefined;
   /** The requests that are not answered yet. */
   private readonly asked = new Set<number>();
@@ -60,13 +60,14 @@ export class Pasting {
       const id = this.number();
       this.asked.add(id);
       this.send(JSON.stringify({ type: "paste", id, ...seen }));
-      this.run = new Run(this.send, id, whole);
+      this.keeps(new Run(this.send, id, whole));
     }
   }
 
   /** The web monitor took parts of the paste under way. */
   acknowledged({ number }: PartAck): void {
     this.run?.acknowledges(number);
+    this.keeps(this.run);
   }
 
   /** A request was answered. When it is a paste that was refused, the user is told. */
@@ -76,7 +77,12 @@ export class Pasting {
     }
   }
 
+  /** Holds `run` while parts of it still have to go. */
+  private keeps(run: Run | undefined): void {
+    this.run = run?.sent ? undefined : run;
+  }
+
   private under(): boolean {
-    return this.run?.sent === false;
+    return this.run !== undefined;
   }
 }
