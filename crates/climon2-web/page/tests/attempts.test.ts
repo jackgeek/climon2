@@ -30,7 +30,11 @@ function page() {
   const attempts = new Attempts(
     {
       woke: () => void did.push("woke"),
-      shows: ({ now, stuck }) => void shown.push(`${now ? "trying" : "waiting"}${stuck ? ", stuck" : ""}`),
+      shows: ({ now, stuck }) => {
+        // The bar says both, so neither may be left out.
+        expect([typeof now, typeof stuck]).toEqual(["boolean", "boolean"]);
+        shown.push(`${now ? "trying" : "waiting"}${stuck ? ", stuck" : ""}`);
+      },
       ended: (code) => void ended.push(code),
       online: () => browser.online,
       visible: () => browser.visible,
