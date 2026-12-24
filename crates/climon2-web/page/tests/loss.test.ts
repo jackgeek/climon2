@@ -5,7 +5,7 @@
 // (items 3, 4 and 8) and from the close codes of the web view protocol. The
 // clock is the test's.
 import { expect, test } from "bun:test";
-import { Loss, clock, reason, typed } from "../src/loss";
+import { Loss, Outage, clock, typed } from "../src/loss";
 
 /** A clock that reads what the test set. */
 function still(at: number) {
@@ -14,14 +14,33 @@ function still(at: number) {
 }
 
 test("wloss_02: the bar has the agreed words, and the web monitor's reason when it gave one", () => {
-  expect(reason(4001)).toBe("The web monitor is restarting");
-  expect(reason(4002)).toBe("The web monitor was stopped");
-  expect(reason(4004)).toBe("This address is no longer served");
+  const says = (code: number | undefined) => new Outage().ends(code, 1).says;
+  expect(says(4001)).toBe("The web monitor is restarting");
+  expect(says(4002)).toBe("The web monitor was stopped");
+  expect(says(4004)).toBe("This address is no longer served");
   // A socket that ended with no code, with the browser's own, or with one
   // whose wording is another ticket's.
   for (const code of [undefined, 1000, 1005, 1006, 4000, 4003, 4005, 4006, 4007, 4008]) {
-    expect(reason(code)).toBe("Connection lost. Reconnecting...");
+    expect(says(code)).toBe("Connection lost. Reconnecting...");
   }
+});
+
+test("wloss_06: the last reason and the time of the loss stay while attempts fail, and go when a connection is there", () => {
+  const outage = new Outage();
+  expect(outage.ends(4001, 4000)).toEqual({ says: "The web monitor is restarting", heard: 4000 });
+  // An attempt that fails has no time of its own, and one that got as far
+  // as a connection changes nothing of what the page shows.
+  expect(outage.ends(1006)).toEqual({ says: "The web monitor is restarting", heard: 4000 });
+  expect(outage.ends(undefined, 9000)).toEqual({ says: "The web monitor is restarting", heard: 4000 });
+  expect(outage.ends(4002)).toEqual({ says: "The web monitor was stopped", heard: 4000 });
+  outage.over();
+  expect(outage.ends(1006, 20_000)).toEqual({ says: "Connection lost. Reconnecting...", heard: 20_000 });
+});
+
+test("a page that never was connected has no time of a last update", () => {
+  const outage = new Outage();
+  expect(outage.ends(1006)).toEqual({ says: "Connection lost. Reconnecting...", heard: undefined });
+  expect(outage.ends(undefined, 5000).heard).toBeUndefined();
 });
 
 test("wloss_02: a time of day is written with two digits for each part", () => {
@@ -33,46 +52,64 @@ test("wloss_02: a time of day is written with two digits for each part", () => {
 test("wloss_02: the last update is when something last came, not when the loss was found", () => {
   const { time, now } = still(1000);
   const loss = new Loss(now);
-  expect(loss.lost).toBeUndefined();
+  loss.arrives();
   time.at = 4000;
   loss.heard();
   time.at = 19_000;
-  const lost = { says: "The web monitor was stopped", heard: 4000 };
-  expect(loss.lose(4002)).toEqual(lost);
-  expect(loss.lost).toEqual(lost);
+  expect(loss.quiet).toBe(15_000);
+  expect(loss.lose()).toBe(4000);
 });
 
 test("wloss_02: a connection on which nothing came was last heard of when it began", () => {
   const { time, now } = still(1000);
   const loss = new Loss(now);
+  loss.arrives();
   time.at = 16_000;
-  loss.lose(undefined);
-  expect(loss.lost).toEqual({ says: "Connection lost. Reconnecting...", heard: 1000 });
+  expect(loss.quiet).toBe(15_000);
+  expect(loss.lose()).toBe(1000);
 });
 
-test("wloss_02: a connection is lost once, and nothing that comes later changes what is said", () => {
-  const { time, now } = still(0);
-  const loss = new Loss(now);
-  loss.lose(4001);
-  time.at = 500;
-  loss.heard();
-  const lost = { says: "The web monitor is restarting", heard: 0 };
-  expect(loss.lose(4002)).toEqual(lost);
-  expect(loss.lost).toEqual(lost);
+test("wloss_06: a connection that ends before it told its state was never there, and names no time", () => {
+  const loss = new Loss(() => 1000);
+  expect(loss.there).toBe(false);
+  expect(loss.lose()).toBeUndefined();
+  expect(loss.there).toBe(false);
 });
 
-test("wloss_03: what is sent goes on until the connection is lost, and nowhere from then on", () => {
+test("wloss_03: what is sent goes on while the connection is there, and nowhere before and after", () => {
   const sent: string[] = [];
   const loss = new Loss(() => 0);
   const send = loss.sends((message: string) => sent.push(message));
+  send("early");
+  expect(sent).toEqual([]);
+  loss.arrives();
+  expect(loss.there).toBe(true);
   send("one");
   send("two");
   expect(sent).toEqual(["one", "two"]);
-  loss.lose(undefined);
+  loss.lose();
+  expect(loss.there).toBe(false);
   send("three");
   send("four");
   // Nothing is kept either: there is nothing that could be sent later.
   expect(sent).toEqual(["one", "two"]);
+});
+
+test("wloss_03: another connection sends nothing of what was typed on the one before it, or between the two", () => {
+  const sent: string[] = [];
+  const connection = (name: string) => {
+    const loss = new Loss(() => 0);
+    return { loss, send: loss.sends((message: string) => sent.push(`${name} ${message}`)) };
+  };
+  const [old, next] = [connection("old"), connection("next")];
+  old.loss.arrives();
+  old.loss.lose();
+  old.send("a");
+  next.send("b");
+  next.loss.arrives();
+  old.send("c");
+  next.send("d");
+  expect(sent).toEqual(["next d"]);
 });
 
 /** A key as the browser tells of it, with nothing held unless `held` says so. */

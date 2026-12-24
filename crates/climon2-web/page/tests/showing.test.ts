@@ -7,8 +7,8 @@ import type { Selection, Show } from "../src/messages";
 import { Showing } from "../src/showing";
 import { KEYS, POINTER } from "../src/typed";
 
-/** A web view's session, what it sent, and its screen. */
-function view() {
+/** A web view's session, what it sent, and its screen, which still has the picture of a lost connection when it is `stale`. */
+function view(stale?: boolean) {
   const sent: unknown[] = [];
   const asked: string[] = [];
   const waiting: (() => void)[] = [];
@@ -28,7 +28,7 @@ function view() {
         asked.push(frozen ? "freeze" : "thaw");
       }
     },
-    frozen: false,
+    frozen: stale ?? false,
   };
   /** Whether a paste is under way, and what was pasted. */
   const pasting = {
@@ -40,6 +40,7 @@ function view() {
     (message) => sent.push(typeof message === "string" ? JSON.parse(message) : [...message]),
     screen,
     pasting,
+    stale,
   );
   return {
     showing,
@@ -281,4 +282,32 @@ test("history goes once its session is live again, is shown elsewhere, or anothe
       expect(sent()).toEqual([[0, 0, 0, 2, 0, 0x61]]);
     }
   }
+});
+
+test("wloss_03: after a lost connection the terminal takes input again with the first picture of the new one", () => {
+  const { showing, sent, asked, does } = view(true);
+  showing.told(selection(null, "none"));
+  showing.told(selection("a"));
+  showing.told(show(1));
+  expect(asked()).toEqual(["begin 80x24"]);
+  showing.typed(KEYS, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+  does();
+  expect(asked()).toEqual(["thaw"]);
+  expect(sent()).toEqual([ack(1, 0)]);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
+  // From then on it is as with any connection.
+  showing.told(selection("b"));
+  showing.told(show(2, "b"));
+  expect(asked()).toEqual(["blank", "begin 80x24"]);
+});
+
+test("wloss_03: a new connection that shows history leaves the terminal without input", () => {
+  const { showing, asked, does } = view(true);
+  showing.told(selection("a", "history"));
+  showing.told(show(1));
+  does();
+  expect(asked()).toEqual(["begin 80x24"]);
 });

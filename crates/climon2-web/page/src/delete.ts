@@ -106,6 +106,11 @@ export class Deletion {
     this.row = undefined;
   }
 
+  /** Another connection is there, which numbers its requests anew: what the one before did not answer, it never will. */
+  renews(): void {
+    this.waiting.clear();
+  }
+
   /** The web monitor answered a request. What the user is told, if that was a Delete that it refused. */
   answered({ id, error }: Result): string | undefined {
     const refused = this.waiting.delete(id) && error;

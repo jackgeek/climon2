@@ -17,274 +17,86 @@
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
+import { Attempts } from "./attempts";
 import { Bar } from "./bar";
-import type { Bytes } from "./bytes";
-import { Choices } from "./choices";
-import { type Wire, begin } from "./connection";
+import type { Live, Wire } from "./connection";
 import { credential, made } from "./credential";
-import { Emulator } from "./emulator";
 import { forget, removed } from "./foreign";
-import { Layout } from "./layout";
 import { Once, scanned } from "./link";
-import { Loss, typed } from "./loss";
-import { HistoryView } from "./history";
-import { HistoryPane } from "./history-pane";
-import { type Preferences, type Setup, type Size, hello } from "./messages";
+import { Outage } from "./loss";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
 import { pairingPage } from "./pairing-page";
-import { Pasting } from "./pasting";
-import { Reports, reported, room } from "./report";
-import { Requests } from "./requests";
-import { Rows } from "./rows";
-import { Said } from "./said";
-import { type Opened, opened } from "./screen";
+import { Schedule } from "./schedule";
 import { secured, styled } from "./secure";
-import { Settled } from "./settled";
-import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
-import { presence } from "./viewing";
-import { type Told, View } from "./view";
 import { Violations } from "./violations";
+import { type WebView, webView } from "./web-view";
 
 /** What the browser refused the page under its policy, from the script's first line on. */
 const violations = new Violations();
 document.addEventListener("securitypolicyviolation", (event) => violations.seen(event));
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
-/** Discards the web view that is shown, with everything it holds, if one is. */
-let discard = () => {};
+
+const outage = new Outage();
+const bar = new Bar({
+  bar: element("lost"),
+  says: element("lost-says"),
+  at: element("lost-at"),
+  trying: element("lost-trying"),
+  retry: element("lost-retry"),
+  more: element("lost-more"),
+  view: element("view"),
+});
+/** The web view, once the page has signed in and until the browser is signed out. */
+let shown: WebView | undefined;
+
+/** Discards the web view, with everything it holds, and the bar. */
+function discard(): void {
+  shown?.close();
+  shown = undefined;
+  outage.over();
+  bar.clear();
+  element("view").hidden = true;
+}
 
 /**
- * Shows the web view, and in it what the web monitor tells of on `wire`, on
- * which the page has just answered its challenge: the list of the user's
- * sessions, and the one the user chooses. It is shown once the web monitor
- * has told the user's preferences, so that it never moves on the way.
- * `lost` is called once, when the connection is over. What the page shows
- * then stays under the lost-connection bar, to be read: nothing of this
- * connection is sent from then on, and what the user types, pastes or
- * chooses is thrown away (loss.ts, bar.ts).
+ * Shows in the web view what the web monitor tells on `wire`, on which the
+ * page has just answered its challenge. Where a web view is there already,
+ * it goes on with this connection in place of the one before (web-view.ts).
  */
-export function signedIn(wire: Wire, lost: () => void): void {
-  discard();
+export function signedIn(wire: Wire): Live {
   element("pairing").hidden = true;
+  shown ??= webView({ bar, outage, violations });
+  return shown.begins(wire);
+}
 
-  const loss = new Loss(() => Date.now());
-  const bar = new Bar(element("lost"), element("lost-says"), element("lost-at"), element("view"));
-  // Everything that this connection's parts send goes through here.
-  const send = loss.sends((message: string | Bytes) => wire.send(message));
-  /** Whether what the user just did is thrown away, for the connection is lost. The bar says so. */
-  const thrown = () => {
-    if (loss.lost) {
-      bar.flash();
-    }
-    return loss.lost !== undefined;
-  };
-  const requests = new Requests(send);
-  const told: Told = {
-    rows: undefined,
-    selection: undefined,
-    back: false,
-    incomplete: null,
-    lost: false,
-  };
-  let size: Size | null = null;
-  // Whether the page has let go of everything of this connection.
-  let discarded = false;
-  // The web monitor says it before anything else.
-  let setup: Setup = {
-    type: "setup",
-    browser: "",
-    address: "",
-    wide_from_px: 0,
-    header_items: null,
-    strip_items: null,
-    notifications: false,
-  };
-  let shown: { view: View; layout: Layout; choices: Choices } | undefined;
-  const report = () =>
-    reported({
-      visible: document.visibilityState === "visible",
-      focused: document.hasFocus(),
-      // What else comes to lie over the session joins what is said over it.
-      presence: shown ? presence({ ...shown.view.between, over: said.shown }) : "covered",
-      size,
-      scrolled: told.back,
-    });
-  const first = report();
-  const reports = new Reports(first, send);
-  const says = () => reports.now(report());
-
-  const emulator = new Emulator({
-    typed: (kind, input) => showing.typed(kind, input),
-    pasted: (text) => showing.pasted(text),
-    reads(place) {
-      told.back = place.back;
-      history.shows(place);
-      shown?.view.draw();
-      says();
+/** The page's attempts to be connected, which hear of the browser what may bring another. */
+function attempts(): Attempts {
+  const visible = () => document.visibilityState === "visible";
+  const now = () => Date.now();
+  const made = new Attempts(
+    {
+      shows: (trying) => bar.tries(trying),
+      ended: (code) => bar.show(outage.ends(code)),
+      online: () => navigator.onLine,
+      visible,
+      now,
     },
-  });
-  const pane = new HistoryPane(element("terminal"), emulator);
-  const history = new HistoryView(element("terminal"), emulator, pane);
-  const said = new Said(element("said"), says);
-  const pasting = new Pasting(send, () => requests.number(), (text) => said.say(text));
-  const showing = new Showing(send, emulator, pasting);
-  const rows = new Rows();
-  const settled = new Settled<Size | null>((fits) => {
-    size = fits;
-    says();
-  });
-  /** Tells the user what could not be done or saved, if something could not. */
-  const unsaved = (text: string | undefined) => {
-    if (text !== undefined) {
-      said.say(text);
-    }
-  };
-  let screen: Opened = { measures() {}, close: () => emulator.terminal.dispose() };
-
-  const show = (preferences: Preferences) => {
-    const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
-    const layout = new Layout(choices);
-    const page = {
-      thrown,
-      choose(session: string) {
-        const asked = !thrown();
-        if (asked) {
-          requests.make("session_select", { session });
-        }
-        return asked;
-      },
-      take: (session: string) => requests.make("session_take_control", { session }),
-      acknowledge: (session: string) => void requests.make("session_acknowledge", { session }),
-      remove: (session: string, offer: string) => requests.make("session_delete", { session, offer }),
-      focus: () => emulator.terminal.focus(),
-      presents: says,
-      sizes(pixels: number) {
-        // Every drawing of the view says it.
-        if (emulator.terminal.options.fontSize !== pixels) {
-          pane.sizes(pixels);
-          screen.measures();
-        }
-      },
-      holds: (held: boolean) => (held ? settled.hold() : settled.release()),
-    };
-    shown = { view: new View(layout, choices, page, told, setup), layout, choices };
-    screen = opened(
-      element("terminal"),
-      emulator,
-      (fitted) => settled.changed(room(fitted)),
-      () => shown?.view.ready(),
-    );
-  };
-
-  begin(wire, hello(first), {
-    heard: () => loss.heard(),
-    told(message) {
-      switch (message.type) {
-        case "setup":
-          setup = message;
-          return;
-        case "sessions":
-          rows.take(message);
-          told.rows = rows.listed();
-          break;
-        case "monitor":
-          told.incomplete = message.discovery_error;
-          break;
-        case "selection":
-          told.selection = message;
-          emulator.reading.omits(message.older_omitted);
-          showing.told(message);
-          pane.told(message);
-          shown?.view.selected();
-          break;
-        case "show":
-          showing.told(message);
-          return;
-        case "part_ack":
-          pasting.acknowledged(message);
-          return;
-        case "input_discarded":
-          said.say("Some input was not sent: the session could not take it");
-          return;
-        case "result":
-          pasting.answered(message);
-          unsaved(shown?.choices.answered(message));
-          unsaved(shown?.view.answered(message));
-          break;
-        case "preferences":
-          if (shown) {
-            shown.choices.tells(message);
-            shown.layout.told();
-          } else {
-            show(message);
-          }
-          break;
-        default:
-          return;
-      }
-      shown?.view.draw();
-      says();
-    },
-    bytes: (data) => showing.bytes(data),
-    lost(code) {
-      violations.lost();
-      if (discarded) {
-        // The page was signed out as the connection ended: nothing of a
-        // session is left to be read, and nothing is shown stale.
-        lost();
-        return;
-      }
-      told.lost = true;
-      // The session is read and not typed into: the terminal takes nothing,
-      // and its keys are those of a history.
-      emulator.freeze(true);
-      pane.reads((key) => {
-        if (typed(key)) {
-          bar.flash();
-        }
-      });
-      bar.show(loss.lose(code));
-      shown?.view.draw();
-      lost();
-    },
-  });
-  // After `hello`, which is the first message of a connection.
-  violations.connected(send);
-
-  const heard = new AbortController();
-  const { signal } = heard;
-  element("terminal").addEventListener("paste", thrown, { capture: true, signal });
-  document.addEventListener("visibilitychange", says, { signal });
-  window.addEventListener("focus", says, { signal });
-  window.addEventListener("blur", says, { signal });
-  // Where the keyboard is in the page. One that leaves a place for another is
-  // told of by the place it comes to: in between it is nowhere.
-  document.addEventListener("focusin", says, { signal });
-  document.addEventListener(
-    "focusout",
-    ({ relatedTarget }) => {
-      if (!relatedTarget) {
-        says();
-      }
-    },
-    { signal },
+    new Schedule(now, Math.random),
   );
-  discard = () => {
-    discarded = true;
-    heard.abort();
-    settled.stop();
-    history.close();
-    pane.close();
-    said.clear();
-    bar.clear();
-    screen.close();
-    shown?.view.close();
-    discard = () => {};
-  };
+  document.addEventListener("visibilitychange", () => {
+    if (visible()) {
+      made.wakes();
+    }
+  });
+  window.addEventListener("online", () => made.up());
+  window.addEventListener("offline", () => made.down());
+  element("lost-retry").addEventListener("click", () => made.retries());
+  return made;
 }
 
 /** Shows that the page is out of date, and a button that loads it again. */
@@ -311,6 +123,8 @@ function page(): Page {
   const section = element("pairing");
   const reload = () => location.reload();
   element("reload").addEventListener("click", reload);
+  element("lost-reload").addEventListener("click", reload);
+  const connecting = attempts();
   const versions = new Versions({ storage: () => sessionStorage, reload, stop });
   let pairing: Pairing;
   const show = pairingPage(section, (code) => pairing.enter(code));
@@ -348,7 +162,8 @@ function page(): Page {
         void pairing.enter(code);
       }
     },
-    view: (wire) => signedIn(wire, () => {}),
+    view: signedIn,
+    connects: (attempt) => connecting.starts(attempt),
     match: () => versions.match(),
     differ: () => versions.differ(),
   };

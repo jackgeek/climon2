@@ -16,3 +16,4 @@ src/settings.ts
 src/sheet.ts
 src/strip.ts
 src/view.ts
+src/web-view.ts

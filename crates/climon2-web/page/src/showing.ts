@@ -54,6 +54,8 @@ export class Showing {
     private readonly send: (message: string | Bytes) => void,
     private readonly screen: Screen,
     private readonly pasting: Pick<Pasting, "types" | "pastes">,
+    /** Whether the screen still has the picture of a connection that was lost. It takes no input before it has one of this. */
+    private stale = false,
   ) {}
 
   /** Takes `message`. */
@@ -73,11 +75,15 @@ export class Showing {
   private selected({ session, view }: Selection): void {
     const { latest, view: before } = this;
     this.view = view;
-    this.screen.freeze(view === "history");
+    this.freezes();
     if (latest && !latest.over && !(session === latest.session && continues(before, view))) {
       latest.over = true;
       this.screen.blank();
     }
+  }
+
+  private freezes(): void {
+    this.screen.freeze(this.stale || this.view === "history");
   }
 
   private shown({ restoration, session, columns, rows }: Show): void {
@@ -85,6 +91,8 @@ export class Showing {
     this.latest = picture;
     this.screen.begin(columns, rows, () => {
       this.seen = picture;
+      this.stale = false;
+      this.freezes();
       this.acknowledge(picture, 0);
     });
   }
