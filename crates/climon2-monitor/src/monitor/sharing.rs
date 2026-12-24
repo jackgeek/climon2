@@ -259,6 +259,9 @@ mod tests {
         assert_eq!(asked(&mut two), []);
         for _ in 0..3 {
             two.frame();
+            // Read before the step, which takes in what the supervisor
+            // answered so far.
+            assert_eq!(asked(&mut two), [], "nothing is taken back by itself");
             two.monitor.step(&System, &two.views);
         }
         assert_eq!(asked(&mut two), [], "nothing is taken back by itself");
