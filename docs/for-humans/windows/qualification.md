@@ -541,7 +541,10 @@ both with default settings. The limits that follow:
   When that right-click copied, the monitor drops the paste, so it reaches
   neither the session nor a dialog and leaves Snapshot mode on
   ([#2048](https://github.com/jackgeek/climon2/issues/2048)); after a
-  right-click that copied nothing, the paste goes to the session.
+  right-click that copied nothing, the paste goes to the session. The
+  owner checked this by hand in VS Code 1.147.0 on Windows 11 on 23 December
+  2026: a right-click that copied in a session, one that copied in Snapshot
+  mode, and one that copied nothing each did as described.
 - **Copying.** An OSC 52 copy of 64 KiB, the monitor's largest, reaches the
   clipboard whole in both hosts while the terminal has the focus.
 - **Half and eighth blocks.** Both hosts draw them without gaps at their
