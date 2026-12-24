@@ -295,6 +295,9 @@ const MESSAGES = [
   "session_delete",
   "session_select",
   "session_take_control",
+  "toast_blocked",
+  "toast_dismissed",
+  "toast_shown",
 ];
 
 test("WSEL-10: no button of the page stops the web monitor, in name or in what it asks for", async ({ page, web }) => {

@@ -414,6 +414,9 @@ pub(crate) mod tests {
             "passkey_begin",
             "passkey_add",
             "passkey_revoke",
+            "toast_shown",
+            "toast_blocked",
+            "toast_dismissed",
         ];
         for kind in read {
             assert!(knows(kind), "{kind}");
