@@ -250,3 +250,19 @@ test("wloss_05: a page that never showed anything has nothing to empty, and neit
   one.outage.looks();
   expect(one.emptied).toEqual([]);
 });
+
+test("wloss_05: the page waits for the ten minutes once, however often it looks, and not at all once it is connected or emptied", () => {
+  const one = outage(0);
+  expect(jest.getTimerCount()).toBe(0);
+  one.outage.ends(undefined, 0);
+  one.outage.ends(1006);
+  one.outage.looks();
+  one.outage.looks();
+  expect(jest.getTimerCount()).toBe(1);
+  one.outage.over();
+  expect(jest.getTimerCount()).toBe(0);
+  one.outage.ends(undefined, 0);
+  one.passes(KEPT);
+  expect(one.emptied.length).toBe(1);
+  expect(jest.getTimerCount()).toBe(0);
+});

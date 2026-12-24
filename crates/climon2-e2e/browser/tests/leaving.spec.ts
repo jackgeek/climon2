@@ -55,7 +55,8 @@ const marked = (page: Page) => page.evaluate(() => globalThis.before === true);
 
 /** `page`, which the test marked, is loaded afresh and has signed in, as a page that its user opened: `said` are its hellos. */
 async function afresh(page: Page, said: ReturnType<typeof hellos>): Promise<void> {
-  await expect.poll(() => marked(page)).toBe(false);
+  // While the browser changes the document it cannot be asked: the marked one is not gone yet.
+  await expect.poll(() => marked(page).catch(() => true)).toBe(false);
   await signedIn(page);
   expect((await made(page)).length).toBe(1);
   // It is another page to the web monitor, opened by its user, and names no session of its own.

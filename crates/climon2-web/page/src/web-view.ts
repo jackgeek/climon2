@@ -496,7 +496,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     parts.dialog.loses(true);
     shown?.view.draw();
     bar.show(outage.ends(code, heard));
-    if (!shown) {
+    if (!shown && link === ended) {
       // Nothing of it is shown: what it told is not kept.
       link = undefined;
     }
