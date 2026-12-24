@@ -29,7 +29,9 @@ use climon2_test_term::{ConPty, Terminal, end_process, give_up, local_app_data};
 use portable_pty::CommandBuilder;
 use std::{
     cell::RefCell,
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -240,6 +242,37 @@ impl Home {
             .filter(|path| path.extension().is_some_and(|extension| extension == "pty"))
             .filter_map(|path| SessionMetadata::from_json(&path, &fs::read(&path).ok()?).ok())
             .collect()
+    }
+
+    /// Starts a kept session with `c2 exec --detached`, run by the product
+    /// `c2` names: `pwsh` running `script` with `arguments`. Its id.
+    ///
+    /// In a test build the start has as long as it needs: every limit on it
+    /// runs on a clock standing still ([`give_up::session_limits`]). A
+    /// release archive reads no such clock, so there the product's five real
+    /// seconds hold (#2113). It logs its start's steps only when asked, so
+    /// it is asked, as a test build logs them unasked: the logs of a start
+    /// that failed then say which step it had reached, and when.
+    pub fn detached(&self, c2: &Path, pwsh: &Path, script: &Path, arguments: &[&OsStr]) -> String {
+        let output = climon2_test_term::process_outside_any_session(&mut Command::new(c2))
+            .args(["exec", "--detached"])
+            .arg(pwsh)
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(script)
+            .args(arguments)
+            .env("CLIMON2_HOME", self.home())
+            .env("LOCALAPPDATA", self.local())
+            .env("CLIMON2_LOG", "trace")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", self.logs());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
     /// `pwsh` with the shell profile's start-up, prompt `prompt`, no line

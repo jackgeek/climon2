@@ -53,6 +53,7 @@ impl Hosted {
         _clock: &impl Clock,
     ) -> Result<Self, StartFailure> {
         let opened = pseudoconsole(&start)?;
+        tracing::debug!("pseudoconsole created");
         let terminal = enclosing::terminal(NO_DEVICE)
             .map_err(|_| StartFailure::own("cannot identify the command's pseudoconsole"))?
             .to_string();
