@@ -96,7 +96,7 @@ impl Page {
     }
 
     /// The page with the web view `view`, which has reported itself.
-    fn with(view: Socket) -> Self {
+    pub fn with(view: Socket) -> Self {
         Self {
             view,
             show: Value::Null,

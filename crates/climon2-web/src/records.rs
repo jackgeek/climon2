@@ -104,6 +104,7 @@ impl Records {
             command_message_bytes_most = control::LINE_MOST,
             policy_cases_most = policy::CASES_MOST,
             policy_records_minute_most = policy::LISTED_MOST,
+            web_views_most = views::MOST,
             hello_ms_most = views::HELLO_WITHIN.as_millis(),
             ping_ms = heartbeat::EVERY.as_millis(),
             silence_ms_most = heartbeat::SILENCE.as_millis(),
@@ -277,6 +278,19 @@ impl Records {
         }
     }
 
+    /// A web view of `paired` was closed at `now`, because its user opened
+    /// another and as many were open as may be (M38): one record and one
+    /// line, which name the browser and its browser ID.
+    pub(crate) fn displaced(&mut self, now: Now, paired: &Paired) {
+        let (id, name) = (paired.id(), &paired.browser.name);
+        tracing::info!(browser = %name, %id, "web view displaced");
+        let line = format!(
+            "web view of {name} ({id}) closed: more than {} were open",
+            views::MOST
+        );
+        self.say(now, &line);
+    }
+
     /// The pairing `paired` ended at `now`, because it was not used for
     /// its days (P13; D2, D14): one record and one line, which name the
     /// browser, its browser ID and the address it was paired at.
@@ -334,6 +348,13 @@ pub(crate) fn last_shown_not_saved(error: &io::Error) {
 /// many browsers are paired as may be (P13, M13). Its place is told so.
 pub(crate) fn pairing_full(address: &str) {
     tracing::info!(%address, "pairing refused: 32 browsers are paired");
+}
+
+/// A web view of `paired` was not let in: its page connected by itself, and
+/// as many were open as may be. Its page says so, and the terminal does not.
+pub(crate) fn web_view_refused(paired: &Paired) {
+    let (id, name) = (paired.id(), &paired.browser.name);
+    tracing::info!(browser = %name, %id, "web view refused: too many are open");
 }
 
 /// No challenge could be given for a pairing with a passkey: the system
@@ -603,6 +624,7 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "visitors_most"), "64");
         assert_eq!(field(&log, "visitor_ms_most"), "10000");
         assert_eq!(field(&log, "visitors_summary_ms"), "60000");
+        assert_eq!(field(&log, "web_views_most"), "16");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
         assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");
@@ -844,6 +866,40 @@ pub(crate) mod tests {
         assert_eq!(connected(1), (record(1), line));
         assert_eq!(connected(2), (record(2), String::new()));
         assert_eq!(connected(0), (record(0), String::new()));
+    }
+
+    /// WLIM-01 (M38): a web view that was displaced is one record and one
+    /// line, and one that was refused is one record. Each names the browser
+    /// and its browser ID. The name is the cleaned one.
+    #[test]
+    fn wlim_01_a_displaced_web_view_is_one_record_and_one_line() {
+        use crate::{browsers::Paired, key::tests::ID_OF_BASE, pairing::tests::browser};
+        let phone = browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let phone = Paired::at(phone, 5);
+        let named = format!("browser=\"My \\\"phone\\\"[2J\" id={ID_OF_BASE}\n");
+        let record = |log: &str| {
+            let (_, record) = log
+                .split_once(" INFO climon2_web::records: ")
+                .expect("INFO");
+            record.to_owned()
+        };
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.displaced(after(HOUR), &phone);
+        });
+        assert_eq!(record(&log), format!("web view displaced {named}"));
+        assert_eq!(
+            printed,
+            format!(
+                "2026-12-23 01:05:09 c2 web: web view of \"My \\\"phone\\\"[2J\" ({ID_OF_BASE}) \
+                 closed: more than 16 were open\n"
+            )
+        );
+        let (log, printed) = recorded(usize::MAX, |_| web_view_refused(&phone));
+        assert_eq!(
+            record(&log),
+            format!("web view refused: too many are open {named}")
+        );
+        assert_eq!(printed, "");
     }
 
     /// WREV-03 (D2, D14): a pairing that ended without use is one record

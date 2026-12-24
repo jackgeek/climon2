@@ -1,6 +1,6 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
+//! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
 //! `annotations_set`, `session_delete`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
@@ -27,6 +27,8 @@ pub(crate) enum Message {
     Pong {},
     /// How the web view presents its session from now on.
     Report(Report),
+    /// The user did something in the web view that sends nothing else.
+    Acted {},
     /// The web view has drawn `bytes` bytes since the `show` with the
     /// restoration number `restoration`.
     Ack {
@@ -199,6 +201,16 @@ impl Hello {
         self.opened == Opened::User
     }
 
+    /// Whether the page connected again by itself, and no user opened it.
+    pub(crate) fn by_itself(&self) -> bool {
+        self.opened == Opened::Itself
+    }
+
+    /// Whether the page can be seen as it starts.
+    pub(crate) fn visible(&self) -> bool {
+        self.report.visible()
+    }
+
     /// The identifier that the page made for itself.
     pub(crate) fn page(&self) -> &str {
         &self.page.0
@@ -207,8 +219,7 @@ impl Hello {
     /// The session that the page showed last, when it connected again by
     /// itself.
     pub(crate) fn returns_to(&self) -> Option<&str> {
-        let itself = self.opened == Opened::Itself;
-        self.session.as_deref().filter(|_| itself)
+        self.session.as_deref().filter(|_| self.by_itself())
     }
 }
 
@@ -294,6 +305,11 @@ impl TryFrom<Room> for Size {
 }
 
 impl Report {
+    /// Whether the page can be seen, whatever covers its session.
+    pub(crate) fn visible(&self) -> bool {
+        self.visible
+    }
+
     /// It as the monitor library is told of it. A page that cannot be
     /// seen covers its session whatever else it says, and has no focus.
     /// One that is scrolled back shows older output, so its session is
