@@ -1801,11 +1801,11 @@ What it promises:
   on-screen keyboard up.
 - **A panel stays open when the layout changes.**
 
-A panel can lie over another, as a confirmation will. The one underneath is
-then under the scrim and cannot be used. No panel opens one yet: the first is
-the confirmation of Delete
-([#1373](https://github.com/jackgeek/climon2/issues/1373)). The first Cancel
-comes with it, since no panel yet has anything to abandon.
+A panel can lie over another. The one underneath is then under the scrim and
+cannot be used, and closing the one on top leaves it as it was. The only panel
+that opens over another is the confirmation of [Delete](#deleting-a-session).
+It is also the only one with a Cancel, because no other has anything to
+abandon.
 
 In `page/src/`, `panels.ts` holds which panels are open, `modal.ts` what is
 true of every open panel, and `spot.ts` what gets the keyboard back.
@@ -1818,6 +1818,53 @@ What it does not do yet:
   when they were open as the page became wide
   ([#1396](https://github.com/jackgeek/climon2/issues/1396),
   [#1395](https://github.com/jackgeek/climon2/issues/1395)).
+
+### Deleting a session
+
+`Del` on a highlighted session in the sidebar or in the sessions list asks to
+delete it ([#1373](https://github.com/jackgeek/climon2/issues/1373)). In the
+search field `Del` edits the search while text is selected or follows the
+cursor, and asks to delete otherwise.
+
+Nothing happens before the user confirms it. The confirmation names the
+session, its machine and its status. Its button says what will happen:
+`Terminate and remove`, or `Remove` for a session that ended or no longer
+exists. Cancel comes first and has the keyboard. Left and Right go between the
+two.
+
+What it promises:
+
+- **It deletes the session it names,** however the list is reordered while it
+  is open.
+- **It does what it said, or nothing.** The request carries what the
+  confirmation offered. The web monitor compares that with what the session
+  offers as it begins the Delete, and refuses it when they differ. The user
+  is told `Not deleted: the session has changed`.
+- **It is asked for once.** Holding a key down, or pressing it again, asks for
+  nothing more. A confirmation that is open when the connection is lost
+  closes, and nothing is sent again on the next connection.
+- **It closes by itself** when its session is gone or somebody else deletes
+  it.
+- **No other session is taken.** Each web view that had the session selected
+  comes to the one that takes its place in the list, with the take control
+  screen. The kept history of the deleted session goes, and a page that is
+  opened later does not go back to it.
+
+The row stays, as `Terminating` or `Removing`, until the session is known to be
+gone. When a session could not be ended, its row stays and the header says
+why while that session is selected.
+
+What it does not do yet:
+
+- There is no way to it without a keyboard. A row's `⋯` in the phone layout
+  comes with [#1406](https://github.com/jackgeek/climon2/issues/1406) and the
+  palette with [#1396](https://github.com/jackgeek/climon2/issues/1396).
+- Its key cannot be changed until
+  [#1391](https://github.com/jackgeek/climon2/issues/1391).
+
+In `page/src/`, `delete.ts` decides what the confirmation shows and asks for,
+and `delete-panel.ts` draws it. `src/library/deleting.rs` compares the offer
+and begins the Delete.
 
 ### Settings
 
@@ -2302,8 +2349,8 @@ The licences of the packages, the font and the icons are in
   the page's end of a connection, the order of the rows, that a session's
   text is drawn as text, what each command does to the layouts, which panel is
   open and what every open one does, what is a swipe, and when a size has
-  settled. `main.ts`, `view.ts`, `large-list.ts`, `sheet.ts`, `strip.ts` and
-  `items.ts` only join them to the document. `fit.test.ts` holds the order in
+  settled. `main.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
+  `delete-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
   which status items are cut and dropped, for WUI-07. `search.test.ts` holds
   the sessions half of WUI-06 at
   Contract: it runs the monitor library's
@@ -2359,6 +2406,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_grace.rs` (WSEL-04 to WSEL-06),
   `crates/climon2-e2e/tests/web_history.rs` (WSEL-08, with a connection that
   the test loses and mends, `crates/climon2-e2e/tests/support/between.rs`),
+  `crates/climon2-e2e/tests/web_delete.rs` (WSEL-11),
   `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
   `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
   WANN-11, the last with a session daemon stand-in,
@@ -2443,15 +2491,18 @@ The licences of the packages, the font and the icons are in
   which items are in sight and which are cut. In Chromium a real web monitor
   reads both settings from `config.toml`.
 - `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
-  layer, but for a confirmation over a panel, and WACC-04 for the panels there
+  layer, with a confirmation over a panel, and WACC-04 for the panels there
   are, in Chromium, Firefox and WebKit. In both layouts each panel of
   `browser/panels.ts` is closed in each of the three ways over a real program
   that has the mouse, and the program gets only what is typed afterwards. Over
   retained history the panel has the keys, and the history stays where it is.
-  A ticket that adds a panel adds it to that list. Until
-  [#1373](https://github.com/jackgeek/climon2/issues/1373) the unit tests
-  `modal.test.ts`, `panels.test.ts` and `layout.test.ts` hold what a
-  confirmation over a panel does, and none of them has a document.
+  A ticket that adds a panel adds it to that list.
+- `crates/climon2-e2e/browser/tests/delete.spec.ts` holds WSEL-11 at the Page
+  layer in Chromium, Firefox and WebKit. What the confirmation says, and what
+  it asks for however long a key is held, is read from a page that the test
+  feeds. A real web monitor with two pages of one browser deletes a session
+  that one of them shows, and stands still while a confirmation is open. That
+  no on-screen keyboard comes up is Chromium's alone.
 - `crates/climon2-e2e/browser/tests/settings.spec.ts` holds WUI-09 at the Page
   layer in Chromium, Firefox and WebKit, but for the notification switches and
   a browser that refuses them, which are
@@ -2838,6 +2889,8 @@ scenario say `supplement` there instead of a layer.
 | WSEL-04 and WSEL-06 (supplement, #1369), in the crate, on a clock the test moves and against a monitor library the test plays: the line of a lost connection is kept for 14.999 seconds and gone at 15, counted from the turn that found it lost; a silent web view's wait begins when it is given up; a web view that was closed has none; a revoked pairing ends its own wait and no other; a line nothing is kept for is let go; no more than 16 are kept; a web view that is away is reported covered, unfocused and without a size, is sent no screen and has its choice ended; it parts at once when it holds no session or loses it; the web view left says its size anew | `wsel_04_a_lost_connection_keeps_its_line_for_15_seconds_and_no_longer`, `wsel_04_the_grace_of_a_silent_web_view_begins_when_it_is_given_up`, `wsel_04_a_web_view_that_was_closed_has_no_grace`, `wsel_04_a_revoked_pairing_ends_its_grace_at_once`, `a_line_that_nothing_is_kept_for_is_let_go`, `wsel_04_no_more_lines_are_kept_than_there_may_be_web_views` (`src/views/lingering.rs`), `wsel_04_a_web_view_that_is_away_keeps_its_session_and_sends_it_nothing`, `wsel_04_the_web_view_a_session_goes_back_to_is_told_and_shown_it`, `wsel_04_a_session_goes_back_at_once_when_its_holder_switches_away`, `wsel_04_a_web_view_that_holds_no_session_has_no_grace`, `wsel_04_a_web_view_that_loses_its_session_while_away_parts_at_once`, `wsel_04_a_choice_that_waited_is_over_once_its_web_view_is_away`, `wsel_06_with_every_web_view_gone_no_holder_is_left` (`src/library/grace.rs`), `wsel_04_a_web_view_that_is_away_is_sent_nothing_and_named_until_it_is_gone`, `a_web_view_that_was_forgotten_is_named_no_more` (`src/showing/away.rs`) |
 | WSEL-08 Web, with three web views of different sizes on one session of a real daemon: the session fails, and all three read all of its history at the size it has under `Failed (exit 2) · read-only history`, the one that showed it without a new `show`; keys, mouse reports, a paste, another size, a second choice and Take control there change nothing and reach no program; the connection is lost and mended, and meanwhile all three read it, after which the web view that had the session has it back by itself and the two others show the take control screen until one asks for it; the daemon is killed, and the history stays under `Session no longer exists`, also for a web view that comes later; the session ends while its web view is away, while it is behind and while it is too large; a history larger than `web.limits.show_bytes` is cut to it, says so, and comes no faster than it is acknowledged. Its Page layer is `browser/tests/history.spec.ts`, above | `wsel_08_three_web_views_read_a_finished_session_at_once`, `wsel_08_a_session_that_comes_back_goes_to_the_web_view_that_had_it_alone`, `wsel_08_the_history_of_a_session_that_is_gone_stays`, `wsel_08_a_session_that_ends_while_its_web_view_is_away_is_read_in_the_other`, `wsel_08_a_large_history_is_held_to_the_limits_in_every_web_view`, `wsel_08_a_finished_session_whose_screen_is_too_large_says_so_everywhere` (`climon2-e2e/tests/web_history.rs`) |
 | WSEL-08 (supplement, #1372), in the crate, against a monitor library the test plays: the banner of each state, a retry under way among them; a `show` of history at the size it has, whatever the web view reports; a picture that was followed to the end stays, with what turns its mouse and cursor off after it, once; no input is taken on it; a web view that is behind, has no room left, is too large, is away or has no size; a history chosen again is read on; a reconnect takes it from every web view and gives a reader nothing; a session that is listed no longer | `wsel_08_the_banner_says_the_status_and_what_happens_next`, `wsel_08_each_web_view_is_shown_history_at_the_size_it_has`, `wsel_08_a_picture_that_followed_its_session_to_the_end_stays`, `wsel_08_nothing_typed_on_history_reaches_a_session`, `wsel_08_a_web_view_that_is_behind_is_shown_the_history_once_it_draws_again`, `wsel_08_a_queue_with_no_room_at_the_end_is_made_anew`, `wsel_08_a_history_whose_screen_is_too_large_says_so`, `wsel_08_a_history_that_is_chosen_again_is_read_on`, `wsel_08_a_reconnect_takes_the_history_from_every_web_view`, `wsel_08_a_web_view_that_is_away_is_shown_nothing`, `a_live_session_that_is_chosen_again_begins_anew`, `a_picture_that_the_end_replaced_is_made_anew`, `a_history_goes_with_the_row_of_its_session`, `a_web_view_without_a_size_is_shown_no_history` (`src/library/history.rs`) |
+| WSEL-11 Web, with several web views of two browsers on real sessions: a running session is deleted, and one that finished while its confirmation was open, and one whose connection is lost; a request with another offer, a second one and one for a session that is not listed begin nothing; the deleted session's program is gone, and its row, files and history with it; each web view that had it selected comes to its neighbour, or the one before, or none, and shows the take control screen, while the web view that holds the neighbour types on; a page opened later does not go to it; a web view that connects while the Delete is under way asks for nothing | `wsel_11_a_deleted_session_is_gone_everywhere_and_its_neighbour_is_taken_from_nobody`, `wsel_11_a_session_that_ended_meanwhile_is_deleted_only_as_it_is_offered_now`, `wsel_11_a_disconnected_session_is_deleted_once_its_daemon_is_reached` (`crates/climon2-e2e/tests/web_delete.rs`) |
+| WSEL-11 (supplement, #1373), in the crate, against a monitor library the test plays: the two offers and no other; the offer compared as the Delete is begun; a request answered once; nothing begun once the web monitor stops; a choice that waited takes no neighbour after its session was deleted | `wsel_11_a_delete_names_one_of_the_two_offers`, `wsel_11_a_delete_is_refused_when_its_offer_is_another_now`, `wsel_11_each_offer_has_its_word`, `wsel_11_a_choice_that_waited_takes_no_neighbour_once_its_session_is_deleted`, `wsel_11_no_delete_is_begun_once_the_web_monitor_stops`, `wsel_11_a_delete_is_asked_once_and_answered_once` |
 | WSEL-01 and WSEL-09 (supplement, #1368), in the crate, against a monitor library the test plays: a web view that lost its session is sent nothing more of it, with a full queue too, where its keys reach the session only while it holds it and a superseded restoration brings it no `show`; a lost session is let go of before its bytes are handed on; its input reaches no session; Take control is for the selected session alone; only the web view that shows a session hears that input was lost; a take that changes nothing has its answer and no new `selection`; two web views that take from each other in one turn; a later choice ends one that still waited for the session; a choice that got its session takes nothing back; nothing that waited is said to a web view without a picture; the two sentences of the take control screen; `session_take_control` is read and has one result | `wsel_01_a_web_view_that_lost_its_session_is_sent_nothing_more_of_it`, `wsel_01_a_lost_session_is_let_go_of_before_its_bytes_are_handed_on`, `wsel_09_input_of_a_web_view_that_lost_its_session_reaches_no_session`, `wsel_09_take_control_is_asked_for_the_selected_session_alone`, `wsel_09_a_take_that_changes_nothing_has_its_answer_and_no_new_selection`, `wsel_09_only_the_web_view_that_shows_a_session_hears_that_input_was_lost`, `wsel_09_two_web_views_take_a_session_from_each_other_in_one_turn`, `wsel_09_a_later_choice_ends_one_that_still_waited_for_the_session`, `wsel_09_a_choice_that_got_its_session_takes_nothing_back`, `wsel_01_a_web_view_that_is_behind_loses_its_session_and_is_sent_nothing` (`src/library/shared.rs`), `wsel_01_nothing_that_waited_is_said_to_a_web_view_without_a_picture` (`src/showing.rs`), `wterm_04_only_a_controlled_session_has_a_period_to_draw_in` (`src/library/stepped.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`) |
 | WTERM-04 Web, a choice, a change of size and a switch, with each acknowledgement delayed and keys typed throughout: each is one `show` with a higher number at exactly the reported size, at the smallest and the largest size a session has too, and nothing of the picture before is in the one after; what is typed before a restoration is acknowledged, and for the `show` of another session, reaches no session; keys typed over a change of size reach the session in order and once, and a mouse report made then does not; a session not listed is gone, and input for a `show` that was never sent closes the socket. Falling behind is with WLIM-07 below; reconnecting comes with #1388. Its Page layer is held for a switch and a resize (`browser/tests/terminal.spec.ts`, above) | `wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-04 (supplement, #1339), in the crate, against a monitor library the test plays: a `show` only at the reported size and only of a controlled session; input dropped until the restoration is whole; keys and mouse reports over a change of size; every case that begins anew; a session too large; each web view a holder of its own; a chosen session that could not be taken at once; what an `ack` and a binary message may say | `wterm_04_a_show_is_at_exactly_the_reported_size`, `wterm_04_a_web_view_without_a_size_is_shown_nothing`, `wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole`, `wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not`, `wterm_04_a_change_of_size_never_shows_more_than_was_reported`, `wterm_04_nothing_is_kept_over_a_change_of_size_of_a_picture_that_was_never_whole`, `wterm_04_input_for_an_older_restoration_reaches_no_session`, `wterm_04_a_session_that_is_not_controlled_takes_nothing`, `wterm_04_a_selection_is_told_as_the_session_stands`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be`, `wterm_04_each_web_view_is_a_holder_of_its_own`, `wterm_04_a_chosen_session_that_was_not_connected_is_taken_once_it_is` (`src/library/viewers.rs`), `wterm_04_only_a_controlled_session_has_a_period_to_draw_in`, `a_sessions_shape_is_what_its_canvas_shows`, `what_the_library_answers_is_handed_on_as_it_is`, `a_web_view_answers_for_its_own_holder_and_nobody_for_any_other`, `what_the_monitor_says_of_a_sessions_bytes_is_heard_once` (`src/library/stepped.rs`), `wterm_04_a_restoration_is_painted_once_all_of_it_is_acknowledged`, `wterm_04_an_ack_of_what_was_not_sent_is_a_violation`, `wterm_04_input_is_passed_on_with_its_restoration_number`, `wterm_04_a_selection_is_told_when_it_changes_and_a_show_after_the_state` (`src/views/showing.rs`) |

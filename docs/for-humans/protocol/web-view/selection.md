@@ -49,6 +49,10 @@ exactly these fields:
 - A `placeholder` can be followed by a `selection` with `live` and a `show`
   that the web view did not ask for: the session came back to it, as
   [Selection](README.md#selection) says. No `result` comes with them.
+- When the selected session is deleted, a `selection` of the session that takes
+  its place in the list comes without a request, or one of none. Nothing is
+  taken for it: a connected session is a `placeholder`, as
+  [`session_delete`](session-delete.md) says.
 - A `selection` that names a session can also come without a request soon
   after a [`hello`](hello.md) whose `opened` is `user`.
 - A web view that is sent a `placeholder` is sent nothing more of the session
