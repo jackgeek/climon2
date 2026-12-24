@@ -20,7 +20,7 @@ mod support;
 
 use climon2_test_term::{
     AnsiColor, Color, HostModel, HostSettings, JobShape, Key, Modifiers, Mouse, MouseButton,
-    Options, Terminal, controlled_pwsh, dialog, give_up, rerun_outside,
+    Options, Terminal, controlled_pwsh, dialog, give_up, hook_clock::StillClock, rerun_outside,
 };
 use std::{fs, path::PathBuf, process::Command};
 use support::{Home, Package, enter, wait};
@@ -164,7 +164,16 @@ impl Look {
     /// `c2 m` in an outer `pwsh` under `model`, on a host with `options`.
     /// It waits until the monitor owns the console.
     fn monitor(&self, model: HostModel, options: Options) -> Terminal {
-        let shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
+        self.hooked(model, options, None)
+    }
+
+    /// [`Look::monitor`], with the interface's clock the still `clock`
+    /// where there is one.
+    fn hooked(&self, model: HostModel, options: Options, clock: Option<&StillClock>) -> Terminal {
+        let mut shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
+        if let Some(clock) = clock {
+            shell.env("CLIMON2_MONITOR_INTERFACE_CLOCK", clock.file());
+        }
         let settings = HostSettings {
             model,
             job: JobShape::None,
@@ -1110,5 +1119,95 @@ fn key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_windows_termin
 fn key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_vs_code() {
     if !rerun_outside() {
         key_14_tab_and_shift_tab_move_the_keys_between_the_areas(HostModel::VsCode);
+    }
+}
+
+/// What the host's first row says while the host is too short for a
+/// session.
+const TOO_SMALL: &str = "Terminal too small";
+
+/// Whether every cell of [`TOO_SMALL`] on the host's first row is
+/// reversed, or none is; none while the row does not say it so.
+fn too_small_reversed(terminal: &Terminal) -> Option<bool> {
+    let cells = cells_of(terminal, 0, TOO_SMALL)?;
+    let first = cells[0].rendition.inverse;
+    let same = cells.iter().all(|cell| cell.rendition.inverse == first);
+    same.then_some(first)
+}
+
+/// INP-06 (Monitor, terminal-facing) on Windows: on a host too short for
+/// a session, which a size record says, a key record and a paste that no
+/// session takes each flash `Terminal too small`, whose row turns plain,
+/// for one beat of the interface's clock, and the program reads neither.
+///
+/// The interface's clock stands still and the test moves it, so the
+/// release zip, whose programs read no hook, is not asked.
+fn inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    if std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
+        return;
+    }
+    let id = look.reader("Alpha", "\x1b]2;text\x07READY");
+    let clock = StillClock::stopped(look.work().join("interface-clock"));
+    let mut terminal = look.hooked(model, Options::default(), Some(&clock));
+    // Whatever waits on the interface's clock goes on a tenth of a second
+    // at a time until the host shows what is waited for.
+    let now = std::cell::Cell::new(0);
+    let moving = |terminal: &Terminal, what: &str, seen: &dyn Fn(&Terminal) -> bool| {
+        look.until(terminal, what, |terminal| {
+            let shown = seen(terminal);
+            if !shown {
+                now.set(now.get() + 100);
+                clock.set(now.get());
+            }
+            shown
+        });
+    };
+    moving(&terminal, "controlled, ready session", &|terminal| {
+        controlling(terminal) && cell_of(terminal, "READY").is_some()
+    });
+    terminal.resize(3, COLS).unwrap();
+    moving(&terminal, "the reason, reversed", &|terminal| {
+        too_small_reversed(terminal) == Some(true)
+    });
+    for paste in [false, true] {
+        if paste {
+            terminal.paste("one").unwrap();
+        } else {
+            terminal.press(Key::Char('u'), Modifiers::NONE).unwrap();
+        }
+        look.until(&terminal, "the flash", |terminal| {
+            too_small_reversed(terminal) == Some(false)
+        });
+        // Past the beat of 350 ms, and past when the next frame is due.
+        now.set(now.get() + 449);
+        clock.set(now.get());
+        look.until(&terminal, "the flash's end", |terminal| {
+            too_small_reversed(terminal) == Some(true)
+        });
+    }
+    terminal.resize(ROWS, COLS).unwrap();
+    moving(&terminal, "the session again", &|terminal| {
+        controlling(terminal) && cell_of(terminal, "READY").is_some()
+    });
+    assert_eq!(look.read("Alpha"), "", "the program read a dropped key");
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    look.kill(&[id]);
+}
+
+#[test]
+fn inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat_under_windows_terminal() {
+    if !rerun_outside() {
+        inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat_under_vs_code() {
+    if !rerun_outside() {
+        inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat(HostModel::VsCode);
     }
 }
