@@ -22,20 +22,24 @@ test("the size to report is one a session can have, or none", () => {
   expect(room(undefined)).toBeNull();
 });
 
-test("a page with room for a terminal shows its session", () => {
+test("a page with room for a terminal shows as much of its session as nothing covers", () => {
   const seen = { visible: true, focused: false, size: { columns: 80, rows: 24 }, scrolled: true };
-  expect(reported(seen)).toEqual({ ...seen, presence: "viewed", highlighted: null });
-  const none = { ...seen, size: null };
-  expect(reported(none)).toEqual({ ...none, presence: "covered", highlighted: null });
+  for (const presence of ["viewed", "glanced", "covered"] as const) {
+    expect(reported({ ...seen, presence })).toEqual({ ...seen, presence, highlighted: null });
+    const none = { ...seen, presence, size: null };
+    expect(reported(none)).toEqual({ ...none, presence: "covered", highlighted: null });
+  }
 });
+
+const VIEWED = { visible: true, focused: true, presence: "viewed", scrolled: false } as const;
 
 test("a report is sent when something of it changed, and only then", () => {
   const sent: unknown[] = [];
-  const first = reported({ visible: true, focused: true, size: null, scrolled: false });
+  const first = reported({ ...VIEWED, size: null });
   const reports = new Reports(first, (message) => sent.push(JSON.parse(message)));
   reports.now({ ...first });
   expect(sent).toEqual([]);
-  const sized = reported({ ...first, size: { columns: 80, rows: 24 } });
+  const sized = reported({ ...VIEWED, size: { columns: 80, rows: 24 } });
   reports.now(sized);
   reports.now({ ...sized });
   expect(sent).toEqual([{ type: "report", ...sized }]);

@@ -9,6 +9,11 @@ export type Row = {
   name: string | null;
   title: string | null;
   command: string;
+  /** The token of its colour, such as `bright-blue`. */
+  colour: string | null;
+  note: string | null;
+  /** The letter that stands for its status in a circle. */
+  letter: string | null;
   status: string;
   /** When its status changed, in milliseconds since the Unix epoch. */
   changed: number;

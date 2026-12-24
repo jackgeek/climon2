@@ -6,3 +6,4 @@
 src/main.ts
 src/pairing-page.ts
 src/screen.ts
+src/view.ts

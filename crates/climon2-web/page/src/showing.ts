@@ -1,5 +1,5 @@
-// The session the web view shows (web view protocol, `session_select`,
-// `selection`, `show`, `ack` and Terminal bytes; ADR 0012). The web monitor
+// The session the web view shows (web view protocol, `selection`,
+// `show`, `ack` and Terminal bytes; ADR 0012). The web monitor
 // decides everything about it: which session is drawn, at what size, and
 // which input reaches it. The page draws what it is sent, says how much of
 // it it drew, and says of all input on which picture it was made.
@@ -8,7 +8,7 @@
 // other. So what the user sees may be the picture of an earlier `show` than
 // the latest one, and input counts for the picture that is seen.
 import type { Bytes } from "./bytes";
-import type { Result, Selection, Show } from "./messages";
+import type { Selection, Show } from "./messages";
 import { type Kind, typed } from "./typed";
 
 /** What draws a session. It does what it is asked in order, each in its own time. */
@@ -33,8 +33,6 @@ type Picture = {
 
 /** The session of one connection's web view. */
 export class Showing {
-  /** The number of the last request. */
-  private requested = 0;
   /** The latest `show`, once there was one. */
   private latest: Picture | undefined;
   /** The picture that the screen shows, once it shows one. */
@@ -45,20 +43,11 @@ export class Showing {
     private readonly screen: Screen,
   ) {}
 
-  /** The user chose `session`. */
-  select(session: string): void {
-    this.requested += 1;
-    this.send(JSON.stringify({ type: "session_select", id: this.requested, session }));
-  }
-
-  /**
-   * Takes `message`. A refused `session_select` changes nothing, and one that
-   * was not is followed by its `selection`, so a `result` asks for nothing.
-   */
-  told(message: Selection | Show | Result): void {
+  /** Takes `message`. */
+  told(message: Selection | Show): void {
     if (message.type === "selection") {
       this.selected(message);
-    } else if (message.type === "show") {
+    } else {
       this.shown(message);
     }
   }

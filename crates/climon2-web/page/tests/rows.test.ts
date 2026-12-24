@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Row } from "../src/messages";
-import { Rows, label } from "../src/rows";
+import { Rows, full, label } from "../src/rows";
 import { row } from "./row";
 
 // It begins below any digit of a session ID here: this machine is first even so.
@@ -47,4 +47,11 @@ test("a row is called by its name, else its title, else its command", () => {
   expect(label(row("1", { name: "api", title: "Build" }))).toBe("api");
   expect(label(row("1", { title: "Build" }))).toBe("Build");
   expect(label(row("1"))).toBe("bash");
+});
+
+test("in full it is its name and its title, or the one it has", () => {
+  expect(full(row("1", { name: "api", title: "Build" }))).toBe("api • Build");
+  expect(full(row("1", { name: "api" }))).toBe("api");
+  expect(full(row("1", { title: "Build" }))).toBe("Build");
+  expect(full(row("1"))).toBe("bash");
 });

@@ -1,15 +1,24 @@
 // Bun has no document, so these tests give the drawing one that knows only
-// what it may use: elements made by name, their text, their children, two
-// attributes, a click and the keyboard focus. Setting markup, or anything
+// what it may use: elements made by name, their text, their children, their
+// attributes, their own style, a click and the keyboard focus. Setting markup, or anything
 // else, throws.
 import { expect, test } from "bun:test";
 import { draw } from "../src/list";
+import type { Row } from "../src/messages";
+import { label } from "../src/rows";
 import { row } from "./row";
 
 class Fake {
   textContent = "";
   children: (Fake | string)[] = [];
   attributes: Record<string, string> = {};
+  /** The properties of its own style. */
+  styled: Record<string, string> = {};
+  style = {
+    setProperty: (name: string, value: string) => {
+      this.styled[name] = value;
+    },
+  };
   clicked: (() => void)[] = [];
   /** How often it was given other children. */
   replaced = 0;
@@ -72,12 +81,13 @@ function list() {
   const host = new Fake("ul", page);
   const chosen: string[] = [];
   const choose = (session: string) => chosen.push(session);
-  const shows = (rows: ReturnType<typeof row>[], selected: string | null = null) =>
-    draw(host as unknown as HTMLElement, rows, { selected, choose });
+  const cells = (row: Row) => [label(row), row.status];
+  const shows = (rows: Row[], selected: string | null = null) =>
+    draw(host as unknown as HTMLElement, rows, { selected, choose, cells });
   return { page, host, chosen, shows };
 }
 
-test("each row is drawn as the text of its label and its status", () => {
+test("each row is drawn as the text of its cells", () => {
   const { host, shows } = list();
   const markup = "<img src=x onerror=alert(1)>";
   shows([row("1", { title: markup, status: "<b>Idle</b>" }), row("2", { name: "api" })]);
@@ -94,8 +104,8 @@ test("a click on a row chooses its session, and the selected row says so", () =>
   const { host, chosen, shows } = list();
   shows([row("1"), row("2")], "2");
   const [first, second] = host.buttons();
-  expect(first.attributes).toEqual({ type: "button", "aria-current": "false" });
-  expect(second.attributes).toEqual({ type: "button", "aria-current": "true" });
+  expect(first.attributes).toMatchObject({ type: "button", "aria-current": "false" });
+  expect(second.attributes).toMatchObject({ type: "button", "aria-current": "true" });
   second.clicked.forEach((heard) => heard());
   first.clicked.forEach((heard) => heard());
   expect(chosen).toEqual(["2", "1"]);
@@ -130,4 +140,24 @@ test("news about a row changes it in place, so a click and the focus outlive it"
   shows([row("3")]);
   expect(host.buttons()[0]).not.toBe(third);
   expect(page.activeElement).toBeNull();
+});
+
+test("a row is a circle too: its colour, its letter, and what it stands for in full", () => {
+  const { host, shows } = list();
+  const named = { name: "api", title: "vim", colour: "bright-black" };
+  shows([row("b/1", { ...named, letter: "N", status: "Needs attention" })]);
+  const [button] = host.buttons();
+  expect(button.attributes).toEqual({
+    type: "button",
+    "data-session": "b/1",
+    "data-letter": "N",
+    title: "api • vim\nNeeds attention",
+    "aria-label": "api • vim\nNeeds attention",
+    "aria-current": "false",
+  });
+  expect(button.styled).toEqual({ "--circle": "#5c6370", "--letter": "white" });
+  // News changes the circle in place.
+  shows([row("b/1", { colour: "bright-white", letter: null })]);
+  expect(button.attributes).toMatchObject({ "data-letter": "", title: "bash\nIdle" });
+  expect(button.styled).toEqual({ "--circle": "#ffffff", "--letter": "black" });
 });

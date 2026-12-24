@@ -1,0 +1,45 @@
+// What the header says of the selected session (resolution #1139, item 20).
+import type { Preferences, Row, Selection } from "./messages";
+import { full } from "./rows";
+
+/** The words of each control state of the web view protocol. */
+const CONTROL: Record<string, string | undefined> = {
+  controlling: "Controlling",
+  not_controlling: "Not controlling",
+  acquiring: "Acquiring",
+  restoring: "Restoring",
+  history: "Read-only",
+};
+
+const MODES = { direct: "Direct", prefixed: "Prefixed" };
+
+/** What the header is made from. */
+export type Facts = {
+  /** The row of the selected session, if one is selected and listed. */
+  row: Row | undefined;
+  selection: Selection | undefined;
+  mode: Preferences["key_mode"];
+  /** Why the monitor's latest look for sessions was incomplete, if it was. */
+  incomplete: string | null;
+};
+
+/** The text of each item of the header, empty for one with nothing to say. */
+export type Header = Record<"label" | "status" | "control" | "mode" | "error", string>;
+
+/** The words of the control state of `selection`, none where it has none. */
+function controlled(selection: Selection | undefined): string {
+  return CONTROL[String(selection?.control)] ?? "";
+}
+
+/** What the header says now. */
+export function header({ row, selection, mode, incomplete }: Facts): Header {
+  const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
+  return {
+    label,
+    status,
+    control: controlled(selection),
+    mode: MODES[mode],
+    // What is wrong with the session comes before what is wrong elsewhere.
+    error: selection?.message ?? incomplete ?? "",
+  };
+}

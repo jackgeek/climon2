@@ -127,6 +127,7 @@ function notice(licences: string[]): string {
     "JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors",
     "(https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font",
     "License, Version 1.1: https://openfontlicense.org",
+    "The page's icons are Fluent UI System Icons, under the last licence below.",
     ...licences.flatMap((licence) => ["", ...licence.trimEnd().split("\n")]),
   ];
   return `/*!\n${lines.map((line) => ` * ${line}`.trimEnd()).join("\n")}\n */\n`;
@@ -208,10 +209,12 @@ async function main(): Promise<void> {
   const out = argument("out");
   process.chdir(import.meta.dir);
 
+  const icons = await readFile("src/icons/fluent.LICENSE.txt", "utf8");
   const banner = notice([
     await licence("@xterm/xterm", pins),
     await licence("@xterm/addon-fit", pins),
     await licence("@xterm/addon-unicode11", pins),
+    `Fluent UI System Icons\n\n${icons}`,
   ]);
   const script = await bundle("src/main.ts", banner);
   const sheet = await bundle("src/main.css", banner);

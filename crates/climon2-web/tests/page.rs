@@ -166,11 +166,16 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
         own,
         [
             "src/bytes.ts",
+            "src/choices.ts",
             "src/code.ts",
+            "src/colours.ts",
             "src/connection.ts",
             "src/credential.ts",
             "src/emulator.ts",
             "src/foreign.ts",
+            "src/header.ts",
+            "src/keys.ts",
+            "src/layout.ts",
             "src/link.ts",
             "src/list.ts",
             "src/main.css",
@@ -180,14 +185,17 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/pairing-page.ts",
             "src/pairing.ts",
             "src/report.ts",
+            "src/requests.ts",
             "src/rows.ts",
             "src/screen.ts",
             "src/secure.ts",
+            "src/settled.ts",
             "src/showing.ts",
             "src/signin.ts",
             "src/store.ts",
             "src/typed.ts",
             "src/versions.ts",
+            "src/view.ts",
         ]
     );
     assert_eq!(
@@ -359,11 +367,16 @@ fn wreq_18_the_source_map_is_built_and_not_served() {
 
 /// WREQ-18 (A6, LK12): the notices hold the licence of each package in
 /// the bundle, word for word as the package states it, and the font's.
-/// The script and the stylesheet are headed by the packages' licences.
+/// The script and the stylesheet are headed by the packages' licences, and
+/// by that of the icons in the document.
 #[test]
 fn wreq_18_the_notices_hold_the_licences_of_what_the_page_includes() {
     let built = built("notices");
     let installed = built.folder.join("../page/node_modules");
+    let icons = Path::new(CRATE).join("page/src/icons/fluent.LICENSE.txt");
+    let icons = fs::read_to_string(icons).unwrap();
+    assert!(icons.contains("Copyright (c) 2020 Microsoft Corporation"));
+    assert!(NOTICES.contains(icons.trim()));
     for package in ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-unicode11"] {
         let licence = fs::read_to_string(installed.join(package).join("LICENSE")).unwrap();
         assert!(licence.contains("Permission is hereby granted, free of charge"));
@@ -387,6 +400,13 @@ fn wreq_18_the_notices_hold_the_licences_of_what_the_page_includes() {
                 );
             }
             assert!(head.contains(&format!(" * {package} ")), "{path}");
+            let icons = icons.trim().lines();
+            for line in icons.chain(["Fluent UI System Icons"]) {
+                assert!(
+                    head.contains(format!(" * {line}").trim_end()),
+                    "{path} lacks {line:?}"
+                );
+            }
         }
     }
     for line in [
