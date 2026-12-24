@@ -17,8 +17,10 @@ address, whose QR code `c2 web pair` draws
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), which
 `c2 web list` sends, and `c2 web revoke --all`
 ([#1357](https://github.com/jackgeek/climon2/issues/1357)), which sends
-`reread` and stops a web monitor that does not answer it. Nothing more of
-this page is implemented.**
+`reread` and stops a web monitor that does not answer it, and `status`
+([#1413](https://github.com/jackgeek/climon2/issues/1413)), which
+`c2 web status` sends, without the push hosts refused and a transport's
+state. Nothing more of this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 
@@ -43,6 +45,7 @@ A page for each message is written with the code that sends it.
 | [cancel.md](cancel.md) | Cancel the pairing. |
 | [reread.md](reread.md) | The file of paired browsers changed: read it again. |
 | [list.md](list.md) | Which paired browsers are connected now. |
+| [status.md](status.md) | Where the web monitor runs, and how full it is. |
 
 ## The socket
 
@@ -80,7 +83,7 @@ no later version adds a field to them or takes one away.
 
 | Command sends | Web monitor answers | Purpose |
 |---|---|---|
-| `status` | `status`: the transport's state, push hosts refused, web views and paired browsers counted | The live part of `c2 web status`. |
+| [`status`](status.md) | `status`: its process, port and addresses, and web views and paired browsers counted. Still to come: a transport's state and the push hosts refused | All that `c2 web status` shows. |
 | [`list`](list.md) | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
 | [`reread`](reread.md) | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
 | `pair` with `address` | `code`, then `check`, then `ended` | Pair a browser. |

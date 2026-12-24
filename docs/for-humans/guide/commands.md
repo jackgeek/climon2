@@ -22,6 +22,7 @@ c2 web
 c2 web --port 7300 --address https://web.example.com
 c2 web pair
 c2 web pair --address https://web.example.com
+c2 web status
 c2 web list
 c2 web edit --name Pocket Phone
 c2 web revoke Phone
@@ -56,6 +57,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [-p <port>] [-a <https origin>]... [-t <name>\|none] [<verb>]` |
 | `web pair` | `p` | `[-a <https origin>]` |
+| `web status` | `s` | `[-j]` |
 | `web list` | `l` | `[-j]` |
 | `web edit` | `e` | `[-n <name>] <browser>` |
 | `web revoke` | `r` | `[-a] [<browser-or-passkey>]` |
@@ -67,7 +69,8 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md). `c2 web pair` is described under
-[Pairing a browser](#pairing-a-browser), `c2 web list` and `c2 web edit`
+[Pairing a browser](#pairing-a-browser), `c2 web status` under
+[Whether it runs](#whether-it-runs), `c2 web list` and `c2 web edit`
 under [Listing and renaming browsers](#listing-and-renaming-browsers), and
 `c2 web revoke` under [Revoking a browser](#revoking-a-browser).
 
@@ -104,7 +107,8 @@ given more than once, each time with its own value.
 | `web` | `-a, --address <https origin>` | Serve at this public address for this run, in place of the web.addresses setting (can be repeated) |
 | `web` | `-t, --transport <name>\|none` | Start this transport plugin, or none, for this run, in place of the web.transport setting |
 | `web pair` | `-a, --address <https origin>` | Pair at this public address of the web monitor, without asking which |
-| `web list` | `-j, --json` | Print JSON instead of a table |
+| `web status` | `-j, --json` | Print one line of JSON instead of text |
+| `web list` | `-j, --json` | Print one line of JSON instead of text |
 | `web edit` | `-n, --name <name>` | The paired browser's new name |
 | `web revoke` | `-a, --all` | Revoke every paired browser and passkey, and disconnect every web view |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
@@ -376,6 +380,7 @@ Terminal settings (termios) are restored exactly.
 | --- | --- |
 | 0 | Detach or kill confirmed, or session created with `--detached` |
 | The command's own | The command finished while the client was attached |
+| 1 | [`c2 web status`](#whether-it-runs): no web monitor runs |
 | 2 | Usage error |
 | 125 | climon2 failed |
 | 126, 127 | `exec` could not start the command |
@@ -533,6 +538,77 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   running.
 
 On Windows the web monitor is not available yet, and `c2 web` fails there.
+
+### Whether it runs
+
+`c2 web status`, or `c2 w s`, says whether the web monitor of the climon2
+home runs, where, and how full it is:
+
+```console
+$ c2 web status
+running: process 41873, since 2026-12-22 14:03
+port: 7280
+  http://localhost:7280
+  https://web.example.com
+      treat as readable by a third party · not known who can reach it
+transport: none
+2 of 16 web views · 1 of 32 paired browsers
+```
+
+Under each address but `localhost` it says who can read the traffic there
+and who can reach the address, as far as the web monitor knows. It knows
+neither for an address that you listed yourself; see
+[Addresses and transports](#addresses-and-transports). The last line counts
+the web views that are open and the [paired browsers](#pairing-a-browser),
+each against the most there can be. The time is the computer's local time.
+
+With no web monitor running it prints `not running`. A script can go by the
+exit status alone:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The web monitor runs |
+| 1 | No web monitor runs, also when one was killed and left its files behind |
+| 2 | Usage error |
+| 125 | climon2 cannot tell, and says why |
+
+It cannot tell when `state.json` in the folder `web` cannot be read, or when
+the web monitor does not answer within 5 seconds or is another version of
+climon2:
+
+```text
+climon2: error: cannot tell whether a web monitor runs: /home/me/.climon2/web/state.json: the state file is damaged
+```
+
+`c2 web status --json` prints the same facts as one line of JSON, and
+`{"running":false}` when no web monitor runs. Here it is spread over several
+lines:
+
+```json
+{
+  "addresses": [
+    {"address": "http://localhost:7280", "reach": null, "reads": null, "transport": null},
+    {"address": "https://web.example.com", "reach": null, "reads": null, "transport": null}
+  ],
+  "paired_browsers": 1,
+  "paired_browsers_most": 32,
+  "pid": 41873,
+  "port": 7280,
+  "running": true,
+  "since": 1797980585,
+  "transport": "none",
+  "web_views": 2,
+  "web_views_most": 16
+}
+```
+
+`since` is in seconds since the Unix epoch. A null says that something is
+not known: `paired_browsers` is null when the list of them cannot be read.
+
+The command only asks. It starts, stops and changes nothing, and it reads no
+setting, so it answers with a `config.toml` that has a mistake too. It does
+not say yet whether notifications are on
+([#1420](https://github.com/jackgeek/climon2/issues/1420)).
 
 ### Addresses and transports
 
