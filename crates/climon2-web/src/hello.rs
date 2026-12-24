@@ -1,6 +1,6 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `ack`, `session_select`, `paste` with its `part`,
+//! `report`, `ack`, `session_select`, `session_take_control`, `paste` with its `part`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -34,6 +34,12 @@ pub(crate) enum Message {
     /// A request to select the session with the session reference
     /// `session`, and to take it.
     SessionSelect {
+        id: u64,
+        session: String,
+    },
+    /// A request to take control of the session with the session
+    /// reference `session`, made on its take control screen.
+    SessionTakeControl {
         id: u64,
         session: String,
     },
@@ -293,6 +299,7 @@ pub(crate) mod tests {
             "report",
             "ack",
             "session_select",
+            "session_take_control",
             "paste",
             "part",
             "preference_set",
@@ -312,7 +319,7 @@ pub(crate) mod tests {
         for kind in read {
             assert!(knows(kind), "{kind}");
         }
-        for kind in ["sign_in", "session_take_control", "show", "result", ""] {
+        for kind in ["sign_in", "session_acknowledge", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
     }
@@ -761,8 +768,8 @@ pub(crate) mod tests {
     }
 
     /// An `ack` names a restoration and a count of bytes, and a
-    /// `session_select` has a number and a session reference, each once
-    /// and nothing else.
+    /// `session_select` and a `session_take_control` have a number and a
+    /// session reference, each once and nothing else.
     #[test]
     fn an_ack_and_a_session_select_are_read_as_the_protocol_says() {
         let ack = r#"{"type":"ack","restoration":4294967295,"bytes":18211}"#;
@@ -777,7 +784,19 @@ pub(crate) mod tests {
             session: "0b7c".to_owned(),
         };
         assert_eq!(read(select), Some(selected));
+        let take = r#"{"type":"session_take_control","id":8,"session":"0b7c"}"#;
+        let taken = Message::SessionTakeControl {
+            id: 8,
+            session: "0b7c".to_owned(),
+        };
+        assert_eq!(read(take), Some(taken));
         for (whole, part, wrong) in [
+            (take, "\"id\":8,", ""),
+            (take, ",\"session\":\"0b7c\"", ""),
+            (take, "\"0b7c\"", "null"),
+            (take, "\"id\":8", "\"id\":-8"),
+            (take, "}", ",\"session\":\"0b7c\"}"),
+            (take, "}", ",\"restoration\":1}"),
             (ack, "\"restoration\":4294967295,", ""),
             (ack, ",\"bytes\":18211", ""),
             (ack, "4294967295", "4294967296"),

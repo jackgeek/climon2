@@ -67,3 +67,20 @@ test("WLIM-06: what is said in place of a session that is too large is not said 
   expect(header({ ...NOTHING, selection: refused })).toMatchObject({ control: "Controlling", error: "" });
   expect(header({ ...NOTHING, selection: refused, incomplete }).error).toBe(incomplete);
 });
+
+test("WSEL-01: what the take control screen says is not said in the header as something wrong", () => {
+  const incomplete = "cannot read the sessions";
+  const taken = selection({
+    view: "placeholder",
+    control: "not_controlling",
+    message: "This session is being viewed elsewhere.",
+  });
+  expect(header({ ...NOTHING, selection: taken })).toEqual({
+    label: "No session selected",
+    status: "",
+    control: "Not controlling",
+    mode: "Direct",
+    error: "",
+  });
+  expect(header({ ...NOTHING, selection: taken, incomplete }).error).toBe(incomplete);
+});

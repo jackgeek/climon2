@@ -961,12 +961,15 @@ mod tests {
                     kind: "session_select",
                     request: |id| json!({ "type": "session_select", "id": id, "session": "0b7c" }),
                     before: |hall| hall.answers = Some(Ok(())),
-                    fails: vec![
-                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
-                        ("unavailable", |hall| {
-                            hall.answers = Some(Err(Code::Unavailable))
-                        }),
-                    ],
+                    fails: vec![("gone", |hall| hall.answers = Some(Err(Code::Gone)))],
+                },
+                Built {
+                    kind: "session_take_control",
+                    request: |id| json!({ "type": "session_take_control", "id": id, "session": "0b7c" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
+                    })],
                 },
                 Built {
                     kind: "paste",
@@ -1387,7 +1390,7 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 13] = [
+        const TO_COME: [Asked; 12] = [
             Asked::Request("annotations_set"),
             Asked::Request("attention_jump"),
             Asked::Request("clipboard_pull"),
@@ -1398,7 +1401,6 @@ mod tests {
             Asked::Request("relay_reconnect"),
             Asked::Request("session_acknowledge"),
             Asked::Request("session_delete"),
-            Asked::Request("session_take_control"),
             Asked::Report("toast_blocked"),
             Asked::Report("toast_dismissed"),
         ];
@@ -1472,7 +1474,7 @@ mod tests {
         pub(super) home: Home,
         /// Where the web views ask for their sessions.
         pub(super) lines: Exchange,
-        /// What each `session_select` and `paste` is answered at the end of its turn,
+        /// What each request that the library's thread answers is answered at the end of its turn,
         /// in place of the thread that owns the monitor library. With
         /// none, a test reads what the web views asked itself.
         pub(super) answers: Option<Result<(), Code>>,
@@ -1582,8 +1584,9 @@ mod tests {
             self.site.attended(self.views.places(), now);
         }
 
-        /// Answers each `session_select` and `paste` that was asked, when the test
-        /// said how ([`Self::answers`]). Whether there was one.
+        /// Answers each `session_select`, `session_take_control` and `paste`
+        /// that was asked, when the test said how ([`Self::answers`]).
+        /// Whether there was one.
         fn answer(&self) -> bool {
             let Some(answers) = self.answers else {
                 return false;

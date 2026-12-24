@@ -9,7 +9,8 @@ What a web view shows. See the
 [#1339](https://github.com/jackgeek/climon2/issues/1339),
 [#1381](https://github.com/jackgeek/climon2/issues/1381)). The web view draws
 a session only for `live`, after a [`show`](show.md). For `history` nothing
-is drawn yet, and `placeholder` has no `message` yet.**
+is drawn yet. For `placeholder` it shows the take control screen
+([#1368](https://github.com/jackgeek/climon2/issues/1368)).**
 
 ## The web monitor sends
 
@@ -33,6 +34,21 @@ exactly these fields:
   session. A `selection` whose `control` is no longer `controlling` says that
   what the web view drew is no longer kept up to date, and that its input
   reaches no session until the next `show`.
+- A `placeholder` is the take control screen: the web view shows `message`
+  and a Take control button, which sends
+  [`session_take_control`](session-take-control.md), and nothing of the
+  session. Its `control` is `not_controlling`, and its `message` is one of
+  two sentences:
+
+  | `message` | When |
+  |---|---|
+  | `This session is being viewed elsewhere.` | Another web view or another client took the session from this web view, and has not let go of it since. |
+  | `This session is not controlled here.` | Otherwise. |
+
+- A web view that is sent a `placeholder` is sent nothing more of the session
+  until its next `show`. Terminal bytes that were sent before the
+  `placeholder` may still arrive after it; the web view acknowledges them
+  and draws none of them.
 - For the `view` `too_large` the `message` is
   `This session's screen is too large to show here`. The web view shows it and
   nothing of the session, and what the user types there reaches no session.
@@ -47,13 +63,17 @@ exactly these fields:
 ## Example
 
 A web view that shows no session, one whose session the web monitor
-controls, and one whose session is too large:
+controls, one that lost that session to another web view, and one whose
+session is too large:
 
 ```text
 <- {"type":"selection","session":null,"view":"none","control":null,
     "message":null,"older_omitted":false}
 <- {"type":"selection","session":"0b7c…","view":"live","control":"controlling",
     "message":null,"older_omitted":false}
+<- {"type":"selection","session":"0b7c…","view":"placeholder",
+    "control":"not_controlling",
+    "message":"This session is being viewed elsewhere.","older_omitted":false}
 <- {"type":"selection","session":"0b7c…","view":"too_large",
     "control":"controlling",
     "message":"This session's screen is too large to show here",

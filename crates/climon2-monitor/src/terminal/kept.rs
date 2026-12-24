@@ -72,6 +72,13 @@ impl Terminal {
         }
     }
 
+    /// The view that typed for this session shows it no longer, and
+    /// another does (#1368): keys that still wait for a restoration are
+    /// forgotten, and reach no session.
+    pub(crate) fn forget_kept(&mut self) {
+        self.kept = None;
+    }
+
     /// Adds `bytes` to one end of what is kept for the control period held.
     /// Bytes past the bound are not kept, and the error slot says so.
     fn keep(&mut self, bytes: &[u8], end: fn(&mut Kept) -> &mut Vec<u8>) {

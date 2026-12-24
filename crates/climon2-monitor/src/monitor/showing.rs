@@ -5,10 +5,11 @@
 //! Every way of leaving one goes through [`Monitor::let_go`].
 //!
 //! A session has one holder at most. One that another holder shows is
-//! read instead while it is not connected (`reading`, #1315), and refused
-//! for now while it is: what holders of one session do about it is decided
-//! (#239, #1137) and built by #1368 and #1369, which change these two
-//! functions and nothing else that selects.
+//! read instead while it is not connected (`reading`, #1315). While it is
+//! connected, its user's choice takes it from that holder (`sharing`,
+//! #1368), and anything else is refused: an automatic return, a fall and
+//! initial selection. What a return does about it is decided (#239,
+//! #1137) and built by #1369.
 use super::*;
 
 impl Monitor {
@@ -19,7 +20,9 @@ impl Monitor {
     /// connected, or `holder` has parted: nothing changes for either
     /// holder, the session is sent nothing, and the consumer hears
     /// [`Event::Refused`]. Taking control is the caller's, once it is
-    /// shown, and only a connected session is ever taken.
+    /// shown, and only a connected session is ever taken. A choice of its
+    /// user's comes here through [`Monitor::take`], which takes a
+    /// connected session from the holder that shows it first.
     pub(super) fn show(&mut self, holder: HolderId, id: &SessionAt) -> bool {
         let shown = self.holders.showing(id);
         if shown == Some(holder) || self.reads_on(holder, id) {
@@ -49,7 +52,7 @@ impl Monitor {
     /// `holder` holds `id`, which nobody does. A view that joined starts at
     /// its newest row, wherever the view that held it before had scrolled;
     /// the one holder a monitor starts with finds it as it left it.
-    fn hold(&mut self, holder: HolderId, id: &SessionAt) {
+    pub(super) fn hold(&mut self, holder: HolderId, id: &SessionAt) {
         if let Some(record) = self.holders.get_mut(holder) {
             record.select(Some(id.clone()));
         }
@@ -65,12 +68,14 @@ impl Monitor {
     /// `holder` lets go of the session it shows, if it shows one: no
     /// session is taken back by itself after a reconnect (#505), and the
     /// session, if it held it, is no longer shown, so it is yielded (ADR
-    /// 0019); one it only read is not. The
+    /// 0019); one it only read is not. No view that lost the session to
+    /// this one is said to have had it taken any more. The
     /// control period it was shown under is remembered for an automatic
     /// return ([`Terminal::hidden`]).
     pub(super) fn let_go(&mut self, holder: HolderId) {
         let record = self.holders.get_mut(holder);
         if let Some(id) = record.and_then(|record| record.select(None)) {
+            self.holders.left(&id);
             self.hide(&id);
         }
     }
@@ -126,7 +131,7 @@ pub(super) mod tests {
     pub(in crate::monitor) struct OneView {
         pub(in crate::monitor) presence: Cell<Presence>,
         focused: Cell<bool>,
-        size: TerminalSize,
+        pub(in crate::monitor) size: Cell<TerminalSize>,
     }
 
     impl OneView {
@@ -134,7 +139,7 @@ pub(super) mod tests {
             Self {
                 presence: Cell::new(Presence::Viewed),
                 focused: Cell::new(true),
-                size,
+                size: Cell::new(size),
             }
         }
     }
@@ -153,7 +158,7 @@ pub(super) mod tests {
         }
 
         fn size(&self) -> Option<TerminalSize> {
-            Some(self.size)
+            Some(self.size.get())
         }
 
         fn fits(&self, _: &Toast) -> bool {
@@ -166,10 +171,10 @@ pub(super) mod tests {
     }
 
     /// A consumer with two views, and the sole holder's gone.
-    struct Two {
-        monitor: Monitor,
-        holders: [HolderId; 2],
-        views: Views,
+    pub(in crate::monitor) struct Two {
+        pub(in crate::monitor) monitor: Monitor,
+        pub(in crate::monitor) holders: [HolderId; 2],
+        pub(in crate::monitor) views: Views,
         _home: tempfile::TempDir,
     }
 
@@ -226,7 +231,7 @@ pub(super) mod tests {
         crate::clipboard::tests::epoch()
     }
 
-    fn two(returning: Returning) -> Two {
+    pub(in crate::monitor) fn two(returning: Returning) -> Two {
         let (home, mut monitor) = monitor();
         monitor.part(HolderId::SOLE);
         let holders = [monitor.join(returning), monitor.join(returning)];
@@ -241,40 +246,45 @@ pub(super) mod tests {
     }
 
     impl Two {
-        fn act(&mut self, view: usize, action: Action) -> Vec<Event> {
+        pub(in crate::monitor) fn act(&mut self, view: usize, action: Action) -> Vec<Event> {
             let holder = self.holders[view];
             self.monitor.act_for(holder, action, now(), &self.views)
         }
 
-        fn chooses(&mut self, view: usize, at: &SessionAt) -> Vec<Event> {
+        pub(in crate::monitor) fn chooses(&mut self, view: usize, at: &SessionAt) -> Vec<Event> {
             self.act(view, Action::Choose(Choice::Select(at.clone())))
         }
 
-        fn returns(&mut self, view: usize, at: &SessionAt) -> Vec<Event> {
+        pub(in crate::monitor) fn returns(&mut self, view: usize, at: &SessionAt) -> Vec<Event> {
             self.act(view, Action::Choose(Choice::Return(at.clone())))
         }
 
-        fn selected(&self, view: usize) -> Option<&SessionAt> {
+        pub(in crate::monitor) fn selected(&self, view: usize) -> Option<&SessionAt> {
             self.monitor.selected_for(self.holders[view])
         }
 
-        fn asked(&mut self) -> Vec<(SessionAt, Request)> {
+        pub(in crate::monitor) fn asked(&mut self) -> Vec<(SessionAt, Request)> {
             asked(&mut self.monitor)
         }
 
         /// `at`'s client says `presentation`.
-        fn hears(&mut self, at: &SessionAt, presentation: Presentation) {
+        pub(in crate::monitor) fn hears(&mut self, at: &SessionAt, presentation: Presentation) {
             let event = ClientEvent::Presentation(presentation);
             self.monitor.report(at, event, AT, &self.views);
         }
 
-        fn accepted(&mut self, at: &SessionAt, request: Request) {
+        pub(in crate::monitor) fn accepted(&mut self, at: &SessionAt, request: Request) {
             self.hears(at, Presentation::Answered(request, Ok(())));
         }
 
         /// The Acquire asked for `at` is granted in `period`, its
         /// restoration shows `text` and is ready, and it is painted.
-        fn controls(&mut self, at: &SessionAt, period: u64, text: &str) -> Authority {
+        pub(in crate::monitor) fn controls(
+            &mut self,
+            at: &SessionAt,
+            period: u64,
+            text: &str,
+        ) -> Authority {
             let held = authority(period);
             let geometry = climon2_vt::Geometry::for_host(GEOMETRY.0, GEOMETRY.1).unwrap();
             self.hears(at, Presentation::Viewable);
@@ -289,14 +299,14 @@ pub(super) mod tests {
             held
         }
 
-        fn frame(&mut self) -> Vec<Event> {
+        pub(in crate::monitor) fn frame(&mut self) -> Vec<Event> {
             self.monitor.frame(now(), &self.views);
             self.monitor.painted(&self.views)
         }
 
         /// The two views show Alpha and Beta, controlled in periods 4
         /// and 9, and everything asked for that was taken in.
-        fn showing(&mut self) -> [SessionAt; 2] {
+        pub(in crate::monitor) fn showing(&mut self) -> [SessionAt; 2] {
             let each = [1, 2].map(|last| discovered(&mut self.monitor, last));
             for (view, at) in each.iter().enumerate() {
                 self.chooses(view, at);
@@ -675,11 +685,12 @@ pub(super) mod tests {
         }
     }
 
-    /// #1314: a session another holder shows is refused to an explicit
-    /// choice, the attention jump and an automatic return. Neither holder
-    /// changes, the session is sent nothing, and the consumer is told.
+    /// #1314: a session another holder shows is refused to an automatic
+    /// return. Neither holder changes, the session is sent nothing, and the
+    /// consumer is told. A choice of its user's takes it (`sharing`,
+    /// #1368).
     #[test]
-    fn a_session_another_holder_shows_is_refused_to_a_choice_and_a_return() {
+    fn a_session_another_holder_shows_is_refused_to_a_return() {
         let mut two = two(Returning::Retake);
         let [alpha, beta] = two.showing();
         for at in [&alpha, &beta] {
@@ -687,27 +698,13 @@ pub(super) mod tests {
             two.accepted(at, Request::Focus(held, true));
             two.accepted(at, Request::Viewing(held, true));
         }
-        let status = registry::Status {
-            state: registry::State::NeedsAttention,
-            changed: AT,
-            episode: Some(1),
-        };
-        let needs = ClientEvent::Report(Report::Status(status));
-        two.monitor.report(&alpha, needs, AT, &two.views);
         two.frame();
         two.asked();
-        let ways = [
-            Choice::Select(alpha.clone()),
-            Choice::Return(alpha.clone()),
-            Choice::Jump,
-        ];
-        for way in ways {
-            let events = two.act(1, Action::Choose(way.clone()));
-            assert_eq!(events, [refused(&two, &alpha)], "{way:?}");
-            unmoved(&mut two, &alpha);
-            assert_eq!(two.selected(1), Some(&beta), "{way:?}");
-            assert_eq!(two.monitor.control(&beta), Control::Controlling);
-        }
+        let events = two.returns(1, &alpha);
+        assert_eq!(events, [refused(&two, &alpha)]);
+        unmoved(&mut two, &alpha);
+        assert_eq!(two.selected(1), Some(&beta));
+        assert_eq!(two.monitor.control(&beta), Control::Controlling);
     }
 
     /// #1314: a selection that falls to a session another holder shows, as

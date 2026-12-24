@@ -45,10 +45,12 @@ function worded(selection: Selection | undefined): string {
 
 /**
  * What is wrong with the session of `selection`, if something is. What is
- * said in the place of a session that is too large is said there.
+ * said in the place of a session is said there: that it is shown elsewhere,
+ * with which nothing is wrong, or that it is too large.
  */
 function wrong(selection: Selection | undefined): string | null | undefined {
-  return selection?.view === "too_large" ? null : selection?.message;
+  const instead = selection?.view === "placeholder" || selection?.view === "too_large";
+  return instead ? null : selection?.message;
 }
 
 /** What the header says now. */

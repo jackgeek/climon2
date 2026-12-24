@@ -103,6 +103,8 @@ pub(crate) struct Pasted {
 pub(crate) enum Request {
     /// `session_select` for this session reference.
     Select(String),
+    /// `session_take_control` for this session reference.
+    TakeControl(String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
 }
@@ -189,8 +191,8 @@ struct Slot {
     gone: bool,
     /// The newest `selection` message.
     selection: String,
-    /// The answer to its `session_select` or its `paste`, until the loop
-    /// takes it.
+    /// The answer to its `session_select`, `session_take_control` or
+    /// `paste`, until the loop takes it.
     answer: Option<Answer>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
@@ -334,7 +336,8 @@ impl Exchange {
         self.with(view, |slot| slot.selection = selection);
     }
 
-    /// The `session_select` or the `paste` of `view` came to `answer`.
+    /// The `session_select`, `session_take_control` or `paste` of `view`
+    /// came to `answer`.
     pub(crate) fn answer(&self, view: Viewing, answer: Answer) {
         self.with(view, |slot| slot.answer = Some(answer));
     }
@@ -357,6 +360,13 @@ impl Exchange {
                 restoration: show.restoration.len(),
             });
         });
+    }
+
+    /// `view` has no picture of a session any more, because another web
+    /// view took its session or its user chose another: nothing of the
+    /// session that still waited for it is sent.
+    pub(crate) fn withdraw(&self, view: Viewing) {
+        self.with(view, Slot::drop_waiting);
     }
 
     /// `bytes` follow what `view` was shown. When more would wait behind
@@ -408,8 +418,8 @@ impl Line {
         selection.unwrap_or_else(|| NO_SELECTION.to_owned())
     }
 
-    /// The answer to the web view's `session_select` or `paste`, once it is
-    /// there.
+    /// The answer to the web view's `session_select`,
+    /// `session_take_control` or `paste`, once it is there.
     pub(crate) fn answer(&self) -> Option<Answer> {
         self.exchange.with(self.view, |slot| slot.answer.take())?
     }
@@ -646,6 +656,35 @@ pub(crate) mod tests {
             restoration: 0,
         };
         assert_eq!(said(&line), [shown]);
+    }
+
+    /// WSEL-01: a web view that has no picture of a session any more is
+    /// sent nothing of what still waited for it, the `show`, what is left
+    /// of the restoration and what followed. It is not behind by it, and
+    /// its next `show` is said as any other.
+    #[test]
+    fn wsel_01_nothing_that_waited_is_said_to_a_web_view_without_a_picture() {
+        let exchange = Exchange::default();
+        let line = exchange.line(VIEWED);
+        let other = exchange.line(VIEWED);
+        exchange.asked();
+        for said_first in [0, 1, 2] {
+            exchange.show(line.view, show(1, b"restored"));
+            exchange.show(other.view, show(1, b"its own"));
+            assert!(!exchange.live(line.view, b"followed"));
+            for _ in 0..said_first {
+                assert!(line.next(ANY).is_some());
+            }
+            exchange.withdraw(line.view);
+            assert!(!line.waits(ANY), "after {said_first}");
+            assert_eq!(said(&line), [], "after {said_first}");
+            line.resumes();
+            assert_eq!(exchange.asked()[0].asks, [], "it is not behind");
+            assert_eq!(said(&other).len(), 2, "another web view's waits on");
+        }
+        exchange.show(line.view, show(2, b"again"));
+        assert!(!exchange.live(line.view, b"live"));
+        assert_eq!(said(&line).len(), 3);
     }
 
     /// Bytes that follow a few at a time fill up messages of the

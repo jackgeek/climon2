@@ -35,6 +35,11 @@
 //!   or of the same size again, begins anew: input for an older `show` is
 //!   dropped and reaches no session.
 //!
+//! One web view at a time shows a session (`shared`). A web view whose
+//! session another web view took has no screen from that moment: nothing
+//! of the session that waited for it is sent, and nothing it sends reaches
+//! a session.
+//!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
 use crate::{
@@ -145,7 +150,8 @@ pub(super) trait Sessions {
 
     /// `holder` takes control of the session it selected, which shows the
     /// placeholder: its user chose the session, and it could not be taken
-    /// at that moment.
+    /// at that moment, or its user asks for it on the take control screen.
+    /// Asked where there is no placeholder, it changes nothing.
     fn take(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
 
     /// The size that `holder` reports changed.
@@ -604,21 +610,45 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// One turn of the library's thread: does what the web views asked on
     /// `exchange`, steps the monitor, and leaves there what each web view
-    /// is told and draws.
+    /// is told and draws. A web view that has no picture of its session
+    /// any more lets go of it before anyone hears what the sessions said
+    /// ([`Self::releases`]).
     pub(super) fn turn<S: Sessions<Holder = H>>(&mut self, sessions: &mut S, exchange: &Exchange) {
         for asked in exchange.asked() {
             self.asked(asked, sessions, exchange);
         }
         sessions.step(self);
-        for heard in sessions.heard() {
-            self.hears(&heard, exchange);
-        }
         let views = self
             .views
             .iter()
             .map(|(view, viewer)| (*view, viewer.holder));
-        for view in views.collect::<Vec<_>>() {
+        let views = views.collect::<Vec<_>>();
+        for (view, holder) in &views {
+            self.honours(*view, *holder, sessions);
+        }
+        self.releases(sessions, exchange);
+        for heard in sessions.heard() {
+            self.hears(&heard, exchange);
+        }
+        for view in views {
             self.settles(view, sessions, exchange);
+        }
+    }
+
+    /// Each web view lets go of a screen that is no picture of how its
+    /// session stands now ([`Viewer::keeps`]), and one with no screen is
+    /// sent nothing that still waited for it. This is done whenever a
+    /// session may have passed from one web view to another, before
+    /// anything else is judged or handed on: what the web view that lost
+    /// it typed reaches no session, and it is handed no byte more.
+    pub(super) fn releases<S: Sessions<Holder = H>>(&mut self, sessions: &S, exchange: &Exchange) {
+        for (view, viewer) in &mut self.views {
+            let standing = sessions.standing(viewer.holder);
+            viewer.selected.clone_from(&standing.session);
+            viewer.keeps(&standing);
+            if viewer.screen.is_none() {
+                exchange.withdraw(*view);
+            }
         }
     }
 
@@ -657,6 +687,7 @@ impl<H: Copy + Eq> Viewers<H> {
             Ask::Report(report) => self.reported(view, holder, report, sessions),
             Ask::Request(request) => {
                 let answer = self.requested(view, holder, request, sessions);
+                self.releases(sessions, exchange);
                 exchange.answer(view, answer);
             }
             Ask::Typed(typed) => self.typed(view, holder, typed, sessions),
@@ -675,6 +706,7 @@ impl<H: Copy + Eq> Viewers<H> {
     ) -> Answer {
         match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
+            Request::TakeControl(session) => self.takes_control(view, holder, &session, sessions),
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
         }
     }
@@ -712,7 +744,8 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// The user of the web view `view`, the library's `holder`, chose
     /// `session`. When the library has it so, what the web view drew is
-    /// of no use any more.
+    /// of no use any more, and control is taken at once where the session
+    /// shows the placeholder.
     fn selected<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -721,9 +754,28 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
     ) -> Answer {
         let answer = sessions.select(holder, session, self);
-        let chosen = self.views.get_mut(&view).filter(|_| answer.is_ok());
-        chosen.into_iter().for_each(Viewer::chose);
+        if answer.is_ok() {
+            let chosen = self.views.get_mut(&view);
+            chosen.into_iter().for_each(Viewer::chose);
+            self.outranks(view, session);
+            // How the choice stands is judged now: once it needs nothing
+            // more it is over, whatever becomes of the session later in
+            // this turn.
+            self.honours(view, holder, sessions);
+        }
         answer
+    }
+
+    /// The user of `view` chose `session`, or asked for control of it.
+    /// That is the last word on who shows it: the choice of any other web
+    /// view that still waited to take that session is over, so no web
+    /// view takes a session back by a choice made before another's.
+    pub(super) fn outranks(&mut self, view: Viewing, session: &str) {
+        let others = self.views.iter_mut().filter(|(other, _)| **other != view);
+        for (_, viewer) in others {
+            let waits = viewer.selected.as_deref() == Some(session);
+            viewer.choosing = viewer.choosing && !waits;
+        }
     }
 
     /// The user of the web view `view`, the library's `holder`, pasted
@@ -792,14 +844,16 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
-    /// When the library said that a session could not take input, each web
-    /// view that selected that session is told so.
+    /// When the library said that a session could not take input, the web
+    /// view that shows that session is told so: it has a picture of it. One
+    /// that selected the session and lost it to another typed none of it.
     fn unsent(&self, heard: &Heard, exchange: &Exchange) {
         let Heard::Unsent(session) = heard else {
             return;
         };
         for (view, viewer) in &self.views {
-            if viewer.selected.as_ref() == Some(session) {
+            let screen = viewer.screen.as_ref();
+            if screen.is_some_and(|screen| screen.session == *session) {
                 exchange.discards(*view);
             }
         }
@@ -824,14 +878,11 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) {
-        self.honours(view, holder, sessions);
         let standing = sessions.standing(holder);
         let budget = self.budget;
         let Some(viewer) = self.views.get_mut(&view) else {
             return;
         };
-        viewer.selected.clone_from(&standing.session);
-        viewer.keeps(&standing);
         if let Some(period) = viewer.owed(&standing) {
             let restored = sessions.restoration(holder, budget);
             let show = viewer.restored(&standing, period, restored);
@@ -845,7 +896,7 @@ impl<H: Copy + Eq> Viewers<H> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     // WTERM-04 and WTERM-02 of the web monitor acceptance documents, in the
     // crate: what a web view draws and what of its input reaches a session,
     // against a monitor library that the test plays. Each expectation is
@@ -856,36 +907,47 @@ mod tests {
     use crate::showing::{Line, Said, tests::VIEWED};
     use serde_json::json;
 
-    const SESSION: &str = "0b7c";
-    const OTHER: &str = "0b7d";
+    pub(in crate::library) const SESSION: &str = "0b7c";
+    pub(in crate::library) const OTHER: &str = "0b7d";
     /// The size of [`VIEWED`].
-    const SIZE: (u16, u16) = (80, 24);
-    const BUDGET: usize = 4096;
+    pub(in crate::library) const SIZE: (u16, u16) = (80, 24);
+    pub(in crate::library) const BUDGET: usize = 4096;
 
     /// The monitor library, as a test plays it.
     #[derive(Default)]
-    struct Played {
-        joined: u32,
+    pub(in crate::library) struct Played {
+        pub(in crate::library) joined: u32,
         /// Everything that was asked of it, in order.
-        log: Vec<String>,
-        stands: BTreeMap<u32, Standing>,
-        restores: BTreeMap<u32, Result<Restored, Unrestored>>,
-        heard: Vec<Heard>,
+        pub(in crate::library) log: Vec<String>,
+        pub(in crate::library) stands: BTreeMap<u32, Standing>,
+        pub(in crate::library) restores: BTreeMap<u32, Result<Restored, Unrestored>>,
+        pub(in crate::library) heard: Vec<Heard>,
         /// What the next `select` is refused with.
-        refuses: Option<Code>,
+        pub(in crate::library) refuses: Option<Code>,
         /// How the web views presented their sessions each time the library
         /// was told that one of them drew its picture whole.
-        seen: Vec<String>,
+        pub(in crate::library) seen: Vec<String>,
+        /// How holders stand from each next choice or take on, in turn:
+        /// the sessions that pass between web views by it.
+        pub(in crate::library) passes: std::collections::VecDeque<Vec<(u32, Standing)>>,
+        /// How these holders stand from the next step of the monitor on.
+        pub(in crate::library) steps: Vec<(u32, Standing)>,
     }
 
     impl Played {
-        fn asked(&mut self) -> Vec<String> {
+        pub(in crate::library) fn asked(&mut self) -> Vec<String> {
             std::mem::take(&mut self.log)
+        }
+
+        /// The sessions pass as the test said they do by this choice.
+        fn passed(&mut self) {
+            let pass = self.passes.pop_front();
+            self.stands.extend(pass.unwrap_or_default());
         }
     }
 
     /// What `views` answer the library for `holder`, as it is when asked.
-    fn answered(views: &Viewers<u32>, holder: u32) -> String {
+    pub(in crate::library) fn answered(views: &Viewers<u32>, holder: u32) -> String {
         let mut viewers = views.views.values();
         let viewer = viewers.find(|viewer| viewer.holder == holder).unwrap();
         format!(
@@ -913,12 +975,16 @@ mod tests {
             self.log.push(format!("select {holder} {session}"));
             match self.refuses.take() {
                 Some(code) => Err(Refusal { code, text: None }),
-                None => Ok(()),
+                None => {
+                    self.passed();
+                    Ok(())
+                }
             }
         }
 
         fn take(&mut self, holder: u32, _: &Viewers<u32>) {
             self.log.push(format!("take {holder}"));
+            self.passed();
         }
 
         fn resize(&mut self, holder: u32, views: &Viewers<u32>) {
@@ -942,7 +1008,9 @@ mod tests {
             }
         }
 
-        fn step(&mut self, _: &Viewers<u32>) {}
+        fn step(&mut self, _: &Viewers<u32>) {
+            self.stands.extend(std::mem::take(&mut self.steps));
+        }
 
         fn seen(&mut self, views: &Viewers<u32>) {
             let seen: Vec<_> = views.views.values().map(Viewer::presence).collect();
@@ -967,15 +1035,15 @@ mod tests {
     }
 
     /// A web monitor with one web view, which said `hello` as [`VIEWED`].
-    struct Shown {
-        played: Played,
-        views: Viewers<u32>,
-        exchange: Exchange,
-        line: Line,
+    pub(in crate::library) struct Shown {
+        pub(in crate::library) played: Played,
+        pub(in crate::library) views: Viewers<u32>,
+        pub(in crate::library) exchange: Exchange,
+        pub(in crate::library) line: Line,
     }
 
     /// A session that this web monitor controls in `period`.
-    fn controlled(session: &str, period: Period) -> Standing {
+    pub(in crate::library) fn controlled(session: &str, period: Period) -> Standing {
         Standing {
             session: Some(session.to_owned()),
             view: "live",
@@ -986,7 +1054,10 @@ mod tests {
         }
     }
 
-    fn restored(size: (u16, u16), bytes: &[u8]) -> Result<Restored, Unrestored> {
+    pub(in crate::library) fn restored(
+        size: (u16, u16),
+        bytes: &[u8],
+    ) -> Result<Restored, Unrestored> {
         Ok(Restored {
             size,
             bytes: bytes.to_vec(),
@@ -994,7 +1065,7 @@ mod tests {
         })
     }
 
-    fn keys(restoration: u32, bytes: &str) -> Ask {
+    pub(in crate::library) fn keys(restoration: u32, bytes: &str) -> Ask {
         Ask::Typed(Typed {
             restoration,
             kind: Kind::Keys,
@@ -1002,7 +1073,7 @@ mod tests {
         })
     }
 
-    fn pointer(restoration: u32, bytes: &str) -> Ask {
+    pub(in crate::library) fn pointer(restoration: u32, bytes: &str) -> Ask {
         Ask::Typed(Typed {
             restoration,
             kind: Kind::Pointer,
@@ -1011,7 +1082,7 @@ mod tests {
     }
 
     impl Shown {
-        fn new() -> Self {
+        pub(in crate::library) fn new() -> Self {
             let exchange = Exchange::default();
             let line = exchange.line(VIEWED);
             let mut shown = Self {
@@ -1028,13 +1099,16 @@ mod tests {
             shown
         }
 
-        fn turn(&mut self) {
+        pub(in crate::library) fn turn(&mut self) {
             self.views.turn(&mut self.played, &self.exchange);
         }
 
         /// The web view asks `asks`, and a turn does them. What was asked of
         /// the library by it.
-        fn asks(&mut self, asks: impl IntoIterator<Item = Ask>) -> Vec<String> {
+        pub(in crate::library) fn asks(
+            &mut self,
+            asks: impl IntoIterator<Item = Ask>,
+        ) -> Vec<String> {
             asks.into_iter().for_each(|ask| self.line.ask(ask));
             self.turn();
             self.played.asked()
@@ -1042,7 +1116,7 @@ mod tests {
 
         /// Everything that waits for the web view of its session: each `show`
         /// as its message, and the bytes after it as text.
-        fn said(&self) -> Vec<String> {
+        pub(in crate::library) fn said(&self) -> Vec<String> {
             let said = std::iter::from_fn(|| self.line.next(usize::MAX));
             said.map(|said| match said {
                 Said::Show { message, .. } => message,
@@ -1053,7 +1127,13 @@ mod tests {
 
         /// The session `session` is controlled in `period` and restores at
         /// `size` to `bytes`.
-        fn stands(&mut self, session: &str, period: Period, size: (u16, u16), bytes: &str) {
+        pub(in crate::library) fn stands(
+            &mut self,
+            session: &str,
+            period: Period,
+            size: (u16, u16),
+            bytes: &str,
+        ) {
             self.played.stands.insert(1, controlled(session, period));
             self.played
                 .restores
@@ -1062,7 +1142,7 @@ mod tests {
 
         /// The web view chose [`SESSION`], which is controlled and restored at
         /// its size, and it was sent the `show` with the number 1.
-        fn selected() -> Self {
+        pub(in crate::library) fn selected() -> Self {
             let mut shown = Self::new();
             assert_eq!(
                 shown.asks([Ask::Request(Request::Select(SESSION.to_owned()))]),
@@ -1080,7 +1160,7 @@ mod tests {
         }
 
         /// The same, and the web view drew the restoration whole.
-        fn painted() -> Self {
+        pub(in crate::library) fn painted() -> Self {
             let mut shown = Self::selected();
             assert_eq!(shown.asks([Ask::Drew(Drew::Whole(1))]), [""; 0]);
             // The library heard at once that the session is seen.
@@ -1089,7 +1169,7 @@ mod tests {
         }
 
         /// The size the web view reports changes to `size`.
-        fn resizes(&mut self, size: (u16, u16)) -> Vec<String> {
+        pub(in crate::library) fn resizes(&mut self, size: (u16, u16)) -> Vec<String> {
             let report = Report {
                 size: Some(size),
                 ..VIEWED
@@ -1099,7 +1179,7 @@ mod tests {
 
         /// The library says that the last restoration of `session` is one no
         /// more, and a turn hears it.
-        fn superseded(&mut self, session: &str) -> Vec<String> {
+        pub(in crate::library) fn superseded(&mut self, session: &str) -> Vec<String> {
             self.played
                 .heard
                 .push(Heard::Superseded(session.to_owned()));
@@ -1108,7 +1188,7 @@ mod tests {
         }
 
         /// Its session writes a byte more than may wait for the web view.
-        fn falls_behind(&mut self) {
+        pub(in crate::library) fn falls_behind(&mut self) {
             let bytes = vec![b'x'; (1 << 20) + 1];
             self.played
                 .heard
@@ -1117,19 +1197,23 @@ mod tests {
         }
 
         /// It draws again after that.
-        fn draws_again(&mut self) {
+        pub(in crate::library) fn draws_again(&mut self) {
             self.line.resumes();
             self.turn();
             self.played.asked();
         }
 
-        fn presence(&self) -> Presence {
+        pub(in crate::library) fn presence(&self) -> Presence {
             self.views.views.values().next().unwrap().presence()
         }
     }
 
     /// The `show` message of the protocol.
-    fn show(restoration: u32, session: &str, (columns, rows): (u16, u16)) -> String {
+    pub(in crate::library) fn show(
+        restoration: u32,
+        session: &str,
+        (columns, rows): (u16, u16),
+    ) -> String {
         let show = json!({
             "type": "show", "restoration": restoration, "session": session,
             "columns": columns, "rows": rows,
@@ -1137,7 +1221,7 @@ mod tests {
         show.to_string()
     }
 
-    fn selection(line: &Line) -> Value {
+    pub(in crate::library) fn selection(line: &Line) -> Value {
         serde_json::from_str(&line.selection()).unwrap()
     }
 
