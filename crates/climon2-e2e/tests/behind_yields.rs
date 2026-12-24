@@ -122,13 +122,19 @@ fn controlled() -> Value {
 
 /// In a test build, moves the still `clock` of the relay in the home
 /// `relay` until the `nth` stream of `flood` has fallen behind, at the
-/// millisecond its events have waited for credit for three quarters of
-/// `deadlines.delivery_stall_ms` ([`falls_behind_again`]). Then, and
-/// against a release archive in real time, waits until the relay has ended
-/// that stream: it has left the session by then.
-fn left_behind(relay: &Package, clock: Option<&StillClock>, flood: &str, nth: usize) {
+/// millisecond its events have waited three quarters of
+/// `deadlines.delivery_stall_ms` in a wait that lasts with such a `reader`
+/// ([`falls_behind_again`]). Then, and against a release archive in real
+/// time, waits until the relay has ended that stream: it has left the
+/// session by then.
+fn left_behind(
+    relay: &Package,
+    clock: Option<&StillClock>,
+    (flood, nth): (&str, usize),
+    reader: Reader,
+) {
     if let Some(clock) = clock {
-        falls_behind_again(relay, clock, (flood, nth), Reader::Reads);
+        falls_behind_again(relay, clock, (flood, nth), reader);
     }
     let ended = format!("session stream ended session={flood} ");
     says(relay, "relay-", &ended, nth);
@@ -145,11 +151,9 @@ fn local_process(package: &Package) -> Pid {
 /// controls Flood. A local monitor on the relay's machine shows Other, so
 /// its connection to Flood is a passive one. Both monitors are then
 /// stopped: the hub monitor reads nothing and grants no credit, as over a
-/// link that carries nothing. Its event queue is the least a monitor may
-/// have, 16 KiB, which the sockets take whole, so the stream's events wait
-/// for credit in the end, not for a socket nobody reads. The local monitor
-/// can do nothing about what the session daemon makes of its connection.
-/// Flood floods, and its stream falls behind.
+/// link that carries nothing, and the local monitor can do nothing about
+/// what the session daemon makes of its connection. Flood floods, and its
+/// stream falls behind.
 ///
 /// The relay yields Flood before it leaves it, so the session daemon
 /// promotes nobody: Flood has no attachment and no controller. A relay
@@ -172,12 +176,7 @@ fn lim_15_a_controlled_stream_that_falls_behind_is_yielded_before_it_is_left() {
     state_is(&relay.package, &flooded, &free());
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
-    let least = json!({"limits": {
-        "payload": {"wire_frame_bytes": 16_384, "metadata_record_bytes": 4096},
-        "queues": {"event_bytes": 16_384, "progress_bytes": 8192},
-        "transfer": {"chunk_bytes": 4096},
-    }});
-    let mut monitor = hub_monitor_in(&hub, least, &links.monitor());
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     enter(&mut monitor, "Flood");
     state_is(&relay.package, &flooded, &controlled());
 
@@ -186,7 +185,12 @@ fn lim_15_a_controlled_stream_that_falls_behind_is_yielded_before_it_is_left() {
         kill(process, Signal::SIGSTOP).unwrap();
     }
     flood(&relay, 0);
-    left_behind(&relay.package, links.relay_clock(), &flooded, 1);
+    left_behind(
+        &relay.package,
+        links.relay_clock(),
+        (&flooded, 1),
+        Reader::Stalls,
+    );
     state_is(&relay.package, &flooded, &free());
     assert_eq!(times(&relay.package, "relay-", YIELDED), 1);
 
@@ -340,7 +344,7 @@ fn starved(
     let nth = usize::try_from(generation).unwrap();
     let package = &link.1.package;
     thread::scope(|scope| {
-        scope.spawn(move || left_behind(package, clock, flooded, nth));
+        scope.spawn(move || left_behind(package, clock, (flooded, nth), Reader::Reads));
         stand_in(link, (session, generation), listed, (control, nth - 1))
     })
 }
@@ -666,7 +670,12 @@ fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_contro
 
     let before = retaking.scheduled();
     flood(&relay, 0);
-    left_behind(&relay.package, links.relay_clock(), &flooded, 1);
+    left_behind(
+        &relay.package,
+        links.relay_clock(),
+        (&flooded, 1),
+        Reader::Reads,
+    );
     state_is(&relay.package, &flooded, &free());
     assert_eq!(yields(), 1);
     retaking.reopens(before);
@@ -675,7 +684,12 @@ fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_contro
 
     let before = retaking.scheduled();
     flood(&relay, 1);
-    left_behind(&relay.package, links.relay_clock(), &flooded, 2);
+    left_behind(
+        &relay.package,
+        links.relay_clock(),
+        (&flooded, 2),
+        Reader::Reads,
+    );
     state_is(&relay.package, &flooded, &free());
     assert_eq!(yields(), 2);
     enter(&mut local, "Flood");
