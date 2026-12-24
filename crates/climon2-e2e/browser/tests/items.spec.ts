@@ -86,7 +86,7 @@ test("WUI-07: unset, each layout shows its default items in order @all", async (
   expect(await texts(page, STRIP)).toEqual(["No session selected"]);
 });
 
-test("WUI-07: an empty list hides all seven, and no way to the sessions with them @all", async ({ page, web }) => {
+test("WUI-07: an empty list hides all seven, but no way to the sessions with them @all", async ({ page, web }) => {
   const wrong = selection({ control: "not_controlling", message: "Connection lost" });
   await fed(page, web, [setup([], []), { ...PREFERENCES, sidebar: "closed" }, session(), wrong]);
   await resizeWindow(page, 1200, 600);
@@ -193,9 +193,8 @@ test("WUI-07: a text that is written from the right is cut at its end", async ({
   const list = [{ item: "label", width: 100 }];
   await fed(page, web, [setup(list), PREFERENCES, session({ name: "שלום", title: "עולם ".repeat(20) }), selection()]);
   await resizeWindow(page, 1200, 600);
+  expect(await drawn(page, HEADER)).toMatchObject([{ width: 100, cut: true }]);
   const text = page.locator("#label bdi");
-  await expect(text).toHaveCSS("direction", "rtl");
-  await expect(text).toHaveCSS("text-overflow", "ellipsis");
   // Its beginning, at the right, is in sight.
   const first = await text.evaluate((text) => {
     const range = document.createRange();
