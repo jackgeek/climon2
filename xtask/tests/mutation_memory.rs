@@ -20,7 +20,8 @@ use std::{
 /// `MUTATION_MEMORY_HELD` lists, by the MiB each holds, and waits until all hold it. A
 /// process listed after `apart` has a session of its own and a parent that has exited, as
 /// `climon2-daemon` has. Then the run passes where `MUTATION_MEMORY_END` is `pass`, and
-/// otherwise waits forever, as only the runner may end it. `held` gets each process's ID.
+/// otherwise waits forever, as only the runner may end it. `held` gets each process's ID
+/// before it holds anything, as the runner may end it as soon as it does.
 const CARGO: &str = r#"
 import os
 from pathlib import Path
@@ -30,9 +31,9 @@ import sys
 
 HOLD = """
 import os, signal, sys
-memory = b"x" * (int(sys.argv[1]) << 20)
 with open("held", "a") as file:
     file.write(f"{os.getpid()}\\n")
+memory = b"x" * (int(sys.argv[1]) << 20)
 print("holding", flush=True)
 signal.pause()
 """
