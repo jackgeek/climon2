@@ -80,7 +80,7 @@ const MUTATION_LOAD_ROUNDS: &str = "5";
 const TICKET_MUTATION_LOAD_ROUNDS: &str = "1";
 /// A mutant's test run times out, counting as killed, after this multiple of the baseline run;
 /// each earlier test stage likewise after this multiple of its own baseline run.
-/// `tools/test-mutation.py` ends a mutant's whole run after this multiple of the suite's
+/// `tools/test-mutation.py` ends the tests of a mutant's run after this multiple of the suite's
 /// unloaded run, so that it, not the mutator, kills a hung run with every process the run
 /// started (#401).
 const MUTATION_TIMEOUT_FACTOR: &str = "10";
