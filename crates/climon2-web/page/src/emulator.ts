@@ -6,6 +6,13 @@
 // answers nothing: each question it would answer is dropped as it is read,
 // and so is what it says of the keyboard focus, which the web monitor hears
 // in a `report`.
+//
+// The web monitor sends text and cell control and nothing else. This is the
+// second layer behind it: given anything else all the same, it draws the
+// text around it and does no more. It takes up no string, so it tells no
+// title and makes no text a link, and it would open no link. As xterm.js
+// comes it performs no window operation, and it is given no addon that
+// copies, shows an image or finds addresses in text.
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import type { Screen } from "./showing";
@@ -30,8 +37,14 @@ const QUESTIONS = [
   { intermediates: "$", final: "p" },
   { prefix: "?", intermediates: "$", final: "p" },
 ];
-/** The operating-system commands that ask for a colour: of the palette, the text, the ground and the cursor. */
-const COLOURS = [4, 10, 11, 12];
+/**
+ * The operating-system commands that xterm.js has a use for. Each is dropped:
+ * a title (0 to 2), a link (8), and a colour, asked for or set (4, 10 to 12)
+ * or put back (104, 110 to 112). It has no use for any other string.
+ */
+const COMMANDS = [0, 1, 2, 4, 8, 10, 11, 12, 104, 110, 111, 112];
+/** What xterm.js asks before it opens a link. No text is one, and this opens nothing. */
+const NO_LINKS = { activate: () => {} };
 
 /** Ends whatever sequence or character the terminal is in the middle of. */
 const CANCEL = Uint8Array.of(0x18);
@@ -62,23 +75,24 @@ export class Emulator implements Screen {
       drawBoldTextInBrightColors: false,
       fontFamily: `${FONT}, monospace`,
       fontSize: FONT_SIZE,
+      linkHandler: NO_LINKS,
       scrollback: HISTORY,
       theme: { background: "#14161b" },
     });
     this.terminal.loadAddon(new Unicode11Addon());
     this.terminal.unicode.activeVersion = "11";
-    this.answersNothing();
+    this.drawsOnly();
     this.hears();
   }
 
-  private answersNothing(): void {
+  private drawsOnly(): void {
     const { parser } = this.terminal;
     const dropped = () => true;
     for (const question of QUESTIONS) {
       parser.registerCsiHandler(question, dropped);
     }
-    for (const colour of COLOURS) {
-      parser.registerOscHandler(colour, dropped);
+    for (const command of COMMANDS) {
+      parser.registerOscHandler(command, dropped);
     }
     parser.registerDcsHandler({ intermediates: "$", final: "q" }, dropped);
   }
