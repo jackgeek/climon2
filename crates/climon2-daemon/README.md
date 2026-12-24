@@ -539,9 +539,14 @@ exclusively from shared exact `waitpid`, never portable-pty waiting. After
 reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
 Metadata and the socket are then removed while connections stay open, the
 controller gets its release bytes, every attachment's control ends with
-Control revoked (`session_ending`), and final flushing is bounded
-to one further second. A receiver that
-never reads cannot be guaranteed delivery after this bound.
+Control revoked (`session_ending`), and the final flush
+(`src/session/final_flush.rs`) sends what is still queued. It ends once
+everything is written, once no client took any of it for one second, or
+after 30 seconds, so a client that is far behind but goes on reading still
+gets the end of the output and the command's result
+([#2136](https://github.com/jackgeek/climon2/issues/2136)). A receiver that
+stops reading for that second, or needs longer than the 30, cannot be
+guaranteed delivery.
 
 The leave policy applies after succession: while another attachment remains,
 or a passive registration is promoted, the session continues; after an
@@ -673,7 +678,8 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | An early exit held until the session ends: the held result's Command final, exactly once, to connections opened before and after the exit, whether the initial-attachment deadline, a Kill or a later attachment's Ready ends it ([#259](https://github.com/jackgeek/climon2/issues/259)) | `the_initial_deadline_publishes_a_held_result_to_every_monitor_once`, `a_kill_during_the_hold_publishes_the_held_result_to_every_monitor_once`, `an_attachment_confirming_ready_publishes_a_held_result_to_every_connection_once` |
 | SIGTERM after the command exited ([#1253](https://github.com/jackgeek/climon2/issues/1253)): it ends a session held for its first client at once, with no hang-up, also when the daemon had not yet seen the exit; an attached client still receives the last output and confirms Ready first | `sigterm_ends_at_once_a_session_held_for_its_first_client`, `sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen`, `sigterm_after_the_exit_leaves_an_attached_client_the_last_output` |
 | The session's end waits for the controller's Ready | `the_session_ends_only_after_its_controller_confirms_ready` |
-| The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants`; the unit tests `an_ending_session_finishes_at_its_deadline_or_once_drained` and `final_flushing_lasts_one_further_second` in `src/session.rs` check the drain decision and the one-second final-flush bound without wall-clock bounds |
+| The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants` |
+| The final flush ([#2136](https://github.com/jackgeek/climon2/issues/2136)): a client far behind as the session ends that goes on reading gets the rest and the result; one that takes nothing holds the daemon up for one second, not a millisecond longer; 30 seconds at most | `a_client_behind_as_the_session_ends_that_goes_on_reading_gets_the_end`, `a_client_behind_as_the_session_ends_that_reads_in_time_gets_the_end`, `a_client_that_reads_nothing_holds_an_ended_session_for_one_second`; the unit tests of `src/session/final_flush.rs` |
 | The hang-up grace after every unexpected departure (end of stream, connection-fatal error, repeated hello, SIGTERM, unread input), log privacy | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace` |
 | Joined Kills during the grace, probes seeing `terminating`, attaches refused | `a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_join_it`, `committed_termination_rejects_new_interactive_work_and_leave_still_works`, `a_known_result_reaches_later_opens_and_rejected_first_roles` |
 | Hanging up types nothing into the command's terminal (Linux GNU, ptrace) | `hanging_up_types_nothing_into_the_command_terminal` |

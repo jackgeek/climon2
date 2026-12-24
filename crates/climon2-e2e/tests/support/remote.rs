@@ -107,7 +107,7 @@ pub fn watched_without(package: &Package, title: &str, family: &Path) -> String 
 }
 
 /// [`kept`], its daemon given `more` test hooks too.
-fn kept_with(package: &Package, script: &str, more: &[(&str, &Path)]) -> String {
+pub fn kept_with(package: &Package, script: &str, more: &[(&str, &Path)]) -> String {
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
     let mut hooks = more.to_vec();

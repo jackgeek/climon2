@@ -717,6 +717,8 @@ Its connection, its attachment and its control period go on.
   Ready, so each one arrives whole before another begins.
 - A [Command final](event-command-final.md) waits until it has been
   restored, so it follows the session's last screen.
+- Once the session ended, what is still queued goes on arriving while it is
+  read, [for 30 seconds at most](event-command-final.md#implemented-behavior).
 - When no restoration ID is left, the connection ends instead.
 
 Frames never exceed the advertised 1,048,576 bytes in either direction: a

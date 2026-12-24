@@ -552,6 +552,7 @@ records every clipboard store it is asked for.
 | 6.1.11 host released (modes, termios) on detach, takeover, exit and kill | `installed_client_releases_the_host_on_every_ending` |
 | 6.1.12 interrupted paste closed once on takeover, socket loss and readiness change | `installed_interrupted_paste_is_closed_once_without_stale_payload` |
 | #2114: the interrupt key typed into a session more than 16 MiB ahead of its client arrives once, and the client keeps the session and its control: the monitor library, the terminal monitor, which quits with status 0 while behind and after, a relayed session and `c2 attach`; an ordinary session goes on as its only client falls behind | `behind.rs` |
+| #2136, test builds only: a session ends with exit 3 while the monitor library has 15 MiB of its output to read; the library goes on reading past the second a daemon waits for a client that reads nothing, and shows `Failed (exit 3)` and the last screen | `a_monitor_library_behind_as_its_session_ends_learns_how_it_ended` (`tests/behind.rs`) |
 | 6.1.13 large restoration complete, live output once and in order | `installed_large_restoration_is_complete_and_ordered` |
 | 6.1.14 wide and tall hosts present the session rectangle | `installed_wide_host_presents_the_session_rectangle`, `installed_tall_host_scrolls_the_session_rectangle` |
 | 6.1.15 `TERM`/`COLORTERM` overrides | `installed_generic_fixture_preserves_runtime_contract_and_log_privacy` (`tests/packaged.rs`) |

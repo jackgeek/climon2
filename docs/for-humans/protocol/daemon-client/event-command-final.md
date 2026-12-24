@@ -165,6 +165,13 @@ daemon never learns how the command ended, because its hang-up or the kill
 of what remained of the command's terminal session failed before it reaped
 the command, it sends no Command final: the streams end without one.
 
+The daemon stays after the session ended to send what is still queued,
+Command final included, until everything is written, until no client has
+taken any of it for one second, or for 30 seconds at most. A client that is
+behind but goes on reading so still receives Command final. One that stops
+reading for that second may not: its stream then ends without it, maybe
+within a frame ([#2136](https://github.com/jackgeek/climon2/issues/2136)).
+
 For the one monitor connection owed the session's
 [last screen](event-restoration-begin.md#last-screen), that screen's records
 come right before its Command final.

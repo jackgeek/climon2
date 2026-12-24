@@ -20,9 +20,10 @@ use climon2_core::{
     protocol::TerminalSize,
 };
 use climon2_monitor::{
-    Action, Choice, Clock, Consumer, Drive, Event, Inputs, Monitor, Presence, SessionAt, System,
-    Verdict, load,
+    Action, Choice, Clock, Consumer, Drive, Event, Inputs, Monitor, Presence, SessionAt,
+    SessionState, System, Verdict, load,
     toast::{Timings, Toast},
+    view::Screen,
 };
 use climon2_test_term::{Terminal, give_up, hook_clock::StillClock};
 use nix::{
@@ -40,8 +41,8 @@ use support::{
     library::archive,
     pair::{RelayHome, hub_monitor_in, pair, rename},
     remote::{
-        enter, finish, kept, local_monitor, ordinary_running, past_restoration, received_by,
-        sessions_until,
+        enter, finish, kept, kept_with, local_monitor, ordinary_running, past_restoration,
+        received_by, sessions_until,
     },
 };
 
@@ -240,6 +241,18 @@ impl Stepped {
         });
     }
 
+    /// Whether the selected session's canvas shows `text`.
+    fn shows(&self, text: &str) -> bool {
+        let rows = self.monitor.rows();
+        let session = self.monitor.session(&rows);
+        session.is_some_and(|session| {
+            session.canvas.painted().is_some_and(|view| {
+                let (Screen::Normal { rows, .. } | Screen::Alternate { rows }) = view.screen();
+                rows.iter().any(|row| row.text().contains(text))
+            })
+        })
+    }
+
     fn leave(mut self) {
         self.monitor.shut_down();
         give_up::wait_for("the monitor to leave", || {
@@ -295,6 +308,67 @@ fn a_key_typed_as_the_monitor_library_falls_behind_arrives_once() {
     held(&package, &id);
     watching.leave();
     finish(&package);
+}
+
+/// #2136: the command ends with exit 3 while the monitor library has yet to
+/// read 15 MiB of its output. It then reads on for longer than the second a
+/// daemon waits for a client that reads nothing, and learns how the command
+/// ended and what the screen last showed. The daemon's timers clock stands
+/// still but where the test moves it, each time to a millisecond before a
+/// second since the reading before.
+#[test]
+fn a_monitor_library_behind_as_its_session_ends_learns_how_it_ended() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let timers = StillClock::stopped(package.isolation.home().join("timers-clock"));
+    let script = "printf 'STARTED'; until [ -e \"$HOME/end\" ]; do sleep 0.05; done; \
+         for part in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
+         head -c 1048576 /dev/zero | tr '\\0' '\\r'; \
+         printf '\\033]2;part-%s.\\007' \"$part\"; done; \
+         printf '\\033[2J\\033[HTHE LAST SCREEN'; exit 3";
+    let hooks = [("CLIMON2_DAEMON_TIMERS_CLOCK", timers.file())];
+    kept_with(&package, script, &hooks);
+    let mut watching = Stepped::controlling(&package);
+    fs::write(package.isolation.home().join("end"), b"").unwrap();
+    flushing_at(&package, &timers, 0);
+    for second in 1..=4 {
+        flushing_at(&package, &timers, second * 999);
+        // Three more MiB, more than the client and its socket hold: the
+        // daemon wrote some of it at this reading of its clock.
+        let part = format!("part-{}.", second * 3);
+        give_up::wait_for(&part, || {
+            watching.round();
+            let rows = watching.monitor.rows();
+            rows[0].label.contains(&part).then_some(())
+        });
+    }
+    give_up::wait_for("the command's result", || {
+        watching.round();
+        let rows = watching.monitor.rows();
+        (rows[0].state == SessionState::FailedExit).then_some(())
+    });
+    assert_eq!(watching.monitor.rows()[0].status, "Failed (exit 3)");
+    give_up::wait_for("the last screen", || {
+        watching.round();
+        watching.shows("THE LAST SCREEN").then_some(())
+    });
+    watching.leave();
+}
+
+/// Sets the timers clock of `package`'s only daemon to `millis`, and waits
+/// until its ended session was still flushing then.
+fn flushing_at(package: &Package, timers: &StillClock, millis: u64) {
+    timers.set(millis);
+    let line = format!("test hook: final flush kept at {millis} ms on a clock standing still");
+    give_up::wait_for(&line, || {
+        let logged = |path: &std::path::PathBuf| {
+            path.file_name().unwrap() == "daemon.log"
+                && fs::read_to_string(path).unwrap_or_default().contains(&line)
+        };
+        package.logs().iter().any(logged).then_some(())
+    });
 }
 
 /// Waits until `monitor` controls the session `title`, whose live output

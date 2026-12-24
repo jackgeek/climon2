@@ -55,6 +55,10 @@ impl PendingFrame {
         }
     }
 
+    fn unsent(&self) -> usize {
+        self.bytes.len() - self.written
+    }
+
     /// What a queued frame holds against the output queue's bound until it
     /// is written whole or discarded: its allocation and its place in the
     /// queue, not only its bytes.
@@ -153,6 +157,12 @@ impl Connection {
     /// allocation and its place in the queue.
     pub fn queued_bytes(&self) -> usize {
         self.queued_bytes
+    }
+
+    /// The bytes of the queued frames not written yet: they shrink with
+    /// each write, also within a frame.
+    pub fn unsent(&self) -> usize {
+        self.outgoing.iter().map(PendingFrame::unsent).sum()
     }
 
     /// Whether the reader took none of its queued output for five seconds
@@ -508,6 +518,20 @@ mod tests {
         }
         assert_eq!(records.queued_bytes(), SIXTEEN_MIB);
         assert!(records.queue_bytes(Vec::new()).is_err());
+    }
+
+    /// #2136: what is unsent shrinks with each write, also one that takes
+    /// part of a frame. Nothing is written here, so no platform's socket
+    /// buffer decides how much a write takes.
+    #[test]
+    fn what_is_unsent_shrinks_within_a_frame() {
+        let (mut connection, _peer) = connection();
+        assert_eq!(connection.unsent(), 0);
+        connection.queue_bytes(vec![1; 10]).unwrap();
+        connection.queue_bytes(vec![1; 5]).unwrap();
+        assert_eq!(connection.unsent(), 15);
+        connection.outgoing[0].written = 4;
+        assert_eq!(connection.unsent(), 11);
     }
 
     /// LIM-01 (no-progress bound, on the turn clock): a reader with queued

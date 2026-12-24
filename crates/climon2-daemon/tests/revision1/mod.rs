@@ -6,6 +6,7 @@ mod annotations;
 mod behind;
 mod clipboard;
 mod ending;
+mod final_flush;
 mod idle;
 mod interactive;
 mod kept;

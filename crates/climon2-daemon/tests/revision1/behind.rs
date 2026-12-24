@@ -25,7 +25,7 @@ use std::{fs, num::NonZeroU32};
 /// Has the fixture print `mib` MiB as its flood number `flood`, and waits
 /// until it has written it all: the daemon has read all but what the
 /// terminal itself holds.
-fn flooded(session: &Session, flood: usize, mib: usize) {
+pub(super) fn flooded(session: &Session, flood: usize, mib: usize) {
     let home = session.directory.path();
     let staged = home.join("flood.new");
     fs::write(&staged, mib.to_string()).unwrap();
@@ -34,7 +34,7 @@ fn flooded(session: &Session, flood: usize, mib: usize) {
 }
 
 /// Sends `line` as Input under `attached`'s authority, and reads nothing.
-fn types_unread(attached: &mut Attached, line: &[u8]) {
+pub(super) fn types_unread(attached: &mut Attached, line: &[u8]) {
     let authority = attached.authority();
     attached.send(|request_id| {
         Input {
@@ -46,7 +46,7 @@ fn types_unread(attached: &mut Attached, line: &[u8]) {
     });
 }
 
-fn accepted(line: &[u8]) -> Outcome {
+pub(super) fn accepted(line: &[u8]) -> Outcome {
     let accepted_bytes = NonZeroU32::new(line.len() as u32).unwrap();
     Outcome::Ok(Success::InputAccepted { accepted_bytes })
 }
