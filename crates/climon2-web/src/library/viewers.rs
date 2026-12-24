@@ -35,6 +35,10 @@
 //!   or of the same size again, begins anew: input for an older `show` is
 //!   dropped and reaches no session.
 //!
+//! What was kept of a session that is not connected, or that ended, is
+//! drawn by the same rules, but for its size and that it takes no input
+//! (`history`).
+//!
 //! One web view at a time shows a session (`shared`). A web view whose
 //! session another web view took has no screen from that moment: nothing
 //! of the session that waited for it is sent, and nothing it sends reaches
@@ -42,6 +46,7 @@
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
+use super::history::Of;
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
@@ -76,12 +81,6 @@ pub(super) struct Standing {
 }
 
 impl Standing {
-    /// Whether what was made of its session in `period` still counts: the
-    /// session is in that control period, or is being restored.
-    fn keeps(&self, period: Period) -> bool {
-        self.restoring || self.period == Some(period)
-    }
-
     /// Whether a session that its user chose may still come to be taken:
     /// it is not connected yet, so nobody was asked for control of it.
     fn waits(&self) -> bool {
@@ -216,10 +215,9 @@ pub(super) trait Sessions {
     fn restoration(&mut self, holder: Self::Holder, budget: usize) -> Result<Restored, Unrestored>;
 }
 
-/// What one web view draws: the screen of its latest `show`.
 /// What comes after the restoration of a screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Course {
+pub(super) enum Course {
     /// What its session writes.
     Followed,
     /// Nothing any more: the web view fell behind.
@@ -228,16 +226,20 @@ enum Course {
     Superseded,
 }
 
+/// What one web view draws: the screen of its latest `show`.
 #[derive(Debug)]
 pub(super) struct Screen {
-    session: String,
-    period: Period,
+    pub(super) session: String,
+    pub(super) of: Of,
+    /// It is history, and what turns its mouse and cursor off was sent
+    /// after it.
+    pub(super) rested: bool,
     size: (u16, u16),
     /// The restoration number of its `show`.
     number: u32,
     /// The web view has drawn its restoration whole.
     painted: bool,
-    course: Course,
+    pub(super) course: Course,
     /// The oldest `show` whose picture this one continues, by changes of
     /// size and falling behind alone, when that one was drawn whole.
     since: Option<u32>,
@@ -280,14 +282,14 @@ impl Screen {
         }
     }
 
-    /// What a `show` of `session` in `period` at `size` continues of this
-    /// screen: the `show` its keys count from, when it is this session in
-    /// this control period, at another size or because the web view fell
-    /// behind. Anything else begins anew.
-    fn continued(&self, session: &str, period: Period, size: (u16, u16)) -> Option<u32> {
-        let same = self.session == session && self.period == period;
+    /// What the next `show`, at `size`, continues of this screen: the
+    /// `show` its keys count from, when that is made for another size or
+    /// because the web view fell behind. Anything else begins anew. A
+    /// screen of another session or control period is there no longer when
+    /// a `show` is made ([`Viewer::keeps`]).
+    fn continued(&self, size: (u16, u16)) -> Option<u32> {
         let continues = self.size != size || self.course == Course::Behind;
-        self.keys_from().filter(|_| same && continues)
+        self.keys_from().filter(|_| continues)
     }
 }
 
@@ -303,8 +305,8 @@ const AGAIN: u32 = 64;
 /// A session's screen was too large when it was last asked for.
 #[derive(Debug)]
 struct TooLarge {
-    /// The control period it was asked for in.
-    period: Period,
+    /// What was asked for.
+    of: Of,
     /// The turns since then.
     turns: u32,
     /// The session wrote something since then, so it may fit now.
@@ -312,9 +314,9 @@ struct TooLarge {
 }
 
 impl TooLarge {
-    fn new(period: Period) -> Self {
+    fn new(of: Of) -> Self {
         Self {
-            period,
+            of,
             turns: 0,
             wrote: false,
         }
@@ -410,7 +412,7 @@ impl<H> Viewer<H> {
     }
 
     /// It fell behind: what it drew is a picture of what is past.
-    fn fell_behind(&mut self) {
+    pub(super) fn fell_behind(&mut self) {
         self.behind = true;
         let screen = self.screen.as_mut();
         screen
@@ -424,9 +426,10 @@ impl<H> Viewer<H> {
         self.due = true;
     }
 
-    /// Its user chose a session: what it drew is of no use any more.
-    fn chose(&mut self) {
-        self.screen = None;
+    /// Its user chose `session`: what it drew is of no use any more, unless
+    /// it is the history of that session.
+    fn chose(&mut self, session: &str) {
+        self.screen = self.screen.take().filter(|screen| screen.reads(session));
         self.too_large = None;
         self.due = true;
         self.choosing = true;
@@ -446,7 +449,7 @@ impl<H> Viewer<H> {
     /// Whether input of `kind` made on the `show` with the number
     /// `restoration` is for the session it shows.
     fn takes(&self, restoration: u32, kind: Kind) -> bool {
-        self.screen.as_ref().is_some_and(|screen| {
+        self.driven().is_some_and(|screen| {
             // A mouse report names cells of the picture, which is at the
             // size the web view has only until that size changes.
             let placed = kind == Kind::Keys || Some(screen.size) == self.report.size;
@@ -456,8 +459,7 @@ impl<H> Viewer<H> {
 
     /// Whether `pasted` is for the session it shows.
     fn pastes(&self, pasted: &Pasted) -> bool {
-        self.screen
-            .as_ref()
+        self.driven()
             .is_some_and(|screen| screen.session == pasted.session && screen.is(pasted.restoration))
     }
 
@@ -511,14 +513,16 @@ impl<H> Viewer<H> {
     /// Lets go of a screen that is no picture of how its session `stands`
     /// now: another session is selected, or this web monitor controls it
     /// no longer, or in another control period. A `show` is due then. A
-    /// session that was too large is asked for again then too.
+    /// session that was too large is asked for again then too. The screen
+    /// of a session that ended or was lost is its history from then on.
     fn keeps(&mut self, standing: &Standing) {
+        self.freezes(standing);
         let kept = |screen: &Screen| {
             let selected = standing.session.as_ref() == Some(&screen.session);
-            selected && standing.keeps(screen.period)
+            selected && standing.keeps(screen.of)
         };
         let refused = self.too_large.as_ref();
-        if refused.is_some_and(|refused| !standing.keeps(refused.period)) {
+        if refused.is_some_and(|refused| !standing.keeps(refused.of)) {
             self.too_large = None;
             self.due = true;
         }
@@ -528,13 +532,13 @@ impl<H> Viewer<H> {
         }
     }
 
-    /// The `show` of `restored`, a restoration of the session that
-    /// `stands` so in `period`: the screen is the web view's from now on.
-    fn shows(&mut self, standing: &Standing, period: Period, restored: Restored) -> Show {
+    /// The `show` of `restored`, a restoration `of` the session that
+    /// `stands` so: the screen is the web view's from now on.
+    fn shows(&mut self, standing: &Standing, of: Of, restored: Restored) -> Show {
         let session = standing.session.clone().unwrap_or_default();
         let (columns, rows) = restored.size;
         let before = self.screen.as_ref();
-        let since = before.and_then(|screen| screen.continued(&session, period, restored.size));
+        let since = before.and_then(|screen| screen.continued(restored.size));
         // No run reaches the last number: none is ever used twice.
         self.numbered = self.numbered.saturating_add(1);
         let mut filter = Filter::default();
@@ -546,7 +550,8 @@ impl<H> Viewer<H> {
         self.too_large = None;
         self.screen = Some(Screen {
             session,
-            period,
+            of,
+            rested: false,
             size: restored.size,
             number: self.numbered,
             painted: false,
@@ -562,38 +567,40 @@ impl<H> Viewer<H> {
         }
     }
 
-    /// The control period to make its `show` in, when one is due and can
-    /// be made as its session `stands`: this web monitor controls the
-    /// session, and the web view reported a size and is not behind. It is
+    /// What its `show` is to be of, when one is due and can be made as its
+    /// session `stands`: this web monitor controls the session, or it has
+    /// history, and the web view reported a size and is not behind. It is
     /// due no longer. One is due again for a session that was too large,
-    /// once it wrote something and was left alone for long enough.
-    fn owed(&mut self, standing: &Standing) -> Option<Period> {
+    /// once it wrote something and was left alone for long enough. History
+    /// that the web view has a good picture of is not made again.
+    fn owed(&mut self, standing: &Standing) -> Option<Of> {
         self.due |= self.too_large.as_mut().is_some_and(TooLarge::passed);
         let ready = self.due && !self.behind && self.report.size.is_some();
-        let period = standing.period.filter(|_| ready)?;
+        let of = standing.draws().filter(|_| ready)?;
         self.due = false;
-        Some(period)
+        Some(of).filter(|_| !self.reads_on())
     }
 
-    /// The `show` of what its session `restored` to in `period`, when
-    /// that is at the size it reported. A restoration at another size is
-    /// not shown: the one that brings the session to its size supersedes
-    /// it, and the `show` is due again then. A screen too large for a
-    /// `show` leaves it with no picture.
+    /// The `show` `of` its session as that `restored`, when that is at the
+    /// size it reported or is history, which is shown at the size it has. A
+    /// restoration of a live session at another size is not shown: the one
+    /// that brings the session to its size supersedes it, and the `show` is
+    /// due again then. A screen too large for a `show` leaves it with no
+    /// picture.
     fn restored(
         &mut self,
         standing: &Standing,
-        period: Period,
+        of: Of,
         restored: Result<Restored, Unrestored>,
     ) -> Option<Show> {
         match restored {
-            Ok(restored) if Some(restored.size) == self.report.size => {
-                Some(self.shows(standing, period, restored))
+            Ok(restored) if of.fits(restored.size, self.report.size) => {
+                Some(self.shows(standing, of, restored))
             }
             Ok(_) | Err(Unrestored::Nothing) => None,
             Err(Unrestored::TooLarge) => {
                 self.screen = None;
-                self.too_large = Some(TooLarge::new(period));
+                self.too_large = Some(TooLarge::new(of));
                 None
             }
         }
@@ -613,7 +620,7 @@ impl<H> Viewer<H> {
     /// The `selection` message for a session that `stands` so.
     fn selection(&self, standing: &Standing) -> String {
         let (view, message) = match (standing.view, &self.too_large) {
-            ("live", Some(_)) => ("too_large", Some(TOO_LARGE)),
+            ("live" | "history", Some(_)) => ("too_large", Some(TOO_LARGE)),
             (view, _) => (view, standing.message.as_deref()),
         };
         let older = self
@@ -813,7 +820,7 @@ impl<H: Copy + Eq> Viewers<H> {
         let answer = sessions.select(holder, session, self);
         if answer.is_ok() {
             let chosen = self.views.get_mut(&view);
-            chosen.into_iter().for_each(Viewer::chose);
+            chosen.into_iter().for_each(|viewer| viewer.chose(session));
             self.outranks(view, session);
             // How the choice stands is judged now: once it needs nothing
             // more it is over, whatever becomes of the session later in
@@ -944,11 +951,12 @@ impl<H: Copy + Eq> Viewers<H> {
         let Some(viewer) = self.views.get_mut(&view) else {
             return;
         };
-        if let Some(period) = viewer.owed(&standing) {
+        if let Some(of) = viewer.owed(&standing) {
             let restored = sessions.restoration(holder, budget);
-            let show = viewer.restored(&standing, period, restored);
+            let show = viewer.restored(&standing, of, restored);
             show.into_iter().for_each(|show| exchange.show(view, show));
         }
+        viewer.rests(view, exchange);
         let selection = viewer.tells(&standing);
         selection
             .into_iter()
@@ -1857,10 +1865,10 @@ pub(super) mod tests {
                 json!("Cannot connect"),
             ),
             (
-                stands("history", Some("history"), None),
-                "history",
-                json!("history"),
-                json!(null),
+                stands("placeholder", Some("not_controlling"), Some("Not here")),
+                "placeholder",
+                json!("not_controlling"),
+                json!("Not here"),
             ),
         ] {
             shown.played.stands.insert(1, standing);
@@ -1947,11 +1955,11 @@ pub(super) mod tests {
         let mut shown = Shown::painted();
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
         shown.superseded(SESSION);
-        let mut ended = controlled(SESSION, (1, 1));
-        (ended.view, ended.period) = ("history", None);
-        shown.played.stands.insert(1, ended);
+        let mut elsewhere = controlled(SESSION, (1, 1));
+        (elsewhere.view, elsewhere.period) = ("placeholder", None);
+        shown.played.stands.insert(1, elsewhere);
         shown.turn();
-        assert_eq!(selection(&shown.line)["view"], "history");
+        assert_eq!(selection(&shown.line)["view"], "placeholder");
         assert_eq!(selection(&shown.line)["message"], json!(null));
     }
 

@@ -20,6 +20,8 @@ export type Screen = {
   draw(bytes: Uint8Array, drawn: () => void): void;
   /** Leaves nothing of the picture. */
   blank(): void;
+  /** Whether it is `frozen`: no input is taken there. */
+  freeze(frozen: boolean): void;
 };
 
 const NOTHING = new Uint8Array();
@@ -34,12 +36,19 @@ type Picture = {
   over: boolean;
 };
 
+/** Whether the picture of a session that was shown as `before` is one of it as `view` too. */
+function continues(before: Selection["view"] | undefined, view: Selection["view"]): boolean {
+  return view === "history" || (view === "live" && before !== "history");
+}
+
 /** The session of one connection's web view. */
 export class Showing {
   /** The latest `show`, once there was one. */
   private latest: Picture | undefined;
   /** The picture that the screen shows, once it shows one. */
   private seen: Picture | undefined;
+  /** What the web view shows, once it was told. */
+  private view: Selection["view"] | undefined;
 
   constructor(
     private readonly send: (message: string | Bytes) => void,
@@ -57,12 +66,15 @@ export class Showing {
   }
 
   /**
-   * What the web view shows changed. A picture of a session that is not its
-   * live session is no longer drawn.
+   * What the web view shows changed. The picture of its live session stays
+   * as that session's history. Any other picture is no longer drawn, and so
+   * is one of history once its session is live again.
    */
   private selected({ session, view }: Selection): void {
-    const { latest } = this;
-    if (latest && !latest.over && !(view === "live" && session === latest.session)) {
+    const { latest, view: before } = this;
+    this.view = view;
+    this.screen.freeze(view === "history");
+    if (latest && !latest.over && !(session === latest.session && continues(before, view))) {
       latest.over = true;
       this.screen.blank();
     }
@@ -102,21 +114,28 @@ export class Showing {
     return true;
   }
 
+  /** The picture that the screen shows, when input may be for its session. */
+  private get driven(): Picture | undefined {
+    const { seen } = this;
+    return seen && !seen.over && this.view !== "history" ? seen : undefined;
+  }
+
   /**
    * The user made `input` on what the screen shows. It goes nowhere when
-   * that is no session, or in the middle of a paste.
+   * that is no session or only what was kept of one, or in the middle of a
+   * paste.
    */
   typed(kind: Kind, input: Uint8Array): void {
-    const { seen } = this;
-    if (seen && !seen.over && this.pasting.types()) {
+    const seen = this.driven;
+    if (seen && this.pasting.types()) {
       this.send(typed(seen.number, kind, input));
     }
   }
 
-  /** The user pasted `text` into what the screen shows: it goes nowhere when that is no session. */
+  /** The user pasted `text` into what the screen shows: it goes nowhere where typing does not. */
   pasted(text: string): void {
-    const { seen } = this;
-    if (seen && !seen.over) {
+    const seen = this.driven;
+    if (seen) {
       this.pasting.pastes({ session: seen.session, restoration: seen.number }, text);
     }
   }

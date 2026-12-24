@@ -1,3 +1,8 @@
+/// The connection to a session daemon that a test loses and mends: only the
+/// web monitor's suite of retained history uses it (#1372).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod between;
 /// Only the control and display suites use it (#94).
 #[allow(dead_code)]
 pub mod control;

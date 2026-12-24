@@ -22,6 +22,13 @@ function view() {
       waiting.push(drawn);
     },
     blank: () => asked.push("blank"),
+    freeze(frozen: boolean) {
+      if (frozen !== screen.frozen) {
+        screen.frozen = frozen;
+        asked.push(frozen ? "freeze" : "thaw");
+      }
+    },
+    frozen: false,
   };
   /** Whether a paste is under way, and what was pasted. */
   const pasting = {
@@ -127,7 +134,7 @@ test("a picture that is no longer the live session's is gone, and takes no input
     selection("b"),
     selection(null, "none"),
     selection("a", "placeholder"),
-    selection("a", "history"),
+    selection("a", "empty"),
     selection("a", "too_large"),
   ];
   for (const other of others) {
@@ -207,4 +214,71 @@ test("WTERM-06: what is typed in the middle of a paste goes nowhere", () => {
   pasting.under = false;
   showing.typed(KEYS, input);
   expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
+});
+
+test("the picture of a session stays as its history, on which nothing is typed", () => {
+  const { showing, sent, asked, does } = view();
+  showing.told(selection("a"));
+  showing.told(show(1));
+  does();
+  showing.typed(KEYS, input);
+  sent();
+  asked();
+  showing.told(selection("a", "history"));
+  // It stays when the words over it change.
+  showing.told(selection("a", "history"));
+  expect(asked()).toEqual(["freeze"]);
+  // What still comes of it is drawn.
+  showing.bytes(new Uint8Array(3));
+  does();
+  expect(asked()).toEqual(["draw 3"]);
+  expect(sent()).toEqual([ack(1, 3)]);
+  showing.typed(KEYS, input);
+  showing.typed(POINTER, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+});
+
+test("history that is shown anew takes no input either", () => {
+  const { showing, sent, asked, does } = view();
+  showing.told(selection("a", "history"));
+  showing.told(show(1));
+  does();
+  expect(asked()).toEqual(["freeze", "begin 80x24"]);
+  expect(sent()).toEqual([ack(1, 0)]);
+  showing.typed(KEYS, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+});
+
+test("history goes once its session is live again, is shown elsewhere, or another is selected", () => {
+  for (const next of [
+    selection("a"),
+    selection("a", "placeholder"),
+    selection("a", "empty"),
+    selection("a", "too_large"),
+    selection("b", "history"),
+    selection(null, "none"),
+  ]) {
+    for (const first of ["live", "history"] as const) {
+      const { showing, sent, asked, does } = view();
+      showing.told(selection("a", first));
+      showing.told(show(1));
+      showing.told(selection("a", "history"));
+      does();
+      asked();
+      sent();
+      showing.told(next);
+      expect(asked()).toEqual(next.view === "history" ? ["blank"] : ["thaw", "blank"]);
+      showing.typed(KEYS, input);
+      expect(sent()).toEqual([]);
+      // The live session that is shown then takes input again.
+      showing.told(selection("a"));
+      showing.told(show(2));
+      does();
+      sent();
+      showing.typed(KEYS, input);
+      expect(sent()).toEqual([[0, 0, 0, 2, 0, 0x61]]);
+    }
+  }
 });

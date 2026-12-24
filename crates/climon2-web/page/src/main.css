@@ -351,11 +351,47 @@ body {
 #terminal {
   grid-area: 2 / 2;
   position: relative;
+  /* Nothing in it is over what lies over it: its scroll bar has a layer of its own. */
+  isolation: isolate;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   /* One finger is the page's: it scrolls the history. */
   touch-action: pinch-zoom;
+}
+
+/* What was kept of a session: the banner, and under it the terminal at the
+   size the history has, which the user pans where it does not fit. The room
+   of the terminal is the same as without the banner. */
+#banner {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px;
+  background: #3a3f4b;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#banner:empty {
+  display: none;
+}
+
+#terminal.retained {
+  display: flex;
+  flex-direction: column;
+}
+
+#terminal.retained .xterm {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* One finger pans across. Up and down the page scrolls the history. */
+  touch-action: pan-x pinch-zoom;
+}
+
+#terminal.retained .xterm-scrollable-element {
+  width: max-content;
+  min-width: 100%;
 }
 
 /* What the page says over a session that is scrolled back, or whose older
