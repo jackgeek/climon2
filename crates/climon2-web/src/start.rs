@@ -18,7 +18,7 @@ use crate::{
     setup::Setup,
     state::{self, LOCK, Running, StateFile},
     status::Facts,
-    transport::{self, Chosen, Plugins, Reported},
+    transport::{self, Carrier, Chosen, Plugins, Reported},
 };
 use climon2_core::{
     config::{
@@ -62,6 +62,8 @@ pub(crate) struct Serving {
     /// of `reported`. The state file names them while this run lasts, and
     /// no setting ever takes them.
     served: Vec<Origin>,
+    /// The transport, which carries as long as this runs.
+    carrier: Carrier,
     /// The home's `web` folder.
     folder: PathBuf,
     /// Where the monitor library's thread puts its newest state.
@@ -91,6 +93,8 @@ impl Serving {
             control: &mut self.control,
             folder: &self.folder,
             addresses: &self.served,
+            listed: &self.config.web().addresses,
+            carrier: &mut self.carrier,
             life: Life::days(self.config.web().pairing_days),
             board: &self.board,
             setup: &self.setup,
@@ -205,7 +209,7 @@ impl Serving {
         let lock = locked(&folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let reported = transport.map(|transport| transport.start(running.port));
-        let reported = reported.unwrap_or_default();
+        let (reported, carrier) = reported.unwrap_or_default();
         let control = Control::listen(Path::new(&running.socket))?;
         let listed = config.web().addresses.iter();
         let served: Vec<Origin> = listed
@@ -220,6 +224,7 @@ impl Serving {
             config,
             reported,
             served,
+            carrier,
             folder,
             board: Board::default(),
             setup,
@@ -564,8 +569,8 @@ pub(crate) mod tests {
                 replaced: &replaced,
                 plugins: &plugins,
             };
-            let serving = super::start(home.path(), &any_port, NOW, &given).unwrap();
-            assert_eq!(*plugins.started.borrow(), [7280], "{config:?}");
+            let mut serving = super::start(home.path(), &any_port, NOW, &given).unwrap();
+            assert_eq!(*plugins.started.lock().unwrap(), [7280], "{config:?}");
             assert!(serves(&serving, "https://open.example"));
             assert!(serves(&serving, "https://file.example"));
             assert!(serves(&serving, "http://localhost:7280"));
@@ -590,6 +595,14 @@ pub(crate) mod tests {
             );
             assert!(described.contains(&"  https://file.example".to_owned()));
             assert_eq!(serving.reported().len(), 2);
+            // The loop hears what that transport withdraws, and knows which
+            // address the settings list.
+            let open = "https://open.example".to_owned();
+            plugins.withdraws.lock().unwrap().push(open);
+            let mut subscribers = Subscribers::none("not in this test");
+            let doors = serving.doors(&mut subscribers);
+            assert_eq!(doors.carrier.withdrawn(), doors.addresses[1..]);
+            assert_eq!(doors.listed, &doors.addresses[..1]);
             drop(serving);
             let file = fs::read_to_string(home.path().join("config.toml")).unwrap();
             assert_eq!(file, config);
@@ -601,7 +614,11 @@ pub(crate) mod tests {
                 plugins: &plugins,
             };
             let next = super::start(home.path(), &any_port, NOW, &given).unwrap();
-            assert_eq!(plugins.started.borrow().len(), 1, "started no second time");
+            assert_eq!(
+                plugins.started.lock().unwrap().len(),
+                1,
+                "started no second time"
+            );
             assert!(!serves(&next, "https://open.example"));
             assert!(serves(&next, "https://file.example"));
             assert!(next.reported().is_empty());
@@ -637,7 +654,7 @@ pub(crate) mod tests {
                 assert_eq!(refused, message, "{config:?} {flag:?}");
                 assert!(!home.path().join("web").exists(), "{config:?} {flag:?}");
             }
-            assert!(other.started.borrow().is_empty());
+            assert!(other.started.lock().unwrap().is_empty());
         }
         let home = home();
         configured(&home, "web.transport = \"tailscale\"\n");
@@ -662,13 +679,19 @@ pub(crate) mod tests {
         };
         let taken = |_, _| Err(io::Error::from(io::ErrorKind::AddrInUse));
         assert!(super::start(home.path(), &taken, NOW, &given).is_err());
-        assert!(plugins.started.borrow().is_empty(), "the port was taken");
+        assert!(
+            plugins.started.lock().unwrap().is_empty(),
+            "the port was taken"
+        );
         let first = start(home.path(), &any_port, NOW).unwrap();
         assert!(super::start(home.path(), &any_port, NOW, &given).is_err());
-        assert!(plugins.started.borrow().is_empty(), "the home was locked");
+        assert!(
+            plugins.started.lock().unwrap().is_empty(),
+            "the home was locked"
+        );
         drop(first);
         super::start(home.path(), &any_port, NOW, &given).unwrap();
-        assert_eq!(*plugins.started.borrow(), [7280]);
+        assert_eq!(*plugins.started.lock().unwrap(), [7280]);
     }
 
     /// PS2-3 (WLIFE-01): a second start in a home fails naming the first

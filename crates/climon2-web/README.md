@@ -1366,15 +1366,28 @@ reported address itself: only an `https` origin is served, for that run
 only, held in memory beside the listed ones. A provider's name is cut to
 its first 40 characters that are a space or visible ASCII.
 
+**An address that is withdrawn.** Each turn of the loop asks the running
+transport (`Carrier`) which of its addresses it withdrew. Such an address is
+served no more from that turn on (`src/serve/withdrawing.rs`): a request
+that names it gets the 421 of any address that is not served, no pairing is
+started for it, and each web view whose browser is paired there is closed
+with 4004 (`src/views/withdrawing.rs`). Its session goes back at once. An
+address that the settings list stays, whatever a transport says of it.
+`localhost` is never withdrawn. The state file, `c2 web status` and the
+choices of `c2 web pair` go on naming a withdrawn address until the web
+monitor ends: what a later report changes there comes with the transport
+plugin specification.
+
 This release has no plugin machinery: the shipped web monitor is built with
-`NoPlugins`, which finds none, and there is no hook, variable or file that
-gives it another. Only this crate's own tests drive the seam, with a
-stand-in that is compiled into tests alone. So a `web.transport` or a
+`NoPlugins`, which finds none, and no hook, variable or file gives it
+another. Only tests drive the seam: this crate's own with a stand-in that is
+compiled into tests alone, and end-to-end tests with the transport hook of a
+[test build](#tests). So a `web.transport` or a
 `--transport` other than `none` stops `c2 web` at start, with the climon2
 error code and a message that names the setting. The
 [transport plugin specification](https://github.com/jackgeek/climon2/issues/895)
 drives the seam later: its own tickets bring the plugins, a report that
-arrives or changes after the start, and the states of a plugin.
+arrives after the start, and the states of a plugin.
 
 ## The page
 
@@ -3781,6 +3794,15 @@ the effect, never for time to pass. A release build reads no such file:
 `cargo test -p xtask --test test_hooks` checks that the variable is named
 only in code a test build compiles, and that a packaged test that sets it
 says what it does against a release archive.
+
+A test build has one transport too, which the file that
+`CLIMON2_WEB_TRANSPORT` names sets, when that variable is set
+(`src/transport/hooked.rs`). It is installed under every name, so the test
+chooses one with `web.transport` as a user does. It reports each address the
+file lists, one on a line, when the web monitor starts, and withdraws each
+that the file lists no longer. It carries nothing: the test's own proxy
+does. A test puts a changed file in its place whole. The same check holds
+for this variable.
 
 A command of `c2 web` reads the same clock, so a test moves the 5 seconds a
 command waits for the web monitor. A test build's command also states the

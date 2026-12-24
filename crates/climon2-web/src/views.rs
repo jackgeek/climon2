@@ -77,6 +77,7 @@ mod showing;
 mod stopping;
 mod toasts;
 mod window;
+mod withdrawing;
 
 pub(crate) use browsers::Arrived;
 pub(crate) use lingering::GRACE;

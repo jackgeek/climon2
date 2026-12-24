@@ -51,6 +51,8 @@ pub(crate) mod close {
     pub(crate) const STOPPED: u16 = 4002;
     /// The browser is not paired, or did not prove that it is.
     pub(crate) const NOT_PAIRED: u16 = 4003;
+    /// The public address the web view came by is not served any more.
+    pub(crate) const WITHDRAWN: u16 = 4004;
     /// There are too many web views: this one gave way to one that its user
     /// opened, or its page connected by itself and found no place.
     pub(crate) const DISPLACED: u16 = 4005;
