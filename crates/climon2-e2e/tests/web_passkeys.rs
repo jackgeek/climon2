@@ -198,11 +198,12 @@ fn wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user() {
     assert_eq!(kept(&package), all);
     assert!(quiet(&mut view), "the other web view was told nothing");
 
-    // One record, which names the passkey and who added it.
+    // One record, which names the passkey and who added it. The start
+    // record holds the limits, of passkeys too, and names none.
     let log = web.log();
     let records: Vec<&str> = log
         .lines()
-        .filter(|line| line.contains("passkey"))
+        .filter(|line| line.contains("passkey") && !line.contains("web monitor started"))
         .collect();
     assert_eq!(records.len(), 1, "{log}");
     let record = format!(
