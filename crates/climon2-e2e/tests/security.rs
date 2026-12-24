@@ -73,20 +73,12 @@ fn listening(terminal: &Terminal) {
 }
 
 /// `c2 relay --listen <listen>` in `package`'s home, in a terminal of its
-/// own, once it shows the address it listens on: that address.
+/// own, once it shows the address it listens on, whole: that address.
 fn relay_on(package: &Package, listen: &str) -> (Terminal, SocketAddr) {
     let mut command = package.command("c2");
     command.args(["relay", "--listen", listen]);
-    let terminal = Terminal::spawn(command, 24, 200).unwrap();
-    let address = give_up::wait_for("the relay's address", || {
-        let screen = terminal.screen();
-        let mut rows = screen.lines().map(str::trim_end);
-        if rows.next() != Some(" Listening") {
-            return None;
-        }
-        let detail = rows.next()?.trim();
-        detail.split(" · ").next()?.parse().ok()
-    });
+    let mut terminal = Terminal::spawn(command, 24, 200).unwrap();
+    let address = support::pair::listening(&mut terminal);
     (terminal, address)
 }
 
@@ -103,6 +95,32 @@ fn shows(terminal: &mut Terminal, text: &str) {
     if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
+}
+
+/// A relay's listen address is taken only from a Listening screen that
+/// has all arrived (#2185): a detail row cut in the middle of its port
+/// still starts with an address, another relay's or nobody's, and a hub
+/// monitor pointed at it never links. The screen here arrives in two
+/// parts, the second only once the test has seen the first.
+#[test]
+fn a_listen_address_is_read_only_from_a_whole_listening_screen() {
+    let package = Package::new();
+    let mut shell = package.command("/bin/bash");
+    let script = r"printf ' Listening\r\n 127.0.0.1:3'; read -r _; \
+        printf '\033[2;13H2961 · 0 hub monitors remembered\033[24;1H p Pair  f Forget  s Stop'; \
+        read -r _";
+    shell.args(["-c", script]);
+    let mut terminal = Terminal::spawn(shell, 24, 200).unwrap();
+    shows(&mut terminal, " 127.0.0.1:3");
+    let cut = terminal.screen();
+    let detail = cut.lines().nth(1).unwrap().trim();
+    assert_eq!(detail.parse(), Ok(SocketAddr::from(([127, 0, 0, 1], 3))));
+    assert_eq!(support::pair::listening_at(&cut), None, "{cut}");
+    terminal.send("\n").unwrap();
+    let whole = SocketAddr::from(([127, 0, 0, 1], 32961));
+    assert_eq!(support::pair::listening(&mut terminal), whole);
+    terminal.send("\n").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// STO-01 at the Pair layer (ST2-5): once paired, the relay holds

@@ -204,19 +204,29 @@ pub(super) fn pairing(address: &str) -> [&str; 5] {
     ["monitor", "pair", address, "--name", NAME]
 }
 
-/// Waits until the relay shows the address it listens on, and gives it.
+/// Waits until the relay shows the address it listens on, and gives it,
+/// read from the very screen the wait ended on.
 fn listening(terminal: &mut Terminal) -> io::Result<SocketAddr> {
+    let shown = std::cell::Cell::new(None);
     terminal.wait_for_screen_within(SETUP, |screen| {
         let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-        rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
+        let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+        let detail = rows.get(1).filter(|_| whole);
+        shown.set(detail.and_then(|detail| listen_address(detail)));
+        shown.get().is_some()
     })?;
-    listen_address(&terminal.row(1))
+    shown
+        .get()
         .ok_or_else(|| io::Error::other(format!("no listen address:\n{}", terminal.screen())))
 }
 
-/// The listen address a relay's detail row starts with.
+/// The listen address a relay's detail row starts with, once the row has
+/// all arrived: it ends with the count of hub monitors remembered. A row
+/// cut in the middle of its port still starts with an address (#2185).
 fn listen_address(detail: &str) -> Option<SocketAddr> {
-    let address = detail.trim().split(" · ").next()?;
+    let detail = detail.trim();
+    let whole = detail.ends_with(" remembered");
+    let address = detail.split(" · ").next().filter(|_| whole)?;
     address.parse().ok()
 }
 
@@ -225,17 +235,16 @@ mod tests {
     use super::*;
 
     /// The relay's detail row starts with its address, before its first
-    /// separator; a row without one gives none.
+    /// separator; a row without one gives none, and so does a row that
+    /// has not all arrived, though what is there is an address (#2185).
     #[test]
-    fn the_listen_address_leads_the_detail_row() {
+    fn the_listen_address_leads_the_whole_detail_row() {
         assert_eq!(
-            listen_address(" 127.0.0.1:40123 · no hub monitor linked"),
+            listen_address(" 127.0.0.1:40123 · 0 hub monitors remembered"),
             Some("127.0.0.1:40123".parse().unwrap())
         );
-        assert_eq!(
-            listen_address("127.0.0.1:7222"),
-            Some("127.0.0.1:7222".parse().unwrap())
-        );
-        assert_eq!(listen_address(" Listening"), None);
+        assert_eq!(listen_address(" 127.0.0.1:4"), None);
+        assert_eq!(listen_address(" 127.0.0.1:40123 · 0 hub"), None);
+        assert_eq!(listen_address(" Listening remembered"), None);
     }
 }

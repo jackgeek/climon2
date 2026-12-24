@@ -773,15 +773,28 @@ pub fn runs(pid: i32, end: &str) -> bool {
     line.ends_with(end)
 }
 
-/// Waits until a relay shows the address it listens on, and gives it.
-fn listening(terminal: &mut Terminal) -> SocketAddr {
-    terminal
-        .wait_for_screen(|screen| {
-            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
-        })
-        .unwrap();
-    listen_address(&terminal.row(1))
+/// The address a relay's Listening screen shows, once `screen` shows it
+/// whole: the key bar, drawn last, is on the last row, and the detail row
+/// ends with the count of hub monitors remembered. A detail row that has
+/// not all arrived can end in the middle of the port, and what is there
+/// is still an address (#2185; #1010).
+pub fn listening_at(screen: &str) -> Option<SocketAddr> {
+    let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+    let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+    let detail = rows
+        .get(1)
+        .filter(|row| whole && row.ends_with(" remembered"))?;
+    detail.trim().split(" · ").next()?.parse().ok()
+}
+
+/// Waits until a relay shows the address it listens on, and gives it, read
+/// from the very screen the wait ended on ([`listening_at`]).
+#[track_caller]
+pub fn listening(terminal: &mut Terminal) -> SocketAddr {
+    match super::found(terminal, listening_at) {
+        Ok(address) => address,
+        Err(_) => panic!("no whole listening screen:\n{}", terminal.screen()),
+    }
 }
 
 /// Waits until a relay started again shows the address it listens on, and
@@ -793,29 +806,12 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
 /// or through a test's proxy to it, so a link shows that the relay listens
 /// there.
 fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
-    let seen = std::cell::RefCell::new(None);
-    terminal
-        .wait_for_screen(|screen| {
-            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            let listening = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-            let linked = rows
-                .first()
-                .is_some_and(|row| row.starts_with(" Linked with "));
-            if listening {
-                *seen.borrow_mut() = Some(listen_address(rows[1]));
-            }
-            listening || linked
-        })
-        .unwrap();
-    seen.into_inner()
-}
-
-/// The listen address a relay's detail row starts with.
-pub fn listen_address(detail: &str) -> SocketAddr {
-    let address = detail.trim().split(" · ").next().unwrap_or_default();
-    address
-        .parse()
-        .unwrap_or_else(|_| panic!("no address: {detail:?}"))
+    let shown = |screen: &str| {
+        let linked = screen.starts_with(" Linked with ");
+        let address = listening_at(screen);
+        (linked || address.is_some()).then_some(address)
+    };
+    super::found(terminal, shown).unwrap()
 }
 
 /// A kept session that runs until the test ends it
