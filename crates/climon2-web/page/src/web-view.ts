@@ -29,6 +29,7 @@ import {
   type Setup,
   type Size,
   hello,
+  pageId,
 } from "./messages";
 import { PairDialog } from "./pair-dialog";
 import { Answers } from "./paired";
@@ -91,6 +92,12 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   /** The latest connection: the one that is there or on its way, or was lost last. */
   let link: Link | undefined;
   let shown: { view: View; layout: Layout; choices: Choices; setup: Setup } | undefined;
+  /**
+   * Which page this is, for the web monitor: by it the page has its session
+   * back when it connects again, and another tab does not. It is kept in
+   * the page's memory alone, and every web view has its own.
+   */
+  const id = pageId();
   /** The session that the page showed last. */
   let session: string | null = null;
   let size: Size | null = null;
@@ -432,7 +439,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       const first = report();
       const next = linked(wire, first);
       link = next;
-      return begin(wire, hello(first, shown && { session }), {
+      return begin(wire, hello(first, id, shown && { session }), {
         heard: () => next.loss.heard(),
         quiet: () => next.loss.quiet,
         told: (message) => hears(next, message),

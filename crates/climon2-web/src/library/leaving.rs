@@ -31,7 +31,9 @@ use std::time::Duration;
 fn takes(ask: &Ask) -> bool {
     matches!(
         ask,
-        Ask::Opens(_) | Ask::Request(Request::Select(_) | Request::OfSelected(Act::TakeControl, _))
+        Ask::Opens(_)
+            | Ask::Returns(_)
+            | Ask::Request(Request::Select(_) | Request::OfSelected(Act::TakeControl, _))
     )
 }
 

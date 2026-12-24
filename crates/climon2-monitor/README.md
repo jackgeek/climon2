@@ -2129,6 +2129,26 @@ when it comes to read another session.
 - With no such holder, or when the session is not connected, the monitor
   yields the session as before.
 
+**Coming back (#1388).** A view that is there again without its user's act,
+such as a page that connects again by itself, shows its session again with
+`Choice::Return` (`Monitor::come_back` in `src/monitor/choosing.rs`). A
+consumer that knows the view gives it the holder that it was, with
+`Monitor::rejoin`: also one that has parted.
+
+- It has the session back only if it was the last of the monitor's holders
+  to hold it, and no other holder shows it. The session's terminal remembers
+  which holder that was, beside the control period. The session daemon then
+  declines the Retake if another client controlled the session since.
+- The period alone does not decide it, because the monitor's holders share
+  one: a session that another view held and let go of in between would
+  otherwise come back.
+- Any other holder has the session selected and only reads it. It shows the
+  placeholder and is in the way of nobody, so of two views that come back
+  the one that had the session has it, whichever is first.
+- A session that is not connected as its last holder comes back is retaken
+  so once its next client opens.
+- Nothing is acknowledged by it.
+
 `Monitor::lapse` is for a holder whose view is away for a time, such as a
 web view whose connection was lost. It ends what the holder had under way:
 keys kept over a change of size are forgotten, and a paste is ended as when
@@ -2202,7 +2222,8 @@ How a holder takes control (ADR 0019) is the consumer's to choose:
 | The holder comes to show a session | `Returning::TakeControl` (the terminal interface) | `Returning::Retake` |
 |---|---|---|
 | Its user chose it (`Choice::Select`, `Choice::Jump`) | Take control | Take control |
-| An automatic return (`Choice::Return`) | Retake | Retake |
+| An automatic return (`Choice::Return`), if it held the session last | Retake | Retake |
+| An automatic return of any other holder | Nothing: it only reads | Nothing: it only reads |
 | Its user opens the view on it (`Choice::Reopen`) | Retake | Retake |
 | Its connection is back, and the monitor controlled it when that was lost | Take control | Retake |
 | The row it had selected went away | Take control | Nothing: selected only (#1137) |
@@ -2561,6 +2582,7 @@ library through its own interface.
 | Several holders (Contract; #1314), the stepped monitor told each report in a chosen order: each holder's control, size, focus, viewing, input, paste and acknowledgement reach its own session only; an explicit choice against an automatic return; the refusal of a session another holder shows, by a fall and initial selection; memory relief; the holder a monitor starts with is never refused. With real session daemons: `climon2-e2e/tests/holders_library.rs` | `src/monitor/showing.rs`, `src/monitor/holder.rs` |
 | Sharing a session between holders (Contract; #1368, resolution #239 items 3, 4, 8 and 9): a choice, the jump and Take control take a connected session from the holder that shows it, with a resize and no Acquire when the monitor controls it and one Acquire when another client does; while it is acquiring or restoring too; the input, paste, resize and acknowledgement of the holder that lost it reach nothing, its kept keys are forgotten and its paste is ended once, the rest of a whole paste too, after which the taker types at once; focus and viewing follow the taker; Take control acts once and nothing takes a session back; the words of the placeholder before and after the taker lets go; a return and a holder that parted take nothing. With real session daemons: `a_choice_takes_a_session_from_another_holder_in_the_same_control_period` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/sharing.rs`, `src/monitor/holder.rs` |
 | A session goes back between holders (Contract; #1369, resolution #239 items 6 and 7, #915 item 8): a session that its holder lets go of, by a choice, by parting or by reading another, goes to the holder that held it most recently and still has it selected, in order among three; one that selected another session or parted has no claim, and one that never held it is not given it; a return to a session another holder shows takes nothing and shows the placeholder; while another client controls the session nothing is taken; a grant for a session no holder shows is yielded at once; a session that is not connected goes back to nobody; a lapse forgets kept keys and ends a paste, whole or in parts, and nothing for a holder with no session. With real session daemons: `a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period` and `two_holders_show_two_sessions_and_a_return_takes_neither` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/succession.rs`, `src/monitor/holder/heir.rs` |
+| A view that is there again comes back to its session (Contract; #1388, resolutions #239 item 6 and #238 item 12): a holder that parted and joined again retakes by the control period what it held last; it takes nothing that another holder held since, also once that let go of it; a session that is not connected comes back with its connection, and only to the holder that had it last | `a_view_that_is_there_again_takes_back_what_it_held_last`, `a_view_that_is_there_again_takes_nothing_another_view_held_since`, `a_view_that_is_there_again_leaves_a_session_to_the_view_that_shows_it`, `a_view_that_is_there_again_before_its_session_has_it_back_with_it` (`monitor::succession::tests`) |
 | A view opens on the session its user left off at (Contract; #1370, resolutions #239 item 5 and #1137): the holder has it at once from the holder that shows it, with a resize and no Acquire, and the one that lost it shows the placeholder; one that another client controls gets no Acquire and stays there; one nobody holds is asked for with a Retake by its control period, and with no known period not at all | `a_view_that_opens_on_a_session_takes_it_from_the_view_that_holds_it`, `a_view_that_opens_on_a_session_takes_it_from_no_other_client`, `a_view_that_opens_on_a_session_nobody_holds_retakes_it` (`monitor::sharing::tests`) |
 | Several readers of retained history (Contract; #1315): three views of different sizes at positions of their own on a lost and on a finished session, which is asked nothing; rows given up under a reader; an unread session relieved first; a reconnect, a Delete, and readers that come and go. With a real session daemon, whose session keeps the one size its holder gave it: `three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/reading.rs`, `src/monitor/holder.rs` |
 | Toasts in several views (Contract; #1319), two and three views that answer for themselves, on a clock the test moves: who is shown each toast; its time from the first full display in any view, and its one bell; a dismissal in one view is one in all and acknowledges nothing; a view with no room delays nobody; an announcement interrupts, the interrupted toast returns for its full time without a second bell, and no view misses the announcement; nothing is replayed to a view that joins | `toast/views.rs` and `monitor/toasting.rs` unit tests |

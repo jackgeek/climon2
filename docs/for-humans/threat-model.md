@@ -540,6 +540,12 @@ view connects again by itself.
   or not at all, and is never sent again. The web monitor gives a session
   nothing more of a web view once it has found that web view's connection
   lost, which it does within 15 seconds.
+- A page that connects again by itself is given back only the session that it
+  had itself, and only if no other web view or client had it since. It takes
+  nothing from anybody. The web monitor tells the page from other tabs by a
+  random identifier that the page makes and keeps in its memory alone. The
+  identifier signs nobody in, and counts only for the paired browser that the
+  connection signed in as.
 - After ten minutes without a connection the web view discards the session
   content, the list of sessions and the toasts it holds
   ([THR-10](#thr-10)). A browser that was revoked while it could not be

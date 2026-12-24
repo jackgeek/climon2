@@ -67,9 +67,37 @@ impl Page {
         Self::on(browser.view_by_hand(), columns, rows)
     }
 
+    /// The page with the identifier `id`, which connects by itself and
+    /// showed `session` last, if it showed one: it comes back to that one.
+    /// Its `hello` says all of its report.
+    pub fn again(
+        browser: &Browser,
+        id: &str,
+        session: Option<&str>,
+        (columns, rows): (u16, u16),
+    ) -> Self {
+        let hello = json!({
+            "type": "hello", "opened": "itself", "page": id, "session": session,
+            "notification": null,
+            "report": {
+                "visible": true, "focused": true, "presence": "viewed",
+                "size": { "columns": columns, "rows": rows }, "scrolled": false,
+                "highlighted": null,
+            },
+        });
+        Self::with(browser.view_saying(&hello.to_string()))
+    }
+
     /// The page with the web view `view`.
     fn on(view: Socket, columns: u16, rows: u16) -> Self {
-        let mut page = Self {
+        let mut page = Self::with(view);
+        page.reports(columns, rows);
+        page
+    }
+
+    /// The page with the web view `view`, which has reported itself.
+    fn with(view: Socket) -> Self {
+        Self {
             view,
             show: Value::Null,
             model: None,
@@ -84,9 +112,7 @@ impl Page {
             pongs: 0,
             discarded: 0,
             acknowledged: Vec::new(),
-        };
-        page.reports(columns, rows);
-        page
+        }
     }
 
     /// Reports that the page is seen, focused and `columns` by `rows`.

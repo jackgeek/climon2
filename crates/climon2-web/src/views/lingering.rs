@@ -49,7 +49,7 @@ impl Lingering {
     /// The connection of `view` is over at `now`. One that said `hello`
     /// and was not closed by the web monitor has its line kept from now
     /// on, and is away. Any other has none: its line went when its socket
-    /// was closed.
+    /// was closed, or its page is back on another connection.
     pub(super) fn lost(&mut self, view: View, now: Duration) {
         let View { stage, browser, .. } = view;
         let Stage::Open(open) = stage else {
@@ -57,6 +57,9 @@ impl Lingering {
         };
         let Member { paired, .. } = browser;
         let line = open.shows.into_line();
+        if !line.kept() {
+            return;
+        }
         line.lingers();
         self.kept.push_back(Kept {
             line,
@@ -242,5 +245,25 @@ mod tests {
         hall.turn(&[], AT + GRACE);
         assert_eq!(asked(&hall).len(), 16);
         assert!(hall.views.lingering.kept.is_empty());
+    }
+
+    /// WLOSS-10: a web view whose page is back on another connection is
+    /// over in the next turn, though its own connection still stands: it is
+    /// no web view any more, and no line is kept for it. That ends nobody's
+    /// grace early.
+    #[test]
+    fn wloss_10_a_web_view_whose_page_is_back_elsewhere_is_over() {
+        let mut hall = Hall::new();
+        for _ in 0..16 {
+            let (browser, _) = opened(&mut hall);
+            loses(&mut hall, browser, AT);
+        }
+        let (_browser, view) = opened(&mut hall);
+        hall.turn(&[false], AT);
+        assert_eq!(hall.views.len(), 1);
+        hall.lines.forget(view);
+        hall.turn(&[false], AT);
+        assert_eq!(hall.views.len(), 0);
+        assert_eq!(hall.views.lingering.kept.len(), 16);
     }
 }

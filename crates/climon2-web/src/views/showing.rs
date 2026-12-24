@@ -214,7 +214,8 @@ mod tests {
             focused: true,
             size: Some((120, 40)),
         };
-        assert_eq!(first.asks, [Ask::Report(report)]);
+        assert_eq!(first.asks[0], Ask::Report(report));
+        assert!(matches!(first.asks[1..], [Ask::Page(_)]), "{first:?}");
         assert!(!first.gone);
         (browser, first.view)
     }
