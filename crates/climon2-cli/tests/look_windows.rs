@@ -58,7 +58,8 @@ while (-not (Test-Path "$Dir\finish")) {
 /// A session program: it puts its console input in VT input mode alone, so
 /// what a terminal sends arrives as bytes, writes what `$Dir\$Name.start`
 /// holds, and appends each byte it reads to `$Dir\$Name.read` as two hex
-/// digits and a space.
+/// digits and a space. While `$Dir\$Name.widths` exists it also shows, on its
+/// fifth row, how many times it has read and how wide its console then was.
 const READER: &str = r#"param($Name, $Dir)
 $signatures = '[DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int n);
 [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);
@@ -71,11 +72,16 @@ $in = [Climon2.Console]::GetStdHandle(-10)
 [Console]::Write("$([char]27)]7501;state=working$([char]27)\")
 [Console]::Write([IO.File]::ReadAllText("$Dir\$Name.start"))
 $buffer = [byte[]]::new(256)
+$reads = 0
 while ($true) {
     $read = 0
     if (-not [Climon2.Console]::ReadFile($in, $buffer, 256, [ref]$read, [IntPtr]::Zero) -or $read -eq 0) { break }
     $bytes = $buffer[0..($read - 1)]
     [IO.File]::AppendAllText("$Dir\$Name.read", -join ($bytes | ForEach-Object { $_.ToString('x2') + ' ' }))
+    $reads += 1
+    if (Test-Path "$Dir\$Name.widths") {
+        [Console]::Write("$([char]27)7$([char]27)[5;1Hread $reads at $([Console]::WindowWidth)$([char]27)8")
+    }
 }
 "#;
 
@@ -233,6 +239,33 @@ impl Look {
         let (read, screen) = (self.read(name), terminal.screen());
         let logs = self.home.logs();
         assert_eq!(read, expected, "what {name} read\n{screen}\nLOGS:\n{logs}");
+    }
+
+    /// Waits until the monitor takes mouse reports for the session `name`
+    /// at `width` columns, typing a `k` at a time, and returns what the
+    /// program, which had read nothing, has read. A resize restores the
+    /// session, and until that is done mouse reports are dropped while keys
+    /// are kept (#1919), but a key typed before the resize proves nothing.
+    /// Once the program's output at `width` shows, the monitor knows of the
+    /// restoration, so the next key arrives only when that is done.
+    fn takes_the_mouse(&self, terminal: &mut Terminal, name: &str, width: u16) -> Vec<u8> {
+        fs::write(self.work().join(format!("{name}.widths")), "").unwrap();
+        let mut read = Vec::new();
+        let mut resized = false;
+        while !resized {
+            read.push(b'k');
+            terminal.type_text("k").unwrap();
+            self.read_exactly(terminal, name, &read);
+            let shown = format!("read {} at ", read.len());
+            self.until(terminal, "the width at the key", |terminal| {
+                cell_of(terminal, &shown).is_some()
+            });
+            resized = terminal.screen().contains(&format!("{shown}{width} "));
+        }
+        read.push(b'k');
+        terminal.type_text("k").unwrap();
+        self.read_exactly(terminal, name, &read);
+        read
     }
 
     /// What the preferences file holds.
@@ -560,7 +593,7 @@ fn controlling(terminal: &Terminal) -> bool {
 /// DRW-05 (Monitor, terminal-facing) on Windows: a program in a session's
 /// own pseudoconsole that turned focus reports on is told that it has the
 /// keys, when they leave it and when they return. `Ctrl+S` gives the keys to the small
-/// drawer, a focus-out, and `Ctrl+S` again closes it, a focus-in; the
+/// drawer, a focus-out, and `Ctrl+S` again collapses it, a focus-in; the
 /// sessions list opening over the session is a focus-out, and Enter on
 /// the row it opened with, which closes it, a focus-in. Nothing else
 /// reaches the program.
@@ -737,13 +770,11 @@ fn clp_04_a_press_reaches_a_program_that_takes_the_mouse(model: HostModel) {
         return;
     };
     let (mut terminal, id, (row, column)) = reading(&look, model, "\x1b[?1000h\x1b[?1006hREADY");
-    // Showing the session resized it, and while that restores it mouse
-    // reports are dropped and keys kept (#1919): once the program has the
-    // key, a click is its own. The third cell of the session's first row.
-    terminal.type_text("k").unwrap();
-    look.read_exactly(&terminal, "Alpha", b"k");
+    // Showing the session resized it. The third cell of its first row.
+    let mut read = look.takes_the_mouse(&mut terminal, "Alpha", COLS - 4);
     left_click(&mut terminal, (row, column + 2));
-    look.read_exactly(&terminal, "Alpha", b"k\x1b[<0;3;1M\x1b[<0;3;1m");
+    read.extend(b"\x1b[<0;3;1M\x1b[<0;3;1m");
+    look.read_exactly(&terminal, "Alpha", &read);
     assert_eq!(stores(&terminal), Vec::<String>::new());
     terminal.send("\x1dx").unwrap();
     wait(&mut terminal, &look.home, "OUTER-STATUS=0");
@@ -858,14 +889,12 @@ fn drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input(model: HostMod
     look.until(&terminal, "the session to have the keys", |terminal| {
         !terminal.screen().contains(DRAWER_KEYS)
     });
-    // The drawer narrowed the session, and while that resize restores it
-    // mouse reports are dropped and keys kept (#1919): once the program
-    // has the key, a click is its own.
-    terminal.type_text("k").unwrap();
-    look.read_exactly(&terminal, shown, b"k");
+    // The drawer, 30 columns wide, narrowed the session.
+    let mut read = look.takes_the_mouse(&mut terminal, shown, COLS - 30 - 4);
     let (row, column) = cell_of(&terminal, "READY").unwrap();
     left_click(&mut terminal, (row, column + 2));
-    look.read_exactly(&terminal, shown, b"k\x1b[<0;3;1M\x1b[<0;3;1m");
+    read.extend(b"\x1b[<0;3;1M\x1b[<0;3;1m");
+    look.read_exactly(&terminal, shown, &read);
 
     let listed = cell_of(&terminal, other).unwrap();
     left_click(&mut terminal, listed);
