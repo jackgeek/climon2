@@ -171,6 +171,24 @@ async function unregistered(address: string, workers: Workers): Promise<void> {
 }
 
 /**
+ * Asks the browser to unregister the web monitor's own worker at `address`,
+ * the notification worker, as "Forget this browser" does (resolution #1014,
+ * item 24). It is over when the browser has answered for each registration
+ * of it. A browser with no workers, or one that does not list them, has
+ * none to unregister.
+ */
+export async function withdrawn(address: string, workers: Workers | undefined): Promise<void> {
+  if (!workers) {
+    return;
+  }
+  const ours = await workers.getRegistrations().then(
+    (found) => found.filter((registration) => own(registration, address)),
+    () => [],
+  );
+  await Promise.allSettled(ours.map((registration) => registration.unregister()));
+}
+
+/**
  * Whether a foreign registration of `workers` is left. A page that the
  * browser does not tell takes it that one is.
  */

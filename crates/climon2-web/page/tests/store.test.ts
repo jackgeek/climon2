@@ -2,7 +2,7 @@
 // what the store may use, and that answers as a browser's does: later, by
 // calling what the store left on the request.
 import { expect, test } from "bun:test";
-import { keep, kept } from "../src/store";
+import { drop, keep, kept } from "../src/store";
 
 type Handler = (() => void) | null;
 
@@ -27,7 +27,7 @@ class Databases {
   readonly held = new Map<string, Map<string, Map<string, unknown>>>();
   /** How many databases are open. */
   open_ = 0;
-  /** What fails from now on: an `open`, a `get`, or the write of a `put`. */
+  /** What fails from now on: an `open`, a `get`, or the write of a `put` or a `delete`. */
   fails: "open" | "get" | "write" | null = null;
   readonly noted: string[] = [];
 
@@ -102,6 +102,25 @@ class Databases {
               transaction.onabort?.();
             } else {
               records.set(key, value);
+              transaction.oncomplete?.();
+            }
+          }),
+        );
+        return new Request();
+      },
+      delete: (key: string) => {
+        if (mode !== "readwrite") {
+          throw new Error("the transaction only reads");
+        }
+        this.noted.push(`delete ${key}`);
+        // As a `put`: the record is gone, or is not, when the transaction ends.
+        this.later(() =>
+          this.later(() => {
+            if (this.fails === "write") {
+              transaction.error = new Error("not written");
+              transaction.onabort?.();
+            } else {
+              records.delete(key);
               transaction.oncomplete?.();
             }
           }),
@@ -184,5 +203,50 @@ test("a browser that cannot keep or find a key says so, and leaves no database o
     expect(kept(factory)).rejects.toThrow(fails === "open" ? "no database" : "not read");
     await Promise.allSettled([kept(factory)]);
     expect(all.open_).toBe(0);
+  }
+});
+
+test("WSIGN-13: a dropped key is gone once that returns, and the browser keeps none", async () => {
+  const { all, factory } = databases();
+  await keep(factory, pair);
+  let done = false;
+  const dropping = drop(factory).then(() => {
+    done = true;
+  });
+  // The database opens, and the request to delete the key is made.
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(all.noted.slice(-2)).toEqual(["transaction credential readwrite", "delete key"]);
+  expect(done).toBe(false);
+  expect(all.held.get("climon2")?.get("credential")?.size).toBe(1);
+  await dropping;
+  expect(done).toBe(true);
+  expect(all.held.get("climon2")?.get("credential")?.size).toBe(0);
+  expect(all.open_).toBe(0);
+  expect(await kept(factory)).toBeUndefined();
+  // A key that is kept afterwards is kept as any is.
+  await keep(factory, pair);
+  expect(await kept(factory)).toBe(pair);
+});
+
+test("WSIGN-13: dropping the key of a browser that keeps none changes nothing", async () => {
+  const { all, factory } = databases();
+  await drop(factory);
+  await drop(factory);
+  expect(await kept(factory)).toBeUndefined();
+  expect(all.open_).toBe(0);
+});
+
+test("WSIGN-13: a browser that cannot delete its key says so, and leaves no database open", async () => {
+  for (const fails of ["open", "write"] as const) {
+    const { all, factory } = databases();
+    await keep(factory, pair);
+    all.fails = fails;
+    expect(drop(factory)).rejects.toThrow(fails === "open" ? "no database" : "not written");
+    await Promise.allSettled([drop(factory)]);
+    expect(all.open_).toBe(0);
+    all.fails = null;
+    expect(await kept(factory)).toBe(pair);
   }
 });
