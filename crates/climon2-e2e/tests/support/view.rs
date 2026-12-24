@@ -1,5 +1,5 @@
 //! A browser stand-in's page, as far as it shows a session (web view
-//! protocol, `session_select`, `session_take_control`, `paste`, `show`,
+//! protocol, `session_select`, `session_take_control`, `session_delete`, `paste`, `show`,
 //! `ack`, `report` and Terminal bytes),
 //! and the [`watched`](super::remote::watched) session it shows. It draws
 //! what it is sent into a terminal model of its own.
@@ -254,6 +254,20 @@ impl Page {
         let mut set = json!({ "type": "annotations_set", "id": id, "session": session });
         set[field] = value;
         self.answered(id, &[set])
+    }
+
+    /// Asks to delete `session` as `offer`, with the request number `id`,
+    /// and gives the error of its one `result`.
+    pub fn deletes(&mut self, id: u64, session: &str, offer: &str) -> Value {
+        let delete = json!({
+            "type": "session_delete", "id": id, "session": session, "offer": offer,
+        });
+        self.answered(id, &[delete])
+    }
+
+    /// Reads until `session` is not listed any more.
+    pub fn unlists(&mut self, session: &str) {
+        self.until("the row to go", |page| !page.listed.contains_key(session));
     }
 
     /// Reads until the row of `session` has `value` as `field`.
