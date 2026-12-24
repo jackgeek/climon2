@@ -14,29 +14,37 @@ interface Process {
   command: string;
 }
 
-/**
- * The process `id` and all that it started, itself first. A browser also
- * starts processes that soon end: one that is gone by now is left out.
- */
-async function family(id: number): Promise<Process[]> {
-  try {
-    return await living(id);
-  } catch (error) {
-    if (["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) {
-      return [];
+/** Every process there is, with the process that started it. One that ends meanwhile is left out. */
+async function running(): Promise<(Process & { parent: number })[]> {
+  const ids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name));
+  const read = ids.map(async (id) => {
+    try {
+      const [stat, command] = await Promise.all(
+        ["stat", "cmdline"].map((file) => readFile(`/proc/${id}/${file}`, "utf8")),
+      );
+      // The name before the last ")" may hold anything. The state and the parent follow it.
+      const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+      return [{ id: Number(id), parent, command: command.split("\0").join(" ").trim() }];
+    } catch (error) {
+      if (["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+        return [];
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
+  return (await Promise.all(read)).flat();
 }
 
-async function living(id: number): Promise<Process[]> {
-  const command = (await readFile(`/proc/${id}/cmdline`, "utf8")).split("\0").join(" ").trim();
-  const threads = await readdir(`/proc/${id}/task`);
-  const started = await Promise.all(
-    threads.map((thread) => readFile(`/proc/${id}/task/${thread}/children`, "utf8")),
-  );
-  const children = started.join(" ").split(" ").filter(Boolean).map(Number);
-  return [{ id, command }, ...(await Promise.all(children.map(family))).flat()];
+/**
+ * The process `id` and all that it started, itself first. Each process names
+ * its parent. The other way round, a process lists what each of its threads
+ * started, and a thread that ends as the list is read takes its part along.
+ */
+async function family(id: number): Promise<Process[]> {
+  const all = await running();
+  const under = (parent: number): Process[] =>
+    all.filter((one) => one.parent === parent).flatMap((one) => [one, ...under(one.id)]);
+  return [...all.filter((one) => one.id === id), ...under(id)];
 }
 
 /** The browser's own process. WebKit's is started by a script. */
@@ -44,8 +52,10 @@ const BROWSER = /^\S*(chrome-headless-shell|firefox|MiniBrowser) /;
 /** The processes that show pages. */
 const PAGES = /--type=renderer|-contentproc .* tab$|WPEWebProcess/;
 
-async function signal(processes: Process[], name: NodeJS.Signals): Promise<void> {
-  expect(processes).not.toEqual([]);
+/** Sends the signal `name` to those of `all` that `which` picks. */
+function signal(all: Process[], which: (all: Process[]) => Process[], name: NodeJS.Signals): void {
+  const processes = which(all);
+  expect(processes, `the browser's processes are ${JSON.stringify(all)}`).not.toEqual([]);
   for (const { id } of processes) {
     process.kill(id, name);
   }
@@ -54,7 +64,7 @@ async function signal(processes: Process[], name: NodeJS.Signals): Promise<void>
 /** Ends `crashes`'s browser with the signal `name`. */
 async function endBrowser(crashes: Crashes, name: NodeJS.Signals): Promise<void> {
   const all = await family(crashes.process);
-  await signal(all.filter(({ command }) => BROWSER.test(command)).slice(0, 1), name);
+  signal(all, (all) => all.filter(({ command }) => BROWSER.test(command)).slice(0, 1), name);
 }
 
 for (const name of ["SIGKILL", "SIGTERM"] as const) {
@@ -75,10 +85,7 @@ test("its browser ends after its last step", async ({ page, web, browser, crashe
 /** Ends each process of `crashes`'s browser that shows a page. */
 async function endPages(crashes: Crashes): Promise<void> {
   const all = await family(crashes.process);
-  await signal(
-    all.filter(({ command }) => PAGES.test(command)),
-    "SIGKILL",
-  );
+  signal(all, (all) => all.filter(({ command }) => PAGES.test(command)), "SIGKILL");
 }
 
 test("its page's process ends", async ({ page, web, crashes }) => {
