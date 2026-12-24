@@ -147,8 +147,9 @@ impl Monitor {
 
     /// Control, display and every request's answer go to the session's
     /// terminal, a save's answer to its consumer too, a confirmed
-    /// Delete's end dismisses its row (#117), and every other event goes to
-    /// [`Monitor::beside`].
+    /// Delete's end dismisses its row (#117), that the session's stream
+    /// fell behind goes to the take-back (#2139), and every other event
+    /// goes to [`Monitor::beside`].
     pub(super) fn report(
         &mut self,
         id: &SessionAt,
@@ -163,6 +164,7 @@ impl Monitor {
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
+            ClientEvent::FellBehind => self.holders.behind(id),
             event => self.beside(id, event, now, consumer),
         }
     }
@@ -608,6 +610,41 @@ mod tests {
             says(&mut monitor, 1, ClientEvent::Controlled(false));
             assert_eq!(monitor.taken(&remote(1)), controlled);
             assert!(!monitor.taken(&remote(1)), "once");
+        }
+    }
+
+    /// LIM-15 (#2139): a holder that retakes has the session it shows and
+    /// controls retaken, by the control period it held, as the session's
+    /// new client opens after its stream fell behind, with no reconnect;
+    /// once for that end. After any other end of the client without a
+    /// reconnect, nothing is asked.
+    #[test]
+    fn lim_15_a_holder_that_retakes_has_back_a_session_whose_stream_fell_behind() {
+        for behind in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            monitor.part(HolderId::SOLE);
+            let holder = monitor.join(Returning::Retake);
+            let yielding = || ClientEvent::Presentation(Presentation::Yielding);
+            advertises(&mut monitor);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            monitor.choose(holder, &remote(1));
+            granted(&mut monitor, 1);
+            if behind {
+                says(&mut monitor, 1, ClientEvent::FellBehind);
+            }
+            says(&mut monitor, 1, ClientEvent::Ended);
+            assert_eq!(monitor.control(&remote(1)), Control::NotControlling);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            let asked = monitor.control(&remote(1)) == Control::Acquiring;
+            assert_eq!(asked, behind, "asked by itself");
+            says(&mut monitor, 1, ClientEvent::Ended);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            let again = monitor.control(&remote(1)) == Control::Acquiring;
+            assert!(!again, "the next end did not fall behind");
         }
     }
 }

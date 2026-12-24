@@ -1977,6 +1977,8 @@ enum Heard {
     Client,
     /// The daemon is about to hang up on that client.
     HangingUp,
+    /// A turn-taking fake has hung up on its client ([`Act::Close`]).
+    HungUp,
     /// The peer hung up a silent connection.
     Closed,
     /// A turn-taking fake read a client's Open and began its turn.
@@ -2309,7 +2311,13 @@ fn serve_heard(
                 leave_after = Some(path);
                 true
             }
-            Act::Close => false,
+            Act::Close => {
+                let _ = connection.shutdown(std::net::Shutdown::Both);
+                if let Some((ear, id)) = heard {
+                    hear(ear, id, Heard::HungUp);
+                }
+                false
+            }
             Act::Unanswered => {
                 while let Ok(Some(frame)) = read_frame(connection, limit) {
                     if let Some((ear, id)) = heard {
@@ -10548,6 +10556,74 @@ fn exit_leaves_every_client_and_records_each_kind_of_evidence_alone() {
     assert!(monitor_log(&package).contains("monitor stopped status=0"));
     drop(fake);
     finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
+/// EXT-04 (Monitor, Fault; #2143): the daemon drops a client, and the
+/// monitor is told to quit before the client has read that. The hooked
+/// library's `hold-receive:` fault keeps the client on the record before
+/// the end of its stream until the monitor's shutdown waits for it, so no
+/// timing decides the order. No Leave was sent and the daemon has ended the
+/// connection, so nothing is left to confirm: the exit is 0 and prints
+/// nothing, and the log still says that the client failed and that its
+/// Leave was not required, never that it was confirmed. Release archives
+/// have no test hooks, so this runs only on the workspace's hooked build.
+#[test]
+fn a_client_dropped_before_the_monitor_quits_does_not_fail_the_exit() {
+    const DROPPED: &str = "0d5c0000-0000-4000-8000-0000000000e4";
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    let home = package.isolation.home();
+    let (hold, drops) = (home.join("hold"), home.join("drops"));
+    let ear = Ear::default();
+    let acts = vec![
+        Act::Await(drops.clone()),
+        Act::Send(TITLE_CHANGED, json!({"title": "Dropping"})),
+        Act::Close,
+    ];
+    let fake = FakeDaemon::start(
+        &package,
+        DROPPED,
+        "2099-01-01T00:00:00.000Z",
+        opening("Dropped", acts),
+        &ear,
+    );
+    let fault = format!("CLIMON2_LIBRARY_FAULT=hold-receive:{}", quote(&hold));
+    let mut terminal = outer(&package, &format!("{fault} c2 monitor"));
+    terminal.send("\x1dg").unwrap();
+    shows_row(&mut terminal, "Dropped");
+    fs::write(&hold, b"").unwrap();
+    fs::write(&drops, b"").unwrap();
+    give_up::wait_for("the daemon to hang up", || {
+        (!heard(&ear, Heard::HungUp).is_empty()).then_some(())
+    });
+    give_up::wait_for("the client held before it reads the close", || {
+        let logs = library_logs(&package, DROPPED);
+        let held = |log: &PathBuf| {
+            fs::read_to_string(log).is_ok_and(|log| log.contains("test hook: receive held"))
+        };
+        logs.iter().any(held).then_some(())
+    });
+    terminal.send("\x1dx").unwrap();
+    terminal
+        .wait_for_text("Exiting: waiting for 1 session")
+        .unwrap();
+    fs::remove_file(&hold).unwrap();
+    terminal.wait_for_bytes(DONE).unwrap();
+    let said = written(&mut terminal);
+    assert!(!said.contains("climon2: error"), "{said}");
+    assert_released(&package, &mut terminal, 0);
+    assert_eq!(requests_by_turn(&ear, DROPPED), [Vec::<u8>::new()]);
+    assert_eq!(
+        evidence(&package, DROPPED),
+        "leave=Some(NotRequired) detached=Some(false) closed=Some(true) failed=Some(true) \
+         ended_by_relay=Some(false) workers=Some(true) released=true destroyed=Some(true) \
+         joined=true"
+    );
+    drop(fake);
     package.assert_clean();
 }
 

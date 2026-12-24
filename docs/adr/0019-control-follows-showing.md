@@ -41,3 +41,24 @@ The owner decided on [#1310](https://github.com/jackgeek/climon2/issues/1310): "
 - Retake crosses the link for a holder that retakes: a web view returning to a remote session without its user choosing it sends a Retake by the control period it held, also after a reconnect, and the session daemon grants it only if no control period has started since.
 - When a link with the capability ends, the relay yields each session it controls for the hub monitor before leaving it. A Yield promotes nobody, so no local monitor's passive connection takes the session, and where no local attachment is left no control period starts: a Retake after the reconnect can then be granted. A relay that is killed leaves and yields nothing.
 - The relay decides nothing about either request. It submits each to the client library unchanged, so a Retake across a link is granted exactly where the session daemon would grant it to a local monitor.
+
+## Amendment, 2026-12-24: a stream that falls behind is yielded too
+
+The owner approved [#2127](https://github.com/jackgeek/climon2/issues/2127): a relay that leaves one stream because it fell behind first yields the session, if its client controls it, just as when a whole link ends.
+
+- The rules are those of a link's end: only on a link with `yield-v1` in use, only for a client whose Open selected the family and that controls its session or awaits control, and with the same limit on the wait for the Yield's answer. Only that stream waits.
+- From the moment a stream has fallen behind, the relay submits nothing more the hub monitor sends on it. A request already on its way could otherwise take control again after the Yield, and the Leave that follows would then promote a successor after all.
+- The hub monitor's passive retry reopens the stream, and the terminal monitor takes control of the session it still shows with Take control, as after a reconnect. What a holder that retakes does then was changed the same day, below.
+- A link that ends while a stream's Yield is unanswered asks for no second Yield.
+
+## Amendment, 2026-12-24: a holder that retakes has a session back after its stream fell behind
+
+The owner confirmed [#2139](https://github.com/jackgeek/climon2/issues/2139): a holder that retakes, such as a web view, takes back control by itself after its session's stream fell behind, by the rules that hold after a reconnect. Until then it took nothing back, and its view stayed without control until its user took it, though the relay had yielded the session so that nobody gained control by the leaving.
+
+- Only a session the hub monitor controlled when the stream ended, that the holder showed and still shows, with no selection change in between.
+- Once for each such end, as the session's new client opens. A stream that falls behind again is a new end.
+- With a Retake for the control period held when the stream ended. The session daemon alone decides: it grants the Retake only if no control period has started since, so a monitor that took control in between keeps it, and the holder shows the placeholder until its user takes control.
+- The hub monitor knows that a stream fell behind only from the reason its relay gives in Stream ended. It never infers it. Any other end of a client without a reconnect takes nothing back, as before.
+- A stream whose link ended before its end was heard went with that link, and the rules after a reconnect hold for it.
+- On a link without `yield-v1` in use no Retake can be sent, and the relay yielded nothing: the holder takes nothing back.
+- The hub monitor gains no new request by this, and the relay still decides nothing. A relay can already have a hub monitor ask a Retake of a session on the relay's own machine by ending its link.

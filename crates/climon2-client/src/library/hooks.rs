@@ -20,7 +20,10 @@
 //!   `last` plus one, near exhaustion (#99);
 //! - `hold-open:<path>` holds each Open, before it reads the session's
 //!   metadata, until a file is at `path`, so that a session can end while
-//!   its client is still connecting (#1095).
+//!   its client is still connecting (#1095);
+//! - `hold-receive:<path>` holds each connection as it handles a frame from
+//!   its daemon, and logs that it does, while a file is at `path`, so that
+//!   what the daemon does next is still unread when the caller acts (#2143).
 
 use std::{path::Path, sync::Mutex, time::Duration};
 
@@ -118,6 +121,25 @@ pub(super) fn hold_open() {
     hold_until(fault().strip_prefix("hold-open:").map(Path::new));
 }
 
+/// Holds a connection handling a frame while the file `hold-receive:` names
+/// exists, if it names one.
+pub(super) fn hold_receive() {
+    hold_while(fault().strip_prefix("hold-receive:").map(Path::new));
+}
+
+/// Returns once there is no file at `path`, or at once without one; says
+/// in the log that it waits.
+fn hold_while(path: Option<&Path>) {
+    let held = || path.is_some_and(Path::exists);
+    if held() {
+        tracing::info!("test hook: receive held");
+    }
+    while held() {
+        // The pace of the look, never a deadline: the clock seam's rest.
+        climon2_platform::clock::rest(Duration::from_millis(10));
+    }
+}
+
 /// Returns once there is a file at `path`, or at once without one.
 fn hold_until(path: Option<&Path>) {
     while path.is_some_and(|path| !path.exists()) {
@@ -144,5 +166,22 @@ mod tests {
         std::fs::write(&release, b"").unwrap();
         held.join().unwrap();
         hold_until(Some(&release));
+    }
+
+    /// A connection handling a frame is held only while the file the fault
+    /// names exists: with no file named, or none there, it goes on (#2143).
+    #[test]
+    fn a_receive_is_held_only_while_the_named_file_exists() {
+        hold_while(None);
+        let directory = tempfile::tempdir().unwrap();
+        let hold = directory.path().join("hold");
+        hold_while(Some(&hold));
+        std::fs::write(&hold, b"").unwrap();
+        let held = {
+            let hold = hold.clone();
+            std::thread::spawn(move || hold_while(Some(&hold)))
+        };
+        std::fs::remove_file(&hold).unwrap();
+        held.join().unwrap();
     }
 }

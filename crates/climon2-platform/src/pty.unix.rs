@@ -246,18 +246,18 @@ impl Hosted {
         Some(Watch::new(master, Interest::Read))
     }
 
-    pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
-        let Some(output) = self.output() else {
+    pub(super) fn wait_readable<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) -> bool {
+        if self.master.is_none() {
             return false;
-        };
-        // An interrupted or failed wait only ends this wait early; the next read reports errors.
-        let _ = wait(&mut [output], timeout);
+        }
+        self.wait(others, timeout);
         true
     }
 
     pub(super) fn wait<'a>(&'a self, mut watches: Vec<Watch<'a>>, timeout: Duration) {
         watches.extend(self.output());
-        // As in `wait_readable`: the caller's next turn reports errors.
+        // An interrupted or failed wait only ends this wait early; the
+        // caller's next turn reports errors.
         let _ = wait(&mut watches, timeout);
     }
 

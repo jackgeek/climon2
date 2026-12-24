@@ -80,10 +80,15 @@ const MUTATION_LOAD_ROUNDS: &str = "5";
 const TICKET_MUTATION_LOAD_ROUNDS: &str = "1";
 /// A mutant's test run times out, counting as killed, after this multiple of the baseline run;
 /// each earlier test stage likewise after this multiple of its own baseline run.
-/// `tools/test-mutation.py` ends a mutant's whole run after this multiple of the suite's
+/// `tools/test-mutation.py` ends the tests of a mutant's run after this multiple of the suite's
 /// unloaded run, so that it, not the mutator, kills a hung run with every process the run
 /// started (#401).
 const MUTATION_TIMEOUT_FACTOR: &str = "10";
+/// The mutator's own timeout for a mutant's whole run, its builds included, in unloaded
+/// unmutated runs. `tools/test-mutation.py` ends a hung test after the factor above, which
+/// builds do not count against, so this one must leave them room: a run it ends in a build,
+/// or in a test that builds left too little time, proves nothing (#2174).
+const MUTATOR_LIMIT_FACTOR: &str = "20";
 /// Each earlier test stage's timeout, and the suite's, measured before the load rounds that
 /// rehearse the stages and read by the mutation workers.
 const STAGE_TIMEOUTS: &str = "target/mutation-stage-timeouts.json";
@@ -635,7 +640,7 @@ fn mutation_command(root: &Path) -> io::Result<Command> {
     let mut command = tool(root, "mutator");
     own_targets(&mut command)
         .args(["--test-command", &test_command(&venv_python(root))?])
-        .args(["--timeout-factor", MUTATION_TIMEOUT_FACTOR]);
+        .args(["--timeout-factor", MUTATOR_LIMIT_FACTOR]);
     Ok(command)
 }
 
@@ -730,6 +735,12 @@ fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command
     Ok(command)
 }
 
+/// The flags `.cargo/config.toml` gives Windows builds. A worker's folder lies inside the
+/// workspace, so Cargo finds that file there and again in the workspace itself, and joins
+/// the two lists. To Cargo the doubled flags are others, so it built every crate of a copied
+/// build again (#2168). `RUSTFLAGS` replaces both lists, in the warm build and the workers.
+const WINDOWS_RUSTFLAGS: &str = "-C target-feature=+crt-static";
+
 /// Names the suite of `os` to the quality scripts when it is only part of the workspace;
 /// without it they test the whole workspace. It also applies the worker job limit, and
 /// says how many test programs a worker runs at once.
@@ -745,6 +756,9 @@ fn suite_environment<'a>(command: &'a mut Command, os: &str, workers: &str) -> &
             "CLIMON2_MUTATION_SUITE",
             serde_json::to_string(suite).expect("the suite serializes"),
         );
+    }
+    if os == "windows" {
+        command.env("RUSTFLAGS", WINDOWS_RUSTFLAGS);
     }
     worker_limits(command, env::var_os(WORKER_JOBS_VARIABLE))
 }
@@ -1244,7 +1258,7 @@ fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Re
     if run.targets.is_empty() {
         return Ok(());
     }
-    verify_worker_baseline(root, os, &sources, &workers)?;
+    verify_worker_baseline(root, os, &sources, &workers, &run)?;
     let uncovered = uncovered_platform_mutants(root, &run, &report)?;
     for mutant in &uncovered {
         eprintln!("{mutant}");
@@ -1391,7 +1405,8 @@ fn timed<'a>(
 ) -> &'a mut Command {
     mutation
         .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
-        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR);
+        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR)
+        .env("CLIMON2_MUTATION_LIMIT_FACTOR", MUTATOR_LIMIT_FACTOR);
     if baseline_measures(os, scope) {
         mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
     }
@@ -1505,13 +1520,38 @@ fn verify_worker_baseline(
     os: &str,
     sources: &[PathBuf],
     workers: &str,
+    run_plan: &RunPlan,
 ) -> io::Result<()> {
-    run(suite_environment(
-        own_targets(&mut python_script(root, "check-mutation-workspace.py")),
+    let mut check = python_script(root, "check-mutation-workspace.py");
+    run(warming(
+        suite_environment(own_targets(&mut check), os, workers),
         os,
         workers,
+        run_plan,
     )
     .args(sources))
+}
+
+/// On Windows, where a worker's build is kept from one gate to the next or starts from
+/// nothing, has `check` make the build of each worker that `run_plan` will use before the
+/// mutator starts. The mutator's limit on a mutant's run is taken from a run in a warm
+/// build, and a build from nothing would count against it (#2168).
+fn warming<'a>(
+    check: &'a mut Command,
+    os: &str,
+    workers: &str,
+    run_plan: &RunPlan,
+) -> &'a mut Command {
+    // The mutator takes one file at a time, with a worker for each mutant up to the cap.
+    let most = run_plan.targets.iter().map(|planned| planned.mutants).max();
+    let used = most.unwrap_or(0).min(workers.parse().unwrap_or(usize::MAX));
+    if os != "windows" || used == 0 {
+        return check.env_remove("CLIMON2_MUTATION_WARM");
+    }
+    let paths = || run_plan.targets.iter().map(|planned| &*planned.target.path);
+    let sources: Vec<_> = paths().map(crate::mutant_runs::slashed).collect();
+    let asked = serde_json::json!({ "workers": used, "sources": sources });
+    chosen_runs(check, paths()).env("CLIMON2_MUTATION_WARM", asked.to_string())
 }
 
 pub fn probe(root: &Path) -> io::Result<()> {
@@ -2446,7 +2486,7 @@ esac
         );
         assert_eq!(
             run.option("load", "--timeout-factor"),
-            run.option("mutation", "--timeout-factor")
+            MUTATION_TIMEOUT_FACTOR
         );
     }
 
@@ -2928,7 +2968,12 @@ esac
             assert_eq!(measurements.count(), 1, "{:?}", run.events);
             // `stages TIMEOUT_FACTOR STAGE_TIMEOUTS SOURCE...`
             let measured: Vec<_> = run.events[stages].split(' ').skip(1).collect();
-            assert_eq!(measured[0], run.option("mutation", "--timeout-factor"));
+            assert_eq!(measured[0], MUTATION_TIMEOUT_FACTOR);
+            // The mutator ends a run only after its tests have had their time (#2174).
+            assert_eq!(
+                run.option("mutation", "--timeout-factor"),
+                MUTATOR_LIMIT_FACTOR
+            );
             let file = measured[1];
             assert!(
                 file.ends_with("target/mutation-stage-timeouts.json"),
@@ -3665,6 +3710,73 @@ No selected line holds a mutation site; nothing to mutate.
                 "{os} {scope:?}"
             );
         }
+    }
+
+    /// #2168: the warm build and the workers' copies of it are made with the same flags, those
+    /// of every other Windows build.
+    #[test]
+    fn windows_workers_build_with_the_configured_flags_once() {
+        let config =
+            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.cargo/config.toml"))
+                .unwrap();
+        let (_, windows) = config
+            .split_once("[target.x86_64-pc-windows-msvc]\nrustflags = ")
+            .unwrap();
+        let configured: Vec<String> =
+            serde_json::from_str(windows.lines().next().unwrap()).unwrap();
+        assert_eq!(WINDOWS_RUSTFLAGS, configured.join(" "));
+        for (os, flags) in [
+            ("windows", Some(WINDOWS_RUSTFLAGS)),
+            ("linux", None),
+            ("macos", None),
+        ] {
+            let mut command = Command::new("check");
+            suite_environment(&mut command, os, "8");
+            let given = command
+                .get_envs()
+                .find(|(name, _)| *name == "RUSTFLAGS")
+                .and_then(|(_, value)| value);
+            assert_eq!(given, flags.map(OsStr::new), "{os}");
+        }
+    }
+
+    /// #2168: on Windows the builds of the workers the run will use are made before the
+    /// mutator starts: one for each mutant of the file with the most, up to the cap.
+    #[test]
+    fn the_windows_workers_that_will_run_are_made_warm_before_the_mutator_starts() {
+        let planned = |path: &str, mutants| Planned {
+            target: Target {
+                path: path.into(),
+                items: None,
+            },
+            lines: None,
+            mutants,
+        };
+        let asked = |os: &str, workers: &str, mutants: [usize; 2]| {
+            let run_plan = RunPlan {
+                targets: vec![
+                    planned("crates/a/src/one.rs", mutants[0]),
+                    planned("crates/a/src/two.rs", mutants[1]),
+                ],
+            };
+            let mut check = Command::new("check");
+            warming(&mut check, os, workers, &run_plan);
+            let found = check
+                .get_envs()
+                .find(|(key, _)| *key == "CLIMON2_MUTATION_WARM");
+            let value = found.expect("an inherited value never counts").1?;
+            Some(serde_json::from_str::<serde_json::Value>(value.to_str().unwrap()).unwrap())
+        };
+        let sources = ["crates/a/src/one.rs", "crates/a/src/two.rs"];
+        for (workers, mutants, used) in [("8", [2, 7], 7), ("3", [7, 2], 3)] {
+            assert_eq!(
+                asked("windows", workers, mutants),
+                Some(serde_json::json!({ "workers": used, "sources": sources }))
+            );
+        }
+        assert_eq!(asked("windows", "8", [0, 0]), None);
+        assert_eq!(asked("linux", "8", [2, 7]), None);
+        assert_eq!(asked("macos", "8", [2, 7]), None);
     }
 
     /// #1623: the mutator's workers are told the runs chosen for the files that have

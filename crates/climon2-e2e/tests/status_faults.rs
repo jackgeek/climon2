@@ -459,14 +459,15 @@ fn installed_library_maps_viewing_and_acknowledgement_answers_without_replay() {
             vec![answered("acknowledge", "ok", viewed_true, Value::Null)],
         ),
     ];
+    let held = json!({ "hold_past": 300 });
     let lost_cases: Vec<AnswerCase> = vec![
-        ("viewing-held", "viewing", on.clone(), vec!["hold".into()]),
+        ("viewing-held", "viewing", on.clone(), vec![held.clone()]),
         ("viewing-lost", "viewing", on.clone(), vec!["close".into()]),
         (
             "acknowledge-held",
             "acknowledge",
             ack.clone(),
-            vec!["hold".into()],
+            vec![held.clone()],
         ),
         (
             "acknowledge-lost",
@@ -549,7 +550,7 @@ fn installed_library_maps_viewing_and_acknowledgement_answers_without_replay() {
     }
     for (name, kind, _, actions) in &lost_cases {
         let (records, terminal) = ended(&report, &steps, name);
-        let error = if actions[0] == "hold" {
+        let error = if actions[0] == held {
             assert_eq!(records.len(), 2, "{name}: {records:#?}");
             let response = assert_response(&records[0], 1, 2, INDETERMINATE);
             assert_eq!(response["result_tag"], RESULT_NONE, "{name}");

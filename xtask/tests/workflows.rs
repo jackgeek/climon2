@@ -731,6 +731,46 @@ fn the_linux_gates_summarize_and_keep_their_mutation_timings() {
     }
 }
 
+/// The Windows gates keep them too: a gate whose mutants were all ended while they still
+/// built had a log with no build's time in it (#2168).
+#[test]
+fn the_windows_gates_summarize_and_keep_their_mutation_timings() {
+    for (text, file, kept) in [
+        (
+            workflow("quality.yml"),
+            "${{ runner.temp }}/mutation-timings.tsv",
+            "path: ${{ runner.temp }}/mutation-timings.tsv",
+        ),
+        (
+            workflow("quality-slice.yml"),
+            "${{ runner.temp }}/full-run/mutation-timings.tsv",
+            "path: ${{ runner.temp }}/full-run",
+        ),
+    ] {
+        let lines = job(&text, "windows");
+        let at = |wanted: &str| {
+            lines
+                .iter()
+                .position(|line| line.trim_start().starts_with(wanted))
+                .unwrap_or_else(|| panic!("{wanted}: {lines:#?}"))
+        };
+        let order = [
+            at(&format!("CLIMON2_MUTATION_TIMINGS: {file}")),
+            // The runner keeps its folders, so an earlier run's stages would count too.
+            at("rm -f \"$CLIMON2_MUTATION_TIMINGS\""),
+            at("cargo xtask mutate --native-only"),
+            // A failed summary changes no gate's result.
+            at(
+                "\"$CLIMON2_QUALITY_PYTHON\" tools/mutation-timings.py summary \
+                 \"$CLIMON2_MUTATION_TIMINGS\" || true",
+            ),
+            at("exit \"$status\""),
+            at(kept),
+        ];
+        assert!(order.is_sorted(), "{order:?}: {lines:#?}");
+    }
+}
+
 /// The gates check out with `clean: false` to keep their build caches, so a runner's
 /// work folder keeps the untracked and ignored files of the last branch it ran. A
 /// `crates/<name>/` folder another branch left with no Cargo.toml then breaks the

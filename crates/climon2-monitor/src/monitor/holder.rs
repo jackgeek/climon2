@@ -255,6 +255,13 @@ impl Holders {
         }
     }
 
+    /// The relay of `id` says the stream of its client fell behind.
+    pub(crate) fn behind(&mut self, id: &SessionAt) {
+        for holder in self.hearing() {
+            holder.reacquire.behind(id);
+        }
+    }
+
     /// `id`'s new client is open: how its holder takes it now, if it does.
     /// What it kept of its history gives way to a restoration, so whoever
     /// reads it is back at its newest row.
@@ -473,7 +480,8 @@ impl Holder {
     }
 }
 
-/// The session waiting to be retaken after a reconnect ([`Reacquire`]):
+/// The session waiting to be retaken after a reconnect, or after its
+/// stream fell behind ([`Reacquire`]):
 /// only a holder that retakes ([`Returning::Retake`]) asks for it.
 impl Holder {
     /// A link ended, and the clients of `open` went with it.
@@ -499,7 +507,8 @@ impl Holder {
 
     /// `id`'s new client is open: whether this holder takes it by itself.
     /// One that takes control of what it shows does while it holds the
-    /// session; one that retakes does so once, after a reconnect.
+    /// session; one that retakes does so once, after a reconnect or after
+    /// the session's stream fell behind.
     pub(crate) fn opened(&mut self, id: &SessionAt) -> bool {
         match self.returning {
             Returning::TakeControl => self.holds(id),

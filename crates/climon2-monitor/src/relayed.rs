@@ -26,8 +26,8 @@ use climon2_embed::{
     request::Request,
 };
 use climon2_link::{
-    Advertisement, Cause, HubRecord, HubStream, OpenStream, PublicKey, RelayStream, StreamEnded,
-    StreamOpened, StreamRefused,
+    Advertisement, Cause, EndReason, HubRecord, HubStream, OpenStream, PublicKey, RelayStream,
+    StreamEnded, StreamOpened, StreamRefused,
     client::{self, Arguments, Event},
 };
 use climon2_platform::notifier::Notifier;
@@ -225,6 +225,8 @@ enum Item {
     /// What Stream opened said: the relay found the session with a
     /// controller, or not (#505).
     Controlled(bool),
+    /// What Stream ended said: the stream fell behind (#2139).
+    FellBehind,
     Event(Event, u32),
     /// A request the relay's library did not accept: its ID and why.
     Refused(u64, Declined),
@@ -416,10 +418,15 @@ impl Relayed {
     }
 
     /// `key`'s stream has ended with its client's run report. Its owner is
-    /// told before the lock is released ([`Relayed::lost`]).
+    /// told before the lock is released ([`Relayed::lost`]). That it fell
+    /// behind, where the relay gives that reason, is the last thing
+    /// drained before its end (#2139).
     fn ended(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), ended: StreamEnded) {
         let live = state.streams.get_mut(&key).expect("a live stream");
         let workers = Cleanup::of(ended.workers_cleanup).result();
+        if ended.reason == EndReason::FellBehind {
+            live.items.push_back(Item::FellBehind);
+        }
         live.end = End::Ended(Ended::Report(ended));
         (live.tell)(Said::Stopped(Ok(()), workers));
         self.notifier.set(true);
@@ -690,6 +697,7 @@ impl Remote {
     fn events(&self, id: &SessionId, item: Item) -> Vec<ClientEvent> {
         match item {
             Item::Controlled(controlled) => vec![ClientEvent::Controlled(controlled)],
+            Item::FellBehind => vec![ClientEvent::FellBehind],
             Item::Event(event, _) => record::read(&event, |record| (self.read)(id, record)),
             Item::Refused(request_id, declined) => vec![refusal(request_id, declined)],
         }
@@ -1391,6 +1399,48 @@ mod tests {
         assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
         remote.shutdown();
         assert!(relayed.outgoing().is_empty());
+    }
+
+    /// #2139: a stream the relay ended because it fell behind says so, once,
+    /// after everything else it carried and before its run report. One
+    /// that ended for any other reason says nothing of the kind.
+    #[test]
+    fn a_stream_that_fell_behind_says_so_before_its_end() {
+        let reasons = [
+            EndReason::FellBehind,
+            EndReason::ClientEnded,
+            EndReason::StreamViolation,
+        ];
+        for reason in reasons {
+            let relayed = relayed();
+            let told = told();
+            let connection = relayed.linked();
+            relayed.open(opening(&told, false)).unwrap();
+            relayed.heard(connection, 1, opened());
+            let remote = answered(&told);
+            relayed.heard(connection, 1, RelayStream::Event(display(b"last")));
+            let report = StreamEnded {
+                reason,
+                ..ended(native::RETRY_PASSIVE, native::CLEANUP_COMPLETE)
+            };
+            relayed.heard(connection, 1, RelayStream::Ended(report));
+            assert!(
+                matches!(remote.drain(&id()), Drain::Events(_)),
+                "its output"
+            );
+            if reason == EndReason::FellBehind {
+                let Drain::Events(said) = remote.drain(&id()) else {
+                    panic!("that it fell behind");
+                };
+                assert_eq!(said, [ClientEvent::FellBehind]);
+            }
+            let stop = remote.drain(&id());
+            assert!(
+                matches!(stop, Drain::Stop(Stop::Terminal(..))),
+                "{reason:?}"
+            );
+            assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
+        }
     }
 
     /// The link capabilities of a link with `yield-v1` in use, among
