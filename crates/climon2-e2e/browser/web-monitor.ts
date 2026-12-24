@@ -337,12 +337,26 @@ export class WebMonitor {
     });
   }
 
-  /** Ends its process, and fails unless it ends as one told to does. */
+  /**
+   * Ends its process, and fails unless it ends as one told to does. A web
+   * monitor that stops gives its pages a bounded time on its clock to answer
+   * their close, and a page may be gone or stand still: the clock is moved on
+   * until the process has ended.
+   */
   private async end(): Promise<void> {
     if (!this.ended()) {
       this.process.kill("SIGTERM");
     }
-    await waitFor("the web monitor to end", async () => (this.ended() ? true : undefined));
+    const file = clockFile(this.folder);
+    await waitFor("the web monitor to end", async () => {
+      if (this.ended()) {
+        return true;
+      }
+      const stood = Number((await contents(file)) ?? 0);
+      await writeFile(`${file}.new`, `${stood + 1000}`);
+      await rename(`${file}.new`, file);
+      return undefined;
+    });
     const { exitCode, signalCode } = this.process;
     if (exitCode !== TERMINATED) {
       throw new Error(`the web monitor ended with ${exitCode ?? signalCode}: ${this.printed()}`);
