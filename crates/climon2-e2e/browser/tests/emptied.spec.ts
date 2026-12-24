@@ -218,7 +218,7 @@ const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<voi
     name: "the paired browsers, and a new name typed for one",
     texts: ["Kitchen tablet", "77aa01bc", "Tablet renamed"],
     async plant(page) {
-      await tell(page, [{ type: "browsers", browsers: [TABLET] }]);
+      await tell(page, [{ type: "browsers", browsers: [TABLET], passkeys: [] }]);
       await settings(page, "Paired browsers");
       await page.locator("#browsers .card").click();
       await page.locator("#browsers").getByRole("button", { name: "Rename" }).click();

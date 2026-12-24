@@ -106,7 +106,7 @@ export function begin(wire: Wire, hello: string, hearer: Hearer): Live {
   };
   /** Ends the connection. Its close may take long, and is not waited for. */
   const end = (code?: number) => {
-    over();
+    over(code);
     wire.close(code);
   };
   let silence = setTimeout(end, SILENCE);

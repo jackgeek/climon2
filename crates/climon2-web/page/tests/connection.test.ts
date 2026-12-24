@@ -121,7 +121,7 @@ test("wmsg_02: what is no message of the protocol closes with 4007, and nothing 
   for (const data of ["", "{}", '{"type":"other"}', "null", '{"type":"monitor"}', long, new ArrayBuffer(65_537)]) {
     const wire = begun(true);
     wire.hears(data);
-    expect(wire.since()).toEqual(["lost", ["closed", 4007]]);
+    expect(wire.since()).toEqual([["lost", 4007], ["closed", 4007]]);
     jest.advanceTimersByTime(60_000);
     expect(wire.since()).toEqual([]);
   }
@@ -138,7 +138,7 @@ test("a binary message is given as bytes, and closes with 4007 when none may com
 
   const early = begun();
   early.hears(new ArrayBuffer(1));
-  expect(early.since()).toEqual([Uint8Array.of(0), "lost", ["closed", 4007]]);
+  expect(early.since()).toEqual([Uint8Array.of(0), ["lost", 4007], ["closed", 4007]]);
 });
 
 test("wloss_02: everything that comes is said to have come, a ping and terminal bytes too, and nothing after the end", () => {

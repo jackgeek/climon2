@@ -180,16 +180,19 @@
    whatever it says, until it says more. Its buttons are as large as a thumb
    needs, and over no part of a sheet, which begins lower. */
 #view.phone > #lost {
-  grid-template: 27px 27px auto / auto auto minmax(0, 1fr) auto;
+  grid-template: 30px 24px auto / auto auto minmax(0, 1fr) auto;
   width: 100%;
   padding-block: 0;
   border-width: 0 0 2px;
   border-radius: 0;
 }
 
+/* Words that are longer than the room beside the button take two lines. */
 .phone #lost-says {
   grid-column-end: 4;
   font-size: 13px;
+  line-height: 15px;
+  white-space: normal;
 }
 
 .phone #lost-retry {

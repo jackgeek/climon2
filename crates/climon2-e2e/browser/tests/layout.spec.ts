@@ -233,7 +233,7 @@ function band(page: Page) {
 }
 
 test("WUI-03: the links slot and the buttons fold together, once, and the headings grow with them @all", async ({ page, web, clocks }) => {
-  const selection = { type: "selection", session: "1", view: "live", control: "controlling" };
+  const selection = { type: "selection", session: "1", view: "live", control: "controlling", message: null, older_omitted: false };
   const chosen = { ...selection, message: null, older_omitted: false };
   const listed = (rest: object) => sessions([row("1", { title: "vim", ...rest })]);
   await fed(page, web, [PREFERENCES, listed({}), chosen]);

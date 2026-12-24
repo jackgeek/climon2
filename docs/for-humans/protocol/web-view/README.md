@@ -13,7 +13,10 @@ monitor and its sessions, and is pinged
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)), and the rules
 that every message and every request of a web view is held to
 ([#1338](https://github.com/jackgeek/climon2/issues/1338)): [Framing](#framing)
-and [`result`](result.md). Of the messages below, those with a page of their
+and [`result`](result.md). The page holds the web monitor's messages to
+the same rules, but does not see a field that is given twice
+([#1387](https://github.com/jackgeek/climon2/issues/1387)). 4001 is not sent
+yet. Of the messages below, those with a page of their
 own are implemented. Any other that a web view sends closes the socket with
 code 4007 until its ticket builds it.**
 This page names every message, field and close code. A page for each message
@@ -445,7 +448,7 @@ of a binary message, which says which of the two it carries
 
 | Value | When | Effect |
 |---|---|---|
-| `user` | The user opened or reloaded the page | Goes to the session this paired browser showed last, and takes it from another web view. With [16 web views](#how-many-web-views) open it displaces one. |
+| `user` | The user opened or reloaded the page, or pressed Reconnect in one that [gave way or found no room](#close-codes) | Goes to the session this paired browser showed last, and takes it from another web view. With [16 web views](#how-many-web-views) open it displaces one. |
 | `notification` | The user tapped a notification | Goes to the session of `notification`, the number after `#notification=` in the address, and takes it. It displaces one as `user` does. |
 | `itself` | The page reconnected or reloaded itself | Resumes `session` only if nobody took it meanwhile. Displaces nobody. |
 
@@ -669,6 +672,10 @@ close code after an accepted upgrade. The close reason text is always empty.
   [no memory](#memory-for-a-web-view) for, before it was told anything. The
   page does as for 4005. It does not say which setting to raise: the web
   monitor's terminal does.
+- Reconnect connects as `user` ([Hello](#hello)): another web view gives way.
+- 4004 comes to a web view whose public address the web monitor's transport
+  withdrew. A request at that address is refused from then on. An address that
+  the settings list, and `localhost`, are never withdrawn.
 - "Not paired" is the one answer to a key the web monitor does not know, a
   signature that does not check and a pairing that was revoked or expired.
 - A refused `Host` or `Origin` is an HTTP status, which a page cannot read. It
