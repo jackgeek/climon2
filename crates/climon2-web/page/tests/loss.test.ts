@@ -18,9 +18,10 @@ test("wloss_02: the bar has the agreed words, and the web monitor's reason when 
   expect(says(4001)).toBe("The web monitor is restarting");
   expect(says(4002)).toBe("The web monitor was stopped");
   expect(says(4004)).toBe("This address is no longer served");
+  expect(says(4005)).toBe("Closed because too many web views were open");
   // A socket that ended with no code, with the browser's own, or with one
   // whose wording is another ticket's.
-  for (const code of [undefined, 1000, 1005, 1006, 4000, 4003, 4005, 4006, 4007, 4008]) {
+  for (const code of [undefined, 1000, 1005, 1006, 4000, 4003, 4006, 4007, 4008]) {
     expect(says(code)).toBe("Connection lost. Reconnecting...");
   }
 });

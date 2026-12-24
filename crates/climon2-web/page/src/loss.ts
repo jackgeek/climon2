@@ -14,6 +14,9 @@
 // (#1387) adds its words to `REASONS`. The ten minutes after which the page
 // is emptied (#1389) count from `heard` of what is lost.
 
+/** The close code of a web view that gave way to another, or found no place. The page does not try again by itself. */
+export const DISPLACED = 4005;
+
 /** What the bar says of a loss for which the web monitor gave no reason. */
 const UNCERTAIN = "Connection lost. Reconnecting...";
 
@@ -22,6 +25,7 @@ const REASONS = new Map([
   [4001, "The web monitor is restarting"],
   [4002, "The web monitor was stopped"],
   [4004, "This address is no longer served"],
+  [DISPLACED, "Closed because too many web views were open"],
 ]);
 
 /** The time of day of `at`, as the bar writes it. */

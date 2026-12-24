@@ -375,6 +375,7 @@ pub(crate) mod tests {
             "ping",
             "pong",
             "report",
+            "acted",
             "ack",
             "policy_violation",
             "session_select",

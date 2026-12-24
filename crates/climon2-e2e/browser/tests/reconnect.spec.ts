@@ -509,6 +509,23 @@ test("the bar's buttons lie over nothing that opens or closes a panel, however w
   }
 });
 
+test("a page that is closed because too many web views are open says so and connects again only when its user asks", async ({ page, web, clocks, used }) => {
+  await watched(page);
+  await pair(page, web, clocks, used);
+  let sockets = 0;
+  await page.routeWebSocket(/\/socket/, (socket) => {
+    sockets += 1;
+    void socket.close({ code: 4005 });
+  });
+  await page.reload();
+  await expect(page.locator("#lost-says")).toHaveText("Closed because too many web views were open");
+  await expect(page.locator("#lost-trying")).toBeHidden();
+  await page.clock.runFor(120_000);
+  expect(sockets).toBe(1);
+  await retry(page).click();
+  await expect.poll(() => sockets).toBe(2);
+});
+
 test("a page that loses its connection before it showed anything shows the bar alone, and the web view once it is connected", async ({ page, web, clocks, used }, info) => {
   await watched(page);
   await pair(page, web, clocks, used);

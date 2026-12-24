@@ -21,7 +21,7 @@
 //! - A use is whatever a user does in a web view, not only what brings
 //!   control: typing, a mouse report, every request, and `acted` for what
 //!   sends nothing else. What a page sends by itself is none.
-use super::{CLOSE_WITHIN, News, Open, Stage, View, Views, remembering};
+use super::{News, Open, Stage, View, Views, remembering};
 use crate::{
     browsers::Paired,
     hello::{Hello, Message},
