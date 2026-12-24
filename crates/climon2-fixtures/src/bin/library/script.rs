@@ -21,6 +21,10 @@
 //!   an Acquire or Ready result), and `"$stale_period"` and
 //!   `"$stale_restoration"` the one before it (#94);
 //! - `run`, on the owner thread; `wait_run` for its report;
+//! - `library_clock`: stand the library's hook clock still `to_ms` past its
+//!   origin and wait, bounded, until the instance's log at `kept_in`, if
+//!   named, says it kept a deadline at that time: whether it did; false at
+//!   once in a host whose library has no such clock (#2167);
 //! - `drain`, `until` `{"records": n}`, `{"tag": t}` (with `"count": n`,
 //!   `n` records of that tag), `{"response": id}`,
 //!   `{"display": hex}` (the Display bytes drained in this step contain
@@ -53,6 +57,7 @@
 
 use super::{
     abi::{Api, Drain, Handles},
+    clock,
     peer::Peer,
     probe, requests,
     scenarios::{Owner, Setup, attempts, create, wait},
@@ -123,7 +128,8 @@ impl World<'_> {
             "create" => return self.create(&name, step),
             "touch" => return touch(step),
             "signal" => return signal(step),
-            "clock" => return clock(step),
+            "clock" => return daemon_clock(step),
+            "library_clock" => return library_clock(step),
             "await_file" => return await_file(step),
             "probe" => return hello_state(Path::new(step["socket"].as_str().expect("a socket"))),
             "limit_descriptors" => {
@@ -438,7 +444,7 @@ fn signal(step: &Value) -> Value {
 
 /// Sets the controllable clock and waits for the daemon's acknowledgement:
 /// whether it came.
-fn clock(step: &Value) -> Value {
+fn daemon_clock(step: &Value) -> Value {
     let path = step["path"].as_str().expect("a clock path");
     let value = step["value"].as_u64().expect("milliseconds").to_string();
     let staged = format!("{path}.staged");
@@ -448,6 +454,21 @@ fn clock(step: &Value) -> Value {
     // A daemon turn under the gate's parallel load can take seconds.
     let acknowledge = || fs::read_to_string(&acknowledged).unwrap_or_default() == value;
     json!(climon2_fixtures::poll_for(|| acknowledge().then_some(())).is_some())
+}
+
+/// Stands the library's clock still and waits for the log's word that a
+/// deadline was looked at then and kept: whether it came.
+fn library_clock(step: &Value) -> Value {
+    let millis = step["to_ms"].as_u64().expect("milliseconds");
+    if !clock::set(millis) {
+        return json!(false);
+    }
+    let Some(log) = step["kept_in"].as_str() else {
+        return json!(true);
+    };
+    let kept = format!("deadline kept at {millis} ms on a clock standing still");
+    let said = || fs::read_to_string(log).is_ok_and(|log| log.contains(&kept));
+    json!(climon2_fixtures::poll_for(|| said().then_some(())).is_some())
 }
 
 fn await_peer(instance: &Instance, step: &Value) -> Value {

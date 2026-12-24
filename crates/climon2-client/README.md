@@ -398,6 +398,11 @@ what its daemon does next stays unread meanwhile (#2143). Release builds
 start no workers: an instance's connection runs on its owner thread, inside
 `run`.
 
+The library's deadlines are read on the hook clock `CLIMON2_CLIENT_CLOCK`
+names (`src/library/clock.rs`), compiled with the feature `test-clock`, which
+`test-hooks` turns on. The second-release fixture enables `test-clock` alone:
+it has the clock and none of the faults (#2167).
+
 ### Passive monitor connections (#93)
 
 `submit` validates and copies a request once (`src/library/request.rs`),

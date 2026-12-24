@@ -9,8 +9,9 @@
 //!   "real vim edits and saves" and "real `less` navigates and resizes",
 //!   whose place Edit takes.
 //! - `WIN-02` for the apps: `c2 kill` of a session whose command is the app
-//!   ends its attached client with the app's close status, `0x1` for vim and
-//!   `0xC000013A` for Edit.
+//!   ends its attached client with the status Windows keeps for the app: `0x1`
+//!   for vim, and `0` or `0xC000013A` for Edit
+//!   (`support::processes::ends_as_its_app`).
 //!
 //! cargo runs tests in a job that refuses breakaway, and so does the CI
 //! runner, so each test runs again outside every job
@@ -30,7 +31,11 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
+use support::{
+    Home, Package, enter,
+    processes::{Leader, ends_as_its_app},
+    pwsh_arguments, quoted, wait,
+};
 
 climon2_test_term::outside_relay!();
 
@@ -263,15 +268,14 @@ fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
 }
 
 /// `WIN-02` for the full-screen apps: `c2 kill` hangs up a session whose
-/// command is the app, and its attached client exits with the app's close
-/// status through the CLI and the launcher: vim's own `0x1` from its close
-/// handler, which writes as it ends, and Edit's `0xC000013A`.
+/// command is the app, and its attached client exits with the status Windows
+/// keeps for the app, through the CLI and the launcher ([`ends_as_its_app`]).
 #[test]
 fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
     if rerun_outside() {
         return;
     }
-    for (app, status) in [(App::Vim, 0x1), (App::Edit, 0xC000_013A_u32)] {
+    for app in [App::Vim, App::Edit] {
         let (package, home) = (Package::new(), Home::new());
         let document = home.0.path().join("document.txt");
         fs::write(&document, format!("{ORIGINAL}\r\n")).unwrap();
@@ -288,6 +292,7 @@ fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
         let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
         wait(&mut terminal, &home, ORIGINAL);
         let [session] = home.sessions().try_into().unwrap();
+        let leader = Leader::of(session.daemon_pid, &app.program().unwrap());
 
         let killed =
             climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
@@ -297,13 +302,7 @@ fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
                 .output()
                 .unwrap();
         assert_eq!(killed.status.code(), Some(0), "{app:?} {killed:?}");
-        assert_eq!(
-            terminal.wait_exit().unwrap(),
-            status,
-            "{app:?}: {}\nLOGS:\n{}",
-            terminal.screen(),
-            home.logs()
-        );
+        ends_as_its_app(app, &leader, &mut terminal, &home);
         assert!(home.sessions().is_empty(), "{app:?}");
     }
 }

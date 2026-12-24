@@ -180,10 +180,13 @@ pipe until the job ends it
 ([#328](https://github.com/jackgeek/climon2/issues/328)).
 
 The probes recorded the leader's status after a close as `0xC000013A` for
-`pwsh`, `powershell`, `cmd.exe` and Edit, and `0x1` for vim. Windows' own
-five-second kill of console processes after `CTRL_CLOSE_EVENT` races the
-grace; either way the processes are gone after about five seconds, and
-scenarios assert outcomes, never which mechanism won.
+`pwsh`, `powershell` and `cmd.exe`, and `0x1` for vim. Edit ends in one of two
+ways, whichever comes first: on its own with `0`, or ended by Windows with
+`0xC000013A` ([#2179](https://github.com/jackgeek/climon2/issues/2179)). The
+session reports the status the program ended with. Windows' own five-second
+kill of console processes after `CTRL_CLOSE_EVENT` races the grace; either way
+the processes are gone after about five seconds, and scenarios assert
+outcomes, never which mechanism won.
 
 When the host closes while a client is attached, the client, the CLI and the
 launcher end with 129 (see [Hand-offs](#hand-offs)). The daemon is not on the
