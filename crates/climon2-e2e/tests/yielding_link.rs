@@ -48,9 +48,18 @@ fn state_is(package: &Package, id: &str, expected: &Value) {
 
 /// Selects the remote session `title` in the hub monitor and waits until
 /// it shows the session at the hub monitor's size, which it does only as
-/// the session's controller.
+/// the session's controller, and its top row says it controls the session:
+/// keys typed while it still says Restoring are discarded, whatever the
+/// session's daemon reports by then.
 fn controls(monitor: &mut Terminal, title: &str) {
     enter(monitor, title);
+    let controlling = |screen: &str| {
+        let top = screen.lines().next().unwrap_or_default();
+        support::names(top, title) && top.contains("   Controlling")
+    };
+    if monitor.wait_for_screen(controlling).is_err() {
+        panic!("{title} not controlled:\n{}", monitor.screen());
+    }
     shows(monitor, &hub_size());
 }
 
