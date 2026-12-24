@@ -1520,11 +1520,11 @@ What a ticket that puts something over the session does:
   ([#1399](https://github.com/jackgeek/climon2/issues/1399)), joins `over` in
   `main.ts` beside `said.shown`, and calls `says` when it comes and when it
   goes. What the page says of a paste (`said.ts`) does so.
-- **The lost-connection bar**
-  ([#1385](https://github.com/jackgeek/climon2/issues/1385)) needs nothing
-  while there is no connection: no report can go, and the web monitor counts
-  a web view that is away as covering its session. If the bar stays over the
-  cells once the page is connected again, it joins `over`.
+- **The lost-connection bar** ([A lost connection](#a-lost-connection)) needs
+  nothing. While it shows, no report and no request can go, and the web
+  monitor counts a web view that is away as covering its session. If a later
+  ticket leaves it over the cells of a page that is connected, it joins
+  `over`.
 - **A new way back to the session** from browsing the sessions calls
   `returns` in `view.ts`. Closing anything else calls `moved`.
 
