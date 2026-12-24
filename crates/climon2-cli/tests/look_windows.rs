@@ -20,7 +20,7 @@ mod support;
 
 use climon2_test_term::{
     AnsiColor, Color, HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh,
-    give_up, rerun_outside,
+    dialog, give_up, rerun_outside,
 };
 use std::{fs, path::PathBuf, process::Command};
 use support::{Home, Package, enter, wait};
@@ -40,6 +40,19 @@ const WAITING: &str = r#"param($Name, $Dir)
 [Console]::Write("$([char]27)]7501;state=working$([char]27)\")
 Write-Host "$Name READY"
 while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 50 }
+"#;
+
+/// A session program: it reports `working` and says `size <rows> <columns>`
+/// on a new line each time its window's size changes, until `$Dir\finish`
+/// exists.
+const SIZED: &str = r#"param($Name, $Dir)
+[Console]::Write("$([char]27)]7501;state=working$([char]27)\")
+$p = ''
+while (-not (Test-Path "$Dir\finish")) {
+    $s = "size $([Console]::WindowHeight) $([Console]::WindowWidth)"
+    if ($s -ne $p) { [Console]::Write("$s`r`n"); $p = $s }
+    Start-Sleep -Milliseconds 50
+}
 "#;
 
 /// A product, a home with chrome on and no first-run toast or tips, and
@@ -65,6 +78,7 @@ impl Look {
         };
         fs::create_dir_all(look.work()).unwrap();
         fs::write(look.work().join("waiting.ps1"), WAITING).unwrap();
+        fs::write(look.work().join("sized.ps1"), SIZED).unwrap();
         Some(look)
     }
 
@@ -119,6 +133,31 @@ impl Look {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
         terminal
+    }
+
+    /// What the preferences file holds.
+    fn preferences(&self) -> String {
+        fs::read_to_string(self.home.home().join("monitor-preferences.toml")).unwrap()
+    }
+
+    /// Waits until `seen` holds of the terminal; a failure says `what` was
+    /// awaited, with the screen and the logs.
+    fn until(&self, terminal: &Terminal, what: &str, seen: impl Fn(&Terminal) -> bool) {
+        if give_up::poll_for(|| seen(terminal).then_some(())).is_none() {
+            let (screen, logs) = (terminal.screen(), self.home.logs());
+            panic!("no {what}:\n{screen}\nLOGS:\n{logs}");
+        }
+    }
+
+    /// Runs the command named `name` from the command palette.
+    fn palette(&self, terminal: &mut Terminal, name: &str) {
+        let open = |terminal: &Terminal| dialog::palette(&terminal.screen()).is_some();
+        terminal.send("\x10").unwrap();
+        self.until(terminal, "command palette", open);
+        terminal.send(format!("{name}\r")).unwrap();
+        self.until(terminal, "closed command palette", |terminal| {
+            !open(terminal)
+        });
     }
 
     /// Waits until the monitor's log holds `text`.
@@ -216,5 +255,121 @@ fn chr_09_the_hosts_colour_answers_cross_conpty_both_ways_under_windows_terminal
 fn chr_09_the_hosts_colour_answers_cross_conpty_both_ways_under_vs_code() {
     if !rerun_outside() {
         chr_09_the_hosts_colour_answers_cross_conpty_both_ways(HostModel::VsCode);
+    }
+}
+
+/// Whether the band and the session frame show: under the header's row
+/// the frame's top edge runs the host's width in lower half blocks of
+/// `colour`, a full block stands at each end of the rows under it, and the
+/// host's last row is the frame's bottom edge in upper half blocks.
+fn framed(terminal: &Terminal, rows: u16, colour: Color) -> bool {
+    let edge = |row: u16, block: &str| {
+        let cells = terminal.cells(usize::from(row));
+        cells.len() == usize::from(COLS)
+            && cells
+                .iter()
+                .all(|cell| cell.text == block && cell.foreground == colour)
+    };
+    let sides = (2..rows - 1).all(|row| {
+        let cells = terminal.cells(usize::from(row));
+        let side = |cell: Option<&climon2_test_term::Cell>| {
+            cell.is_some_and(|cell| cell.text == "█" && cell.foreground == colour)
+        };
+        side(cells.first()) && side(cells.last())
+    });
+    edge(1, "▄") && sides && edge(rows - 1, "▀")
+}
+
+/// Whether the status bar shows with no frame: the host's first row names
+/// the session and its key mode, and no row draws a block.
+fn barred(terminal: &Terminal) -> bool {
+    let screen = terminal.screen();
+    let first = screen.lines().next().unwrap_or_default();
+    let blocks = |c: char| matches!(c, '▄' | '█' | '▀');
+    first.starts_with("Alpha ") && first.contains("   Direct") && !screen.contains(blocks)
+}
+
+/// Whether the session last said its window is `rows` by `cols`.
+fn sized(terminal: &Terminal, rows: u16, cols: u16) -> bool {
+    let screen = terminal.screen();
+    let said = screen.lines().filter_map(|line| {
+        let at = line.find("size ")?;
+        Some(line[at..].trim_end_matches(['█', ' ']).to_owned())
+    });
+    said.last() == Some(format!("size {rows} {cols}"))
+}
+
+/// CHR-03 (Monitor, terminal-facing) on Windows: a home with nothing
+/// saved starts with chrome on, and the session frame's half blocks reach
+/// the host through ConPTY whole and in the session's colour, with the
+/// session four columns narrower than the host and, with the band, five
+/// rows shorter. Toggle
+/// chrome shows the status bar with no frame and gives the session the
+/// host less one row; the choice is kept in the Windows home, so a restart
+/// keeps it. Toggled back on, a size record for a host under 8 rows shows
+/// the bar at once, 8 rows the band and the frame again, and under 4 rows
+/// only that the terminal is too small.
+fn chr_03_the_frame_crosses_conpty_and_the_choice_is_kept(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let cyan = Color::Ansi(AnsiColor::Cyan);
+    look.kept("Alpha", &["--color", "cyan"], "sized.ps1");
+    let mut terminal = look.monitor(model, Options::default(), None);
+    look.until(&terminal, "band and frame", |terminal| {
+        framed(terminal, ROWS, cyan) && sized(terminal, ROWS - 5, COLS - 4)
+    });
+    look.palette(&mut terminal, "Toggle chrome");
+    look.until(&terminal, "status bar", |terminal| {
+        barred(terminal) && sized(terminal, ROWS - 1, COLS)
+    });
+    look.until(&terminal, "saved choice", |_| {
+        look.preferences().contains("chrome = false")
+    });
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    drop(terminal);
+
+    let mut terminal = look.monitor(model, Options::default(), None);
+    look.until(&terminal, "status bar after a restart", |terminal| {
+        barred(terminal) && sized(terminal, ROWS - 1, COLS)
+    });
+    look.palette(&mut terminal, "Toggle chrome");
+    look.until(&terminal, "band and frame again", |terminal| {
+        framed(terminal, ROWS, cyan) && sized(terminal, ROWS - 5, COLS - 4)
+    });
+    look.until(&terminal, "saved choice", |_| {
+        look.preferences().contains("chrome = true")
+    });
+    terminal.resize(7, COLS).unwrap();
+    look.until(&terminal, "status bar under 8 rows", |terminal| {
+        barred(terminal) && sized(terminal, 6, COLS)
+    });
+    terminal.resize(8, COLS).unwrap();
+    look.until(&terminal, "band and frame at 8 rows", |terminal| {
+        framed(terminal, 8, cyan) && sized(terminal, 3, COLS - 4)
+    });
+    terminal.resize(3, COLS).unwrap();
+    look.until(&terminal, "too-small screen", |terminal| {
+        terminal.screen().starts_with("Terminal too small")
+    });
+    terminal.resize(ROWS, COLS).unwrap();
+    look.until(&terminal, "band and frame at full size", |terminal| {
+        framed(terminal, ROWS, cyan)
+    });
+    look.leave(&mut terminal);
+}
+
+#[test]
+fn chr_03_the_frame_crosses_conpty_and_the_choice_is_kept_under_windows_terminal() {
+    if !rerun_outside() {
+        chr_03_the_frame_crosses_conpty_and_the_choice_is_kept(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn chr_03_the_frame_crosses_conpty_and_the_choice_is_kept_under_vs_code() {
+    if !rerun_outside() {
+        chr_03_the_frame_crosses_conpty_and_the_choice_is_kept(HostModel::VsCode);
     }
 }
