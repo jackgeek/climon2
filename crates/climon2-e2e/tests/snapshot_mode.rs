@@ -301,7 +301,11 @@ fn clp_05_with_the_drawers_hidden_a_marker_says_snapshot() {
         ".".repeat(cols - 10)
     );
     print(&package, &mut terminal, filled.as_bytes(), "READY");
-    let before = rows(&terminal);
+    // The last row is painted after READY's: until it is cleared the frame
+    // is only part read.
+    let before = give_up::wait_for("BOTTOM cleared", || {
+        Some(rows(&terminal)).filter(|rows| rows[usize::from(ROWS) - 1].is_empty())
+    });
     assert!(before[0].ends_with("..0123456789"), "{before:?}");
     assert_eq!(reversed(&terminal, 0), Vec::<usize>::new());
     let marker: Vec<usize> = (cols - 10..cols).collect();
