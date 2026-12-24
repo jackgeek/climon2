@@ -49,10 +49,14 @@ export class Reports {
 
   /** The page presents its session as `report` says: sent when that is news. */
   now(report: Report): void {
-    const said = JSON.stringify(report);
-    if (said !== this.last) {
-      this.last = said;
-      this.send(JSON.stringify({ type: "report", ...report }));
+    if (JSON.stringify(report) !== this.last) {
+      this.again(report);
     }
+  }
+
+  /** Sends `report` though it may be what was said last: the web monitor is to look at the page anew. */
+  again(report: Report): void {
+    this.last = JSON.stringify(report);
+    this.send(JSON.stringify({ type: "report", ...report }));
   }
 }

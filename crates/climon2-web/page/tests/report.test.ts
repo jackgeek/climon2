@@ -50,3 +50,17 @@ test("a report is sent when something of it changed, and only then", () => {
     { type: "report", ...first },
   ]);
 });
+
+test("wtoast_02: a report can be sent again though nothing of it changed", () => {
+  const sent: string[] = [];
+  const first = reported({ visible: true, focused: true, presence: "viewed", size: null, scrolled: false });
+  const reports = new Reports(first, (message) => sent.push(message));
+  reports.now(first);
+  expect(sent).toEqual([]);
+  reports.again(first);
+  expect(sent.map((text) => JSON.parse(text))).toEqual([{ type: "report", ...first }]);
+  const other = { ...first, focused: false };
+  reports.again(other);
+  reports.now(other);
+  expect(sent).toHaveLength(2);
+});

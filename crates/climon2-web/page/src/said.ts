@@ -1,7 +1,8 @@
 // What the page tells the user of what they just did, such as a paste that
-// was not sent: one line over the bottom of the session, for as long as a
-// toast stays. The toasts of the web view, once there are any, take its
-// place. While it is shown it lies over the session (viewing.ts).
+// was not sent, in the web view where they did it and in no other: one line
+// over the bottom of the session. It waits for nothing. A toast (toasts.ts) has
+// a queue, which is the web monitor's, and a place of its own. While the line
+// is shown it lies over the session (viewing.ts).
 
 /** How long it is shown, in ms. */
 export const SHOWN = 3000;

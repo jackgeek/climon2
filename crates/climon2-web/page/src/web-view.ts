@@ -59,6 +59,8 @@ import { Said } from "./said";
 import { type Opened, opened } from "./screen";
 import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
+import { ToastBox } from "./toast-box";
+import { Toasts } from "./toasts";
 import { type Told, View } from "./view";
 import { presence } from "./viewing";
 import type { Violations } from "./violations";
@@ -99,6 +101,8 @@ type Parts = {
   pane: HistoryPane;
   history: HistoryView;
   said: Said;
+  toasts: Toasts;
+  toast: ToastBox;
   settled: Settled<Size | null>;
   browsers: BrowsersPanel;
   dialog: PairDialog;
@@ -183,11 +187,13 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       visible: document.visibilityState === "visible",
       focused: document.hasFocus(),
       // What else comes to lie over the session joins what is said over it.
-      presence: shown ? presence({ ...shown.view.between, over: parts.said.shown }) : "covered",
+      presence: shown ? presence({ ...shown.view.between, over: parts.said.shown || parts.toasts.shown }) : "covered",
       size,
       scrolled: told.back,
     });
   const says = () => {
+    // What changed what the page shows may have changed where a toast can be.
+    parts.toasts.places();
     if (link?.loss.there) {
       link.reports.now(report());
     }
@@ -218,11 +224,26 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     });
     const pane = new HistoryPane(element("terminal"), emulator);
     const history = new HistoryView(element("terminal"), emulator, pane);
+    const toast = new ToastBox((session) => told.rows?.find((row) => row.session === session), {
+      tapped: () => toasts.tapped(),
+      dismissed: () => toasts.dismissed(),
+      changed: () => toasts.places(),
+    });
+    const toasts: Toasts = new Toasts(toast, {
+      visible: () => document.visibilityState === "visible",
+      thrown,
+      answers: (type, id) => link?.send(JSON.stringify({ type, toast: id })),
+      again: () => link?.loss.there && link.reports.again(report()),
+      changed: says,
+      goes: (session) => shown?.view.visits(session),
+    });
     return {
       emulator,
       pane,
       history,
       said: new Said(element("said"), says),
+      toasts,
+      toast,
       settled: new Settled<Size | null>((fits) => {
         size = fits;
         says();
@@ -236,11 +257,13 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { settled, history, pane, said, screen, browsers, dialog } = parts;
+    const { settled, history, pane, said, toasts, toast, screen, browsers, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
     said.clear();
+    toasts.clear();
+    toast.close();
     screen.close();
     browsers.close();
     dialog.close();
@@ -375,6 +398,8 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       parts.pane.reads(undefined);
       told.lost = false;
     }
+    // No toast of the connection before is shown on this one.
+    parts.toasts.clear();
     outage.over();
     Object.assign(told, link.news);
     selects(link);
@@ -396,8 +421,8 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     violations.connected(link.send);
   };
 
-  /** Tells the user what could not be done or saved, if something could not. */
-  const unsaved = (text: string | undefined) => {
+  /** Tells the user what could not be done, if something could not. */
+  const undone = (text: string | undefined) => {
     if (text !== undefined) {
       parts.said.say(text);
     }
@@ -436,9 +461,10 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         return;
       case "result":
         link.pasting.answered(message);
-        unsaved(shown?.choices.answered(message));
-        unsaved(shown?.view.answered(message));
-        unsaved(link.answers.answered(message));
+        // A choice that was not saved is told in a toast.
+        shown?.choices.answered(message);
+        undone(shown?.view.answered(message));
+        undone(link.answers.answered(message));
         break;
       case "browsers":
         link.browsers = message.browsers;
@@ -453,6 +479,12 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
           invites(link);
         }
         break;
+      case "toast":
+        // None comes before the web view is there: it is for one that shows.
+        if (link.loss.there) {
+          parts.toasts.tells(message.toast);
+        }
+        return;
       case "notice":
         parts.said.say(message.text);
         return;
@@ -496,6 +528,8 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     parts.dialog.loses(true);
     shown?.view.draw();
     bar.show(outage.ends(code, heard));
+    parts.toasts.loses();
+    parts.toasts.places();
     if (!shown && link === ended) {
       // Nothing of it is shown: what it told is not kept.
       link = undefined;

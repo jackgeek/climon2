@@ -46,13 +46,12 @@ export class Choices {
 
   /**
    * The web monitor answered a request. A choice holds whether or not it
-   * could be saved, so what it told before is changed by it. Returns what the
-   * user is to be told when it could not.
+   * could be saved, so what it told before is changed by it. The web monitor
+   * tells the user of one that could not, in a toast.
    */
-  answered({ id, error }: Result): string | undefined {
+  answered({ id }: Result): void {
     const change = this.asked.get(id);
     this.told = Object.assign({}, this.told, change);
     this.asked.delete(id);
-    return change && error ? `Could not save preferences: ${error.text}` : undefined;
   }
 }
