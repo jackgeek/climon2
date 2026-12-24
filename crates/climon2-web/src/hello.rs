@@ -9,10 +9,10 @@
 //! violation.
 //!
 //! Of what a `hello` says, its report is acted on
-//! ([`crate::showing`]), and that the user opened the page
-//! (`views::remembering`). That the page connected for another reason,
-//! and the session it says it showed last, are read and checked here, and
-//! acted on by the tickets that bring such a page back to its session.
+//! ([`crate::showing`]), and so are why the page connected, which page it
+//! is and the session it says it showed last (`views::remembering`). That a
+//! notification opened the page is read and checked here, and acted on by
+//! the ticket that brings such a page to its session.
 use crate::{annotating::AnnotationsSet, deleting::Offered, showing};
 use serde::Deserialize;
 use serde_json::Value;
@@ -177,6 +177,8 @@ pub(crate) struct PreferenceSet {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Hello {
     opened: Opened,
+    /// Which page it is.
+    page: PageId,
     /// The session it showed last. A field that may be null must still be
     /// there, here and below.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -195,6 +197,35 @@ impl Hello {
     /// Whether the user opened the page, or reloaded it by hand.
     pub(crate) fn by_user(&self) -> bool {
         self.opened == Opened::User
+    }
+
+    /// The identifier that the page made for itself.
+    pub(crate) fn page(&self) -> &str {
+        &self.page.0
+    }
+
+    /// The session that the page showed last, when it connected again by
+    /// itself.
+    pub(crate) fn returns_to(&self) -> Option<&str> {
+        let itself = self.opened == Opened::Itself;
+        self.session.as_deref().filter(|_| itself)
+    }
+}
+
+/// The identifier of a page: 32 hexadecimal digits in lower case, which
+/// the page makes at random for each web view that it shows. No other page
+/// is told it.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
+struct PageId(String);
+
+impl TryFrom<String> for PageId {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        let is = text.len() == 32 && text.bytes().all(digit);
+        is.then_some(Self(text)).ok_or("no identifier of a page")
     }
 }
 
@@ -306,7 +337,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// The `hello` of the protocol's example.
-    pub(crate) const HELLO: &str = r#"{"type":"hello","opened":"user","session":null,"notification":null,"report":{"visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}"#;
+    pub(crate) const HELLO: &str = r#"{"type":"hello","opened":"user","page":"00112233445566778899aabbccddeeff","session":null,"notification":null,"report":{"visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}"#;
 
     /// Whether `kind` is the type of a message that is read so far,
     /// whatever fields it must have.
@@ -372,8 +403,10 @@ pub(crate) mod tests {
             highlighted: highlighted.map(str::to_owned),
         };
         let size = |columns, rows| Size { columns, rows };
+        let page = || PageId("00112233445566778899aabbccddeeff".to_owned());
         let user = Hello {
             opened: Opened::User,
+            page: page(),
             session: None,
             notification: None,
             report: report(Presence::Viewed, Some(size(120, 40)), None),
@@ -388,6 +421,7 @@ pub(crate) mod tests {
             .replace("\"highlighted\":null", "\"highlighted\":\"1c\"");
         let notified = Hello {
             opened: Opened::Notification,
+            page: page(),
             session: Some("0b7c".to_owned()),
             notification: Some(7),
             report: report(Presence::Covered, None, Some("1c")),
@@ -395,6 +429,27 @@ pub(crate) mod tests {
         assert_eq!(read(&other), Some(Message::Hello(notified)));
         let itself = HELLO.replace("\"user\"", "\"itself\"");
         assert!(read(&itself.replace("viewed", "glanced")).is_some());
+    }
+
+    /// Only a page that connected again by itself comes back to a session:
+    /// the one it names, if it names one. Each says which page it is.
+    #[test]
+    fn wloss_10_only_a_page_that_connects_by_itself_comes_back_to_its_session() {
+        for (opened, session, back) in [
+            ("itself", "\"0b7c\"", Some("0b7c")),
+            ("itself", "null", None),
+            ("user", "\"0b7c\"", None),
+            ("notification", "\"0b7c\"", None),
+        ] {
+            let hello = HELLO
+                .replace("\"user\"", &format!("\"{opened}\""))
+                .replace("\"session\":null", &format!("\"session\":{session}"));
+            let Some(Message::Hello(hello)) = read(&hello) else {
+                panic!("{hello}");
+            };
+            assert_eq!(hello.returns_to(), back, "{opened} {session}");
+            assert_eq!(hello.page(), "00112233445566778899aabbccddeeff");
+        }
     }
 
     /// `ping` and `pong` have no field but their type.
@@ -923,6 +978,24 @@ pub(crate) mod tests {
             ("\"columns\":120", "\"columns\":501"),
             ("\"notification\":null", "\"notification\":-1"),
             ("\"session\":null", "\"session\":1"),
+            ("\"page\":\"00112233445566778899aabbccddeeff\",", ""),
+            ("\"00112233445566778899aabbccddeeff\"", "null"),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899aabbccddeef",
+            ),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899aabbccddeeff0",
+            ),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899AABBCCDDEEFF",
+            ),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899aabbccddeefg",
+            ),
         ] {
             assert!(HELLO.contains(part), "{part}");
             let changed = HELLO.replacen(part, wrong, 1);

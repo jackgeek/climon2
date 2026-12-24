@@ -192,6 +192,12 @@ impl Stage {
         matches!(self, Self::Open(open) if open.heartbeat.silent(now))
     }
 
+    /// Whether the library's thread keeps nothing for it any more, because
+    /// its page is back on another connection.
+    fn left(&self) -> bool {
+        matches!(self, Self::Open(open) if !open.shows.line().kept())
+    }
+
     /// Something came at `now`.
     fn heard(&mut self, now: Duration) {
         if let Self::Open(open) = self {
@@ -450,14 +456,17 @@ impl Open {
         }
         let input = self.acknowledges().or_else(|| self.discards());
         let result = input.or_else(|| self.answers(browser, news));
-        result.or_else(|| {
-            let offered = news.notifications.is_offered();
-            let setup = || news.setup.message(&browser.paired, offered);
-            let pairing = news.site.standing(&browser.place, news.now);
-            let selection = self.shows.line().selection();
-            let lists = [&selection, news.preferences.message(), news.browsers];
-            self.told.next(news.shown, lists, &pairing, setup)
-        })
+        // A page that is back is told no state before it is known how its
+        // session stands: it would show its sessions list for a moment.
+        if result.is_some() || self.shows.line().comes() {
+            return result;
+        }
+        let offered = news.notifications.is_offered();
+        let setup = || news.setup.message(&browser.paired, offered);
+        let pairing = news.site.standing(&browser.place, news.now);
+        let selection = self.shows.line().selection();
+        let lists = [&selection, news.preferences.message(), news.browsers];
+        self.told.next(news.shown, lists, &pairing, setup)
     }
 }
 
@@ -503,11 +512,12 @@ impl View {
     /// Reads what it sent when it is `ready`. False when its connection is
     /// over or was silent for too long. One that seems silent is read
     /// first, so that a web monitor that stood still for a while finds what
-    /// came meanwhile.
+    /// came meanwhile. One whose page is back on another connection is over
+    /// too: nothing is kept for it any more.
     fn is_there(&mut self, ready: bool, news: &mut News<'_>) -> bool {
         let now = news.now.monotonic;
         let read = ready || self.stage.silent(now);
-        (!read || self.listens(news)) && !self.stage.silent(now)
+        !self.stage.left() && (!read || self.listens(news)) && !self.stage.silent(now)
     }
 
     /// Reads what it sent, a turn's worth at most and nothing after a

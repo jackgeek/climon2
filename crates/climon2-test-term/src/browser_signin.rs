@@ -44,13 +44,15 @@ pub const VIOLATION: u16 = 4007;
 /// The `hello` of a page that connected by itself and shows no session,
 /// from the web view protocol's Hello section: one that goes to no session
 /// before it is told to.
-pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"itself\",\"session\":null,\
+pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"itself\",\
+                         \"page\":\"00000000000000000000000000000000\",\"session\":null,\
                          \"notification\":null,\"report\":{\"visible\":true,\"focused\":true,\
                          \"presence\":\"covered\",\"size\":null,\"scrolled\":false,\
                          \"highlighted\":null}}";
 /// The `hello` of a page that the user opened, or reloaded by hand. It goes
 /// to the session its paired browser showed last.
-pub const HELLO_BY_HAND: &str = "{\"type\":\"hello\",\"opened\":\"user\",\"session\":null,\
+pub const HELLO_BY_HAND: &str = "{\"type\":\"hello\",\"opened\":\"user\",\
+                                 \"page\":\"00000000000000000000000000000000\",\"session\":null,\
                                  \"notification\":null,\"report\":{\"visible\":true,\
                                  \"focused\":true,\"presence\":\"covered\",\"size\":null,\
                                  \"scrolled\":false,\"highlighted\":null}}";

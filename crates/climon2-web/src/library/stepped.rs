@@ -166,6 +166,25 @@ impl Sessions for Stepped {
         true
     }
 
+    fn rejoin(&mut self, holder: HolderId) {
+        self.monitor.rejoin(holder, Returning::Retake);
+    }
+
+    /// Nothing is known of a session before the monitor's first look for
+    /// sessions is over. One that is not listed then is no session to come
+    /// back to. Any other is selected, one that has ended too, whose
+    /// history the page showed or can show.
+    fn come_back(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> bool {
+        if self.monitor.starting().is_some() {
+            return false;
+        }
+        if let Some(id) = self.listed(session) {
+            let events = self.acts(holder, Action::Choose(Choice::Return(id)), views);
+            self.hears(events);
+        }
+        true
+    }
+
     fn take(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
         let events = self.acts(holder, Action::Drive(Drive::TakeControl), views);
         self.hears(events);

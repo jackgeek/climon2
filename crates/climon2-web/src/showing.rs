@@ -27,8 +27,13 @@ use std::{
 };
 
 mod away;
+mod coming;
 mod stopping;
 mod waiting;
+
+pub(crate) use coming::Page;
+#[cfg(test)]
+pub(crate) use coming::tests as coming_tests;
 
 /// The `selection` of a web view that shows no session.
 pub(crate) const NO_SELECTION: &str = "{\"type\":\"selection\",\"session\":null,\"view\":\"none\",\
@@ -146,6 +151,12 @@ pub(crate) enum Ask {
     /// with this session reference last: it goes there, if it can. It has
     /// no answer.
     Opens(String),
+    /// It is this page. It has no answer.
+    Page(Page),
+    /// Its page connected again by itself, and showed the session with this
+    /// session reference last: it comes back to it, if nobody took it. It
+    /// has no answer.
+    Returns(String),
     /// A request, which is answered.
     Request(Request),
     /// Its user typed, or the mouse reported, this.
@@ -223,6 +234,9 @@ struct Slot {
     gone: bool,
     /// Its connection was lost, and it is kept for a while (`away`).
     away: bool,
+    /// Its page is back, and how its session stands is not known yet
+    /// (`coming`).
+    coming: bool,
     /// The newest `selection` message.
     selection: String,
     /// The answer to its `session_select`, `session_take_control`,
@@ -246,6 +260,7 @@ impl Slot {
             asks: VecDeque::from([Ask::Report(report)]),
             gone: false,
             away: false,
+            coming: false,
             selection: NO_SELECTION.to_owned(),
             answer: None,
             discarded: None,

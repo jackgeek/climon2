@@ -20,7 +20,7 @@ use crate::{
     browsers::{self, Paired},
     hello::Hello,
     records,
-    showing::{Ask, Line},
+    showing::{Ask, Line, Page},
 };
 
 impl Revoking {
@@ -34,10 +34,16 @@ impl Revoking {
 }
 
 /// The web view of `browser` with the line `line` said `hello` in the turn
-/// of `news`. When its user opened the page, the page goes to the session
-/// that its browser showed last. With none, or while the file cannot be
-/// read, it goes nowhere.
+/// of `news`, and by that which page it is. When its user opened the page,
+/// the page goes to the session that its browser showed last. With none, or
+/// while the file cannot be read, it goes nowhere. When the page connected
+/// again by itself, it comes back to the session that it names
+/// (`library::resuming`).
 pub(super) fn opens(hello: &Hello, line: &Line, browser: &Member, news: &News<'_>) {
+    line.ask(Ask::Page(Page::of(&browser.paired.browser, hello.page())));
+    if let Some(session) = hello.returns_to() {
+        line.returns(session);
+    }
     let last = || browsers::last_shown(&news.revoking.folder, &browser.paired);
     let session = hello.by_user().then(last);
     let session = session.and_then(Result::ok).flatten();
@@ -58,7 +64,8 @@ mod tests {
         hello::tests::HELLO,
         log::tests::{Held, logged},
         signin::tests::{HERE, paired_at},
-        views::tests::{AT, Frame, Hall, told},
+        socket::tests::browser,
+        views::tests::{AT, FIRST, Frame, Hall, quiet, told},
     };
     use serde_json::{Value, json};
     use std::time::Duration;
@@ -133,19 +140,31 @@ mod tests {
         assert!(!log.contains("0b7d"), "{log}");
     }
 
-    /// WSEL-03: a page that its user opened goes to the session its paired
-    /// browser showed last, as the file has it when the page says `hello`.
-    /// One that connected by itself or from a notification does not, nor
-    /// one whose browser showed none, nor one whose pairing is not in the
-    /// file.
+    /// WSEL-03, WLOSS-10: a page that its user opened goes to the session
+    /// its paired browser showed last, as the file has it when the page says
+    /// `hello`. One that connected again by itself comes back to the session
+    /// that it names itself, whatever its browser showed last, and to none
+    /// when it names none. One that a notification opened does neither, nor
+    /// does one that was opened whose browser showed none. Each says which
+    /// page of which browser it is.
     #[test]
-    fn wsel_03_only_a_page_that_its_user_opened_goes_to_the_session_shown_last() {
+    fn wloss_10_a_page_goes_where_it_was_opened_or_comes_back_to_where_it_was() {
         let user = r#""opened":"user""#;
-        for (opened, shown, goes) in [
-            (user, Some("0b7c"), true),
-            (user, None, false),
-            (r#""opened":"itself""#, Some("0b7c"), false),
-            (r#""opened":"notification""#, Some("0b7c"), false),
+        let opens = || Some(Ask::Opens("0b7c".to_owned()));
+        let returns = || Some(Ask::Returns("0b7d".to_owned()));
+        for (opened, session, shown, asks) in [
+            (user, "null", Some("0b7c"), opens()),
+            (user, "null", None, None),
+            (user, r#""0b7d""#, None, None),
+            (r#""opened":"itself""#, r#""0b7d""#, Some("0b7c"), returns()),
+            (r#""opened":"itself""#, r#""0b7d""#, None, returns()),
+            (r#""opened":"itself""#, "null", Some("0b7c"), None),
+            (
+                r#""opened":"notification""#,
+                r#""0b7d""#,
+                Some("0b7c"),
+                None,
+            ),
         ] {
             let (mut hall, paired) = hall();
             let stream = hall.signs_in();
@@ -153,14 +172,44 @@ mod tests {
                 browsers::shows(hall.home.path(), &paired, shown).unwrap();
             }
             let hello = HELLO.replacen(user, opened, 1);
+            let hello = hello.replacen("\"session\":null", &format!("\"session\":{session}"), 1);
             hall.sent(&stream, vec![Frame::text(hello)], AT);
             let asked = hall.lines.asked().remove(0).asks;
             assert!(matches!(asked[0], Ask::Report(_)), "{asked:?}");
-            let expected: &[Ask] = match goes {
-                true => &[Ask::Opens("0b7c".to_owned())],
-                false => &[],
-            };
-            assert_eq!(asked[1..], *expected, "{opened} {shown:?}");
+            let page = Page::of(&paired.browser, "00112233445566778899aabbccddeeff");
+            assert_eq!(asked[1], Ask::Page(page));
+            let expected = Vec::from_iter(asks);
+            assert_eq!(asked[2..], *expected, "{opened} {session} {shown:?}");
         }
+    }
+
+    /// A page that connected again by itself is told nothing of its state
+    /// until it is known how its session stands, and then all of it, in
+    /// its order. It is answered meanwhile that the web monitor is there.
+    #[test]
+    fn wloss_10_a_page_is_told_its_state_once_its_session_is_known() {
+        let (mut hall, _) = hall();
+        let stream = hall.signs_in();
+        let hello = HELLO.replacen("\"user\"", "\"itself\"", 1).replacen(
+            "\"session\":null",
+            "\"session\":\"0b7c\"",
+            1,
+        );
+        let ping = Frame::text("{\"type\":\"ping\"}");
+        hall.sent(&stream, vec![Frame::text(hello), ping], AT);
+        let mut browser = browser(stream);
+        assert_eq!(told(&mut browser)["type"], "pong");
+        hall.turn(&[false], AT);
+        assert!(quiet(browser.get_ref()));
+        let view = hall.lines.asked().remove(0).view;
+        hall.lines.select(
+            view,
+            "{\"type\":\"selection\",\"session\":\"0b7c\"}".to_owned(),
+        );
+        hall.lines.came(view);
+        hall.turn(&[false], AT);
+        let state = FIRST.map(|_| told(&mut browser));
+        assert_eq!(state.each_ref().map(|told| told["type"].clone()), FIRST);
+        assert_eq!(state[3]["session"], "0b7c");
     }
 }

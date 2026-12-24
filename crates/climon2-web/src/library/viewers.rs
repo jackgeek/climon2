@@ -50,15 +50,15 @@
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
-use super::history::Of;
+use super::{history::Of, resuming::Gone};
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
     filter::Filter,
     showing::{
-        Ask, Asked, Drew, Exchange, Kind, Listed, NO_SELECTION, Pasted, Presence, Report, Request,
-        Show, Typed, Viewing,
+        Ask, Asked, Drew, Exchange, Kind, Listed, NO_SELECTION, Page, Pasted, Presence, Report,
+        Request, Show, Typed, Viewing,
     },
 };
 use serde_json::Value;
@@ -169,6 +169,21 @@ pub(super) trait Sessions {
     /// with the reference `session` (`opening`). False while it is not
     /// known yet whether it can: it is asked again then.
     fn reopen(
+        &mut self,
+        holder: Self::Holder,
+        session: &str,
+        views: &Viewers<Self::Holder>,
+    ) -> bool;
+
+    /// The page of `holder`, which parted, is there again: it is the same
+    /// holder, and has selected nothing.
+    fn rejoin(&mut self, holder: Self::Holder);
+
+    /// The page of `holder` connected again by itself, and comes back to
+    /// the session with the reference `session` (`resuming`): that is
+    /// taken from nobody. False while it is not known yet whether it can:
+    /// it is asked again then.
+    fn come_back(
         &mut self,
         holder: Self::Holder,
         session: &str,
@@ -375,6 +390,14 @@ pub(super) struct Viewer<H> {
     /// The session that its page, which its user opened, is still to go to
     /// (`opening`).
     pub(super) opening: Option<String>,
+    /// Which page it is, once its `hello` said so.
+    pub(super) page: Option<Page>,
+    /// The session that its page, which connected again by itself, is
+    /// still to come back to (`resuming`).
+    pub(super) returning: Option<String>,
+    /// The loop waits to hear how its session stands, now that its page is
+    /// back.
+    pub(super) coming: bool,
     /// The screen of its session was too large for a `show`.
     too_large: Option<TooLarge>,
     pub(super) screen: Option<Screen>,
@@ -404,6 +427,9 @@ impl<H> Viewer<H> {
             due: bool::default(),
             choosing: None,
             opening: None,
+            page: None,
+            returning: None,
+            coming: false,
             too_large: None,
             screen: None,
             behind: false,
@@ -471,6 +497,7 @@ impl<H> Viewer<H> {
         self.due = true;
         self.choosing = Some(session.to_owned());
         self.opening = None;
+        self.returning = None;
     }
 
     /// Whether control of its session is to be taken now, as it `stands`:
@@ -686,6 +713,8 @@ pub(super) struct Viewers<H> {
     /// The most bytes of one restoration.
     budget: usize,
     pub(super) views: BTreeMap<Viewing, Viewer<H>>,
+    /// The pages whose web views are gone (`resuming`).
+    pub(super) gone: Gone<H>,
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -694,6 +723,7 @@ impl<H: Copy + Eq> Viewers<H> {
         Self {
             budget,
             views: BTreeMap::new(),
+            gone: Gone::default(),
         }
     }
 
@@ -707,6 +737,7 @@ impl<H: Copy + Eq> Viewers<H> {
             self.asked(asked, sessions, exchange);
         }
         sessions.step(self);
+        self.come_back(sessions, exchange);
         let views = self
             .views
             .iter()
@@ -724,6 +755,7 @@ impl<H: Copy + Eq> Viewers<H> {
             self.settles(view, sessions, exchange);
         }
         self.saved(sessions, exchange);
+        self.came(exchange);
     }
 
     /// Each web view lets go of a screen that is no picture of how its
@@ -782,7 +814,9 @@ impl<H: Copy + Eq> Viewers<H> {
     ) {
         match ask {
             Ask::Report(report) => self.reported(view, holder, report, sessions),
+            Ask::Page(page) => self.is(view, page),
             Ask::Opens(session) => self.opens(view, session),
+            Ask::Returns(session) => self.returns(view, session, sessions, exchange),
             Ask::Request(request) => {
                 let answer = self.requested(view, holder, request, sessions);
                 self.releases(sessions, exchange);
@@ -1067,6 +1101,8 @@ pub(super) mod tests {
         /// How the web views presented their sessions each time the library
         /// was told that one of them drew its picture whole.
         pub(in crate::library) seen: Vec<String>,
+        /// How the web views presented their sessions in the last step.
+        pub(in crate::library) stepped: String,
         /// How holders stand from each next choice or take on, in turn:
         /// the sessions that pass between web views by it.
         pub(in crate::library) passes: std::collections::VecDeque<Vec<(u32, Standing)>>,
@@ -1140,6 +1176,18 @@ pub(super) mod tests {
             !self.looks
         }
 
+        fn rejoin(&mut self, holder: u32) {
+            self.log.push(format!("rejoin {holder}"));
+        }
+
+        fn come_back(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> bool {
+            self.log.push(format!("come back {holder} {session}"));
+            if !self.looks {
+                self.passed();
+            }
+            !self.looks
+        }
+
         fn take(&mut self, holder: u32, _: &Viewers<u32>) {
             self.log.push(format!("take {holder}"));
             self.passed();
@@ -1186,7 +1234,9 @@ pub(super) mod tests {
             std::mem::take(&mut self.saved)
         }
 
-        fn step(&mut self, _: &Viewers<u32>) {
+        fn step(&mut self, views: &Viewers<u32>) {
+            let presented: Vec<_> = views.views.values().map(Viewer::presence).collect();
+            self.stepped = format!("{presented:?}");
             self.stands.extend(std::mem::take(&mut self.steps));
         }
 

@@ -30,6 +30,9 @@
 //! was lost has it back when it is connected again within the 15 seconds.
 //! It is one of the library's readers for that long at most.
 //!
+//! A page that connects again within the 15 seconds gets the holder of its
+//! web view that is away, and with it the session (`resuming`, #1388).
+//!
 //! A web view that was closed by the web monitor, for a revoked pairing
 //! or for what the protocol does not allow, has no grace: its line goes
 //! at once, and its holder parts in the same turn.
@@ -78,8 +81,9 @@ impl<H: Copy + Eq> Viewers<H> {
         holds(&sessions.standing(holder))
     }
 
-    /// The web view `view`, the library's `holder`, is gone for good: its
-    /// holder parts, and nothing is kept for it. The session it held may
+    /// The web view `view`, the library's `holder`, is gone: its holder
+    /// parts, and nothing is kept for it but which page it was
+    /// (`resuming`). The session it held may
     /// have gone back to another web view by that, so the library hears
     /// the sizes of the web views that are left anew: the session has the
     /// size of the web view that holds it now.
@@ -90,7 +94,8 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) {
-        self.views.remove(&view);
+        let page = self.views.remove(&view).and_then(|viewer| viewer.page);
+        self.gone(page, holder);
         sessions.part(holder);
         exchange.forget(view);
         let left = self.views.values().next().map(|viewer| viewer.holder);
