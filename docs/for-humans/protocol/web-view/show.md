@@ -62,6 +62,9 @@ draws the bytes.
   [`selection`](selection.md) says when that changes.
 - Nothing is sent for a session whose screen alone is larger than
   `web.limits.show_bytes`. The `selection` then has the `view` `too_large`.
+  A `show` comes once the session fits again: at once when its screen was
+  replaced, as for another size, and a second or two after it wrote something
+  otherwise.
 
 ## Example
 

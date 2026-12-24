@@ -107,6 +107,7 @@ export class Emulator implements Screen {
     // A program that resets its terminal begins anew too. xterm.js resets.
     parser.registerEscHandler({ final: "c" }, () => {
       this.anew();
+      this.reading.clears();
       return false;
     });
   }
@@ -155,14 +156,18 @@ export class Emulator implements Screen {
       // A program sets these two as modes, and a reset leaves them.
       terminal.options.convertEol = false;
       terminal.options.cursorBlink = false;
-      terminal.reset();
+      // The reset tells where the user reads, which is the new picture's.
       this.anew();
+      terminal.reset();
       begun();
     });
   }
 
   draw(bytes: Uint8Array, drawn: () => void): void {
-    this.terminal.write(bytes, drawn);
+    this.terminal.write(bytes, () => {
+      this.reading.draws();
+      drawn();
+    });
   }
 
   blank(): void {

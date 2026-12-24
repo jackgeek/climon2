@@ -43,6 +43,11 @@ interface Fixtures {
    * says otherwise.
    */
   addresses: string[];
+  /**
+   * More lines of the web monitor's `config.toml`, each a setting by its
+   * whole path. None, unless a file's `test.use` says otherwise.
+   */
+  settings: string[];
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -64,8 +69,9 @@ interface Fixtures {
 function scenarios(judge: (faults: string[]) => void) {
   return base.extend<Fixtures>({
     addresses: [[], { option: true }],
-    web: async ({ addresses }, use) => {
-      const web = await WebMonitor.start(addresses);
+    settings: [[], { option: true }],
+    web: async ({ addresses, settings }, use) => {
+      const web = await WebMonitor.start(addresses, settings);
       await use(web);
       await web.stop();
       await web.remove();

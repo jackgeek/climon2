@@ -655,6 +655,15 @@ What it promises:
   keeps control when its web view leaves it, as every monitor does.
 - With no web view at all the web monitor holds no control, keeps hearing
   its sessions and never ends for being idle.
+- A `show` takes `web.limits.show_bytes` at most: the screen first, then
+  history from its newest row back, cut at a whole row. The `selection` says
+  whether older history was left out. A session whose screen alone is larger
+  is not sent at all, and the `selection` says why
+  ([#1381](https://github.com/jackgeek/climon2/issues/1381)). The web monitor
+  goes on controlling it and shows it as soon as it fits again: it asks the
+  monitor library again when the screen was replaced or control was taken
+  back, or when the session wrote something, but then not at every turn,
+  because the whole screen is read each time.
 
 What it does not do yet:
 
@@ -671,6 +680,9 @@ What it does not do yet:
   takes to draw a restoration whole leaves that browser behind each time: it
   sees parts of pictures, and only its keys reach the session until the
   session writes less.
+- A session that was too large and wrote something is asked for again after 64
+  turns of the monitor's thread, which is a second or two. So it can fit for
+  that long before it is shown.
 - Nothing is defended against a paired browser's own page: a browser that is
   paired may type into every session it selects.
 
@@ -1386,7 +1398,14 @@ What it promises:
   is a click, and goes to the program. Two fingers are the browser's.
 - **A cut history says so.** At the oldest row the page says
   `Older history is not shown` if older rows were lost: the web monitor left
-  them out, or the page's own 100,000 rows are full.
+  them out, or the page's own 100,000 rows are full. With none of the history
+  in the page the newest output is the oldest row too, so the page says it
+  there, for as long as there is nothing to scroll back to. After a program
+  cleared its history there is no older one, and nothing is said.
+- **A session that is too large says so.** In its place the page shows
+  `This session's screen is too large to show here` and nothing of the
+  session (`page/src/too-large.ts`), and what is typed there goes nowhere. The
+  words are the web monitor's.
 - **It takes no room.** The session keeps its size through all of this.
 
 The page's own xterm.js holds the place. `page/src/reading.ts` puts it right
@@ -1402,9 +1421,9 @@ What it does not do yet:
   so far behind the output that the web monitor sends the session anew. The
   protocol does not say which rows of the new picture are those of the old.
 - The rows stop when the finger does, and do not glide on.
-- With none of a session's history in the page there is nothing to scroll to,
-  and the page does not say that older history was left out
-  ([#1381](https://github.com/jackgeek/climon2/issues/1381)).
+- What the page says of older history lies over the end of the last rows. With
+  none of the history in the page it stays there until the session has a row
+  to scroll back to.
 
 ### The wide layout
 
@@ -1944,6 +1963,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_share.rs` (WSEL-01 and WSEL-09),
   `crates/climon2-e2e/tests/web_grace.rs` (WSEL-04 to WSEL-06),
   `crates/climon2-e2e/tests/web_slow.rs` (WLIM-07),
+  `crates/climon2-e2e/tests/web_large.rs` (WLIM-06),
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
@@ -2028,6 +2048,13 @@ The licences of the packages, the font and the icons are in
   are simulated: Chromium's DevTools protocol puts touches in where a touch
   screen's come in, and the browser makes its own events of them. No test runs
   on a touch screen, or in a phone's browser.
+- `crates/climon2-e2e/browser/tests/large.spec.ts` holds the Page layer of
+  WLIM-06 in Chromium, at the smallest and the largest value of
+  `web.limits.show_bytes`. The screen of a real session is made exactly as
+  large as the setting, and a byte larger, by one cell whose bytes are
+  counted. A byte over, the page shows the words and nothing of the session,
+  and what is typed there goes nowhere; then the session writes a byte less,
+  and is shown by itself.
 - `crates/climon2-e2e/browser/tests/typing.spec.ts` holds the Page layer of
   WTERM-05 in Chromium, Firefox and WebKit. A program in a real session keeps
   every byte it reads, and is typed keys, held keys, dead keys, emoji, an
@@ -2388,6 +2415,8 @@ scenario say `supplement` there instead of a layer.
 | WCMD-03 (supplement, #1354): which address is chosen, and each refusal; the question and what answers it; the QR code of a known link, row for row, which a reader that is no part of climon2 read back; the sizes at which it is drawn and is not; the text of the QR code in the `code` message; the addresses in the state file; and the same in a real terminal at the executable | the tests of `src/pair/choice.rs` and `src/pair/invitation.rs`, `a_pairing_for_a_public_address_is_told_the_text_of_its_qr_code` (`src/control.rs`), `the_state_file_is_owner_only_and_goes_with_the_web_monitor` (`src/state.rs`), `tests/pair_address.rs` |
 | WLIM-07 Web: a web view stops acknowledging while its session writes 4 MiB twice: 512 KiB at most, and more than a message less than that, is unacknowledged; it is told its session's new title meanwhile, and stays while it answers pings for 20 seconds of the test's clock; another web view types into another session and sees what that shows; at the next acknowledgement one `show` comes, of the session as it is then, with a restoration larger than the window; keys typed while behind, on the picture before and on the new one before it is drawn, reach the session in order and once, and those for the picture before reach none once the new one is drawn (WTERM-04 for falling behind). The bell is not built: #1401 holds that part | `wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else` (`climon2-e2e/tests/web_slow.rs`) |
 | WLIM-07 (supplement, #1382): the arithmetic of the window and of the queue at each limit and a byte past it; a violation; what an older `show` still counts; one new `show` for one falling behind, none meanwhile, and at once when nothing is unacknowledged; no wait that returns at once while a web view waits for an `ack`; only the newest state for a connection that takes nothing | `wlim_07_the_window_has_room_for_512_kib_that_are_not_acknowledged`, `wlim_07_what_an_older_show_was_sent_counts_until_the_new_one_is_acknowledged`, `wlim_07_a_restoration_is_whole_at_its_last_byte_and_once`, `wlim_07_an_ack_of_what_was_not_sent_or_that_falls_is_refused` (`src/views/window.rs`), `wlim_07_bytes_that_wait_are_held_in_whole_messages`, `wlim_07_a_message_is_said_when_the_window_has_room_for_all_of_it`, `wlim_07_over_1_mib_everything_that_waits_is_dropped_until_one_new_show` (`src/showing.rs`), `wlim_07_a_restoration_larger_than_the_window_is_sent_as_it_is_acknowledged`, `wlim_07_one_new_show_is_asked_for_when_acknowledgements_resume`, `wlim_07_a_new_show_waits_for_no_ack_and_its_bytes_do` (`src/views/showing.rs`), `wlim_07_a_web_view_that_is_behind_still_takes_keys_and_has_one_new_show`, `wlim_07_keys_while_behind_are_for_the_session_that_was_seen` (`src/library/viewers.rs`), `a_browser_that_takes_nothing_holds_one_message_and_slows_no_other` (`src/views.rs`) |
+| WLIM-06 Web: at the setting's smallest and largest value, a session whose restoration is exactly the limit is sent whole; a byte over it loses its oldest row of history, whole, and the web view is told that older history is not shown; a screen that alone is exactly the limit is sent with none of its history; a byte over it nothing is sent, the web view is told the words, and what is typed and pasted there reaches no session; a byte less again it is shown with nothing asked for. At the smallest value a monitor in a terminal shows it meanwhile. No text of the session is in the log | `wlim_06_a_session_over_the_smallest_limit_is_cut_or_said_to_be_too_large`, `wlim_06_a_session_over_the_largest_limit_is_cut_or_said_to_be_too_large` (`climon2-e2e/tests/web_large.rs`) |
+| WLIM-06 (supplement, #1381): what the `selection` says of a session that is too large; when it is asked for again: at once for a new size or a replaced screen, after 64 turns when it wrote something, never when it wrote nothing, and at once in a new control period | `wlim_06_a_session_that_was_too_large_is_shown_when_it_fits_again`, `wlim_06_a_session_that_was_too_large_is_asked_for_in_a_new_control_period`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be` (`src/library/viewers.rs`) |
 | WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
 | WLIM-04 and WLOG-03 (supplement, #1351), on the test's clock, through a transport stand-in that connects to the web monitor before anything has come over TLS: a visitor that never begins TLS, one that stops within its handshake, its headers or its body, and one that opened the socket and does not sign in each hold one of the 64 places for 10 seconds at most and not a millisecond less, while a web view at the public address stays; each refusal at the public address is counted once, by its reason; no record names what a visitor sent, and every address in a record is one the web monitor is served at | `visitors_through_a_transport_are_bound_and_counted_as_at_localhost` (`climon2-e2e/tests/web_visitors.rs`) |

@@ -151,11 +151,15 @@ export class WebMonitor {
   /**
    * Starts `c2 web` on a free port, its clock stopped at its start. It
    * lists the public addresses `addresses`, each written as the
-   * `web.addresses` setting has it: `https://` and a host name.
+   * `web.addresses` setting has it: `https://` and a host name. Each of
+   * `settings` is one more line of its `config.toml`.
    */
-  static async start(addresses: readonly string[] = []): Promise<WebMonitor> {
+  static async start(
+    addresses: readonly string[] = [],
+    settings: readonly string[] = [],
+  ): Promise<WebMonitor> {
     for (let tries = 1; ; tries += 1) {
-      const started = await WebMonitor.tried(await freePort(), addresses);
+      const started = await WebMonitor.tried(await freePort(), addresses, settings);
       if (started instanceof WebMonitor) {
         return started;
       }
@@ -169,12 +173,14 @@ export class WebMonitor {
   private static async tried(
     port: number,
     addresses: readonly string[],
+    settings: readonly string[],
   ): Promise<WebMonitor | string> {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
     await mkdir(home);
     const listed = `web.addresses = ${JSON.stringify(addresses)}`;
-    await writeFile(join(home, "config.toml"), `web.port = ${port}\n${listed}\n`);
+    const lines = [`web.port = ${port}`, listed, ...settings, ""];
+    await writeFile(join(home, "config.toml"), lines.join("\n"));
     await writeFile(clockFile(folder), "0");
     const web = new WebMonitor(home, folder, port, addresses);
     if (await web.serves()) {

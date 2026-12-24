@@ -18,6 +18,8 @@ const HISTORY = 10;
 const LIVE = { back: false, older: false };
 const BACK = { back: true, older: false };
 const OLDEST = { back: true, older: true };
+/** At the newest output, which has no row of history before it but lost some. */
+const BARE = { back: false, older: true };
 
 function started() {
   const told: Place[] = [];
@@ -98,6 +100,59 @@ test("a history that came without its older rows says so at its oldest", () => {
   // With no history at all nothing is back.
   draws("\x1b[3J");
   expect([told(), terminal.buffer.normal.baseY]).toEqual([[LIVE], 0]);
+});
+
+test("WLIM-06: a picture that came with none of its history says so, once it is drawn", () => {
+  const { reading, terminal, told, draws } = started();
+  reading.omits(true);
+  draws("screen");
+  // It may be the picture before, or one whose history is still to come.
+  expect(told()).toEqual([]);
+  reading.draws();
+  expect(told()).toEqual([BARE]);
+  // The alternate screen has no history to miss.
+  draws("\x1b[?1049h");
+  expect(told()).toEqual([LIVE]);
+  draws("\x1b[?1049l");
+  expect(told()).toEqual([BARE]);
+  // With a row of history there is somewhere to scroll to, and it is said there.
+  draws(rows(1, 3));
+  expect(told()).toEqual([LIVE]);
+  reading.by(-1);
+  expect(told()).toEqual([OLDEST]);
+  reading.latest();
+  told();
+  // A new picture says nothing before it is drawn, nor when nothing was left out.
+  reading.begins();
+  terminal.reset();
+  draws("next");
+  expect(told()).toEqual([]);
+  reading.omits(false);
+  reading.draws();
+  expect(told()).toEqual([]);
+});
+
+test("WLIM-06: a program that clears its history has no older one that is not shown", () => {
+  const { reading, told, draws } = started();
+  reading.omits(true);
+  draws(rows(1, 6));
+  reading.draws();
+  reading.by(-9);
+  expect(told()).toEqual([OLDEST]);
+  draws("\x1b[H\x1b[2J\x1b[3J");
+  expect(told()).toEqual([LIVE]);
+  // The web monitor goes on saying it of the picture as it was sent.
+  reading.omits(true);
+  draws(rows(1, 6));
+  reading.by(-9);
+  expect(told()).toEqual([BACK]);
+  reading.latest();
+  told();
+  // To erase the screen alone loses no history, and a new picture may lack some.
+  reading.begins();
+  draws("\x1b[2J");
+  reading.by(-9);
+  expect(told()).toEqual([OLDEST]);
 });
 
 test("the alternate screen has no history, and the normal screen is where it was after it", () => {
