@@ -184,10 +184,7 @@ impl Stepped {
             return NO_TOAST.to_owned();
         };
         let rows = self.monitor.rows();
-        let row = rows
-            .iter()
-            .find(|row| toast.session.as_ref() == Some(&row.id));
-        message(self.toast.number, toast, row, self.remaining())
+        message(self.toast.number, toast, &rows, self.remaining())
     }
 
     /// How long the toast that shows still has: all of it while no web view
@@ -259,10 +256,11 @@ fn machine(row: &View) -> Option<&str> {
 }
 
 /// The `toast` message of `toast` with the number `number`, which has
-/// `remaining` left. `row` is its session's, while that is listed: news of
-/// a session names it as its row does, `name • title`.
-fn message(number: u64, toast: &Toast, row: Option<&View>, remaining: Duration) -> String {
-    let row = row.filter(|_| news(toast.kind));
+/// `remaining` left. News of a session names it as its row of `rows` does,
+/// `name • title`, while it is listed.
+fn message(number: u64, toast: &Toast, rows: &[View], remaining: Duration) -> String {
+    let session = toast.session.as_ref().filter(|_| news(toast.kind));
+    let row = rows.iter().find(|row| session == Some(&row.id));
     let name = row.and_then(|row| row.annotations.name.as_ref());
     let text = name.map_or_else(
         || toast.label.clone(),
@@ -478,6 +476,15 @@ mod tests {
         assert_eq!(stood.stepped.says_toast(holder), NO_TOAST);
     }
 
+    /// WTOAST-02: a web view that said nothing of itself yet has no room.
+    #[test]
+    fn wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen() {
+        let mut viewer = Viewer::new(1);
+        assert!(!viewer.has_room());
+        viewer.report.visible = true;
+        assert!(viewer.has_room());
+    }
+
     /// A toast is told from another by when it began and by what it says.
     #[test]
     fn a_toast_keeps_its_number_and_no_other_has_it() {
@@ -502,6 +509,7 @@ mod tests {
     }
 
     const ID: &str = "0d5c0000-0000-4000-8000-000000000001";
+    const OTHER: &str = "0d5c0000-0000-4000-8000-000000000002";
 
     fn row(id: SessionAt, machine: &str, name: Option<&str>) -> View {
         View {
@@ -519,15 +527,21 @@ mod tests {
     }
 
     /// The machine and the text of a toast of `kind` about `id`, whose row
-    /// is `row`.
-    fn told(kind: Kind, id: &SessionAt, row: Option<&View>) -> (Value, String) {
+    /// is `shown`, below that of another session.
+    fn told(kind: Kind, id: &SessionAt, shown: Option<&View>) -> (Value, String) {
         let toast = Toast {
             kind,
             session: Some(id.clone()),
             label: "laptop: build".to_owned(),
             detail: Some("too large".to_owned()),
         };
-        let told = message(3, &toast, row, Duration::from_millis(3_000));
+        let other = SessionAt::local(OTHER.parse().unwrap());
+        let rows = [Some(&row(other, "other", Some("other"))), shown]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        let told = message(3, &toast, &rows, Duration::from_millis(3_000));
         let mut told: Value = serde_json::from_str(&told).unwrap();
         let told = told["toast"].take();
         assert_eq!(told["session"], reference(id));
@@ -613,7 +627,7 @@ mod tests {
             label: long.clone(),
             detail: Some(long),
         };
-        let told = message(u64::MAX, &toast, None, TIMINGS.hold);
+        let told = message(u64::MAX, &toast, &[], TIMINGS.hold);
         assert!(told.len() <= crate::socket::MESSAGE_MOST, "{}", told.len());
         assert!(told.contains("…"));
     }
