@@ -302,9 +302,11 @@ attached.
   period to reconnect. A kept session keeps running instead.
 - A client also counts as lost if any of these happen:
   - its terminal takes no output for five seconds;
-  - it falls more than 16 MiB behind;
   - it does not finish redrawing the session within 30 seconds, plus one
     second for each 4 MiB redrawn.
+- A client that falls more than 16 MiB behind is not lost. climon2 skips the
+  output it missed and draws the session again. What you type meanwhile
+  reaches the program.
 - An ordinary session ends if no client attaches within five seconds of its
   start. If its command exits before then, the exit is held for that first
   client until the five seconds are up. Kept sessions have no such limit.

@@ -970,12 +970,11 @@ What the relay does within these limits:
   only once all of them have gone. The session keeps running, and the hub
   monitor's passive retry reopens the stream. The wait is a time, but the
   session daemon also bounds what it queues for one attachment: 16 MiB of
-  live output. A session that writes that much while the relay waits is
-  dropped by its daemon before the relay leaves, as a local client that falls
-  that far behind is. Its stream then ends with its Leave unconfirmed. The
-  owner accepted this on 2026-11-29;
-  [#519](https://github.com/jackgeek/climon2/issues/519) may revisit it with
-  measurements.
+  live output. When a session writes more than that while the relay waits,
+  its daemon skips the output and restores the session for the relay's
+  client once it reads again, as for a local client
+  ([ADR 0027](../../../adr/0027-a-client-that-falls-behind-is-restored-not-dropped.md)).
+  The stream goes on.
 - **Leaving.** A session daemon that does not accept a Leave is given up on
   after `deadlines.leave_ms`.
 - **Stopping.** A relay that stops, or restarts for an upgrade, waits for
