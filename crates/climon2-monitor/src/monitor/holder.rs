@@ -441,7 +441,7 @@ impl Holder {
         let deferred = self.acknowledging.take()?;
         let target = attention::Target {
             id: self.held(),
-            covered: !consumer.presence().painted(),
+            covered: consumer.presence().hidden(),
             control: control(terminal),
             authority: terminal.and_then(Terminal::authority),
             viewing,
@@ -822,7 +822,7 @@ mod tests {
     /// sized; with nothing selected none is.
     #[test]
     fn what_is_shown_follows_the_consumers_reports() {
-        use Presence::{Covered, Glanced, Viewed};
+        use Presence::{Covered, Glanced, Undrawn, Viewed};
         let mut holder = blank();
         assert_eq!(holder.painted(&VIEWED), None);
         assert_eq!(holder.shown(&VIEWED), None);
@@ -835,6 +835,7 @@ mod tests {
             (Viewed, false, ROOM, [true, true, false, true]),
             (Viewed, true, None, [true, false, true, false]),
             (Glanced, true, ROOM, [true, true, false, true]),
+            (Undrawn, true, ROOM, [false, false, false, true]),
             (Covered, true, ROOM, [false, false, false, true]),
         ] {
             let consumer = Showing {
@@ -932,6 +933,12 @@ mod tests {
         let acknowledge =
             |holder: &mut Holder, viewing| holder.acknowledge(Some(&terminal), viewing, &VIEWED);
         assert_eq!(acknowledge(holder, false), None);
+        let undrawn = Showing {
+            presence: Presence::Undrawn,
+            ..VIEWED
+        };
+        let drawing = holder.acknowledge(Some(&terminal), false, &undrawn);
+        assert_eq!(drawing, None, "it waits for the canvas to be drawn");
         let target = Some((at(1), authority(4)));
         assert_eq!(acknowledge(holder, true), target);
         assert_eq!(acknowledge(holder, true), None, "once");

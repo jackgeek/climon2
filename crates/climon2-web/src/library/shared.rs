@@ -6,8 +6,9 @@
 //! The monitor library decides who holds a session
 //! (`climon2_monitor`, `monitor/sharing.rs`): a choice of the user's, in
 //! whichever web view, takes it from the web view that holds it. This
-//! module is the web monitor's part of the take control screen: the
-//! request its button sends. What follows from a session passing to
+//! module is the web monitor's part of the take control screen, the
+//! request its button sends, and of a return to the session, which
+//! acknowledges its attention (`climon2_monitor`, `monitor/attending.rs`). What follows from a session passing to
 //! another web view is in [`super::viewers`]: the web view that lost it
 //! lets go of its screen before anything else is judged or handed on, so
 //! it is sent no byte more and nothing it typed reaches a session.
@@ -31,17 +32,39 @@ impl<H: Copy + Eq> Viewers<H> {
         session: &str,
         sessions: &mut S,
     ) -> Answer {
-        let selected = sessions.standing(holder).session;
-        if selected.as_deref() != Some(session) {
-            return Err(Refusal {
-                code: Code::Unavailable,
-                text: None,
-            });
-        }
+        selected(holder, session, sessions)?;
         sessions.take(holder, self);
         self.outranks(view, session);
         Ok(())
     }
+
+    /// The user of the library's `holder` came back to `session` from
+    /// browsing the sessions: its attention is acknowledged once it is
+    /// viewed. The library does so only for the holder that shows the
+    /// session, so from the take control screen nothing comes of it. For
+    /// any other session than the one the web view selected it is not
+    /// available.
+    pub(super) fn acknowledges<S: Sessions<Holder = H>>(
+        &self,
+        holder: H,
+        session: &str,
+        sessions: &mut S,
+    ) -> Answer {
+        selected(holder, session, sessions)?;
+        sessions.acknowledge(holder, self);
+        Ok(())
+    }
+}
+
+/// Whether `session` is the one that `holder` selected: a request made on
+/// any other is not available.
+fn selected<S: Sessions>(holder: S::Holder, session: &str, sessions: &S) -> Answer {
+    let selected = sessions.standing(holder).session;
+    let its = selected.as_deref() == Some(session);
+    its.then_some(()).ok_or(Refusal {
+        code: Code::Unavailable,
+        text: None,
+    })
 }
 
 #[cfg(test)]
@@ -225,7 +248,7 @@ mod tests {
             .values()
             .map(|view| view.presence())
             .collect();
-        assert_eq!(presences, [Presence::Covered, Presence::Covered]);
+        assert_eq!(presences, [Presence::Undrawn, Presence::Undrawn]);
 
         assert_eq!(shown.said(), [show(1, SESSION, SIZE), "mine".into()]);
         assert_eq!(
@@ -281,6 +304,25 @@ mod tests {
         );
         assert_eq!(shown.line.answer(), Some(Ok(())));
         assert_eq!(shown.said(), [show(1, SESSION, SIZE), "back".into()]);
+    }
+
+    /// WSEL-07 (H12): `session_acknowledge` asks the library to acknowledge
+    /// the attention of the session that the web view selected, and is
+    /// answered without an error. For any other session, and with none
+    /// selected, it is not available and the library is asked nothing.
+    #[test]
+    fn wsel_07_attention_is_acknowledged_for_the_selected_session_alone() {
+        let back = |session: &str| [Ask::Request(Request::Acknowledge(session.to_owned()))];
+        let mut none = Shown::new();
+        assert_eq!(none.asks(back(SESSION)), [""; 0]);
+        assert_eq!(none.line.answer(), Some(unavailable()));
+        let mut shown = Shown::painted();
+        assert_eq!(shown.asks(back(OTHER)), [""; 0]);
+        assert_eq!(shown.line.answer(), Some(unavailable()));
+        let asked = "acknowledge 1: Viewed true Some((80, 24))";
+        assert_eq!(shown.asks(back(SESSION)), [asked]);
+        assert_eq!(shown.line.answer(), Some(Ok(())));
+        assert_eq!(shown.line.answer(), None);
     }
 
     /// WSEL-09: a take that changes nothing, as when the session is held

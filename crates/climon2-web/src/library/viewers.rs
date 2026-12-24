@@ -14,8 +14,8 @@
 //!
 //! - Input names the `show` it was made on. Input for the current `show`
 //!   is taken once the web view has drawn that restoration whole. Until
-//!   then the web view covers its session for the library, so the session
-//!   is not viewed either.
+//!   then the session is undrawn for the library, so it is not viewed
+//!   either.
 //! - A change of size restores the session again, within one control
 //!   period. Keys typed from the picture that was whole before it, until
 //!   the new one is drawn, are for that same session and are handed to the
@@ -31,6 +31,10 @@
 //!   writes faster than their browser draws (owner's decision, 2026-12-24).
 //! - A paste is taken as a mouse report is, but for that size: it names no
 //!   cell. One that is not taken is refused, since it is a request.
+//! - Attention is acknowledged by the library once the session is viewed,
+//!   after its user chose it, took control of it or came back to it.
+//!   Until the picture is drawn that waits, and a panel that opens over
+//!   the session meanwhile ends it ([`Presence`]).
 //! - Any other new `show`, of another session, of another control period
 //!   or of the same size again, begins anew: input for an older `show` is
 //!   dropped and reaches no session.
@@ -175,6 +179,10 @@ pub(super) trait Sessions {
     /// at that moment, or its user asks for it on the take control screen.
     /// Asked where there is no placeholder, it changes nothing.
     fn take(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
+
+    /// The user of `holder` came back to the session it selected: its
+    /// attention is acknowledged once it is viewed.
+    fn acknowledge(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
 
     /// The size that `holder` reports changed, or the session it holds:
     /// the library hears the sizes of the web views anew.
@@ -394,8 +402,9 @@ impl<H> Viewer<H> {
     }
 
     /// How it presents its session to the library. A session whose
-    /// picture is not drawn whole is covered, so it is not viewed and
-    /// takes no input. While a picture that was whole is made anew, for a
+    /// picture is not drawn whole is undrawn, or covered when the web view
+    /// covers it, so it is not viewed and takes no input: what waits for it
+    /// to be viewed goes on waiting only where nothing hides it. While a picture that was whole is made anew, for a
     /// change of size or because the web view is behind, the session is
     /// seen at most: keys are still for it, and it is not viewed.
     pub(super) fn presence(&self) -> Presence {
@@ -404,7 +413,7 @@ impl<H> Viewer<H> {
             Some(screen) if screen.keys_from().is_some() => {
                 self.report.presence.min(Presence::Glanced)
             }
-            _ => Presence::Covered,
+            _ => self.report.presence.min(Presence::Undrawn),
         }
     }
 
@@ -441,9 +450,12 @@ impl<H> Viewer<H> {
     }
 
     /// Its user chose `session`: what it drew is of no use any more, unless
-    /// it is the history of that session.
+    /// it is the history of that session. A panel that they chose it in is
+    /// no cover of it: it closes with the choice, or the web view reports
+    /// that it is covered again.
     fn chose(&mut self, session: &str) {
         self.screen = self.screen.take().filter(|screen| screen.reads(session));
+        self.report.presence = self.report.presence.max(Presence::Undrawn);
         self.too_large = None;
         self.due = true;
         self.choosing = true;
@@ -798,6 +810,7 @@ impl<H: Copy + Eq> Viewers<H> {
         let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
             Request::TakeControl(session) => self.takes_control(view, holder, &session, sessions),
+            Request::Acknowledge(session) => self.acknowledges(holder, &session, sessions),
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
             Request::Save(save) => {
                 sessions.save(holder, save, self);
@@ -1108,6 +1121,11 @@ pub(super) mod tests {
             self.passed();
         }
 
+        fn acknowledge(&mut self, holder: u32, views: &Viewers<u32>) {
+            let answered = answered(views, holder);
+            self.log.push(format!("acknowledge {holder}: {answered}"));
+        }
+
         fn resize(&mut self, holder: u32, views: &Viewers<u32>) {
             self.log
                 .push(format!("resize {holder}: {}", answered(views, holder)));
@@ -1223,7 +1241,7 @@ pub(super) mod tests {
             shown.turn();
             assert_eq!(
                 shown.played.asked(),
-                ["join 1", "resize 1: Covered true Some((80, 24))"]
+                ["join 1", "resize 1: Undrawn true Some((80, 24))"]
             );
             shown
         }
@@ -1417,20 +1435,20 @@ pub(super) mod tests {
     }
 
     /// Until a web view has drawn its restoration whole, its session is
-    /// covered for the library, and nothing it sends reaches the session.
+    /// undrawn for the library, and nothing it sends reaches the session.
     /// After that its report is what the library is answered, and input for
     /// the `show` it drew is handed on. Input for any other number is dropped.
     #[test]
     fn wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole() {
         let mut shown = Shown::selected();
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "early"), pointer(1, "early")]), [""; 0]);
         // A `show` it was never sent is none it drew.
         assert_eq!(
             shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "a"), keys(2, "a")]),
             [""; 0]
         );
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.played.seen, [""; 0], "nothing became whole");
         let asked = shown.asks([Ask::Drew(Drew::Whole(1)), keys(1, "ls"), pointer(1, "M")]);
         let answered = "Viewed true Some((80, 24))";
@@ -1601,6 +1619,28 @@ pub(super) mod tests {
         assert_eq!(shown.presence(), Presence::Covered);
     }
 
+    /// WSEL-07 (H12, #1137): a session chosen in a panel is not covered by
+    /// that panel from the choice on, so what the choice acknowledges waits
+    /// for the picture. A panel that covers the session after the choice
+    /// covers it, drawn or not.
+    #[test]
+    fn wsel_07_a_choice_made_in_a_panel_is_not_covered_by_it() {
+        let covered = Report {
+            presence: Presence::Covered,
+            ..VIEWED
+        };
+        let mut shown = Shown::painted();
+        shown.asks([Ask::Report(covered)]);
+        assert_eq!(shown.presence(), Presence::Covered);
+        shown.played.stands.insert(1, controlled(OTHER, (1, 1)));
+        shown.asks([Ask::Request(Request::Select(OTHER.to_owned()))]);
+        assert_eq!(shown.presence(), Presence::Undrawn);
+        shown.asks([Ask::Report(covered)]);
+        assert_eq!(shown.presence(), Presence::Covered, "it covers it again");
+        shown.asks([Ask::Report(VIEWED)]);
+        assert_eq!(shown.presence(), Presence::Undrawn, "it has no picture");
+    }
+
     /// Keys count from a picture that was drawn whole. Over a change of size
     /// that began before the first picture was drawn, nothing is kept.
     #[test]
@@ -1610,7 +1650,7 @@ pub(super) mod tests {
         shown.stands(SESSION, (1, 1), (100, 30), "resized");
         shown.superseded(SESSION);
         assert_eq!(shown.said()[0], show(2, SESSION, (100, 30)));
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(
             shown.asks([keys(1, "a"), keys(2, "b"), pointer(2, "M")]),
             [""; 0]
@@ -1638,7 +1678,7 @@ pub(super) mod tests {
                     shown.asks([Ask::Request(Request::Select(OTHER.to_owned()))]),
                     ["select 1 0b7d"]
                 );
-                assert_eq!(shown.presence(), Presence::Covered, "from the choice on");
+                assert_eq!(shown.presence(), Presence::Undrawn, "from the choice on");
                 assert_eq!(shown.asks([keys(1, "old")]), [""; 0]);
                 shown.stands(OTHER, (1, 1), (100, 30), "other");
                 shown.resizes((100, 30));
@@ -1660,7 +1700,7 @@ pub(super) mod tests {
             shown.played.asked();
             let said = shown.said();
             assert_eq!(said[0], show(2, session, (100, 30)), "{why}");
-            assert_eq!(shown.presence(), Presence::Covered, "{why}");
+            assert_eq!(shown.presence(), Presence::Undrawn, "{why}");
             assert_eq!(
                 shown.asks([keys(1, "old"), pointer(1, "M"), keys(2, "early")]),
                 [""; 0]
@@ -1679,7 +1719,7 @@ pub(super) mod tests {
             shown.superseded(SESSION);
             shown.draws_again();
             assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
-            assert_eq!(shown.presence(), Presence::Covered);
+            assert_eq!(shown.presence(), Presence::Undrawn);
             assert_eq!(shown.asks([keys(1, "old"), keys(2, "early")]), [""; 0]);
         }
     }
@@ -1755,7 +1795,7 @@ pub(super) mod tests {
     fn wlim_07_keys_while_behind_are_for_the_session_that_was_seen() {
         let mut shown = Shown::selected();
         shown.falls_behind();
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "x")]), [""; 0], "never drawn whole");
         shown.draws_again();
         assert_eq!(shown.asks([keys(1, "x"), keys(2, "x")]), [""; 0]);
@@ -1770,7 +1810,7 @@ pub(super) mod tests {
         shown.falls_behind();
         shown.stands(SESSION, (1, 2), SIZE, "taken again");
         shown.turn();
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "x")]), [""; 0], "another period");
         shown.draws_again();
         assert_eq!(shown.asks([keys(1, "x"), keys(2, "x")]), [""; 0]);
@@ -1786,7 +1826,7 @@ pub(super) mod tests {
         (taken.view, taken.control, taken.period) = ("placeholder", Some("not_controlling"), None);
         shown.played.stands.insert(1, taken);
         assert_eq!(shown.asks([]), [""; 0]);
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "a"), pointer(1, "M")]), [""; 0]);
         assert_eq!(selection(&shown.line)["view"], "placeholder");
         shown.stands(SESSION, (1, 1), SIZE, "back");
@@ -2192,7 +2232,7 @@ pub(super) mod tests {
         shown.turn();
         assert_eq!(
             shown.played.asked(),
-            ["join 2", "resize 2: Covered true Some((80, 24))"]
+            ["join 2", "resize 2: Undrawn true Some((80, 24))"]
         );
         second.ask(Ask::Request(Request::Select(OTHER.to_owned())));
         shown.played.stands.insert(2, controlled(OTHER, (5, 1)));

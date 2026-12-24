@@ -43,8 +43,11 @@ pub(crate) const LIVE_MOST: usize = 1 << 20;
 /// How a web view presents its session, from least to most.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Presence {
-    /// Nothing of it is seen.
+    /// Something hides it.
     Covered,
+    /// Nothing hides it, and its picture is not drawn yet. The web monitor
+    /// finds this: no web view reports it.
+    Undrawn,
     /// It is seen, and the user's focus is elsewhere.
     Glanced,
     /// It has the user's focus.
@@ -107,6 +110,9 @@ pub(crate) enum Request {
     Select(String),
     /// `session_take_control` for this session reference.
     TakeControl(String),
+    /// `session_acknowledge` for this session reference: its user came
+    /// back to it.
+    Acknowledge(String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
     /// `annotations_set`: its user saves this. It is answered once its
