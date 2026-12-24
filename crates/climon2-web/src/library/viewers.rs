@@ -1627,12 +1627,12 @@ mod tests {
         let other = shown.exchange.line(VIEWED);
         shown.played.heard.push(Heard::Unsent(OTHER.to_owned()));
         shown.turn();
-        assert!(!shown.line.discarded());
+        assert_eq!(shown.line.discarded(), None);
         shown.played.heard.push(Heard::Unsent(SESSION.to_owned()));
         shown.turn();
-        assert!(shown.line.discarded());
-        assert!(!shown.line.discarded(), "it is said once");
-        assert!(!other.discarded());
+        assert_eq!(shown.line.discarded(), Some(()));
+        assert_eq!(shown.line.discarded(), None, "it is said once");
+        assert_eq!(other.discarded(), None);
     }
 
     /// A web view is told its `selection` as the protocol has it whenever it

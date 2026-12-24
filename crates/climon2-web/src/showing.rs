@@ -194,7 +194,7 @@ struct Slot {
     answer: Option<Answer>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
-    discarded: bool,
+    discarded: Option<()>,
     /// The `show` that it was not told yet.
     show: Option<Said>,
     /// What it was not sent yet of its restoration.
@@ -211,7 +211,7 @@ impl Slot {
             gone: false,
             selection: NO_SELECTION.to_owned(),
             answer: None,
-            discarded: false,
+            discarded: None,
             show: None,
             restoration: Queue::default(),
             live: Queue::default(),
@@ -341,7 +341,7 @@ impl Exchange {
 
     /// The session of `view` could not take some of its input: it is lost.
     pub(crate) fn discards(&self, view: Viewing) {
-        self.with(view, |slot| slot.discarded = true);
+        self.with(view, |slot| slot.discarded = Some(()));
     }
 
     /// `view` draws `show` from now on: it takes the place of everything
@@ -414,11 +414,11 @@ impl Line {
         self.exchange.with(self.view, |slot| slot.answer.take())?
     }
 
-    /// Whether the session could not take some of the web view's input
-    /// since the last call.
-    pub(crate) fn discarded(&self) -> bool {
-        let taken = |slot: &mut Slot| std::mem::take(&mut slot.discarded);
-        self.exchange.with(self.view, taken) == Some(true)
+    /// That the session could not take some of the web view's input since
+    /// the last call, if so.
+    pub(crate) fn discarded(&self) -> Option<()> {
+        self.exchange
+            .with(self.view, |slot| slot.discarded.take())?
     }
 
     /// The next of its session to say to the web view, when its

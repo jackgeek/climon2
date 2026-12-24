@@ -419,7 +419,7 @@ impl Open {
     /// of its input since it was last told so.
     fn discards(&mut self) -> Option<String> {
         let discarded = self.shows.line().discarded();
-        discarded.then(|| INPUT_DISCARDED.to_owned())
+        discarded.map(|()| INPUT_DISCARDED.to_owned())
     }
 
     /// The next text message for the web view of `browser` that is not
