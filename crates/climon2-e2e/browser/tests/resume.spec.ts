@@ -10,7 +10,7 @@
 // (`tests/web_resume.rs`). A page that is hidden is told so by the test: no
 // headless browser hides a page.
 import type { BrowserContext, Page } from "@playwright/test";
-import { DELAYS, after, connected, cut, heard, made, seen, settled, waits, watched } from "../attempts";
+import { connected, cut, heard, made, seen, settled, waits, watched } from "../attempts";
 import { FRAME, drawing, shows } from "../drawn";
 import { Frames } from "../frames";
 import { expect, test } from "../harness";
@@ -129,22 +129,24 @@ test("WLOSS-10: a page that was gone for longer than the web monitor waits has i
 
 test("WLOSS-10: a session that another tab took meanwhile shows the take control screen, and being seen again takes nothing @all", async ({ page, context, web, clocks, used }, info) => {
   await watched(page);
-  const program = await shown(page, web, clocks, used);
-  await loses(page, context);
-  // The page has failed for so long that it waits for 30 seconds, and does
-  // not hear that its browser is back on the network.
-  for (const delay of DELAYS.slice(0, 5)) {
-    await after(page, delay);
-    await waits(page);
-  }
-  await page.evaluate(() => {
-    window.addEventListener("online", (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+  let refused = false;
+  await page.routeWebSocket(/\/socket/, (socket) => {
+    if (refused) {
+      void socket.close({ code: 1001 });
+    } else {
+      socket.connectToServer();
+    }
   });
-  await context.setOffline(false);
+  const program = await shown(page, web, clocks, used);
+  // This tab alone is not connected again before the other has the session.
+  refused = true;
+  await cut(page);
+  await waits(page);
   const second = await context.newPage();
   await second.goto(web.address);
   await signedIn(second);
   await shows(second, clocks, "ready");
+  refused = false;
   await page.bringToFront();
   await seen(page);
   await connected(page);

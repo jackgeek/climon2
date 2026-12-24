@@ -204,7 +204,7 @@ mod tests {
         stepped::Stepped,
         tests::{LOCAL, monitor, uncertain},
         viewers::{
-            Standing,
+            Standing, Unrestored,
             tests::{
                 BUDGET, OTHER, SESSION, SIZE, Shown, answered, controlled, keys, restored,
                 selection, show,
@@ -478,6 +478,22 @@ mod tests {
         shown.turn();
         let asked = shown.played.asked();
         assert_eq!(asked[2..5], ["rejoin 1", "part 4", "come back 1 0b7c"]);
+    }
+
+    /// A session whose screen no longer fits comes back as one that is too
+    /// large, and stays its page's.
+    #[test]
+    fn wloss_10_a_session_that_became_too_large_comes_back_saying_so() {
+        let mut shown = shown();
+        shown.line.lingers();
+        shown.turn();
+        shown.played.restores.insert(1, Err(Unrestored::TooLarge));
+        let line = returns(&shown, page("a"), SESSION);
+        shown.turn();
+        assert_eq!(selection(&line)["session"], SESSION);
+        assert_eq!(selection(&line)["view"], "too_large");
+        assert_eq!(selection(&line)["control"], "controlling");
+        assert_eq!(said(&line), [""; 0]);
     }
 
     /// Only so many pages are remembered: the one that went first is

@@ -132,11 +132,12 @@ export async function seen(page: Page): Promise<string[]> {
 export async function drags(page: Page, text: string): Promise<void> {
   await page.bringToFront();
   const row = page.locator("#terminal .xterm-rows > div").filter({ hasText: text }).first();
-  const { x, y, height } = (await row.boundingBox()) as { x: number; y: number; height: number };
+  const { x, y, width, height } = (await row.boundingBox()) as { x: number; y: number; width: number; height: number };
   // Past the sidebar's edge, which can be dragged, and still in the first half of the first letter.
   await page.mouse.move(x + 3.5, y + height / 2);
   await page.mouse.down();
-  await page.mouse.move(x + 400, y + height / 2, { steps: 4 });
+  // Never past the page: Firefox does not tell it of a pointer there.
+  await page.mouse.move(x + Math.min(400, width - 8), y + height / 2, { steps: 4 });
   await page.mouse.up();
 }
 
