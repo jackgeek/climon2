@@ -264,6 +264,27 @@ mod tests {
         }
     }
 
+    /// The same while the view that took it shows it still: the view that
+    /// comes back has the session selected behind the placeholder, is
+    /// refused nothing, and the other keeps it.
+    #[test]
+    fn a_view_that_is_there_again_leaves_a_session_to_the_view_that_shows_it() {
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        let [gone, other] = two.holders;
+        two.monitor.part(gone);
+        two.accepted(&alpha, Request::Yield);
+        chooses(&mut two, other, &alpha);
+        two.controls(&alpha, 5, "taken");
+        asked(&mut two);
+        two.monitor.rejoin(gone, Returning::Retake);
+        assert_eq!(two.returns(0, &alpha), []);
+        assert_eq!(asked(&mut two), []);
+        assert_eq!(two.selected(0), Some(&alpha));
+        assert_eq!(shows(&two, gone), "NotControlled, Not controlling");
+        assert_eq!(two.monitor.holders.showing(&alpha), Some(other));
+    }
+
     /// WSEL-08 (#1388): the session's connection was lost while the view
     /// held it, and then the view was gone too long. It comes back before
     /// the session does: it reads its history, and has it back as the
