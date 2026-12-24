@@ -263,6 +263,32 @@ impl Screen {
     }
 }
 
+/// What a web view says in place of a session whose screen alone is larger
+/// than a `show` may be.
+const TOO_LARGE: &str = "This session's screen is too large to show here";
+
+/// How many turns a session whose screen was too large is left alone before
+/// it is asked for again: its whole screen is read each time, so one that
+/// writes without end must not have that done at every turn.
+const AGAIN: u32 = 64;
+
+/// A session's screen was too large when it was last asked for.
+#[derive(Debug, Default)]
+struct TooLarge {
+    /// The turns since then.
+    turns: u32,
+    /// The session wrote something since then, so it may fit now.
+    wrote: bool,
+}
+
+impl TooLarge {
+    /// One more turn passed. Whether to ask for the session again.
+    fn passed(&mut self) -> bool {
+        self.turns = self.turns.saturating_add(1);
+        self.wrote && self.turns >= AGAIN
+    }
+}
+
 /// One web view, as a holder of the library's.
 #[derive(Debug)]
 pub(super) struct Viewer<H> {
@@ -278,7 +304,7 @@ pub(super) struct Viewer<H> {
     /// for control of yet.
     choosing: bool,
     /// The screen of its session was too large for a `show`.
-    too_large: bool,
+    too_large: Option<TooLarge>,
     screen: Option<Screen>,
     /// More of its session waited for it than may: it is shown nothing
     /// until it draws again.
@@ -302,7 +328,7 @@ impl<H> Viewer<H> {
             // reported, and the first size makes one due.
             due: bool::default(),
             choosing: false,
-            too_large: false,
+            too_large: None,
             screen: None,
             behind: false,
             told: NO_SELECTION.to_owned(),
@@ -359,7 +385,7 @@ impl<H> Viewer<H> {
     /// Its user chose a session: what it drew is of no use any more.
     fn chose(&mut self) {
         self.screen = None;
-        self.too_large = false;
+        self.too_large = None;
         self.due = true;
         self.choosing = true;
     }
@@ -408,10 +434,14 @@ impl<H> Viewer<H> {
 
     /// The library said `heard`. Bytes for the session its screen follows
     /// pass the filter and are returned. A superseded restoration ends
-    /// what follows its screen, and a new `show` is due.
+    /// what follows its screen, and a new `show` is due. A session that
+    /// was too large and writes may fit now.
     fn hears(&mut self, heard: &Heard) -> Option<Vec<u8>> {
         match heard {
             Heard::Bytes(session, bytes) => {
+                let selected = self.selected.as_ref() == Some(session);
+                let refused = self.too_large.iter_mut();
+                refused.for_each(|refused| refused.wrote |= selected);
                 let screen = self.screen.as_mut();
                 let screen = screen.filter(|screen| screen.follows(session))?;
                 Some(screen.filter.pass(bytes))
@@ -465,7 +495,7 @@ impl<H> Viewer<H> {
             "type": "show", "restoration": self.numbered, "session": session,
             "columns": columns, "rows": rows,
         });
-        self.too_large = false;
+        self.too_large = None;
         self.screen = Some(Screen {
             session,
             period,
@@ -487,8 +517,10 @@ impl<H> Viewer<H> {
     /// The control period to make its `show` in, when one is due and can
     /// be made as its session `stands`: this web monitor controls the
     /// session, and the web view reported a size and is not behind. It is
-    /// due no longer.
+    /// due no longer. One is due again for a session that was too large,
+    /// once it wrote something and was left alone for long enough.
     fn owed(&mut self, standing: &Standing) -> Option<Period> {
+        self.due |= self.too_large.as_mut().is_some_and(TooLarge::passed);
         let ready = self.due && !self.behind && self.report.size.is_some();
         let period = standing.period.filter(|_| ready)?;
         self.due = false;
@@ -513,7 +545,7 @@ impl<H> Viewer<H> {
             Ok(_) | Err(Unrestored::Nothing) => None,
             Err(Unrestored::TooLarge) => {
                 self.screen = None;
-                self.too_large = true;
+                self.too_large = Some(TooLarge::default());
                 None
             }
         }
@@ -532,9 +564,9 @@ impl<H> Viewer<H> {
 
     /// The `selection` message for a session that `stands` so.
     fn selection(&self, standing: &Standing) -> String {
-        let view = match (standing.view, self.too_large) {
-            ("live", true) => "too_large",
-            (view, _) => view,
+        let (view, message) = match (standing.view, &self.too_large) {
+            ("live", Some(_)) => ("too_large", Some(TOO_LARGE)),
+            (view, _) => (view, standing.message.as_deref()),
         };
         let older = self
             .screen
@@ -543,7 +575,7 @@ impl<H> Viewer<H> {
         let [session, control, message] = [
             Value::from(standing.session.as_deref()),
             Value::from(standing.control),
-            Value::from(standing.message.as_deref()),
+            Value::from(message),
         ];
         format!(
             "{{\"type\":\"selection\",\"session\":{session},\"view\":{},\"control\":{control},\
@@ -1712,8 +1744,13 @@ mod tests {
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
         assert_eq!(shown.superseded(SESSION).len(), 1);
         assert_eq!(shown.said(), [""; 0]);
-        assert_eq!(selection(&shown.line)["view"], "too_large");
-        assert_eq!(selection(&shown.line)["control"], "controlling");
+        let told = json!({
+            "type": "selection", "session": SESSION, "view": "too_large",
+            "control": "controlling",
+            "message": "This session's screen is too large to show here",
+            "older_omitted": false,
+        });
+        assert_eq!(selection(&shown.line), told);
         assert_eq!(
             shown.asks([keys(1, "a")]),
             [""; 0],
@@ -1755,6 +1792,85 @@ mod tests {
         shown.played.stands.insert(1, ended);
         shown.turn();
         assert_eq!(selection(&shown.line)["view"], "history");
+        assert_eq!(selection(&shown.line)["message"], json!(null));
+    }
+
+    /// The turns after which a session that was too large and has written
+    /// since is asked for again: about a second and a quarter of the
+    /// library's thread.
+    const AGAIN: usize = 64;
+
+    /// A session that was too large for a `show` is shown when it fits
+    /// again. It is asked for again only after it wrote something, and not
+    /// before 64 turns since it was last asked for, however much it
+    /// writes: each time the whole screen is read. A new size is asked for
+    /// at once.
+    #[test]
+    fn wlim_06_a_session_that_was_too_large_is_shown_when_it_fits_again() {
+        let wrote = |session: &str| Heard::Bytes(session.to_owned(), b"written".to_vec());
+        let ask = format!("restoration 1 {BUDGET}");
+        let mut shown = Shown::painted();
+        shown.played.restores.insert(1, Err(Unrestored::TooLarge));
+        assert_eq!(shown.superseded(SESSION), [ask.clone()]);
+
+        // It wrote nothing: whatever another session wrote, nothing is asked.
+        for _ in 0..2 * AGAIN {
+            shown.played.heard.push(wrote(OTHER));
+            shown.turn();
+        }
+        assert_eq!(shown.played.asked(), [""; 0]);
+        // It writes at last, and long enough has passed: it is asked for at
+        // once, and is still too large.
+        shown.played.heard.push(wrote(SESSION));
+        shown.turn();
+        assert_eq!(shown.played.asked(), [ask.clone()]);
+
+        // It writes at every turn: it is asked for at the 64th and no other.
+        for asked in 0..2 {
+            for _ in 1..AGAIN {
+                shown.played.heard.push(wrote(SESSION));
+                shown.turn();
+            }
+            assert_eq!(shown.played.asked(), [""; 0], "{asked}");
+            shown.turn();
+            assert_eq!(shown.played.asked(), [ask.clone()], "{asked}");
+        }
+        assert_eq!(shown.said(), [""; 0]);
+        assert_eq!(selection(&shown.line)["view"], "too_large");
+
+        // It wrote once, and what it wrote made it fit.
+        shown.played.heard.push(wrote(SESSION));
+        shown.turn();
+        shown.played.restores.insert(1, restored(SIZE, b"small"));
+        for _ in 2..AGAIN {
+            shown.turn();
+        }
+        assert_eq!(shown.said(), [""; 0]);
+        shown.turn();
+        assert_eq!(shown.said(), [show(2, SESSION, SIZE), "small".to_owned()]);
+        assert_eq!(selection(&shown.line)["view"], "live");
+        assert_eq!(selection(&shown.line)["message"], json!(null));
+        assert_eq!(shown.played.asked(), [ask.clone()]);
+
+        // Shown again, it is followed and never asked for by what it writes.
+        for _ in 0..2 * AGAIN {
+            shown.played.heard.push(wrote(SESSION));
+            shown.turn();
+        }
+        assert_eq!(shown.played.asked(), [""; 0]);
+        assert_eq!(shown.said().concat(), "written".repeat(2 * AGAIN));
+
+        // A new size, and the screen that then replaces the old one, are
+        // asked for at once.
+        shown.played.restores.insert(1, Err(Unrestored::TooLarge));
+        let resized = shown.resizes((90, 30));
+        assert_eq!(resized[1..], [ask.clone()], "{resized:?}");
+        shown.played.restores.insert(1, restored((90, 30), b"fits"));
+        assert_eq!(shown.superseded(SESSION), [ask]);
+        assert_eq!(
+            shown.said(),
+            [show(3, SESSION, (90, 30)), "fits".to_owned()]
+        );
     }
 
     /// A web view that has asked for nothing yet is as one that reported
