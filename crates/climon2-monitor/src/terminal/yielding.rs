@@ -11,7 +11,7 @@
 //! So control that is wanted again is asked for only once the Yield is
 //! answered. Nothing here applies to a connection that did not select
 //! `yield-v1`: it keeps its control in the background, as before.
-use super::{Acquiring, Declined, Request, Terminal};
+use super::{Acquiring, Declined, Opening, Request, Terminal};
 
 /// Where the Yield of a session no longer shown stands.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -155,6 +155,7 @@ impl Terminal {
     /// from now on.
     pub(super) fn ask(&mut self, request: Request) -> Option<Request> {
         self.error = None;
+        self.opening = Opening::Free;
         let goes = self.yielding.ask(request);
         self.acquiring = Acquiring::Awaited;
         goes

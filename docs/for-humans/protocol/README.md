@@ -458,8 +458,11 @@ Control follows showing
 [monitor](../../../GLOSSARY.md#sessions) controls only a
 [shown session](../../../GLOSSARY.md#attachment-and-control). The monitor
 does this for the sessions of its own machine
-([#1310](https://github.com/jackgeek/climon2/issues/1310)), with a session
-daemon that offers `yield-v1`:
+([#1310](https://github.com/jackgeek/climon2/issues/1310)) and for
+[remote sessions](../../../GLOSSARY.md#monitor-links) whose
+[monitor link](monitor-link/README.md#capabilities) carries the two
+requests ([#1312](https://github.com/jackgeek/climon2/issues/1312)), with a
+session daemon that offers `yield-v1`:
 
 - A monitor [yields](../../../GLOSSARY.md#attachment-and-control) a session
   it stops showing, with [Yield](monitor-client/request-yield.md). Its
@@ -491,9 +494,8 @@ daemon that offers `yield-v1`:
 
 Switching away retains a client and its existing control until
 [revocation](../../../GLOSSARY.md#attachment-and-control) in two cases: with
-a session daemon that does not offer `yield-v1`, and for a remote session,
-until the monitor link carries the two requests
-([#1312](https://github.com/jackgeek/climon2/issues/1312)).
+a session daemon that does not offer `yield-v1`, and for a remote session
+whose monitor link does not have the `yield-v1` link capability in use.
 
 In every case, background clients receive neither application input nor
 monitor resize requests. A revoked client shows a

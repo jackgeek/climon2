@@ -17,9 +17,9 @@
 //! - One hub monitor scenario showing a real session's content through a
 //!   pseudoconsole (`WIN-14`, which walks `STR-01`'s chain).
 //!
-//! They run beside the old tests they were cut from (`relay_windows.rs`,
-//! `revisions_windows.rs`, `upgrade_windows.rs`, `streams_windows.rs`)
-//! until the Windows switch. Every wait is give-up code or a terminal wait
+//! The tests they were cut from (`relay_windows.rs`, `revisions_windows.rs`,
+//! `upgrade_windows.rs`, `streams_windows.rs`) run only where Windows runs
+//! its full tests. Every wait is give-up code or a terminal wait
 //! that only ends a hung test: no step depends on how fast the machine runs.
 //!
 //! cargo runs tests in a job that refuses breakaway, and so does the CI

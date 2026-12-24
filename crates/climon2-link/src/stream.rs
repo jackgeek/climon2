@@ -326,6 +326,10 @@ pub(crate) trait Spoken: Sized {
     /// What the order rules make of it, when it is `length` bytes long,
     /// tag included.
     fn judge(&self, length: usize, rules: &mut Rules) -> Verdict;
+
+    /// The link capability it crosses under, if it needs one: without
+    /// that capability in use the link does not carry it.
+    fn capability(&self) -> Option<&'static str>;
 }
 
 impl Spoken for HubRecord {
@@ -341,6 +345,13 @@ impl Spoken for HubRecord {
 
     fn judge(&self, _: usize, rules: &mut Rules) -> Verdict {
         rules.hub(self)
+    }
+
+    fn capability(&self) -> Option<&'static str> {
+        match &self.record {
+            HubStream::Request(request) => request.capability(),
+            _ => None,
+        }
     }
 }
 
@@ -361,6 +372,16 @@ impl Spoken for RelayRecord {
 
     fn judge(&self, length: usize, rules: &mut Rules) -> Verdict {
         rules.relay(self, length)
+    }
+
+    fn capability(&self) -> Option<&'static str> {
+        match self {
+            Self::Stream {
+                record: RelayStream::Event(event),
+                ..
+            } => event.capability(),
+            _ => None,
+        }
     }
 }
 

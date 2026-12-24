@@ -139,17 +139,15 @@ monitor does not control it:
                   This session is not controlled here.
 ```
 
-For example, the monitor shows this take control screen for:
+The monitor takes control by itself of every session it comes to show, also
+one you picked while it was still starting, unavailable or waiting for
+resources, once it connects. So it shows this take control screen only for:
 
-- a session you switched to while it was still starting, once it
-  has started;
-- a session that was unavailable, once the monitor connects to it on a later
-  try;
-- a session that was waiting for resources, once the monitor has room for it;
-- the session the monitor shows next after you delete one, or after one is
-  killed;
-- a session on this machine that the monitor reconnects to after losing its
-  connection.
+- a session another terminal took from the monitor, once the monitor
+  reconnects to it after losing its connection;
+- a session the monitor disconnected from because its screen and history
+  were over the monitor's memory limit, once it reconnects;
+- a session that refused the monitor's request for control.
 
 A new connection does not tell the monitor who controls the session, so
 another terminal may control it even though the take control screen does not say so.
@@ -157,13 +155,9 @@ another terminal may control it even though the take control screen does not say
 In both cases, press `T` to take control, and the session's screen shows. The
 screen itself does not name the key; `client.take_control_key` changes it. The
 key takes control only on this screen: anywhere else it goes to the session.
-Nothing else you type reaches the session until the monitor has control.
-Switching to the session again in the sessions drawer also takes control.
-
-The monitor takes control by itself in one case only: after a
-[link](links.md) to another machine comes back, for the session you were
-controlling when it was lost, if you are still on it and nobody else controls
-it.
+While this screen shows, the monitor does not take control by itself, and
+nothing else you type reaches the session. Switching to the session again in
+the sessions drawer also takes control.
 
 ## The sessions drawer
 

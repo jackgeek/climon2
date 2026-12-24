@@ -697,14 +697,19 @@ impl StillLinks {
         hook("CLIMON2_MONITOR_LINK_CLOCK", self.monitor.as_ref())
     }
 
+    /// What names its clock to a relay: nothing against a release archive.
+    pub fn relay_hook(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
+        hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref())
+    }
+
     /// A relay, in a home of its own, whose clock stands still with the
     /// monitors' (kept by [`RelayHome::start_again`]); against a release
     /// archive, whose binaries read no hook, a relay on real time.
     pub fn relay(&self) -> RelayHome {
-        if archive() {
-            return RelayHome::start_with(&[]);
-        }
-        RelayHome::start_with(&hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
+        RelayHome::start_with(&self.relay_hook())
     }
 }
 

@@ -652,7 +652,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 ## Windows
 
-Registered native files give the Windows bodies (#316; ADR 0003, "Windows
+Platform files, named `.windows.rs`, give the Windows bodies (#316; ADR 0003, "Windows
 I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness"):
 
 - `src/runtime.windows.rs`: `RuntimeDirectory::prepare` uses

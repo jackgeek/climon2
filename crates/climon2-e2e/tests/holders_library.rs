@@ -30,7 +30,7 @@ use nix::{
 };
 use serde_json::{Value, json};
 use std::{
-    fs,
+    fs, io,
     mem::ManuallyDrop,
     net::Shutdown,
     os::{fd::FromRawFd, unix::net::UnixStream},
@@ -73,6 +73,26 @@ impl Clock for Standing {
 
     fn wall(&self) -> SystemTime {
         self.1 + self.moved()
+    }
+}
+
+/// What the monitor recorded, which the test reads as it goes.
+#[derive(Clone, Default)]
+struct Recorded(Arc<Mutex<Vec<u8>>>);
+
+impl Recorded {
+    fn says(&self, text: &str) -> bool {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).contains(text)
+    }
+}
+
+impl io::Write for Recorded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -150,6 +170,7 @@ impl Consumer for Views {
 struct Watching {
     monitor: Monitor,
     clock: Arc<Standing>,
+    recorded: Recorded,
     views: Views,
 }
 
@@ -158,13 +179,14 @@ impl Watching {
         let clock = Arc::new(Standing(System.now(), System.wall(), Mutex::default()));
         let executables = ExecutableHome::new(&package.executable_home()).unwrap();
         let filter = Filter::parse("info").unwrap();
+        let recorded = Recorded::default();
         let mut monitor = Monitor::start(Inputs {
             home: HomeLayout::at(&package.isolation.climon2_home()).unwrap(),
             load: load::loader(executables),
             config: MonitorConfig::parse(b"").unwrap(),
             own: None,
             filter: "info".to_owned(),
-            dispatch: dispatch(CappedWriter::new(std::io::sink()), filter),
+            dispatch: dispatch(CappedWriter::new(recorded.clone()), filter),
             link_clock: clock.clone(),
             look_clock: clock.clone(),
             schedule_clock: clock.clone(),
@@ -180,6 +202,7 @@ impl Watching {
         Self {
             monitor,
             clock,
+            recorded,
             views: Views { holders, each },
         }
     }
@@ -563,6 +586,11 @@ fn three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it() {
     }
     read_apart(&mut watching);
     watching.until("the session to be free", |_| state(&package, &id) == free());
+    // The history shows before the lost client's cleanup is confirmed, and
+    // only then is its retry scheduled, by the clock as it stands.
+    watching.until("the retry to be scheduled", |watching| {
+        watching.recorded.says("client retry scheduled")
+    });
 
     *watching.clock.2.lock().unwrap() += PAST_BACKOFF;
     watching.shows(0, &alpha);

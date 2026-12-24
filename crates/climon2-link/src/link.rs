@@ -91,6 +91,9 @@ pub enum Refused {
     /// stream holds, or a Credit of nothing or one that would take the
     /// stream past 4,294,967,295 bytes.
     Credit,
+    /// The record crosses only under a link capability that is not in use
+    /// on this link: both Hellos must list it.
+    Uncarried,
 }
 
 /// What an end does when the other end's Hello arrives.
@@ -355,7 +358,7 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
     /// on a stream this end closed, is dropped. Anything else is a protocol
     /// violation.
     fn other(&mut self, stream: u32, record: &[u8]) {
-        let heard = Ours::Hears::decode(stream, record).filter(|_| self.established());
+        let heard = Ours::Hears::decode(stream, record).filter(|heard| self.carries(heard));
         let Some(heard) = heard else {
             return self.leave(Ours::VIOLATION);
         };
@@ -365,6 +368,17 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
             Verdict::OutOfOrder | Verdict::Overdrawn => self.violated(stream),
             Verdict::Crossed | Verdict::Discarded => {}
         }
+    }
+
+    /// Whether the established link carries `record`: it needs no link
+    /// capability, or the one it needs is in use. Nothing is carried
+    /// before the link is established.
+    fn carries(&self, record: &impl Spoken) -> bool {
+        let Link::Established(peer) = &self.link else {
+            return false;
+        };
+        let needed = record.capability();
+        needed.is_none_or(|capability| peer.shared.contains(capability))
     }
 
     /// Keeps `heard`, a record `length` bytes long on `stream`, for the
@@ -439,6 +453,9 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
         let Link::Established(peer) = &self.link else {
             return Err(Refused::NotLinked);
         };
+        if !self.carries(record) {
+            return Err(Refused::Uncarried);
+        }
         let (stream, bytes) = record.encode();
         if bytes.len() > peer.hello.largest_record() as usize {
             return Err(Refused::TooLong);

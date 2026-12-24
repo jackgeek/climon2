@@ -679,6 +679,21 @@ impl Terminal {
         self.wait_timed(timer, |screen| condition(&screen.text()))
     }
 
+    /// [`Terminal::wait_for_screen_timed`] that asks only of a screen whose
+    /// cursor shows. The monitor hides the cursor before a frame's first
+    /// cell and shows it, where the frame has one, after its last, so such
+    /// a screen is one whole frame, never the top of one over the rest of
+    /// the frame before (#1228). A frame without a cursor is never asked of.
+    pub fn wait_for_frame_timed(
+        &mut self,
+        timer: &mut impl Timer,
+        condition: impl Fn(&str) -> bool,
+    ) -> io::Result<()> {
+        self.wait_timed(timer, |screen| {
+            screen.term.mode().contains(TermMode::SHOW_CURSOR) && condition(&screen.text())
+        })
+    }
+
     /// Waits until `bytes` arrive among those received after the first
     /// `mark` ([`Terminal::received_total`] earlier), searching only those
     /// that are still kept.

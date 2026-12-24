@@ -651,14 +651,13 @@ fn test_command(python: &Path) -> io::Result<String> {
     Ok(format!(r#""{python}" tools/test-mutation.py"#))
 }
 
-/// The suite the gate runs on macOS and Windows since their switches (#1662, #1663, #1613
-/// points 1, 4 and 15): what each one's Platform job runs. The `climon2-platform`
-/// package's tests alone cover and judge its platform files; the installer's and the
-/// launcher's own tests cover theirs. Each run comes after the builds its tests need
-/// ([`crate::mutant_runs::needed_builds`]): the launcher first, as the installer's Unix
-/// tests install the `c2` its run builds. A mutant's own package's runs still come first
-/// in its build (`tools/test-mutation.py`), so a mutant of the installer dies before the
-/// long runs.
+/// The suite the gate runs on macOS and Windows (#1662, #1663, #1613 points 1, 4 and 15):
+/// what each one's Platform job runs. The `climon2-platform` package's tests alone cover and
+/// judge its platform files; the installer's and the launcher's own tests cover theirs. Each
+/// run comes after the builds its tests need ([`crate::mutant_runs::needed_builds`]): the
+/// launcher first, as the installer's Unix tests install the `c2` its run builds. A mutant's
+/// own package's runs still come first in its build (`tools/test-mutation.py`), so a mutant
+/// of the installer dies before the long runs.
 pub(crate) const PLATFORM_SUITE: &[&[&str]] = &[
     &["-p", "climon2-launcher"],
     &["-p", "climon2-install"],
@@ -964,8 +963,8 @@ fn shipped_sources(root: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// The runner whose own source `path` is: a platform file's by its suffix (`.unix.rs` is
-/// Linux's, #1613 point 5), else a file's line in the registry; None for shared source.
-/// During the move a file is a platform file by either (#1616 point 5).
+/// Linux's, #1613 point 5), a launcher or installer file's by its line in
+/// `native-sources.txt`; None for shared source.
 pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
     platform_file::owner(path).or_else(|| registered_os(path))
 }
@@ -1138,7 +1137,7 @@ pub fn plan(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
 }
 
 /// Whether the system `os` runs the gate of `scope`: macOS and Windows gate only their own
-/// platform files since their switches (#1662, #1663). Their suite is what their Platform
+/// platform files (#1662, #1663). Their suite is what their Platform
 /// jobs run, which cannot judge shared source.
 fn gates_on(os: &str, scope: Scope) -> io::Result<()> {
     if os != "linux" && scope != Scope::Native {
@@ -1319,7 +1318,7 @@ fn coverage_report(root: &Path, suite: &[&[&str]]) -> io::Result<PathBuf> {
 const PLATFORM_PACKAGE: &[&[&str]] = &[&["-p", "climon2-platform"]];
 
 /// `cargo xtask uncovered-platform-mutants`: prints each mutant of this system's own platform
-/// files, registry-listed ones included, that no test of the `climon2-platform` package alone
+/// files that no test of the `climon2-platform` package alone
 /// reaches (#1613 point 16). A worklist: what it finds fails nothing. Its coverage run
 /// replaces the gate's report.
 pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
@@ -1347,10 +1346,10 @@ pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the worklist on `os` lists `path`: a platform file `os` owns, by suffix or
-/// registry, but no launcher or installer file, which keeps its own package's tests.
+/// Whether the worklist on `os` lists `path`: a platform file `os` owns by its suffix. A
+/// listed launcher or installer file has none, and keeps its own package's tests.
 fn worklisted(path: &Path, os: &str) -> bool {
-    native_source_os(path) == Some(os) && !crate::mutant_runs::keeps_own_tests(path)
+    platform_file::owner(path) == Some(os)
 }
 
 /// Whether the mutator's own run of the unmutated suite, which it makes unloaded before
@@ -1437,6 +1436,9 @@ fn mutate(
     // The mutator prints its results when it ends. They are shown once they are proven.
     let ended = mutation.stderr(Stdio::inherit()).output()?;
     let log = String::from_utf8_lossy(&ended.stdout);
+    if let Some(stopped) = mutation_record::stopped_for_memory(&record)? {
+        println!("{stopped}");
+    }
     if let Err(error) = mutation_record::verify(&record, &log) {
         // Nor may a later run of the mutator carry them forward.
         clear_mutation_history(root)?;
@@ -2319,9 +2321,9 @@ case "$*" in
         if [ "$LOAD_GATE_COPY_FAILS" = yes ]; then
             end='failed cp: no room'
         else
-            end='killed test --lib exit 101'
+            end='killed test --lib exit 137'
         fi
-        printf '%s:1\n%s\n' "$LOAD_GATE_SOURCE" "$end" > "$CLIMON2_MUTATION_RECORD/one.run"
+        printf '%s:1\nmemory its tests held 9 MiB\n%s\n' "$LOAD_GATE_SOURCE" "$end" > "$CLIMON2_MUTATION_RECORD/one.run"
         ;;
     *test-mutation.py*)
         build_environment stages
@@ -2568,6 +2570,12 @@ esac
                 assert_eq!(
                     run.output.contains(":1: cp: no room"),
                     copy_fails,
+                    "{os}: {}",
+                    run.output
+                );
+                // #2037: which tests took memory without end shows either way.
+                assert!(
+                    run.output.contains(".rs:1: its tests held 9 MiB"),
                     "{os}: {}",
                     run.output
                 );

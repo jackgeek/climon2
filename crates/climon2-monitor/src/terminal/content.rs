@@ -1,6 +1,6 @@
 //! What a session terminal's model holds: its views, its history and the
 //! memory they take.
-use super::{Control, Terminal};
+use super::{Control, Opening, Terminal};
 use climon2_vt::{Geometry, Model, Rejected, view::View};
 
 impl Terminal {
@@ -78,6 +78,7 @@ impl Terminal {
                 self.rejection = Some(why.clone());
             }
             self.dropped = true;
+            self.opening = Opening::Withheld;
             self.error = Some(why);
         }
     }
