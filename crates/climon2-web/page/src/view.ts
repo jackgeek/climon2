@@ -358,10 +358,10 @@ export class View {
     );
     // A press on the session while the keyboard is in the sidebar brings it
     // back, and is used up by that: the program hears nothing of it.
-    element("terminal").addEventListener(
+    document.addEventListener(
       "mousedown",
       (event) => {
-        if (this.within()) {
+        if (this.within() && (event.target as Element).closest("#terminal")) {
           event.preventDefault();
           event.stopPropagation();
           this.returns("session");
