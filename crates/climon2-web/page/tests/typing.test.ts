@@ -9,10 +9,10 @@ import { Typing } from "../src/typing";
 const DEL = "\x7f";
 
 /** A typing into a field, and what it sent since that was last read. */
-function field() {
+function field(mac = false) {
   const at = { value: "", selectionStart: 0, selectionEnd: 0 };
   const sent: string[] = [];
-  const typing = new Typing(at, (text) => sent.push(text));
+  const typing = new Typing(at, (text) => sent.push(text), mac);
   const holds = (value: string) =>
     Object.assign(at, { value, selectionStart: value.length, selectionEnd: value.length });
   return {
@@ -42,9 +42,28 @@ function field() {
   };
 }
 
+test("Ctrl+V is left to the browser, which pastes, but on a Mac", () => {
+  const held = { keyCode: 86, ctrlKey: true };
+  for (const [name, about, read] of [
+    ["v", held, false],
+    // Caps Lock, and a layout with other letters on its keys.
+    ["V", held, false],
+    ["м", held, false],
+    ["v", { keyCode: 86 }, true],
+    ["c", { keyCode: 67, ctrlKey: true }, true],
+    ["v", { ...held, altKey: true }, true],
+    ["v", { ...held, metaKey: true }, true],
+    ["V", { ...held, shiftKey: true }, true],
+  ] as const) {
+    expect([name, about, field().typing.pressed(key(name, about))]).toEqual([name, about, read]);
+    // There Cmd+V pastes, and Ctrl+V is the program's.
+    expect(field(true).typing.pressed(key(name, about))).toBe(true);
+  }
+});
+
 /** A key as the browser tells of it. */
 function key(key: string, about: object = {}) {
-  const none = { ctrlKey: false, altKey: false, metaKey: false };
+  const none = { ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
   return { key, keyCode: 65, isComposing: false, ...none, ...about };
 }
 

@@ -25,11 +25,15 @@
 //!   never taken for another picture than the one it was made on, nor
 //!   from the moment the web view reports another size than that
 //!   picture's.
+//! - A web view that falls behind is the same: what it shows is past, so
+//!   its session is not viewed, and takes no mouse report and no paste.
+//!   Keys go to the session at once, so that a user can end a program that
+//!   writes faster than their browser draws (owner's decision, 2026-12-24).
 //! - A paste is taken as a mouse report is, but for that size: it names no
 //!   cell. One that is not taken is refused, since it is a request.
-//! - Any other new `show`, of another session, of another control period,
-//!   of the same size again or after the web view fell behind, begins
-//!   anew: input for an older `show` is dropped and reaches no session.
+//! - Any other new `show`, of another session, of another control period
+//!   or of the same size again, begins anew: input for an older `show` is
+//!   dropped and reaches no session.
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
@@ -182,6 +186,17 @@ pub(super) trait Sessions {
 }
 
 /// What one web view draws: the screen of its latest `show`.
+/// What comes after the restoration of a screen.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Course {
+    /// What its session writes.
+    Followed,
+    /// Nothing any more: the web view fell behind.
+    Behind,
+    /// Nothing any more: the restoration was superseded.
+    Superseded,
+}
+
 #[derive(Debug)]
 struct Screen {
     session: String,
@@ -191,10 +206,9 @@ struct Screen {
     number: u32,
     /// The web view has drawn its restoration whole.
     painted: bool,
-    /// Its restoration was superseded: nothing follows it any more.
-    stale: bool,
-    /// The oldest `show` whose picture this one continues by changes of
-    /// size alone, when that one was drawn whole.
+    course: Course,
+    /// The oldest `show` whose picture this one continues, by changes of
+    /// size and falling behind alone, when that one was drawn whole.
     since: Option<u32>,
     older_omitted: bool,
     filter: Filter,
@@ -210,7 +224,7 @@ impl Screen {
 
     /// Whether the bytes `session` takes follow this screen.
     fn follows(&self, session: &str) -> bool {
-        self.session == session && !self.stale
+        self.session == session && self.course == Course::Followed
     }
 
     /// Whether what was made on the `show` with the number `restoration`
@@ -221,7 +235,7 @@ impl Screen {
 
     /// Whether the picture is the session as it is now, drawn whole.
     fn current(&self) -> bool {
-        self.painted && !self.stale
+        self.painted && self.course == Course::Followed
     }
 
     /// Whether input of `kind` made on the `show` with the number
@@ -237,10 +251,12 @@ impl Screen {
 
     /// What a `show` of `session` in `period` at `size` continues of this
     /// screen: the `show` its keys count from, when it is this session in
-    /// this control period at another size. Anything else begins anew.
+    /// this control period, at another size or because the web view fell
+    /// behind. Anything else begins anew.
     fn continued(&self, session: &str, period: Period, size: (u16, u16)) -> Option<u32> {
-        let resized = self.session == session && self.period == period && self.size != size;
-        self.keys_from().filter(|_| resized)
+        let same = self.session == session && self.period == period;
+        let continues = self.size != size || self.course == Course::Behind;
+        self.keys_from().filter(|_| same && continues)
     }
 }
 
@@ -261,8 +277,8 @@ pub(super) struct Viewer<H> {
     /// The screen of its session was too large for a `show`.
     too_large: bool,
     screen: Option<Screen>,
-    /// More of its session waited for it than may: its picture is no
-    /// longer the session's, and it is shown nothing until it draws again.
+    /// More of its session waited for it than may: it is shown nothing
+    /// until it draws again.
     behind: bool,
     /// The last `selection` it was told.
     told: String,
@@ -292,12 +308,11 @@ impl<H> Viewer<H> {
 
     /// How it presents its session to the library. A session whose
     /// picture is not drawn whole is covered, so it is not viewed and
-    /// takes no input. While a change of size restores a picture that was
-    /// whole, the session is seen at most: keys are still for it, and it
-    /// is not viewed. One that is behind draws what is past, so its
-    /// session is covered.
+    /// takes no input. While a picture that was whole is made anew, for a
+    /// change of size or because the web view is behind, the session is
+    /// seen at most: keys are still for it, and it is not viewed.
     pub(super) fn presence(&self) -> Presence {
-        match self.screen.as_ref().filter(|_| !self.behind) {
+        match &self.screen {
             Some(screen) if screen.current() => self.report.presence,
             Some(screen) if screen.keys_from().is_some() => {
                 self.report.presence.min(Presence::Glanced)
@@ -323,11 +338,18 @@ impl<H> Viewer<H> {
         resized
     }
 
-    /// It fell behind and draws again: what it drew is no picture of its
-    /// session, and it is due one new `show`.
+    /// It fell behind: what it drew is a picture of what is past.
+    fn fell_behind(&mut self) {
+        self.behind = true;
+        let screen = self.screen.as_mut();
+        screen
+            .into_iter()
+            .for_each(|screen| screen.course = Course::Behind);
+    }
+
+    /// It fell behind and draws again: it is due one new `show`.
     fn caught_up(&mut self) {
         self.behind = false;
-        self.screen = None;
         self.due = true;
     }
 
@@ -353,8 +375,7 @@ impl<H> Viewer<H> {
     /// Whether input of `kind` made on the `show` with the number
     /// `restoration` is for the session it shows.
     fn takes(&self, restoration: u32, kind: Kind) -> bool {
-        let screen = self.screen.as_ref().filter(|_| !self.behind);
-        screen.is_some_and(|screen| {
+        self.screen.as_ref().is_some_and(|screen| {
             // A mouse report names cells of the picture, which is at the
             // size the web view has only until that size changes.
             let placed = kind == Kind::Keys || Some(screen.size) == self.report.size;
@@ -364,8 +385,8 @@ impl<H> Viewer<H> {
 
     /// Whether `pasted` is for the session it shows.
     fn pastes(&self, pasted: &Pasted) -> bool {
-        let screen = self.screen.as_ref().filter(|_| !self.behind);
-        screen
+        self.screen
+            .as_ref()
             .is_some_and(|screen| screen.session == pasted.session && screen.is(pasted.restoration))
     }
 
@@ -388,7 +409,7 @@ impl<H> Viewer<H> {
     fn hears(&mut self, heard: &Heard) -> Option<Vec<u8>> {
         match heard {
             Heard::Bytes(session, bytes) => {
-                let screen = self.screen.as_mut().filter(|_| !self.behind);
+                let screen = self.screen.as_mut();
                 let screen = screen.filter(|screen| screen.follows(session))?;
                 Some(screen.filter.pass(bytes))
             }
@@ -406,7 +427,9 @@ impl<H> Viewer<H> {
         self.due |= self.selected.as_ref() == Some(session);
         let screen = self.screen.as_mut();
         let screen = screen.filter(|screen| screen.session == *session);
-        screen.into_iter().for_each(|screen| screen.stale = true);
+        screen
+            .into_iter()
+            .for_each(|screen| screen.course = Course::Superseded);
     }
 
     /// Lets go of a screen that is no picture of how its session `stands`
@@ -445,7 +468,7 @@ impl<H> Viewer<H> {
             size: restored.size,
             number: self.numbered,
             painted: false,
-            stale: false,
+            course: Course::Followed,
             since,
             older_omitted: restored.older_omitted,
             filter,
@@ -725,8 +748,9 @@ impl<H: Copy + Eq> Viewers<H> {
     /// is behind from here on, before any input it sends is judged.
     fn hears(&mut self, heard: &Heard, exchange: &Exchange) {
         for (view, viewer) in &mut self.views {
-            if let Some(passed) = viewer.hears(heard) {
-                viewer.behind = exchange.live(*view, &passed);
+            let passed = viewer.hears(heard);
+            if passed.is_some_and(|passed| exchange.live(*view, &passed)) {
+                viewer.fell_behind();
             }
         }
     }
@@ -1033,6 +1057,22 @@ mod tests {
             self.played.asked()
         }
 
+        /// Its session writes a byte more than may wait for the web view.
+        fn falls_behind(&mut self) {
+            let bytes = vec![b'x'; (1 << 20) + 1];
+            self.played
+                .heard
+                .push(Heard::Bytes(SESSION.to_owned(), bytes));
+            self.turn();
+        }
+
+        /// It draws again after that.
+        fn draws_again(&mut self) {
+            self.line.resumes();
+            self.turn();
+            self.played.asked();
+        }
+
         fn presence(&self) -> Presence {
             self.views.views.values().next().unwrap().presence()
         }
@@ -1275,12 +1315,8 @@ mod tests {
             ["paste 1 text"]
         );
         assert_eq!(shown.line.answer(), Some(Ok(())));
-        shown
-            .played
-            .heard
-            .push(Heard::Bytes(SESSION.to_owned(), vec![b'x'; (1 << 20) + 1]));
         shown.said();
-        shown.turn();
+        shown.falls_behind();
         assert_eq!(shown.asks([paste(SESSION, 2)]), [""; 0]);
         assert_eq!(shown.line.answer(), unavailable(), "it is behind");
     }
@@ -1324,13 +1360,13 @@ mod tests {
     }
 
     /// What begins anew: a `show` of another session, of the same session in
-    /// another control period, at the same size again, or after the web view
-    /// fell behind. Its number is higher, and input for any `show` before it
+    /// another control period, or at the same size again, also when the web
+    /// view was behind meanwhile. Its number is higher, and input for any `show` before it
     /// is dropped, before and after the new one is drawn.
     #[test]
     fn wterm_04_input_for_an_older_restoration_reaches_no_session() {
         type Change = fn(&mut Shown);
-        let changes: [(&str, &str, Change); 4] = [
+        let changes: [(&str, &str, Change); 3] = [
             ("a switch", OTHER, |shown| {
                 let mut acquiring = controlled(OTHER, (1, 1));
                 (acquiring.control, acquiring.period) = (Some("acquiring"), None);
@@ -1354,11 +1390,6 @@ mod tests {
                 shown.stands(SESSION, (2, 1), (100, 30), "taken again");
                 shown.turn();
             }),
-            ("falling behind", SESSION, |shown| {
-                shown.resizes((100, 30));
-                shown.stands(SESSION, (1, 1), (100, 30), "fresh");
-                shown.asks([Ask::Drew(Drew::Again)]);
-            }),
         ];
         for (why, session, change) in changes {
             let mut shown = Shown::painted();
@@ -1376,22 +1407,31 @@ mod tests {
             assert_eq!(shown.asks([keys(2, "new")]).len(), 1, "{why}");
         }
 
-        // The same size again is no change of size.
-        let mut shown = Shown::painted();
-        assert_eq!(shown.superseded(SESSION).len(), 1);
-        assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
-        assert_eq!(shown.presence(), Presence::Covered);
-        assert_eq!(shown.asks([keys(1, "old"), keys(2, "early")]), [""; 0]);
+        // The same size again is no change of size, behind or not.
+        for behind in [false, true] {
+            let mut shown = Shown::painted();
+            if behind {
+                shown.falls_behind();
+            }
+            shown.superseded(SESSION);
+            shown.draws_again();
+            assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
+            assert_eq!(shown.presence(), Presence::Covered);
+            assert_eq!(shown.asks([keys(1, "old"), keys(2, "early")]), [""; 0]);
+        }
     }
 
-    /// WLIM-07 and WTERM-04 (M18): when more waits for a web view than
-    /// may, what it drew is its session no longer: from that turn on input
-    /// for it reaches no session, though that `show` is acknowledged whole
-    /// only then, and the session is not seen. It is shown nothing, also
-    /// when its size or its restoration changes, until it draws again.
-    /// Then it has one new `show`, and nothing of what was dropped.
+    /// WLIM-07 and WTERM-04 (M18, and the owner's decision of 2026-12-24
+    /// that keys reach a session while its web view is behind): when more
+    /// waits for a web view than may, what it drew is a picture of the past.
+    /// From that turn on the session is not viewed and takes no mouse
+    /// report. Keys typed on a picture that was drawn whole reach it at
+    /// once, while the web view is behind and until its new `show` is
+    /// drawn. It is shown nothing, also when its size or its restoration
+    /// changes, until it draws again. Then it has one new `show`, and
+    /// nothing of what was dropped.
     #[test]
-    fn wlim_07_a_web_view_that_is_behind_takes_no_input_until_its_one_new_show_is_drawn() {
+    fn wlim_07_a_web_view_that_is_behind_still_takes_keys_and_has_one_new_show() {
         let mut shown = Shown::painted();
         let bytes = |bytes: Vec<u8>| Heard::Bytes(SESSION.to_owned(), bytes);
         shown.played.heard.push(bytes(vec![b'a'; 1 << 20]));
@@ -1400,16 +1440,23 @@ mod tests {
         assert_eq!(shown.asks([keys(1, "a")]).len(), 1);
         shown.played.heard.push(bytes(b"b".to_vec()));
         shown.turn();
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Glanced);
         let told = shown.line.selection();
         let asked = shown.asks([
             keys(1, "x"),
             pointer(1, "M"),
             Ask::Drew(Drew::Whole(1)),
-            keys(1, "x"),
+            pointer(1, "M"),
+            keys(1, "\u{3}"),
         ]);
-        assert_eq!(asked, [""; 0]);
-        assert_eq!(shown.presence(), Presence::Covered);
+        let answered = "Glanced true Some((80, 24))";
+        assert_eq!(
+            asked,
+            [
+                format!("Keys 1 x: {answered}"),
+                format!("Keys 1 \u{3}: {answered}")
+            ]
+        );
         shown.played.heard.push(bytes(b"more".to_vec()));
         shown.stands(SESSION, (1, 1), (100, 30), "fresh");
         shown.resizes((100, 30));
@@ -1424,15 +1471,46 @@ mod tests {
         assert_eq!(shown.said(), fresh);
         shown.turn();
         assert_eq!(shown.said(), [""; 0], "one show");
-        assert_eq!(shown.asks([keys(1, "x"), keys(2, "early")]), [""; 0]);
+        assert_eq!(shown.presence(), Presence::Glanced);
+        let early = shown.asks([keys(1, "x"), pointer(2, "M"), keys(2, "early")]);
+        assert_eq!(early.len(), 2, "{early:?}");
         assert_eq!(
             shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "x")]),
             [""; 0]
         );
+        assert_eq!(shown.presence(), Presence::Viewed);
         assert_eq!(shown.asks([keys(2, "new")]).len(), 1);
         shown.played.heard.push(bytes(b"live".to_vec()));
         shown.turn();
         assert_eq!(shown.said(), ["live"], "it follows again");
+    }
+
+    /// Falling behind keeps no key of what does not take them: a picture
+    /// that was never drawn whole, and a session that was let go meanwhile.
+    /// At the size it had, its new `show` is the same session's too.
+    #[test]
+    fn wlim_07_keys_while_behind_are_for_the_session_that_was_seen() {
+        let mut shown = Shown::selected();
+        shown.falls_behind();
+        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.asks([keys(1, "x")]), [""; 0], "never drawn whole");
+        shown.draws_again();
+        assert_eq!(shown.asks([keys(1, "x"), keys(2, "x")]), [""; 0]);
+
+        let mut shown = Shown::painted();
+        shown.falls_behind();
+        shown.draws_again();
+        assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
+        assert_eq!(shown.asks([keys(1, "x"), keys(2, "y")]).len(), 2);
+
+        let mut shown = Shown::painted();
+        shown.falls_behind();
+        shown.stands(SESSION, (1, 2), SIZE, "taken again");
+        shown.turn();
+        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.asks([keys(1, "x")]), [""; 0], "another period");
+        shown.draws_again();
+        assert_eq!(shown.asks([keys(1, "x"), keys(2, "x")]), [""; 0]);
     }
 
     /// A session that this web monitor controls no longer is drawn no longer:

@@ -3,14 +3,14 @@
 // the mouse to pointer.ts, and a paste to the web monitor, never to xterm.js.
 // It hears each event before xterm.js does, which hears only what is its own.
 import type { Emulator } from "./emulator";
-import { presses } from "./pointer";
+import { isMac, presses } from "./pointer";
 import { Typing } from "./typing";
 
 /** Listens in `host`, in which the terminal of `emulator` is open. Returns what ends that. */
 export function heard(host: HTMLElement, emulator: Emulator): () => void {
   const { terminal } = emulator;
   const field = terminal.textarea as HTMLTextAreaElement;
-  const typing = new Typing(field, (text) => terminal.input(text));
+  const typing = new Typing(field, (text) => terminal.input(text), isMac(navigator.platform));
   const sent = terminal.onKey(() => typing.took());
   const over = new AbortController();
   const first = { capture: true, signal: over.signal };

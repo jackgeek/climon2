@@ -208,11 +208,15 @@ The web monitor decides which input reaches a session:
 - A mouse report is never kept. It is dropped unless it was made on the
   latest `show`, that restoration is acknowledged whole, and the web view
   still reports the size of that `show`.
-- After any other new `show`, of another session, after control was lost and
-  gained again, or after the web view fell behind, input for an older
-  restoration number is dropped and reaches no session. From the moment it
-  falls behind until the new restoration is acknowledged whole, all its input
-  is dropped.
+- A web view that [falls behind](#the-acknowledged-window) may still type.
+  Keys typed on the picture it has, or on the new one before it is
+  acknowledged, reach the session at once, so that a user can stop a program
+  that writes faster than their browser draws. This holds within the same
+  limits as over a change of size. A mouse report or a [`paste`](paste.md)
+  made meanwhile reaches no session.
+- After any other new `show`, of another session or after control was lost
+  and gained again, input for an older restoration number is dropped and
+  reaches no session.
 - Dropped input is not an error and gets no answer.
 - A binary message is a protocol violation when it is shorter than six
   bytes, has another kind, comes before the first `show`, or names a
@@ -240,8 +244,8 @@ drawn, and the web monitor sends no more than the web view keeps up with:
   session is sent until acknowledgements resume: the first `ack` that says
   that more was drawn, or at once when nothing is unacknowledged. Then one new
   [`show`](show.md) comes, of the session as it is by then.
-- **Input while behind** reaches no session, whichever `show` it names. The
-  session does not count as seen either.
+- **Input while behind:** keys reach the session, and nothing else does
+  ([Terminal bytes](#terminal-bytes)). The session does not count as viewed.
 - **Text messages do not wait for the window.** Pings, answers, state messages
   and `show` itself are sent as the connection takes them. For a web view
   whose connection takes nothing, only the newest of each state message
