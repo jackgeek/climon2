@@ -53,8 +53,8 @@ impl<H> Gone<H> {
     fn remember(&mut self, page: Page, view: Viewing, holder: H) {
         let known = self.0.iter().position(|(gone, ..)| *gone == page);
         let earlier = known.and_then(|at| self.0.remove(at));
-        let later = earlier.filter(|(_, other, _)| *other > view);
-        self.0.push_back(later.unwrap_or((page, view, holder)));
+        let both = earlier.into_iter().chain([(page, view, holder)]);
+        self.0.extend(both.max_by_key(|(_, view, _)| *view));
         if self.0.len() > MOST {
             self.0.pop_front();
         }

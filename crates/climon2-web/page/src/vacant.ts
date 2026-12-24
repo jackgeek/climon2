@@ -38,15 +38,18 @@ function gathered(rows: Row[], starting: Monitor["starting"], idle: string | nul
   return rows.length === 0 ? "No sessions to show." : idle;
 }
 
+/** The lines where no session is selected. None before the sessions were told. */
+function unselected({ rows, starting, incomplete }: Known): string[] {
+  return rows ? said(gathered(rows, starting, "No session selected."), incompletely(incomplete)) : [];
+}
+
 /** The lines in the place of the session. None where something else stands there, and before the page was told. */
-export function vacant({ selection, rows, starting, incomplete }: Known): string[] {
+export function vacant(known: Known): string[] {
+  const { selection } = known;
   if (selection?.view === "empty") {
     return said("No terminal content is available.", selection.message);
   }
-  if (selection?.view === "none" && rows) {
-    return said(gathered(rows, starting, "No session selected."), incompletely(incomplete));
-  }
-  return [];
+  return selection?.view === "none" ? unselected(known) : [];
 }
 
 /** What the sessions list says of the sessions that it does not have, empty when it has them all. */

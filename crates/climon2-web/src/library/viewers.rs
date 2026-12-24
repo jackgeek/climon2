@@ -429,7 +429,9 @@ impl<H> Viewer<H> {
             opening: None,
             page: None,
             returning: None,
-            coming: false,
+            // Whatever it begins as: the loop waits only for one that it
+            // said is coming.
+            coming: bool::default(),
             too_large: None,
             screen: None,
             behind: false,
