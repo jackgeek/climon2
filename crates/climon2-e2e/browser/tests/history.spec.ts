@@ -13,7 +13,7 @@ import { type Clocks, expect, test } from "../harness";
 import { Touch, middle } from "../phone";
 import { signedIn } from "../pairing";
 import { noticed, resizeWindow } from "../room";
-import { seen, wheel } from "../scrolling";
+import { copies, seen, wheel } from "../scrolling";
 import { shown } from "../shown";
 
 test.use({ hasTouch: true });
@@ -56,35 +56,6 @@ async function strokes(page: Page, clocks: Clocks, touch: Touch, wanted: (rows: 
     await touch.draws({ x, y: y - 50 }, { x, y: y + 50 });
     await clocks.advance(FRAME);
   }
-}
-
-/** What the browser's own copy takes of the row of `page` that reads `text`, once the user dragged over it. */
-async function copies(page: Page, clocks: Clocks, text: string): Promise<string> {
-  await page.bringToFront();
-  const row = page.locator("#terminal .xterm-rows > div").filter({ hasText: text }).first();
-  const { x, y, height } = (await row.boundingBox()) as { x: number; y: number; height: number };
-  // Past the sidebar's edge, which can be dragged, and still in the first half of the first letter.
-  await page.mouse.move(x + 3.5, y + height / 2);
-  await page.mouse.down();
-  await page.mouse.move(x + 400, y + height / 2, { steps: 4 });
-  await page.mouse.up();
-  await clocks.advance(FRAME);
-  await page.evaluate(() => {
-    document.addEventListener(
-      "copy",
-      ({ clipboardData }) => {
-        document.body.dataset.copied = clipboardData?.getData("text/plain");
-      },
-      { once: true },
-    );
-  });
-  await page.keyboard.press("ControlOrMeta+c");
-  await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBeDefined();
-  return page.evaluate(() => {
-    const { copied } = document.body.dataset;
-    delete document.body.dataset.copied;
-    return (copied ?? "").trim();
-  });
 }
 
 test("WSEL-08: three pages of different sizes read a finished session, each at its own place @all", async ({ page, context, web, clocks, used }, info) => {
@@ -151,7 +122,7 @@ test("WSEL-08: three pages of different sizes read a finished session, each at i
     await clocks.advance(FRAME);
     expect(await seen(reader)).toEqual(before);
     const row = (await inSight(reader)).find((one) => one.startsWith("row ")) as string;
-    expect(await copies(reader, clocks, row)).toBe(row);
+    expect(await copies(reader, () => clocks.advance(FRAME), row)).toBe(row);
   }
   expect(await program.got()).toBe("a");
   expect(frames.typed).toEqual([]);

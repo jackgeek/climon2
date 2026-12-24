@@ -97,6 +97,13 @@ its panel. -->
 <p id="too-large-says"></p>
 </section>
 <p id="said" role="status"></p>
+<!-- The lost-connection bar. It lies over everything of the web view, also
+over a panel. The script writes its words once, when the connection is lost. -->
+<div id="lost" role="alert" hidden>
+<span id="lost-mark" aria-hidden="true"></span>
+<p id="lost-says"></p>
+<p id="lost-at"></p>
+</div>
 <!-- The status strip of the phone layout. The script makes the status items
 of both layouts. A tap on the label opens nothing until #1406. -->
 <section id="strip" aria-label="Status" hidden>

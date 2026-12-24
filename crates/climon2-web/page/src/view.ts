@@ -27,8 +27,8 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the view asks of the rest of the page. */
 export type Page = {
-  /** The user chose `session`. */
-  choose(session: string): void;
+  /** The user chose `session`. Whether the web monitor is asked for it. */
+  choose(session: string): boolean;
   /** The user asked for control of `session` on its take control screen: the request's number. */
   take(session: string): number;
   /** Gives the session the keyboard. */
@@ -59,6 +59,8 @@ export type Told = {
   back: boolean;
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
+  /** Whether the connection is lost: then this is the last that was told, and nothing is asked. */
+  lost: boolean;
 };
 
 export class View {
@@ -149,7 +151,7 @@ export class View {
     while (this.layout.close()) {
       // Each panel holds something of a session's.
     }
-    this.told = { rows: undefined, selection: undefined, back: false, incomplete: null };
+    this.told = { ...this.told, rows: undefined, selection: undefined, back: false, incomplete: null };
     this.draw();
     settings(undefined);
     element("view").hidden = true;
@@ -227,7 +229,7 @@ export class View {
     const screen = this.take.screen(selection);
     element("take-control").hidden = !screen;
     element("take-control-says").textContent = screen?.says ?? "";
-    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed;
+    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed || this.told.lost;
     const refused = tooLarge(selection);
     element("too-large").hidden = !refused;
     element("too-large-says").textContent = refused?.says ?? "";
@@ -247,9 +249,11 @@ export class View {
     this.page.sizes(layout.fontSize);
   }
 
+  /** The user chose `session`. A choice that is thrown away leaves everything as it is. */
   private chosen(session: string): void {
-    this.page.choose(session);
-    this.moved(this.layout.chose());
+    if (this.page.choose(session)) {
+      this.moved(this.layout.chose());
+    }
   }
 
   /** The user swiped along the strip. The keyboard stays where it is. */
