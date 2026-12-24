@@ -7,7 +7,7 @@ use super::Package;
 use climon2_test_term::{
     blanket::web::session_text,
     browser_pairing::Browser,
-    browser_signin::{BINARY, Heard, PONG_MESSAGE, Socket},
+    browser_signin::{BINARY, CLOSE, Heard, PONG_MESSAGE, Socket},
     give_up,
 };
 use climon2_vt::{
@@ -486,4 +486,41 @@ pub fn says(package: &Package, title: &str, text: &str) {
     let staged = home.join(format!("{title}.say.new"));
     fs::write(&staged, text).unwrap();
     fs::rename(staged, home.join(format!("{title}.say"))).unwrap();
+}
+
+/// The page `number` of `browser`, which connects as `opened` says after it
+/// showed `session`. Its `hello` says that it is seen, at the size it has.
+pub fn connects(
+    browser: &Browser,
+    opened: &str,
+    number: usize,
+    session: Option<&str>,
+    (columns, rows): (u16, u16),
+) -> Page {
+    let hello = json!({
+        "type": "hello", "opened": opened, "page": format!("{number:032x}"),
+        "session": session, "notification": null,
+        "report": {
+            "visible": true, "focused": true, "presence": "viewed",
+            "size": { "columns": columns, "rows": rows }, "scrolled": false,
+            "highlighted": null,
+        },
+    });
+    Page::with(browser.view_saying(&hello.to_string()))
+}
+
+/// Reads whatever `page` was told before the web monitor closed it, and
+/// gives the code it was closed with, which came with no reason. The
+/// connection ends after that.
+pub fn closed(page: &mut Page) -> u16 {
+    loop {
+        let Heard::Frame(frame) = page.view.hear() else {
+            panic!("the connection ended with no close frame");
+        };
+        if frame.kind == CLOSE {
+            let _ = page.view.send(CLOSE, &frame.payload);
+            assert_eq!(page.view.hear(), Heard::Ended, "after the close");
+            return frame.close_code().expect("a code and no reason");
+        }
+    }
 }
