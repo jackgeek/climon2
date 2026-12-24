@@ -225,9 +225,10 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         violations: &mut hall.violations,
     };
     hall.views.attend(viewing, &mut news);
-    for displaced in hall.views.displaced() {
-        records.displaced(now, &displaced);
-    }
+    let displaced = hall.views.displaced();
+    displaced
+        .iter()
+        .for_each(|displaced| records.displaced(now, displaced));
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
