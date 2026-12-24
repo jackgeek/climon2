@@ -219,3 +219,37 @@ fn wsel_03_with_no_session_to_go_to_a_page_opens_on_the_sessions_list() {
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
 }
+
+/// WSEL-03 (H5) beside retained history (WSEL-08): a session that ended
+/// while a page showed it is still listed, with the history that page goes
+/// on reading. A page that is opened then does not go to it: it opens on
+/// the sessions list, with no error, and the first page reads on. The
+/// history is there for a user who chooses it.
+#[test]
+fn wsel_03_a_session_that_ended_and_is_still_listed_is_not_gone_to() {
+    let package = Package::new();
+    let alpha = watched(&package, "Alpha");
+    let web = unhurried(&package, "");
+    let phone = pair(&package, &web, "Phone");
+    let mut reading = opened(&phone);
+    assert_eq!(reading.selects(1, &alpha), Value::Null);
+    reading.shown(1, &alpha, (120, 40), "SIZE 40 120");
+    reading.acks();
+    reading.controls();
+    finish(&package);
+    reading.until("the history", |page| page.selection["view"] == "history");
+
+    let mut page = opened(&phone);
+    on_the_list(&mut page, &alpha);
+    reading.caught_up();
+    assert_eq!(reading.selection["view"], "history");
+    assert_eq!(page.selects(1, &alpha), Value::Null);
+    page.until("the history", |page| page.selection["view"] == "history");
+    page.until("its text", |page| page.shows("SIZE 40 120"));
+
+    // Reading it is not showing a session that a page can go back to.
+    on_the_list(&mut opened(&phone), &alpha);
+    web.stop(Signal::SIGTERM);
+    sessions_until(&package, <[String]>::is_empty);
+    package.assert_clean();
+}

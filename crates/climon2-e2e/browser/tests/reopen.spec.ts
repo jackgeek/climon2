@@ -92,6 +92,8 @@ test("WSEL-03: with its last session ended a page opens on the sessions list, wi
   await signedIn(page);
   await hasNoSession(page);
   await expect(page.locator("#sessions li").filter({ hasText: "Fixture" })).toBeVisible();
+  // It is listed still, with a history that the page did not open.
+  await expect(page.locator("#sessions li").filter({ hasText: "Passing" })).toBeVisible();
 
   // It has no other session, and what it shows next is the user's choice.
   await choose(page, "Fixture");

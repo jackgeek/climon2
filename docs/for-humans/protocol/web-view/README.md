@@ -458,7 +458,8 @@ the paired browser, and the page neither keeps nor sends it:
   controls, when this web monitor process has not controlled it before or
   another client has controlled it since. The web monitor then cannot ask for
   it without the risk of taking it from another client.
-- A session that has ended or is no longer listed is not gone to. When the
+- A session that has ended or is no longer listed is not gone to, also while
+  its history can still be read. When the
   web monitor has only just started, it finishes its first look for sessions
   before it decides. A session that the user selects meanwhile comes first.
 - A paired browser that is revoked or expires, or is paired anew, has no

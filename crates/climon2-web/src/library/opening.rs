@@ -8,7 +8,9 @@
 //!   shows the take control screen. Which of the two holds is the monitor
 //!   library's to say (`climon2_monitor`, `Choice::Reopen`).
 //! - A session that has ended or is not listed is not gone to: the web
-//!   view then shows none, and is told nothing of it.
+//!   view then shows none, and is told nothing of it. One that ended stays
+//!   so while it is listed with its history (`super::history`), which a
+//!   user reads by choosing it.
 //! - A web monitor that has just started may not have found the session
 //!   yet. The page goes to it once the monitor's first look for sessions
 //!   is over, unless its user chose a session meanwhile, or the user of
