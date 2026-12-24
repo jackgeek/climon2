@@ -6,7 +6,10 @@ keeps them in. The scenarios are
 
 **Status: the web monitor reads, saves and sends them
 ([#1345](https://github.com/jackgeek/climon2/issues/1345)). The page acts on
-none of them yet: each arrives with the part of the page it belongs to.**
+`sidebar`, `sidebar_width` and `drawers_hidden`
+([#1341](https://github.com/jackgeek/climon2/issues/1341)), and shows
+`key_mode`. Each of the others arrives with the part of the page it belongs
+to.**
 
 ## Terms
 
