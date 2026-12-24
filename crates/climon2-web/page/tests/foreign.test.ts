@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Registration, forget, next, own, removed, unregistered } from "../src/foreign";
+import { type Registration, forget, own, removed } from "../src/foreign";
 
 const ADDRESS = "http://localhost:7280";
 
@@ -232,108 +232,173 @@ test("what the browser refuses to remove does not keep the rest, and the page go
 
 const FOREIGN = `${ADDRESS}/sw.js`;
 
-test("a page that no worker controls starts, whatever became of the workers", () => {
-  expect(next(null, [], false)).toBe("start");
-  expect(next(null, [{ script: FOREIGN, gone: false }], true)).toBe("start");
-  expect(next(null, [{ script: undefined, gone: false }], false)).toBe("start");
-});
+/** The worker that controls a page under a foreign worker. */
+const CONTROLLER = { scriptURL: FOREIGN };
 
-test("a controlled page reloads only when the browser removed the registration of its worker", () => {
-  const controller = { scriptURL: FOREIGN };
-  const other = `${ADDRESS}/other.js`;
-  expect(next(controller, [{ script: FOREIGN, gone: true }], false)).toBe("reload");
-  // What became of another worker's registration does not matter.
-  expect(
-    next(
-      controller,
-      [
-        { script: other, gone: false },
-        { script: FOREIGN, gone: true },
-        { script: undefined, gone: false },
-      ],
-      false,
-    ),
-  ).toBe("reload");
-
-  // The browser did not remove it.
-  expect(next(controller, [{ script: FOREIGN, gone: false }], false)).toBe("stop");
-  // Nor one of two that run the worker's script.
-  expect(
-    next(
-      controller,
-      [
-        { script: FOREIGN, gone: true },
-        { script: FOREIGN, gone: false },
-      ],
-      false,
-    ),
-  ).toBe("stop");
-  // The browser listed no registration of it: it did not say it was removed.
-  expect(next(controller, [], false)).toBe("stop");
-  expect(next(controller, [{ script: other, gone: true }], false)).toBe("stop");
-  // The web monitor's own worker is no exception: it controls no page.
-  const own = { scriptURL: `${ADDRESS}/notify/worker.js` };
-  expect(next(own, [{ script: FOREIGN, gone: true }], false)).toBe("stop");
-});
-
-test("a page that is controlled after it reloaded for this stops: it reloads once", () => {
-  const controller = { scriptURL: FOREIGN };
-  expect(next(controller, [{ script: FOREIGN, gone: true }], true)).toBe("stop");
-  expect(next(controller, [{ script: FOREIGN, gone: false }], true)).toBe("stop");
-});
+/**
+ * A browser's workers, with a foreign registration that the browser removes
+ * when `removes` says so of what it was asked. It records in `did` what it
+ * was asked.
+ */
+function browser(removes: (asked: Did) => boolean, did: Did = []) {
+  const answers = async () => true;
+  return {
+    did,
+    workers: {
+      controller: CONTROLLER,
+      async getRegistrations() {
+        did.push("list");
+        return removes(did) ? [] : [registration(`${ADDRESS}/`, [null, null, FOREIGN], did, answers)];
+      },
+    },
+  };
+}
 
 /** A foreign registration whose active worker runs `FOREIGN`. */
 const foreign = (unregister?: () => Promise<boolean>) =>
   registration(`${ADDRESS}/`, [null, null, FOREIGN], [], unregister);
 
-/** What the removal says of a browser with `registrations`, in a tab. */
+/**
+ * What the removal says of a browser that lists `first` when the page asks
+ * what to remove and `then` when the page looks again, in a tab.
+ */
 const said = (
-  registrations: Registration[],
+  first: Registration[],
+  then: Registration[] = [],
   storage: Parameters<typeof removed>[0]["storage"] = tab().storage,
-  controller: { scriptURL: string } | null = { scriptURL: FOREIGN },
-) =>
-  removed({
+  controller: object | null = CONTROLLER,
+) => {
+  const lists = [first];
+  return removed({
     address: ADDRESS,
     storage,
-    workers: { controller, getRegistrations: async () => registrations },
+    workers: { controller, getRegistrations: async () => lists.pop() ?? then },
     caches: undefined,
   });
+};
 
-test("the removal says what the page does next, from what the browser said of each worker", async () => {
+test("a controlled page reloads when no foreign registration is left after it asked, whoever removed it", async () => {
   const refuses = () => Promise.reject(new Error("refused"));
+  // The browser removed it when it was asked to.
   expect(await said([foreign()])).toBe("reload");
-  // The browser said no, or refused.
-  expect(await said([foreign(async () => false)])).toBe("stop");
-  expect(await said([foreign(refuses)])).toBe("stop");
-  // The controlling worker is its registration's active one, not one
-  // that is being installed or waits.
-  expect(await said([registration(`${ADDRESS}/`, [FOREIGN, FOREIGN, null])])).toBe("stop");
-  // A registration that is the web monitor's own is not asked to go, so
-  // the browser did not say that it went.
-  const own = `${ADDRESS}/notify/worker.js`;
-  expect(
-    await said([registration(`${ADDRESS}/notify/`, OWN())], tab().storage, { scriptURL: own }),
-  ).toBe("stop");
-  // One that does not list them did not say that any went.
-  expect(
-    await removed({
-      address: ADDRESS,
-      storage: tab().storage,
-      workers: { controller: { scriptURL: FOREIGN }, getRegistrations: refuses },
-      caches: undefined,
-    }),
-  ).toBe("stop");
+  // The browser had removed it by itself: it lists none at all,
+  expect(await said([])).toBe("reload");
+  // or says that there was none to remove, or refuses.
+  expect(await said([foreign(async () => false)])).toBe("reload");
+  expect(await said([foreign(refuses)])).toBe("reload");
+  // The web monitor's own registration is no foreign one, and may stay.
+  const own = registration(`${ADDRESS}/notify/`, OWN());
+  expect(await said([foreign(), own], [own])).toBe("reload");
+  // The browser did not list them the first time, and lists none now.
+  const { held, storage } = tab();
+  let asked = 0;
+  const workers = {
+    controller: CONTROLLER,
+    getRegistrations: async () => ((asked += 1) === 1 ? refuses() : []),
+  };
+  expect(await removed({ address: ADDRESS, storage, workers, caches: undefined })).toBe("reload");
+  expect([...held]).toEqual([["released", ""]]);
 });
 
-test("a page that no worker controls starts and does not touch the tab's storage", async () => {
-  expect(await said([foreign()], none, null)).toBe("start");
+test("a controlled page looks only after the browser has answered for every registration", async () => {
+  // The browser removes the registration when it has been asked to, and
+  // not before.
+  const { did, workers } = browser((asked) => asked.includes(`unregister ${ADDRESS}/`));
+  expect(await removed({ address: ADDRESS, storage: tab().storage, workers, caches: undefined })).toBe(
+    "reload",
+  );
+  expect(did).toEqual(["list", `unregister ${ADDRESS}/`, "list"]);
+
+  // It has not looked while one answer is still to come.
+  let release = (_: boolean) => {};
+  const waits = () => new Promise<boolean>((resolve) => (release = resolve));
+  const lists: string[] = [];
+  const removal = removed({
+    address: ADDRESS,
+    storage: tab().storage,
+    workers: {
+      controller: CONTROLLER,
+      async getRegistrations() {
+        lists.push("list");
+        return lists.length === 1 ? [foreign(), foreign(waits)] : [];
+      },
+    },
+    caches: undefined,
+  });
+  for (let turn = 0; turn < 20; turn += 1) {
+    await Promise.resolve();
+  }
+  expect(lists).toEqual(["list"]);
+  release(true);
+  expect(await removal).toBe("reload");
+  expect(lists).toEqual(["list", "list"]);
+});
+
+test("a controlled page stops when a foreign registration stays, or when it cannot tell", async () => {
+  const refuses = () => Promise.reject(new Error("refused"));
+  // It stays, whatever the browser said when it was asked to remove it.
+  expect(await said([foreign()], [foreign()])).toBe("stop");
+  expect(await said([foreign(async () => false)], [foreign(async () => false)])).toBe("stop");
+  // One of two stays.
+  expect(await said([foreign(), foreign()], [foreign()])).toBe("stop");
+  // One is there that was not there before.
+  expect(await said([], [foreign()])).toBe("stop");
+  // Any that is not the web monitor's own counts: one with another script
+  // than the controlling worker's, one with no active worker, one at another
+  // scope, and one at the own scope with another script.
+  for (const left of [
+    registration(`${ADDRESS}/`, [null, null, `${ADDRESS}/other.js`]),
+    registration(`${ADDRESS}/`, [FOREIGN, null, null]),
+    registration(`${ADDRESS}/deep/`, [null, null, FOREIGN]),
+    registration(`${ADDRESS}/notify/`, [null, null, `${ADDRESS}/notify/other.js`]),
+  ]) {
+    expect(await said([foreign()], [left])).toBe("stop");
+  }
+  // The browser does not list them when the page looks: it cannot tell.
+  let asked = 0;
+  const workers = {
+    controller: CONTROLLER,
+    getRegistrations: async () => ((asked += 1) === 1 ? [foreign()] : refuses()),
+  };
+  const { held, storage } = tab();
+  expect(await removed({ address: ADDRESS, storage, workers, caches: undefined })).toBe("stop");
+  expect([...held]).toEqual([]);
+  // Nor either time.
+  const never = { controller: CONTROLLER, getRegistrations: refuses };
+  expect(await removed({ address: ADDRESS, storage, workers: never, caches: undefined })).toBe("stop");
+});
+
+test("the web monitor's own worker is no exception: a page it controls is freed like any other", async () => {
+  // Its registration is not asked to go, and is no foreign one: with no
+  // foreign registration left the page reloads once, and then stops.
+  const own = () => registration(`${ADDRESS}/notify/`, OWN());
+  const controller = { scriptURL: `${ADDRESS}/notify/worker.js` };
+  const { storage } = tab();
+  expect(await said([own()], [own()], storage, controller)).toBe("reload");
+  expect(await said([own()], [own()], storage, controller)).toBe("stop");
+});
+
+test("a page that no worker controls starts, and touches neither the tab's storage nor the list again", async () => {
+  expect(await said([foreign()], [foreign()], none, null)).toBe("start");
+  expect(await said([], [], none, null)).toBe("start");
+  // It asks for the list once, to remove what is there.
+  let lists = 0;
+  const workers = {
+    controller: null,
+    getRegistrations: async () => {
+      lists += 1;
+      return [foreign(async () => false)];
+    },
+  };
+  expect(await removed({ address: ADDRESS, storage: none, workers, caches: undefined })).toBe("start");
+  expect(lists).toBe(1);
   // Nor does it ask for the storage.
   let touched = 0;
   const counted = () => {
     touched += 1;
     return tab().storage();
   };
-  expect(await said([foreign()], counted, null)).toBe("start");
+  expect(await said([foreign()], [], counted, null)).toBe("start");
   expect(touched).toBe(0);
   // A browser with no workers has none that controls the page.
   expect(
@@ -343,14 +408,15 @@ test("a page that no worker controls starts and does not touch the tab's storage
 
 test("the tab keeps a marker across the one reload, and the next page deletes it", async () => {
   const { held, storage } = tab();
-  expect(await said([foreign()], storage)).toBe("reload");
+  expect(await said([foreign()], [], storage)).toBe("reload");
   expect([...held]).toEqual([["released", ""]]);
 
-  // The next page is under a worker still: it stops, and the marker is gone.
-  expect(await said([foreign()], storage)).toBe("stop");
+  // The next page is under a worker still, with no registration left: it
+  // stops, and the marker is gone. There is no second reload.
+  expect(await said([], [], storage)).toBe("stop");
   expect([...held]).toEqual([]);
   // A reload by the user is a first try again.
-  expect(await said([foreign()], storage)).toBe("reload");
+  expect(await said([foreign()], [], storage)).toBe("reload");
 
   // The next page is under no worker: it starts, and forgets the marker
   // and nothing else.
@@ -358,12 +424,12 @@ test("the tab keeps a marker across the one reload, and the next page deletes it
   forget(storage);
   expect([...held]).toEqual([["other", "kept"]]);
 
-  // A page that stops for another reason reads the marker away too, and
-  // leaves none.
+  // A page that stops because a registration stays reads the marker away
+  // too, and leaves none.
   held.set("released", "");
-  expect(await said([foreign(async () => false)], storage)).toBe("stop");
+  expect(await said([foreign()], [foreign()], storage)).toBe("stop");
   expect([...held]).toEqual([["other", "kept"]]);
-  expect(await said([foreign(async () => false)], storage)).toBe("stop");
+  expect(await said([foreign()], [foreign()], storage)).toBe("stop");
   expect([...held]).toEqual([["other", "kept"]]);
 });
 
@@ -371,39 +437,20 @@ test("a tab that allows no session storage stops under a worker, and starts unde
   const refused = () => {
     throw new Error("no storage");
   };
-  expect(await said([foreign()], refused)).toBe("stop");
+  expect(await said([foreign()], [], refused)).toBe("stop");
+  expect(await said([foreign()], [], refused, null)).toBe("start");
   // It can read but not write: the next page could not tell.
   const reads = () => ({
     getItem: () => null,
     removeItem: () => {},
     setItem: refused,
   });
-  expect(await said([foreign()], reads)).toBe("stop");
+  expect(await said([foreign()], [], reads)).toBe("stop");
   // It can write but not read: the page cannot tell whether it reloaded.
   const { held, storage } = tab();
   const writes = () => ({ ...storage(), getItem: refused });
-  expect(await said([foreign()], writes)).toBe("stop");
+  expect(await said([foreign()], [], writes)).toBe("stop");
   expect([...held]).toEqual([]);
   // Forgetting where there is no storage does nothing.
   forget(refused);
-});
-
-test("what became of each foreign registration is what the browser said, and no for a refusal", async () => {
-  const refuses = () => Promise.reject(new Error("refused"));
-  const asked = await unregistered(ADDRESS, {
-    controller: null,
-    getRegistrations: async () => [
-      foreign(),
-      foreign(async () => false),
-      foreign(refuses),
-      registration(`${ADDRESS}/notify/`, OWN()),
-      registration(`${ADDRESS}/waits/`, [FOREIGN, FOREIGN, null]),
-    ],
-  });
-  expect(asked).toStrictEqual([
-    { script: FOREIGN, gone: true },
-    { script: FOREIGN, gone: false },
-    { script: FOREIGN, gone: false },
-    { script: undefined, gone: true },
-  ]);
 });

@@ -69,6 +69,7 @@ mod pasting;
 mod policy;
 mod revoking;
 mod showing;
+mod stopping;
 mod window;
 
 pub(crate) use browsers::Arrived;
@@ -542,6 +543,13 @@ impl View {
         // One whose close cannot be written is over at its next write.
         self.socket.close(&self.stream, code);
         self.stage = Stage::Closing(now + CLOSE_WITHIN);
+    }
+
+    /// Closes its socket with `code` at `now`, unless it is closed already.
+    fn parts(&mut self, code: u16, now: Duration) {
+        if !matches!(self.stage, Stage::Closing(_)) {
+            self.closes(code, now);
+        }
     }
 
     /// Writes what waits, then what there is to say, one message at a time
@@ -1641,8 +1649,7 @@ mod tests {
             for asked in self.lines.asked() {
                 use crate::showing::Ask;
                 let answered_later = asked.asks.iter();
-                let answered_later =
-                    answered_later.filter(|ask| matches!(ask, Ask::Request(_) | Ask::Save(_)));
+                let answered_later = answered_later.filter(|ask| matches!(ask, Ask::Request(_)));
                 answered_later.for_each(|_| {
                     self.lines.answer(asked.view, answers());
                     answered = true;

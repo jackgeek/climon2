@@ -18,7 +18,7 @@
 //!
 //! Revoking is the only way to cut a browser off: nothing here closes a
 //! web view and leaves its browser paired.
-use super::{News, Stage, View, Views};
+use super::{News, View, Views};
 use crate::{
     asked::{Answer, Code, Refusal},
     browsers::{self, Paired},
@@ -78,15 +78,6 @@ impl Revoking {
     }
 }
 
-impl View {
-    /// Closes its socket with 4003 at `now`, unless it is closed already.
-    fn parts(&mut self, now: Duration) {
-        if !matches!(self.stage, Stage::Closing(_)) {
-            self.closes(close::NOT_PAIRED, now);
-        }
-    }
-}
-
 impl Views {
     /// Closes with 4003, at `now`, every web view of a browser of which
     /// `goes` says that its pairing is gone, and cancels the pairing of
@@ -96,7 +87,7 @@ impl Views {
         self.lingering.part(&goes);
         let gone = |view: &&mut View| goes(&view.browser.paired);
         for view in self.views.iter_mut().filter(gone) {
-            view.parts(now);
+            view.parts(close::NOT_PAIRED, now);
             site.cancel(&view.browser.place);
         }
     }

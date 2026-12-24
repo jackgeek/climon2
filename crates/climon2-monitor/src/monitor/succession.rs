@@ -464,8 +464,12 @@ mod tests {
             };
             two.accepted(&alpha, Request::Paste(held, part));
             let mut said = two.frame();
+            // Read before the step, which takes in what the supervisor
+            // answered so far, and after it.
+            let mut sent = asked(&mut two);
             said.extend(two.monitor.step(&System, &two.views));
-            let sent: Vec<_> = asked(&mut two).into_iter().map(|(_, sent)| sent).collect();
+            sent.extend(asked(&mut two));
+            let sent: Vec<_> = sent.into_iter().map(|(_, sent)| sent).collect();
             let end = Request::Paste(held, crate::terminal::Paste::end());
             match bracketed {
                 true => assert_eq!(sent, [end]),

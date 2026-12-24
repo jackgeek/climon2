@@ -9,8 +9,10 @@ how to write one.
 | File | What it holds |
 |---|---|
 | `tests/` | The tests. |
+| `crashing/` | Tests that fail on purpose, most because their browser crashes. Only `tests/crashes.spec.ts` runs them, with `crashing.config.ts`, and reads what each failure says. |
 | `harness.ts` | What each test gets: a web monitor of its own, both clocks, stopped, and the two checks at its end. |
 | `blanket.ts` | The two checks that end every test: nothing the test used is where it may not be, and no request left the page for another address. |
+| `crashes.ts` | Whether the browser or a page of it crashed, which the harness adds to the failure of a test. |
 | `web-monitor.ts` | Starts and stops `c2 web`, moves its clock and reads its log and its file of paired browsers. |
 | `terminal.ts` | A command of the test's climon2 home in a terminal, such as `c2 web pair`: the terminal of the Rust tests, run by the test tool `climon2-page-terminal`. |
 | `plain-transport.ts` | A transport that supplies no HTTPS: the browser's proxy, which brings it to the web monitor at a public address over plain HTTP, where the page has no secure context. |
@@ -27,5 +29,6 @@ how to write one.
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
 | `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
 | `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |
+| `phone.ts` | A phone, as far as Chromium can be one: a finger, a touch device, and the room that an on-screen keyboard leaves. |
 | `widths.ts` | The characters that the page and the monitor library's model give another number of cells. |
 | `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |

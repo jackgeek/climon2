@@ -1,12 +1,13 @@
-// Draws the large sessions list and brings what the user does in it to the
-// parts that decide: the search field to search.ts, and which rows are listed
+// Draws the searchable sessions list, a panel of both layouts, and brings what
+// the user does in it to the parts that decide: the search field to search.ts, and which rows are listed
 // and which one is highlighted to browsing.ts. The keyboard stays in the
 // field while the arrow and page keys move the highlight. The list keeps its
-// search and its highlight for as long as it is open, and nothing after.
+// search and its highlight for as long as its sheet is open, whichever tab
+// shows and whatever the layout, and nothing after.
 import { Browsing, step } from "./browsing";
 import { draw, optionId } from "./list";
 import type { Row } from "./messages";
-import { columns } from "./rows";
+import { columns, lines } from "./rows";
 import { LIMIT, Query } from "./search";
 import { isTaken } from "./typing";
 
@@ -16,8 +17,6 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export type Around = {
   /** The user chose `session`. */
   choose(session: string): void;
-  /** The user closes the list. */
-  close(): void;
 };
 
 /** How many rows of the list `host` are in sight at once, one at least. */
@@ -32,6 +31,8 @@ export class LargeList {
   private readonly browsing = new Browsing();
   private readonly query = new Query(this.field);
   private selected: string | null = null;
+  /** Whether its rows are those of the phone layout, of two lines as in the sidebar. */
+  private compact = false;
 
   constructor(
     private readonly around: Around,
@@ -59,7 +60,7 @@ export class LargeList {
       },
       { signal },
     );
-    element("list").addEventListener("keydown", (event) => this.key(event), { signal });
+    element("pane-sessions").addEventListener("keydown", (event) => this.key(event), { signal });
     // A row that is reached with Tab is highlighted.
     this.host.addEventListener(
       "focusin",
@@ -71,13 +72,12 @@ export class LargeList {
     );
   }
 
-  /** The list opens with `rows`, with the keyboard in its search. */
+  /** The list opens with `rows`, and with no search. */
   open(rows: Row[], selected: string | null): void {
     this.selected = selected;
     this.query.clear();
     this.browsing.open(rows, selected);
     this.shows(true);
-    this.field.focus();
   }
 
   /** The sessions are `rows` now, of which `selected` is selected. */
@@ -85,6 +85,17 @@ export class LargeList {
     this.selected = selected;
     this.browsing.told(rows);
     this.shows();
+  }
+
+  /** Its rows are to be `compact` or not. The search and the highlight stay as they are. */
+  arranged(compact: boolean): void {
+    if (compact !== this.compact) {
+      this.compact = compact;
+      this.host.classList.toggle("compact", compact);
+      // A row of the other kind has other parts, so each is made anew.
+      this.draws([]);
+      this.shows(true);
+    }
   }
 
   /** The list is closed, and discards what it holds. */
@@ -97,15 +108,9 @@ export class LargeList {
 
   /** Draws the list as it is now, scrolled to the highlighted row if the user has `moved` it. */
   private shows(moved = false): void {
-    const { browsing, field, host, query, selected } = this;
+    const { browsing, field, host, query } = this;
     const { listed, highlighted } = browsing;
-    draw(host, listed, {
-      selected,
-      highlighted,
-      choose: (session) => this.around.choose(session),
-      lines: columns,
-      refuge: field,
-    });
+    this.draws(listed);
     field.setAttribute("aria-activedescendant", highlighted === null ? "" : optionId(highlighted));
     const none = query.text !== "" && listed.length === 0;
     element("search-said").textContent = query.refused
@@ -123,6 +128,18 @@ export class LargeList {
     }
   }
 
+  private draws(rows: Row[]): void {
+    const { browsing, compact, field, host, selected } = this;
+    draw(host, rows, {
+      selected,
+      highlighted: browsing.highlighted,
+      choose: (session) => this.around.choose(session),
+      lines: compact ? lines : columns,
+      refuge: field,
+      more: compact,
+    });
+  }
+
   private key(event: KeyboardEvent): void {
     if (isTaken(event)) {
       return;
@@ -133,8 +150,6 @@ export class LargeList {
       this.browsing.move(by);
       this.shows(true);
       this.field.focus();
-    } else if (event.key === "Escape") {
-      this.around.close();
     } else if (event.key === "Enter" && event.target === this.field) {
       event.preventDefault();
       if (this.browsing.highlighted !== null) {

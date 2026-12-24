@@ -28,7 +28,7 @@ pub(super) struct Stepped {
     pub(super) monitor: Monitor,
     heard: Vec<Heard>,
     /// The saves of annotations that wait for the monitor's answer.
-    saves: Saves<HolderId>,
+    pub(super) saves: Saves<HolderId>,
 }
 
 impl Stepped {
@@ -721,7 +721,7 @@ mod tests {
         let save = |session: &str| {
             let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
             let session = session.to_owned();
-            Ask::Save(Save { session, change })
+            Ask::Request(Request::Save(Save { session, change }))
         };
         let not_connected = || {
             Err(Refusal {

@@ -71,7 +71,7 @@ pub(crate) struct Serving {
     preferences: Preferences,
     _state: StateFile,
     /// One web monitor per climon2 home.
-    _lock: Held,
+    lock: Held,
 }
 
 impl Serving {
@@ -98,6 +98,14 @@ impl Serving {
 
     pub(crate) fn board(&self) -> &Board {
         &self.board
+    }
+
+    /// Nobody reaches the web monitor from now on: its port is free, and
+    /// its command socket and its state file are gone, so a command finds
+    /// that none runs. Gives the home's lock, with which no other web
+    /// monitor starts until this one has left its sessions.
+    pub(crate) fn closes(self) -> Held {
+        self.lock
     }
 
     /// The addresses listened on, as text.
@@ -212,7 +220,7 @@ impl Serving {
             setup,
             preferences: Preferences::read(home, settings),
             _state: state,
-            _lock: lock,
+            lock,
         })
     }
 }
@@ -346,8 +354,9 @@ pub(crate) mod tests {
 
     /// A start with no `config.toml` uses the default port, 7280, and
     /// leaves an owner-only folder holding the lock and the state file,
-    /// which name this process and that port. Stopping removes the state
-    /// file and frees the home for the next start.
+    /// which name this process and that port. Once it closes nobody reaches
+    /// it: the state file and the command socket are gone and the port is
+    /// free. The home is free for the next start when its lock goes.
     #[test]
     fn a_start_holds_the_lock_and_writes_the_state_file() {
         let home = home();
@@ -386,9 +395,14 @@ pub(crate) mod tests {
         }
         key_files::assert_owner_only_folder(&home.runtime());
         SocketStream::connect(&socket).expect("its command socket listens");
-        drop(serving);
+        let port = serving.listeners()[0].local_addr().unwrap();
+        let lock = serving.closes();
         assert!(!web.join("state.json").exists());
         assert!(!socket.exists(), "the command socket is left behind");
+        assert!(TcpStream::connect(port).is_err(), "nobody listens");
+        let second = refusal(start(home.path(), &any_port, NOW));
+        assert!(second.contains(&format!("process {pid}")), "{second}");
+        drop(lock);
         start(home.path(), &any_port, NOW).expect("the home is free again");
     }
 
@@ -407,7 +421,7 @@ pub(crate) mod tests {
         assert!(state(&home).contains(&format!("\"socket\":{socket:?},")));
         // Killed: its socket stays.
         std::mem::forget(serving.control);
-        drop((serving.listeners, serving._state, serving._lock));
+        drop((serving.listeners, serving._state, serving.lock));
         assert!(socket.exists());
         let again = start(home.path(), &any_port, NOW).expect("the stale socket is replaced");
         SocketStream::connect(&socket).expect("the new socket listens");

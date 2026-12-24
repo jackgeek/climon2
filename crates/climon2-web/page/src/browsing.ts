@@ -48,6 +48,18 @@ export function stepped(rows: Row[], at: string | null, by: number): string | nu
   return rows[to]?.session ?? null;
 }
 
+/**
+ * The session `by` rows from the one of `at` in `rows`, round either end, as
+ * Next session and Previous session go: from none, or one that is gone, the
+ * first or the last. None where there is no other.
+ */
+export function beside(rows: Row[], at: string | null, by: 1 | -1): string | null {
+  const from = rows.findIndex(({ session }) => session === at);
+  const next = from < 0 ? Math.min(by, 0) : from + by;
+  const session = rows[(next + rows.length) % rows.length]?.session ?? null;
+  return session === at ? null : session;
+}
+
 export class Browsing {
   /** The rows that the search finds, in the monitor's order. */
   listed: Row[] = [];

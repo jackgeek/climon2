@@ -101,21 +101,49 @@ its panel. -->
 <p id="too-large-says"></p>
 </section>
 <p id="said" role="status"></p>
+<!-- The status strip of the phone layout. Its items are #1347's. A tap on
+the label opens nothing until #1406. -->
+<section id="strip" aria-label="Status" hidden>
+<bdi id="strip-label"></bdi>
+<span id="strip-status"></span>
+<span id="strip-control"></span>
+<button type="button" id="strip-sessions" title="Sessions and commands" aria-label="Sessions and commands"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4.5c0-.28.22-.5.5-.5h15a.5.5 0 0 1 0 1h-15a.5.5 0 0 1-.5-.5Zm0 5c0-.28.22-.5.5-.5h15a.5.5 0 0 1 0 1h-15a.5.5 0 0 1-.5-.5Zm.5 4.5a.5.5 0 0 0 0 1h15a.5.5 0 0 0 0-1h-15Z"/></svg></button>
+<button type="button" id="strip-keyboard" title="Keyboard" aria-label="Keyboard"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.5c0-.28.22-.5.5-.5h9a.5.5 0 0 1 0 1h-9a.5.5 0 0 1-.5-.5ZM11.5 8a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm3.75-.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM5.5 8a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm2.25 1.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm2.25.75A.75.75 0 1 0 10 9a.75.75 0 0 0 0 1.5Zm3.76-.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM8.5 8a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM2 5.5C2 4.67 2.67 4 3.5 4h13c.83 0 1.5.67 1.5 1.5v8c0 .83-.67 1.5-1.5 1.5h-13A1.5 1.5 0 0 1 2 13.5v-8ZM3.5 5a.5.5 0 0 0-.5.5v8c0 .28.22.5.5.5h13a.5.5 0 0 0 .5-.5v-8a.5.5 0 0 0-.5-.5h-13Z"/></svg></button>
+</section>
+<!-- The key row of a touch device. Its keys are #1393's. This button is one
+of the two that always stay in it. -->
+<div id="key-row" role="toolbar" aria-label="Key row" hidden>
+<button type="button" id="key-sessions" title="Sessions and commands" aria-label="Sessions and commands"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4.5c0-.28.22-.5.5-.5h15a.5.5 0 0 1 0 1h-15a.5.5 0 0 1-.5-.5Zm0 5c0-.28.22-.5.5-.5h15a.5.5 0 0 1 0 1h-15a.5.5 0 0 1-.5-.5Zm.5 4.5a.5.5 0 0 0 0 1h15a.5.5 0 0 0 0-1h-15Z"/></svg></button>
+</div>
+<div id="scrim" hidden></div>
 <section id="list" role="dialog" aria-modal="true" aria-labelledby="list-title" hidden>
 <div class="heading">
-<h1 id="list-title" class="name">Sessions</h1>
+<h1 id="list-title" class="name"></h1>
+<div id="tabs" role="tablist" aria-label="Panels" hidden>
+<button type="button" id="tab-sessions" role="tab" aria-controls="pane-sessions">Sessions</button>
+<button type="button" id="tab-commands" role="tab" aria-controls="pane-commands">Commands</button>
+<button type="button" id="tab-keys" role="tab" aria-controls="pane-keys">Keys</button>
+</div>
 <button type="button" id="close-list" title="Close" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z"/></svg></button>
 </div>
-<div id="list-body">
+<div id="pane-sessions">
 <input id="search" type="text" role="combobox" aria-label="Search sessions" aria-autocomplete="list" aria-expanded="true" aria-controls="list-rows" placeholder="Search sessions" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <p id="search-said" role="status"></p>
-<ul id="list-rows" role="listbox" aria-label="Sessions"></ul>
-</div>
+<ul id="list-rows" role="listbox" aria-label="Sessions" tabindex="-1"></ul>
 <dl id="annotations">
 <dt>Name</dt><dd><bdi id="annotated-name"></bdi></dd>
 <dt>Colour</dt><dd id="annotated-colour"></dd>
 <dt>Note</dt><dd><bdi id="annotated-note"></bdi></dd>
 </dl>
+</div>
+<!-- What stands in these two until the palette (#1396) and the key bindings
+screen (#1395) are there. -->
+<div id="pane-commands" class="later" hidden>
+<p>Commands cannot be run from this page yet.</p>
+</div>
+<div id="pane-keys" class="later" hidden>
+<p>The key bindings are not shown on this page yet.</p>
+</div>
 </section>
 </div>
 </body>

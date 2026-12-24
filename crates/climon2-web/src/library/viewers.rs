@@ -731,7 +731,7 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// Does `ask` of the web view `view`, the library's `holder`.
-    fn asks<S: Sessions<Holder = H>>(
+    pub(super) fn asks<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
         holder: H,
@@ -744,28 +744,35 @@ impl<H: Copy + Eq> Viewers<H> {
             Ask::Request(request) => {
                 let answer = self.requested(view, holder, request, sessions);
                 self.releases(sessions, exchange);
-                exchange.answer(view, answer);
+                answer
+                    .into_iter()
+                    .for_each(|answer| exchange.answer(view, answer));
             }
-            Ask::Save(save) => sessions.save(holder, save, self),
             Ask::Typed(typed) => self.typed(view, holder, typed, sessions),
             Ask::Drew(drew) => self.drew(view, drew, sessions),
         }
     }
 
     /// The web view `view`, the library's `holder`, made `request`, which
-    /// came to this.
+    /// came to this. A save has no answer yet: the session's daemon gives
+    /// it later (`saving`).
     fn requested<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
         holder: H,
         request: Request,
         sessions: &mut S,
-    ) -> Answer {
-        match request {
+    ) -> Option<Answer> {
+        let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
             Request::TakeControl(session) => self.takes_control(view, holder, &session, sessions),
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-        }
+            Request::Save(save) => {
+                sessions.save(holder, save, self);
+                return None;
+            }
+        };
+        Some(answer)
     }
 
     /// The acknowledgements of the web view `view` came to `drew`.

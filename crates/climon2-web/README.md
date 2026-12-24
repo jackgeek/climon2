@@ -172,7 +172,8 @@ The order of events for one browser:
    question nothing is started yet, and Ctrl+C there starts nothing.
 
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
-signal's number: 130, 143 or 129. Any other failure is the climon2 error
+signal's number: 130, 143 or 129. [Stopping](#stopping) says what it does
+first. Any other failure is the climon2 error
 code, 125, with one line on stderr.
 
 A paired browser pairs another from a web view, with `pairing_start`,
@@ -508,6 +509,7 @@ The parts:
 | File | What it holds |
 |---|---|
 | `src/library.rs` | The one thread that owns the monitor library ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)), and the one module that names it, with the two files below it. It steps a monitor of its own and turns what it lists into messages. |
+| `src/library/leaving.rs` | What is still handed to the sessions once the web monitor stops. See [Stopping](#stopping). |
 | `src/library/viewers.rs` | The session each web view shows: when a `show` is made, and which input reaches a session. See [Showing a session](#showing-a-session). |
 | `src/library/stepped.rs` | What that asks of the monitor library: each web view is one of the library's holders. |
 | `src/board.rs` | The newest state, which that thread puts there and the serving loop reads. |
@@ -523,6 +525,9 @@ The parts:
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
+| `src/serve/stopping.rs` | The end of the loop, once a signal stops the web monitor: how long it stays for its web views. See [Stopping](#stopping). |
+| `src/views/stopping.rs` | The close with 4002, and the turns of a web view that is waited for. |
+| `src/showing/stopping.rs` | How the library's thread learns that the web monitor stops. From then on it finds no web view gone or away. |
 | `src/views/window.rs` | The acknowledged window's arithmetic: how much a web view was sent and has not said that it drew. |
 | `src/views/showing.rs` | `session_select`, `report`, `ack` and binary messages: each is held to what the web view was sent, and passed to the library's thread. |
 | `src/showing/waiting.rs` | What a web view asked, in order, until the library's thread takes it. Keys that wait together become one. |
@@ -547,9 +552,47 @@ What it promises:
 - A web view that says nothing for 15 seconds is let go, and is pinged every 5
   seconds. Both are on the web monitor's clock.
 - No text of a session is written to the log.
-- A stop leaves every session, as the TUI monitor's does. If a client library
-  cannot be shown to have stopped, the whole process ends at once with
-  status 125.
+- A stop leaves every session, as the TUI monitor's does: see
+  [Stopping](#stopping).
+
+### Stopping
+
+A signal stops the web monitor
+([#1414](https://github.com/jackgeek/climon2/issues/1414)). A further signal
+changes nothing: the first gives the exit status. Its two threads then work
+beside each other, so no browser holds up a session and no session holds up
+a browser.
+
+- The loop closes every web view with 4002
+  ([close codes](../../docs/for-humans/protocol/web-view/README.md#close-codes))
+  and saves when each connected browser was last used. It then waits for the
+  browsers to answer the close, for 2 seconds on the web monitor's clock
+  altogether. A browser that reads slowly may then not have the close, and
+  finds its connection lost. The time is no setting. A visitor that has not
+  signed in gets no close: its connection ends.
+- The library's thread hands over what the web views had given it: keys, a
+  paste that came whole, and a save. It waits for the rest of a paste, for
+  keys that wait for a change of size and for a save's answer, for as long as
+  one operation may take (`monitor.limits.deadlines.operation_ms`) at most.
+  It takes no session any more: a choice it had not come to is not made, and
+  what the web view sent after that choice is dropped.
+- What a session daemon took and its command has not read yet when the web
+  monitor leaves is dropped by that daemon
+  ([Input](../../docs/for-humans/protocol/daemon-client/request-input.md#implemented-behavior)),
+  as when a TUI monitor exits. So the end of a long paste can be missing when
+  the web monitor is stopped while the command still reads it.
+- The sessions are then left by the monitor library's own shutdown, within
+  `monitor.limits.deadlines.shutdown_ms`, and by its rules: control passes to
+  another attachment that shows the session, and else the session runs on
+  with no controller. Closing the web views yields no session and gives none
+  to another web view, also when one is in its 15 seconds of grace.
+- Once the browsers are done with, the port is free and the command socket
+  and the state file are gone, so a command says that no web monitor runs. The
+  home's lock is held until the sessions are left: until then a second web
+  monitor is refused.
+- If a session cannot be shown to have been left in time, the exit status is
+  125 and the session is named. If a client library cannot be shown to have
+  stopped, the whole process ends at once with status 125.
 
 ### Showing a session
 
@@ -1506,6 +1549,9 @@ What it promises:
   whatever the program had asked of the mouse.
 - **It takes no room.** The banner and the panning change nothing of the size
   that the page reports.
+- **It is the same on a phone.** The banner wraps, the history is above the
+  status strip, and a sheet that is opened and closed over it leaves the user
+  where they were.
 
 `page/src/retained.ts` decides what the banner says and what a key does, and
 `page/src/history-pane.ts` draws it.
@@ -1520,8 +1566,8 @@ says of a session of which nothing was kept
 
 The sessions sidebar is on the left, and the header is above the session
 ([#1341](https://github.com/jackgeek/climon2/issues/1341)). The page has this
-layout at every width until the narrow one is built
-([#1343](https://github.com/jackgeek/climon2/issues/1343)).
+layout while it is at least `web.wide_from_px` wide, 700 pixels unless set. A
+narrower page has [the phone layout](#the-phone-layout).
 
 | Part | What it shows and does |
 |---|---|
@@ -1569,9 +1615,65 @@ What it does not do yet:
 
 - A sidebar that was closed comes back as it was, collapsed or expanded. The
   page alone remembers that, so after a reload it comes back expanded.
-- The key row, which is to stay when the drawers are hidden, does not exist
-  ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
 - A choice that could not be saved holds, and the page does not say so.
+
+### The phone layout
+
+The session is at the top, and everything the user touches is under it
+([#1343](https://github.com/jackgeek/climon2/issues/1343)). Typing goes
+straight to the session.
+
+| Part | What it shows and does |
+|---|---|
+| Status strip | The selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds one button, which opens the sheet. |
+| Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
+
+Without a key row the strip has the button that opens the sheet. With one the
+strip has a button that brings the on-screen keyboard up.
+
+What it promises:
+
+- **The width alone chooses the layout.** Crossing the threshold keeps the
+  session, the open tab, the search and the highlight. The phone layout
+  neither uses nor changes what is saved of the wide one, and `Ctrl+O`, which
+  hides the drawers there, does nothing here.
+- **A tap outside the sheet closes it and does nothing else.** No key, click
+  or selection reaches the session. The Close button and `Escape` do the same.
+- **The on-screen keyboard comes up only when asked for.** On a touch device,
+  opening or closing the sheet and choosing a session in it leave the
+  keyboard focus on something that takes no text. A tap on the session, on a
+  field, on a row of the wide layout's sidebar or on the strip's keyboard
+  button brings the keyboard up. On any other device
+  the search has the keyboard at once, and the session has it again when the
+  sheet closes.
+- **The session has the room that is really there.** The page reads from the
+  browser's visual viewport how much the on-screen keyboard covers. The
+  session gets one new size when the movement has settled, and none for a
+  sheet.
+
+What the page decides is in `page/src/`: `layout.ts` which parts show and
+where the keyboard goes, `panels.ts` which panel is open, `swipe.ts` what
+counts as a swipe, and `uncovered.ts` what an on-screen keyboard leaves.
+`sheet.ts` draws the open panel in both layouts, where the large sessions list
+is the same panel, and `strip.ts` the strip. The styles are in `phone.css`,
+and those of the rows in `rows.css`. To add a panel, follow the head of
+`sheet.ts`.
+
+What it does not do yet:
+
+- Commands ([#1396](https://github.com/jackgeek/climon2/issues/1396)) and Keys
+  ([#1395](https://github.com/jackgeek/climon2/issues/1395)) each hold one
+  line that says they are not there yet.
+- The key row has no keys
+  ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
+- Each row's `⋯` is disabled, and a tap on the strip's label does nothing
+  ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
+- The strip does not show what is wrong with a session, as the header of the
+  wide layout does. The settings `web.strip.items` and `web.header.items` have
+  no effect ([#1347](https://github.com/jackgeek/climon2/issues/1347)).
+- A second swipe before the web monitor has answered the first starts from the
+  same session, and so selects the same one again.
 
 ### Session rows and their search
 
@@ -1639,9 +1741,14 @@ Two things need no script
   and is gone, whether or not the script has started.
 - **The text for a script that did not start.** Under the load screen the
   document says `climon2 could not start in this browser.` and to clear the
-  site's data and reload the page. The script removes the text when it
-  starts. A script that takes longer to arrive than the load screen lasts
-  leaves the text in sight until then.
+  site's data and reload the page. The script removes the text when the
+  page starts, or when it shows the card of [a page with no secure
+  context](#a-page-with-no-secure-context) in its place. On an ordinary
+  load that is while the load screen covers the page. A page that takes
+  longer to start than the load screen lasts leaves the text in sight until
+  then, and a page that [stops under another program's
+  worker](#a-page-under-another-programs-worker) leaves it for good
+  ([#2129](https://github.com/jackgeek/climon2/issues/2129)).
 
 The text also stays when the browser refuses the script or the stylesheet,
 because its bytes are not those whose hash the document states
@@ -1761,16 +1868,25 @@ until the page is loaded again. A page that finds itself controlled does
 nothing else on that load: it takes no pairing code out of its address,
 shows no pairing page, asks for nothing and does not sign in.
 
-1. When the browser says that it removed the registration of the worker
-   that controls the page, the page leaves a marker, `released`, in the
-   tab's session storage and reloads. The marker holds nothing else.
+1. The page asks the browser to remove the workers, waits for its answers
+   and then asks which are left. When none of another program is left, the
+   page leaves a marker, `released`, in the tab's session storage and
+   reloads. The marker holds nothing else.
 2. The next page is under no worker. It takes a pairing code out of its
    address, deletes the marker and starts.
 3. A page that is under a worker and finds the marker deletes it and stops.
-   So does one whose browser did not say that the registration was removed,
-   or whose tab allows no session storage. The document goes on saying that
-   climon2 could not start in this browser and to clear the site's data.
-   A reload by the user tries once more.
+   So does one that finds a worker of another program still registered, or
+   whose browser does not say which are left, or whose tab allows no
+   session storage. The document goes on saying that climon2 could not
+   start in this browser and to clear the site's data. A reload by the user
+   tries once more.
+
+What is left decides, not what the browser answered to each request
+([#2129](https://github.com/jackgeek/climon2/issues/2129)). A browser may
+remove a worker by itself just before the page asks. It then lists none, or
+answers that there was nothing to remove, and one reload frees the page all
+the same. Nothing rests on that reload: only a page that no worker controls
+starts, and the marker allows one reload and no more.
 
 ### A page that is out of date
 
@@ -2008,9 +2124,9 @@ The licences of the packages, the font and the icons are in
   not list, is held to the quality gate by unit tests in `page/tests`
   ([development](../../docs/for-humans/development.md#the-quality-gate)):
   the page's end of a connection, the order of the rows, that a session's
-  text is drawn as text, what each command does to the layout, and when a
-  size has settled. `main.ts`, `view.ts` and `large-list.ts` only join them
-  to the document. `search.test.ts` holds the sessions half of WUI-06 at
+  text is drawn as text, what each command does to the layouts, which panel is
+  open, what is a swipe, and when a size has settled. `main.ts`, `view.ts`,
+  `large-list.ts`, `sheet.ts` and `strip.ts` only join them to the document. `search.test.ts` holds the sessions half of WUI-06 at
   Contract: it runs the monitor library's
   `key-and-search-cases.json`, to which `page/tests` has a link, through the
   page's search.
@@ -2063,6 +2179,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_grace.rs` (WSEL-04 to WSEL-06),
   `crates/climon2-e2e/tests/web_history.rs` (WSEL-08, with a connection that
   the test loses and mends, `crates/climon2-e2e/tests/support/between.rs`),
+  `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
   `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
   WANN-11, the last with a session daemon stand-in,
   `crates/climon2-e2e/tests/support/session_daemon.rs`),
@@ -2127,11 +2244,19 @@ The licences of the packages, the font and the icons are in
   no size at 149 ms, one at 150 and none later, and the large list gives
   none. The circles are compared with colours and letters written by hand.
   For WUI-03 the window goes from 1200 to 860 pixels and back, a pixel at a
-  time: the header folds at one width, the same in both directions. The key
-  row of WUI-02 comes with
-  [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test
+  time: the header folds at one width, the same in both directions. The test
   fills the links slot itself until
   [#1408](https://github.com/jackgeek/climon2/issues/1408).
+- `crates/climon2-e2e/browser/tests/phone.spec.ts` holds the Page layer of
+  WUI-01 and WUI-04, in Chromium, and what needs no finger in Firefox and
+  WebKit too. The window crosses the threshold a pixel at a time with a search
+  typed and a row highlighted. Chromium's DevTools protocol makes the device a
+  touch device and puts in the taps and swipes. The on-screen keyboard is the
+  test's: it has the visual viewport say what a real one would, so no real
+  phone or keyboard has a part in it. Each panel is opened from the list
+  `PANELS`, which a ticket that adds a panel extends. Key bindings that are
+  view-only on a touch device, the last part of WUI-01, come with
+  [#1395](https://github.com/jackgeek/climon2/issues/1395).
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
@@ -2234,8 +2359,9 @@ The licences of the packages, the font and the icons are in
   was dragged over. A page that a test feeds then shows every banner of a
   session that is not connected, scrolls and pans a history larger than its
   room by the keyboard and the wheel, reports no other size, and shows nothing
-  of it once the session is back. That one finger does both is held in
-  Chromium. `page/tests/retained.test.ts`, `page/tests/showing.test.ts` and
+  of it once the session is back. That one finger does both, and how the
+  history lies between the banner and the status strip of a phone and under a
+  sheet, is held in Chromium. `page/tests/retained.test.ts`, `page/tests/showing.test.ts` and
   `page/tests/emulator.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/revoked.spec.ts` holds the Page layer
   of WREV-01 in Chromium, Firefox and WebKit, as far as the page is built. A
@@ -2303,11 +2429,19 @@ The licences of the packages, the font and the icons are in
   the browser holds neither at the moment the page opens its socket, and
   no worker controls the page then. Under such a worker the page of a
   pairing link reloads before it takes the code out of its address, and
-  asks the web monitor for nothing until then. With one that answers every
-  page load itself, the browser asks for its script, gets the worker that
-  removes itself, and the page that then loads is the web monitor's. Either
-  way the browser holds no worker and no cache afterwards, and the next
-  load is under no worker.
+  asks the web monitor for nothing until then. A page whose worker is gone
+  already when it asks, with the browser listing none or answering that it
+  removed none, reloads once and starts. A page whose worker the browser
+  does not remove, and one that is under a worker after its one reload,
+  stops: the document's text is in sight, the address is as it was opened
+  and nothing was asked of the web monitor. **What is simulated:** in those
+  four tests the test sets the browser's answers about its workers and
+  leaves no worker, because the browser may remove a real one at any
+  moment. With
+  a worker that answers every page load itself, the browser asks for its
+  script, gets the worker that removes itself, and the page that then loads
+  is the web monitor's. With a real worker of either kind the browser holds
+  no worker and no cache afterwards, and the next load is under no worker.
 - `crates/climon2-e2e/browser/tests/secure-context.spec.ts` holds WREQ-07 in
   Chromium. The web monitor is real and lists a public address, and the
   browser reaches it there over plain HTTP through a stand-in for a transport
@@ -2416,6 +2550,9 @@ scenario say `supplement` there instead of a layer.
 | WREQ-01 Web: `c2 web` listens on TCP loopback only, IPv4 and IPv6, and speaks plain HTTP, whatever the other `web` settings say | `wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http` (`climon2-e2e/tests/web.rs`) |
 | WREQ-01 Web: with the port taken on either loopback address, it refuses to start, says so, and tries no other port | `wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other` (`climon2-e2e/tests/web.rs`) |
 | WLIFE-01 Web: a second web monitor in a home, on the same port or another, fails with the climon2 error code naming the first's process and port, and changes nothing; two homes do not affect each other | `wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first` (`climon2-e2e/tests/web.rs`) |
+| WLIFE-02 Web: stopped by SIGINT, SIGTERM, SIGHUP and Ctrl+C while it controls a kept session, an ordinary one and one it took from a terminal, with a web view on each, one that shows none and one that said no `hello`: every web view is closed with 4002, the exit status is 130, 143 or 129, what was typed just before reached each session, the terminal controls its session again and the others run on with no controller, and the next web monitor shows them; the state file, the command socket and the port are gone, `c2 web list` works and `c2 web pair` says that none runs; no session text is in the log | `wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_termination_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002` (`climon2-e2e/tests/web_stop.rs`) |
+| WLIFE-02 Web, on the test's clocks: web views that never answer keep the web monitor for 2 seconds and no longer, while its sessions are left, and further signals change nothing; a session kept for a web view that lost its connection is left as any other; a paste that was taken is handed over whole, and so are the keys of a session that answers late; a session whose daemon does not answer holds up no web view and no other session, no second web monitor starts meanwhile, and at the monitor's own deadline, not a millisecond before, the status is 125 with that session named; web views that read the history of a session that ended and of one that waits for its next retry are closed as any other, and neither session is waited for. That a web monitor which is killed leaves its sessions to the same rules is WSEL-06 | `wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2_seconds`, `wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other`, `wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop`, `wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_session`, `wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for` (`climon2-e2e/tests/web_stop.rs`) |
+| WLIFE-02 (supplement, #1414), in the crate: every web view is closed with 4002 once, one closed before keeps its code, and each is let go once it answers; what comes after the close is read and not done; a browser that reads late finds the close behind the rest; the 2 seconds to the millisecond, and the last use that is saved; what was typed, pasted and saved before the stop is handed over in order, and no session is taken; the wait for what is still to be sent, and its bound; no web view is gone or away for the library's thread once the web monitor stops | `wlife_02_every_web_view_is_closed_with_4002_and_let_go_once_it_answers`, `wlife_02_what_a_browser_sends_after_the_close_is_read_and_not_done`, `wlife_02_a_browser_that_reads_late_finds_the_close_behind_what_it_was_sent` (`src/views/stopping.rs`), `wlife_02_a_browser_that_never_answers_holds_the_stop_for_2_seconds`, `wlife_02_a_stop_is_over_once_every_browser_answered`, `only_an_interrupted_wait_is_no_failure` (`src/serve/stopping.rs`), `wlife_02_what_was_typed_before_the_stop_is_still_handed_over`, `wlife_02_no_session_is_taken_once_the_web_monitor_stops`, `wlife_02_a_save_before_the_stop_is_handed_over`, `wlife_02_the_monitor_is_stepped_until_nothing_is_owed_or_the_time_is_over` (`src/library/leaving.rs`), `wlife_02_no_web_view_goes_or_is_away_once_the_web_monitor_stops` (`src/showing/stopping.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |

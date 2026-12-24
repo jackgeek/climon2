@@ -47,6 +47,8 @@ pub(crate) const UPGRADE_HEADERS: [&str; 4] = [
 pub(crate) mod close {
     /// The page is of another build: it reloads itself.
     pub(crate) const RELOAD: u16 = 4000;
+    /// The web monitor stopped.
+    pub(crate) const STOPPED: u16 = 4002;
     /// The browser is not paired, or did not prove that it is.
     pub(crate) const NOT_PAIRED: u16 = 4003;
     /// The web view sent what the protocol does not allow, or not then.

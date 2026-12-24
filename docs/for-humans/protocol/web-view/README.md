@@ -556,6 +556,11 @@ close code after an accepted upgrade. The close reason text is always empty.
 | 4006 | No room for another web view | Stops and offers Reconnect. |
 | 4007 | Protocol violation | Stops, shows an error and offers Reload. |
 
+- 4002 comes to every web view when a signal stops the web monitor, also to
+  one that has not said `hello`. Nothing follows it, and nothing the web view
+  sends from then on is acted on. The web monitor waits 2 seconds at most for
+  its web views to answer the close. A web view that reads too slowly to have
+  it by then finds an uncertain loss instead.
 - The web view sends only 4007, or 1000 when the user leaves the page.
 - Any other code, and a socket that ends without one, is an uncertain loss.
   The page retries on the usual schedule: 1 second doubling to 30, with no

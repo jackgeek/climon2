@@ -29,6 +29,9 @@ export const PREFERENCES = {
   phone_zoom: false,
 };
 
+/** What the web monitor says first, with the least width of the wide layout as it is unless set. */
+export const SETUP = { type: "setup", wide_from_px: 700 };
+
 /** A row of `sessions` for `session`, with `rest` in place of what a plain one has. */
 export function row(session: string, rest: object = {}): object {
   const annotations = { name: null, colour: null, note: null, annotate: null };
@@ -42,7 +45,7 @@ export function sessions(rows: object[]): object {
   return { type: "sessions", rows, gone: [], complete: true };
 }
 
-/** Has `page`, which is loaded, show a web view that is told `messages`. What the page sends is kept (`asked`). */
+/** Has `page`, which is loaded, show a web view that is told `SETUP` and then `messages`. What the page sends is kept (`asked`). */
 export async function feed(page: Page, messages: object[]): Promise<void> {
   const script = await page.locator("script[type=module]").getAttribute("src");
   await page.evaluate(
@@ -58,7 +61,7 @@ export async function feed(page: Page, messages: object[]): Promise<void> {
       globalThis.says = (message) => socket.onmessage?.({ data: JSON.stringify(message) });
       messages.forEach(says);
     },
-    [script, messages] as const,
+    [script, [SETUP, ...messages]] as const,
   );
 }
 

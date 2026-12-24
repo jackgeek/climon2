@@ -4,9 +4,9 @@
 // worker of such a program controls the page it reloads, or stops, and
 // does nothing else (foreign.ts). A browser that is not paired is then
 // shown the pairing page. A paired one signs in and is shown the web view:
-// the wide layout, with the user's sessions in a sidebar and the terminal
-// that draws the one they choose and takes what they type, or the take
-// control screen of a session that is shown elsewhere. Everything else a
+// the terminal that draws the session they choose and takes what they type, or
+// the take control screen of a session that is shown elsewhere, with the
+// user's sessions beside it in the wide layout and in a sheet on a phone. Everything else a
 // web view does arrives with later tickets of spec #1300.
 //
 // From its first line the script keeps what the browser refuses it under the
@@ -70,6 +70,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
   const requests = new Requests(send);
   const told: Told = { rows: undefined, selection: undefined, back: false, incomplete: null };
   let size: Size | null = null;
+  // The web monitor says it before anything else.
+  let wideFrom = 0;
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
   const report = () =>
     reported({
@@ -115,13 +117,16 @@ export function signedIn(wire: Wire, lost: () => void): void {
       presents: says,
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),
     };
-    shown = { view: new View(layout, choices, page, told), layout, choices };
+    shown = { view: new View(layout, choices, page, told, wideFrom), layout, choices };
     close = opened(element("terminal"), emulator, (fitted) => settled.changed(room(fitted)));
   };
 
   begin(wire, hello(first), {
     told(message) {
       switch (message.type) {
+        case "setup":
+          wideFrom = message.wide_from_px;
+          return;
         case "sessions":
           rows.take(message);
           told.rows = rows.listed();
@@ -271,8 +276,10 @@ function page(): Page {
 
 /** Starts the page, whose stylesheet the browser has taken. */
 function open(): void {
-  // The script has started, so the document's text that it did not goes.
-  element("not-started").remove();
+  // The document's text for a page that did not start. It stays until the
+  // page starts, or says something of its own in its place: a page that
+  // stops says nothing but this.
+  const text = element("not-started");
   // Nothing of the page is made before this: a page that refuses has read
   // and kept nothing. One that runs starts only when every worker but the
   // web monitor's own is gone, the page cache is empty and no worker
@@ -290,12 +297,14 @@ function open(): void {
         if (next === "start") {
           const own = page();
           forget(() => sessionStorage);
+          text.remove();
           start(own);
         } else if (next === "reload") {
           location.reload();
         }
       }),
     refuse() {
+      text.remove();
       element("not-secure").hidden = false;
     },
   });

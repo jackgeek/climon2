@@ -12,6 +12,7 @@
 use crate::{
     board::{Board, Row, Shown, fitted},
     push::{Notifier, Sighting, Standing},
+    showing::Exchange,
 };
 use climon2_core::{
     config::{Limits, web::WebConfig},
@@ -29,18 +30,16 @@ use climon2_platform::home;
 use serde_json::{Value, json};
 use std::{
     io,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     thread::{self, JoinHandle},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use stepped::Stepped;
 use viewers::Viewers;
 
 mod grace;
 mod history;
+mod leaving;
 mod saving;
 mod shared;
 mod stepped;
@@ -67,7 +66,8 @@ pub(crate) fn descriptors(limits: &Limits, connections: usize) -> u64 {
 
 /// The library's thread.
 pub(crate) struct Library {
-    stop: Arc<AtomicBool>,
+    /// Where it finds that the web monitor stops.
+    lines: Exchange,
     thread: JoinHandle<Verdict>,
 }
 
@@ -86,22 +86,27 @@ impl Library {
         let inputs = inputs(home, executables, config, dispatch.clone());
         let mut monitor = Monitor::start(inputs)?;
         monitor.selects_nothing();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::clone(&stop);
+        // A web view that says `hello` before the thread's first step is
+        // told every state message too.
+        board.put(Seen::of(&monitor).shown());
+        let lines = board.lines().clone();
+        let operation = config.monitor().settings().limits.library().operation_ms;
+        let operation = Duration::from_millis(operation.into());
         let views = Viewers::new(config.web().limits.show_bytes as usize);
         let owned = move || {
             let left = Left(board);
-            let step = || owned(Stepped::new(monitor), views, &left.0, notifier, &stopped);
+            let step = || owned(Stepped::new(monitor), views, &left.0, notifier, operation);
             tracing::dispatcher::with_default(&dispatch, step)
         };
         let thread = thread::Builder::new().name("monitor".into()).spawn(owned)?;
-        Ok(Self { stop, thread })
+        Ok(Self { lines, thread })
     }
 
-    /// Stops the monitor: every client leaves its session, within the
+    /// Stops the monitor, unless the loop said already that the web
+    /// monitor stops: every client leaves its session, within the
     /// monitor's one deadline. What that proved.
     pub(crate) fn stop(self) -> Verdict {
-        self.stop.store(true, Ordering::Release);
+        self.lines.stops();
         let joined = self.thread.join();
         joined.unwrap_or_else(|_| Verdict::FailStop("the monitor's thread failed".to_owned()))
     }
@@ -138,17 +143,18 @@ fn inputs(
     }
 }
 
-/// Steps the monitor of `sessions` for `views` until it is `stopped`, and
-/// shuts it down.
+/// Steps the monitor of `sessions` for `views` until the web monitor
+/// stops, hands over what was given for the sessions (`leaving`) for as
+/// long as one `operation` may take, and shuts the monitor down.
 fn owned(
     mut sessions: Stepped,
     mut views: Viewers<library::HolderId>,
     board: &Board,
     mut notifier: Notifier,
-    stopped: &AtomicBool,
+    operation: Duration,
 ) -> Verdict {
     let mut last = None;
-    while !stopped.load(Ordering::Acquire) {
+    while !board.lines().stopping() {
         views.turn(&mut sessions, board.lines());
         let seen = Seen::of(&sessions.monitor);
         if last.as_ref() != Some(&seen) {
@@ -158,6 +164,7 @@ fn owned(
         }
         System.pause(TICK);
     }
+    leaving::hands_over(&mut sessions, &mut views, board.lines(), operation);
     let mut monitor = sessions.monitor;
     monitor.shut_down();
     while monitor.waiting(library::shutdown_now()).is_some() {
@@ -260,7 +267,8 @@ impl Listed {
             "status": view.status,
             "changed": millis(detail.changed),
             "order": detail.order,
-            // No web view is shown history yet, so none is said to be kept.
+            // The library does not say of a row whether it keeps history. The
+            // `selection` of a web view says it of the session it shows.
             "history": false,
             // Copies come with #1411.
             "copy": null,
@@ -843,6 +851,18 @@ pub(crate) mod tests {
         );
     }
 
+    /// WMSG-01: a web view can say `hello` as soon as the library has
+    /// started, and is then told every state message, so the board has a
+    /// `monitor` message before the thread's first step.
+    #[test]
+    fn wmsg_01_the_board_has_the_monitors_state_once_the_library_has_started() {
+        let (_folder, board, library) = started(uncertain);
+        let first = board.newest();
+        assert_eq!(library.stop(), Verdict::Clean);
+        let monitor: Value = serde_json::from_str(&first.monitor).expect("a state");
+        assert_eq!(monitor["type"], "monitor");
+    }
+
     /// A thread that failed proves nothing of its clients, so its verdict
     /// is a fail-stop, and the board says that nothing newer comes.
     #[test]
@@ -850,7 +870,7 @@ pub(crate) mod tests {
         let board = Board::default();
         let left = Left(board.clone());
         let library = Library {
-            stop: Arc::default(),
+            lines: board.lines().clone(),
             thread: thread::spawn(move || {
                 let _left = left;
                 panic!("the test's own")

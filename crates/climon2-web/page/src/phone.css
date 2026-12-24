@@ -1,0 +1,130 @@
+/* The phone layout, which the view has while it is narrower than
+   `web.wide_from_px`: the session at the top, under it the status strip and
+   the key row, and each panel a sheet that comes from the bottom of the page
+   and leaves some of the session in sight (resolutions #241 and #1139). */
+
+/* The strip. Two fingers on it are the browser's, as on the session. */
+#strip {
+  display: flex;
+  grid-area: 3 / 1 / 4 / -1;
+  gap: 8px;
+  align-items: center;
+  height: 44px;
+  padding: 0 4px 0 12px;
+  border-top: 2px solid var(--edge, #3a3f4b);
+  background: #1c1f26;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pinch-zoom;
+}
+
+#strip-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+#strip-status,
+#strip-control {
+  flex: none;
+}
+
+#strip-status:empty,
+#strip-control:empty {
+  display: none;
+}
+
+#strip button {
+  width: 44px;
+  height: 44px;
+}
+
+/* The sheet has one height for all of its tabs, so that they stay where they
+   are under the thumb. */
+.phone #list {
+  display: flex;
+  flex-direction: column;
+  align-self: end;
+  height: 84%;
+  overflow: hidden;
+  border-top: 1px solid #5b6270;
+  border-radius: 14px 14px 0 0;
+}
+
+.phone #list .heading {
+  flex: none;
+  align-items: center;
+  padding: 0 4px;
+}
+
+.phone #list .heading button {
+  height: 48px;
+  margin: 0;
+}
+
+.phone #close-list {
+  width: 48px;
+}
+
+#tabs {
+  display: flex;
+  flex: 1;
+}
+
+.phone #tabs button {
+  flex: 1;
+  border-radius: 0;
+  color: #a9aebb;
+}
+
+.phone #tabs button[aria-selected="true"] {
+  box-shadow: inset 0 -3px 0 #7aa2f7;
+  color: inherit;
+}
+
+/* The search is at the bottom, within reach of the thumb. */
+.phone #pane-sessions {
+  flex: 1;
+  margin: 0;
+}
+
+.phone #list-rows {
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.phone #search-said {
+  order: 1;
+}
+
+/* A phone zooms in on a field whose text is smaller than this. */
+.phone #search {
+  order: 2;
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  font-size: 16px;
+}
+
+.phone #annotations {
+  display: none;
+}
+
+.phone #list-rows li {
+  display: flex;
+}
+
+.phone #list-rows button[data-session] {
+  flex: 1;
+  min-width: 0;
+}
+
+.phone #list-rows .more {
+  width: 48px;
+  border-bottom: 1px solid #2f333d;
+  border-radius: 0;
+  font-size: 18px;
+}

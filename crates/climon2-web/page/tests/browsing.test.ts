@@ -3,7 +3,7 @@
 // moves, and while the list changes under them (sessions-drawer.md, "Search"
 // and "Live updates").
 import { expect, test } from "bun:test";
-import { Browsing, step, stepped } from "../src/browsing";
+import { Browsing, beside, step, stepped } from "../src/browsing";
 import { row } from "./row";
 
 /** Rows in the monitor's order, each titled as its session is named. */
@@ -137,4 +137,17 @@ test("the arrows move a row and the page keys a page, without a modifier", () =>
   for (const held of ["ctrlKey", "altKey", "metaKey", "shiftKey"]) {
     expect(step({ ...press, [held]: true }, 7, true)).toBeUndefined();
   }
+});
+
+test("the session beside the selected one, round both ends, and never the same one", () => {
+  const listed = rows("a", "b", "c");
+  const around = (at: string | null, of = listed) => [beside(of, at, 1), beside(of, at, -1)];
+  expect(around("a")).toEqual(["b", "c"]);
+  expect(around("b")).toEqual(["c", "a"]);
+  expect(around("c")).toEqual(["a", "b"]);
+  // With none selected, or one that is gone: the first, and the last.
+  expect(around(null)).toEqual(["a", "c"]);
+  expect(around("gone")).toEqual(["a", "c"]);
+  expect(around("a", rows("a"))).toEqual([null, null]);
+  expect(around(null, [])).toEqual([null, null]);
 });

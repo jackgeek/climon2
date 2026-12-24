@@ -158,7 +158,13 @@ pub struct WebMonitor {
     state_file: PathBuf,
     /// Its climon2 home.
     home: PathBuf,
+    /// Its clock, when its command named the file of one.
+    clock: Option<WebClock>,
 }
+
+/// How far [`WebMonitor::stop`] moves a clock that stands still on at each
+/// look, in milliseconds.
+const MOVES_ON: u64 = 1000;
 
 impl WebMonitor {
     /// Runs `command` in `isolation`'s climon2 home, with no terminal:
@@ -209,6 +215,7 @@ impl WebMonitor {
                 state,
                 state_file,
                 home,
+                clock: WebClock::named_in(command),
             }),
             Err(status) => {
                 let refused = Output {
@@ -433,16 +440,33 @@ impl WebMonitor {
 
     /// Sends it `signal` and waits for it to end: its status, and all it
     /// printed.
-    pub fn stop(self, signal: Signal) -> Output {
+    ///
+    /// A web monitor that stops gives its web views a bounded time on its
+    /// clock to answer their close. A test that only wants it stopped has
+    /// web views that never answer, so a clock that stands still is moved
+    /// on here until the web monitor has ended. A test of the stop itself
+    /// uses [`Self::signal`], moves the clock and then [`Self::ended`].
+    pub fn stop(mut self, signal: Signal) -> Output {
         self.signal(signal);
-        self.ended()
+        let clock = self.clock.take();
+        self.ends(|| clock.iter().for_each(|clock| clock.move_on(MOVES_ON)))
     }
 
     /// Waits for it to end by itself: its status, and all it printed, after
     /// the blanket check of what it printed.
-    pub fn ended(mut self) -> Output {
+    pub fn ended(self) -> Output {
+        self.ends(|| {})
+    }
+
+    /// [`Self::ended`], doing `meanwhile` at each look that finds it
+    /// running.
+    fn ends(mut self, meanwhile: impl Fn()) -> Output {
         let status = give_up::wait_for("the web monitor to end", || {
-            self.process_mut().try_wait().expect("poll the web monitor")
+            let ended = self.process_mut().try_wait().expect("poll the web monitor");
+            if ended.is_none() {
+                meanwhile();
+            }
+            ended
         });
         let (stdout, stderr) = self.printed();
         check_printed(&self.home, &stdout, &stderr);
@@ -528,6 +552,17 @@ impl WebClock {
         clock
     }
 
+    /// The clock whose file `command` names, if it names one. The variable
+    /// is known by the end of its name: a hook's whole name in a library
+    /// is taken for a shipped one, which `xtask/tests/test_hooks.rs` would
+    /// then guard no longer.
+    fn named_in(command: &CommandBuilder) -> Option<Self> {
+        let mut set = command.iter_full_env_as_str();
+        let (_, file) = set.find(|(name, _)| name.ends_with("_WEB_CLOCK"))?;
+        let file = PathBuf::from(file);
+        Some(Self { file })
+    }
+
     /// The file, for the hook variable that names it.
     pub fn file(&self) -> &Path {
         &self.file
@@ -535,10 +570,17 @@ impl WebClock {
 
     /// From now on the clock reads `millis` past the start. The file holds
     /// that all at once: no reading finds it half written.
-    fn set(&self, millis: u64) {
+    pub fn set(&self, millis: u64) {
         let written = self.file.with_extension("new");
         fs::write(&written, millis.to_string()).expect("write the web clock");
         fs::rename(&written, &self.file).expect("replace the web clock");
+    }
+
+    /// The clock reads `millis` more than it did.
+    fn move_on(&self, millis: u64) {
+        let stood = fs::read_to_string(&self.file).ok();
+        let stood = stood.and_then(|text| text.trim().parse::<u64>().ok());
+        self.set(stood.unwrap_or_default().saturating_add(millis));
     }
 
     /// The last time a turn of the web monitor read and ended at, if any.
@@ -768,6 +810,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "0");
         clock.set(86_400_000);
         assert_eq!(fs::read_to_string(&file).unwrap(), "86400000");
+        let mut command = CommandBuilder::new("web");
+        assert!(WebClock::named_in(&command).is_none());
+        command.env("A_WEB_CLOCK", &file);
+        WebClock::named_in(&command).unwrap().move_on(1000);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "86401000");
+        clock.set(86_400_000);
         let left: Vec<_> = fs::read_dir(folder.path()).unwrap().collect();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(clock.acknowledged(), None);

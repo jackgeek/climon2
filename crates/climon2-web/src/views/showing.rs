@@ -145,8 +145,9 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, `session_take_control`, `paste` or `annotations_set`, when it waits for one and the answer is there, is
-    /// its `result` from now on.
+    /// `session_select`, `session_take_control`, `paste` or
+    /// `annotations_set`, when it waits for one and the answer is there,
+    /// is its `result` from now on.
     pub(super) fn answered(&mut self) {
         if self.requests.is_awaiting()
             && let Some(answer) = self.shows.line.answer()

@@ -27,6 +27,7 @@ use std::{
 };
 
 mod away;
+mod stopping;
 mod waiting;
 
 /// The `selection` of a web view that shows no session.
@@ -108,6 +109,9 @@ pub(crate) enum Request {
     TakeControl(String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
+    /// `annotations_set`: its user saves this. It is answered once its
+    /// session's daemon has answered.
+    Save(Save),
 }
 
 /// What a web view asks of the library's thread.
@@ -117,9 +121,6 @@ pub(crate) enum Ask {
     Report(Report),
     /// A request, which is answered.
     Request(Request),
-    /// `annotations_set`: its user saves this. It is answered once its
-    /// session's daemon has answered.
-    Save(Save),
     /// Its user typed, or the mouse reported, this.
     Typed(Typed),
     /// It acknowledged what it drew, and by that this.
@@ -271,6 +272,8 @@ struct Slots {
     /// The number of the next web view.
     next: u64,
     slots: BTreeMap<Viewing, Slot>,
+    /// The web monitor stops (`stopping`).
+    stopping: bool,
 }
 
 /// Where the loop and the library's thread leave each other what the web
@@ -331,11 +334,12 @@ impl Exchange {
     /// time.
     pub(crate) fn asked(&self) -> Vec<Asked> {
         let mut slots = self.slots();
+        let lasts = !slots.stopping;
         let asked = |(view, slot): (&Viewing, &mut Slot)| Asked {
             view: *view,
             asks: slot.asks.drain(..).collect(),
-            gone: slot.gone,
-            away: slot.away,
+            gone: slot.gone && lasts,
+            away: slot.away && lasts,
         };
         let asked = slots.slots.iter_mut().map(asked).collect();
         slots.slots.retain(|_, slot| !slot.gone);

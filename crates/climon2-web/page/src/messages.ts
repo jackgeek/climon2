@@ -25,6 +25,13 @@ export type Row = {
   order: number;
 };
 
+/** What does not change while the page is connected, as far as the page uses it. */
+export type Setup = {
+  type: "setup";
+  /** The least width of the wide layout, in CSS pixels. */
+  wide_from_px: number;
+};
+
 /** The monitor as a whole. */
 export type Monitor = {
   type: "monitor";
@@ -95,7 +102,7 @@ export type PartAck = { type: "part_ack"; id: number; number: number };
 
 /** What the web monitor sends after `hello`. */
 export type Message =
-  | { type: "setup" }
+  | Setup
   | Monitor
   | Sessions
   | Selection
