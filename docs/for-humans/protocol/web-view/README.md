@@ -443,6 +443,27 @@ of a binary message, which says which of the two it carries
 `report` is the first `report`, so the web monitor knows the size before it
 sends a `show`.
 
+What a page opened by the user goes to is kept in the web monitor's record of
+the paired browser, and the page neither keeps nor sends it:
+
+- The session shown last is the last one that the user of any web view of
+  that paired browser selected with [`session_select`](session-select.md) or
+  took with [`session_take_control`](session-take-control.md), where the
+  `result` had no error. A session that came back to a web view without a
+  request changes nothing.
+- Another web view that shows the session is sent the take control screen,
+  as when a user selects the session elsewhere. A session that another client
+  controls is not taken from it: the web view is sent the `placeholder`.
+- The web view also gets the `placeholder` for a session that nobody
+  controls, when this web monitor process has not controlled it before or
+  another client has controlled it since. The web monitor then cannot ask for
+  it without the risk of taking it from another client.
+- A session that has ended or is no longer listed is not gone to. When the
+  web monitor has only just started, it finishes its first look for sessions
+  before it decides. A session that the user selects meanwhile comes first.
+- A paired browser that is revoked or expires, or is paired anew, has no
+  session shown last.
+
 ### Selection
 
 `view` is what the web view draws in the session's place:

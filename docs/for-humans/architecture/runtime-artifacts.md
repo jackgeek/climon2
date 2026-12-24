@@ -525,6 +525,12 @@ and when its last web view leaves. A pairing that was not used for the
 days of `web.pairing_days` is refused from then on, and the web monitor
 takes it from the file.
 
+**Current (#1370):** `web/browsers.json` also holds the session ID or
+session reference of the session that each paired browser showed last, or
+null. The web monitor saves it when a user of that browser selects a session
+or takes control of one, and reads it when that browser's user opens the
+page. It goes with the browser's entry.
+
 **Current (#1361):** the same command, given a passkey ID, removes that
 passkey from `web/passkeys.json`, and a web view can ask for the same. The
 web monitor keeps no copy of that file and reads it whenever it is asked

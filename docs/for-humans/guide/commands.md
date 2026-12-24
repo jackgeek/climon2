@@ -509,8 +509,9 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   addresses it serves, when it started, its version and where
   `c2 web pair` reaches it. Once a browser is paired
   it also holds `browsers.json`, the list of paired browsers: each one's
-  name, its public key, the address it was paired at, when it was paired
-  and when it was last used. The file
+  name, its public key, the address it was paired at, when it was paired,
+  when it was last used and which session it showed last. A page that you
+  open or reload goes back to that session. The file
   holds no secret, because a browser's private key never leaves the
   browser. `browsers.lock`, an empty file beside it, is held for the moment
   in which the list is changed. Once a passkey is begun the folder holds
