@@ -15,7 +15,7 @@ export const DELAYS = [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000];
 /** How long the web monitor may leave the page's `ping` with no `pong`, in ms. */
 export const ANSWER = 3_000;
 
-/** The attempts of `page`, which has loaded nothing yet. Its random numbers are all in the middle, so that each delay is its number. */
+/** The attempts of `page`, which has loaded nothing yet. Its random numbers are all in the middle, so that each delay is its number. One made while its browser is offline fails. */
 export async function watched(page: Page): Promise<void> {
   await page.addInitScript(() => {
     Math.random = () => 0.5;
@@ -28,6 +28,10 @@ export async function watched(page: Page): Promise<void> {
         super(address);
         this.kept = { at: Date.now(), socket: this, pings: 0, pongs: 0, answers: 0, heard: Date.now() };
         attempts.push(this.kept);
+        if (!navigator.onLine) {
+          // Playwright's WebKit opens sockets while its context is offline.
+          this.close();
+        }
         this.addEventListener("message", ({ data }) => {
           this.kept.heard = Date.now();
           this.kept.pongs += Number(data === '{"type":"pong"}');

@@ -203,6 +203,30 @@ test("a paste is for the picture that is seen, and none where no session is", ()
   expect(sent()).toEqual([]);
 });
 
+test("WLOSS-04: a session is driven while its live picture is on the screen, and at no other time", () => {
+  for (const stale of [false, true]) {
+    const { showing, does } = view(stale);
+    expect(showing.drives).toBe(false);
+    showing.told(selection("a"));
+    showing.told(show(1));
+    expect(showing.drives).toBe(false);
+    does();
+    expect(showing.drives).toBe(true);
+    // Another size of it is still to be drawn.
+    showing.told(show(2));
+    expect(showing.drives).toBe(true);
+    does();
+    for (const next of [selection("a", "placeholder"), selection("a", "history"), selection("b"), selection(null, "none")]) {
+      const other = view(stale);
+      other.showing.told(selection("a"));
+      other.showing.told(show(1));
+      other.does();
+      other.showing.told(next);
+      expect(other.showing.drives).toBe(false);
+    }
+  }
+});
+
 test("WTERM-06: what is typed in the middle of a paste goes nowhere", () => {
   const { showing, pasting, sent, does } = view();
   showing.told(selection("a"));

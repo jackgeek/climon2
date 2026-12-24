@@ -77,9 +77,25 @@
 }
 
 .phone #settings-title,
+.phone #compose-title,
 .phone #delete-title,
 .phone #pair-title {
   padding-left: 12px;
+}
+
+/* The four buttons of the composer have one line on a phone, and its field a font at
+   which a phone does not zoom in on it. */
+.phone #compose-text {
+  font-size: 16px;
+}
+
+#view.phone #compose-panel .buttons {
+  gap: 6px;
+  padding: 12px;
+}
+
+#view.phone #compose-panel .buttons button {
+  padding: 0 8px;
 }
 
 .phone #settings-panel .body {

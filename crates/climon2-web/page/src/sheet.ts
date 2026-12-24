@@ -16,8 +16,8 @@
 // `DIALOGS`; a button of it with the class `close` closes it, its Cancel
 // calls `Around.close`, and `FIRST` names what gets the keyboard as it opens.
 // What a panel holds is its own file's, as the sessions list is
-// large-list.ts's, the confirmation of a Delete delete-panel.ts's and the
-// pairing's dialog pair-dialog.ts's.
+// large-list.ts's, the composer compose-panel.ts's, the confirmation of a
+// Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
 
@@ -36,12 +36,21 @@ const DIALOGS: Record<Panel, string> = {
   "key-row": "settings-panel",
   "paired-browsers": "settings-panel",
   passkeys: "settings-panel",
+  compose: "compose-panel",
   delete: "delete-panel",
   pair: "pair-panel",
 };
 
-/** What gets the keyboard as a panel without a tab opens: its Cancel. */
-const FIRST: Partial<Record<Panel, string>> = { delete: "delete-cancel", pair: "pair-cancel" };
+/**
+ * What gets the keyboard as a panel without a tab opens: its Cancel. The
+ * composer gives it to its field, and so has the on-screen keyboard of a
+ * touch device while it is open (resolution #1139, item 29).
+ */
+const FIRST: Partial<Record<Panel, string>> = {
+  compose: "compose-text",
+  delete: "delete-cancel",
+  pair: "pair-cancel",
+};
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
 const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";

@@ -140,6 +140,11 @@ export class Showing {
     }
   }
 
+  /** Whether what the user does now is for a session: its live picture is on the screen. */
+  get drives(): boolean {
+    return this.driven !== undefined;
+  }
+
   /** The user pasted `text` into what the screen shows: it goes nowhere where typing does not. */
   pasted(text: string): void {
     const seen = this.driven;

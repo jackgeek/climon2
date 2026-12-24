@@ -257,6 +257,65 @@
   padding: 12px 16px 0;
 }
 
+/* The composer: its field takes what the heading, the line under it and the
+   buttons leave. The line has room only while it says something. */
+#view:not(.phone) > #compose-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 90%);
+  height: 66%;
+}
+
+#compose-text {
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 0;
+  margin: 12px 12px 4px;
+  padding: 7px 10px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: 14px/1.4 "JetBrains Mono", monospace;
+  resize: none;
+}
+
+#compose-text::placeholder {
+  color: #9ba1ae;
+  opacity: 1;
+}
+
+#compose-text:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+#compose-waits {
+  flex: none;
+  margin: 4px 12px 0;
+  color: #e5c07b;
+}
+
+#compose-waits:empty {
+  display: none;
+}
+
+#compose-panel .buttons {
+  flex: none;
+}
+
+#compose-panel .buttons button:has(svg) {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Those that go through the earlier texts are at the left. */
+#compose-forward {
+  margin-inline-end: auto;
+}
+
 /* A confirmation: what it is about, and its buttons with Cancel first. What
    a session calls itself has three lines at most, so that the buttons are
    always in sight. */

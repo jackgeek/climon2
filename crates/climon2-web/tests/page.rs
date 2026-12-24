@@ -176,6 +176,8 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/choices.ts",
             "src/code.ts",
             "src/colours.ts",
+            "src/compose-panel.ts",
+            "src/composer.ts",
             "src/connection.ts",
             "src/credential.ts",
             "src/delete-panel.ts",

@@ -20,8 +20,9 @@
 //   in it: `Parts`. The page goes on trying to connect, under the bar, and
 //   shows the web view again once a connection has told its state. What
 //   outlives that is beside the parts: which page this is, the session it
-//   showed last, by which it has its session back, and the user's drafts,
-//   once there are any (#1398, #1407).
+//   showed last, by which it has its session back, and the user's drafts:
+//   what the composer holds, and unsaved annotations once there are any
+//   (#1407).
 // - `close`, when the browser is signed out or its user leaves the page.
 //   Everything goes, the drafts too, and nothing comes back.
 //
@@ -33,6 +34,7 @@ import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
+import { Composer } from "./composer";
 import { type Live, type Wire, begin } from "./connection";
 import { Emulator } from "./emulator";
 import { HistoryView } from "./history";
@@ -164,6 +166,8 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   let resumes = false;
   /** The session that the page showed last: its reference, which says nothing of the session. It stays when the page is emptied. */
   let session: string | null = null;
+  /** What the user wrote to be inserted, and what they inserted. It stays when the page is emptied, for it is theirs and nothing that the web monitor told. */
+  const composer = new Composer();
   let size: Size | null = null;
   const told: Told = {
     rows: undefined,
@@ -284,7 +288,12 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       begin: (columns, rows, begun) => parts.emulator.begin(columns, rows, begun),
       draw: (bytes, drawn) => parts.emulator.draw(bytes, drawn),
       blank: () => parts.emulator.blank(),
-      freeze: (frozen) => loss.there && parts.emulator.freeze(frozen),
+      freeze(frozen) {
+        if (loss.there) {
+          parts.emulator.freeze(frozen);
+          shown?.view.composes();
+        }
+      },
     };
     return {
       over: false,
@@ -308,6 +317,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   /** What the view asks of the page. */
   const page = {
     thrown,
+    composer,
+    drives: () => link?.loss.there === true && link.showing.drives,
+    takes: (text: string) => !thrown() && (link as Link).pasting.takes(text),
+    // It goes the way of every paste.
+    inserts: (text: string) => parts.emulator.pastes(text),
     choose(session: string) {
       const asked = !thrown();
       if (asked) {
@@ -598,6 +612,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       closed.abort();
       violations.lost();
       link?.loss.lose();
+      composer.forgets();
       discards();
     },
   };

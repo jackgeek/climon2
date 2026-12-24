@@ -87,14 +87,14 @@ impl Toasting {
 }
 
 impl<H> Viewer<H> {
-    /// Whether it can be seen.
-    fn seen(&self) -> bool {
+    /// Whether its page can be seen, whatever covers its session.
+    fn visible(&self) -> bool {
         self.report.visible && !self.away
     }
 
     /// Whether it may show the next toast.
     pub(super) fn has_room(&self) -> bool {
-        self.seen() && !self.toast.blocked
+        self.visible() && !self.toast.blocked
     }
 }
 
@@ -141,7 +141,7 @@ impl<H: Copy + Eq> Viewers<H> {
         exchange: &Exchange,
     ) {
         for (view, viewer) in &mut self.views {
-            let toast = sessions.toast(viewer.holder).filter(|_| viewer.seen());
+            let toast = sessions.toast(viewer.holder).filter(|_| viewer.visible());
             if viewer.toast.tells(toast) {
                 let message = toast.map(|_| sessions.toast_message(viewer.holder));
                 exchange.toast(*view, message.unwrap_or_else(|| NO_TOAST.to_owned()));

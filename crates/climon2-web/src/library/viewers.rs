@@ -247,9 +247,10 @@ pub(super) trait Sessions {
     /// One step of the monitor.
     fn step(&mut self, views: &Viewers<Self::Holder>);
 
-    /// A web view has drawn its picture whole: the library hears how the
-    /// web views present their sessions now, so that what is typed next
-    /// is typed on a session that is seen.
+    /// A web view shows its session now: it has drawn its picture whole, or
+    /// reports that nothing covers it any more. The library hears how the
+    /// web views present their sessions now, so that what is typed or
+    /// pasted next is for a session that is seen.
     fn seen(&mut self, views: &Viewers<Self::Holder>);
 
     /// What was said of the sessions since the last call, in order.
@@ -476,6 +477,12 @@ impl<H> Viewer<H> {
             }
             _ => self.report.presence.min(Presence::Undrawn),
         }
+    }
+
+    /// Whether its session is seen: its picture is whole, and nothing
+    /// hides it.
+    fn seen(&self) -> bool {
+        self.presence() >= Presence::Glanced
     }
 
     pub(super) fn focused(&self) -> bool {
@@ -1041,7 +1048,9 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// The web view `view`, the library's `holder`, reports `report`. A
-    /// changed size is the session's from now on.
+    /// changed size is the session's from now on. When the session is seen
+    /// by it and was not before, the library hears that at once: what a
+    /// panel pastes as it closes comes right after it (#1398).
     fn reported<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -1049,11 +1058,15 @@ impl<H: Copy + Eq> Viewers<H> {
         report: Report,
         sessions: &mut S,
     ) {
+        let hidden = self.change(view, |viewer| !viewer.seen());
         if self.change(view, |viewer| viewer.reports(report)) {
             sessions.resize(holder, self);
         }
         if !report.visible {
             sessions.toasted(holder, How::Blocked, self);
+        }
+        if hidden && self.change(view, |viewer| viewer.seen()) {
+            sessions.seen(self);
         }
     }
 
@@ -1156,8 +1169,12 @@ pub(super) mod tests {
         /// What the next `select` is refused with.
         pub(in crate::library) refuses: Option<Code>,
         /// How the web views presented their sessions each time the library
-        /// was told that one of them drew its picture whole.
+        /// was told that one of them shows its session now.
         pub(in crate::library) seen: Vec<String>,
+        /// The holders whose sessions were seen when the library last heard
+        /// how they are presented: only those take a paste, as in the
+        /// library, and only while they are seen still.
+        framed: Vec<u32>,
         /// How the web views presented their sessions in the last step.
         pub(in crate::library) stepped: String,
         /// How holders stand from each next choice or take on, in turn:
@@ -1177,6 +1194,11 @@ pub(super) mod tests {
     impl Played {
         pub(in crate::library) fn asked(&mut self) -> Vec<String> {
             std::mem::take(&mut self.log)
+        }
+
+        fn frames(&mut self, views: &Viewers<u32>) {
+            let seen = views.views.values().filter(|viewer| viewer.seen());
+            self.framed = seen.map(|viewer| viewer.holder).collect();
         }
 
         /// The sessions pass as the test said they do by this choice.
@@ -1280,10 +1302,14 @@ pub(super) mod tests {
                 .push(format!("{kind:?} {holder} {bytes}: {answered}"));
         }
 
-        fn paste(&mut self, holder: u32, bytes: Vec<u8>, _: &Viewers<u32>) -> Answer {
+        fn paste(&mut self, holder: u32, bytes: Vec<u8>, views: &Viewers<u32>) -> Answer {
             let bytes = String::from_utf8(bytes).unwrap();
             self.log.push(format!("paste {holder} {bytes}"));
-            match self.refuses.take() {
+            let mut viewers = views.views.values();
+            let seen = viewers.any(|viewer| viewer.holder == holder && viewer.seen());
+            let takes = seen && self.framed.contains(&holder);
+            let refuses = (!takes).then_some(Code::Unavailable);
+            match self.refuses.take().or(refuses) {
                 Some(code) => Err(Refusal { code, text: None }),
                 None => Ok(()),
             }
@@ -1307,12 +1333,14 @@ pub(super) mod tests {
         fn step(&mut self, views: &Viewers<u32>) {
             let presented: Vec<_> = views.views.values().map(Viewer::presence).collect();
             self.stepped = format!("{presented:?}");
+            self.frames(views);
             self.stands.extend(std::mem::take(&mut self.steps));
         }
 
         fn seen(&mut self, views: &Viewers<u32>) {
             let seen: Vec<_> = views.views.values().map(Viewer::presence).collect();
             self.seen.push(format!("{seen:?}"));
+            self.frames(views);
         }
 
         fn heard(&mut self) -> Vec<Heard> {
@@ -1768,6 +1796,69 @@ pub(super) mod tests {
         shown.falls_behind();
         assert_eq!(shown.asks([paste(SESSION, 2)]), [""; 0]);
         assert_eq!(shown.line.answer(), unavailable(), "it is behind");
+    }
+
+    /// The paste of `text` into [`SESSION`], made on the `show` 1.
+    fn pasted() -> Ask {
+        Ask::Request(Request::Paste(Pasted {
+            session: SESSION.to_owned(),
+            restoration: 1,
+            bytes: b"text".to_vec(),
+        }))
+    }
+
+    fn presented(presence: Presence) -> Ask {
+        Ask::Report(Report { presence, ..VIEWED })
+    }
+
+    /// WUI-11 (#1398): what a panel inserts as it closes comes right after
+    /// the report that nothing covers the session any more. The library
+    /// hears of that report first, so it takes the paste, and a key.
+    #[test]
+    fn wui_11_a_paste_right_after_a_panel_closed_is_taken() {
+        for uncovered in [Presence::Viewed, Presence::Glanced] {
+            let mut shown = Shown::painted();
+            shown.asks([presented(Presence::Covered)]);
+            assert_eq!(shown.played.seen, [""; 0], "it is covered");
+            assert_eq!(
+                shown.asks([presented(uncovered), pasted(), keys(1, "k")]),
+                [
+                    "paste 1 text".to_owned(),
+                    format!("Keys 1 k: {uncovered:?} true Some((80, 24))")
+                ]
+            );
+            assert_eq!(shown.line.answer(), Some(Ok(())));
+            assert_eq!(shown.played.seen, [format!("[{uncovered:?}]")]);
+        }
+    }
+
+    /// A paste right after a report that covers the session, or while it
+    /// stays covered, is refused.
+    #[test]
+    fn wui_11_a_paste_into_a_session_that_is_covered_is_refused() {
+        let mut shown = Shown::painted();
+        for _ in 0..2 {
+            shown.asks([presented(Presence::Covered), pasted()]);
+            let (code, text) = (Code::Unavailable, None);
+            assert_eq!(shown.line.answer(), Some(Err(Refusal { code, text })));
+        }
+        assert_eq!(shown.played.seen, [""; 0]);
+    }
+
+    /// The library is told only of a session that comes to be seen by the
+    /// report: not of one that was seen before it, nor of one whose picture
+    /// is not whole.
+    #[test]
+    fn wui_11_a_report_that_uncovers_nothing_does_not_say_that_a_session_is_seen() {
+        let mut shown = Shown::painted();
+        shown.asks([presented(Presence::Viewed)]);
+        shown.asks([presented(Presence::Glanced)]);
+        shown.asks([presented(Presence::Viewed)]);
+        assert_eq!(shown.played.seen, [""; 0], "it was seen before");
+        let mut shown = Shown::selected();
+        shown.asks([presented(Presence::Covered)]);
+        shown.asks([presented(Presence::Viewed)]);
+        assert_eq!(shown.played.seen, [""; 0], "it has no whole picture");
     }
 
     /// A web view that covers its session reports so over a change of size

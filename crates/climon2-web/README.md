@@ -1799,7 +1799,7 @@ straight to the session.
 | Part | What it shows and does |
 |---|---|
 | Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [size of the text](#the-size-of-the-text), for [full screen](#full-screen) and for [Settings](#settings). |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [composer](#the-composer), the [size of the text](#the-size-of-the-text), for [full screen](#full-screen) and for [Settings](#settings). |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
 Without a key row the strip has the button that opens the sheet. With one the
@@ -1984,7 +1984,8 @@ What it promises:
 A panel can lie over another. The one underneath is then under the scrim and
 cannot be used, and closing the one on top leaves it as it was. Two panels
 open over another. The confirmation of [Delete](#deleting-a-session) has a
-Cancel that abandons it. The dialog of
+Cancel that abandons it. The Cancel of [the composer](#the-composer) keeps
+its text. The dialog of
 [a pairing of another browser](#paired-browsers-in-settings) opens over
 whatever is open, and closing it, in any of the ways above, cancels the
 pairing.
@@ -2047,6 +2048,59 @@ What it does not do yet:
 In `page/src/`, `delete.ts` decides what the confirmation shows and asks for,
 and `delete-panel.ts` draws it. `src/library/deleting.rs` compares the offer
 and begins the Delete.
+
+### The composer
+
+The **composer** is a [panel](#panels) for text of several lines: a careful
+command, or a text to look at before a program gets it ([#1398](https://github.com/jackgeek/climon2/issues/1398)). The Compose button of the
+toolbar opens it, and on a touch device that of the key row. Its field has the
+keyboard as it opens, the on-screen one of a touch device too.
+
+| Control | What it does |
+|---|---|
+| The field | Takes text. `Enter` begins a new line, and `Tab` goes to the next control. |
+| Insert | Pastes the text into the session, empties the field and closes the composer. With no text it only closes it. |
+| Cancel | Closes the composer and keeps what is in the field for the next time, as Close, `Escape` and a tap outside do. |
+| Back and Forward | Go through what was inserted into this session before, and past the newest back to the draft. |
+
+What it promises:
+
+- **Insert presses no Enter.** The text goes as one paste, the way every paste
+  does, with the same limit of 1 MiB. Line ends after its last character are
+  left out. Line ends within the text stay. A program that did not ask for its
+  pastes to be marked reads each of those as an `Enter`, as with any paste.
+- **A text that was not sent stays in the field**, and the page says why.
+- **The draft is the page's.** A text begun over one session can be inserted
+  into another.
+- **Earlier inserts are each session's own**: its 50 newest, each text once.
+  Changing one in the field changes neither the draft nor what is remembered
+  of the insert.
+- **The text is in the page's memory alone.** It is in no storage of the
+  browser and in no log, and only Insert sends it. A reload ends it, and so
+  do leaving the page and a browser that is signed out.
+- **A lost connection takes nothing.** The composer opens, closes and is
+  written in as before. Insert is disabled until the web view is connected
+  and its session is live on the page, and a line under the field says so.
+  Nothing is inserted by itself on the next connection. When
+  [the page is emptied](#emptying-the-page) after ten minutes the composer
+  closes. Its text is there again when the page is connected.
+
+What it does not defend:
+
+- A paste that the web monitor refused, or that was on its way when the
+  connection was lost, has left the field. It is the first text that Back
+  gives.
+
+In `page/src/`, `composer.ts` holds the draft and the earlier inserts, and
+`compose-panel.ts` draws them.
+
+What it does not do yet:
+
+- A narrow window without a touch screen has no button for it. The command
+  comes with the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+- A page that holds a draft does not yet wait with its reload after an upgrade
+  ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
 
 ### Settings
 
@@ -2291,8 +2345,8 @@ How a later part of the page joins:
   `#view.stale` in `lost.css`, as a [toast](#toasts) is.
 - **A draft stays.** The composer's text and an unsaved annotation are not
   the connection's, and a loss does not empty them
-  ([#1375](https://github.com/jackgeek/climon2/issues/1375),
-  [#1406](https://github.com/jackgeek/climon2/issues/1406)).
+  ([#1398](https://github.com/jackgeek/climon2/issues/1398),
+  [#1407](https://github.com/jackgeek/climon2/issues/1407)).
   [Emptying the page](#emptying-the-page) says where they are kept.
 
 What it does not do yet:
@@ -2418,6 +2472,7 @@ that the web monitor told, and what removes it:
 | The sidebar, the header, the strip, the large list with its search, the take control screen, the session that is too large, the confirmation of a Delete | `view.ts` and its parts | The view's `close`, which draws them with nothing and closes every panel. |
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
+| The text in the composer's field | `compose-panel.ts` | The view's `close`, which leaves the field empty. What the composer holds stays, as said below. |
 | The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
 | What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
 | The time of the last update | The bar | Written empty. |
@@ -2432,9 +2487,11 @@ What stays, and why:
   loaded, and **the session reference of the session it showed last**. By
   them the page has its session back. Neither says anything of a session,
   and they count only for the paired browser that signs in.
-- **The user's drafts**, once there are any. Resolution
+- **What the user wrote in [the composer](#the-composer)**, and what they
+  inserted, by session references alone. Resolution
   [#1015](https://github.com/jackgeek/climon2/issues/1015), item 10, keeps
-  them through the ten minutes. Leaving the page, and a browser that is
+  it through the ten minutes. It is in the script's memory and not in the
+  document, and is seen again when the page is connected. Leaving the page, and a browser that is
   signed out, remove them.
 
 What it does not defend:
@@ -2461,7 +2518,7 @@ How a later part of the page joins:
 - **A draft** ([#1398](https://github.com/jackgeek/climon2/issues/1398),
   [#1407](https://github.com/jackgeek/climon2/issues/1407)) is kept beside
   the page's identifier in `web-view.ts`, outside `made`, so that `empty`
-  leaves it and `close` removes it. Its field is in the view, which is
+  leaves it and `close` removes it, as `Composer` is. Its field is in the view, which is
   discarded: the field is made anew and given the draft back. A draft is the
   user's own text. If it is kept by its session, it is kept by the session
   reference alone.
@@ -3314,6 +3371,16 @@ The licences of the packages, the font and the icons are in
   that has the mouse, and the program gets only what is typed afterwards. Over
   retained history the panel has the keys, and the history stays where it is.
   A ticket that adds a panel adds it to that list.
+- `crates/climon2-e2e/browser/tests/composer.spec.ts` holds WUI-11 and
+  WLOSS-04 at the Page layer in Chromium, Firefox and WebKit. Texts of several
+  lines are inserted into real sessions, with bracketed paste on and off, and
+  the programs get no `Enter` at the end. Two real sessions each have their own
+  earlier inserts, and a reload ends them. The connection to a real web monitor
+  is cut twice, and the second time another browser takes the session. The test
+  feeds a page to see that Insert waits for the session's picture and not only
+  for the connection. The finger and the on-screen keyboard are simulated, in
+  Chromium alone. `page/tests/composer.test.ts` holds what is remembered in
+  the page's logic.
 - `crates/climon2-e2e/browser/tests/delete.spec.ts` holds WSEL-11 at the Page
   layer in Chromium, Firefox and WebKit. What the confirmation says, and what
   it asks for however long a key is held, is read from a page that the test
@@ -3587,9 +3654,8 @@ The licences of the packages, the font and the icons are in
   while it is connected. The page shows only the pairing page with the
   agreed sentence, nothing of the session is left in its document, it opens
   no socket by itself afterwards, a reload is refused the same way, and a
-  new pairing brings the web view back. The composer and its drafts
-  ([#1348](https://github.com/jackgeek/climon2/issues/1348) and later) do
-  not exist yet, so the row's draft is not held. Revoking from another
+  new pairing brings the web view back. The composer holds a draft and an
+  earlier insert when it is revoked, and neither is left. Revoking from another
   paired browser's web view and from the browser itself is held in
   `browsers.spec.ts` and `forget.spec.ts`, below.
 - `crates/climon2-e2e/browser/tests/browsers.spec.ts` holds the Page layer

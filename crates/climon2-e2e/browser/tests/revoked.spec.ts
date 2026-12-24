@@ -8,8 +8,10 @@
 // held at the Web layer (`tests/web_revoke.rs`): the page has no control for
 // either yet.
 import type { Page } from "@playwright/test";
-import { PREFERENCES, feed, row, sessions } from "../fed";
+import { composes, field, press } from "../composing";
+import { PREFERENCES, feed, row, sessions, tell } from "../fed";
 import { expect, test } from "../harness";
+import { remembered, written } from "../memory";
 import { ASK_EVERY, approve, checkNumber, enterCode, keptRecords, pair, shownCode, signedIn } from "../pairing";
 
 /** What a page says whose browser is paired no longer. */
@@ -37,6 +39,24 @@ async function listsASession(page: Page): Promise<void> {
   await expect(page.locator("#list-rows li")).toHaveText([`${TITLE} Running`]);
 }
 
+/** What the user inserted from the composer, and what they are writing in it. */
+const [INSERTED, DRAFT] = ["insert of a revoked browser", "draft of a revoked browser"];
+
+/** Has the page of `listsASession` hold an earlier insert and a draft, in the open composer. */
+async function writes(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await tell(page, [{ type: "show", restoration: 1, session: "1", columns: 60, rows: 10 }]);
+  await page.clock.runFor(100);
+  await composes(page);
+  await field(page).fill(INSERTED);
+  await press(page, "Insert").click();
+  await expect.poll(() => page.evaluate(() => sent.some((one) => one.includes('"part"')))).toBe(true);
+  // What this test recorded of what the page sent is no memory of the page's.
+  await page.evaluate(() => void sent.splice(0));
+  await composes(page);
+  await field(page).fill(DRAFT);
+}
+
 /** Waits until `page` shows the pairing page with the agreed sentence, and nothing else. */
 async function noLongerPaired(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
@@ -50,7 +70,7 @@ async function noLongerPaired(page: Page): Promise<void> {
   await expect(page.locator("#terminal > *")).toHaveCount(0);
   await expect(page.locator("#list-rows > *")).toHaveCount(0);
   await expect(page.locator("#search")).toHaveValue("");
-  expect(await page.content()).not.toContain(TITLE);
+  expect(await written(page, [TITLE, INSERTED, DRAFT])).toEqual([]);
 }
 
 test("WREV-01 a revoked browser's page holds only the pairing page and can pair again @all", async ({
@@ -58,14 +78,18 @@ test("WREV-01 a revoked browser's page holds only the pairing page and can pair 
   web,
   clocks,
   used,
+  browserName,
 }) => {
-  used.sessionText(TITLE);
+  for (const text of [TITLE, INSERTED, DRAFT]) {
+    used.sessionText(text);
+  }
   let sockets = 0;
   page.on("websocket", () => {
     sockets += 1;
   });
   await pair(page, web, clocks, used);
   await listsASession(page);
+  await writes(page);
   expect(sockets).toBe(1);
   const [{ name }] = await web.paired();
 
@@ -74,6 +98,9 @@ test("WREV-01 a revoked browser's page holds only the pairing page and can pair 
   await revoke.shows(`Revoked "${name}" (browser ID `);
   expect(await revoke.exit()).toBe(0);
   await noLongerPaired(page);
+  if (browserName === "chromium") {
+    expect(await remembered(page, [INSERTED, DRAFT])).toEqual([]);
+  }
   expect(await web.paired()).toEqual([]);
 
   // It does nothing more by itself, and the key stays where it was kept.

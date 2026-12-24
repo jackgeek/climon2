@@ -51,6 +51,8 @@ export class ToastBox implements Draws {
   private readonly sizes: ResizeObserver;
   /** Where the page is pressed, but for a press on the toast. */
   private pressed: { x: number; y: number } | undefined;
+  /** Looks for a place again once the click that ends a press is over. */
+  private later: ReturnType<typeof setTimeout> | undefined;
 
   /**
    * `row` is the row of a session, if the page has it. `on.changed` is
@@ -82,7 +84,8 @@ export class ToastBox implements Draws {
       const ends = () => {
         this.presses(undefined);
         // A toast comes or moves after the click that ends the press, not under it.
-        setTimeout(on.changed);
+        clearTimeout(this.later);
+        this.later = setTimeout(on.changed);
       };
       document.addEventListener(end, ends, { capture: true, signal });
     }
@@ -133,6 +136,7 @@ export class ToastBox implements Draws {
   close(): void {
     this.heard.abort();
     this.sizes.disconnect();
+    clearTimeout(this.later);
     this.presses(undefined);
   }
 
