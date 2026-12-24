@@ -53,6 +53,7 @@ mod pair;
 mod pairing;
 mod passkeys;
 mod pasted;
+mod policy;
 mod preferences;
 mod push;
 mod question;
