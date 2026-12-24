@@ -161,7 +161,7 @@
 /* The header may fold in a page of this width, with the widest sidebar, and
    its buttons are then a line lower (main.css). So are the bar's. */
 @media (width < 1168px) {
-  #view:not(.phone) > #lost {
+  #view:not(.phone, .empty) > #lost {
     grid-template-rows: 100px 34px auto;
   }
 

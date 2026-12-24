@@ -35,8 +35,8 @@ export function slept(passed: number): boolean {
 export class Schedule {
   /** How many attempts were made since the delays began. */
   private made = 0;
-  /** When the page was connected, if it is. */
-  private since: number | undefined;
+  /** Since when the page is connected. A time that never comes while it is not. */
+  private since = Infinity;
 
   /** `now` reads the page's clock, in ms, and `random` gives a number from 0 to 1, without 1. */
   constructor(
@@ -56,10 +56,10 @@ export class Schedule {
 
   /** There is to be another attempt, for the connection or the attempt before it is over: in how many ms. */
   next(): number {
-    if (this.since !== undefined && this.now() - this.since >= STEADY) {
+    if (this.now() - this.since >= STEADY) {
       this.again();
     }
-    this.since = undefined;
+    this.since = Infinity;
     const { made } = this;
     this.made += 1;
     const delay = made === 0 ? 0 : Math.min(FIRST * 2 ** (made - 1), MOST);

@@ -81,7 +81,7 @@ export class Outage {
 export class Loss {
   /** When something last came, or the connection began. */
   private last: number;
-  private state: "coming" | "there" | "lost" = "coming";
+  private open = false;
 
   /** `now` reads the page's clock, in ms. */
   constructor(private readonly now: () => number) {
@@ -100,19 +100,19 @@ export class Loss {
 
   /** The connection has told the page its state: it is there from now on. */
   arrives(): void {
-    this.state = "there";
+    this.open = true;
   }
 
   /** The connection is over. Returns when something last came on it, if it was there. */
   lose(): number | undefined {
     const { there } = this;
-    this.state = "lost";
+    this.open = false;
     return there ? this.last : undefined;
   }
 
   /** Whether the connection is there. */
   get there(): boolean {
-    return this.state === "there";
+    return this.open;
   }
 
   /**

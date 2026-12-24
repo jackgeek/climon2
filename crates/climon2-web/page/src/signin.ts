@@ -14,7 +14,7 @@
 // it, or when it is abandoned. From then on nothing is heard from its socket
 // and nothing is sent on it, whatever was still under way.
 import type { Attempt, Progress } from "./attempts";
-import { unbase64url } from "./bytes";
+import { type Bytes, unbase64url } from "./bytes";
 import { type Live, VIOLATION, type Wire } from "./connection";
 import { type Credential, signIn } from "./credential";
 
@@ -66,6 +66,87 @@ function closed(code: number | undefined, outcome: Outcome): void {
   }
 }
 
+/** A socket on its way from its challenge to its end. It is the web view's `Wire` once the page has signed in on it. */
+class Signing implements Wire {
+  onmessage: Wire["onmessage"] = null;
+  onclose: Wire["onclose"] = null;
+  private over = false;
+
+  constructor(
+    private readonly socket: Socket,
+    private readonly respond: (nonce: Uint8Array) => Promise<string>,
+    private readonly outcome: Outcome,
+  ) {
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => outcome.opened();
+    socket.onclose = ({ code }) => {
+      this.leaves();
+      this.onclose?.({ code });
+      closed(code, outcome);
+    };
+    socket.onmessage = ({ data }) => {
+      socket.onmessage = null;
+      void this.challenged(data);
+    };
+  }
+
+  send(data: string | Bytes): void {
+    this.socket.send(data);
+  }
+
+  close(code?: number): void {
+    this.leaves();
+    this.socket.close(code);
+    this.outcome.ended(code);
+  }
+
+  /** Ends it, and `outcome` is told nothing from then on. */
+  abandon(): void {
+    if (!this.over) {
+      this.leaves();
+      this.socket.close();
+      this.onclose?.({});
+    }
+  }
+
+  /** Nothing of the socket is heard any more. */
+  private leaves(): void {
+    const { socket } = this;
+    this.over = true;
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onclose = null;
+  }
+
+  /** Answers the challenge in `data`. The socket may be over by the time that it is signed. */
+  private async challenged(data: string): Promise<void> {
+    let challenge: Uint8Array;
+    try {
+      challenge = nonce(data);
+    } catch {
+      this.close(VIOLATION);
+      return;
+    }
+    const signed = await this.respond(challenge);
+    if (!this.over) {
+      this.signed(signed);
+    }
+  }
+
+  /** Sends `message`, the answer to the challenge. What comes after it is the web view's. */
+  private signed(message: string): void {
+    const { socket, outcome } = this;
+    const hears = (event: MessageEvent) => this.onmessage?.(event);
+    socket.send(message);
+    socket.onmessage = (event) => {
+      socket.onmessage = hears;
+      outcome.accepted();
+      hears(event);
+    };
+    outcome.answered(this);
+  }
+}
+
 /**
  * Answers the challenge that comes first on `socket` with
  * `respond(nonce)`, a `sign_in` message, and tells `outcome` what became of
@@ -77,59 +158,8 @@ export function answer(
   respond: (nonce: Uint8Array) => Promise<string>,
   outcome: Outcome,
 ): () => void {
-  let over = false;
-  const wire: Wire = {
-    send: (data) => socket.send(data),
-    close(code) {
-      leave();
-      socket.close(code);
-      outcome.ended(code);
-    },
-    onmessage: null,
-    onclose: null,
-  };
-  /** Nothing of the socket is heard any more. */
-  const leave = () => {
-    over = true;
-    socket.onopen = null;
-    socket.onmessage = null;
-    socket.onclose = null;
-  };
-  socket.binaryType = "arraybuffer";
-  socket.onopen = () => outcome.opened();
-  socket.onclose = ({ code }) => {
-    leave();
-    wire.onclose?.({ code });
-    closed(code, outcome);
-  };
-  socket.onmessage = async ({ data }) => {
-    socket.onmessage = null;
-    let challenge: Uint8Array;
-    try {
-      challenge = nonce(data);
-    } catch {
-      wire.close(VIOLATION);
-      return;
-    }
-    const signed = await respond(challenge);
-    if (over) {
-      return;
-    }
-    socket.send(signed);
-    socket.onmessage = (event) => {
-      socket.onmessage = (event) => wire.onmessage?.(event);
-      outcome.accepted();
-      wire.onmessage?.(event);
-    };
-    outcome.answered(wire);
-  };
-  return () => {
-    if (!over) {
-      leave();
-      socket.close();
-      wire.onclose?.({});
-    }
-  };
+  const signing = new Signing(socket, respond, outcome);
+  return () => signing.abandon();
 }
 
 /** What the page is to the code that signs it in. */

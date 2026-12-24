@@ -9,7 +9,10 @@ import { Attempts, type Progress } from "../src/attempts";
 import { Schedule } from "../src/schedule";
 
 beforeEach(() => jest.useFakeTimers());
-afterEach(() => jest.useRealTimers());
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+});
 
 /** An attempt, as the page made it. */
 type Made = { at: number; progress: Progress; over: boolean };
@@ -318,6 +321,9 @@ test("wloss_09: a connection ends the 30 seconds, and they do not go on after it
   one.shown();
   one.passes(60_000);
   expect(one.shown()).toEqual([]);
+  // A later loss has 30 seconds of its own.
+  one.fails();
+  expect(one.shown()).toEqual(["trying"]);
 });
 
 test("wloss_09: with the network down the page is not stuck, however long it fails", () => {
@@ -358,6 +364,9 @@ test("a page that is connected shows nothing of attempts when the network comes 
   one.attempts.up();
   one.passes(60_000);
   expect(one.shown()).toEqual([]);
+  // Nor did the 30 seconds begin while it was.
+  one.fails();
+  expect(one.shown()).toEqual(["trying"]);
 });
 
 test("a page that was signed out makes no attempt, whatever happens", () => {
@@ -369,6 +378,8 @@ test("a page that was signed out makes no attempt, whatever happens", () => {
     const one = failing();
     one.passes(1000);
     out(one);
+    // Nothing is left that would happen later.
+    expect(jest.getTimerCount()).toBe(0);
     one.shown();
     one.attempts.wakes();
     one.attempts.up();
@@ -388,6 +399,7 @@ test("a page that was signed out makes no attempt, whatever happens", () => {
     expect(one.shows()).toBe("waiting");
     one.passes(1000);
     expect(one.made.length).toBe(4);
+    one.attempts.stops();
   }
 });
 

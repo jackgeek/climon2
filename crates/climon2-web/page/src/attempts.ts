@@ -84,7 +84,8 @@ type State =
 
 export class Attempts {
   private state: State = { at: "rest" };
-  private attempt: Attempt = () => () => {};
+  /** Makes each attempt. It is there from the first `starts` on. */
+  private attempt!: Attempt;
   private stuck = false;
   /** The next attempt, or the end of what the one under way may take. */
   private readonly due = new Timer();
@@ -104,7 +105,7 @@ export class Attempts {
    * it comes, is made at once too.
    */
   starts(attempt: Attempt): void {
-    this.stops();
+    this.abandons();
     this.attempt = attempt;
     this.schedule.again();
     this.tries();
@@ -175,24 +176,24 @@ export class Attempts {
 
   /** The delays start again, with an attempt at once. */
   private again(): void {
+    this.abandons();
     this.schedule.again();
     this.goes();
   }
 
   /** Makes the next attempt, or waits for it. */
   private goes(): void {
+    this.state = { at: "waiting" };
     const delay = this.schedule.next();
     if (delay === 0) {
       this.tries();
     } else {
-      this.state = { at: "waiting" };
       this.due.begins(delay, () => this.tries());
       this.shows();
     }
   }
 
   private tries(): void {
-    this.abandons();
     this.answers();
     const abandon = this.attempt({
       opened: () => this.answers(),
@@ -221,7 +222,6 @@ export class Attempts {
   }
 
   private ended(code: number | undefined): void {
-    this.state = { at: "waiting" };
     this.around.ended(code);
     this.fails();
     this.goes();
