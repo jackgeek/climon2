@@ -36,10 +36,6 @@ use support::{
     web::{pair, unhurried},
 };
 
-/// What the take control screen says of a session that nobody took from
-/// this web view (owner's decision on #1455, item 6).
-const NOT_CONTROLLED: &str = "This session is not controlled here.";
-
 /// The size a [`watched`] session shows in the monitor of
 /// [`local_monitor`]: its host less its top row.
 const IN_MONITOR: &str = "SIZE 27 110";
@@ -86,8 +82,8 @@ fn held(package: &Package, id: &str) -> (u64, bool) {
 /// web view that lost it is told the take control screen and its words,
 /// is sent nothing more of the session, and what it types reaches no
 /// session. Take control on that screen takes the session back from a
-/// monitor and from a terminal; WSEL-09's test takes one that nobody
-/// controls. No text of a session is in the web monitor's log.
+/// monitor and from a terminal. No text of a session is in the web
+/// monitor's log.
 #[test]
 fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
     let package = Package::new();
@@ -202,10 +198,10 @@ fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
 /// however often it is pressed: three presses before any answer are one
 /// takeover, one `show`, and each has its one result. It is for the
 /// session that the web view selected, and not available for another. Once
-/// the web view that took a session lets go of it, the other says that the
-/// session is not controlled here, and takes nothing by itself until its
-/// user presses Take control. Of two web views that ask for a session one
-/// after the other the last one has it, and neither takes it back by itself. While a terminal's client
+/// the web view that took a session lets go of it, the session goes back
+/// to the other (WSEL-04), where Take control is then nothing. Of two web
+/// views that ask for a session one after the other the last one has it,
+/// and neither takes it back by itself. While a terminal's client
 /// takes the session too, the last takeover wins, from either side, and
 /// what a web view types at a session it lost reaches no session.
 #[test]
@@ -256,27 +252,21 @@ fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
     first.caught_up();
     assert_eq!(first.show["restoration"], 2, "one takeover, one show");
 
-    // The web view that took it lets go of it: nobody took it from the
-    // other any more, which says so and takes nothing by itself.
+    // The web view that took it lets go of it: the session goes back to
+    // the other, which held it before and still has it selected (WSEL-04,
+    // `web_grace.rs`). Take control there is of a session that the web
+    // view shows, so it is nothing: no second `show` comes of it.
     assert_eq!(first.selects(7, &beta), Value::Null);
     first.shown(3, &beta, (120, 40), "SIZE 40 120");
-    second.until("its words", |page| {
-        page.selection["message"] == NOT_CONTROLLED
-    });
-    assert_eq!(second.loses(&alpha), NOT_CONTROLLED);
-    second.caught_up();
-    assert_eq!(second.show["restoration"], 1);
-
-    // Take control of a session that nobody controls.
-    give_up::wait_for("Alpha to be controlled by nobody", || {
-        (held(&package, &alpha) == (0, false)).then_some(())
-    });
-    assert_eq!(second.takes(2, &alpha), Value::Null);
     second.shown(2, &alpha, (90, 20), "SIZE 20 90");
     second.acks();
     second.controls();
+    assert_eq!(second.takes(2, &alpha), Value::Null);
     second.types(2, "d");
     gets(&package, "Alpha", "abcd");
+    second.caught_up();
+    assert_eq!(second.show["restoration"], 2);
+    assert_eq!(held(&package, &alpha), (1, true));
 
     // Both ask for it, one after the other, before either has a picture:
     // the last one has the session, and that is the end.

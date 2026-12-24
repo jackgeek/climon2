@@ -458,6 +458,18 @@ sends a `show`.
 `history` or null. Losing a session to another web view arrives as a new
 `selection`, with no separate event.
 
+A session can come back to a web view that did not ask for it. When the web
+view that holds a session selects another one, the session goes back to the
+web view that held it before and still has it selected. When the holding web
+view's connection is lost, the web monitor keeps control of the session for
+15 seconds and sends it nothing, and then the session goes back the same
+way. A web view that gets a session back is sent a `selection` and a
+[`show`](show.md), as after its own
+[`session_select`](session-select.md). It is never given a session that
+another client controls: it stays on the take control screen until its user
+takes control. With no web view to go back to, the web monitor gives up
+control of the session.
+
 ### Keys
 
 The page decides what a key does, because a browser must be told during the
