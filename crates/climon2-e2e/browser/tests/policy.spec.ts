@@ -14,7 +14,7 @@ import type { Used } from "../blanket";
 import { choose, shows } from "../drawn";
 import { type Clocks, expect, test } from "../harness";
 import { cards, dialog, settings, starts } from "../paired";
-import { pair, signedIn } from "../pairing";
+import { pair } from "../pairing";
 import { SETTINGS } from "../panels";
 import { Asked, POLICY, keepViolations, recorded, violations } from "../policy";
 import { Program } from "../program";
@@ -23,7 +23,7 @@ import { carried } from "../transport";
 import type { WebMonitor } from "../web-monitor";
 
 /** What a user does in a web view, a part at a time. */
-const PARTS: { name: string; use: (page: Page, clocks: Clocks, used: Used) => Promise<void> }[] = [
+const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, used: Used) => Promise<void> }[] = [
   {
     name: "the session takes what is typed",
     async use(page) {
@@ -139,7 +139,7 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, used: Used) => Pr
   {
     // The cards are made by the script, and the dialog of a pairing lies over Settings.
     name: "this browser is renamed in the list of paired browsers, and a pairing is started and cancelled",
-    async use(page, _, used) {
+    async use(page, clocks, web, used) {
       await settings(page, "Paired browsers");
       const card = page.locator("#browsers > li");
       await expect(card).toHaveCount(1);
@@ -161,26 +161,38 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, used: Used) => Pr
     },
   },
   {
-    // The last part: the page can report nothing while its connection is
-    // lost, so what it broke until then is read here, before it is loaded
-    // again.
-    name: "the connection is lost, the bar shows and flashes, and the page is loaded again",
-    async use(page, clocks) {
-      // Nothing comes for 15 seconds of the page's clock alone.
-      await page.clock.runFor(15_000);
-      await expect(page.locator("#lost")).toBeVisible();
-      await page.locator("#terminal").click();
-      await page.keyboard.type("k");
-      await expect(page.locator("#lost")).toHaveClass("flash");
-      await page.clock.runFor(600);
-      await expect(page.locator("#lost")).toHaveClass("");
-      await page.locator("#open-list").click();
-      await expect(page.locator("#list")).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(page.locator("#list")).toBeHidden();
+    // While the connection is lost the page can report nothing, and once it
+    // is back the page reports only what is refused from then on. So what
+    // was broken in between is read here.
+    name: "the connection is lost, the bar shows, flashes, tries and says more, and the page connects again",
+    async use(page, clocks, web) {
+      process.kill(web.pid, "SIGSTOP");
+      try {
+        // Nothing comes for 15 seconds of the page's clock alone.
+        await page.clock.runFor(15_000);
+        await expect(page.locator("#lost-trying")).toBeVisible();
+        await page.locator("#terminal").click();
+        await page.keyboard.type("k");
+        await expect(page.locator("#lost")).toHaveClass("flash");
+        await page.clock.runFor(600);
+        await expect(page.locator("#lost")).toHaveClass("");
+        await page.locator("#open-list").click();
+        await expect(page.locator("#list")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.locator("#list")).toBeHidden();
+        await page.clock.runFor(30_000);
+        await expect(page.locator("#lost-reload")).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 700 });
+        await expect(page.locator("#lost-reload")).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width: 700, height: 400 });
+        await expect(page.locator("#header")).toBeVisible();
+      } finally {
+        process.kill(web.pid, "SIGCONT");
+      }
+      // The browser says that the network is back: the page tries at once.
+      await page.evaluate(() => dispatchEvent(new Event("online")));
+      await expect(page.locator("#lost")).toBeHidden();
       expect(await violations(page)).toEqual([]);
-      await page.reload();
-      await signedIn(page);
       await choose(page, "Fixture");
       await shows(page, clocks, "ready");
     },
@@ -211,7 +223,7 @@ async function used(
   await choose(page, "Fixture");
   await shows(page, clocks, "ready");
   for (const part of PARTS) {
-    await test.step(part.name, () => part.use(page, clocks, used));
+    await test.step(part.name, () => part.use(page, clocks, web, used));
   }
 
   // The control: the browser refuses to turn text into markup, and tells

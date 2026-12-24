@@ -5,10 +5,9 @@
 // codes of the web view protocol. What a page shows is read from the
 // browser.
 //
-// A page does not connect again by itself yet (#1386). Where a row says
-// "then reconnect", the page is loaded again, which is all a user can do
-// until then. The key row has no keys yet (#1393), there is no snapshot to
-// copy (#1409), so those parts of WLOSS-03 come with their tickets.
+// How a page connects again is reconnect.spec.ts's. The key row has no keys
+// yet (#1393), there is no snapshot to copy (#1409), so those parts of
+// WLOSS-03 come with their tickets.
 import type { Locator, Page } from "@playwright/test";
 import { FRAME, choose, shows } from "../drawn";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
@@ -16,7 +15,6 @@ import { Frames } from "../frames";
 import { given, input } from "../given";
 import { expect, test } from "../harness";
 import { pastes } from "../input-method";
-import { signedIn } from "../pairing";
 import { Program } from "../program";
 import { REST, resizeWindow } from "../room";
 import { copies, seen, wheel } from "../scrolling";
@@ -329,11 +327,10 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
     process.kill(web.pid, "SIGCONT");
   }
 
-  // The page is loaded again, and its user chooses the session and types.
-  // What was in flight came to the session once or not at all. Nothing
-  // that was done during the loss came, and nothing comes twice.
-  await page.reload();
-  await signedIn(page);
+  // The page connects again by itself, and its user chooses the session and
+  // types. What was in flight came to the session once or not at all.
+  // Nothing that was done during the loss came, and nothing comes twice.
+  await expect(bar(page)).toBeHidden();
   await choose(page, "Fixture");
   await shows(page, clocks, "row 100.");
   await page.keyboard.type("z");

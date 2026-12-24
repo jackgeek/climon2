@@ -9,6 +9,7 @@
 // The web monitor is real, and so is each browser: every one is a browser
 // context of its own, with its own key.
 import type { Page } from "@playwright/test";
+import { cut, watched } from "../attempts";
 import { stored } from "../blanket";
 import { PREFERENCES, asked, fed, sessions, tell } from "../fed";
 import { expect, test } from "../harness";
@@ -338,6 +339,7 @@ test("WSIGN-08 a pairing survives its web view's loss and returns in its browser
   clocks,
   used,
 }) => {
+  await watched(page);
   await pair(page, web, clocks, used);
   const starter = await firstName(web);
   // Another paired browser, with a web view open.
@@ -351,9 +353,9 @@ test("WSIGN-08 a pairing survives its web view's loss and returns in its browser
   // No other browser's web view is shown the pairing.
   await expect(dialog(rival)).toBeHidden();
 
-  // The web view that started it hears nothing for 15 seconds of its own
-  // clock, and counts its connection lost.
-  await page.clock.runFor(15_000);
+  // The browser that started it loses its network, and its web view its connection.
+  await context.setOffline(true);
+  await cut(page);
   await expect(page.locator("#lost")).toBeVisible();
   // The dialog shows what it was last told, and asks for nothing.
   await expect(dialog(page).locator("#pair-code")).toHaveText(code);
@@ -370,8 +372,16 @@ test("WSIGN-08 a pairing survives its web view's loss and returns in its browser
   // The lost web view was told nothing of it.
   await expect(dialog(page).locator("#pair-code")).toHaveText(code);
 
-  // Another web view of the same paired browser gets the dialog, with the
-  // check number. The other paired browser's gets none, and nothing of it.
+  // The network is back, and the web view connects again by itself: it
+  // gets the dialog as it stands now, with the check number, and may approve.
+  await context.setOffline(false);
+  await expect(page.locator("#lost")).toBeHidden();
+  await expect(dialog(page).locator("#pair-number")).toHaveText(number);
+  await expect(dialog(page).locator("#pair-code")).toHaveText("");
+  await expect(dialog(page).locator("#pair-lost")).toBeHidden();
+  await expect(dialog(page).getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+  // Another web view of the same paired browser gets it too. The other
+  // paired browser's gets none, and nothing of it.
   const second = await context.newPage();
   await second.goto(web.address);
   await signedIn(second);
@@ -383,10 +393,7 @@ test("WSIGN-08 a pairing survives its web view's loss and returns in its browser
     expect(others).not.toContain(secret);
   }
 
-  // The first web view returns, and the user approves there.
-  await page.reload();
-  await signedIn(page);
-  await expect(dialog(page).locator("#pair-number")).toHaveText(number);
+  // The user approves in the first.
   expect((await web.paired()).length).toBe(2);
   await dialog(page).getByRole("button", { name: "Approve", exact: true }).click();
   await expect(dialog(page)).toBeHidden();

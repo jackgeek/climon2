@@ -10,6 +10,7 @@
 // the page, so the browser's answers about its workers are set, and say
 // that the notification worker is registered.
 import type { Page } from "@playwright/test";
+import { cut, made, watched } from "../attempts";
 import { expect, test } from "../harness";
 import { cards, settings } from "../paired";
 import {
@@ -83,6 +84,7 @@ function keptKey(page: Page): Promise<string | undefined> {
 
 test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and only Forget this browser deletes it @all", async ({
   page,
+  context,
   browser,
   web,
   clocks,
@@ -90,6 +92,7 @@ test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and on
   browserName,
 }) => {
   const did = await workers(page);
+  await watched(page);
   await pair(page, web, clocks, used);
   const first = await keptKey(page);
   expect(first).toBeDefined();
@@ -98,7 +101,8 @@ test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and on
   // Revoked from another paired browser while its page has lost its connection.
   const other = await another(browser, clocks);
   await pair(other, web, clocks, used);
-  await page.clock.runFor(15_000);
+  await context.setOffline(true);
+  await cut(page);
   await expect(page.locator("#lost")).toBeVisible();
   await settings(other, "Paired browsers");
   const card = cards(other, name).first();
@@ -110,9 +114,10 @@ test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and on
   await expect(page.locator("#lost")).toBeVisible();
   expect(await keptKey(page)).toBe(first);
 
-  // The page returns: its key is refused, and stays where it was kept.
-  await page.reload();
+  // The page connects again by itself: its key is refused, and stays where it was kept.
+  await context.setOffline(false);
   await expect(page.locator("#pairing-said")).toHaveText(NO_LONGER_PAIRED);
+  await expect(page.locator("#lost")).toBeHidden();
   const forget = page.getByRole("button", { name: "Forget this browser" });
   await expect(forget).toBeVisible();
   expect(await keptKey(page)).toBe(first);
@@ -237,21 +242,31 @@ for (const from of ["This browser", "Paired browsers"] as const) {
 
 test("WSIGN-13 Forget this browser deletes the key while the connection is lost, and says what may be left", async ({
   page,
+  context,
   web,
   clocks,
   used,
 }) => {
   const did = await workers(page);
+  await watched(page);
   await pair(page, web, clocks, used);
   await settings(page, "This browser");
-  await page.clock.runFor(15_000);
+  await context.setOffline(true);
+  await cut(page);
   await expect(page.locator("#lost")).toBeVisible();
   const forget = page.getByRole("tabpanel", { name: "This browser" }).getByRole("button", { name: "Forget this browser" });
   await expect(forget).toBeEnabled();
   await forget.click();
   await expect(page.locator("#pairing-said")).toHaveText(FORGOTTEN);
+  await expect(page.locator("#lost")).toBeHidden();
   expect(await keptRecords(page)).toBe(0);
   expect(did).toEqual(["unregistered /notify/"]);
+  // The page tries to connect no more, with the network back and however long it waits.
+  const attempts = await made(page);
+  await context.setOffline(false);
+  await clocks.advance(60_000);
+  expect(await made(page)).toEqual(attempts);
+  await expect(page.locator("#pairing-said")).toHaveText(FORGOTTEN);
   // The web monitor was told nothing, and lists it still: its key is gone, so nothing can sign in with it.
   expect((await web.paired()).length).toBe(1);
   await page.reload();

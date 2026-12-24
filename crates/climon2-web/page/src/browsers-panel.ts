@@ -209,9 +209,9 @@ export class BrowsersPanel {
     this.draw();
   }
 
-  /** The connection is lost: the list is the last that was told, and nothing is asked. */
-  loses(): void {
-    this.lost = true;
+  /** The connection is `lost`, or there again. While it is lost the list is the last that was told, and nothing is asked. */
+  loses(lost: boolean): void {
+    this.lost = lost;
     this.draw();
   }
 

@@ -9,6 +9,7 @@
 // own, with its own key. That `c2 web list` says the same is held at the Web
 // layer (`tests/web_list.rs`).
 import type { Page } from "@playwright/test";
+import { cut, watched } from "../attempts";
 import { choose, shows } from "../drawn";
 import { expect, test } from "../harness";
 import { cards, facts, passes, settings, when } from "../paired";
@@ -256,8 +257,9 @@ test("WREV-06 a browser that connects changes the list and shows no toast, and o
   await stranger.context().close();
 });
 
-test("WREV-05 once the connection is lost the list is the last that was told, and asks for nothing", async ({
+test("WREV-05 while the connection is lost the list is the last that was told, and asks for nothing", async ({
   page,
+  context,
   browser,
   web,
   clocks,
@@ -265,25 +267,44 @@ test("WREV-05 once the connection is lost the list is the last that was told, an
   browserName,
 }) => {
   const name = SUGGESTED[browserName];
+  await watched(page);
   await pair(page, web, clocks, used);
   const other = await another(browser, clocks);
   await pair(other, web, clocks, used);
   await settings(page, "Paired browsers");
-  const theirs = cards(page, name).last();
+  const theirs = page.locator("#browsers > li").nth(1);
   await theirs.locator(".card").click();
   await theirs.getByRole("button", { name: "Rename" }).click();
 
-  await page.clock.runFor(15_000);
+  // This browser loses its network, and its web view its connection.
+  await context.setOffline(true);
+  await cut(page);
   await expect(page.locator("#lost")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Pair a browser", exact: true })).toBeDisabled();
+  const pairs = page.getByRole("button", { name: "Pair a browser", exact: true });
+  await expect(pairs).toBeDisabled();
   await expect(theirs.getByRole("button", { name: "Revoke" })).toBeDisabled();
   await expect(theirs.getByRole("button", { name: "Save" })).toBeDisabled();
   // Enter in the name asks for nothing either.
   await theirs.getByRole("textbox", { name: "New name" }).fill("Other");
   await theirs.getByRole("textbox", { name: "New name" }).press("Enter");
-  await expect(page.locator("#browsers > li")).toHaveCount(2);
-  await passes(clocks, 8_000);
-  expect((await web.paired()).map((one) => one.name)).toEqual([name, name]);
   await expect(page.locator("#browsers")).toHaveCSS("opacity", "0.6");
+  // The other browser leaves meanwhile. The list here is the last that was told.
+  await other.goto("about:blank");
+  await passes(clocks, 8_000);
+  await expect(page.locator("#lost")).toBeVisible();
+  await expect(page.locator("#browsers-summary")).toHaveText("2 paired browsers, 2 connected");
+  expect((await web.paired()).map((one) => one.name)).toEqual([name, name]);
+
+  // Connected again, the list is the web monitor's, and everything can be asked for.
+  await context.setOffline(false);
+  await expect(page.locator("#lost")).toBeHidden();
+  await expect(page.locator("#browsers-summary")).toHaveText("2 paired browsers, 1 connected");
+  await expect(page.locator("#browsers")).toHaveCSS("opacity", "1");
+  await expect(pairs).toBeEnabled();
+  await expect(theirs.getByRole("button", { name: "Revoke" })).toBeEnabled();
+  // The name that was being typed is still there, and is saved now.
+  await theirs.getByRole("button", { name: "Save" }).click();
+  await expect(cards(page, "Other")).toHaveCount(1);
+  expect((await web.paired()).map((one) => one.name)).toEqual([name, "Other"]);
   await other.context().close();
 });

@@ -58,9 +58,9 @@ export class PairDialog {
     this.draw();
   }
 
-  /** The connection is lost: the dialog shows the last that was told, and nothing is asked. */
-  loses(): void {
-    this.lost = true;
+  /** The connection is `lost`, or there again. While it is lost the dialog shows the last that was told, and nothing is asked. */
+  loses(lost: boolean): void {
+    this.lost = lost;
     this.draw();
   }
 

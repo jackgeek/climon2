@@ -1519,13 +1519,16 @@ What a ticket that puts something over the session does:
   nothing more.
 - **Something small over the cells**, such as a toast
   ([#1399](https://github.com/jackgeek/climon2/issues/1399)), joins `over` in
-  `main.ts` beside `said.shown`, and calls `says` when it comes and when it
+  `web-view.ts` beside `said.shown`, and calls `says` when it comes and when it
   goes. What the page says of a paste (`said.ts`) does so.
 - **The lost-connection bar** ([A lost connection](#a-lost-connection)) needs
   nothing. While it shows, no report and no request can go, and the web
   monitor counts a web view that is away as covering its session. If a later
   ticket leaves it over the cells of a page that is connected, it joins
   `over`.
+- **A page that connects again** acknowledges nothing by that. It gives the
+  keyboard its place with `moved`, and a return that the user made while the
+  connection was lost is thrown away.
 - **A new way back to the session** from browsing the sessions calls
   `returns` in `view.ts`. Closing anything else calls `moved`.
 
@@ -2028,11 +2031,19 @@ While [the connection is lost](#a-lost-connection):
   that nothing can be approved or cancelled from this page now. Approve and
   Cancel are disabled. Closing it closes it on this page and cancels
   nothing: the lost-connection bar flashes. The pairing goes on at the web
-  monitor, and a web view of this browser that connects gets the dialog
-  again.
+  monitor.
 - Forget this browser still works: it deletes the key in this browser. The
   web monitor is not told, so the pairing page then says to revoke the
   browser where it is still listed.
+
+Once the page is connected again, the list is the web monitor's and its
+controls work. The dialog shows the pairing as it stands then: the code,
+the check number of a browser that entered it meanwhile, or nothing if the
+pairing ended. A request that was sent on the connection before is not
+answered on the new one, and nothing is said of it.
+
+After Forget this browser the page ends its connection and makes no other,
+until it is paired again or loaded again.
 
 What it does not defend:
 
@@ -2060,9 +2071,6 @@ What it does not do yet:
 - No browser registers a notification worker yet
   ([#1424](https://github.com/jackgeek/climon2/issues/1424)), so Forget
   this browser finds none to unregister.
-- The page does not connect again by itself
-  ([#1386](https://github.com/jackgeek/climon2/issues/1386)), so a dialog
-  that was open during a loss comes back when the page is loaded again.
 
 In `page/src/`, `paired.ts` holds what a card says, how a name is cleaned
 and what is said of an answer, and `browsers-panel.ts` draws the cards.
@@ -2077,13 +2085,14 @@ The page counts its connection lost when the socket closes, or when nothing
 has come on it for 15 seconds of the page's clock
 ([#1385](https://github.com/jackgeek/climon2/issues/1385)). From that moment
 the **lost-connection bar** lies over the top of the whole web view, over an
-open panel too.
+open panel too, and the page tries to connect again by itself
+([Connecting again](#connecting-again)).
 
 What the user sees:
 
 | Part | While the connection is lost |
 |---|---|
-| The bar | `Connection lost. Reconnecting...`, or the reason that the web monitor gave as it closed the socket: `The web monitor is restarting`, `The web monitor was stopped` or `This address is no longer served`. Then `last update` and the time of day at which the page was last sent anything. |
+| The bar | `Connection lost. Reconnecting...`, or the reason that the web monitor gave as it closed the socket: `The web monitor is restarting`, `The web monitor was stopped` or `This address is no longer served`. Then `last update` and the time of day at which the page was last sent anything, `Trying…` during an attempt, and the button **Retry now**. |
 | The session | It keeps its size and its place, and is read-only. The wheel, a finger and the scroll bar move through it, and so do the keys that move through [a history](#reading-a-session-that-ended-or-is-not-connected). A selection is copied as the browser copies. |
 | The sidebar | Hatched. |
 | The header, the strip, the rows of the large list and what the page said | Dimmed. The time is in the bar and nowhere else. |
@@ -2121,8 +2130,10 @@ What it promises:
   that moment and nothing blinks.
 - **The session's size stays.** The bar covers the top of the page and moves
   nothing. No other size is reported.
-- **The bar takes no click.** In a narrow window it covers buttons of the
-  header and the sidebar. They are used as before.
+- **The bar takes no click but on its own buttons.** In a narrow window it
+  covers buttons of the header and the sidebar. They are used as before: the
+  bar's buttons are in a line below them, and over no button that opens or
+  closes a panel.
 
 What it does not defend:
 
@@ -2137,7 +2148,7 @@ stale.
 
 How a later part of the page joins:
 
-- **It sends through the connection's `send`** in `main.ts`, as every part
+- **It sends through the connection's `send`** in `web-view.ts`, as every part
   does now. Then nothing of it is sent after a loss, whatever else it does.
 - **A button that asks the web monitor for something** is disabled while
   `Told.lost` is set, where the part draws it. A choice that is not a
@@ -2153,29 +2164,113 @@ How a later part of the page joins:
 
 What it does not do yet:
 
-- The page does not connect again by itself, though the bar says
-  `Reconnecting...`. Until
-  [#1386](https://github.com/jackgeek/climon2/issues/1386) the user loads the
-  page again. Retry now, Reload and `Trying…` come with it.
-- Every close code but the two of [Signing in](#signing-in) gets the bar.
-  What the page does for each, and the words for a web view that was
-  displaced or broke the protocol, is
-  [#1387](https://github.com/jackgeek/climon2/issues/1387).
-- A page that is loaded again is a page that was opened: it goes back to the
-  session it showed last as any does. What a page resumes when it connects
-  again by itself is
-  [#1388](https://github.com/jackgeek/climon2/issues/1388).
-- What is stale stays for as long as the page is open. It is emptied after
-  ten minutes with
+- What is stale stays for as long as the page is open and not connected. It
+  is emptied after ten minutes with
   [#1389](https://github.com/jackgeek/climon2/issues/1389).
-- A connection that is lost before the web view is first shown leaves an
-  empty page until #1386.
 - On a touch device the on-screen keyboard does not open in a session that
   is read-only, so nothing typed there is thrown away, and the bar does not
   flash for it.
 - A mouse report is thrown away without a flash.
 - In the phone layout the bar covers the top three rows or so of a live
-  session.
+  session, and about seven once it says more.
+
+### Connecting again
+
+A page whose connection is lost connects again by itself, without end
+([#1386](https://github.com/jackgeek/climon2/issues/1386)). So does a page
+that was not connected yet when its first attempt failed: it shows the bar
+and nothing else until it is connected.
+
+When it tries:
+
+| When | What the page does |
+|---|---|
+| The connection is lost | It tries at once. |
+| An attempt failed | It waits, then tries again: 1, 2, 4, 8, 16 and 30 seconds, then every 30 seconds. Each wait is up to 20% shorter or longer, so that many pages do not come back together. |
+| It was connected for 15 seconds | The waits start again from the beginning. After a shorter connection they go on where they were. |
+| An attempt has no answer | It is given up, and counts as failed, when the web monitor has not accepted it after 10 seconds, or has told the page nothing 10 seconds after it accepted it. |
+| The user presses **Retry now** | It tries at once, and the waits start again. |
+| The page is seen again, or the browser says that the network is back | The same. An attempt that was under way is given up for the new one. |
+
+There is one attempt at a time, whatever asks for it.
+
+A connection can be dead while the browser still calls it open, after a
+sleep above all. So a page that is seen again, that finds its clock jumped,
+or whose network is back asks its connection for a sign of life. If nothing
+has come for 15 seconds, the connection is given up at once. Otherwise the
+page sends one [`ping`](../../docs/for-humans/protocol/web-view/ping.md), and
+gives the connection up when no `pong` comes within 3 seconds.
+
+What the user sees:
+
+1. **Waiting and trying.** The view stays as it was, stale and to be read,
+   however many attempts fail. The bar keeps the last reason that the web
+   monitor gave.
+2. **After 30 seconds of failing** with the network up, the bar adds `Still
+   trying. If you reach the web monitor through a tunnel, reloading may ask
+   you to sign in again.` and the button **Reload**. The page never reloads
+   itself to connect again. While the browser says that the network is down
+   the bar does not say this, and the 30 seconds start anew when it is up.
+3. **Connected again.** The bar goes, and the view shows what the web monitor
+   says now. A panel that was open stays open. What was chosen on the page
+   during the loss, such as the size of the text, gives way to what the web
+   monitor has. The old picture of the session goes, and the terminal takes
+   input again with the first picture of the new connection.
+
+Tab reaches the bar's buttons from the view and from an open panel. A button
+that had the keyboard as the bar goes gives it to the open panel, or to the
+view.
+
+What it promises:
+
+- **Nothing of a lost connection comes to a new one.** Each connection has
+  parts of its own: the place that everything sent passes, its pastes, its
+  requests and its pictures. The new one lets nothing pass until the web
+  monitor has told the page its whole state. What the user does before then
+  is thrown away, and the bar flashes.
+- **An abandoned connection changes nothing.** The page stops listening to
+  it as it gives it up, and does not wait for it to close.
+- **Each connection signs in anew**, with a new challenge and the key that
+  the browser keeps ([Signing in](#signing-in)).
+- **A page that is signed out does not try.** One that the web monitor
+  refuses shows the pairing page, and one of another build reloads or says
+  so, and neither makes another attempt.
+
+What it does not promise:
+
+- A page that cannot be seen is slowed by its browser, some to one timer a
+  minute, and a phone may stop it. Its attempts are then late, and so is
+  what it notices of a dead connection. It catches up when it is seen again.
+
+In `page/src/`, `schedule.ts` holds the numbers and says how long each wait
+is. It is given its clock and its random number. `attempts.ts` makes one
+attempt after the other, `signin.ts` makes each one's socket and signs in,
+`connection.ts` asks for a sign of life, and `loss.ts` holds the bar's words
+from a loss until the page is connected. `web-view.ts` joins a connection to
+the view that is already there.
+
+What it does not do yet:
+
+- **The session is not shown again.** The page tells the web monitor that it
+  connected by itself, and which session it showed. The web monitor acts on
+  that with [#1388](https://github.com/jackgeek/climon2/issues/1388). Until
+  then the page shows no session once it is connected, and the user chooses
+  it again. Where neither the sidebar nor a panel shows, as on a phone, the
+  page opens its sessions list for that.
+- Every close code but the two of [Signing in](#signing-in) is followed by
+  attempts, those that will stop them included. What the page does for each,
+  Reconnect and the words for a web view that was displaced or broke the
+  protocol, is [#1387](https://github.com/jackgeek/climon2/issues/1387).
+- A page that never was connected says as it connects that its user opened it,
+  however long that took.
+- The bar hides more of the page than it leaves unusable. In the wide layout
+  the tabs of Settings are under it, and in a narrow window the header with
+  its buttons. The keyboard reaches them too.
+- Firefox closes the connection of a page that is being left or loaded again
+  a moment before the page is gone. The page then begins one more attempt,
+  which ends with it.
+- A web monitor that was started again with other settings has the page make
+  its view anew. An open panel closes then.
 
 ### Session rows and their search
 
@@ -2631,7 +2726,7 @@ The licences of the packages, the font and the icons are in
   the page's end of a connection, the order of the rows, that a session's
   text is drawn as text, what each command does to the layouts, which panel is
   open and what every open one does, what is a swipe, and when a size has
-  settled. `main.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
+  settled. `main.ts`, `web-view.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
   `delete-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
   which status items are cut and dropped, for WUI-07. `search.test.ts` holds
   the sessions half of WUI-06 at
@@ -2860,13 +2955,25 @@ The licences of the packages, the font and the icons are in
   says, that its words are written once, how long it flashes, that the
   session keeps its room and its rows and is scrolled and copied, that the
   bar lies over the sessions list and over Settings, and that nothing is
-  sent, a preference included. Where WLOSS-03 says "then reconnect" the page is loaded
-  again, until [#1386](https://github.com/jackgeek/climon2/issues/1386). Not
+  sent, a preference included. After it the page connects again by itself. Not
   held yet, because the parts are not built: a tap on a key of the key row
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)), copying an open
   snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)) and toasts. `page/tests/loss.test.ts`,
   `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
   page's side without a browser.
+- `crates/climon2-web/page/tests/attempts.test.ts` and `schedule.test.ts`
+  hold the Contract layer of WLOSS-06, on a clock and a random number of the
+  test's: each delay and both ends of its spread, 14.999 and 15 seconds
+  connected, and an attempt with no answer. They hold the page's side of
+  WLOSS-07 to WLOSS-09 too, and that there is one attempt at a time.
+- `crates/climon2-e2e/browser/tests/reconnect.spec.ts` holds the Page layer
+  of WLOSS-01, WLOSS-06, WLOSS-07 and WLOSS-09 in Chromium, and of WLOSS-08
+  in the three browsers, with a real web monitor that is stopped, or held so
+  that it reads and answers nothing. It also holds a page that was never
+  connected, and the bar's buttons with the pointer and the keyboard, over a
+  panel and at thirteen widths. **What is simulated:** no headless browser
+  hides a page or sleeps. The test tells the page that it is seen again, and
+  a sleep is a jump of the page's clock. The page's random number is fixed.
 - `crates/climon2-e2e/browser/tests/widths.spec.ts` holds the Page layer of
   WREQ-19 in Chromium. The page and the monitor library's model, run by the
   test tool `climon2-page-model`, are given one table of characters. The
@@ -2981,15 +3088,17 @@ The licences of the packages, the font and the icons are in
   the test's clocks; a press that began before the check number was drawn
   approves nobody, and no button moves, in both layouts. For WSIGN-08 the
   web view that started the pairing loses its connection, the code is
-  entered 100 seconds later, the dialog returns in another web view of the
-  same browser and in the first once it is loaded again, and another paired
-  browser's web view holds neither the code nor the check number; a pairing
+  entered 100 seconds later, the dialog returns with the check number in
+  that web view once it has connected again and in another web view of the
+  same browser, and another paired browser's web view holds neither the
+  code nor the check number; a pairing
   whose browser was away five minutes is cancelled, with the new browser
   still waiting a millisecond before. `page/tests/admitting.test.ts` holds
   the dialog's logic.
 - `crates/climon2-e2e/browser/tests/forget.spec.ts` holds the Page layer of
   WSIGN-13 in Chromium, Firefox and WebKit: a browser revoked while its
-  page was lost keeps its key through the refusal, a refused code and a
+  page was lost keeps its key through the refusal that meets it as it
+  connects again, a refused code and a
   cancelled pairing; Forget this browser deletes it and unregisters the
   notification worker, on the pairing page, in both tabs of Settings and
   during a loss; and a completed pairing keeps a new key. The browser's
