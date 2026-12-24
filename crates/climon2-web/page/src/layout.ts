@@ -154,8 +154,7 @@ export class Layout {
 
   /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
   chose(): Place {
-    this.panels.close();
-    return this.home;
+    return this.panels.close() ? this.home : "session";
   }
 
   /** The user drags the sidebar's edge, which is at `width` now. */

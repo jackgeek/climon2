@@ -166,10 +166,10 @@ test("the panels of one sheet are its tabs", () => {
   expect(mine.panel).toBeUndefined();
 });
 
-test("a session that is chosen gets the keyboard, but not on a touch device", () => {
+test("a session that is chosen gets the keyboard, but not from a panel on a touch device", () => {
   for (const touch of [false, true]) {
     const { mine } = layout({}, true, touch);
-    expect(mine.chose()).toBe(touch ? "rest" : "session");
+    expect(mine.chose()).toBe("session");
     mine.open("sessions", true);
     expect(mine.chose()).toBe(touch ? "rest" : "session");
     expect(mine.panel).toBeUndefined();

@@ -1521,9 +1521,10 @@ What it promises:
 - **A tap outside the sheet closes it and does nothing else.** No key, click
   or selection reaches the session. The Close button and `Escape` do the same.
 - **The on-screen keyboard comes up only when asked for.** On a touch device,
-  opening or closing the sheet and choosing a session leave the keyboard
-  focus on something that takes no text. A tap on the session, on a field or
-  on the strip's keyboard button brings the keyboard up. On any other device
+  opening or closing the sheet and choosing a session in it leave the
+  keyboard focus on something that takes no text. A tap on the session, on a
+  field, on a row of the wide layout's sidebar or on the strip's keyboard
+  button brings the keyboard up. On any other device
   the search has the keyboard at once, and the session has it again when the
   sheet closes.
 - **The session has the room that is really there.** The page reads from the
