@@ -110,6 +110,36 @@ export type Result = {
 /** The part `number` of the request `id` came, and every one before it. */
 export type PartAck = { type: "part_ack"; id: number; number: number };
 
+/** One paired browser at one address. Its name is text that a browser supplied. */
+export type Browser = {
+  /** Its browser ID. */
+  id: string;
+  name: string;
+  /** The address it was paired at. */
+  address: string;
+  /** When it was paired, in seconds since the Unix epoch, as is the next. */
+  paired: number;
+  last_used: number;
+  /** How many web views it has now. */
+  views: number;
+  /** When the earliest of them connected, in seconds since the Unix epoch. Null when it has none. */
+  since: number | null;
+};
+
+/** Every paired browser, in the order they were paired. The passkeys are #1363's. */
+export type Browsers = { type: "browsers"; browsers: Browser[] };
+
+/** A pairing of another browser that this paired browser started: its code, or the browser that entered it. */
+export type Invited =
+  | { state: "code"; address: string; code: string; expires_ms: number }
+  | { state: "check"; address: string; check_number: string; suggested_name: string };
+
+/** The pairing that this paired browser started, as it stands now. Null when none is under way. */
+export type Pairing = { type: "pairing"; pairing: Invited | null };
+
+/** A brief message for this web view alone, as plain text. */
+export type Notice = { type: "notice"; text: string };
+
 /** What the web monitor sends after `hello`. */
 export type Message =
   | Setup
@@ -121,10 +151,9 @@ export type Message =
   | PartAck
   | { type: "input_discarded" }
   | Preferences
-  // What the page does with these three comes with the tabs of Settings that show them (#1360).
-  | { type: "browsers" }
-  | { type: "pairing" }
-  | { type: "notice" }
+  | Browsers
+  | Pairing
+  | Notice
   | { type: "ping" }
   | { type: "pong" };
 
