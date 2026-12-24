@@ -71,7 +71,7 @@ type Link = {
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
-  news: Pick<Told, "rows" | "selection" | "incomplete" | "pairing">;
+  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "pairing">;
   setup: Setup;
   /** The requests about the paired browsers and a pairing that wait for their result. Their numbers are this connection's. */
   answers: Answers;
@@ -105,6 +105,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     rows: undefined,
     selection: undefined,
     back: false,
+    starting: null,
     incomplete: null,
     lost: false,
     pairing: false,
@@ -175,7 +176,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       showing: new Showing(send, screen, pasting, told.lost),
       rows: new Rows(),
       // The dialog of a pairing stays as it is until this connection says how the pairing stands.
-      news: { rows: undefined, selection: undefined, incomplete: null, pairing: told.pairing },
+      news: { rows: undefined, selection: undefined, starting: null, incomplete: null, pairing: told.pairing },
       answers: new Answers(),
       browsers: undefined,
       pairing: undefined,
@@ -337,6 +338,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         news.rows = link.rows.listed();
         break;
       case "monitor":
+        news.starting = message.starting;
         news.incomplete = message.discovery_error;
         break;
       case "selection":

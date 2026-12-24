@@ -1622,6 +1622,30 @@ What it does not do yet:
   none of the history in the page it stays there until the session has a row
   to scroll back to.
 
+### Where there is no session to draw
+
+The page says so in the terminal monitor's words
+([#1374](https://github.com/jackgeek/climon2/issues/1374);
+`page/src/vacant.ts`), in both layouts, and the header or the strip has no
+control text then:
+
+| State | In the session's place |
+|---|---|
+| The monitor starts | `Connecting to 3 sessions (1 ready)` |
+| No sessions | `No sessions to show.` |
+| Sessions, and none selected | `No session selected.` |
+| A session that is not connected and has no history | `No terminal content is available.`, and under it its status and what is done to reach it again, such as `Disconnected · Reconnecting...` |
+
+With none selected, a list that may lack sessions has a second line,
+`Discovery incomplete: <why>`; with one selected the header has it. The
+sessions list says the first two and that line too, because it lies over most
+of the session's place on a phone, where the page opens on it. There is
+nothing to press in that place: the ways to the sessions are beside it.
+
+What it does not do yet: the terminal monitor also says
+`Discovery incomplete: some sessions are still starting` once its start has
+ended without them. The web monitor does not send that.
+
 ### Reading a session that ended or is not connected
 
 A banner across the top says what the history is of and whether the web
@@ -2623,6 +2647,25 @@ session will resume it
 ([#1417](https://github.com/jackgeek/climon2/issues/1417)); neither exists
 yet.
 
+### A page that cannot draw
+
+An error that the page's script did not catch while it shows a web view leaves
+a page whose picture may be wrong and stays wrong
+([#1374](https://github.com/jackgeek/climon2/issues/1374);
+`page/src/failing.ts`). The page then takes everything of the web view out of
+the document, ends its connection, and says `This page cannot draw.` with a
+Reload button, which has the keyboard. It does not reload or connect by
+itself, however long it is left. For the web monitor it is a page whose
+connection was lost, so its session is free
+[after 15 seconds](#showing-a-session). Nothing else is
+affected: no other page and no session is told.
+
+An error of another script, such as a browser extension's, and a notice of
+the browser's that holds no error, do not count. Before the page has signed
+in, and once it shows the pairing page again, there is no web view and nothing
+counts. The page draws with elements alone and asks for no graphics context,
+so there is none for a browser to take from it.
+
 ## What it promises, and what it does not
 
 - It listens on loopback only, and no setting names another address.
@@ -3195,6 +3238,20 @@ The licences of the packages, the font and the icons are in
   history lies between the banner and the status strip of a phone and under a
   sheet, is held in Chromium. `page/tests/retained.test.ts`, `page/tests/showing.test.ts` and
   `page/tests/emulator.test.ts` hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/states.spec.ts` holds WSEL-10 in the
+  three browsers. A page that a test feeds goes through every state of the
+  table of monitor states in both layouts, with the words, the header or
+  strip and the buttons of each, and by the keyboard. A page of a real web
+  monitor from which the browser's means to draw rows are taken says that it
+  cannot draw, keeps nothing of its session, opens no socket and does not
+  reload in eleven minutes of the test's clock, while a second page shows and
+  types into another session; its own session is let go of, and Reload brings
+  it back. So does a page that cannot draw its lists, put the terminal on the
+  page or make its view at all. In Chromium every button of the page is
+  pressed, and what that sends is of the protocol's messages, none of which
+  stops the web monitor. `page/tests/vacant.test.ts`,
+  `page/tests/failing.test.ts` and `page/tests/header.test.ts` hold the same
+  in the page's logic. The bar of a lost connection is `loss.spec.ts`'s.
 - `crates/climon2-e2e/browser/tests/revoked.spec.ts` holds the Page layer
   of WREV-01 in Chromium, Firefox and WebKit, as far as the page is built. A
   real browser pairs and lists a session; `c2 web revoke` then revokes it
@@ -3488,6 +3545,7 @@ scenario say `supplement` there instead of a layer.
 | WSEL-04 and WSEL-06 (supplement, #1369), in the crate, on a clock the test moves and against a monitor library the test plays: the line of a lost connection is kept for 14.999 seconds and gone at 15, counted from the turn that found it lost; a silent web view's wait begins when it is given up; a web view that was closed has none; a revoked pairing ends its own wait and no other; a line nothing is kept for is let go; no more than 16 are kept; a web view that is away is reported covered, unfocused and without a size, is sent no screen and has its choice ended; it parts at once when it holds no session or loses it; the web view left says its size anew | `wsel_04_a_lost_connection_keeps_its_line_for_15_seconds_and_no_longer`, `wsel_04_the_grace_of_a_silent_web_view_begins_when_it_is_given_up`, `wsel_04_a_web_view_that_was_closed_has_no_grace`, `wsel_04_a_revoked_pairing_ends_its_grace_at_once`, `a_line_that_nothing_is_kept_for_is_let_go`, `wsel_04_no_more_lines_are_kept_than_there_may_be_web_views` (`src/views/lingering.rs`), `wsel_04_a_web_view_that_is_away_keeps_its_session_and_sends_it_nothing`, `wsel_04_the_web_view_a_session_goes_back_to_is_told_and_shown_it`, `wsel_04_a_session_goes_back_at_once_when_its_holder_switches_away`, `wsel_04_a_web_view_that_holds_no_session_has_no_grace`, `wsel_04_a_web_view_that_loses_its_session_while_away_parts_at_once`, `wsel_04_a_choice_that_waited_is_over_once_its_web_view_is_away`, `wsel_06_with_every_web_view_gone_no_holder_is_left` (`src/library/grace.rs`), `wsel_04_a_web_view_that_is_away_is_sent_nothing_and_named_until_it_is_gone`, `a_web_view_that_was_forgotten_is_named_no_more` (`src/showing/away.rs`) |
 | WSEL-08 Web, with three web views of different sizes on one session of a real daemon: the session fails, and all three read all of its history at the size it has under `Failed (exit 2) · read-only history`, the one that showed it without a new `show`; keys, mouse reports, a paste, another size, a second choice and Take control there change nothing and reach no program; the connection is lost and mended, and meanwhile all three read it, after which the web view that had the session has it back by itself and the two others show the take control screen until one asks for it; the daemon is killed, and the history stays under `Session no longer exists`, also for a web view that comes later; the session ends while its web view is away, while it is behind and while it is too large; a history larger than `web.limits.show_bytes` is cut to it, says so, and comes no faster than it is acknowledged. Its Page layer is `browser/tests/history.spec.ts`, above | `wsel_08_three_web_views_read_a_finished_session_at_once`, `wsel_08_a_session_that_comes_back_goes_to_the_web_view_that_had_it_alone`, `wsel_08_the_history_of_a_session_that_is_gone_stays`, `wsel_08_a_session_that_ends_while_its_web_view_is_away_is_read_in_the_other`, `wsel_08_a_large_history_is_held_to_the_limits_in_every_web_view`, `wsel_08_a_finished_session_whose_screen_is_too_large_says_so_everywhere` (`climon2-e2e/tests/web_history.rs`) |
 | WSEL-08 (supplement, #1372), in the crate, against a monitor library the test plays: the banner of each state, a retry under way among them; a `show` of history at the size it has, whatever the web view reports; a picture that was followed to the end stays, with what turns its mouse and cursor off after it, once; no input is taken on it; a web view that is behind, has no room left, is too large, is away or has no size; a history chosen again is read on; a reconnect takes it from every web view and gives a reader nothing; a session that is listed no longer | `wsel_08_the_banner_says_the_status_and_what_happens_next`, `wsel_08_each_web_view_is_shown_history_at_the_size_it_has`, `wsel_08_a_picture_that_followed_its_session_to_the_end_stays`, `wsel_08_nothing_typed_on_history_reaches_a_session`, `wsel_08_a_web_view_that_is_behind_is_shown_the_history_once_it_draws_again`, `wsel_08_a_queue_with_no_room_at_the_end_is_made_anew`, `wsel_08_a_history_whose_screen_is_too_large_says_so`, `wsel_08_a_history_that_is_chosen_again_is_read_on`, `wsel_08_a_reconnect_takes_the_history_from_every_web_view`, `wsel_08_a_web_view_that_is_away_is_shown_nothing`, `a_live_session_that_is_chosen_again_begins_anew`, `a_picture_that_the_end_replaced_is_made_anew`, `a_history_goes_with_the_row_of_its_session`, `a_web_view_without_a_size_is_shown_no_history` (`src/library/history.rs`) |
+| WSEL-10 (supplement, #1374), in the crate: what is said of a session that is not connected and has no history, with what is done to reach it again; the types of message that a web view may send are a closed list, and none of them stops the web monitor. Its Page layer is `browser/tests/states.spec.ts`, above | `a_sessions_shape_is_what_its_canvas_shows` (`src/library/stepped.rs`), `the_types_that_are_read_are_known` (`src/hello.rs`) |
 | WSEL-02 Web, two web views on one session: the one on the take control screen is hidden, loses and gets the focus, opens and closes a panel, has a row highlighted, scrolls and is typed at, and takes nothing; its session is a forgotten relay's, and it goes to the one beside it, which it does not take either; nothing typed reaches a session and the attention stays. A deletion by a web view is WSEL-11 | `wsel_02_nothing_but_a_deliberate_act_takes_a_session` (`climon2-e2e/tests/web_viewing.rs`) |
 | WSEL-07 Web, with a program that asked to be told of the focus: covered, glanced at, hidden, without the focus and scrolled back, the session stays controlled, its program hears that the focus went and that it came back, and attention stays until `session_acknowledge`, which waits for the session to be viewed; a choice, one made in a panel too, and Take control acknowledge once the session is drawn; a panel that opens first ends that; the take control screen and a page that is loaded again acknowledge nothing | `wsel_07_a_session_is_viewed_only_uncovered_and_acknowledged_only_by_an_act`, `wsel_07_a_choice_and_take_control_acknowledge_once_the_session_is_viewed` (`climon2-e2e/tests/web_viewing.rs`) |
 | WSEL-07 (supplement, #1371), in the crate, against a monitor library the test plays: a choice made in a panel is not covered by it, and a panel after it covers it; `session_acknowledge` is for the selected session alone | `wsel_07_a_choice_made_in_a_panel_is_not_covered_by_it`, `wsel_07_attention_is_acknowledged_for_the_selected_session_alone` |

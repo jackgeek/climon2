@@ -9,6 +9,7 @@ What a web view shows. See the
 [#1339](https://github.com/jackgeek/climon2/issues/1339),
 [#1369](https://github.com/jackgeek/climon2/issues/1369),
 [#1372](https://github.com/jackgeek/climon2/issues/1372),
+[#1374](https://github.com/jackgeek/climon2/issues/1374),
 [#1381](https://github.com/jackgeek/climon2/issues/1381)). The web view draws
 a session only for `live` and `history`, after a [`show`](show.md). For `placeholder` it shows the take control screen
 ([#1368](https://github.com/jackgeek/climon2/issues/1368)).**
@@ -75,6 +76,15 @@ exactly these fields:
   with another `view`, and shows nothing of the history from then on. The web
   view that held the session when it was lost gets `live`, and any other gets
   `placeholder`. Having read the history gives no claim to the session.
+- `empty` is a session that is not connected and of which nothing was kept,
+  such as one that still starts. Its `control` is null, and its `message` says
+  how it stands and what is done to reach it again: the banner's words without
+  `· read-only history`, such as `Starting`, or
+  `Unavailable · Not reconnecting: <why>`. The web view shows
+  `No terminal content is available.` with `message` under it.
+- For `none` the web view says what [`monitor`](monitor.md) and
+  [`sessions`](sessions.md) tell: how far the monitor's start has come, or that
+  there are no sessions to show, or that none is selected.
 - For the `view` `too_large` the `message` is
   `This session's screen is too large to show here`. The web view shows it and
   nothing of the session, and what the user types there reaches no session.

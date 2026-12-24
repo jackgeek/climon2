@@ -265,7 +265,7 @@ impl Sessions for Stepped {
             return Standing::default();
         };
         let shape = history::banner(&session).map_or_else(
-            || Shape::of(session.control, &session.canvas),
+            || Shape::of(session.control, session.state, &session.canvas),
             Shape::History,
         );
         let authority = self.monitor.authority_for(holder);
@@ -291,7 +291,8 @@ pub(super) enum Shape {
     /// What was kept of a session that is not connected or that ended,
     /// under this banner.
     History(String),
-    /// No terminal content, and what its row says.
+    /// No terminal content, what its row says, and what is done to reach
+    /// it again.
     Nothing(String),
 }
 
@@ -328,13 +329,15 @@ fn word(control: Control) -> Option<&'static str> {
 }
 
 impl Shape {
-    /// The shape of a session that shows no history, that the library
-    /// labels `control` and whose canvas is `canvas`: its own screen, live
-    /// or not there yet, where nothing is said in its place.
-    pub(super) fn of(control: &str, canvas: &Canvas<'_>) -> Self {
+    /// The shape of a session in `state` that shows no history, that the
+    /// library labels `control` and whose canvas is `canvas`: its own
+    /// screen, live or not there yet, where nothing is said in its place.
+    pub(super) fn of(control: &str, state: library::SessionState, canvas: &Canvas<'_>) -> Self {
         match canvas {
             Canvas::Placeholder(says) => Self::Placeholder(*says),
-            Canvas::NoContent(status, _) => Self::Nothing((*status).to_owned()),
+            Canvas::NoContent(status, recovery) => {
+                Self::Nothing(history::stands(state, status, *recovery))
+            }
             _ => Self::Screen(labelled(control)),
         }
     }
@@ -749,19 +752,43 @@ pub(super) mod tests {
     /// content, with what its row says.
     #[test]
     fn a_sessions_shape_is_what_its_canvas_shows() {
+        use library::{Recovery, SessionState};
+        let of = |control, canvas| Shape::of(control, SessionState::Starting, &canvas);
         for says in [Placeholder::TakenOver, Placeholder::NotControlled] {
             let placeholder = Canvas::Placeholder(says);
-            assert_eq!(
-                Shape::of("Not controlling", &placeholder),
-                Shape::Placeholder(says)
-            );
+            assert_eq!(of("Not controlling", placeholder), Shape::Placeholder(says));
         }
-        let nothing = Shape::Nothing("Starting".to_owned());
-        let starting = Canvas::NoContent("Starting", None);
-        assert_eq!(Shape::of("Not controlling", &starting), nothing);
         let acquiring = Shape::Screen(Some(Control::Acquiring));
-        assert_eq!(Shape::of("Acquiring", &Canvas::Nothing), acquiring);
-        assert_eq!(Shape::of("", &Canvas::Nothing), Shape::Screen(None));
+        assert_eq!(of("Acquiring", Canvas::Nothing), acquiring);
+        assert_eq!(of("", Canvas::Nothing), Shape::Screen(None));
+        // WSEL-10 (supplement): what is done to reach it again is said too.
+        let retrying = Recovery::Retrying("Connection refused".to_owned());
+        let rejected = Recovery::Rejected("Incompatible release".to_owned());
+        for (state, status, recovery, says) in [
+            (SessionState::Starting, "Starting", None, "Starting"),
+            (
+                SessionState::Starting,
+                "Starting",
+                Some(&retrying),
+                "Disconnected · Reconnecting...",
+            ),
+            (
+                SessionState::Unavailable,
+                "Unavailable",
+                Some(&rejected),
+                "Unavailable · Not reconnecting: Incompatible release",
+            ),
+            (
+                SessionState::Disconnected,
+                "Disconnected",
+                Some(&Recovery::Gone),
+                "Session no longer exists",
+            ),
+        ] {
+            let nothing = Canvas::NoContent(status, recovery);
+            let shape = Shape::of("Not controlling", state, &nothing);
+            assert_eq!(shape, Shape::Nothing(says.to_owned()));
+        }
     }
 
     /// A save is answered once, whichever session its web view selected:

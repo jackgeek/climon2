@@ -34,6 +34,8 @@ export class LargeList {
   private readonly browsing = new Browsing();
   private readonly query = new Query(this.field);
   private selected: string | null = null;
+  /** What is said of the sessions that the rows lack. */
+  private lacks = "";
   /** Whether its rows are those of the phone layout, of two lines as in the sidebar. */
   private compact = false;
 
@@ -83,9 +85,10 @@ export class LargeList {
     this.shows(true);
   }
 
-  /** The sessions are `rows` now, of which `selected` is selected. */
-  told(rows: Row[], selected: string | null): void {
+  /** The sessions are `rows` now, of which `selected` is selected, and `lacks` says what they lack. */
+  told(rows: Row[], selected: string | null, lacks: string): void {
     this.selected = selected;
+    this.lacks = lacks;
     this.browsing.told(rows);
     this.shows();
   }
@@ -104,6 +107,7 @@ export class LargeList {
   /** The list is closed, and discards what it holds. */
   close(): void {
     this.selected = null;
+    this.lacks = "";
     this.query.clear();
     this.browsing.close();
     this.shows();
@@ -120,7 +124,7 @@ export class LargeList {
       ? `Search is limited to ${LIMIT} bytes`
       : none
         ? "No session matches"
-        : "";
+        : this.lacks;
     const row = listed.find(({ session }) => session === highlighted);
     element("annotations").hidden = !row;
     element("annotated-name").textContent = row ? (row.name ?? "Unnamed") : "";

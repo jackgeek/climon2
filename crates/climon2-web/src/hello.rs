@@ -388,6 +388,15 @@ pub(crate) mod tests {
         for kind in ["sign_in", "attention_jump", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
+        // WSEL-10 (supplement): there is no other, so none that stops the
+        // web monitor. A message of an unknown type names those there are.
+        let unknown = serde_json::from_str::<Message>(r#"{"type":"stop"}"#).unwrap_err();
+        let unknown = unknown.to_string();
+        let mut known: Vec<_> = unknown.split('`').skip(3).step_by(2).collect();
+        let mut read = read.to_vec();
+        known.sort_unstable();
+        read.sort_unstable();
+        assert_eq!(known, read, "{unknown}");
     }
 
     /// The protocol's own example of a `hello` is read as it says, and so

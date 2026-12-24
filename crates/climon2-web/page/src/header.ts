@@ -3,6 +3,7 @@
 import type { Kind } from "./fit";
 import type { Preferences, Row, Selection } from "./messages";
 import { full } from "./rows";
+import { incompletely } from "./vacant";
 
 /** The words of each control state of the web view protocol. */
 const CONTROL: Record<string, string | undefined> = {
@@ -46,7 +47,7 @@ function worded(selection: Selection | undefined): string {
 }
 
 /** What the web view draws with the web monitor's words in the session's place or over it. */
-const INSTEAD = ["placeholder", "too_large", "history"];
+const INSTEAD = ["placeholder", "too_large", "history", "empty"];
 
 /** What is wrong with the selected session, if something is: first that a Delete of it failed. */
 function wrong({ row, selection }: Facts): string | null | undefined {
@@ -56,11 +57,16 @@ function wrong({ row, selection }: Facts): string | null | undefined {
 /**
  * What the web monitor says is wrong with the session of `selection`, if
  * something is. What is said in the place of a session is said there: that it
- * is shown elsewhere, with which nothing is wrong, that it is too large, or
- * what its history is of.
+ * is shown elsewhere, with which nothing is wrong, that it is too large,
+ * what its history is of, or that it has no content.
  */
 function told(selection: Selection | undefined): string | null | undefined {
   return INSTEAD.includes(String(selection?.view)) ? null : selection?.message;
+}
+
+/** What is wrong with the list, if something is. With no session selected it is said in the place of one (vacant.ts). */
+function lacking({ selection, incomplete }: Facts): string | null {
+  return selection?.view === "none" ? null : incompletely(incomplete);
 }
 
 /**
@@ -68,7 +74,7 @@ function told(selection: Selection | undefined): string | null | undefined {
  * hint of the palette comes with the palette (#1396).
  */
 export function header(facts: Facts): Texts {
-  const { row, selection, back, mode, incomplete } = facts;
+  const { row, selection, back, mode } = facts;
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
   return {
     label,
@@ -76,7 +82,7 @@ export function header(facts: Facts): Texts {
     control: controlled(selection, back),
     key_mode: MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.
-    error: wrong(facts) ?? incomplete ?? "",
+    error: wrong(facts) ?? lacking(facts) ?? "",
     links: "",
     palette_hint: "",
   };

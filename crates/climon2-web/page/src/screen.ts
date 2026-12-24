@@ -20,7 +20,7 @@ export type Opened = {
  * Opens the terminal of `emulator` in `host` once the page has its font, by
  * which cells are measured, and gives `fits` what fits there, then and
  * whenever `host` changes its size. `ready` is told when the terminal is
- * there.
+ * there. One that cannot be opened is an error of the page's (failing.ts).
  */
 export function opened(
   host: HTMLElement,
@@ -38,7 +38,7 @@ export function opened(
   const fonts = [400, 700].map((weight) =>
     document.fonts.load(`${weight} ${terminal.options.fontSize}px ${FONT}`),
   );
-  void Promise.allSettled(fonts).then(() => {
+  const opens = () => {
     if (!discarded) {
       terminal.open(host);
       deaf = heard(host, emulator);
@@ -47,7 +47,8 @@ export function opened(
       // It says the size at once, and then each new one.
       sized.observe(host);
     }
-  });
+  };
+  void Promise.allSettled(fonts).then(opens).catch(reportError);
   return {
     measures: () => measures(),
     close() {

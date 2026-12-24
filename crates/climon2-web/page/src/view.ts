@@ -26,6 +26,7 @@ import { Strip } from "./strip";
 import { TakeControl } from "./take";
 import { tooLarge } from "./too-large";
 import { uncovered } from "./uncovered";
+import { type Known, unlisted, vacant } from "./vacant";
 import { type Between, returned, watched } from "./viewing";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
@@ -64,14 +65,9 @@ const FONTS = [
 ];
 
 /** What the web monitor told that the view shows. */
-export type Told = {
-  /** The sessions in the monitor's order, once it has listed them. */
-  rows: Row[] | undefined;
-  selection: Selection | undefined;
+export type Told = Known & {
   /** Whether the user is scrolled back in the session's history. */
   back: boolean;
-  /** Why the monitor's latest look for sessions was incomplete, if it was. */
-  incomplete: string | null;
   /** Whether the connection is lost: then this is the last that was told, and nothing is asked. */
   lost: boolean;
   /** Whether a pairing of another browser that this browser started is under way: its dialog is open then. */
@@ -186,7 +182,8 @@ export class View {
     while (this.layout.close()) {
       // Each panel holds something of a session's.
     }
-    this.told = { ...this.told, rows: undefined, selection: undefined, back: false, incomplete: null, pairing: false };
+    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null };
+    this.told = { ...this.told, ...nothing, back: false, pairing: false };
     this.draw();
     settings(undefined);
     element("view").hidden = true;
@@ -267,7 +264,7 @@ export class View {
       refuge: element("sessions"),
     });
     if (panels.has("sessions")) {
-      this.list.told(this.rows, selected);
+      this.list.told(this.rows, selected, unlisted(this.told));
     } else {
       this.list.close();
     }
@@ -282,6 +279,12 @@ export class View {
     const refused = tooLarge(selection);
     element("too-large").hidden = !refused;
     element("too-large-says").textContent = refused?.says ?? "";
+    const nothing = vacant(this.told).join("\n");
+    element("vacant").hidden = nothing === "";
+    // Written anew, the same words would be read out again.
+    if (element("vacant-says").textContent !== nothing) {
+      element("vacant-says").textContent = nothing;
+    }
   }
 
   /** Draws the session's text at the size that this layout has, and the buttons that change it. */

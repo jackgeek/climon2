@@ -501,7 +501,7 @@ A page that connects again by itself comes back to `session`:
 | `live` | The live terminal. This is the [holding web view](../../../../GLOSSARY.md#web-monitor). |
 | `history` | Retained history, read-only, in any number of web views at once. `message` is its banner, which says whether it reconnects. |
 | `placeholder` | Controlled elsewhere, or held by another web view. No session content. |
-| `empty` | No terminal content is available. |
+| `empty` | No terminal content is available. `message` is how the session stands. |
 | `too_large` | The screen alone is larger than the web view's limit. `message` says so. No session content. |
 
 `control` is `controlling`, `not_controlling`, `acquiring`, `restoring`,

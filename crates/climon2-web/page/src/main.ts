@@ -21,6 +21,7 @@ import { Attempts } from "./attempts";
 import { Bar } from "./bar";
 import type { Live, Wire } from "./connection";
 import { credential, made } from "./credential";
+import { Failing } from "./failing";
 import { forget, removed, withdrawn } from "./foreign";
 import { forgotten } from "./forgetting";
 import { Once, scanned } from "./link";
@@ -52,11 +53,17 @@ const bar = new Bar({
   more: element("lost-more"),
   view: element("view"),
 });
+/** What ends the page once it cannot draw. It is there before anything is drawn. */
+let fails = () => {};
+/** Whether the page can draw. */
+const failing = new Failing(import.meta.url, () => fails());
+window.addEventListener("error", (event) => failing.seen(event));
 /** The web view, once the page has signed in and until the browser is signed out. */
 let shown: WebView | undefined;
 
 /** Discards the web view, with everything it holds, and the bar. */
 function discard(): void {
+  failing.draws(false);
   shown?.close();
   shown = undefined;
   outage.over();
@@ -72,8 +79,34 @@ function discard(): void {
  */
 export function signedIn(wire: Wire, forgets: (revoke: () => void) => void = () => {}): Live {
   element("pairing").hidden = true;
-  shown ??= webView({ bar, outage, violations, forgets });
-  return shown.begins(wire);
+  failing.draws(true);
+  try {
+    shown ??= webView({ bar, outage, violations, forgets });
+    return shown.begins(wire);
+  } catch (error) {
+    // What signs the page in waits for it, and the browser would not tell of it.
+    reportError(error);
+    throw error;
+  }
+}
+
+/**
+ * The page cannot draw: it says so and offers Reload, takes no more input,
+ * and leaves nothing of a session in the document. `stops` ends its
+ * connection for good, so for the web monitor it is a page that was lost.
+ * The page never loads itself again: what failed may fail each time.
+ */
+function broken(stops: () => void): void {
+  element("pairing").hidden = true;
+  element("cannot-draw").hidden = false;
+  element("draw-again").focus();
+  try {
+    shown?.close();
+  } finally {
+    // What could not draw may not be able to clear itself either.
+    element("view").remove();
+    stops();
+  }
 }
 
 /** The page's attempts to be connected, which hear of the browser what may bring another. */
@@ -126,7 +159,9 @@ function page(): Page {
   const reload = () => location.reload();
   element("reload").addEventListener("click", reload);
   element("lost-reload").addEventListener("click", reload);
+  element("draw-again").addEventListener("click", reload);
   const connecting = attempts();
+  fails = () => broken(() => connecting.stops());
   const versions = new Versions({ storage: () => sessionStorage, reload, stop });
   let pairing: Pairing;
   // Whether the browser keeps a key that the web monitor refused.

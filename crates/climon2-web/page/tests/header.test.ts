@@ -10,6 +10,9 @@ function selection(rest: Partial<Selection> = {}): Selection {
 
 const NOTHING: Facts = { row: undefined, selection: undefined, back: false, mode: "direct", incomplete: null };
 
+/** What is wrong with a list for which the web monitor says `cannot read the sessions`. */
+const LATE = "Discovery incomplete: cannot read the sessions";
+
 /** The two items that say nothing until #1408 and #1396. */
 const NONE = { links: "", palette_hint: "" };
 
@@ -61,7 +64,7 @@ test("a live session that is scrolled back says so in place of its control state
 test("what is wrong with the session comes before what is wrong with the list", () => {
   const incomplete = "cannot read the sessions";
   const lost = selection({ message: "Connection lost" });
-  expect(header({ ...NOTHING, selection: selection(), incomplete }).error).toBe(incomplete);
+  expect(header({ ...NOTHING, selection: selection(), incomplete }).error).toBe(LATE);
   expect(header({ ...NOTHING, selection: lost, incomplete }).error).toBe("Connection lost");
   expect(header({ ...NOTHING, selection: lost }).error).toBe("Connection lost");
 });
@@ -80,7 +83,7 @@ test("WLIM-06: what is said in place of a session that is too large is not said 
   const incomplete = "cannot read the sessions";
   const refused = selection({ view: "too_large", message: "too large" });
   expect(header({ ...NOTHING, selection: refused })).toMatchObject({ control: "Controlling", error: "" });
-  expect(header({ ...NOTHING, selection: refused, incomplete }).error).toBe(incomplete);
+  expect(header({ ...NOTHING, selection: refused, incomplete }).error).toBe(LATE);
 });
 
 test("WSEL-01: what the take control screen says is not said in the header as something wrong", () => {
@@ -98,7 +101,7 @@ test("WSEL-01: what the take control screen says is not said in the header as so
     error: "",
     ...NONE,
   });
-  expect(header({ ...NOTHING, selection: taken, incomplete }).error).toBe(incomplete);
+  expect(header({ ...NOTHING, selection: taken, incomplete }).error).toBe(LATE);
 });
 
 test("WSEL-08: history is read-only, and what its banner says is not said in the header too", () => {
@@ -108,7 +111,30 @@ test("WSEL-08: history is read-only, and what its banner says is not said in the
   for (const back of [false, true]) {
     expect(header({ ...NOTHING, selection: kept, back })).toMatchObject({ control: "Read-only", error: "" });
   }
-  expect(header({ ...NOTHING, selection: kept, incomplete }).error).toBe(incomplete);
+  expect(header({ ...NOTHING, selection: kept, incomplete }).error).toBe(LATE);
+});
+
+test("WSEL-10: with nothing to draw the header says what is selected, and what stands in its place is said there alone", () => {
+  const incomplete = "cannot read the sessions";
+  const none = selection({ session: null, view: "none", control: null });
+  expect(header({ ...NOTHING, selection: none, incomplete })).toEqual({
+    label: "No session selected",
+    status: "",
+    control: "",
+    key_mode: "Direct",
+    error: "",
+    ...NONE,
+  });
+  const selected = row("1", { title: "vim", status: "Unavailable" });
+  const empty = selection({ view: "empty", control: null, message: "Unavailable" });
+  expect(header({ ...NOTHING, row: selected, selection: empty })).toMatchObject({
+    label: "vim",
+    status: "Unavailable",
+    control: "",
+    error: "",
+  });
+  // The place of a session says nothing of the list.
+  expect(header({ ...NOTHING, selection: empty, incomplete }).error).toBe(LATE);
 });
 
 test("the strip says the same, but not that the web view controls the session", () => {
