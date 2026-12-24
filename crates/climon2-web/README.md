@@ -2035,6 +2035,9 @@ What it does not do yet:
   protocol, is [#1387](https://github.com/jackgeek/climon2/issues/1387).
 - A page that never was connected says as it connects that its user opened it,
   however long that took.
+- The bar hides more of the page than it leaves unusable. In the wide layout
+  the tabs of Settings are under it, and in a narrow window the header with
+  its buttons. The keyboard reaches them too.
 - Firefox closes the connection of a page that is being left or loaded again
   a moment before the page is gone. The page then begins one more attempt,
   which ends with it.
