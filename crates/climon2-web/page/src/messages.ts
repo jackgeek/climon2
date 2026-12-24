@@ -6,12 +6,16 @@
 export type Row = {
   /** Its session ID, with its relay's public key and `/` before it if it is a relay's. */
   session: string;
+  /** The name of its relay if it is a relay's. */
+  machine: string | null;
   name: string | null;
   title: string | null;
   command: string;
   /** The token of its colour, such as `bright-blue`. */
   colour: string | null;
   note: string | null;
+  /** Its status as one word of a closed set, such as `needs_attention`. */
+  state: string;
   /** The letter that stands for its status in a circle. */
   letter: string | null;
   status: string;

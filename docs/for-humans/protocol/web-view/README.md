@@ -314,9 +314,12 @@ the web monitor keeps only the newest of each.
 | [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
-A row of `sessions` is `{session, name, title, command, colour, note, state,
-letter, status, changed, order, history, copy, delete, annotate}`:
+A row of `sessions` is `{session, machine, name, title, command, colour,
+note, state, letter, status, changed, order, history, copy, delete,
+annotate}`:
 
+- `machine` is the name of the session's relay, or null for a session of the
+  serving machine.
 - `name`, `title`, `colour` and `note` are null when unset. A long title or
   command is cut with `…`, so that a row always fits a message.
 - `state` is the status as a closed set of words, `letter` the letter that

@@ -243,6 +243,9 @@ impl Listed {
         let annotations = &view.annotations;
         let json = json!({
             "session": session,
+            // The library calls this machine `local`, as a relay may be
+            // called too: only a relay's session is said to have one.
+            "machine": view.id.machine.relay().and(view.machine.as_deref()),
             "name": annotations.name.as_ref().map(|name| name.as_str()),
             "title": detail.title.as_deref().map(fitted),
             "command": fitted(&detail.command),
@@ -565,7 +568,7 @@ pub(crate) mod tests {
         assert_eq!(
             json_of(&full()),
             json!({
-                "session": LOCAL, "name": "api", "title": "Build",
+                "session": LOCAL, "machine": null, "name": "api", "title": "Build",
                 "command": "cargo build", "colour": "bright-blue",
                 "note": "look <b>here</b>", "state": "needs_attention",
                 "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
@@ -576,7 +579,7 @@ pub(crate) mod tests {
         assert_eq!(
             json_of(&bare()),
             json!({
-                "session": LOCAL, "name": null, "title": null,
+                "session": LOCAL, "machine": null, "name": null, "title": null,
                 "command": "cargo build", "colour": null, "note": null,
                 "state": "disconnected", "letter": "D", "status": "Disconnected",
                 "changed": 1_797_498_720_123_u64, "order": 6,
@@ -601,6 +604,22 @@ pub(crate) mod tests {
         assert_eq!(reference(&SessionAt::remote(relay, id())), expected);
     }
 
+    /// WUI-05: a row names its machine when that is a relay, whatever the
+    /// relay is called. A session of this machine has none, whatever the
+    /// library calls this one.
+    #[test]
+    fn wui_05_a_row_names_the_relay_it_comes_from_and_no_other_machine() {
+        let mut row = full();
+        row.view.machine = Some(library::LOCAL.to_owned());
+        assert_eq!(json_of(&row)["machine"], Value::Null);
+        let relay = library::PublicKey::from_bytes([7; 32]);
+        row.view.id = SessionAt::remote(relay, id());
+        for name in ["laptop", library::LOCAL] {
+            row.view.machine = Some(name.to_owned());
+            assert_eq!(json_of(&row)["machine"], name);
+        }
+    }
+
     /// The largest row fits a message: a title and a command that go on
     /// are cut, and nothing else is as large.
     #[test]
@@ -612,6 +631,7 @@ pub(crate) mod tests {
         row.detail.command = "\\".repeat(100_000);
         let relay = library::PublicKey::from_bytes([1; 32]);
         row.view.id = SessionAt::remote(relay, id());
+        row.view.machine = Some("\"".repeat(64));
         row.read_only = Some(library::annotations::ReadOnly::Unsupported.to_string());
         let sent = row.row().json;
         assert!(
