@@ -99,17 +99,11 @@ impl Shows {
 
 impl Open {
     /// Takes `message` when it is about the session the web view shows: a
-    /// `session_select` or a `session_take_control`, whose `result` comes
-    /// once the library's thread has answered, a `report` or an `ack`. Gives whether it was taken,
-    /// as an error, and otherwise the message back.
+    /// request about a session ([`Self::asked_of_a_session`]), a `report` or an
+    /// `ack`. Gives whether it was taken, as an error, and otherwise the
+    /// message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
-        match message {
-            Message::SessionSelect { id, session } => {
-                Err(self.asks(id, Ask::Request(Request::Select(session))))
-            }
-            Message::SessionTakeControl { id, session } => {
-                Err(self.asks(id, Ask::Request(Request::TakeControl(session))))
-            }
+        match self.asked_of_a_session(message)? {
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
                 Err(true)
@@ -117,6 +111,19 @@ impl Open {
             Message::Ack { restoration, bytes } => Err(self.shows.acked(restoration, bytes)),
             other => Ok(other),
         }
+    }
+
+    /// Takes `message` when it is a `session_select` or a
+    /// `session_take_control`, whose `result` comes once the library's
+    /// thread has answered. Gives whether it was taken, as an error, and
+    /// otherwise the message back.
+    fn asked_of_a_session(&mut self, message: Message) -> Result<Message, bool> {
+        let (id, request) = match message {
+            Message::SessionSelect { id, session } => (id, Request::Select(session)),
+            Message::SessionTakeControl { id, session } => (id, Request::TakeControl(session)),
+            other => return Ok(other),
+        };
+        Err(self.asks(id, Ask::Request(request)))
     }
 
     /// Takes the request with the number `id` that asks `ask` about a
