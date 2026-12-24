@@ -73,8 +73,10 @@ impl HostModel {
     /// Sets what the real host says of itself in its shell's environment
     /// (measured for #1471): Windows Terminal sets `WT_SESSION` and no
     /// `COLORTERM`, and VS Code sets `COLORTERM=truecolor` and no
-    /// `WT_SESSION`. Neither is taken from the test's own environment.
+    /// `WT_SESSION`. Neither is taken from the test's own environment, nor
+    /// is `NO_COLOR`, which neither host sets.
     fn describe(self, command: &mut CommandBuilder) {
+        command.env_remove("NO_COLOR");
         match self {
             Self::WindowsTerminal => {
                 command.env("WT_SESSION", "0d5c0000-0000-4000-8000-00000000c0de");
