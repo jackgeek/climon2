@@ -1603,6 +1603,8 @@ What it promises:
   it. The style sheet alone does this, and no text of a session has a part
   in it: whatever a label or a status says, the header stays as it is. The
   links slot must keep to that when it is filled.
+- **The status items are the user's to choose.** See
+  [the status items](#the-status-items).
 - **The choices are shared.** What the sidebar is, its width and whether the
   drawers are hidden are [web view preferences](#preferences). A choice shows
   at once, before the web monitor answers.
@@ -1625,7 +1627,7 @@ straight to the session.
 
 | Part | What it shows and does |
 |---|---|
-| Status strip | The selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
 | Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds one button, which opens the sheet. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
@@ -1669,11 +1671,49 @@ What it does not do yet:
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
 - Each row's `⋯` is disabled, and a tap on the strip's label does nothing
   ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
-- The strip does not show what is wrong with a session, as the header of the
-  wide layout does. The settings `web.strip.items` and `web.header.items` have
-  no effect ([#1347](https://github.com/jackgeek/climon2/issues/1347)).
+- With its default items the strip does not show what is wrong with a session,
+  as the header of the wide layout does. A `web.strip.items` that has `error`
+  shows it.
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
+
+### The status items
+
+The header and the strip each show a list of **status items**
+([#1347](https://github.com/jackgeek/climon2/issues/1347)). `web.header.items`
+and `web.strip.items` choose them, and
+[the guide](../../docs/for-humans/guide/configuration.md#the-items-of-the-web-view)
+gives the defaults and what each setting does. The page has them from `setup`,
+so a change takes effect when the web monitor starts again.
+
+A row that is too narrow for its items gives way in this order:
+
+1. The label is cut with `…`, down to 64 pixels, wherever it is in the list.
+   It is cut at its end, so the title goes before the name.
+2. In the header's default list, what is wrong is cut, down to 64 pixels too.
+3. Items are dropped from the end of the list, one at a time, until the rest
+   fit. The label takes the room that they leave. The first item stays even
+   alone, cut to the row.
+
+An item with a width of its own is never cut to make room for another. A blank
+one keeps its room if it has a width, and takes none otherwise.
+
+The buttons are outside the lists, so an empty list leaves the ways to the
+sessions and the commands. The bar for a lost connection and a pending prefix
+are not built. They must stay outside the lists too.
+
+`header.ts` decides what each item says, `fit.ts` which have room and how much,
+and `items.ts` draws them. The status is a pill in the colours of the
+[rows](#session-rows-and-their-search), from `colours.ts`.
+
+What it does not do yet:
+
+- `links` has nothing to show until
+  [#1408](https://github.com/jackgeek/climon2/issues/1408). In the header its
+  slot stays beside the toolbar, with which it folds, so the list decides only
+  whether it shows and not its place or width.
+- `palette_hint` has nothing to show until there is a palette for it to open
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 
 ### Session rows and their search
 
@@ -2126,7 +2166,9 @@ The licences of the packages, the font and the icons are in
   the page's end of a connection, the order of the rows, that a session's
   text is drawn as text, what each command does to the layouts, which panel is
   open, what is a swipe, and when a size has settled. `main.ts`, `view.ts`,
-  `large-list.ts`, `sheet.ts` and `strip.ts` only join them to the document. `search.test.ts` holds the sessions half of WUI-06 at
+  `large-list.ts`, `sheet.ts`, `strip.ts` and `items.ts` only join them to the
+  document. `fit.test.ts` holds the order in which status items are cut and
+  dropped, for WUI-07. `search.test.ts` holds the sessions half of WUI-06 at
   Contract: it runs the monitor library's
   `key-and-search-cases.json`, to which `page/tests` has a link, through the
   page's search.
@@ -2257,6 +2299,12 @@ The licences of the packages, the font and the icons are in
   `PANELS`, which a ticket that adds a panel extends. Key bindings that are
   view-only on a touch device, the last part of WUI-01, come with
   [#1395](https://github.com/jackgeek/climon2/issues/1395).
+- `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
+  WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix and the
+  lost-connection bar, which are not built. It feeds the page each kind of
+  list, and makes the window narrower five pixels at a time while it reads
+  which items are in sight and which are cut. In Chromium a real web monitor
+  reads both settings from `config.toml`.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
