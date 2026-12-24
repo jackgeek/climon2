@@ -13,7 +13,7 @@ import type { Page } from "@playwright/test";
 import type { Used } from "../blanket";
 import { choose, shows } from "../drawn";
 import { type Clocks, expect, test } from "../harness";
-import { pair } from "../pairing";
+import { pair, signedIn } from "../pairing";
 import { Asked, POLICY, keepViolations, recorded, violations } from "../policy";
 import { Program } from "../program";
 import { CLEAR } from "../shown";
@@ -84,6 +84,31 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Escape");
       await expect(page.locator("#list")).toBeHidden();
+    },
+  },
+  {
+    // The last part: the page can report nothing while its connection is
+    // lost, so what it broke until then is read here, before it is loaded
+    // again.
+    name: "the connection is lost, the bar shows and flashes, and the page is loaded again",
+    async use(page, clocks) {
+      // Nothing comes for 15 seconds of the page's clock alone.
+      await page.clock.runFor(15_000);
+      await expect(page.locator("#lost")).toBeVisible();
+      await page.locator("#terminal").click();
+      await page.keyboard.type("k");
+      await expect(page.locator("#lost")).toHaveClass("flash");
+      await page.clock.runFor(600);
+      await expect(page.locator("#lost")).toHaveClass("");
+      await page.locator("#open-list").click();
+      await expect(page.locator("#list")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#list")).toBeHidden();
+      expect(await violations(page)).toEqual([]);
+      await page.reload();
+      await signedIn(page);
+      await choose(page, "Fixture");
+      await shows(page, clocks, "ready");
     },
   },
 ];
