@@ -1914,10 +1914,10 @@ pub(super) mod tests {
     #[test]
     fn wlim_06_a_session_that_was_too_large_is_shown_when_it_fits_again() {
         let wrote = |session: &str| Heard::Bytes(session.to_owned(), b"written".to_vec());
-        let ask = format!("restoration 1 {BUDGET}");
+        let ask = [format!("restoration 1 {BUDGET}")];
         let mut shown = Shown::painted();
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
-        assert_eq!(shown.superseded(SESSION), [ask.clone()]);
+        assert_eq!(shown.superseded(SESSION), ask);
 
         // It wrote nothing: whatever another session wrote, nothing is asked.
         for _ in 0..2 * AGAIN {
@@ -1929,7 +1929,7 @@ pub(super) mod tests {
         // once, and is still too large.
         shown.played.heard.push(wrote(SESSION));
         shown.turn();
-        assert_eq!(shown.played.asked(), [ask.clone()]);
+        assert_eq!(shown.played.asked(), ask);
 
         // It writes at every turn: it is asked for at the 64th and no other.
         for asked in 0..2 {
@@ -1939,7 +1939,7 @@ pub(super) mod tests {
             }
             assert_eq!(shown.played.asked(), [""; 0], "{asked}");
             shown.turn();
-            assert_eq!(shown.played.asked(), [ask.clone()], "{asked}");
+            assert_eq!(shown.played.asked(), ask, "{asked}");
         }
         assert_eq!(shown.said(), [""; 0]);
         assert_eq!(selection(&shown.line)["view"], "too_large");
@@ -1956,7 +1956,7 @@ pub(super) mod tests {
         assert_eq!(shown.said(), [show(2, SESSION, SIZE), "small".to_owned()]);
         assert_eq!(selection(&shown.line)["view"], "live");
         assert_eq!(selection(&shown.line)["message"], json!(null));
-        assert_eq!(shown.played.asked(), [ask.clone()]);
+        assert_eq!(shown.played.asked(), ask);
 
         // Shown again, it is followed and never asked for by what it writes.
         for _ in 0..2 * AGAIN {
@@ -1970,9 +1970,9 @@ pub(super) mod tests {
         // asked for at once.
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
         let resized = shown.resizes((90, 30));
-        assert_eq!(resized[1..], [ask.clone()], "{resized:?}");
+        assert_eq!(resized[1..], ask, "{resized:?}");
         shown.played.restores.insert(1, restored((90, 30), b"fits"));
-        assert_eq!(shown.superseded(SESSION), [ask]);
+        assert_eq!(shown.superseded(SESSION), ask);
         assert_eq!(
             shown.said(),
             [show(3, SESSION, (90, 30)), "fits".to_owned()]
@@ -1984,10 +1984,10 @@ pub(super) mod tests {
     /// again it is asked for at once, though it wrote nothing.
     #[test]
     fn wlim_06_a_session_that_was_too_large_is_asked_for_in_a_new_control_period() {
-        let ask = format!("restoration 1 {BUDGET}");
+        let ask = [format!("restoration 1 {BUDGET}")];
         let mut shown = Shown::painted();
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
-        assert_eq!(shown.superseded(SESSION), [ask.clone()]);
+        assert_eq!(shown.superseded(SESSION), ask);
         let held = shown.played.stands[&1].clone();
         let period = held.period.unwrap();
 
@@ -2013,17 +2013,17 @@ pub(super) mod tests {
         shown.played.stands.insert(1, held);
         shown.played.restores.insert(1, restored(SIZE, b"small"));
         shown.turn();
-        assert_eq!(shown.played.asked(), [ask.clone()]);
+        assert_eq!(shown.played.asked(), ask);
         assert_eq!(shown.said(), [show(2, SESSION, SIZE), "small".to_owned()]);
         assert_eq!(selection(&shown.line)["view"], "live");
 
         // Lost and taken back within one turn, it has another period.
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
-        assert_eq!(shown.superseded(SESSION), [ask.clone()]);
+        assert_eq!(shown.superseded(SESSION), ask);
         let again = controlled(SESSION, (period.0, period.1 + 1));
         shown.played.stands.insert(1, again);
         shown.turn();
-        assert_eq!(shown.played.asked(), [ask]);
+        assert_eq!(shown.played.asked(), ask);
     }
 
     /// A web view that has asked for nothing yet is as one that reported
