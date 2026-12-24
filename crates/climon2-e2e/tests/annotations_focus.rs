@@ -411,7 +411,10 @@ fn ann_04_keys_typed_right_after_the_keys_leave_reach_the_session() {
     got(&package, "Alpha", b"onetwomorethen");
     terminal.send(format!("\x12{ESCAPE}")).unwrap();
     sized(&package, "Alpha", ROWS - 5, 86);
-    assert!(!terminal.screen().contains("Colour"));
+    // The session can record its size before the host is painted.
+    until(&terminal, "the editor closed", |screen| {
+        !screen.contains("Colour")
+    });
     exited(terminal);
     finished(&package);
 }

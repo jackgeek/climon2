@@ -827,9 +827,9 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
     terminal.send("\x0f\r").unwrap();
     let words: Vec<String> = (10..80).map(|word| format!("word{word}")).collect();
     terminal.send(words.join(" ")).unwrap();
-    // 90 cells beside the drawer, less the 15 before the label, two at the
-    // right, the cue's 20 and the two before it.
-    let cut = format!("{}…  Ctrl+R: Revert field", "n".repeat(50));
+    // The label starts 15 cells beside the drawer, and the cue ends over the
+    // note's bracket, the last cell but one.
+    let cut = format!("{}…  Ctrl+R: Revert field", "n".repeat(51));
     shows(&terminal, "the end of the note", |screen| {
         opens(screen, 24, &cut)
             && !screen.contains("word10 ")

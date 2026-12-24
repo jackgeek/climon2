@@ -516,6 +516,16 @@ mod tests {
         assert_eq!(shown(&editor), ("3".to_owned(), None));
     }
 
+    /// ANN-02 (pure supplement, #1496): however many cells of spaces its row
+    /// ends in, the note's cursor goes no further than the cell after them.
+    #[test]
+    fn ann_02_the_notes_cursor_stays_before_the_bracket() {
+        let inside = Rect::new(30, 16, 9, 4);
+        for (cells, column) in [(8, 38), (9, 39), (12, 39)] {
+            assert_eq!(in_view((2, cells), 1, inside), at(column, 17));
+        }
+    }
+
     /// ANN-02 (pure supplement, #1493): where the full form does not fit
     /// each field is beside its label, the colour's name after the name
     /// field while all of it fits; under no session frame the rows are on
