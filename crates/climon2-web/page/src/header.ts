@@ -31,6 +31,15 @@ function controlled(selection: Selection | undefined): string {
   return CONTROL[String(selection?.control)] ?? "";
 }
 
+/**
+ * What is wrong with the session of `selection`, if something is. What the
+ * take control screen says is said there, and nothing is wrong with a
+ * session that is shown elsewhere.
+ */
+function wrong(selection: Selection | undefined): string | null | undefined {
+  return selection?.view === "placeholder" ? null : selection?.message;
+}
+
 /** What the header says now. */
 export function header({ row, selection, mode, incomplete }: Facts): Header {
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
@@ -40,6 +49,6 @@ export function header({ row, selection, mode, incomplete }: Facts): Header {
     control: controlled(selection),
     mode: MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.
-    error: selection?.message ?? incomplete ?? "",
+    error: wrong(selection) ?? incomplete ?? "",
   };
 }

@@ -5,7 +5,8 @@
 // does nothing else (foreign.ts). A browser that is not paired is then
 // shown the pairing page. A paired one signs in and is shown the web view:
 // the wide layout, with the user's sessions in a sidebar and the terminal
-// that draws the one they choose and takes what they type. Everything else a
+// that draws the one they choose and takes what they type, or the take
+// control screen of a session that is shown elsewhere. Everything else a
 // web view does arrives with later tickets of spec #1300.
 //
 // This file joins the page's parts to the browser: its document, its
@@ -89,6 +90,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     const layout = new Layout(choices);
     const page = {
       choose: (session: string) => void requests.make("session_select", { session }),
+      take: (session: string) => void requests.make("session_take_control", { session }),
       focus: () => emulator.terminal.focus(),
       presents: says,
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),

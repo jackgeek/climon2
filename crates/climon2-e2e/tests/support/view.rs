@@ -1,5 +1,6 @@
 //! A browser stand-in's page, as far as it shows a session (web view
-//! protocol, `session_select`, `show`, `ack`, `report` and Terminal bytes),
+//! protocol, `session_select`, `session_take_control`, `show`, `ack`,
+//! `report` and Terminal bytes),
 //! and the [`watched`](super::remote::watched) session it shows. It draws
 //! what it is sent into a terminal model of its own.
 use super::Package;
@@ -154,6 +155,61 @@ impl Page {
         self.until("the result", |page| page.results.len() > before);
         assert_eq!(self.results[before]["id"], id);
         self.results[before]["error"].clone()
+    }
+
+    /// Presses Take control for `session` with the request number `id`,
+    /// without reading its result.
+    pub fn presses(&mut self, id: u64, session: &str) {
+        let take = json!({ "type": "session_take_control", "id": id, "session": session });
+        self.view.say(&take.to_string());
+    }
+
+    /// Reads until the one `result` of the request `id`, and gives its
+    /// error.
+    pub fn result(&mut self, id: u64) -> Value {
+        let of = |page: &Self| page.results.iter().any(|result| result["id"] == id);
+        self.until("the result", of);
+        let results: Vec<_> = self
+            .results
+            .iter()
+            .filter(|result| result["id"] == id)
+            .collect();
+        assert_eq!(results.len(), 1, "{results:?}");
+        results[0]["error"].clone()
+    }
+
+    /// Presses Take control for `session` with the request number `id`,
+    /// and gives the error of its one `result`.
+    pub fn takes(&mut self, id: u64, session: &str) -> Value {
+        self.presses(id, session);
+        self.result(id)
+    }
+
+    /// Reads until the page is told the take control screen of `session`,
+    /// and gives what it is told to say there. Nothing but those words
+    /// comes with it.
+    pub fn loses(&mut self, session: &str) -> String {
+        self.until("the take control screen", |page| {
+            page.selection["view"] == "placeholder"
+        });
+        let says = self.selection["message"]
+            .as_str()
+            .expect("its words")
+            .to_owned();
+        let selection = json!({
+            "type": "selection", "session": session, "view": "placeholder",
+            "control": "not_controlling", "message": says, "older_omitted": false,
+        });
+        assert_eq!(self.selection, selection);
+        says
+    }
+
+    /// Reads until the session is the page's to type in: the selection is
+    /// live and controlling.
+    pub fn controls(&mut self) {
+        self.until("control", |page| {
+            page.selection["view"] == "live" && page.selection["control"] == "controlling"
+        });
     }
 
     /// Reads until the `show` with the number `restoration`, which is of

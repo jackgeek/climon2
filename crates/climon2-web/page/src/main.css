@@ -363,6 +363,33 @@ body {
   overflow: hidden;
 }
 
+/* The take control screen lies over the terminal, which keeps its size
+   under it and shows nothing of the session. */
+#take-control {
+  display: flex;
+  z-index: 1;
+  grid-area: 2 / 2;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+  background: #14161b;
+  text-align: center;
+}
+
+#take-control p {
+  margin: 0;
+}
+
+#view #take-control button {
+  padding: 6px 16px;
+  border: 1px solid #3a3f4b;
+}
+
 /* The large list lies over the whole view, which keeps its size under it. */
 #list {
   z-index: 2;
