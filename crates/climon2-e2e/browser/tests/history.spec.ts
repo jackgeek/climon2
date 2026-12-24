@@ -64,7 +64,7 @@ async function copies(page: Page, clocks: Clocks, text: string): Promise<string>
   const row = page.locator("#terminal .xterm-rows > div").filter({ hasText: text }).first();
   const { x, y, height } = (await row.boundingBox()) as { x: number; y: number; height: number };
   // Past the sidebar's edge, which can be dragged, and still in the first half of the first letter.
-  await page.mouse.move(x + 4, y + height / 2);
+  await page.mouse.move(x + 3.5, y + height / 2);
   await page.mouse.down();
   await page.mouse.move(x + 400, y + height / 2, { steps: 4 });
   await page.mouse.up();

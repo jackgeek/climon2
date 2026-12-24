@@ -83,7 +83,6 @@ export class Reading {
     this.terminal.scrollLines(-Number.MAX_SAFE_INTEGER);
     this.terminal.scrollToLine(viewportY);
     this.moving = false;
-    this.says();
   }
 
   /** Shows the newest output again. */
