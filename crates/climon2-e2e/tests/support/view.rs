@@ -36,6 +36,10 @@ pub struct Page {
     /// How many `ping` messages it answered.
     pub pings: usize,
     pongs: usize,
+    /// How often it was told that its session could not take input.
+    pub discarded: usize,
+    /// The number of each `part_ack` it was sent.
+    pub acknowledged: Vec<u64>,
 }
 
 impl Page {
@@ -52,6 +56,8 @@ impl Page {
             titles: BTreeMap::new(),
             pings: 0,
             pongs: 0,
+            discarded: 0,
+            acknowledged: Vec::new(),
         };
         page.reports(columns, rows);
         page
@@ -95,6 +101,8 @@ impl Page {
                 }
             }
             "pong" => self.pongs += 1,
+            "input_discarded" => self.discarded += 1,
+            "part_ack" => self.acknowledged.push(message["number"].as_u64().unwrap()),
             "result" => self.results.push(message),
             "selection" => self.selection = message,
             "show" => {
@@ -156,11 +164,31 @@ impl Page {
     /// `restoration` drew it, with the request number `id`, and gives the
     /// error of its one `result`.
     pub fn pastes(&mut self, id: u64, session: &str, restoration: u32, text: &str) -> Value {
+        self.begins_paste(id, session, restoration);
+        self.answered(id, &[part(id, 0, text, true)])
+    }
+
+    /// Sends the `paste` that begins a run of parts.
+    pub fn begins_paste(&mut self, id: u64, session: &str, restoration: u32) {
         let paste = json!({
             "type": "paste", "id": id, "session": session, "restoration": restoration,
         });
-        let part = json!({ "type": "part", "id": id, "number": 0, "text": text, "last": true });
-        self.answered(id, &[paste, part])
+        self.view.say(&paste.to_string());
+    }
+
+    /// Sends a part that is not the last, and reads until it is
+    /// acknowledged.
+    pub fn sends_part(&mut self, id: u64, number: u64, text: &str) {
+        self.view.say(&part(id, number, text, false).to_string());
+        self.until("the acknowledgement", |page| {
+            page.acknowledged.last() == Some(&number)
+        });
+    }
+
+    /// Sends the last part of the paste `id`, and gives the error of its
+    /// one `result`.
+    pub fn ends_paste(&mut self, id: u64, number: u64, text: &str) -> Value {
+        self.answered(id, &[part(id, number, text, true)])
     }
 
     /// Sends the request `id`, which is `messages`, and gives the error of
@@ -236,6 +264,11 @@ impl Page {
     pub fn types(&mut self, restoration: u32, keys: &str) {
         self.sends(restoration, 0, keys);
     }
+}
+
+/// One part of the paste `id`.
+fn part(id: u64, number: u64, text: &str, last: bool) -> Value {
+    json!({ "type": "part", "id": id, "number": number, "text": text, "last": last })
 }
 
 /// What the [`watched`](super::remote::watched) session `title` was sent so far.
