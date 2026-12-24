@@ -17,6 +17,7 @@ mod content;
 mod held;
 mod kept;
 mod last;
+mod pasting;
 mod presenting;
 mod report;
 mod yielding;
@@ -24,6 +25,7 @@ use acquiring::Acquiring;
 use held::{Held, Phase, Readiness};
 use kept::Kept;
 use last::Last;
+use pasting::Pasting;
 pub(crate) use presenting::Live;
 use presenting::Presenting;
 pub use presenting::{Restoration, Unrestored};
@@ -137,6 +139,11 @@ pub(crate) struct Terminal {
     cut: Option<Authority>,
     /// Keys typed around a resize, until its restoration takes them.
     kept: Option<Kept>,
+    /// The whole paste under way, until its last part is answered.
+    pasting: Option<Pasting>,
+    /// Input was refused, or a paste cut short, since the monitor last
+    /// asked.
+    unsent: bool,
     /// A restoration was ever applied: the model holds terminal content,
     /// kept as a read-only cache once control or the connection ends.
     cached: bool,
@@ -176,6 +183,8 @@ impl Terminal {
             unacknowledged: false,
             cut: None,
             kept: None,
+            pasting: None,
+            unsent: false,
             cached: false,
             rejection: None,
             dropped: false,

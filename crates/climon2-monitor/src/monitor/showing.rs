@@ -403,6 +403,76 @@ pub(super) mod tests {
         assert_eq!(two.asked(), [(beta, Request::Acknowledge(second))]);
     }
 
+    /// A whole paste goes to its view's session, bracketed as its program
+    /// asked, one part at a time. What that session is given meanwhile is
+    /// not sent, and its consumer hears so once for each act; the other
+    /// session takes input as ever. A paste with no target is dropped.
+    #[test]
+    fn a_whole_paste_goes_as_its_session_takes_it() {
+        let mut two = two(Returning::Retake);
+        let [alpha, beta] = two.showing();
+        let held = two.monitor.authority_for(two.holders[0]).unwrap();
+        let other = two.monitor.authority_for(two.holders[1]).unwrap();
+        two.hears(&alpha, Presentation::Display(b"\x1b[?2004h".to_vec()));
+        let paste = |bytes: &[u8]| Action::Drive(Drive::PasteWhole(bytes.to_vec()));
+        let typed = |bytes: &[u8]| Action::Drive(Drive::Input(bytes.to_vec()));
+        let part = |starts, bytes: &[u8], ends| {
+            let paste = crate::terminal::Paste {
+                bracketed: true,
+                starts,
+                bytes: bytes.to_vec(),
+                ends,
+            };
+            (alpha.clone(), Request::Paste(held, paste))
+        };
+        let whole = [&[b'a'; 65_536][..], b"rest"].concat();
+        assert_eq!(two.act(0, paste(&whole)), []);
+        assert_eq!(two.asked(), [part(true, &whole[..65_536], false)]);
+        let unsent = [Event::Unsent(alpha.clone())];
+        for act in [
+            paste(b"more"),
+            Action::Drive(Drive::Pointer(b"m".to_vec())),
+            typed(b"k"),
+        ] {
+            assert_eq!(two.act(0, act), unsent);
+        }
+        assert_eq!(two.asked(), []);
+        two.act(1, typed(b"k"));
+        let key = Request::Input(other, b"k".to_vec());
+        assert_eq!(two.asked(), [(beta, key)]);
+
+        // Its answer brings the rest, and then it takes input again.
+        let (_, answered) = part(false, b"", false);
+        two.accepted(&alpha, answered);
+        assert_eq!(two.asked(), [part(false, b"rest", true)]);
+        assert_eq!(two.act(0, Action::Drive(Drive::Pointer(b"m".to_vec()))), []);
+        let report = Request::Pointer(held, b"m".to_vec());
+        assert_eq!(two.asked(), [(alpha.clone(), report)]);
+
+        two.views.views[0].presence.set(Presence::Covered);
+        assert_eq!(two.act(0, paste(b"dropped")), []);
+        assert_eq!(two.asked(), []);
+    }
+
+    /// A paste whose session is restored while part of it still has to go
+    /// is cut short at the next frame, which its consumer hears.
+    #[test]
+    fn a_whole_paste_is_cut_short_by_a_new_restoration() {
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        let held = two.monitor.authority_for(two.holders[0]).unwrap();
+        two.act(0, Action::Drive(Drive::PasteWhole(vec![b'a'; 65_537])));
+        assert_eq!(two.asked().len(), 1);
+        assert_eq!(two.frame(), []);
+        let newer = Authority {
+            restoration: held.restoration + 1,
+            ..held
+        };
+        let geometry = climon2_vt::Geometry::for_host(GEOMETRY.0, GEOMETRY.1).unwrap();
+        two.hears(&alpha, Presentation::Begin(newer, geometry));
+        assert_eq!(two.frame(), [Event::Unsent(alpha)]);
+    }
+
     /// A step cuts a paste for the view whose target changed, and for no
     /// other.
     #[test]
