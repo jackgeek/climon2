@@ -68,6 +68,24 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
       await expect(page.locator("#header")).toBeVisible();
     },
   },
+  {
+    name: "a dialog and the docked list are walked with Tab and closed by a tap outside and Escape",
+    async use(page) {
+      await page.setViewportSize({ width: 390, height: 700 });
+      await page.locator("#strip-sessions").click();
+      await page.getByRole("tab", { name: "Commands" }).click();
+      await page.setViewportSize({ width: 700, height: 400 });
+      await expect(page.getByRole("dialog", { name: "Commands" })).toHaveCSS("border-radius", "10px");
+      await page.keyboard.press("Tab");
+      await page.locator("#scrim").click({ position: { x: 10, y: 390 } });
+      await expect(page.locator("#list")).toBeHidden();
+      await page.keyboard.press("Control+g");
+      await expect(page.getByRole("dialog", { name: "Sessions" })).toBeVisible();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#list")).toBeHidden();
+    },
+  },
 ];
 
 /**

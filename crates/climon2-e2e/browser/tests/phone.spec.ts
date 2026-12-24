@@ -8,6 +8,7 @@ import { choose, drawing, shows } from "../drawn";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
+import { PANELS } from "../panels";
 import { KEYBOARD, PHONE, Touch, middle, onScreenKeyboard, takesText } from "../phone";
 import { Program } from "../program";
 import { REST, noticed, resizeWindow } from "../room";
@@ -18,14 +19,6 @@ const WIDE_FROM = 700;
 
 const SHEET = "#list";
 const HIGHLIGHTED = '#list-rows [aria-selected="true"]';
-
-/** The panels there are, by their tabs, and what each shows. A ticket that adds a panel or fills one changes this list. */
-const PANELS: { tab: string; shows: string }[] = [
-  { tab: "Sessions", shows: "#search" },
-  // The palette is #1396's, and the key bindings screen #1395's.
-  { tab: "Commands", shows: "text=Commands cannot be run from this page yet." },
-  { tab: "Keys", shows: "text=The key bindings are not shown on this page yet." },
-];
 
 /** A web view that shows the session `session`. */
 function selection(session: string | null): object {
@@ -211,7 +204,7 @@ for (const up of [false, true]) {
       await tapsSession(page, touch);
       await onScreenKeyboard(page, up ? KEYBOARD : 0);
     };
-    for (const { tab, shows: content } of PANELS) {
+    for (const { name: tab, shows: content } of PANELS) {
       await begins();
       const before = await rested(page, clocks, frames);
       await touch.taps(await middle(page, "#key-sessions"));

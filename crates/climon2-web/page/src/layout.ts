@@ -8,6 +8,7 @@
 import type { Choices } from "./choices";
 import type { Preferences } from "./messages";
 import { type Panel, Panels, SHEETS } from "./panels";
+import type { Spot } from "./spot";
 
 /** The least width of the expanded sidebar, in CSS pixels, as all here are. */
 export const SIDEBAR_LEAST = 160;
@@ -37,13 +38,16 @@ export class Layout {
   wide = true;
   /** Whether the device is touch-primary: it is used by a finger first. */
   touch = false;
-  private readonly panels = new Panels(SHEETS);
   /** What the sidebar is, or was before it was closed. */
   private unclosed: Exclude<Sidebar, "closed"> = "expanded";
   /** The width to which the user has dragged the sidebar, until they let go. */
   private dragged: number | undefined;
 
-  constructor(private readonly choices: Choices) {
+  constructor(
+    private readonly choices: Choices,
+    /** The panels that are open over the session. */
+    readonly panels = new Panels<Panel, Spot>(SHEETS),
+  ) {
     this.told();
   }
 
@@ -103,14 +107,15 @@ export class Layout {
    * Open sessions drawer (`sessions.focus`), with the keyboard `within` the
    * sidebar or not: opens a closed or hidden one, moves the keyboard into
    * one that is open, and closes the one that has it. The phone layout has
-   * no drawer, and opens the sessions list. Returns where the keyboard goes.
+   * no drawer, and opens the sessions list, with the keyboard at `from`.
+   * Returns where the keyboard goes.
    * Under a panel it does nothing, as every command here but `open`.
    */
-  sessions(within: boolean): Place | undefined {
+  sessions(within: boolean, from: Spot): Place | undefined {
     if (this.panel) {
       return undefined;
     }
-    return this.wide ? this.drawer(within) : this.open("sessions", false);
+    return this.wide ? this.drawer(within) : this.open("sessions", from);
   }
 
   private drawer(within: boolean): Place {
@@ -140,16 +145,23 @@ export class Layout {
     return "session";
   }
 
-  /** Opens `panel`, with the keyboard `within` the sidebar or not. Another tab of an open sheet takes its place. */
-  open(panel: Panel, within: boolean): Place {
-    this.panels.show(panel, within ? "sidebar" : "session");
+  /** Opens `panel`, with the keyboard at `from`. Another tab of an open sheet takes its place. */
+  open(panel: Panel, from: Spot): Place {
+    this.panels.show(panel, from);
     return "panel";
   }
 
-  /** Closes the top panel and returns where the keyboard goes: where it was, if that is still there. */
-  close(): Place | undefined {
+  /**
+   * Closes the top panel and returns where the keyboard goes: to what had it
+   * before, or where that cannot have it to the panel under this one, and to
+   * the session where there is none.
+   */
+  close(): Place | Spot | undefined {
     const from = this.panels.close();
-    return from && (from === "sidebar" && this.shown.sidebar ? from : this.home);
+    if (!from || from.there(this.touch)) {
+      return from;
+    }
+    return this.panel ? "panel" : this.home;
   }
 
   /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */

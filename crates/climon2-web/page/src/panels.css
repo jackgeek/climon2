@@ -1,0 +1,55 @@
+/* How a panel lies over the view, which keeps its size under it. In the wide
+   layout the sessions list is the sidebar grown wide, and every other panel is
+   a dialog in the middle of the page (resolutions #916 and #1139). In the
+   phone layout each is a sheet, which phone.css draws. */
+
+/* The scrim is all of the view that the panel on top leaves. It takes every
+   press and touch there. */
+#scrim {
+  z-index: 2;
+  grid-area: 1 / 1 / -1 / -1;
+  background: rgb(0 0 0 / 50%);
+  touch-action: none;
+}
+
+#view > [role="dialog"] {
+  position: relative;
+  z-index: 2;
+  grid-area: 1 / 1 / -1 / -1;
+  box-sizing: border-box;
+  background: #1c1f26;
+}
+
+/* A panel that another lies over is under the scrim too. */
+#view > [role="dialog"][inert] {
+  z-index: 1;
+}
+
+/* It has the keyboard itself after a click on a text in it. */
+#view > [role="dialog"]:focus {
+  outline: none;
+}
+
+#view:not(.phone) > [role="dialog"]:not(.docked) {
+  align-self: start;
+  justify-self: center;
+  width: min(600px, 92%);
+  max-height: 80%;
+  margin-top: 10vh;
+  overflow: auto;
+  border: 1px solid #5b6270;
+  border-radius: 10px;
+}
+
+/* Its heading is in the band of the header, and grows with it. */
+#view:not(.phone) > .docked {
+  display: grid;
+  grid-template: subgrid / minmax(0, 1fr);
+  justify-self: start;
+  width: min(900px, 85%);
+  border-right: 1px solid #5b6270;
+}
+
+#view:not(.phone) > .docked > :not(.heading) {
+  grid-row: 2 / -1;
+}
