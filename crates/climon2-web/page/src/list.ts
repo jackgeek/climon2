@@ -24,6 +24,8 @@ export type Choice = {
   lines(row: Row): Cell[][];
   /** What gets the keyboard when the row that has it is gone. */
   refuge: HTMLElement;
+  /** Whether each new row has the button `⋯` beside it. */
+  more?: boolean;
 };
 
 /** The parts of a drawn row. */
@@ -37,8 +39,24 @@ function spaced(parts: HTMLElement[]): (HTMLElement | string)[] {
   return parts.flatMap((part, at) => (at === 0 ? [part] : [" ", part]));
 }
 
+/**
+ * The button beside a row for what else can be done with its session. It
+ * does nothing until #1406 gives it something to open: it is disabled, and
+ * nobody is told of it who cannot see it. A listbox may hold no button, so
+ * that ticket gives the list another role with it (see `option`).
+ */
+function more(host: HTMLElement): HTMLElement {
+  const button = host.ownerDocument.createElement("button");
+  const says = { type: "button", class: "more", disabled: "", "aria-hidden": "true" };
+  for (const [name, value] of Object.entries(says)) {
+    button.setAttribute(name, value);
+  }
+  button.textContent = "⋯";
+  return button;
+}
+
 /** A row for `session` with `lines`, and no text yet. */
-function made(host: HTMLElement, session: string, lines: Cell[][], choose: Choice["choose"]): Drawn {
+function made(host: HTMLElement, session: string, lines: Cell[][], choice: Choice): Drawn {
   const element = (name: string) => host.ownerDocument.createElement(name);
   const item = element("li");
   const button = element("button");
@@ -57,9 +75,9 @@ function made(host: HTMLElement, session: string, lines: Cell[][], choose: Choic
   });
   button.setAttribute("type", "button");
   button.setAttribute("data-session", session);
-  button.addEventListener("click", () => choose(session));
+  button.addEventListener("click", () => choice.choose(session));
   button.append(...spaced(drawn));
-  item.append(button);
+  item.append(button, ...(choice.more ? [more(host)] : []));
   return { item, button, cells };
 }
 
@@ -104,13 +122,13 @@ export function optionId(session: string): string {
 
 /** Makes the list `host` show `rows` and nothing else. */
 export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
-  const { selected, highlighted, choose, lines, refuge } = choice;
+  const { selected, highlighted, lines, refuge } = choice;
   const before = lists.get(host);
   const drawn = new Map<string, Drawn>();
   for (const row of rows) {
     const { session } = row;
     const texts = lines(row);
-    const shown = before?.get(session) ?? made(host, session, texts, choose);
+    const shown = before?.get(session) ?? made(host, session, texts, choice);
     filled(shown.cells, texts, row);
     circled(shown.button, row);
     shown.button.setAttribute("aria-current", `${session === selected}`);

@@ -1,9 +1,13 @@
-// The wide layout: what of it shows, and what each command does to it
-// (resolutions #916, #1137 and #1139; WUI-02 of the web monitor acceptance
-// documents). Its choices are web view preferences, which every web view
-// shares. Whether the large sessions list is open is this page's alone.
+// The two layouts: what of each shows, and what each command does to it
+// (resolutions #241, #916, #1137 and #1139; WUI-01, WUI-02 and WUI-04 of the
+// web monitor acceptance documents). The page's width alone chooses between
+// them, and a touch device gets the key row in both. The choices of the wide
+// layout are web view preferences, which every web view shares: the phone
+// layout neither uses nor changes them. Which panel is open is this page's
+// alone, and the same in both layouts.
 import type { Choices } from "./choices";
 import type { Preferences } from "./messages";
+import { type Panel, Panels, SHEETS } from "./panels";
 
 /** The least width of the expanded sidebar, in CSS pixels, as all here are. */
 export const SIDEBAR_LEAST = 160;
@@ -14,8 +18,14 @@ export const STEP = 16;
 
 export type Sidebar = Preferences["sidebar"];
 
-/** A place that can have the keyboard. */
-export type Place = "session" | "sidebar";
+/**
+ * A place that can have the keyboard. At `rest` it is on a control that
+ * takes no text, so that no on-screen keyboard comes up.
+ */
+export type Place = "session" | "sidebar" | "panel" | "rest";
+
+/** The parts of the page around the session. */
+export type Part = "sidebar" | "header" | "wayBack" | "strip" | "keyRow";
 
 /** The width of a sidebar that is to be `width` wide, on a page `room` wide. */
 function fitted(width: number, room: number): number {
@@ -23,10 +33,13 @@ function fitted(width: number, room: number): number {
 }
 
 export class Layout {
-  /** Where the keyboard was when the large list opened, while it is open. */
-  private listFrom: Place | undefined;
+  /** Whether the page has the wide layout, and not the phone layout. */
+  wide = true;
+  /** Whether the device is touch-primary: it is used by a finger first. */
+  touch = false;
+  private readonly panels = new Panels(SHEETS);
   /** What the sidebar is, or was before it was closed. */
-  private open: Exclude<Sidebar, "closed"> = "expanded";
+  private unclosed: Exclude<Sidebar, "closed"> = "expanded";
   /** The width to which the user has dragged the sidebar, until they let go. */
   private dragged: number | undefined;
 
@@ -49,9 +62,38 @@ export class Layout {
     return this.choices.now.sidebar;
   }
 
-  /** Whether the large sessions list covers the page. */
-  get list(): boolean {
-    return this.listFrom !== undefined;
+  /** The panel that covers the session, if one is open. */
+  get panel(): Panel | undefined {
+    return this.panels.top;
+  }
+
+  /** Which parts of the page show. */
+  get shown(): Record<Part, boolean> {
+    const { wide, touch } = this;
+    const drawers = wide && !this.hidden;
+    return {
+      sidebar: drawers && this.sidebar !== "closed",
+      header: drawers,
+      wayBack: wide && this.hidden,
+      strip: !wide,
+      keyRow: touch,
+    };
+  }
+
+  /**
+   * Where the keyboard is when nothing else has it: in the session, but not
+   * where that would bring up an on-screen keyboard that nobody asked for.
+   */
+  get home(): Place {
+    return this.touch ? "rest" : "session";
+  }
+
+  /** The page is `wide` or not, on a `touch` device or not. Whether it has another layout now. */
+  arranged(wide: boolean, touch: boolean): boolean {
+    const changed = wide !== this.wide;
+    this.wide = wide;
+    this.touch = touch;
+    return changed;
   }
 
   /** The width of the expanded sidebar on a page `room` wide. */
@@ -62,20 +104,24 @@ export class Layout {
   /**
    * Open sessions drawer (`sessions.focus`), with the keyboard `within` the
    * sidebar or not: opens a closed or hidden one, moves the keyboard into
-   * one that is open, and closes the one that has it. Returns where the
-   * keyboard goes. Under the large list it does nothing, as every command
-   * here but that list's own.
+   * one that is open, and closes the one that has it. The phone layout has
+   * no drawer, and opens the sessions list. Returns where the keyboard goes.
+   * Under a panel it does nothing, as every command here but `open`.
    */
   sessions(within: boolean): Place | undefined {
-    if (this.list) {
+    if (this.panel) {
       return undefined;
     }
+    return this.wide ? this.drawer(within) : this.open("sessions", false);
+  }
+
+  private drawer(within: boolean): Place {
     if (!this.hidden && within) {
       this.set("closed");
       return "session";
     }
     this.choices.choose("drawers_hidden", false);
-    this.set(this.open);
+    this.set(this.unclosed);
     return "sidebar";
   }
 
@@ -84,25 +130,33 @@ export class Layout {
     this.set(this.sidebar === "collapsed" ? "expanded" : "collapsed");
   }
 
-  /** Hide all drawers (`drawers.toggle`): hides them, or brings them back as they were. */
+  /**
+   * Hide all drawers (`drawers.toggle`): hides them, or brings them back as
+   * they were. The phone layout has none, and its strip stays.
+   */
   drawers(): Place | undefined {
-    if (this.list) {
+    if (this.panel || !this.wide) {
       return undefined;
     }
     this.choices.choose("drawers_hidden", !this.hidden);
     return "session";
   }
 
-  /** Open sessions list (`sessions.large`), with the keyboard in `from`. */
-  openList(from: Place): void {
-    this.listFrom ??= from;
+  /** Opens `panel`, with the keyboard `within` the sidebar or not. Another tab of an open sheet takes its place. */
+  open(panel: Panel, within: boolean): Place {
+    this.panels.show(panel, within ? "sidebar" : "session");
+    return "panel";
   }
 
-  /** Closes the large list and returns where the keyboard goes: where it was. */
-  closeList(): Place | undefined {
-    const from = this.listFrom;
-    this.listFrom = undefined;
-    return from;
+  /** Closes the top panel and returns where the keyboard goes: where it was, if that is still there. */
+  close(): Place | undefined {
+    const from = this.panels.close();
+    return from && (from === "sidebar" && this.shown.sidebar ? from : this.home);
+  }
+
+  /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
+  chose(): Place {
+    return this.panels.close() ? this.home : "session";
   }
 
   /** The user drags the sidebar's edge, which is at `width` now. */
@@ -135,7 +189,7 @@ export class Layout {
 
   private remember(sidebar: Sidebar): void {
     if (sidebar !== "closed") {
-      this.open = sidebar;
+      this.unclosed = sidebar;
     }
   }
 }

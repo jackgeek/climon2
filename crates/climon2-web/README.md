@@ -1398,8 +1398,8 @@ What it does not do yet:
 
 The sessions sidebar is on the left, and the header is above the session
 ([#1341](https://github.com/jackgeek/climon2/issues/1341)). The page has this
-layout at every width until the narrow one is built
-([#1343](https://github.com/jackgeek/climon2/issues/1343)).
+layout while it is at least `web.wide_from_px` wide, 700 pixels unless set. A
+narrower page has [the phone layout](#the-phone-layout).
 
 | Part | What it shows and does |
 |---|---|
@@ -1447,9 +1447,64 @@ What it does not do yet:
 
 - A sidebar that was closed comes back as it was, collapsed or expanded. The
   page alone remembers that, so after a reload it comes back expanded.
-- The key row, which is to stay when the drawers are hidden, does not exist
-  ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
 - A choice that could not be saved holds, and the page does not say so.
+
+### The phone layout
+
+The session is at the top, and everything the user touches is under it
+([#1343](https://github.com/jackgeek/climon2/issues/1343)). Typing goes
+straight to the session.
+
+| Part | What it shows and does |
+|---|---|
+| Status strip | The selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds one button, which opens the sheet. |
+| Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
+
+Without a key row the strip has the button that opens the sheet. With one the
+strip has a button that brings the on-screen keyboard up.
+
+What it promises:
+
+- **The width alone chooses the layout.** Crossing the threshold keeps the
+  session, the open tab, the search and the highlight. The phone layout
+  neither uses nor changes what is saved of the wide one, and `Ctrl+O`, which
+  hides the drawers there, does nothing here.
+- **A tap outside the sheet closes it and does nothing else.** No key, click
+  or selection reaches the session. The Close button and `Escape` do the same.
+- **The on-screen keyboard comes up only when asked for.** On a touch device,
+  opening or closing the sheet and choosing a session leave the keyboard
+  focus on something that takes no text. A tap on the session, on a field or
+  on the strip's keyboard button brings the keyboard up. On any other device
+  the search has the keyboard at once, and the session has it again when the
+  sheet closes.
+- **The session has the room that is really there.** The page reads from the
+  browser's visual viewport how much the on-screen keyboard covers. The
+  session gets one new size when the movement has settled, and none for a
+  sheet.
+
+What the page decides is in `page/src/`: `layout.ts` which parts show and
+where the keyboard goes, `panels.ts` which panel is open, `swipe.ts` what
+counts as a swipe, and `uncovered.ts` what an on-screen keyboard leaves.
+`sheet.ts` draws the open panel in both layouts, where the large sessions list
+is the same panel, and `strip.ts` the strip. The styles are in `phone.css`,
+and those of the rows in `rows.css`. To add a panel, follow the head of
+`sheet.ts`.
+
+What it does not do yet:
+
+- Commands ([#1396](https://github.com/jackgeek/climon2/issues/1396)) and Keys
+  ([#1395](https://github.com/jackgeek/climon2/issues/1395)) each hold one
+  line that says they are not there yet.
+- The key row has no keys
+  ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
+- Each row's `⋯` is disabled, and a tap on the strip's label does nothing
+  ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
+- The strip does not show what is wrong with a session, as the header of the
+  wide layout does. The settings `web.strip.items` and `web.header.items` have
+  no effect ([#1347](https://github.com/jackgeek/climon2/issues/1347)).
+- A second swipe before the web monitor has answered the first starts from the
+  same session, and so selects the same one again.
 
 ### Session rows and their search
 
@@ -1878,9 +1933,9 @@ The licences of the packages, the font and the icons are in
   not list, is held to the quality gate by unit tests in `page/tests`
   ([development](../../docs/for-humans/development.md#the-quality-gate)):
   the page's end of a connection, the order of the rows, that a session's
-  text is drawn as text, what each command does to the layout, and when a
-  size has settled. `main.ts`, `view.ts` and `large-list.ts` only join them
-  to the document. `search.test.ts` holds the sessions half of WUI-06 at
+  text is drawn as text, what each command does to the layouts, which panel is
+  open, what is a swipe, and when a size has settled. `main.ts`, `view.ts`,
+  `large-list.ts`, `sheet.ts` and `strip.ts` only join them to the document. `search.test.ts` holds the sessions half of WUI-06 at
   Contract: it runs the monitor library's
   `key-and-search-cases.json`, to which `page/tests` has a link, through the
   page's search.
@@ -1991,11 +2046,19 @@ The licences of the packages, the font and the icons are in
   no size at 149 ms, one at 150 and none later, and the large list gives
   none. The circles are compared with colours and letters written by hand.
   For WUI-03 the window goes from 1200 to 860 pixels and back, a pixel at a
-  time: the header folds at one width, the same in both directions. The key
-  row of WUI-02 comes with
-  [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test
+  time: the header folds at one width, the same in both directions. The test
   fills the links slot itself until
   [#1408](https://github.com/jackgeek/climon2/issues/1408).
+- `crates/climon2-e2e/browser/tests/phone.spec.ts` holds the Page layer of
+  WUI-01 and WUI-04, in Chromium, and what needs no finger in Firefox and
+  WebKit too. The window crosses the threshold a pixel at a time with a search
+  typed and a row highlighted. Chromium's DevTools protocol makes the device a
+  touch device and puts in the taps and swipes. The on-screen keyboard is the
+  test's: it has the visual viewport say what a real one would, so no real
+  phone or keyboard has a part in it. Each panel is opened from the list
+  `PANELS`, which a ticket that adds a panel extends. Key bindings that are
+  view-only on a touch device, the last part of WUI-01, come with
+  [#1395](https://github.com/jackgeek/climon2/issues/1395).
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and

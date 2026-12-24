@@ -1,0 +1,61 @@
+// Which panels are open, how they share a sheet, and how a row of tabs is
+// walked by the keyboard.
+import { expect, test } from "bun:test";
+import { Panels, turned } from "../src/panels";
+
+/** Panels of a page whose first sheet has three tabs. */
+function panels() {
+  return new Panels([["a", "b", "c"], ["d"], ["e"]]);
+}
+
+test("a panel opens and closes, and gives back where the keyboard was", () => {
+  const mine = panels();
+  expect(mine.top).toBeUndefined();
+  expect(mine.close()).toBeUndefined();
+  mine.show("a", "sidebar");
+  expect(mine.top).toBe("a");
+  expect(mine.close()).toBe("sidebar");
+  expect(mine.top).toBeUndefined();
+  expect(mine.close()).toBeUndefined();
+});
+
+test("the tabs of a sheet take each other's place, and close together", () => {
+  const mine = panels();
+  mine.show("a", "sidebar");
+  mine.show("c", "session");
+  expect(mine.top).toBe("c");
+  mine.show("c", "session");
+  // The keyboard goes back to where it was before the sheet, not the tab.
+  expect(mine.close()).toBe("sidebar");
+  expect(mine.top).toBeUndefined();
+});
+
+test("a panel of another sheet lies over the first, and closes to it", () => {
+  const mine = panels();
+  mine.show("b", "session");
+  mine.show("d", "sidebar");
+  mine.show("e", "session");
+  expect(mine.top).toBe("e");
+  expect(mine.close()).toBe("session");
+  expect(mine.top).toBe("d");
+  expect(mine.close()).toBe("sidebar");
+  expect(mine.top).toBe("b");
+  // A tab of a sheet that others lie over closes those.
+  mine.show("d", "session");
+  mine.show("a", "session");
+  expect(mine.top).toBe("a");
+  mine.close();
+  expect(mine.top).toBeUndefined();
+});
+
+test("the arrow keys walk the tabs round, and Home and End go to an end", () => {
+  const tabs = ["a", "b", "c"];
+  const from = (at: string) =>
+    ["ArrowLeft", "ArrowRight", "Home", "End"].map((key) => turned(tabs, at, key));
+  expect(from("a")).toEqual(["c", "b", "a", "c"]);
+  expect(from("b")).toEqual(["a", "c", "a", "c"]);
+  expect(from("c")).toEqual(["b", "a", "a", "c"]);
+  for (const key of ["ArrowDown", "ArrowUp", "Enter", "x"]) {
+    expect(turned(tabs, "b", key)).toBeUndefined();
+  }
+});

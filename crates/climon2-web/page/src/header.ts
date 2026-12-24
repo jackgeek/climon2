@@ -1,4 +1,5 @@
-// What the header says of the selected session (resolution #1139, item 20).
+// What the header and the status strip say of the selected session
+// (resolution #1139, item 20; #1137, "What replaces the status drawer and bar").
 import type { Preferences, Row, Selection } from "./messages";
 import { full } from "./rows";
 
@@ -66,4 +67,10 @@ export function header({ row, selection, back, mode, incomplete }: Facts): Heade
     // What is wrong with the session comes before what is wrong elsewhere.
     error: wrong(selection) ?? incomplete ?? "",
   };
+}
+
+/** What the strip of the phone layout says now: no control state while all is as it should be. */
+export function strip(facts: Facts): Pick<Header, "label" | "status" | "control"> {
+  const { label, status, control } = header(facts);
+  return { label, status, control: control === CONTROL.controlling ? "" : control };
 }

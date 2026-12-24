@@ -299,3 +299,14 @@ test("the row with the keyboard never loses it for a moment, wherever it moves",
   expect(host.buttons()).toHaveLength(1);
   expect(page.lost).toBe(0);
 });
+
+test("a row can have a button for more beside it, which does nothing yet and chooses nothing", () => {
+  const { host, shows, chosen } = list();
+  shows([row("1", { title: "vim" })], null, { more: true });
+  const [item] = host.children as Fake[];
+  expect(item.outline()).toEqual(["li", ["button", ["span", ["bdi", "vim"], " ", ["bdi", "Idle"]]], ["button", "⋯"]]);
+  const more = item.children[1] as Fake;
+  expect(more.attributes).toEqual({ type: "button", class: "more", disabled: "", "aria-hidden": "true" });
+  expect(more.clicked).toEqual([]);
+  expect(chosen).toEqual([]);
+});

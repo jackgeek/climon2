@@ -1,0 +1,422 @@
+// The phone layout (#1343): the threshold between the layouts, the status
+// strip and the swipe along it, and the sheet whose tabs are Sessions,
+// Commands and Keys. The programs, their sessions and the web monitor are
+// real where a session is resized or typed into. The test feeds the page
+// where it must hold rows that it chooses.
+import type { Page } from "@playwright/test";
+import { choose, drawing, shows } from "../drawn";
+import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
+import { Frames } from "../frames";
+import { type Clocks, expect, test } from "../harness";
+import { KEYBOARD, PHONE, Touch, middle, onScreenKeyboard, takesText } from "../phone";
+import { Program } from "../program";
+import { REST, noticed, resizeWindow } from "../room";
+import { shown } from "../shown";
+
+/** `web.wide_from_px` where nobody set it. */
+const WIDE_FROM = 700;
+
+const SHEET = "#list";
+const HIGHLIGHTED = '#list-rows [aria-selected="true"]';
+
+/** The panels there are, by their tabs, and what each shows. A ticket that adds a panel or fills one changes this list. */
+const PANELS: { tab: string; shows: string }[] = [
+  { tab: "Sessions", shows: "#search" },
+  // The palette is #1396's, and the key bindings screen #1395's.
+  { tab: "Commands", shows: "text=Commands cannot be run from this page yet." },
+  { tab: "Keys", shows: "text=The key bindings are not shown on this page yet." },
+];
+
+/** A web view that shows the session `session`. */
+function selection(session: string | null): object {
+  const live = { view: "live", control: "controlling", message: null, older_omitted: false };
+  return { type: "selection", session, ...live };
+}
+
+/** The rows of sessions that are titled `names`, in that order. */
+function titled(...names: string[]): object[] {
+  return names.map((title, order) => row(title, { title, order }));
+}
+
+/** The parts of the page that are to be seen, of those around the session. */
+function parts(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    ["sidebar", "header", "show-drawers", "strip", "key-row", "list", "tabs"].filter(
+      (part) => (document.getElementById(part) as HTMLElement).getClientRects().length > 0,
+    ),
+  );
+}
+
+/** The sessions that the page asked the web monitor to select, in order. */
+async function selected(page: Page): Promise<unknown[]> {
+  return (await asked(page, "session_select")).map(({ session }) => session);
+}
+
+/** The keyboard focus of `page`, as the ID of what has it or of the nearest part with one. */
+function focus(page: Page): Promise<string | undefined> {
+  return page.evaluate(() => document.activeElement?.closest("[id]")?.id);
+}
+
+/** The user taps the session, which has the keyboard focus then. */
+async function tapsSession(page: Page, touch: Touch): Promise<void> {
+  await touch.taps(await middle(page, "#terminal"));
+  await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+}
+
+/** A point of `page` above the open sheet. */
+const OUTSIDE = { x: 100, y: 30 };
+
+test("WUI-01: width alone chooses the layout, a pixel at a time, and nothing the user was at is lost @all", async ({ page, web }) => {
+  await fed(page, web, [
+    { ...PREFERENCES, sidebar: "collapsed" },
+    sessions(titled("alpha", "beta", "gamma", "delta")),
+    selection("beta"),
+  ]);
+  await resizeWindow(page, WIDE_FROM + 3, 600);
+  expect(await parts(page)).toEqual(["sidebar", "header"]);
+  await page.keyboard.press("Control+g");
+  await page.keyboard.type("a");
+  await page.keyboard.press("ArrowDown");
+  const kept = async (width: number) => {
+    await expect(page.locator("#search"), `${width}`).toHaveValue("a");
+    await expect(page.locator("#search"), `${width}`).toBeFocused();
+    await expect(page.locator(HIGHLIGHTED), `${width}`).toHaveAttribute("title", /^gamma\n/);
+    await expect(page.locator('#list-rows [aria-current="true"]')).toHaveAttribute("title", /^beta\n/);
+  };
+  const widths = [702, 701, 700, 699, 698, 697, 698, 699, 700, 701];
+  for (const width of widths) {
+    await resizeWindow(page, width, 600);
+    const around = width >= WIDE_FROM ? ["sidebar", "header", "list"] : ["strip", "list", "tabs"];
+    expect(await parts(page), `${width}`).toEqual(around);
+    await kept(width);
+  }
+  // Wide, narrow and wide again without a panel.
+  await page.keyboard.press("Escape");
+  await resizeWindow(page, WIDE_FROM - 1, 600);
+  expect(await parts(page)).toEqual(["strip"]);
+  await expect(page.locator("#strip-label")).toHaveText("beta");
+  // The command that hides the drawers has none to hide, and the browser does not get its key.
+  await page.keyboard.press("Control+o");
+  expect(await parts(page)).toEqual(["strip"]);
+  await resizeWindow(page, WIDE_FROM, 600);
+  expect(await parts(page)).toEqual(["sidebar", "header"]);
+  await expect(page.locator("#sidebar")).toHaveClass(/collapsed/);
+  // No choice of the wide layout was changed, and no session was chosen.
+  expect(await asked(page, "preference_set")).toEqual([]);
+  expect(await selected(page)).toEqual([]);
+});
+
+test("WUI-01: the other tabs stay open across the threshold too, and the sessions keep their search", async ({ page, web }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha", "beta")), selection("beta")]);
+  await resizeWindow(page, WIDE_FROM - 1, 600);
+  await page.keyboard.press("Control+s");
+  await page.keyboard.type("al");
+  await page.getByRole("tab", { name: "Commands" }).click();
+  await resizeWindow(page, WIDE_FROM, 600);
+  const panel = page.getByRole("dialog", { name: "Commands" });
+  await expect(panel.locator(PANELS[1].shows)).toBeVisible();
+  await expect(page.locator("#annotations")).toBeHidden();
+  // The tab that had the keyboard is gone, and a key still closes the panel.
+  await expect(page.locator("#close-list")).toBeFocused();
+  await resizeWindow(page, WIDE_FROM - 1, 600);
+  await expect(panel.locator(PANELS[1].shows)).toBeVisible();
+  await expect(page.locator("#close-list")).toBeFocused();
+  await page.getByRole("tab", { name: "Sessions" }).click();
+  await expect(page.locator("#search")).toHaveValue("al");
+  await expect(page.locator(HIGHLIGHTED)).toHaveAttribute("title", /^alpha\n/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(SHEET)).toBeHidden();
+});
+
+test("WUI-01: a finger as the first pointer adds the key row, whatever the width", async ({ page, web }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha", "beta")), selection("beta")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  const touch = await Touch.on(page);
+  expect(await parts(page)).toEqual(["sidebar", "header"]);
+  await touch.primary(true);
+  expect(await parts(page)).toEqual(["sidebar", "header", "key-row"]);
+  // It is under the session, beside the sidebar, and stays when the drawers go.
+  const [row, terminal] = [await page.locator("#key-row").boundingBox(), await page.locator("#terminal").boundingBox()];
+  expect(row).toMatchObject({ x: 250, width: 1280 - 250 });
+  expect(row?.y).toBe((terminal?.y ?? 0) + (terminal?.height ?? 0));
+  expect((row?.y ?? 0) + (row?.height ?? 0)).toBe(720);
+  await page.keyboard.press("Control+o");
+  expect(await parts(page)).toEqual(["show-drawers", "key-row"]);
+  await page.keyboard.press("Control+o");
+  // Its button opens the sessions list, and no on-screen keyboard.
+  await touch.taps(await middle(page, "#key-sessions"));
+  await expect(page.locator(SHEET)).toBeVisible();
+  expect(await takesText(page)).toBe(false);
+  await page.locator("#close-list").click();
+  expect(await takesText(page)).toBe(false);
+  await touch.primary(false);
+  expect(await parts(page)).toEqual(["sidebar", "header"]);
+});
+
+test.describe("with web.wide_from_px set", () => {
+  test.use({ settings: ["web.wide_from_px = 901"] });
+
+  test("WUI-01: the setting moves the threshold, and the session is resized once for each layout", async ({ page, web, clocks, used }) => {
+    const frames = new Frames(page);
+    const program = await shown(page, web, clocks, used);
+    const once = async (width: number, layout: string[]) => {
+      const [sizes, pictures] = [frames.sizes.length, frames.shows.length];
+      await resizeWindow(page, width, 600);
+      expect(await parts(page)).toEqual(layout);
+      await clocks.advance(REST - 1);
+      expect(frames.sizes.length).toBe(sizes);
+      await clocks.advance(1);
+      await drawing(clocks, "the new size", async () => (frames.shows.length > pictures ? true : undefined));
+      await clocks.advance(10 * REST);
+      expect(frames.sizes.length).toBe(sizes + 1);
+      expect(frames.latest).toMatchObject(frames.sizes[sizes]);
+    };
+    await once(901, ["sidebar", "header"]);
+    const wide = frames.latest;
+    await once(900, ["strip"]);
+    expect(frames.latest.columns).toBeGreaterThan(wide.columns);
+    expect(frames.presence).toBe("viewed");
+    // The session still has the keyboard, and typing goes straight to it.
+    await page.keyboard.type("typed");
+    await program.gets("typed");
+    await page.screenshot({ path: test.info().outputPath("below.png") });
+    await once(901, ["sidebar", "header"]);
+    expect(frames.latest).toMatchObject({ columns: wide.columns, rows: wide.rows });
+    await page.screenshot({ path: test.info().outputPath("at.png") });
+  });
+});
+
+/** Waits until the session has come at the size that the page has room for, and returns what the page sent and got by then. */
+async function rested(page: Page, clocks: Clocks, frames: Frames) {
+  await noticed(page);
+  await clocks.advance(10 * REST);
+  await drawing(clocks, "the session at the page's size", async () => {
+    const { columns, rows } = frames.sizes[frames.sizes.length - 1];
+    return frames.latest.columns === columns && frames.latest.rows === rows ? true : undefined;
+  });
+  return { sizes: frames.sizes.length, typed: frames.typed.length, shows: frames.shows.length };
+}
+
+for (const up of [false, true]) {
+  test(`WUI-04: each panel is a sheet that a tap outside closes and does nothing else, with the on-screen keyboard ${up ? "up" : "down"}`, async ({ page, web, clocks, used }) => {
+    const frames = new Frames(page);
+    const program = await shown(page, web, clocks, used);
+    await resizeWindow(page, PHONE.width, PHONE.height);
+    const touch = await Touch.on(page);
+    await touch.primary(true);
+    expect(await parts(page)).toEqual(["strip", "key-row"]);
+    const height = up ? PHONE.height - KEYBOARD : PHONE.height;
+    /** The user taps the session, and the browser brings the keyboard up, or not. */
+    const begins = async () => {
+      await tapsSession(page, touch);
+      await onScreenKeyboard(page, up ? KEYBOARD : 0);
+    };
+    for (const { tab, shows: content } of PANELS) {
+      await begins();
+      const before = await rested(page, clocks, frames);
+      await touch.taps(await middle(page, "#key-sessions"));
+      const sheet = page.locator(SHEET);
+      await expect(sheet).toBeVisible();
+      // What had the keyboard focus takes no text, so the browser puts the keyboard away.
+      expect(await takesText(page)).toBe(false);
+      await touch.taps(await middle(page, `#tab-${tab.toLowerCase()}`));
+      await expect(page.getByRole("dialog", { name: tab }).locator(content)).toBeVisible();
+      await expect(page.getByRole("tab", { selected: true })).toHaveText(tab);
+      expect(await takesText(page)).toBe(false);
+      expect(frames.presence).toBe("covered");
+      // It is at the bottom of what is seen, and what is used is in its lower part.
+      const box = await sheet.boundingBox();
+      expect(box).toMatchObject({ x: 0, width: PHONE.width });
+      expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(height);
+      expect(box?.y).toBeGreaterThan(OUTSIDE.y + 20);
+      await page.screenshot({ path: test.info().outputPath(`${tab}.png`) });
+
+      await touch.taps(OUTSIDE);
+      await expect(sheet).toBeHidden();
+      expect(await takesText(page)).toBe(false);
+      expect(frames.presence).toBe("viewed");
+      // Nothing reached the session, no text is selected, and it kept its size.
+      const after = await rested(page, clocks, frames);
+      expect(after).toEqual(before);
+      expect(await page.evaluate(() => String(getSelection()))).toBe("");
+      expect(await parts(page)).toEqual(["strip", "key-row"]);
+    }
+    await begins();
+    await page.keyboard.type("typed");
+    await program.gets("typed");
+    // The button on the strip brings the keyboard back too.
+    await touch.taps(await middle(page, "#key-sessions"));
+    await touch.taps(OUTSIDE);
+    await expect(page.locator(SHEET)).toBeHidden();
+    await touch.taps(await middle(page, "#strip-keyboard"));
+    await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+    await page.keyboard.type("again");
+    await program.gets("typedagain");
+  });
+}
+
+test("WUI-04: the session has the room that the on-screen keyboard leaves, and one new size for each", async ({ page, web, clocks, used }) => {
+  const frames = new Frames(page);
+  await shown(page, web, clocks, used);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await rested(page, clocks, frames);
+  const down = frames.latest.rows;
+  const count = frames.sizes.length;
+  // It comes up in steps, and the page may be moved with it.
+  for (const taken of [60, 170, 290, KEYBOARD]) {
+    await onScreenKeyboard(page, taken, taken / 4);
+    await clocks.advance(REST - 1);
+  }
+  expect(frames.sizes.length).toBe(count);
+  const strip = await page.locator("#strip").boundingBox();
+  // The strip is just above the keyboard, where the page was moved to.
+  expect((strip?.y ?? 0) + (strip?.height ?? 0)).toBe(PHONE.height - KEYBOARD + KEYBOARD / 4);
+  await clocks.advance(1);
+  await drawing(clocks, "the smaller size", async () => (frames.latest.rows < down ? true : undefined));
+  expect((await rested(page, clocks, frames)).sizes).toBe(count + 1);
+  await onScreenKeyboard(page, 0);
+  await clocks.advance(REST);
+  await drawing(clocks, "the size of before", async () => (frames.latest.rows === down ? true : undefined));
+  expect((await rested(page, clocks, frames)).sizes).toBe(count + 2);
+});
+
+test("WUI-04: a swipe along the strip goes to the next or the previous session", async ({ page, web }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha", "beta", "gamma")), selection("beta")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  const { x, y } = await middle(page, "#strip");
+  const swipes = (across: number, down = 0) =>
+    touch.draws({ x: x - across / 2, y }, { x: x + across / 2, y: y + down });
+
+  // A tap, a short slip and a finger that goes up are none.
+  await touch.taps({ x: x - 100, y });
+  await swipes(-30);
+  await swipes(60, -200);
+  expect(await selected(page)).toEqual([]);
+  await swipes(-150);
+  await expect.poll(() => selected(page)).toEqual(["gamma"]);
+  await tell(page, [selection("gamma")]);
+  await expect(page.locator("#strip-label")).toHaveText("gamma");
+  await swipes(150);
+  await expect.poll(() => selected(page)).toEqual(["gamma", "beta"]);
+  // From the last it goes round to the first.
+  await swipes(-150);
+  await expect.poll(() => selected(page)).toEqual(["gamma", "beta", "alpha"]);
+  // One that begins on a button swipes, and does not press it.
+  await tell(page, [selection("alpha")]);
+  const button = await middle(page, "#strip-keyboard");
+  await touch.draws(button, { x: button.x - 200, y: button.y });
+  await expect.poll(() => selected(page)).toEqual(["gamma", "beta", "alpha", "beta"]);
+  expect(await takesText(page)).toBe(false);
+  await expect(page.locator(SHEET)).toBeHidden();
+});
+
+test("WUI-04: a session is searched for and chosen in the sheet, and swiped to", async ({ page, web, clocks, used }) => {
+  const other = await Program.start(web, "Other", used);
+  await other.writes("other");
+  const program = await shown(page, web, clocks, used);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  await touch.taps(await middle(page, "#key-sessions"));
+  await expect(page.locator(SHEET)).toBeVisible();
+  await touch.taps(await middle(page, "#search"));
+  await expect(page.locator("#search")).toBeFocused();
+  await page.keyboard.type("oth");
+  await expect(page.locator("#list-rows li")).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath("search.png") });
+  await touch.taps(await middle(page, "#list-rows button[data-session]"));
+  await expect(page.locator(SHEET)).toBeHidden();
+  // The user goes on to look at it: no keyboard comes up by itself.
+  expect(await takesText(page)).toBe(false);
+  await shows(page, clocks, "other");
+  await expect(page.locator("#strip-label")).toHaveText("Other");
+  const { x, y } = await middle(page, "#strip");
+  await touch.draws({ x: x + 80, y }, { x: x - 80, y });
+  await shows(page, clocks, "ready");
+  await page.screenshot({ path: test.info().outputPath("session.png") });
+  // The first tap after a swipe counts.
+  await tapsSession(page, touch);
+  await page.keyboard.type("typed");
+  await program.gets("typed");
+  await other.gets("");
+});
+
+test("WUI-04: everything in the phone layout has a way by the keyboard @all", async ({ page, web, clocks, used }) => {
+  const other = await Program.start(web, "Other", used);
+  await other.writes("other");
+  const program = await shown(page, web, clocks, used);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  // Both commands of the sessions open the one list, with the keyboard in its search.
+  for (const key of ["Control+s", "Control+g"]) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole("combobox", { name: "Search sessions" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(SHEET)).toBeHidden();
+    expect(await focus(page)).toBe("terminal");
+  }
+  await page.locator("#strip-sessions").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(SHEET)).toBeVisible();
+  // Nothing beside the sheet can take the keyboard while it is open.
+  await page.locator("#terminal textarea").evaluate((field) => (field as HTMLElement).focus());
+  expect(await focus(page)).toBe("search");
+  // From tab to tab, round the end and back, with the keyboard on the tab.
+  await page.getByRole("tab", { name: "Sessions" }).focus();
+  for (const [key, name] of [
+    ["ArrowRight", "Commands"],
+    ["ArrowRight", "Keys"],
+    ["ArrowRight", "Sessions"],
+    ["End", "Keys"],
+    ["Home", "Sessions"],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole("tab", { name })).toBeFocused();
+    await expect(page.getByRole("tab", { selected: true })).toHaveText(name);
+    await expect(page.getByRole("tabpanel")).toHaveCount(1);
+    await expect(page.getByRole("tabpanel", { name })).toBeVisible();
+  }
+  await page.locator("#search").focus();
+  await page.keyboard.type("oth");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(SHEET)).toBeHidden();
+  await shows(page, clocks, "other");
+  // This device has a keyboard of its own, so the session has it at once.
+  await page.keyboard.type("typed");
+  await other.gets("typed");
+  await program.gets("");
+});
+
+test("WUI-04: what a finger presses is large enough, and a session's texts are text @all", async ({ page, web }) => {
+  const markup = "<img src=x onerror=alert(1)>";
+  const named = { name: `${markup}${"n".repeat(80)}`, title: markup, colour: "bright-blue", machine: markup };
+  await fed(page, web, [PREFERENCES, sessions([row("1", named), row("2", {})]), selection("1")]);
+  await resizeWindow(page, 320, 480);
+  await expect(page.locator("#strip-label")).toHaveText(`${named.name} • ${markup}`);
+  await expect(page.locator("#strip")).toHaveCSS("border-top-color", "rgb(140, 200, 255)");
+  const pressed = async (selector: string) => {
+    for (const button of await page.locator(selector).all()) {
+      const box = await button.boundingBox();
+      expect(box?.width, selector).toBeGreaterThanOrEqual(40);
+      expect(box?.height, selector).toBeGreaterThanOrEqual(40);
+      // All of it is on the page.
+      expect((box?.x ?? 0) + (box?.width ?? 0), selector).toBeLessThanOrEqual(320);
+    }
+  };
+  await pressed("#strip button:visible");
+  await page.locator("#strip-sessions").click();
+  await pressed("#list :is(button, input):visible");
+  await expect(page.locator("#list-rows .name").first()).toHaveText(named.name);
+  await expect(page.locator("#view img")).toHaveCount(0);
+  // What `⋯` opens is #1406's: until then it cannot be pressed.
+  await expect(page.locator("#list-rows .more")).toHaveText(["⋯", "⋯"]);
+  for (const more of await page.locator("#list-rows .more").all()) {
+    await expect(more).toBeDisabled();
+  }
+  // Every row is as high as the next, and a field's text is large enough that no phone zooms in on it.
+  const heights = await page.locator("#list-rows li").evaluateAll((rows) => rows.map((one) => one.clientHeight));
+  expect(heights).toEqual([60, 60]);
+  await expect(page.locator("#search")).toHaveCSS("font-size", "16px");
+});

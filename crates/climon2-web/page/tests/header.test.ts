@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Facts, header } from "../src/header";
+import { type Facts, header, strip } from "../src/header";
 import type { Selection } from "../src/messages";
 import { row } from "./row";
 
@@ -83,4 +83,13 @@ test("WSEL-01: what the take control screen says is not said in the header as so
     error: "",
   });
   expect(header({ ...NOTHING, selection: taken, incomplete }).error).toBe(incomplete);
+});
+
+test("the strip says the same, but not that the web view controls the session", () => {
+  const selected = row("1", { name: "api", title: "vim", status: "Idle" });
+  const said = (rest: Partial<Facts>) => strip({ ...NOTHING, row: selected, selection: selection(), ...rest });
+  expect(said({ incomplete: "late" })).toEqual({ label: "api • vim", status: "Idle", control: "" });
+  expect(said({ back: true }).control).toBe("History");
+  expect(said({ selection: selection({ control: "acquiring" }) }).control).toBe("Acquiring");
+  expect(strip(NOTHING)).toEqual({ label: "No session selected", status: "", control: "" });
 });

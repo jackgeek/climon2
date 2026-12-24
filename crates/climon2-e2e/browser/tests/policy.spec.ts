@@ -50,6 +50,24 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
       await expect(page.locator("#list")).toBeHidden();
     },
   },
+  {
+    name: "the phone layout, its strip and each tab of its sheet are used",
+    async use(page) {
+      await page.setViewportSize({ width: 390, height: 700 });
+      // The strip has the colour of the session, which the script gives it.
+      await expect(page.locator("#strip-label")).toHaveText("Fixture");
+      await page.locator("#strip-sessions").click();
+      for (const tab of ["Commands", "Keys", "Sessions"]) {
+        await page.getByRole("tab", { name: tab }).click();
+        await expect(page.getByRole("tabpanel", { name: tab })).toBeVisible();
+      }
+      await expect(page.locator("#list-rows li")).toHaveCount(1);
+      await page.locator("#scrim").click({ position: { x: 100, y: 20 } });
+      await expect(page.locator("#list")).toBeHidden();
+      await page.setViewportSize({ width: 700, height: 400 });
+      await expect(page.locator("#header")).toBeVisible();
+    },
+  },
 ];
 
 /**
