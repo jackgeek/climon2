@@ -532,7 +532,37 @@ fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
     flood.0.finish();
 }
 
-/// A flood session whose failed test kills its daemon and command at once
+/// #2142: a command closes its terminal as it exits, a moment before it can
+/// be reaped, so the daemon can read the end of its output while it still
+/// runs. Its exit then comes just before a held wait, with nothing more to
+/// come from the terminal, and must still end that wait: the saturation test
+/// above hung there once. Here the command closes its terminal itself and
+/// exits only once the daemon stands before that wait.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn the_commands_end_just_before_a_held_wait_ends_the_session() {
+    let (session, _clock) = crate::timed_with("close-terminal", |command, home| {
+        command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+        super::stand_status_clock(command, home);
+    });
+    let mut ending = Flood(session);
+    let home = ending.0.directory.path().to_path_buf();
+    let mut attached = ready_attachment(&ending.0, &[]);
+    crate::wait_file(&home.join("terminal-closed"));
+    // The turn that answers a hello reads the terminal before it answers,
+    // so the daemon has now read the end of the output.
+    crate::advertised(&ending.0);
+    fs::write(home.join("tick-hold"), b"").unwrap();
+    super::just_before_a_held_wait(&ending.0, |_| {
+        let command = super::fixture_pid(&ending.0);
+        fs::write(home.join("finish"), b"").unwrap();
+        super::exited_unreaped(command);
+    });
+    attached.ended(&exited(3));
+    ending.0.finish();
+}
+
+/// A session holding its ticks whose failed test kills its daemon and command at once
 /// and reaps the daemon (#1833). The SIGTERM [`Session`]'s drop sends would
 /// hang the command up, and then the daemon would wait out the hang-up's
 /// grace on a timers clock standing still: it would outlive the test and

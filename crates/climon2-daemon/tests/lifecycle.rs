@@ -1877,9 +1877,6 @@ fn fixture_child() {
     if mode == "lines" {
         record_lines();
     }
-    if mode == "ignore-hup" {
-        output_when_asked();
-    }
     if mode == "close-terminal" {
         close_terminal();
     }
@@ -1955,22 +1952,6 @@ fn fixture_child() {
         std::process::exit(17);
     }
     lives_on();
-}
-
-/// Once the test asks for it with the file `output-asked`, prints at give-up
-/// code's sampling pace for as long as the terminal is open: each output
-/// starts a turn of a session loop whose ticks are held (#1872). The
-/// session's hang-up closes the terminal, and the fixture then lives on.
-fn output_when_asked() {
-    if give_up::poll_for(|| Path::new("output-asked").exists().then_some(())).is_none() {
-        return;
-    }
-    give_up::sample_for_ever(|| {
-        let mut out = io::stdout();
-        if out.write_all(b".").and_then(|()| out.flush()).is_err() {
-            lives_on();
-        }
-    });
 }
 
 /// Closes this process's every handle on the terminal, as macOS's revoke

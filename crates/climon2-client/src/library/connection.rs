@@ -574,6 +574,8 @@ impl<'a> Driver<'a> {
 
     fn handle(&mut self, frame: &Frame) {
         super::hook("receive");
+        #[cfg(feature = "test-hooks")]
+        super::hooks::hold_receive();
         match self.decode(frame) {
             Ok(effect) => {
                 self.shared.conclude(effect.concludes());

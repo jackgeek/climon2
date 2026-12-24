@@ -471,6 +471,15 @@ answer yet, before it leaves that session. It waits for the answer no
 longer than the client library's operation deadline, then leaves whatever
 came. On any other link it leaves at once, as before.
 
+The relay does the same for one stream that
+[fell behind](stream-ended.md#reasons)
+([#2127](https://github.com/jackgeek/climon2/issues/2127)): it sends the
+Yield first, by the same rules, and only that stream waits for the answer.
+The hub monitor sees neither the Yield nor its answer. From the moment the
+stream has fallen behind, the relay submits no further
+[request](request.md) the hub monitor sends on it and answers none: the
+stream's [Stream ended](stream-ended.md) is all that follows.
+
 Before any release, link revision 1 was changed in place so that each end
 learns the other's tokens
 ([#1311](https://github.com/jackgeek/climon2/issues/1311)). Before, a Hello

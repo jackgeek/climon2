@@ -44,6 +44,10 @@ pub(crate) enum ClientEvent {
     /// A remote session's relay found it with a controller, or not, when
     /// it started this client (#505): the first thing the client says.
     Controlled(bool),
+    /// A remote session's relay ended this client's stream because it fell
+    /// behind (#2139), its link still up: the last thing the client says
+    /// before its end.
+    FellBehind,
     /// The session waits for, or a passive retry started, a fresh client.
     Starting,
     /// The session is resource-blocked (#120): admission cannot reserve

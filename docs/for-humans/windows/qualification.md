@@ -373,7 +373,7 @@ the platform's own part is covered where the table says.
 | ID | Group | Required result | Layer |
 | --- | --- | --- | --- |
 | `WIN-01` | Close, per host model | The client exits 129, the leave policy applies, and a detached session survives and reattaches | Contract |
-| `WIN-02` | Close status, per shell and app | The session reports the status measured for `pwsh`, `powershell`, `cmd.exe`, vim and Edit (`0xC000013A`; vim `0x1`) | Contract |
+| `WIN-02` | Close status, per shell and app | The session reports the status its command ended with: `0xC000013A` for `pwsh`, `powershell` and `cmd.exe`, `0x1` for vim, and `0` or `0xC000013A` for Edit, whichever Windows recorded | Contract |
 | `WIN-03` | Host jobs | The job-shape scenarios under [Host models](#host-models) | Contract |
 | `WIN-04` | Key input, per host model | One key table (arrows, Home and End, function keys, Alt and Ctrl combinations, Ctrl+C as byte `0x03`), sent in that model's encoding, arrives in the session as the expected bytes | Contract |
 | `WIN-05` | Console preflight | `exec` and `attach` refuse a redirected stdin or stdout as they refuse a missing terminal on Unix | Contract |
@@ -406,7 +406,13 @@ session of each shell and runs `c2 kill`: both exit with `0xC000013A`. The
 has their profiles. vim and Edit join `WIN-02` with their pinned downloads
 ([#328](https://github.com/jackgeek/climon2/issues/328)), in
 `fullscreen_windows.rs`: `c2 kill` of a session whose command is the app
-ends its client with vim's `0x1` or Edit's `0xC000013A`. vim's close handler
+ends its client with the status the app ended with: vim's `0x1`, or Edit's
+`0` or `0xC000013A`. As its console closes, Edit's close handler wakes its
+main thread, which ends the program with `0`, while Windows ends it with
+`0xC000013A` once that handler returns. Either can come first
+([#2179](https://github.com/jackgeek/climon2/issues/2179)), so the test
+keeps a handle on the app and expects the client to report the very status
+Windows recorded for it. vim's close handler
 writes to the console as it ends. The daemon reads no output during the
 grace, so until #328 ConPTY blocked on the full output pipe and vim with it,
 and the session job ended vim with `0xC000013A`. The daemon's output thread

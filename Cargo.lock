@@ -650,6 +650,7 @@ dependencies = [
  "climon2-platform",
  "libc",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

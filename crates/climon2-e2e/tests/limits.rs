@@ -9,7 +9,6 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::hook_clock::StillClock;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -649,14 +648,9 @@ fn run_restoration(package: &Package, root: &Path, case: &Restoration) -> (Vec<V
             .collect(),
     );
     let input = json!({ "root": root.to_str().unwrap(), "steps": plan.steps });
-    let mut host = scenario_command(package, "script", &input);
-    // The library's clock stands still until the fake daemon moves it; a
+    // The host's own clock stands still until its fake daemon moves it; a
     // release archive's library has none.
-    let clock = StillClock::stopped(root.join(format!("{}.clock", case.name)));
-    if !archive() {
-        host.env("CLIMON2_CLIENT_CLOCK", clock.file());
-    }
-    let report = observe(host);
+    let report = observe(scenario_command(package, "script", &input));
     assert_all_released(&report["ledger"]);
     let labels = (case.steps.iter()).filter_map(|step| step["as"].as_str());
     let records = labels

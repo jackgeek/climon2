@@ -185,6 +185,18 @@ the library sent, so a replay or an early Open shows. Ordering uses trigger
 files and observable completion, never sleeps; every peer wait is bounded and
 an expired wait is recorded.
 
+A host's libraries set and check their limits on a clock that stands still
+(`library::host` names one of the host's own in `CLIMON2_CLIENT_CLOCK`,
+#2167), so no limit, the two seconds for a daemon's hello among them, runs
+out because the machine is slow. A scenario that needs a limit to run out
+moves that clock from inside the host: the fake peer's `hold_past` lets a
+limit pass once it holds what the library waits for, its `pause` sets a
+time, and the script's `library_clock` step sets one and waits for the
+library's log to say it kept a deadline there, which shows that the library
+has set the limit when its daemon is a real one, stopped. A release archive's
+library has no hook clock, so there no variable is set and those limits run
+out in real time.
+
 `tests/control.rs` and `tests/control_faults.rs` (#94) drive control and
 display the same way: interactive Open, Acquire, Input, Resize, Ready and
 Focus under the authority the host last drained, against real sessions
@@ -211,7 +223,8 @@ installs, in its own executable home and with the real installer, the
 sibling version folder: this build's other executables with the test-only
 `climon2-second-release` crate's library and session daemon. The library is
 the client library source built with its own release identity and without
-test hooks. The daemon is the daemon library behind a thin main that serves
+the `test-hooks` faults; it has the hook clock alone (`test-clock`), so the
+host's still clock holds for both releases' libraries (#2167). The daemon is the daemon library behind a thin main that serves
 only 0.0.97 and gives its session's command `CLIMON2_SECOND_RELEASE_DAEMON`;
 each test session turns that into its title, so a library relays over
 `title-v1` which release's daemon it is connected to. Each release's CLI
@@ -529,6 +542,7 @@ records every clipboard store it is asked for.
 | LIB-01 Library (exact-version lookup and one shared load; private-dependency resolution not exercised, releases ship none): both releases installed; with `current`, the working directory, `LD_LIBRARY_PATH` and `DYLD_FALLBACK_LIBRARY_PATH` naming the other release, one process loads each by its exact version folder, in both orders; two instances of each register passively with a session of their own release at the same time, relay the title only their own release's daemon produces, and leave; a second load of each release shares the first, and exactly the two files are loaded once each | `mixed_releases_load_by_exact_version_and_run_side_by_side_whatever_current_cwd_and_search_paths` |
 | LIB-01 Library (exact-release pairing): the second-release fixture's daemon, with its release compiled in, starts no session for a CLI of another release (folder 0.0.98) | `second_release_daemon_serves_only_its_compiled_in_release` |
 | LIB-03 Library, identity separation: beside registered instances of both releases, a create expecting the other release fails `CM1_RELEASE_MISMATCH` without handles, and an Open of the other release's session, served by the other release's daemon, is refused `release_mismatch`, permanently, before any role | `mixed_release_instances_keep_their_own_release_identity_side_by_side` |
+| LIB-03 Library (#2167), test builds only: beside the other release, each release's library waits for a held hello by the clock the test moves: at 1,999 ms it still waits and the late answer opens the connection, at 2,000 ms the Open is rejected `timeout` | `a_held_hello_runs_out_only_on_the_clock_the_test_moves_in_either_release` |
 | LIB-03 Fault, fault containment: `panic:receive`, once per hooked image, cannot reach the second-release fixture's instance, which opens and receives its Initial metadata before the hooked release's instance is submitted; that instance then fails (`internal_error`) and the second-release fixture's instance leaves | `a_fault_in_one_release_never_reaches_the_other_releases_instances` |
 
 ### Session continuity (plan section 6.1)
@@ -620,6 +634,7 @@ earlier run would, so they open on the empty state.
 | INP-02 (Escape) a cursor key split right after its Escape or after its introducer never closes the large sessions drawer or a dialog; a lone Escape closes it when the next key arrives; Escape then a key in one read closes it and the key reaches the session (many frames: only the title itself is checked afterwards) | `split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both` |
 | Spec #73 exit (owner decisions on #109 and #118) a stuck session's unanswered key, read with prefix+x, holds exit no longer than the operation deadline inside the shutdown deadline; EXT-02 and EXT-04 its connection failing during shutdown, no Leave confirmed, exits 125 naming the session | `a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline` |
 | EXT-01, EXT-03 (orderly exit), EXT-04 (#118) prefix+x leaves a passive and a controlling client on one path, each kind of evidence logged alone; 0, host restored and root-cleared, nothing printed | `exit_leaves_every_client_and_records_each_kind_of_evidence_alone` |
+| EXT-04 Fault (#2143; hooked library `hold-receive:`) the daemon drops a client and the monitor quits before the client has read that: 0, nothing printed, the Leave logged as not required, never as confirmed | `a_client_dropped_before_the_monitor_quits_does_not_fail_the_exit` |
 | EXT-02, LIB-06 (#118) an unanswered Leave stalls past the deadline, which runs on a clock the test moves (#1224); `Exiting: waiting for 1 session`; repeated prefix+x and signals restart nothing and reach no shell; restored and cleared, then a 125 fail-stop naming what is unconfirmed | `a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated` |
 | EXT-02, LIB-06 Fault, EXT-03 Fault (#118; hooked) unconfirmed worker cleanup and destroy, a discovery pass that never ends: 125 fail-stop naming them; a host release that never ends: 125 after `final_host_ms`, never restored | `unconfirmed_worker_cleanup_fail_stops_without_claiming_it`, `debug_hook_stalled_discovery_fail_stops_at_the_deadline`, `debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance` |
 | LIB-06 Fault (#118; hooked library `abort:receive`) a native abort ends the whole disposable monitor, 134 | `a_native_abort_in_a_client_library_ends_the_whole_monitor` |
@@ -712,6 +727,9 @@ macOS. The monitor-link scenarios are
 | STR-11 Pair (ADR 0019, #1312): the hub monitor yields a remote session it stops showing, keys reach only the session shown, and choosing it again takes control | `tests/yielding_link.rs`: `a_remote_session_the_hub_monitor_stops_showing_is_yielded` |
 | STR-12 Pair (#1913, #1312): a remote session that ends while yielded shows its outcome and its last screen | `tests/yielding_link.rs`: `a_remote_session_that_ends_while_yielded_shows_its_last_screen` |
 | STR-11 and LOSS-02 Relay (ADR 0019, #1312), a packaged relay, a real session daemon and stand-in hub monitors: without the link capability the relay sends no Yield; with it a Retake by the period held is granted, also after a link lost while controlling and while a local monitor holds a passive connection that a Leave alone would promote, and one by a period no longer the latest is declined | `tests/relay_limits.rs`: `a_retake_across_a_link_is_granted_only_while_no_period_started_since` |
+| LIM-15 Pair and Fault (#2127, ADR 0019): the hub monitor controls a session whose stream falls behind while both it and a local monitor watching another session are stopped; the relay yields the session before it leaves it, so the local monitor's passive connection is not promoted and the session has no attachment and no controller, which a relay that only logged a Yield would not leave it in; resumed, the hub monitor reopens the stream and takes control again | `tests/behind_yields.rs`: `lim_15_a_controlled_stream_that_falls_behind_is_yielded_before_it_is_left` |
+| LIM-15 Relay and Fault (#2127), a packaged relay, a real session daemon and stand-in hub monitors: without the link capability a stream that falls behind is only left; with it the session is yielded first, so a Retake by the period held is granted on the next stream though a local monitor held a passive connection, and declined once a local monitor took control meanwhile, which keeps it | `tests/behind_yields.rs`: `lim_15_a_retake_after_a_stream_fell_behind_is_granted_only_if_nobody_took_control` |
+| LIM-15 Pair and Fault (#2139), a packaged relay, a real session daemon and the monitor library as the hub monitor in the test's process, its one holder a holder that retakes: the session it controls is yielded as its stream falls behind, and it controls it again once the stream is open again, with nobody asking; after a second fall, with a local monitor taking control meanwhile, its Retake is declined, the local monitor keeps control and the holder shows the placeholder | `tests/behind_yields.rs`: `lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_control` |
 | PAIR-07 Pair: a hub monitor stopped by Ctrl+C before its first link never says paired and remembers nothing; the relay consumed the invitation and keeps it | `tests/pair.rs`: `pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay` |
 
 ### Deliberately reused preceding boundary evidence

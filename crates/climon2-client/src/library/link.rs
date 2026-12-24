@@ -201,7 +201,7 @@ pub(super) fn wait(waker: Option<&Waker>, links: &[&Link], deadline: Option<Inst
         let left = remaining(deadline).unwrap_or_default();
         // A test build's clock may stand still: the wait looks at it again
         // soon, so a test that moves it past the deadline is seen (#1608).
-        #[cfg(feature = "test-hooks")]
+        #[cfg(feature = "test-clock")]
         let left = super::clock::waited(left);
         left
     });
