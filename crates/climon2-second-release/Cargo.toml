@@ -30,8 +30,13 @@ path = "src/bin/install.rs"
 # The library source's fault hooks: declared so that the source compiles,
 # and never enabled, so this release's private behaviour differs from the
 # hooked release under test.
+# Its hook clock is no fault: with it, no limit of this release's library runs
+# out in a test because the machine is slow (#2167). It is on by default, not
+# for each consumer to ask, because every build writes the one cdylib file.
 [features]
+default = ["test-clock"]
 test-hooks = []
+test-clock = ["climon2-platform/test-hooks"]
 
 [dependencies]
 climon2-core = { path = "../climon2-core" }
@@ -48,6 +53,7 @@ climon2-install = { path = "../climon2-install" }
 # use it.
 [dev-dependencies]
 serde_json.workspace = true
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

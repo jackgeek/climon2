@@ -10,7 +10,9 @@ publish.workspace = true
 crate-type = ["lib", "cdylib"]
 
 [features]
-test-hooks = ["climon2-platform/test-hooks"]
+test-hooks = ["test-clock"]
+# The hook clock alone, which the second-release fixture also has (#2167).
+test-clock = ["climon2-platform/test-hooks"]
 
 [dependencies]
 climon2-core = { path = "../climon2-core" }
