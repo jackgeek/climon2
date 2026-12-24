@@ -466,14 +466,14 @@ impl Hosted {
         self.output.read(bytes)
     }
 
-    /// Waits at most `timeout` for output, or its end, without taking it, or
-    /// for the leader's end.
-    pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
-        self.wait(Vec::new(), timeout);
+    /// Waits at most `timeout` for output, or its end, without taking it, for
+    /// the leader's end, or for any of `others`, which are sockets.
+    pub(super) fn wait_readable<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) -> bool {
+        self.wait(others, timeout);
         true
     }
 
-    /// As [`Self::wait_readable`], or for any of `others`, which are sockets.
+    /// As [`Self::wait_readable`], which only says that it waited.
     pub(super) fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
         self.output.wait(others, timeout);
     }

@@ -9,9 +9,8 @@
 mod support;
 
 use climon2_link::{
-    Advertisement, Carrier, EndReason, Hello, HubClose, HubEnd, HubRecord, HubStream, Next,
-    OpenStream, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
-    client, drive,
+    Advertisement, EndReason, HubClose, HubEnd, HubRecord, HubStream, Next, OpenStream,
+    RelayRecord, RelayStream, client, drive,
 };
 use climon2_link_peers::stand_in::LinkClock;
 use climon2_test_term::{give_up, hook_clock::StillClock, release_timing};
@@ -20,18 +19,15 @@ use nix::{
     unistd::Pid,
 };
 use serde_json::{Value, json};
-use std::{
-    cell::Cell,
-    fs,
-    io::{self, Read, Write},
-    net::TcpStream,
-    path::PathBuf,
-    thread,
-    time::Duration,
-};
+use std::{cell::Cell, fs, io, net::TcpStream, path::PathBuf, thread};
 use support::{
-    Package, UNTIMED, kill_session,
-    pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, rename, rows},
+    Package, UNTIMED,
+    falling::{
+        Dialled, STALL_MS, Seeded, asking, dialling, dialling_listing, falls_behind,
+        monitor_process, relay_limits, still_relay,
+    },
+    kill_session,
+    pair::{RelayHome, hub_monitor_with, kept, leave, lists, logged, pair, rename, rows},
     remote::{enter, finish, watched},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -50,20 +46,6 @@ const RELAYED: &str = "/bin/bash -c until";
 /// A run report's Leave confirmed by the session daemon, as the client
 /// interface numbers it.
 const LEAVE_CONFIRMED: u32 = 2;
-
-fn relay_limits(limits: Value) -> String {
-    toml::to_string(&json!({"relay": {"limits": limits}})).unwrap()
-}
-
-/// The contents of every general log of `package` whose name starts with
-/// `role`.
-fn logged(package: &Package, role: &str) -> String {
-    let logs = package.logs().into_iter().filter(|path| {
-        let name = path.file_name().unwrap().to_string_lossy();
-        name.starts_with(role)
-    });
-    logs.map(|path| fs::read_to_string(path).unwrap()).collect()
-}
 
 /// When `package`'s relay logged its last line holding `text`, waiting
 /// until it has logged one: the time the relay stamped on that line.
@@ -86,14 +68,6 @@ fn daemon(package: &Package, id: &str) -> Pid {
     let metadata: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     Pid::from_raw(metadata["daemon_pid"].as_i64().unwrap() as i32)
 }
-
-/// The packaged hub monitor's process in `hub`'s home.
-fn monitor_process(hub: &Package) -> Pid {
-    let monitors = hub.monitor_pids();
-    assert_eq!(monitors.len(), 1, "{monitors:?}");
-    Pid::from_raw(monitors[0])
-}
-
 /// LIM-09 at the Pair layer (LM7, W12): with room in `relay.limits` for
 /// the release and one client beside the link's buffers, the second
 /// session's stream is refused as "relay out of resources": the hub
@@ -140,99 +114,6 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     hub.assert_clean();
 }
 
-/// A hub monitor stand-in's byte stream: one loopback connection, on the
-/// relay's clock. In a test build that stands still ([`still_relay`]):
-/// neither end ever finds the link silent, so a wait for bytes lasts until
-/// bytes arrive, and only a hung relay meets the give-up. Against a release
-/// archive both keep real time, and the stand-in sends its keepalives.
-/// While it is held, the stand-in reads nothing: from when the stream
-/// opened until `released` says so. While `woken` says so, it stops
-/// waiting for bytes, so that it acts on what changed outside the link.
-struct Dialled<'a> {
-    stream: TcpStream,
-    clock: LinkClock,
-    opened: &'a Cell<bool>,
-    released: Option<Box<dyn FnMut() -> bool + 'a>>,
-    woken: Option<Box<dyn FnMut() -> bool + 'a>>,
-}
-
-impl<'a> Dialled<'a> {
-    fn new(
-        (stream, clock): (TcpStream, LinkClock),
-        opened: &'a Cell<bool>,
-        released: Option<Box<dyn FnMut() -> bool + 'a>>,
-    ) -> Self {
-        Self {
-            stream,
-            clock,
-            opened,
-            released,
-            woken: None,
-        }
-    }
-
-    /// Also stops waiting for bytes once `woken` says so.
-    fn woken_by(self, woken: impl FnMut() -> bool + 'a) -> Self {
-        Self {
-            woken: Some(Box::new(woken)),
-            ..self
-        }
-    }
-
-    /// Once the stream has opened, waits until `released` says so. Once
-    /// released, the stand-in reads freely to the end.
-    fn hold(&mut self) {
-        if !self.opened.get() {
-            return;
-        }
-        let Some(mut released) = self.released.take() else {
-            return;
-        };
-        give_up::wait_for("the stand-in's release", || released().then_some(()));
-    }
-
-    /// Whether bytes wait to be read, or the stream has closed, before
-    /// `wait` has passed on the clock or `woken` says to stop waiting.
-    fn readable(&mut self, wait: Option<Duration>) -> bool {
-        let (stream, clock, woken) = (&self.stream, &self.clock, &mut self.woken);
-        let due = wait.map(|wait| clock.running() + wait);
-        let readable = give_up::poll_ready_for(stream, libc::POLLIN, || {
-            if arrived(stream) {
-                return Some(true);
-            }
-            let passed = due.is_some_and(|due| clock.running() >= due);
-            (passed || woken.as_mut().is_some_and(|woken| woken())).then_some(false)
-        });
-        readable.expect("gave up on the relay: no bytes, deadline or change outside the link")
-    }
-}
-
-/// Whether bytes wait on `stream` to be read, or it has closed.
-fn arrived(stream: &TcpStream) -> bool {
-    stream.set_nonblocking(true).unwrap();
-    let peeked = stream.peek(&mut [0; 1]);
-    stream.set_nonblocking(false).unwrap();
-    !peeked.is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
-}
-
-impl Carrier for Dialled<'_> {
-    fn now(&mut self) -> Time {
-        self.clock.now()
-    }
-
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.stream.write_all(bytes)
-    }
-
-    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        self.hold();
-        if !self.readable(wait) {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "nothing arrived"));
-        }
-        self.stream.read(buffer)
-    }
-}
-
 /// Holds `stream`'s receive buffer to `bytes`, as a slow network's
 /// would be, so what the relay sent and the stand-in has not read waits
 /// on the relay's side.
@@ -270,40 +151,6 @@ const STARVING: Reading = Reading {
     stalls: false,
 };
 
-/// Randomness for the stand-in: a xorshift from a fixed seed.
-struct Seeded(u64);
-
-impl Randomness for Seeded {
-    fn fill(&mut self, bytes: &mut [u8]) {
-        for byte in bytes {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            *byte = self.0 as u8;
-        }
-    }
-}
-
-/// 64 hexadecimal digits as 32 bytes.
-fn key(hex: &Value) -> [u8; 32] {
-    let hex = hex.as_str().unwrap();
-    let mut key = [0; 32];
-    for (at, byte) in key.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap();
-    }
-    key
-}
-
-/// The link end of a stand-in that plays the hub monitor `hub` paired as.
-fn dialling(hub: &Package) -> HubEnd {
-    let file = support::pair::links_file(hub, "relays.json").unwrap();
-    let record = &file["relays"][0];
-    let own = StaticKey::from_private(key(&record["private_key"]));
-    let relay_key = PublicKey::from_bytes(key(&record["relay_public_key"]));
-    let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
-    HubEnd::dialling(Revisions::published(), own, relay_key, hello)
-}
-
 /// Open stream for `session`, as stream 1, with `credit`.
 fn opening(session: [u8; 16], credit: u32) -> HubRecord {
     HubRecord {
@@ -313,14 +160,6 @@ fn opening(session: [u8; 16], credit: u32) -> HubRecord {
             generation: 1,
             credit,
         }),
-    }
-}
-
-/// Request `id` on stream 1.
-fn asking(id: u64, arguments: client::Arguments) -> HubRecord {
-    HubRecord {
-        stream: 1,
-        record: HubStream::Request(client::Request { id, arguments }),
     }
 }
 
@@ -340,76 +179,6 @@ fn controlling() -> [HubRecord; 2] {
         asking(1, client::Arguments::Open(open)),
         asking(2, client::Arguments::TakeControl(1)),
     ]
-}
-
-/// The relay's `deadlines.delivery_stall_ms` in the LIM-11 scenarios.
-const STALL_MS: u64 = 2000;
-/// How long, three quarters of [`STALL_MS`], a stream's events wait before
-/// it falls behind.
-const BEHIND_MS: u64 = STALL_MS * 3 / 4;
-
-/// A relay configured with `config`, in a test build on a clock that
-/// stands still ([`StillClock`], its file in `hub`'s home) for its links,
-/// its long timers and its streams' waits, and the clock; against a
-/// release archive, whose binaries read no hook, a relay on real time and
-/// no clock.
-fn still_relay(hub: &Package, config: &str) -> (RelayHome, Option<StillClock>) {
-    if support::library::archive() {
-        return (RelayHome::start_configured(config), None);
-    }
-    let clock = StillClock::stopped(hub.isolation.home().join("relay-clock"));
-    let file = clock.file().to_str().unwrap();
-    let relay = RelayHome::start_configured_with(config, &[("CLIMON2_RELAY_CLOCK", file)]);
-    (relay, Some(clock))
-}
-
-/// The readings, past the relay clock's origin, the relay last said it
-/// kept the stream of `flood` at and that its events have waited since,
-/// in its `log`.
-fn last_kept(log: &str, flood: &str) -> Option<(u64, u64)> {
-    let named = format!(" session={flood} ");
-    let line = log.lines().rfind(|line| {
-        line.contains("test hook: session stream kept at ") && line.contains(&named)
-    })?;
-    let (_, said) = line.split_once("session stream kept at ")?;
-    let (at, said) = said.split_once(" ms, waiting since ")?;
-    let (since, _) = said.split_once(" ms")?;
-    Some((at.parse().unwrap(), since.parse().unwrap()))
-}
-
-/// LIM-11 on the relay's still `clock`: once the events of the stream of
-/// `flood` wait, from some reading on, the clock moves to the millisecond
-/// before they have waited [`BEHIND_MS`], where the relay keeps the
-/// stream, then to that millisecond, where it falls behind. A wait the
-/// relay began afresh is followed to its own end: each time it keeps the
-/// stream, its log says at what reading and since what reading the
-/// events wait. However slow the machine, the stream falls behind at that
-/// millisecond of waiting, not before and not later.
-fn falls_behind(package: &Package, clock: &StillClock, flood: &str) {
-    let fell = format!("session stream fell behind session={flood} ");
-    let mut set = 0;
-    give_up::wait_for("the stream to fall behind", || {
-        let log = logged(package, "relay-");
-        if log.contains(&fell) {
-            return Some(());
-        }
-        let (at, since) = last_kept(&log, flood)?;
-        let short = since + BEHIND_MS - 1;
-        let next = [short, short + 1][usize::from(at == short)];
-        if next != set {
-            clock.set(next);
-            set = next;
-        }
-        None
-    });
-    let log = logged(package, "relay-");
-    let (at, since) = last_kept(&log, flood).unwrap();
-    assert_eq!(
-        at,
-        since + BEHIND_MS - 1,
-        "not kept just short of the wait: {log}"
-    );
-    assert_eq!(set, since + BEHIND_MS, "fell behind before the wait: {log}");
 }
 
 /// LIM-11 at the Fault layer (L4, LM11): a link peer stand-in plays the
@@ -974,13 +743,7 @@ fn asks(
     listed: &[&str],
     mut next: impl FnMut(&client::Response) -> Option<client::Arguments>,
 ) -> Vec<client::Answer> {
-    let file = support::pair::links_file(hub, "relays.json").unwrap();
-    let record = &file["relays"][0];
-    let own = StaticKey::from_private(key(&record["private_key"]));
-    let relay_key = PublicKey::from_bytes(key(&record["relay_public_key"]));
-    let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
-    let hello = hello.listing(listed.iter().copied()).unwrap();
-    let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
+    let mut end = dialling_listing(hub, listed);
     let open = client::Open {
         mode: 1,
         geometry: client::Geometry {

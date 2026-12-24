@@ -153,7 +153,7 @@ fn input_reaches_the_command_and_its_output_ends_with_its_exit() {
     let end = output_end(&hosted);
     assert!(is_output_end(&end), "{end:?}");
     assert_eq!(hosted.try_wait().unwrap(), Some(ExitStatus::Command(7)));
-    assert!(hosted.wait_readable(Duration::ZERO));
+    assert!(hosted.wait_readable(Vec::new(), Duration::ZERO));
     hosted.finish().unwrap();
 }
 
@@ -313,7 +313,7 @@ fn a_hang_up_ends_the_command_with_sighup() {
     assert!(hosted.breaker().is_none());
     hosted.observe_jobs().unwrap();
     hosted.hang_up().unwrap();
-    assert!(!hosted.wait_readable(Duration::ZERO));
+    assert!(!hosted.wait_readable(Vec::new(), Duration::ZERO));
     hosted.resize(30, 100).unwrap();
     assert_eq!(hosted.write(b"dropped").unwrap(), 7);
     assert_eq!(ended(&mut hosted), signal(1));
