@@ -165,6 +165,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
     assert_eq!(
         own,
         [
+            "src/alternate.ts",
             "src/bytes.ts",
             "src/choices.ts",
             "src/code.ts",
@@ -172,8 +173,10 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/connection.ts",
             "src/credential.ts",
             "src/emulator.ts",
+            "src/finger.ts",
             "src/foreign.ts",
             "src/header.ts",
+            "src/history.ts",
             "src/input.ts",
             "src/keys.ts",
             "src/layout.ts",
@@ -187,6 +190,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/pairing.ts",
             "src/pasting.ts",
             "src/pointer.ts",
+            "src/reading.ts",
             "src/report.ts",
             "src/requests.ts",
             "src/rows.ts",

@@ -21,6 +21,10 @@ export class Frames {
   readonly sizes: { columns: number; rows: number }[] = [];
   /** How much of its session the page last said that it shows. */
   presence: string | undefined;
+  /** Whether the page last said that it is scrolled back. */
+  scrolled: boolean | undefined;
+  /** The latest acknowledgement: how many bytes of which `show` are drawn. */
+  private acknowledged = { restoration: 0, bytes: 0 };
 
   /** Listens to `page`, which has not connected yet. */
   constructor(page: Page) {
@@ -36,9 +40,13 @@ export class Frames {
     });
   }
 
-  private said({ type, size, presence }: Record<string, any>): void {
+  private said({ type, size, presence, scrolled, restoration, bytes }: Record<string, any>): void {
+    if (type === "ack") {
+      this.acknowledged = { restoration, bytes };
+    }
     if (type === "report") {
       this.presence = presence;
+      this.scrolled = scrolled;
       const last = this.sizes[this.sizes.length - 1];
       if (size && !(last && last.columns === size.columns && last.rows === size.rows)) {
         this.sizes.push(size);
@@ -55,6 +63,17 @@ export class Frames {
     if (message.type === "show") {
       this.shows.push({ ...message, bytes: "" });
     }
+  }
+
+  /** Whether the page has drawn `text`, and all else that has come to it. */
+  drew(text: string): boolean {
+    const { restoration, bytes } = this.latest;
+    const { acknowledged } = this;
+    return (
+      bytes.includes(text) &&
+      acknowledged.restoration === restoration &&
+      acknowledged.bytes === bytes.length
+    );
   }
 
   /** The latest `show`. */
