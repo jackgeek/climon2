@@ -1248,7 +1248,8 @@ What it does not do yet:
   ([#1379](https://github.com/jackgeek/climon2/issues/1379)).
 - While the terminal has the keyboard, every key it knows goes to the
   session, `Tab` too, but for the three keys of
-  [the wide layout](#the-wide-layout).
+  [the wide layout](#the-wide-layout) and the two that
+  [scroll by a page](#reading-back-in-the-history).
 - A browser may draw a character wider or narrower than its cells: letters
   that join, such as Arabic, and marks that stand beside a letter. What
   follows it on the row is then drawn beside its cell. The session's own
@@ -1277,8 +1278,8 @@ What it promises:
   program that asked for that (alternate scroll, mode 1007), as in the TUI
   monitor.
 - **One finger scrolls whatever has the mouse.** A program that asked for the
-  mouse gets the wheel, and is told nothing of a finger that scrolls. Two
-  fingers are the browser's.
+  mouse gets the wheel, and is told nothing of a finger that scrolls. A tap
+  is a click, and goes to the program. Two fingers are the browser's.
 - **A cut history says so.** At the oldest row the page says
   `Older history is not shown` if older rows were lost: the web monitor left
   them out, or the page's own 100,000 rows are full.
