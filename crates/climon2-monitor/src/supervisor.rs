@@ -4989,6 +4989,44 @@ mod tests {
         );
     }
 
+    /// #1376: a part of a paste has its answer once its own input has. A
+    /// Kill that awaits one, which goes to its Delete, does not hold it up.
+    #[test]
+    fn a_part_of_a_paste_is_answered_beside_an_unanswered_kill() {
+        let id = session(9, 3);
+        let script = Script {
+            kills: Killing::Ignores,
+            ..Script::default()
+        };
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = opened_with(&id, script);
+        let held = Authority {
+            generation: 1,
+            period: 5,
+            restoration: 6,
+        };
+        let part = |bytes: &[u8]| crate::terminal::Paste {
+            bracketed: false,
+            starts: false,
+            bytes: bytes.to_vec(),
+            ends: false,
+        };
+        supervisor.remove(metadata(&id, "2026-11-13T10:00:00.000Z"), true);
+        supervisor.request(&id, Asked::Paste(held, part(b"paste")));
+        for answered in [
+            Asked::Input(held, b"paste".to_vec()),
+            Asked::Paste(held, part(b"")),
+        ] {
+            let answered = presented(Presentation::Answered(answered, Ok(())));
+            assert_eq!(next(&supervisor), (id.clone(), answered));
+        }
+        assert_eq!(kills(&id).len(), 1, "the Kill was pending");
+        supervisor.stop();
+    }
+
     /// COM-04 (#1281): where `request_bytes` has no room for a chunk of
     /// `chunk_bytes` beside the 64 bytes a request costs, typing and a paste
     /// with its markers go in chunks that fit with it.
