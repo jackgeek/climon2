@@ -34,6 +34,11 @@ pub struct Page {
     results: Vec<Value>,
     /// The title of each session it was told of, by session reference.
     pub titles: BTreeMap<String, String>,
+    /// The latest row of each session that is listed, by session
+    /// reference.
+    pub listed: BTreeMap<String, Value>,
+    /// Every text message it was ever sent, as it came.
+    pub texts: Vec<String>,
     /// How many `ping` messages it answered.
     pub pings: usize,
     pongs: usize,
@@ -55,6 +60,8 @@ impl Page {
             selection: Value::Null,
             results: Vec::new(),
             titles: BTreeMap::new(),
+            listed: BTreeMap::new(),
+            texts: Vec::new(),
             pings: 0,
             pongs: 0,
             discarded: 0,
@@ -89,6 +96,7 @@ impl Page {
         }
         let text = frame.text().unwrap_or_else(|| panic!("{frame:?}"));
         let message: Value = serde_json::from_str(text).unwrap();
+        self.texts.push(text.to_owned());
         match message["type"].as_str().unwrap() {
             "ping" => {
                 self.view.say(PONG_MESSAGE);
@@ -99,6 +107,10 @@ impl Page {
                     let title = row["title"].as_str().unwrap_or_default();
                     let session = row["session"].as_str().unwrap();
                     self.titles.insert(session.to_owned(), title.to_owned());
+                    self.listed.insert(session.to_owned(), row.clone());
+                }
+                for gone in message["gone"].as_array().unwrap() {
+                    self.listed.remove(gone.as_str().unwrap());
                 }
             }
             "pong" => self.pongs += 1,
@@ -202,6 +214,23 @@ impl Page {
         self.until("the result", |page| page.results.len() > before);
         assert_eq!(self.results[before]["id"], id);
         self.results[before]["error"].clone()
+    }
+
+    /// Saves `value` as `field` of the annotations of `session` with the
+    /// request number `id`, and gives the error of its one `result`.
+    pub fn saves(&mut self, id: u64, session: &str, field: &str, value: Value) -> Value {
+        let mut set = json!({ "type": "annotations_set", "id": id, "session": session });
+        set[field] = value;
+        self.answered(id, &[set])
+    }
+
+    /// Reads until the row of `session` has `value` as `field`.
+    pub fn lists(&mut self, session: &str, field: &str, value: &Value) {
+        self.until("the row", |page| {
+            page.listed
+                .get(session)
+                .is_some_and(|row| row[field] == *value)
+        });
     }
 
     /// Presses Take control for `session` with the request number `id`,

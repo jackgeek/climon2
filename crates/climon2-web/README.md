@@ -793,6 +793,54 @@ remove the passkey, which must be removed as well.
 
 The signature is read and checked by `p256`, and the HMAC is `hmac`'s.
 
+### Annotations
+
+A web view saves one field of a session's
+[annotations](../../GLOSSARY.md#annotations), its name, its colour or its
+note, with `annotations_set`
+([its page](../../docs/for-humans/protocol/web-view/annotations-set.md)).
+The steps for one save:
+
+1. The message is read (`src/annotating.rs`). It names its session and
+   exactly one field, whose value is text or null. Anything else closes the
+   socket with code 4007.
+2. The value is checked on the thread that serves browsers, with the session
+   daemon's own check (`climon2_core::wire::SetAnnotations::change`): a name
+   of 1 to 64 characters without control characters, a note of 1 to 4,096
+   bytes whose only control characters are line feed and tab, or one of the
+   sixteen colour names. A value that fails is answered `invalid` at once, in
+   the session daemon's words, which name the field and never the value.
+   Neither the monitor library nor any session hears of it
+   (`src/views/annotating.rs`).
+3. A value that passes is asked of the thread that owns the monitor library,
+   for any session that is listed: the web view need not have selected it,
+   and need not control it. A session that is not listed is `gone`.
+4. The library answers each save once: at once when the session's
+   annotations cannot be changed now, when its daemon answered or did not
+   answer in time, and when the connection was lost. The web monitor keeps
+   which web view waits for which answer (`src/library/saving.rs`). A save
+   whose session is listed no longer is answered `gone`. Why a value was not
+   stored is `unavailable` with the library's reason, cut to what a row's
+   title is cut to.
+5. The web view gets its `result`. Every web view gets the session's row
+   with the stored value, as for any change of a row: that is how one web
+   view sees what another saved, and no other message says so.
+
+The web monitor reads nothing more from a web view that has a `result` to
+come, so one save of each web view waits at a time, and a save of a web view
+that is gone waits no longer.
+
+What a session's daemon or a relay supplies is checked before the web
+monitor's own code sees it. The monitor library holds a session's
+annotations only as values within the limits (`climon2_core::wire::Name`,
+`Note` and `Color`), and a value it cannot hold is not set. The client
+library goes further for a session of the serving machine, and the monitor
+library for a relay's: a record with such a value ends that connection or
+that stream, so the session's row says that it is not connected and none of
+the three is set. A row and the
+label of a notification are written from those values alone, so a `colour`
+is one of the sixteen names or null.
+
 ### Preferences
 
 The [web view preferences](../../docs/for-humans/behaviour/web-monitor/preferences.md)
@@ -1657,6 +1705,14 @@ yet.
 ## What it promises, and what it does not
 
 - It listens on loopback only, and no setting names another address.
+- A name, a note and a colour reach a browser only within the limits of a
+  session daemon, and reach a session from a browser only within them. A
+  refusal never repeats a value, and no name or note is written to the log.
+  It does not decide who may change a session's annotations: every web view
+  of a paired browser may, for every session.
+- The reason a session's daemon or a relay gives for not storing a value is
+  passed on as plain text, cut to 24,000 bytes. It is that party's text, and
+  the web monitor does not judge what it says.
 - It answers with a file of its page, with the redirect to `localhost` or
   with one fixed refusal, and no refusal or redirect repeats anything the
   request held.
@@ -1911,6 +1967,9 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_show.rs` (WTERM-04 for a choice, a change of
   size and a switch, and WTERM-02),
   `crates/climon2-e2e/tests/web_share.rs` (WSEL-01 and WSEL-09),
+  `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
+  WANN-11, the last with a session daemon stand-in,
+  `crates/climon2-e2e/tests/support/session_daemon.rs`),
   `crates/climon2-e2e/tests/web_slow.rs` (WLIM-07),
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
@@ -2302,6 +2361,12 @@ scenario say `supplement` there instead of a layer.
 | WTERM-04 (supplement, #1339), in the crate, against a monitor library the test plays: a `show` only at the reported size and only of a controlled session; input dropped until the restoration is whole; keys and mouse reports over a change of size; every case that begins anew; a session too large; each web view a holder of its own; a chosen session that could not be taken at once; what an `ack` and a binary message may say | `wterm_04_a_show_is_at_exactly_the_reported_size`, `wterm_04_a_web_view_without_a_size_is_shown_nothing`, `wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole`, `wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not`, `wterm_04_a_change_of_size_never_shows_more_than_was_reported`, `wterm_04_nothing_is_kept_over_a_change_of_size_of_a_picture_that_was_never_whole`, `wterm_04_input_for_an_older_restoration_reaches_no_session`, `wterm_04_a_session_that_is_not_controlled_takes_nothing`, `wterm_04_a_selection_is_told_as_the_session_stands`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be`, `wterm_04_each_web_view_is_a_holder_of_its_own`, `wterm_04_a_chosen_session_that_was_not_connected_is_taken_once_it_is` (`src/library/viewers.rs`), `wterm_04_only_a_controlled_session_has_a_period_to_draw_in`, `a_sessions_shape_is_what_its_canvas_shows`, `what_the_library_answers_is_handed_on_as_it_is`, `a_web_view_answers_for_its_own_holder_and_nobody_for_any_other`, `what_the_monitor_says_of_a_sessions_bytes_is_heard_once` (`src/library/stepped.rs`), `wterm_04_a_restoration_is_painted_once_all_of_it_is_acknowledged`, `wterm_04_an_ack_of_what_was_not_sent_is_a_violation`, `wterm_04_input_is_passed_on_with_its_restoration_number`, `wterm_04_a_selection_is_told_when_it_changes_and_a_show_after_the_state` (`src/views/showing.rs`) |
 | WTERM-05 (supplement, #1375), a paste over a socket into a real session (its Page layer is `browser/tests/typing.spec.ts`, above): it reaches the session as one text with a carriage return for each line end and no other control, in brackets only once the program asked, before what is typed after it; one made before the picture is whole, or for another session, is refused and reaches nothing | `wterm_05_a_paste_is_bracketed_as_the_program_asked` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-05 (supplement, #1375), in the crate: what a paste types; which picture and which session it must name; one answer under its own number, with other requests between; a paste or a part that the protocol does not have closes the socket | `wterm_05_a_line_end_is_a_carriage_return_and_text_is_left_as_it_is`, `wterm_05_no_other_control_is_typed` (`src/pasted.rs`), `wterm_05_a_paste_is_for_the_session_as_it_is_shown_or_is_refused` (`src/library/viewers.rs`), `wterm_05_a_session_that_takes_no_input_takes_no_paste` (`src/library/stepped.rs`), `wterm_05_a_paste_is_passed_on_whole_and_answered_once`, `wmsg_02_a_paste_that_is_not_as_the_protocol_has_it_is_a_violation` (`src/views/pasting.rs`), `wmsg_03_a_request_in_parts_is_answered_under_its_own_number` (`src/asked.rs`) |
+| WANN-06 Web, from a browser stand-in beside a real session: a name of 64 characters and a note of 4,096 bytes are stored as they were sent, and one over is refused; a control character is refused, but a line feed and a tab in a note; each of the sixteen colour names is stored and nothing else is one; a refusal names the field and holds nothing of the value, and the session's daemon keeps what it had; null unsets a field; a session that is not listed is gone; the web view selected nothing; no name and no note is in the log. Its Page layer comes with the annotations editor | `wann_06_the_web_monitor_holds_what_a_browser_sends_to_the_daemons_limits` (`climon2-e2e/tests/web_annotations.rs`) |
+| WANN-06 (supplement, #1403), in the crate: the message and what is no `annotations_set`; each limit at its bound and one over, in characters of one to four bytes; each control character; the sixteen names; a refused value is asked of nobody and its number still counts; a save is asked of the library's thread as it was sent and has its one `result` when that thread answered | `wann_06_a_name_has_64_characters_at_most`, `wann_06_a_note_has_4096_bytes_at_most`, `wann_06_control_characters_are_refused_and_the_value_is_never_repeated`, `a_colour_is_one_of_the_sixteen_known_names`, `null_unsets_a_field`, `an_annotations_set_is_read_as_the_protocol_says` (`src/annotating.rs`), `wann_06_a_value_within_the_limits_is_saved_and_answered_once`, `wann_06_a_value_outside_the_limits_reaches_no_session`, `wmsg_02_a_save_whose_number_does_not_rise_is_a_violation` (`src/views/annotating.rs`) |
+| WANN-05 Web, its half without a page, two web views beside a real session, one showing it and one its take control screen: a save of either reaches both as the session's row and as nothing else; a field the other did not save stays; of two saves of one field the last wins in both web views and in the session's daemon; two saves sent at once have a `result` each; saving selects nothing and takes nothing. What a page does with a draft is its Page layer, which comes with the annotations editor | `wann_05_saves_from_two_web_views_reach_both_and_the_last_wins` (`climon2-e2e/tests/web_annotations.rs`) |
+| WANN-05 (supplement, #1403), in the crate, against a monitor library the test plays: each save has one answer for the web view that asked, in the order asked when two ask the same; another monitor's change answers nothing; a web view waits for one answer and a gone one for none; a save of a session that is listed no longer is gone; a reason that goes on is cut; an answer is left for the web view of its holder alone; a save for a session that is not connected or not listed, whatever the web view selected | `a_save_has_one_answer_for_the_web_view_that_asked`, `wann_05_the_same_save_from_two_web_views_has_an_answer_each`, `a_web_view_waits_for_one_answer_and_a_gone_one_for_none`, `a_save_of_a_session_that_is_listed_no_longer_is_gone`, `a_reason_that_goes_on_is_cut`, `an_answer_is_left_for_the_web_view_of_its_holder` (`src/library/saving.rs`), `a_save_is_answered_once_whatever_its_web_view_shows` (`src/library/stepped.rs`) |
+| WANN-11 (supplement, #1403), in the crate: a row's colour is one of the sixteen names, each for its own colour, and a colour a browser sends is one of them exactly as written | `wann_11_a_rows_colour_is_one_of_the_sixteen_names` (`src/library.rs`), `a_colour_is_one_of_the_sixteen_known_names` (`src/annotating.rs`) |
+| WANN-11 Web, with a session daemon stand-in, evidence for THR-07: a name, a note and a colour outside a limit, each alone and all together, reach the browser as not set; the session is still listed with its command; a colour reaches the browser only as one of the sixteen names; nothing of a value outside a limit is in any message; values at their limits pass as they are | `wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set` (`climon2-e2e/tests/web_annotations.rs`) |
 | WMSG-05 Web, for a paste (a clipboard copy and a snapshot are not built yet), and WTERM-06 Web, its first half: 1 MiB comes in parts, each acknowledged, with session output, a ping and another request between them; the session is typed nothing before the last part, then all of it in one pair of brackets, then what is typed next; a run whose connection is lost is typed nowhere; one byte over the limit closes the socket and is typed nowhere | `wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole` (`climon2-e2e/tests/web_pasting.rs`) |
 | WTERM-06 Web, its second half (its Page layer is `browser/tests/pasting.spec.ts`, above): input for a session that takes none is taken from the web view all the same; what there was room for reaches the session in order, and the rest is said to be discarded and never comes; nothing is typed into the middle of a paste | `wterm_06_input_that_a_session_cannot_take_is_discarded_and_said`, `wterm_06_nothing_is_typed_into_the_middle_of_a_paste` (`climon2-e2e/tests/web_pasting.rs`) |
 | WMSG-05, WTERM-06 (supplement, #1376), in the crate: a run is held to its order, its limit and 8 unacknowledged parts, and is given whole with its last one; keys that wait together are one request; which web view is told of discarded input, and once; a paste that the monitor library cannot send is refused | `wmsg_05_a_run_is_given_whole_with_its_last_part`, `wmsg_05_a_run_holds_no_more_than_its_limit`, `wmsg_05_a_part_out_of_its_order_or_with_nothing_is_not_taken`, `wmsg_05_no_more_than_eight_parts_are_unacknowledged` (`src/parts.rs`), `wmsg_05_a_paste_in_parts_is_asked_whole_after_the_last`, `wmsg_05_a_lost_run_is_never_resumed`, `wterm_06_discarded_input_is_said_once` (`src/views/pasting.rs`), `wterm_06_input_that_waits_together_is_one`, `wterm_06_input_joined_is_one_message_at_most` (`src/showing/waiting.rs`), `wterm_06_the_web_view_of_the_session_hears_that_input_was_lost` (`src/library/viewers.rs`), `wterm_06_a_paste_that_the_library_cannot_send_is_refused` (`src/library/stepped.rs`); the page's side: `page/tests/parts.test.ts`, `page/tests/pasting.test.ts`, `page/tests/said.test.ts` |

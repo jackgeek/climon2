@@ -60,9 +60,11 @@ A row has exactly these fields:
   That is the monitor's order, which the rows of one message also have.
 - The web monitor checks a name, a note and a colour that a session's
   daemon or a relay supplies against the limits above before it sends them.
-  One that fails is sent as null, as if it were unset, and the rest of the
-  row is sent as it is. No `colour` is ever sent that is not one of the
-  sixteen names.
+  One that fails is sent as null, as if it were unset, and the session is
+  still listed. The other two may be null with it, and the row may say that
+  the session is not connected: the monitor ends a connection on which such
+  a value came. No `colour` is ever sent that is not one of the sixteen
+  names.
 - A row always fits one message. A title or a command that takes more than
   24,000 bytes as JSON is cut between characters and ends
   with `…`.
