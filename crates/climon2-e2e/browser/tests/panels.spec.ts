@@ -4,15 +4,17 @@
 // back. No panel opens a confirmation yet: one over a panel is held by the
 // page's unit tests (modal.test.ts and layout.test.ts) until #1373.
 import type { Page } from "@playwright/test";
-import { shows } from "../drawn";
+import { FRAME, shows } from "../drawn";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
+import { given, input } from "../given";
 import { expect, test } from "../harness";
 import { does } from "../input-method";
 import { PANELS, type Panel } from "../panels";
 import { PHONE, Touch, middle, takesText } from "../phone";
 import { Program } from "../program";
 import { resizeWindow } from "../room";
+import { seen } from "../scrolling";
 import { shown } from "../shown";
 
 const PANEL = "#list";
@@ -200,6 +202,54 @@ test("WUI-08: nor by a finger, and no on-screen keyboard comes up", async ({ pag
   }
   expect(await asked(page, "session_select")).toEqual([]);
   expect(await asked(page, "preference_set")).toEqual([]);
+});
+
+test("WUI-08: a panel over retained history has the keys, and the history stays where it is @all", async ({ page, web, clocks }) => {
+  await given(page, web, "live");
+  const kept = { view: "history", control: "history", message: "Session no longer exists", older_omitted: false };
+  await tell(page, [
+    three("1", "other")[1],
+    { type: "selection", session: "1", ...kept },
+    { type: "show", restoration: 2, session: "1", columns: 60, rows: 40 },
+  ]);
+  const rows = Array.from({ length: 200 }, (_, at) => `row ${at + 1}.`);
+  await page.evaluate((output) => gives(output), rows.join("\r\n"));
+  await shows(page, clocks, "row 200.");
+  await expect(page.locator("#banner")).toBeVisible();
+  await page.getByRole("textbox", { name: "Terminal input" }).focus();
+  await page.keyboard.press("PageUp");
+  await clocks.advance(FRAME);
+  const before = await seen(page);
+  expect(before).not.toContain("row 200.");
+
+  await page.keyboard.press("Control+g");
+  const search = page.getByRole("combobox", { name: "Search sessions" });
+  const highlighted = page.locator('#list-rows [aria-selected="true"]');
+  await expect(search).toBeFocused();
+  await expect(highlighted).toHaveAttribute("id", "row-1");
+  await page.keyboard.press("ArrowDown");
+  await expect(highlighted).toHaveAttribute("id", "row-other");
+  for (const key of ["PageUp", "Home", "End"]) {
+    await page.keyboard.press(key);
+  }
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator("#close-list")).toBeFocused();
+  // The wheel over the scrim, and then an Escape that is held down.
+  await page.mouse.move(LAYOUTS[0].outside.x, LAYOUTS[0].outside.y);
+  await page.mouse.wheel(0, -400);
+  for (let time = 0; time < 3; time += 1) {
+    await page.keyboard.down("Escape");
+  }
+  await page.keyboard.up("Escape");
+  await expect(page.locator(PANEL)).toBeHidden();
+  await sessionHasKeyboard(page);
+  await clocks.advance(FRAME);
+  expect(await seen(page)).toEqual(before);
+  // The keys are the history's again.
+  await page.keyboard.press("Home");
+  await clocks.advance(FRAME);
+  expect(await seen(page)).toContain("row 1.");
+  expect(await input(page)).toEqual([]);
 });
 
 test("WUI-08: a panel that another lies over is under the scrim", async ({ page, web }) => {

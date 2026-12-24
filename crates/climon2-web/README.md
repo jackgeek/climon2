@@ -2305,8 +2305,9 @@ The licences of the packages, the font and the icons are in
   layer, but for a confirmation over a panel, and WACC-04 for the panels there
   are, in Chromium, Firefox and WebKit. In both layouts each panel of
   `browser/panels.ts` is closed in each of the three ways over a real program
-  that has the mouse, and the program gets only what is typed afterwards. A
-  ticket that adds a panel adds it to that list. Until
+  that has the mouse, and the program gets only what is typed afterwards. Over
+  retained history the panel has the keys, and the history stays where it is.
+  A ticket that adds a panel adds it to that list. Until
   [#1373](https://github.com/jackgeek/climon2/issues/1373) the unit tests
   `modal.test.ts`, `panels.test.ts` and `layout.test.ts` hold what a
   confirmation over a panel does, and none of them has a document.
