@@ -18,6 +18,7 @@ use super::{
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
+    deleting::Delete,
     showing::{Kind, Presence},
 };
 use climon2_core::protocol::TerminalSize;
@@ -43,7 +44,7 @@ impl Stepped {
     /// Keeps what `events` say of a session's bytes, and what they answer
     /// to a save of annotations. The other events are about what no web
     /// view has yet: a toast, a bell, a copy.
-    fn hears(&mut self, events: Vec<Event>) {
+    pub(super) fn hears(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
                 Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
@@ -53,13 +54,18 @@ impl Stepped {
     }
 
     /// The listed session with the session reference `session`.
-    fn listed(&self, session: &str) -> Option<SessionAt> {
+    pub(super) fn listed(&self, session: &str) -> Option<SessionAt> {
         let mut ids = self.monitor.rows().into_iter().map(|row| row.id);
         ids.find(|id| reference(id) == session)
     }
 
     /// Asks `action` of the monitor for `holder`.
-    fn acts(&mut self, holder: HolderId, action: Action, views: &Viewers<HolderId>) -> Vec<Event> {
+    pub(super) fn acts(
+        &mut self,
+        holder: HolderId,
+        action: Action,
+        views: &Viewers<HolderId>,
+    ) -> Vec<Event> {
         self.monitor.act_for(holder, action, System.now(), views)
     }
 }
@@ -113,7 +119,7 @@ fn pasted(events: Vec<Event>) -> (Answer, Vec<Event>) {
     (answer, others)
 }
 
-fn refusal(code: Code) -> Refusal {
+pub(super) fn refusal(code: Code) -> Refusal {
     Refusal { code, text: None }
 }
 
@@ -196,6 +202,10 @@ impl Sessions for Stepped {
         self.saves.awaits(holder, id.clone(), save.change.clone());
         let events = self.acts(holder, Action::Annotate(id, save.change), views);
         self.hears(events);
+    }
+
+    fn delete(&mut self, holder: HolderId, delete: Delete, views: &Viewers<HolderId>) -> Answer {
+        self.deletes(holder, &delete, views)
     }
 
     fn saved(&mut self) -> Vec<(HolderId, Answer)> {
@@ -410,7 +420,7 @@ impl Consumer for Viewers<HolderId> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     // The monitor library as the web views' sessions are asked of it,
     // against a monitor on a home of the test's own. That home lists one
     // session whose daemon cannot be reached, so what needs a session that
@@ -425,15 +435,15 @@ mod tests {
 
     /// A monitor that lists its one session, its web views, and where they
     /// ask.
-    struct Stood {
+    pub(in crate::library) struct Stood {
         _folder: tempfile::TempDir,
-        stepped: Stepped,
+        pub(in crate::library) stepped: Stepped,
         views: Viewers<HolderId>,
-        exchange: Exchange,
+        pub(in crate::library) exchange: Exchange,
     }
 
     impl Stood {
-        fn new() -> Self {
+        pub(in crate::library) fn new() -> Self {
             let (folder, monitor) = monitor(uncertain);
             let mut stood = Self {
                 _folder: folder,
@@ -449,7 +459,7 @@ mod tests {
             stood
         }
 
-        fn turn(&mut self) {
+        pub(in crate::library) fn turn(&mut self) {
             self.views.turn(&mut self.stepped, &self.exchange);
         }
 

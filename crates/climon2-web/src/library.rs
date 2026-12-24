@@ -11,6 +11,7 @@
 //! the board's lines ([`crate::showing`]).
 use crate::{
     board::{Board, Row, Shown, fitted},
+    deleting::Offered,
     push::{Notifier, Sighting, Standing},
     showing::Exchange,
 };
@@ -37,6 +38,7 @@ use std::{
 use stepped::Stepped;
 use viewers::Viewers;
 
+mod deleting;
 mod grace;
 mod history;
 mod leaving;
@@ -274,6 +276,8 @@ impl Listed {
             // Copies come with #1411.
             "copy": null,
             "delete": offered(self.offer),
+            // One source for the words of every monitor: the library's.
+            "delete_label": self.offer.map(Offer::label),
             "annotate": self.read_only,
         });
         Row {
@@ -300,12 +304,8 @@ fn reference(id: &SessionAt) -> String {
 }
 
 /// What Delete offers, or that one is under way.
-fn offered(offer: Option<Offer>) -> &'static str {
-    match offer {
-        Some(Offer::TerminateAndRemove) => "terminate",
-        Some(Offer::Remove) => "remove",
-        None => "pending",
-    }
+fn offered(offer: Option<Offer>) -> Value {
+    offer.map_or(json!("pending"), |offer| json!(Offered::from(offer)))
 }
 
 /// A time as the protocol has one: whole milliseconds since the Unix
@@ -601,7 +601,8 @@ pub(crate) mod tests {
                 "note": "look <b>here</b>", "state": "needs_attention",
                 "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
                 "order": 0, "history": false, "copy": null,
-                "delete": "terminate", "annotate": null,
+                "delete": "terminate",
+                "delete_label": "Terminate and remove", "annotate": null,
             })
         );
         assert_eq!(
@@ -612,12 +613,14 @@ pub(crate) mod tests {
                 "state": "disconnected", "letter": "D", "status": "Disconnected",
                 "changed": 1_797_498_720_123_u64, "order": 6,
                 "history": false, "copy": null, "delete": "pending",
+                "delete_label": null,
                 "annotate": "Not connected",
             })
         );
         let mut row = bare();
         row.offer = Some(Offer::Remove);
         assert_eq!(json_of(&row)["delete"], "remove");
+        assert_eq!(json_of(&row)["delete_label"], "Remove");
         assert_eq!(row.row().session, LOCAL);
     }
 

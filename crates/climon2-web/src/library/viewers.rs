@@ -50,6 +50,7 @@ use super::history::Of;
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
+    deleting::Delete,
     filter::Filter,
     showing::{
         Ask, Asked, Drew, Exchange, Kind, NO_SELECTION, Pasted, Presence, Report, Request, Show,
@@ -202,6 +203,15 @@ pub(super) trait Sessions {
     /// annotations. What it came to is said by [`Self::saved`], once.
     fn save(&mut self, holder: Self::Holder, save: Save, views: &Viewers<Self::Holder>);
 
+    /// The user of `holder` confirmed `delete`: it is begun when it is
+    /// still what is offered for its session (`deleting`).
+    fn delete(
+        &mut self,
+        holder: Self::Holder,
+        delete: Delete,
+        views: &Viewers<Self::Holder>,
+    ) -> Answer;
+
     /// What the saves that were answered since the last call came to, each
     /// with the holder that asked.
     fn saved(&mut self) -> Vec<(Self::Holder, Answer)>;
@@ -350,9 +360,10 @@ pub(super) struct Viewer<H> {
     numbered: u32,
     /// It needs a `show`, once its session can give one.
     due: bool,
-    /// Its user chose its session, which this web monitor has not asked
-    /// for control of yet.
-    pub(super) choosing: bool,
+    /// The session that its user chose and that this web monitor has not
+    /// asked for control of yet. When that one goes, and the selection
+    /// falls to another, the choice was not made for the other.
+    pub(super) choosing: Option<String>,
     /// The session that its page, which its user opened, is still to go to
     /// (`opening`).
     pub(super) opening: Option<String>,
@@ -383,7 +394,7 @@ impl<H> Viewer<H> {
             // Whatever it begins as: no `show` is made before a size is
             // reported, and the first size makes one due.
             due: bool::default(),
-            choosing: false,
+            choosing: None,
             opening: None,
             too_large: None,
             screen: None,
@@ -446,7 +457,7 @@ impl<H> Viewer<H> {
         self.screen = self.screen.take().filter(|screen| screen.reads(session));
         self.too_large = None;
         self.due = true;
-        self.choosing = true;
+        self.choosing = Some(session.to_owned());
         self.opening = None;
     }
 
@@ -456,8 +467,10 @@ impl<H> Viewer<H> {
     /// A session that is being taken, is controlled or has ended needs
     /// nothing more, and one that is not connected yet is waited for.
     fn takes_control(&mut self, standing: &Standing) -> bool {
-        let takes = self.choosing && standing.view == "placeholder";
-        self.choosing = self.choosing && standing.waits();
+        self.choosing
+            .take_if(|chosen| standing.session.as_ref() != Some(chosen));
+        let takes = self.choosing.is_some() && standing.view == "placeholder";
+        self.choosing.take_if(|_| !standing.waits());
         takes
     }
 
@@ -799,6 +812,7 @@ impl<H: Copy + Eq> Viewers<H> {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
             Request::TakeControl(session) => self.takes_control(view, holder, &session, sessions),
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
+            Request::Delete(delete) => sessions.delete(holder, delete, self),
             Request::Save(save) => {
                 sessions.save(holder, save, self);
                 return None;
@@ -870,8 +884,7 @@ impl<H: Copy + Eq> Viewers<H> {
     pub(super) fn outranks(&mut self, view: Viewing, session: &str) {
         let others = self.views.iter_mut().filter(|(other, _)| **other != view);
         for (_, viewer) in others {
-            let waits = viewer.selected.as_deref() == Some(session);
-            viewer.choosing = viewer.choosing && !waits;
+            viewer.choosing.take_if(|chosen| chosen == session);
             viewer.opening.take_if(|opening| opening == session);
         }
     }
@@ -1131,6 +1144,13 @@ pub(super) mod tests {
 
         fn save(&mut self, holder: u32, save: Save, _: &Viewers<u32>) {
             self.log.push(format!("save {holder} {}", save.session));
+        }
+
+        fn delete(&mut self, holder: u32, delete: Delete, _: &Viewers<u32>) -> Answer {
+            let Delete { session, offer } = delete;
+            self.log
+                .push(format!("delete {holder} {session} {offer:?}"));
+            Ok(())
         }
 
         fn saved(&mut self) -> Vec<(u32, Answer)> {

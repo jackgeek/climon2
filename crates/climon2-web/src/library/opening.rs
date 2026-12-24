@@ -7,7 +7,8 @@
 //!   never from another client: a session that somebody else controls
 //!   shows the take control screen. Which of the two holds is the monitor
 //!   library's to say (`climon2_monitor`, `Choice::Reopen`).
-//! - A session that has ended or is not listed is not gone to: the web
+//! - A session that has ended, is being deleted or is not listed is not
+//!   gone to: the web
 //!   view then shows none, and is told nothing of it. One that ended stays
 //!   so while it is listed with its history (`super::history`), which a
 //!   user reads by choosing it.
@@ -24,12 +25,13 @@ use super::{
 use crate::showing::Viewing;
 
 /// The session of `rows` with the reference `session` that a page can go
-/// to: one that has not ended.
+/// to: one that has not ended and is not being deleted.
 pub(super) fn going(rows: Vec<View>, session: &str) -> Option<SessionAt> {
     let mut rows = rows.into_iter();
     let row = rows.find(|row| reference(&row.id) == session)?;
     match row.state {
         SessionState::Succeeded | SessionState::FailedExit | SessionState::FailedSignal => None,
+        SessionState::Terminating | SessionState::Removing => None,
         _ => Some(row.id),
     }
 }
@@ -191,8 +193,8 @@ mod tests {
         }
     }
 
-    /// A page can go to a session that is listed and has not ended,
-    /// whatever else it does.
+    /// A page can go to a session that is listed, has not ended and is not
+    /// being deleted (WSEL-11), whatever else it does.
     #[test]
     fn wsel_03_a_session_that_ended_or_is_not_listed_is_not_gone_to() {
         let id = SessionAt::local(LOCAL.parse().unwrap());
@@ -210,6 +212,8 @@ mod tests {
                 SessionState::Succeeded,
                 SessionState::FailedExit,
                 SessionState::FailedSignal,
+                SessionState::Terminating,
+                SessionState::Removing,
             ];
             let to = (!ended.contains(&state)).then(|| id.clone());
             assert_eq!(going(vec![row()], LOCAL), to, "{state:?}");
