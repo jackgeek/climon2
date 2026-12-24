@@ -5,6 +5,7 @@
 // seconds for the `pong`. Signing in is what comes before this (signin.ts),
 // and connecting again what comes after (attempts.ts).
 import type { Bytes } from "./bytes";
+import { checked, fits } from "./checked";
 import type { Message } from "./messages";
 
 /** How long the web monitor may send nothing before it counts as lost, in ms. */
@@ -53,35 +54,6 @@ export type Hearer = {
   lost(code?: number): void;
 };
 
-/** The types of the messages that the page knows. */
-const KNOWN = [
-  "setup",
-  "monitor",
-  "sessions",
-  "selection",
-  "show",
-  "result",
-  "part_ack",
-  "input_discarded",
-  "preferences",
-  "browsers",
-  "pairing",
-  "notice",
-  "toast",
-  "ping",
-  "pong",
-];
-
-/** The message `data` holds, or null when it is none that the page knows. */
-function read(data: string): Message | null {
-  try {
-    const message = JSON.parse(data);
-    return KNOWN.includes(message.type) ? message : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Acts on `message`: answers a `ping`, says when a `pong` `answered` the page's own, and gives `hearer` what is news. */
 function take(message: Message, wire: Wire, hearer: Hearer, answered: () => void): void {
   if (message.type === "ping") {
@@ -103,10 +75,13 @@ function taken(
   hearer: Hearer,
   answered: () => void,
 ): boolean {
+  if (!fits(data)) {
+    return false;
+  }
   if (typeof data !== "string") {
     return hearer.bytes(new Uint8Array(data));
   }
-  const message = read(data);
+  const message = checked(data);
   if (message !== null) {
     take(message, wire, hearer, answered);
   }
