@@ -15,7 +15,9 @@ use serde_json::Value;
 use std::{collections::BTreeSet, fs, net::SocketAddr};
 use support::{
     Package,
-    pair::{RelayHome, host_name, hub_monitor, leave, links_file, lists, pair, times},
+    pair::{
+        RelayHome, host_name, hub_monitor, leave, links_file, lists, lists_relayed, pair, times,
+    },
     proxy::{Direction, Proxy},
     remote::RELAYED,
     scripted,
@@ -289,7 +291,7 @@ fn sec_06_only_the_pinned_key_links_wherever_the_relay_is() {
     let moved = moved.to_string();
     edit_address(&hub, &moved);
     let mut monitor = hub_monitor(&hub);
-    lists(&mut monitor, &[&[RELAYED]]);
+    lists_relayed(&mut monitor, &[&[RELAYED]], (&hub, &relay.package));
     shows(&mut moved_relay, LINKED);
     assert_eq!(record(&hub)["address"], moved.as_str());
     leave(monitor);
@@ -316,7 +318,7 @@ fn sec_06_only_the_pinned_key_links_wherever_the_relay_is() {
     let second = proxy.address().to_string();
     edit_address(&hub, &second);
     let mut monitor = hub_monitor(&hub);
-    lists(&mut monitor, &[&[RELAYED]]);
+    lists_relayed(&mut monitor, &[&[RELAYED]], (&hub, &relay.package));
     shows(&mut again, LINKED);
     assert_eq!(record(&hub)["address"], second.as_str());
     leave(monitor);

@@ -185,8 +185,41 @@ pub fn strip(screen: &str) -> Option<String> {
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
 /// texts, each row's texts in order, and no other row, and gives the rows
-/// of the screen that listed them (#1170).
+/// of the screen that listed them (#1170). A wait given up panics where
+/// `lists` was called, with [`listing`]'s report (#2185).
+#[track_caller]
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
+    match listing(terminal, wanted) {
+        Ok(rows) => rows,
+        Err(report) => panic!("{report}"),
+    }
+}
+
+/// [`lists`], for a hub monitor of `hub` whose rows are sessions of
+/// `relay`'s home: a wait given up also reports what the hub's monitors and
+/// the home's relays logged, which says whether the link was up (#2185).
+#[track_caller]
+pub fn lists_relayed(
+    terminal: &mut Terminal,
+    wanted: &[&[&str]],
+    (hub, relay): (&Package, &Package),
+) -> Vec<String> {
+    match listing(terminal, wanted) {
+        Ok(rows) => rows,
+        Err(report) => panic!(
+            "{report}\nthe hub's monitors logged:\n{}\nthe home's relays logged:\n{}",
+            logged(hub, "monitor-"),
+            logged(relay, "relay-")
+        ),
+    }
+}
+
+/// What [`lists`] waits for, or the report of a wait given up: the rows
+/// wanted and those listed, whether the drawer's key was pressed, and the
+/// whole screen, as `listed []` alone is a drawer that lists nothing, one
+/// that is closed and one half drawn (#2185). An open drawer's last line is
+/// the status strip, which gives each relay's link.
+fn listing(terminal: &mut Terminal, wanted: &[&[&str]]) -> Result<Vec<String>, String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
         texts.iter().all(|text| match rest.find(text) {
@@ -208,11 +241,26 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     // The links dialog does not open over the large drawer (KEY-04, #851),
     // so once it closes the drawer is opened again; over an open drawer or
     // dialog prefix+g does nothing.
-    if drawn(&terminal.screen()).is_none() {
+    let trimmed = |screen: &str| -> String {
+        let lines: Vec<_> = screen.lines().map(str::trim_end).collect();
+        lines.join("\n")
+    };
+    let first = terminal.screen();
+    let pressed = drawn(&first).is_none();
+    if pressed {
         terminal.send("\x1dg").unwrap();
     }
-    super::found(terminal, listed)
-        .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))
+    super::found(terminal, listed).map_err(|_| {
+        let screen = terminal.screen();
+        let key = ["not pressed: a whole drawer was drawn", "pressed"][usize::from(pressed)];
+        format!(
+            "wanted {wanted:?}, listed {:?}\nthe drawer's key was {key}\n\
+             the screen as the wait began:\n{}\nthe screen as it was given up:\n{}",
+            rows(&screen),
+            trimmed(&first),
+            trimmed(&screen)
+        )
+    })
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,
