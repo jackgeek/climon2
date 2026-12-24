@@ -274,8 +274,12 @@ struct Selected {
     reads: Option<usize>,
     /// Another view took the session from this one (#1368), and holds it
     /// still as far as is known.
-    taken: bool,
+    lost: Option<Lost>,
 }
+
+/// That another view took a session from this one.
+#[derive(Debug, Eq, PartialEq)]
+struct Lost;
 
 /// A paste going to its target.
 struct Pasting {
@@ -325,7 +329,7 @@ impl Holder {
         self.turn(id.map(|id| Selected {
             id,
             reads: None,
-            taken: false,
+            lost: None,
         }))
     }
 
@@ -335,7 +339,7 @@ impl Holder {
         self.turn(Some(Selected {
             id,
             reads: Some(0),
-            taken: false,
+            lost: None,
         }))
     }
 
@@ -347,7 +351,7 @@ impl Holder {
         let held = self.selected.as_mut();
         if let Some(held) = held.filter(|held| held.reads.is_none()) {
             held.reads = Some(0);
-            held.taken = true;
+            held.lost = Some(Lost);
             self.reacquire.moved();
         }
     }
@@ -357,7 +361,7 @@ impl Holder {
     pub(crate) fn taken(&self) -> bool {
         self.selected
             .as_ref()
-            .is_some_and(|selected| selected.taken)
+            .is_some_and(|selected| selected.lost.is_some())
     }
 
     /// The view that holds `id` let go of it: nothing is known from here
@@ -365,7 +369,7 @@ impl Holder {
     fn left(&mut self, id: &SessionAt) {
         let selected = self.selected.as_mut();
         if let Some(selected) = selected.filter(|selected| selected.id == *id) {
-            selected.taken = false;
+            selected.lost = None;
         }
     }
 
@@ -1013,6 +1017,37 @@ mod tests {
         holder.select(Some(at(3)));
         holder.select(Some(at(1)));
         assert!(!holder.opened(&at(1)), "it changed");
+    }
+
+    /// #1368: a view that lost the session it held reads it from its newest
+    /// row, and is said to have had it taken until the view that took it
+    /// lets go of that session. A view that reads keeps its place, and one
+    /// that selected nothing is not changed.
+    #[test]
+    fn a_view_that_lost_its_session_reads_it_from_the_newest_row() {
+        let mut holders = two();
+        let holder = holders.at(HolderId::SOLE);
+        holder.select(None);
+        holder.lose();
+        assert_eq!((holder.selected(), holder.taken()), (None, false));
+        holder.select(Some(at(1)));
+        assert_eq!((holder.reads(), holder.taken()), (None, false));
+        holder.lose();
+        assert_eq!((holder.reads(), holder.taken()), (Some(0), true));
+        assert!(!holder.holds(&at(1)));
+        // Where it reads is its own from now on.
+        holder.read_at(&at(1), 7);
+        holder.lose();
+        assert_eq!((holder.reads(), holder.taken()), (Some(7), true));
+        holders.left(&at(2));
+        assert!(holders.at(HolderId::SOLE).taken(), "another session");
+        holders.left(&at(1));
+        let holder = holders.at(HolderId::SOLE);
+        assert_eq!((holder.reads(), holder.taken()), (Some(7), false));
+        // One that only read it had nothing taken.
+        holder.read(at(3));
+        holder.lose();
+        assert_eq!((holder.reads(), holder.taken()), (Some(0), false));
     }
 
     /// LOSS-06 (#737, #1163): the end of a link settles which session was
