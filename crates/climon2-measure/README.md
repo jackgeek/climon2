@@ -130,7 +130,12 @@ probes left out, in that run's outcome, whatever the case's outcome is: at
 capacity, admitting fewer is expected and is no finding (#1220).
 
 A switch can stop at the drawer opening, its search, the session's row, the
-session showing after the click, or the drawer closing, each given 5 s.
+host sending the click, the status drawer naming the session, its start line
+showing, or the drawer closing. Opening and finding the row are each given
+5 s, the others 60 s: a switch slower than 5 s is a measured stall. The row to
+click is read only from a whole frame, once the drawer's cursor shows: while a
+frame is still arriving, the rows under its search are the frame before's
+(#1228).
 `report.md` says how many stopped at each step, and `report.json` keeps each
 session and step under the run's `gaps`.
 
@@ -301,6 +306,7 @@ per run. `report.json` keeps every latency sample.
 | LIM-13 record: the relay's row and JSON, and its streams from its log | `report::tests::the_report_shows_each_relay_beside_its_runs`, `relay::tests::the_relay_log_counts_streams_opened_fallen_behind_and_ended` |
 | LIM-13 slow reading: the forwarder's pace and both directions; the relay's address and PIN read from its screen | `harness::forward::tests::*`, `harness::remote::tests::*` |
 | Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::drawer::tests::the_row_to_click_is_the_one_labelled_with_the_title`, `a_session_shows_once_the_status_drawer_names_it` |
+| Clicking a session's row where the whole frame lists it, never where the frame before did (#1228) | `harness::drawer::tests::the_row_to_click_is_read_from_a_whole_frame` |
 | Switching only among admitted sessions, and closing the drawer after a try that stopped | `harness::tests::only_admitted_sessions_are_probed`, `harness::drawer::tests::a_switch_that_stops_closes_the_drawer` |
 | Probes left out, and switches that stopped, in the report | `report::tests::a_probe_left_out_at_capacity_is_reported_as_not_measured`, `gaps::tests::switches_that_stopped_are_summed_by_step` |
 | Finding a remote session at 80 and 200 columns, however long the relay's host name | `harness::drawer::tests::a_relayed_session_is_found_whatever_the_relays_host_name` |

@@ -164,9 +164,9 @@ Windows builds no tooling-probe."],
                 )],
                 details: &["\
 uncovered-platform-mutants is a worklist: it measures coverage of `cargo test -p
-climon2-platform` alone and prints every mutant of this system's own platform files, registry
-files included but not the launcher's or the installer's, that no test reaches. It fails
-nothing it finds."],
+climon2-platform` alone and prints every mutant of this system's own platform files, those
+its suffix names, that no test reaches. It leaves out the launcher's and the installer's
+files, which keep their own tests. It fails nothing it finds."],
             },
             Command {
                 name: "fixtures-check",

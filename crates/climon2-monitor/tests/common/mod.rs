@@ -714,6 +714,10 @@ fn played(request: &client::Request, generation: u64) -> Vec<Data> {
         Arguments::SetAnnotations(_) => vec![accepted(request, Answer::Annotations(1))],
         // A test answers each pull itself, as its case needs.
         Arguments::PullClipboard => Vec::new(),
+        // ADR 0019: a Yield takes effect, and a Retake is declined, as
+        // when another client controlled the session meanwhile.
+        Arguments::Yield(_) => vec![accepted(request, Answer::Yielded(1))],
+        Arguments::Retake(_) => vec![accepted(request, Answer::RetakeDeclined)],
     }
 }
 

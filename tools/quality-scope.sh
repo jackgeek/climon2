@@ -16,40 +16,19 @@ set -euo pipefail
 gates=linux,windows,macos
 against=origin/main
 stack=
-# The monitor links feature (#488) lands on one feature branch through ticket
-# branches named monitor-links/*. A ticket branch is gated on Linux alone,
-# against the feature branch; the feature branch on every platform, against
-# main. Neither is gated on a push: one manual run gates a whole stack of
-# ticket branches from its top (owner decisions, 2026-11-27). A Stack W ticket
-# branch, monitor-links/win-*, adds the Windows gate (owner decisions,
-# 2026-11-28). The TUI redo feature (#845) lands the same way, on
-# feature/monitor-ui-redo through ticket branches named monitor-ui-redo/*, with
-# no Windows exception (owner decision, 2026-12-11). The TUI look feature
-# (#1455) lands on feature/tui-look through ticket branches named tui-look/*,
-# as the TUI redo does, but a ticket branch is gated on Linux and macOS
-# (owner decision, 2026-12-18).
+# The TUI look feature (#1455) lands on one feature branch, feature/tui-look,
+# through ticket branches named tui-look/*. A ticket branch is gated on Linux
+# and macOS, against the feature branch; the feature branch on every platform,
+# against main. Neither is gated on a push: one manual run gates a whole stack
+# of ticket branches from its top (owner decisions, 2026-11-27 and 2026-12-18).
 case "$REF" in
-  refs/heads/monitor-links/win-*)
-    gates=linux,windows
-    against=origin/feature/monitor-links
-    ;;
-  refs/heads/monitor-links/*)
-    gates=linux
-    against=origin/feature/monitor-links
-    ;;
-  refs/heads/monitor-ui-redo/*)
-    gates=linux
-    against=origin/feature/monitor-ui-redo
-    ;;
   refs/heads/tui-look/*)
     gates=linux,macos
     against=origin/feature/tui-look
     ;;
 esac
 case "$REF" in
-  refs/heads/monitor-links/* | refs/heads/feature/monitor-links \
-    | refs/heads/monitor-ui-redo/* | refs/heads/feature/monitor-ui-redo \
-    | refs/heads/tui-look/* | refs/heads/feature/tui-look)
+  refs/heads/tui-look/* | refs/heads/feature/tui-look)
     if [[ "$EVENT" != workflow_dispatch ]]; then gates=; fi
     stack=1
     ;;
@@ -63,7 +42,7 @@ if [[ "$EVENT" == push && "$REF" != refs/heads/main \
   gates=
 fi
 # A manual run asked to select by changed paths costs what a push would. The
-# features' branches keep their own rules.
+# TUI look feature's branches keep their own rules.
 by_paths=
 if [[ "$EVENT" == push || ("$EVENT" == workflow_dispatch && "${CHANGED:-}" == true && -z "$stack") ]]; then
   by_paths=1

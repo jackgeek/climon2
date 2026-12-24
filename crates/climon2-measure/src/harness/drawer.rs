@@ -12,6 +12,7 @@ use climon2_test_term::{
     drawer::{Large, any, large},
 };
 use std::{
+    cell::Cell,
     fmt, io,
     time::{Duration, Instant},
 };
@@ -22,11 +23,10 @@ const PAGE_DOWN: &str = "\x1b[6~";
 const PAGE: Duration = Duration::from_millis(200);
 /// How long a switch waits for its search to show, for the session to show
 /// after the click, and for the drawer to leave after it or after a try
-/// that stopped. A switch to a silent session at 500x200
-/// takes about 450 KB of host output, two whole frames, and the emulated
-/// host of a loaded `macos-15-intel` runner took about 78 KB a second at
-/// capacity, so a switch there needs about 6 s (#1228). One slower than
-/// [`PROBE`] is a measured stall, not a try that never completed.
+/// that stopped. A switch to a silent session at 500x200 takes about
+/// 450 KB of host output, two whole frames, which a starved host can take
+/// longer than [`PROBE`] to read: that is a measured stall, not a try that
+/// never completed (#1228).
 const SWITCHED: Duration = SETUP;
 
 /// Prefix+g until the large drawer shows, then Escape (a global action)
@@ -80,19 +80,38 @@ fn listed(large: &Large, title: &str) -> Option<(usize, usize)> {
     })
 }
 
+/// Waits up to `bound` for a whole frame showing the search `title`: the
+/// host cell of the row labelled `title` in that frame, if it shows one.
+/// While the frame is still arriving, the rows under the search are those of
+/// the frame before, and a click where one was finds nothing (#1228).
+fn searched(
+    terminal: &mut Terminal,
+    title: &str,
+    bound: Duration,
+) -> io::Result<Option<(usize, usize)>> {
+    let found = Cell::new(None);
+    terminal.wait_for_frame_within(bound, |screen| {
+        let large = large(screen).filter(|large| large.search.trim_start() == title);
+        found.set(large.as_ref().and_then(|large| listed(large, title)));
+        large.is_some()
+    })?;
+    Ok(found.get())
+}
+
 /// The host cell of the row labelled `title`, paging down while it is not
 /// shown, until [`PROBE`] has passed: rows a search matches can outnumber
 /// those shown, as the command line labelling a remote session that awaits
 /// its relay's resources matches many searches.
 fn find(terminal: &mut Terminal, title: &str) -> Option<(usize, usize)> {
     let deadline = Instant::now() + PROBE;
-    let shown = |screen: &str| large(screen).and_then(|large| listed(&large, title));
+    let found = Cell::new(None);
     while Instant::now() < deadline {
-        if terminal
-            .wait_for_screen_within(PAGE, |screen| shown(screen).is_some())
-            .is_ok()
-        {
-            return shown(&terminal.screen());
+        let shown = terminal.wait_for_frame_within(PAGE, |screen| {
+            found.set(large(screen).and_then(|large| listed(&large, title)));
+            found.get().is_some()
+        });
+        if shown.is_ok() {
+            return found.get();
         }
         terminal.send(PAGE_DOWN).ok()?;
     }
@@ -176,12 +195,10 @@ fn attempt(
     probes.record(Probe::SessionsList, opened);
     opened.ok_or(Stopped::Opening)?;
     terminal.send(title).map_err(|_| Stopped::Searching)?;
-    terminal
-        .wait_for_screen_within(SWITCHED, |screen| {
-            large(screen).is_some_and(|large| large.search.trim_start() == title)
-        })
-        .map_err(|_| Stopped::Searching)?;
-    let (row, column) = find(terminal, title).ok_or(Stopped::Finding)?;
+    let shown = searched(terminal, title, SWITCHED).map_err(|_| Stopped::Searching)?;
+    let (row, column) = shown
+        .or_else(|| find(terminal, title))
+        .ok_or(Stopped::Finding)?;
     let start = Instant::now();
     for action in [
         Mouse::Press(MouseButton::Left),
@@ -354,6 +371,48 @@ mod tests {
         let stopped = stopped(drawn(&drawer()), "s001");
         assert_eq!(stopped.len(), 1, "{stopped:?}");
         assert_eq!(stopped[0].step, Stopped::Clicking.to_string());
+    }
+
+    /// A frame that reached the host only as far as the search still has the
+    /// rows of the frame before under it, where s001 is not where the
+    /// monitor lists it any more: a click there finds no row and switches
+    /// nothing (#1228). The row to click is the whole frame's.
+    #[cfg(unix)]
+    #[test]
+    fn the_row_to_click_is_read_from_a_whole_frame() {
+        let frame = |search: &str, rows: [&str; 2]| {
+            let drawer = drawer();
+            let mut lines: Vec<&str> = drawer.lines().collect();
+            let [search, first, second] =
+                [&format!(" {search}"), rows[0], rows[1]].map(|text| format!("│{text:<54}│"));
+            (lines[4], lines[6], lines[7]) = (&search, &first, &second);
+            lines.join("\r\n")
+        };
+        let before = frame("", [" Running      s002", " Running      s001"]);
+        let after = frame("s001", [" Running      s001", ""]);
+        let (upper, lower) = after.split_at(after.find("│ Running").unwrap());
+        // As the monitor paints: the cursor hidden first and shown last.
+        let script = "stty raw -echo; printf '%s\\033[?25l\\033[H%s' \"$0\" \"$1\"; \
+                      read -r -d I; printf '%s\\033[?25h' \"$2\"; cat";
+        let mut command = portable_pty::CommandBuilder::new("bash");
+        command.args(["-c", script, &before, upper, lower]);
+        let options = crate::harness::options(&[]);
+        let mut terminal = Terminal::spawn_with(command, 24, 80, options).unwrap();
+        let listing = |terminal: &Terminal, row: usize| {
+            let large = large(&terminal.screen()).filter(|large| large.search == "s001");
+            (listed(&large?, "s001")? == (row, 2)).then_some(())
+        };
+        climon2_test_term::give_up::wait_for("the frame's upper part", || listing(&terminal, 7));
+        // No time to wait: the screen is looked at once, as it is now.
+        let torn = searched(&mut terminal, "s001", Duration::ZERO);
+        assert!(torn.is_err(), "clicked {torn:?} in half a frame");
+        terminal.send("I").unwrap();
+        climon2_test_term::give_up::wait_for("the whole frame", || {
+            let shown = terminal.modes().cursor_visible;
+            listing(&terminal, 6).filter(|()| shown)
+        });
+        let whole = searched(&mut terminal, "s001", Duration::ZERO).unwrap();
+        assert_eq!(whole, Some((6, 2)));
     }
 
     /// A session that did not show after the click stopped at the status

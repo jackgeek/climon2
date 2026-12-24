@@ -47,7 +47,20 @@ runs:
         dir="$RUNNER_TEMP/climon2-bash-build"
         rm -rf "$dir" "$RUNNER_TEMP/climon2-bash"
         mkdir -p "$dir"
-        curl -fsSL --retry 3 -o "$dir/$name" "https://ftp.gnu.org/gnu/bash/$name"
+        # A mirror when GNU's own host does not answer: the pinned hash below
+        # judges the file, wherever it came from.
+        fetched=
+        for host in https://ftp.gnu.org/gnu https://ftpmirror.gnu.org https://mirrors.kernel.org/gnu; do
+          if curl -fsSL --connect-timeout 20 --max-time 120 --retry 1 -o "$dir/$name" "$host/bash/$name"; then
+            fetched=1
+            break
+          fi
+          echo "::warning::$host did not give $name"
+        done
+        if [[ -z "$fetched" ]]; then
+          echo "::error::no host gave $name"
+          exit 1
+        fi
         actual="$(shasum -a 256 "$dir/$name" | awk '{ print $1 }')"
         if [[ "$actual" != "$sha256" ]]; then
           echo "::error::$name has SHA-256 $actual; pins/bash.txt pins $sha256"
