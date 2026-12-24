@@ -460,21 +460,28 @@ impl Monitor {
     /// Dismisses the shown toast, or hands it back to the queue, at `now`
     /// (#859), for `holder`'s view (#1319), or queues another.
     fn toast(&mut self, holder: HolderId, toasting: Toasting, now: Instant) {
+        self.withdraw(holder, &toasting, now);
+        self.raise(holder, toasting);
+    }
+
+    /// Takes the shown toast from `holder`'s view when `toasting` asks for
+    /// that: dismissed, or back in the queue.
+    fn withdraw(&mut self, holder: HolderId, toasting: &Toasting, now: Instant) {
         match toasting {
             Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
             Toasting::Requeue => self.toasts.requeue_in(holder, now),
-            raised => self.raise(holder, raised),
+            _ => {}
         }
     }
 
-    /// Queues the toast `raised` asks for: a notice for `holder`'s view, a
-    /// link toast for every view, or an announcement for those it names.
-    fn raise(&mut self, holder: HolderId, raised: Toasting) {
-        match raised {
+    /// Queues the toast `toasting` asks for, if any: a notice for `holder`'s
+    /// view, a link toast for every view, or an announcement for those it
+    /// names.
+    fn raise(&mut self, holder: HolderId, toasting: Toasting) {
+        match toasting {
             Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Link(machine, state) => self.toasts.link(machine, state),
             Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
-            // They raise none.
             Toasting::Dismiss | Toasting::Requeue => {}
         }
     }
