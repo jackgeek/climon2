@@ -124,6 +124,14 @@ impl Holders {
         selecting.into_iter().map(|(holder, _)| *holder).collect()
     }
 
+    /// The view that held `id` let go of it: no view that lost it to that
+    /// one is said to have had it taken any more ([`Holder::taken`]).
+    pub(crate) fn left(&mut self, id: &SessionAt) {
+        for holder in self.records.values_mut() {
+            holder.left(id);
+        }
+    }
+
     /// Every session a holder selected.
     pub(crate) fn selections(&self) -> impl Iterator<Item = &SessionAt> {
         self.records.values().filter_map(Holder::selected)
@@ -264,6 +272,9 @@ struct Selected {
     /// How many rows back into its history this view reads it; none while
     /// it holds the session, whose model then keeps the position.
     reads: Option<usize>,
+    /// Another view took the session from this one (#1368), and holds it
+    /// still as far as is known.
+    taken: bool,
 }
 
 /// A paste going to its target.
@@ -311,13 +322,51 @@ impl Holder {
     /// it holds no longer, if this changed it: then no session is taken
     /// back by itself after a reconnect either (#505).
     pub(crate) fn select(&mut self, id: Option<SessionAt>) -> Option<SessionAt> {
-        self.turn(id.map(|id| Selected { id, reads: None }))
+        self.turn(id.map(|id| Selected {
+            id,
+            reads: None,
+            taken: false,
+        }))
     }
 
     /// Makes `id` its selection, which it only reads, from its newest row,
     /// and returns the session it holds no longer.
     pub(crate) fn read(&mut self, id: SessionAt) -> Option<SessionAt> {
-        self.turn(Some(Selected { id, reads: Some(0) }))
+        self.turn(Some(Selected {
+            id,
+            reads: Some(0),
+            taken: false,
+        }))
+    }
+
+    /// Another view took the session it held (#1368): it keeps it selected
+    /// and only reads it from now on, from its newest row, and no session
+    /// is taken back for it by itself after a reconnect. Nothing changes
+    /// for a view that holds none.
+    pub(crate) fn lose(&mut self) {
+        let held = self.selected.as_mut();
+        if let Some(held) = held.filter(|held| held.reads.is_none()) {
+            held.reads = Some(0);
+            held.taken = true;
+            self.reacquire.moved();
+        }
+    }
+
+    /// Whether another view took the session it selected from it, and
+    /// holds it still as far as is known.
+    pub(crate) fn taken(&self) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|selected| selected.taken)
+    }
+
+    /// The view that holds `id` let go of it: nothing is known from here
+    /// on of who views it.
+    fn left(&mut self, id: &SessionAt) {
+        let selected = self.selected.as_mut();
+        if let Some(selected) = selected.filter(|selected| selected.id == *id) {
+            selected.taken = false;
+        }
     }
 
     fn turn(&mut self, to: Option<Selected>) -> Option<SessionAt> {

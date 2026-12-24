@@ -18,8 +18,9 @@ impl Monitor {
     /// #110).
     /// Enter on a connected row also dismisses a toast covering it and
     /// acknowledges its attention once viewed (#114).
-    /// A session another holder shows is refused, and nothing of that
-    /// happens ([`Monitor::show`]).
+    /// A connected session another view holds is taken from that view,
+    /// and one this monitor controls already is asked for nothing but its
+    /// new view's size ([`Monitor::take`], #1368).
     pub(super) fn enter(
         &mut self,
         holder: HolderId,
@@ -28,21 +29,23 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         let kind = self.registry.kind(&id);
+        let handed = self.held_elsewhere(holder, &id).is_some();
         if kind.is_none() || !self.choose(holder, &id) {
             return;
         }
         if kind == Some(Kind::Connected) {
             self.dismiss_toast(&id, now, consumer::view(consumer, holder));
-            self.acquire(&id, consumer);
+            self.control_chosen(&id, handed, consumer);
             self.defer_acknowledgement(holder);
         }
     }
 
-    /// Selects `id` for `holder`, which its consumer hears. A session
-    /// selected before is yielded ([`Monitor::show`]), and nothing is
-    /// selected automatically any more. False when it was refused.
+    /// Selects `id` for `holder` as its user chose, which its consumer
+    /// hears. A session selected before is yielded, one another view holds
+    /// is taken from it ([`Monitor::take`]), and nothing is selected
+    /// automatically any more. False when it was refused.
     pub(super) fn choose(&mut self, holder: HolderId, id: &SessionAt) -> bool {
-        let shown = self.show(holder, id);
+        let shown = self.take(holder, id);
         if shown {
             self.events.push(Event::Selected);
             self.chosen(holder);
@@ -157,18 +160,20 @@ impl Monitor {
         self.resize(consumer);
     }
 
-    /// Taking control acquires the selected session while it shows the
-    /// non-controller placeholder; the monitor never takes control back by
-    /// itself. A view that only reads the session holds it from then on, or
-    /// is refused it ([`Monitor::show`]).
+    /// Taking control acquires the selected session while it shows
+    /// `holder` the placeholder; the monitor never takes control back by
+    /// itself. A view that only reads the session holds it from then on,
+    /// taking it from the view that holds it ([`Monitor::take`]): then a
+    /// session this monitor controls already is asked for nothing but its
+    /// new view's size, so asking again changes nothing.
     pub(super) fn take_control(&mut self, holder: HolderId, consumer: &dyn Consumer) {
-        let revoked = self.selected_for(holder).cloned().filter(|id| {
-            self.registry
-                .kind(id)
-                .is_some_and(|kind| placeholder(kind, self.control(id)))
-        });
-        if let Some(id) = revoked.filter(|id| self.show(holder, id)) {
-            self.acquire(&id, consumer);
+        let selected = self.selected_for(holder).cloned();
+        let Some(id) = selected.filter(|id| self.placeholder_for(holder, id)) else {
+            return;
+        };
+        let handed = self.held_elsewhere(holder, &id).is_some();
+        if self.take(holder, &id) {
+            self.control_chosen(&id, handed, consumer);
         }
     }
 }

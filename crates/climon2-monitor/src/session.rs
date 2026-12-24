@@ -162,12 +162,17 @@ impl<'a> Session<'a> {
     /// `back` rows into its history (#1315). While it is `live`, connected
     /// and not known to be final, it has no history to read, and what its
     /// holder controls and shows is never this view's: it shows the
-    /// placeholder.
-    pub(crate) fn read(self, live: bool, back: usize) -> Self {
+    /// placeholder, which says that the session is viewed elsewhere once
+    /// another view took it from this one (`taken`, #1368).
+    pub(crate) fn read(self, live: bool, back: usize, taken: bool) -> Self {
         if live {
+            let says = match taken {
+                true => Placeholder::TakenOver,
+                false => Placeholder::NotControlled,
+            };
             return Self {
                 control: Control::NotControlling.label(),
-                canvas: Canvas::Placeholder(Placeholder::NotControlled),
+                canvas: Canvas::Placeholder(says),
                 ..self
             };
         }
