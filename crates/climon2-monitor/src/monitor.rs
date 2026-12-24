@@ -444,7 +444,6 @@ impl Monitor {
             Drive::TakeControl => self.take_control(holder, consumer),
             Drive::Resize => self.resize(consumer),
             Drive::Paste(part) => self.paste(holder, part, consumer),
-            Drive::PasteWhole(bytes) => self.paste_whole(holder, bytes, consumer),
             typed => self.give(holder, typed, consumer),
         }
     }

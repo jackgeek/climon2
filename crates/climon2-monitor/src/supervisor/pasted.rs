@@ -18,10 +18,10 @@ pub(super) fn part(request: &Request) -> Option<Authority> {
 
 /// Whether `request` is a chunk of input, as a part goes to the client.
 pub(super) fn is_input(request: &Request) -> bool {
-    match request {
-        Request::Input(..) => true,
-        _ => false,
-    }
+    let Request::Input(..) = request else {
+        return false;
+    };
+    true
 }
 
 impl Pasted {

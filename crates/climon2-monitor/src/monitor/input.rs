@@ -3,11 +3,13 @@
 use super::*;
 
 impl Monitor {
-    /// Gives the session `holder` selected the user's keys or mouse report.
+    /// Gives the session `holder` selected the user's keys, mouse report
+    /// or whole paste.
     pub(super) fn give(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
         match input {
             Drive::Input(bytes) => self.submit(holder, bytes, consumer),
             Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
+            Drive::PasteWhole(bytes) => self.paste_whole(holder, bytes, consumer),
             _ => {}
         }
     }

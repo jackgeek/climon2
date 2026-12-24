@@ -100,13 +100,15 @@ fn answer(holder: HolderId, events: &[Event]) -> Answer {
 /// they say besides: it is not available when the library sent nothing of
 /// it.
 fn pasted(events: Vec<Event>) -> (Answer, Vec<Event>) {
-    let unsent = |event: &Event| match event {
-        Event::Unsent(_) => true,
-        _ => false,
-    };
-    let (unsent, others): (Vec<_>, _) = events.into_iter().partition(unsent);
-    let refused = unsent.first().map(|_| refusal(Code::Unavailable));
-    (refused.map_or(Ok(()), Err), others)
+    let mut answer = Ok(());
+    let mut others = Vec::new();
+    for event in events {
+        match event {
+            Event::Unsent(_) => answer = Err(refusal(Code::Unavailable)),
+            other => others.push(other),
+        }
+    }
+    (answer, others)
 }
 
 fn refusal(code: Code) -> Refusal {
