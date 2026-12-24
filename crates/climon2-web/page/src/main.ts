@@ -27,7 +27,7 @@ import { Layout } from "./layout";
 import { Once, scanned } from "./link";
 import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
-import { type Preferences, type Size, hello } from "./messages";
+import { type Preferences, type Setup, type Size, hello } from "./messages";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
 import { pairingPage } from "./pairing-page";
@@ -71,7 +71,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
   const told: Told = { rows: undefined, selection: undefined, back: false, incomplete: null };
   let size: Size | null = null;
   // The web monitor says it before anything else.
-  let wideFrom = 0;
+  let setup: Setup = { type: "setup", browser: "", address: "", wide_from_px: 0, notifications: false };
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
   const report = () =>
     reported({
@@ -105,6 +105,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
     size = fits;
     says();
   });
+  /** Tells the user what could not be saved, if something could not. */
+  const unsaved = (text: string | undefined) => {
+    if (text !== undefined) {
+      said.say(text);
+    }
+  };
   let close = () => emulator.terminal.dispose();
 
   const show = (preferences: Preferences) => {
@@ -117,7 +123,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
       presents: says,
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),
     };
-    shown = { view: new View(layout, choices, page, told, wideFrom), layout, choices };
+    shown = { view: new View(layout, choices, page, told, setup), layout, choices };
     close = opened(element("terminal"), emulator, (fitted) => settled.changed(room(fitted)));
   };
 
@@ -125,7 +131,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     told(message) {
       switch (message.type) {
         case "setup":
-          wideFrom = message.wide_from_px;
+          setup = message;
           return;
         case "sessions":
           rows.take(message);
@@ -151,7 +157,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           return;
         case "result":
           pasting.answered(message);
-          shown?.choices.answered(message);
+          unsaved(shown?.choices.answered(message));
           shown?.view.answered(message.id);
           break;
         case "preferences":

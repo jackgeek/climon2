@@ -208,6 +208,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/screen.ts",
             "src/search.ts",
             "src/secure.ts",
+            "src/settings.ts",
             "src/settled.ts",
             "src/sheet.ts",
             "src/showing.ts",

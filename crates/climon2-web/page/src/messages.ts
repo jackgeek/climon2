@@ -28,8 +28,13 @@ export type Row = {
 /** What does not change while the page is connected, as far as the page uses it. */
 export type Setup = {
   type: "setup";
+  /** The browser ID of this browser, and the address it was paired at. */
+  browser: string;
+  address: string;
   /** The least width of the wide layout, in CSS pixels. */
   wide_from_px: number;
+  /** Whether a browser can turn notifications on. */
+  notifications: boolean;
 };
 
 /** The monitor as a whole. */
@@ -111,7 +116,7 @@ export type Message =
   | PartAck
   | { type: "input_discarded" }
   | Preferences
-  // What the page does with these three comes with the Settings panel (#1360).
+  // What the page does with these three comes with the tabs of Settings that show them (#1360).
   | { type: "browsers" }
   | { type: "pairing" }
   | { type: "notice" }

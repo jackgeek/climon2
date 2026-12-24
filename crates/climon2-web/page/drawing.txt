@@ -10,6 +10,7 @@ src/large-list.ts
 src/main.ts
 src/pairing-page.ts
 src/screen.ts
+src/settings.ts
 src/sheet.ts
 src/strip.ts
 src/view.ts

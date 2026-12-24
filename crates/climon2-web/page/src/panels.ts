@@ -7,10 +7,21 @@
 // every open one modal.ts's.
 
 /** The panels there are. */
-export type Panel = "sessions" | "commands" | "keys";
+export type Panel =
+  | "sessions"
+  | "commands"
+  | "keys"
+  | "this-browser"
+  | "notifications"
+  | "key-row"
+  | "paired-browsers"
+  | "passkeys";
 
-/** The panels of each sheet, in the order of its tabs. */
-export const SHEETS: readonly (readonly Panel[])[] = [["sessions", "commands", "keys"]];
+/** The panels of each sheet, in the order of its tabs. The second is Settings. */
+export const SHEETS: readonly (readonly Panel[])[] = [
+  ["sessions", "commands", "keys"],
+  ["this-browser", "notifications", "key-row", "paired-browsers", "passkeys"],
+];
 
 /** An open sheet: the panel that it shows, what had the keyboard before it, and the sheet it lies over. */
 type Open<Name, From> = { panel: Name; from: From; over: Open<Name, From> | undefined };
@@ -37,6 +48,11 @@ export class Panels<Name extends string, From> {
       panels.unshift(at.panel);
     }
     return panels;
+  }
+
+  /** Whether the sheet of `panel` is open, whichever of its panels it shows. */
+  has(panel: Name): boolean {
+    return this.open.some((one) => this.at(one) === this.at(panel));
   }
 
   /** Opens `panel`, with the keyboard at `from`. If its sheet is open, that shows it now and is on top. */

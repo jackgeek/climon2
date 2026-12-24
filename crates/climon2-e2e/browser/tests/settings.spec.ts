@@ -192,6 +192,7 @@ for (const on of [true, false]) {
       // One message, and no switch that does nothing.
       await expect(page.getByRole("tabpanel", { name: "Notifications" })).toHaveText(
         on ? "Notifications cannot be turned on from this page yet." : "Notifications are off on the serving machine.",
+        { useInnerText: true },
       );
       await expect(page.locator(PANEL).getByRole("switch")).toHaveCount(0);
     });
