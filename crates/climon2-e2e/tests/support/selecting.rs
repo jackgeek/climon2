@@ -144,20 +144,17 @@ pub fn right_click(terminal: &mut Terminal, row: usize, column: usize) {
 }
 
 /// Hides every drawer with `Ctrl+O` and waits until the session has the
-/// whole host. The session prints `mark` on its own last row for as long
-/// as it takes: only a session as tall as the host shows that on the
-/// host's last row with no band above it, so from then on no resize of
-/// the session is still to come.
+/// whole host. The monitor lays the host out anew before the session has
+/// its new size, and a drag begun between the two selects nothing that
+/// lasts (#2184). So the session prints `mark` on its last row only once it
+/// has that size: when the host shows it, no resize is still to come.
 pub fn hide_drawers(package: &Package, terminal: &mut Terminal, mark: &str) {
     terminal.send("\x0f").unwrap();
-    let home = package.isolation.home();
-    let (pending, staged) = (home.join("print"), home.join("print.new"));
+    super::sized(package, "Text", ROWS, COLS);
+    let bottom = format!("\x1b[{ROWS};1H{mark}");
+    print(package, terminal, bottom.as_bytes(), mark);
     let last = usize::from(ROWS) - 1;
     give_up::wait_for("the session to fill the host", || {
-        if !pending.exists() {
-            fs::write(&staged, format!("\x1b[999;1H{mark}")).unwrap();
-            fs::rename(&staged, &pending).unwrap();
-        }
         let band = terminal.row(0).contains("Controlling");
         (!band && terminal.row(last).starts_with(mark)).then_some(())
     });
