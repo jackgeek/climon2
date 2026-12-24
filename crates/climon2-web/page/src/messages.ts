@@ -217,16 +217,22 @@ export function pageId(bytes = crypto.getRandomValues(new Uint8Array(16))): stri
 /**
  * The first message of the page `page` once it has signed in. A page that
  * the user opened and that has shown no web view yet says so, and so does
- * one that its user has connect again with Reconnect. Any other connects
- * again by itself, and names the session that it showed last, if it showed
- * any: `shown`.
+ * one that its user has connect again with Reconnect: they `asked`. Any
+ * other connects again by itself, and names the session that it showed
+ * last, if it showed any: `shown`.
  */
-export function hello(report: Report, page: string, shown?: { session: string | null }): string {
+export function hello(
+  report: Report,
+  page: string,
+  shown?: { session: string | null },
+  asked = false,
+): string {
+  const itself = asked ? undefined : shown;
   return JSON.stringify({
     type: "hello",
-    opened: shown ? "itself" : "user",
+    opened: itself ? "itself" : "user",
     page,
-    session: shown?.session ?? null,
+    session: itself?.session ?? null,
     notification: null,
     report,
   });

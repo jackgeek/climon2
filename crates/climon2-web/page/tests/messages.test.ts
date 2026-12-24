@@ -25,6 +25,10 @@ test("a hello has every field of the protocol", () => {
     opened: "itself",
     session: null,
   });
+  // One whose user had it connect says no more than one that was opened.
+  for (const shown of [undefined, { session: "1" }]) {
+    expect(JSON.parse(hello(report, page, shown, true))).toEqual({ ...rest, opened: "user", session: null });
+  }
 });
 
 test("a page's identifier is 32 hexadecimal digits, and no two pages have the same", () => {

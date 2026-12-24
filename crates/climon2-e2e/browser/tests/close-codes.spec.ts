@@ -259,6 +259,8 @@ const reported = carried().extend({
 reported("WLOSS-13: a page whose address is withdrawn, and whose web monitor is stopped, says which happened, keeps trying and returns by itself", async ({ page, web, clocks, used, transport }, info) => {
   await watched(page);
   await pair(page, web, clocks, used, transport.address);
+  await page.clock.runFor(1000);
+  await expect(page.locator("#load-screen")).toBeHidden();
   const lost = await page.evaluate(() => Date.now());
   const { length } = await made(page);
   await web.reports([]);

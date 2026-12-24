@@ -583,7 +583,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       const first = report();
       const next = linked(wire, first);
       link = next;
-      return begin(wire, hello(first, id, resumes && !asked ? { session } : undefined), {
+      return begin(wire, hello(first, id, resumes ? { session } : undefined, asked), {
         heard: () => next.loss.heard(),
         quiet: () => next.loss.quiet,
         told: (message) => hears(next, message),
