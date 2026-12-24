@@ -13,7 +13,6 @@
 // close code (#1387) decides it from the code that `lose` is given. The ten
 // minutes after which the page is emptied (#1389) count from `heard` of
 // what is lost, on the clock that this is given.
-import { moved } from "./retained";
 
 /** What the bar says of a loss for which the web monitor gave no reason. */
 const UNCERTAIN = "Connection lost. Reconnecting...";
@@ -42,13 +41,14 @@ const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "N
 
 /**
  * Whether `key`, pressed in a session that is only read, would have been
- * typed into it: no key that moves the user in what they read
- * (retained.ts), none with Ctrl, Alt or the command key, which stay the
- * browser's, and none that only changes what another key gives.
+ * typed into it: none with Ctrl, Alt or the command key, which stay the
+ * browser's, and none that only changes what another key gives. A key that
+ * moves the user in what they read is the pane's (history-pane.ts), and
+ * does not come here.
  */
 export function typed(key: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): boolean {
   const held = key.ctrlKey || key.metaKey || key.altKey;
-  return !held && !MODIFIERS.includes(key.key) && moved(key, { page: 1, all: 1 }) === undefined;
+  return !held && !MODIFIERS.includes(key.key);
 }
 
 /** A connection that is lost. */

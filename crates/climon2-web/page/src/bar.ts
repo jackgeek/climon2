@@ -23,7 +23,7 @@ export class Bar {
 
   /** The bar is `bar`, with its words in `says` and its time in `at`, over `view`. */
   constructor(
-    private readonly bar: Part & { hidden: boolean },
+    private readonly bar: Part & Pick<HTMLElement, "hidden">,
     private readonly says: Words,
     private readonly at: Words,
     private readonly view: Part,

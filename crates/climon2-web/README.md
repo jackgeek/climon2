@@ -1833,7 +1833,7 @@ What the user sees:
 | The header, the strip, the rows of the large list and what the page said | Dimmed. The time is in the bar and nowhere else. |
 | The wide layout | A frame round the page. |
 | Take control | Disabled. |
-| Panels | They open and close as before. |
+| Panels | They open and close as before, [Settings](#settings) too. A preference chosen meanwhile, such as a collapsed sidebar, holds on this page and is not sent, then or later. |
 
 The bar is no banner. The banner of
 [a session that is not connected](#reading-a-session-that-ended-or-is-not-connected)
@@ -1847,7 +1847,7 @@ What it promises:
 - **Nothing is sent once the connection is lost.** Everything that the page
   sends on a connection passes one place, and that place lets nothing pass
   from the moment of the loss: no key, no paste and no part of one, no
-  choice of a session, no size and no report.
+  choice of a session, no preference, no size and no report.
 - **Nothing is kept to be sent later.** What the user types, pastes or
   chooses during the loss is thrown away where it is made. The rest of a
   paste whose parts had not all gone is never sent.
@@ -1903,8 +1903,10 @@ What it does not do yet:
   What the page does for each, and the words for a web view that was
   displaced or broke the protocol, is
   [#1387](https://github.com/jackgeek/climon2/issues/1387).
-- A page that is loaded again shows no session until its user chooses one
-  ([#1388](https://github.com/jackgeek/climon2/issues/1388)).
+- A page that is loaded again is a page that was opened: it goes back to the
+  session it showed last as any does. What a page resumes when it connects
+  again by itself is
+  [#1388](https://github.com/jackgeek/climon2/issues/1388).
 - What is stale stays for as long as the page is open. It is emptied after
   ten minutes with
   [#1389](https://github.com/jackgeek/climon2/issues/1389).
@@ -1914,7 +1916,7 @@ What it does not do yet:
   is read-only, so nothing typed there is thrown away, and the bar does not
   flash for it.
 - A mouse report is thrown away without a flash.
-- In the phone layout the bar covers the top two rows or so of a live
+- In the phone layout the bar covers the top three rows or so of a live
   session.
 
 ### Session rows and their search
@@ -2580,8 +2582,9 @@ The licences of the packages, the font and the icons are in
   clock passes 15 seconds. Other pages have a socket of the test's, which the
   test ends with each close code. The test reads where the bar lies, what it
   says, that its words are written once, how long it flashes, that the
-  session keeps its room and its rows and is scrolled and copied, and that
-  nothing is sent. Where WLOSS-03 says "then reconnect" the page is loaded
+  session keeps its room and its rows and is scrolled and copied, that the
+  bar lies over the sessions list and over Settings, and that nothing is
+  sent, a preference included. Where WLOSS-03 says "then reconnect" the page is loaded
   again, until [#1386](https://github.com/jackgeek/climon2/issues/1386). Not
   held yet, because the parts are not built: a tap on a key of the key row
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)), copying an open
@@ -2926,7 +2929,7 @@ scenario say `supplement` there instead of a layer.
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
 | WLOSS-01 Web, on the test's clock: `ping` messages every 5 seconds and none of the WebSocket's own; a web view that answers stays; one silent for 14.999 seconds is there and one silent for 15 is not. Its Page layer comes with the page's sign-in | `wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before` (`climon2-e2e/tests/web_views.rs`) |
-| WLOSS-03 Web, on the test's clock: a web view sends a paste whole and keys behind it, and its connection is lost before the session has taken the paste; what the web monitor had not given the session by then is never given to it, not when the session takes input again, not when a web view of the same browser connects and shows the session, and not at the end of the lost web view's 15 seconds or after; what the new web view types arrives next, once; no text of it is in the log. Its Page layer is `browser/tests/loss.spec.ts`, above | `wloss_03_what_a_lost_web_view_sent_is_not_given_to_its_session_later` (`climon2-e2e/tests/web_loss.rs`) |
+| WLOSS-03 Web, on the test's clock: a web view sends a paste whole and keys behind it, and its connection is lost before the session has taken the paste; what the web monitor had not given the session by then is never given to it, not when the session takes input again while the lost web view still holds it, not at the end of that web view's 15 seconds, and not when a web view of the same browser then shows the session; what the new web view types arrives next, once; no text of it is in the log. Its Page layer is `browser/tests/loss.spec.ts`, above | `wloss_03_what_a_lost_web_view_sent_is_not_given_to_its_session_later` (`climon2-e2e/tests/web_loss.rs`) |
 | WPREF-01 Web: each change reaches a web view of another browser at once; every browser gets the same set when it connects again, and so does one paired later; the set is there after a restart, in a file only the user can read. Its Page layer comes with Settings (#1346) | `wpref_01_one_shared_set_is_applied_at_once_and_kept` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-01 (supplement, #1345): the fields, their values and defaults, and the names of a key row, held to the list of all there ever were | `every_field_ever_added_is_kept_with_its_type_and_values`, `every_default_and_replacement_is_one_there_is` (`climon2-core/tests/preferences_registry.rs`), `a_key_row_skips_what_it_does_not_know_and_keeps_its_fixed_buttons` (`climon2-core/src/web_preferences.rs`) |
 | WPREF-01 (supplement, #1345): every preference is changed, is in the message at once and is there after a restart; a new file holds every value but one a setting decides; a web view can choose nothing but a preference's own values | `wpref_01_each_preference_is_changed_and_kept`, `wpref_01_a_new_file_holds_every_value_but_a_settings`, `a_web_view_can_choose_nothing_but_a_preferences_own_values` (`src/preferences.rs`), `wpref_01_changed_preferences_are_told_once` (`src/telling.rs`), `wpref_01_a_changed_preference_is_told_to_every_web_view`, `requests_sent_at_once_are_answered_one_a_turn`, `a_request_the_protocol_does_not_allow_closes_and_changes_nothing` (`src/views.rs`) |

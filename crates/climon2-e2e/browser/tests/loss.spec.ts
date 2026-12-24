@@ -83,6 +83,22 @@ async function flashes(page: Page): Promise<void> {
   await expect(bar(page)).toHaveClass("");
 }
 
+/**
+ * Whether the bar of `page` lies over every other part of the web view, and
+ * whether it is among what an open panel leaves unusable. The bar takes no
+ * click, so the browser names what is under it when it is asked what is at
+ * a point. What lies on top is read from the order of the web view's parts:
+ * the bar and they are all the web view's children.
+ */
+function onTop(page: Page): Promise<{ above: boolean; inert: boolean }> {
+  return page.evaluate(() => {
+    const lost = document.getElementById("lost") as HTMLElement;
+    const order = (part: Element) => Number(getComputedStyle(part).zIndex) || 0;
+    const others = [...(lost.parentElement as HTMLElement).children].filter((part) => part !== lost);
+    return { above: others.every((part) => order(part) < order(lost)), inert: lost.closest("[inert]") !== null };
+  });
+}
+
 /** How each part of `page` that shows something stale is drawn. */
 function stale(page: Page) {
   return page.evaluate(() => {
@@ -153,21 +169,22 @@ test("WLOSS-02: a lost connection leaves the session as it was, to be read, unde
   const [over, under] = await Promise.all([box(bar(page)), box(panel)]);
   expect(over.y).toBe(0);
   expect(over.x).toBeLessThan(under.x + under.width);
-  // The bar takes no click, so the browser names what is under it when it
-  // is asked what is at a point. What lies on top is read from the order of
-  // the web view's parts: the bar and they are all the web view's children.
-  const top = await page.evaluate(() => {
-    const lost = document.getElementById("lost") as HTMLElement;
-    const order = (part: Element) => Number(getComputedStyle(part).zIndex) || 0;
-    const others = [...(lost.parentElement as HTMLElement).children].filter((part) => part !== lost);
-    return { above: others.every((part) => order(part) < order(lost)), inert: lost.closest("[inert]") !== null };
-  });
-  expect(top).toEqual({ above: true, inert: false });
+  expect(await onTop(page)).toEqual({ above: true, inert: false });
   expect((await stale(page)).view).toBe(true);
   // A panel is closed as before.
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await page.screenshot({ path: info.outputPath("wide-with-a-reason.png") });
+  // Settings, a dialog of its own, lies under the bar too, and its Close
+  // button closes it.
+  await page.locator("#settings").click();
+  const settings = page.locator("#settings-panel");
+  await expect(settings).toBeVisible();
+  expect(await onTop(page)).toEqual({ above: true, inert: false });
+  expect((await box(bar(page))).y).toBe(0);
+  await page.screenshot({ path: info.outputPath("wide-over-settings.png") });
+  await page.locator("#close-settings").click();
+  await expect(settings).toBeHidden();
 
   // The session has the size and the rows it had, and takes nothing.
   expect(await room()).toEqual(before.room);
@@ -185,6 +202,8 @@ test("WLOSS-02: a lost connection leaves the session as it was, to be read, unde
     const rows = await seen(page);
     return rows[0] === back[0] ? undefined : rows;
   });
+  // A key that moves the user threw nothing away: the bar did not flash.
+  await expect(bar(page)).toHaveClass("");
   const text = further.find((one) => one.startsWith("row ")) as string;
   expect(await copies(page, () => page.clock.runFor(FRAME), text)).toBe(text);
   await expect(bar(page)).toHaveClass("");
@@ -279,9 +298,9 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
   try {
     await page.keyboard.type("x");
     await expect.poll(() => sent.typed.map(([, input]) => input).join("")).toBe("ax");
-    await page.clock.runFor(SILENCE - 1);
     await expect(bar(page)).toBeHidden();
-    await page.clock.runFor(1);
+    // The moment itself is WLOSS-01's: here it is enough that it has come.
+    await page.clock.runFor(SILENCE);
     await expect(bar(page)).toBeVisible();
     await expect(page.locator("#lost-says")).toHaveText(UNCERTAIN);
     await page.screenshot({ path: info.outputPath("wide-without-a-reason.png") });
@@ -295,7 +314,8 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
     await flashes(page);
     await expect(page.locator('#sessions [aria-current="true"]')).toContainText("Fixture");
     // The buttons that ask the web monitor for something are disabled.
-    for (const button of await page.locator("#toolbar button").all()) {
+    // Settings asks it for nothing, and opens.
+    for (const button of await page.locator("#toolbar button:not(#settings)").all()) {
       await expect(button).toBeDisabled();
     }
     // Scrolling and a panel go on as before.
@@ -354,6 +374,9 @@ test("WLOSS-03: a page whose connection is lost sends nothing more, whatever its
   await choose(page, "Other");
   await page.locator("#terminal .xterm-screen").click();
   await page.keyboard.type("y");
+  // A preference chosen now holds on this page, and is not sent.
+  await page.locator("#collapse").click();
+  await expect(page.locator("#sidebar")).toHaveClass(/collapsed/);
   await resizeWindow(page, 900, 500);
   await page.clock.runFor(REST);
   await page.clock.runFor(SILENCE);

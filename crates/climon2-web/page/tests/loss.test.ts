@@ -80,14 +80,9 @@ function key(key: string, held: Partial<Record<"ctrlKey" | "metaKey" | "altKey",
   return { key, ctrlKey: false, metaKey: false, altKey: false, ...held };
 }
 
-test("wloss_03: a key that would be typed is thrown away, and no key that reads or is the browser's", () => {
+test("wloss_03: a key that would be typed is thrown away, and none that is the browser's or types nothing alone", () => {
   for (const one of ["a", "Z", " ", "Enter", "Backspace", "Tab", "Escape", "F5", "Delete", "Dead", "Process"]) {
     expect([one, typed(key(one))]).toEqual([one, true]);
-  }
-  // The keys that move the user in what they read.
-  const reads = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"];
-  for (const one of reads) {
-    expect([one, typed(key(one))]).toEqual([one, false]);
   }
   // A key alone that only changes what the next one gives.
   const modifiers = ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "NumLock", "ScrollLock", "Fn"];

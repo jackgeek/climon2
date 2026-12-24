@@ -113,7 +113,11 @@ fn wloss_03_what_a_lost_web_view_sent_is_not_given_to_its_session_later() {
         let all = got(&package, "Alpha");
         (all.len() > 1).then_some(all)
     });
-    assert!(start.starts_with("apasted-whole-"), "{}", &start[..start.len().min(40)]);
+    assert!(
+        start.starts_with("apasted-whole-"),
+        "{}",
+        &start[..start.len().min(40)]
+    );
 
     // The lost web view's time passes to its end, while the session
     // takes input.
