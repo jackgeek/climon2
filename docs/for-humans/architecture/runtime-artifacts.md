@@ -290,9 +290,9 @@ The [agreed lifecycle](../behaviour/monitor/lifecycle.md), implemented by #116 t
 passive recovery, read-only disconnected history under a tab such as
 `Disconnected · Reconnecting... · read-only history`,
 and coordinated concurrent shutdown. Local instance cleanup and joins precede
-run-local selector dismissal; stalled cleanup ends the whole monitor process,
+run-local dismissal of the row; stalled cleanup ends the whole monitor process,
 never an individual thread or loaded library. Connected revoked sessions show
-their take control screen, not cached history. Selector Delete uses the existing Kill
+their take control screen, not cached history. Delete in the sessions drawer uses the existing Kill
 semantics and adds confirmed termination/removal, not another runtime artifact.
 
 The agreed [operational limits](../behaviour/monitor/operational-limits.md), implemented as

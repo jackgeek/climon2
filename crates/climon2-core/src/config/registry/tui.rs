@@ -152,10 +152,10 @@ pub(super) const TUI: [Setting; 18] = [
         path: "tui.status_bar.items",
         kind: Kind::StatusItems,
         default: SettingDefault::Unset {
-            meaning: "The status drawer and the status bar show their default items.",
+            meaning: "The band and the status bar show their default items.",
             example: Example::Toml(r#"[{ item = "status" }, { item = "label", width = "50%" }]"#),
         },
-        description: "What the status drawer and the status bar show, in order, and how wide.",
+        description: "What the band and the status bar show, in order, and how wide.",
         checked_by: &[],
         given_to: MONITOR,
     },

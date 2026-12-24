@@ -321,8 +321,8 @@ Linux and macOS print; Windows prints one of its own.
 # Columns kept between a toast and the edge. 0 to 10.
 # margin.columns = 2
 
-# What the status drawer and the status bar show, in order, and how wide.
-# Unset: The status drawer and the status bar show their default items. Example:
+# What the band and the status bar show, in order, and how wide.
+# Unset: The band and the status bar show their default items. Example:
 # [[tui.status_bar.items]]
 # item = "status"
 # [[tui.status_bar.items]]
