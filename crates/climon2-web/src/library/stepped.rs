@@ -9,7 +9,7 @@ use super::{
     View,
     library::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Monitor, Returning, SessionAt, System, toast::Toast,
+        Monitor, Paste, Returning, SessionAt, System, toast::Toast,
     },
     reference,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
@@ -82,6 +82,15 @@ fn drive(kind: Kind, bytes: Vec<u8>) -> Drive {
     }
 }
 
+/// A paste of `bytes`, all of it.
+fn whole(bytes: Vec<u8>) -> Paste {
+    Paste {
+        starts: true,
+        bytes,
+        ends: true,
+    }
+}
+
 /// The answer to a choice of `holder` after which the library said
 /// `events`: it is not available when the library refused that holder.
 fn answer(holder: HolderId, events: &[Event]) -> Answer {
@@ -134,6 +143,15 @@ impl Sessions for Stepped {
     fn typed(&mut self, holder: HolderId, kind: Kind, bytes: Vec<u8>, views: &Viewers<HolderId>) {
         let events = self.acts(holder, Action::Drive(drive(kind, bytes)), views);
         self.hears(events);
+    }
+
+    /// The whole paste is one part of the library's, which brackets it.
+    fn paste(&mut self, holder: HolderId, bytes: Vec<u8>, views: &Viewers<HolderId>) -> Answer {
+        let taking = self.monitor.taking_for(holder, views);
+        taking.ok_or(refusal(Code::Unavailable))?;
+        let events = self.acts(holder, Action::Drive(Drive::Paste(whole(bytes))), views);
+        self.hears(events);
+        Ok(())
     }
 
     /// One step, and the frame after it.
@@ -356,7 +374,7 @@ mod tests {
     // protocol's pages for `selection` and `session_select`.
     use super::super::tests::{LOCAL, monitor, uncertain};
     use super::*;
-    use crate::showing::{Ask, Exchange, Line, tests::VIEWED};
+    use crate::showing::{Ask, Exchange, Line, Request, tests::VIEWED};
     use climon2_test_term::give_up;
     use serde_json::{Value, json};
 
@@ -392,7 +410,7 @@ mod tests {
 
         /// What `line` is answered when it chooses `session`.
         fn chooses(&mut self, line: &Line, session: &str) -> Answer {
-            line.ask(Ask::Select(session.to_owned()));
+            line.ask(Ask::Request(Request::Select(session.to_owned())));
             self.turn();
             line.answer().unwrap()
         }
@@ -517,6 +535,25 @@ mod tests {
         ];
         assert_eq!(stood.stepped.heard(), heard);
         assert_eq!(stood.stepped.heard(), []);
+    }
+
+    /// A paste into a session that takes no input is not available. That
+    /// one is typed, bracketed as its program asked, is proved at the Web
+    /// layer.
+    #[test]
+    fn wterm_05_a_session_that_takes_no_input_takes_no_paste() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        assert_eq!(stood.chooses(&line, LOCAL), Ok(()));
+        let holder = stood.stepped.monitor.holders()[1];
+        let pasted = stood.stepped.paste(holder, b"text".to_vec(), &stood.views);
+        assert_eq!(pasted, Err(refusal(Code::Unavailable)));
+        let part = Paste {
+            starts: true,
+            bytes: b"text".to_vec(),
+            ends: true,
+        };
+        assert_eq!(whole(b"text".to_vec()), part);
     }
 
     /// How a session stands for its web view, by what its canvas shows

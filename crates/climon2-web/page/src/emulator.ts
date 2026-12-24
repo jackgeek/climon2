@@ -61,6 +61,8 @@ const REPORT = /^\x1b\[<\d+;\d+;\d+[Mm]$/;
 export type User = {
   /** The user typed `input`, or the mouse reported it. */
   typed(kind: Kind, input: Uint8Array): void;
+  /** The user pasted `text`, which has at least one character. */
+  pasted(text: string): void;
   /** The user is at another place of the session. */
   reads(place: Place): void;
 };
@@ -113,13 +115,30 @@ export class Emulator implements Screen {
     const encoder = new TextEncoder();
     this.terminal.onData((text) => {
       if (!FOCUS.includes(text)) {
-        this.user.typed(REPORT.test(text) ? POINTER : KEYS, encoder.encode(text));
+        this.typed(REPORT.test(text) ? POINTER : KEYS, encoder.encode(text));
       }
     });
     // The older form of a mouse report, whose characters are its bytes.
     this.terminal.onBinary((text) => {
-      this.user.typed(POINTER, Uint8Array.from(text, (one) => one.charCodeAt(0)));
+      this.typed(POINTER, Uint8Array.from(text, (one) => one.charCodeAt(0)));
     });
+  }
+
+  private typed(kind: Kind, input: Uint8Array): void {
+    this.reading.typed();
+    this.user.typed(kind, input);
+  }
+
+  /**
+   * The user pasted `text`. xterm.js would bracket it by itself, so it is
+   * told nothing. As typing does, this shows the newest output again.
+   */
+  pastes(text: string): void {
+    if (text) {
+      this.reading.typed();
+      this.reading.latest();
+      this.user.pasted(text);
+    }
   }
 
   /** Nothing that was set or done in the picture before counts any more. */

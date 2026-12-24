@@ -22,6 +22,7 @@ function started() {
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
+    pasted: (text) => said.push(["pasted", text]),
     reads: ({ back }) => said.push(back),
   });
   const { terminal } = emulator;
@@ -215,6 +216,42 @@ test("a program that resets its terminal, and a new picture, end what was asked 
     begins(20, 3);
     said();
   }
+});
+
+test("what is typed, reported and pasted over the alternate screen leads the normal one to its newest output", () => {
+  const { emulator, terminal, said, begins, draws, rows } = started();
+  begins(20, 3);
+  draws("1\r\n2\r\n3\r\n4\r\n5");
+  const { coreService } = (terminal as never as { _core: Binary })._core;
+  for (const types of [
+    () => terminal.input("k"),
+    () => coreService.triggerBinaryEvent("\x1b[M\x20\xff\x80"),
+    () => emulator.pastes("text"),
+  ]) {
+    emulator.reading.by(-1);
+    draws("\x1b[?1049h");
+    types();
+    draws("\x1b[?1049l");
+    expect(rows()).toEqual(["3", "4", "5"]);
+    said();
+    // Without that it stays where the user left it.
+    emulator.reading.by(-1);
+    draws("\x1b[?1049h\x1b[?1049l");
+    expect(rows()).toEqual(["2", "3", "4"]);
+    emulator.reading.latest();
+  }
+});
+
+test("a paste is told as it is, whatever the program asked, and shows the newest output", () => {
+  const { emulator, terminal, said, begins, draws } = started();
+  begins(20, 3);
+  draws("\x1b[?2004h1\r\n2\r\n3\r\n4");
+  terminal.scrollLines(-1);
+  emulator.pastes("a\nb");
+  expect(said()).toEqual([true, false, ["pasted", "a\nb"]]);
+  terminal.scrollLines(-1);
+  emulator.pastes("");
+  expect(said()).toEqual([true]);
 });
 
 test("history is held up to the most rows a session can have", () => {

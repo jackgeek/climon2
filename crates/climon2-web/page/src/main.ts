@@ -70,10 +70,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
   const says = () => reports.now(report());
 
   const emulator = new Emulator({
-    typed(kind, input) {
-      emulator.reading.typed();
-      showing.typed(kind, input);
-    },
+    typed: (kind, input) => showing.typed(kind, input),
+    pasted: (text) => showing.pasted(text),
     reads(place) {
       told.back = place.back;
       history.shows(place);
@@ -82,7 +80,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     },
   });
   const history = new HistoryView(element("terminal"), emulator);
-  const showing = new Showing(send, emulator);
+  const showing = new Showing(send, emulator, () => requests.number());
   const rows = new Rows();
   const settled = new Settled<Size | null>((fits) => {
     size = fits;

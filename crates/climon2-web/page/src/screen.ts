@@ -3,6 +3,7 @@
 // it is as large as the web monitor's last `show` says.
 import { FitAddon } from "@xterm/addon-fit";
 import { type Emulator, FONT, FONT_SIZE } from "./emulator";
+import { heard } from "./input";
 
 /** What the fit addon measured: nothing where the terminal is not to be seen. */
 type Fitted = { cols: number; rows: number } | undefined;
@@ -15,25 +16,22 @@ type Fitted = { cols: number; rows: number } | undefined;
  */
 export function opened(
   host: HTMLElement,
-  { terminal }: Emulator,
+  emulator: Emulator,
   fits: (fitted: Fitted) => void,
 ): () => void {
+  const { terminal } = emulator;
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   const sized = new ResizeObserver(() => fits(fit.proposeDimensions()));
-  // A paste is a message of its own, which the page does not send yet.
-  const paste = (event: Event) => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  host.addEventListener("paste", paste, true);
   let discarded = false;
+  let deaf = () => {};
   const fonts = [400, 700].map((weight) =>
     document.fonts.load(`${weight} ${FONT_SIZE}px ${FONT}`),
   );
   void Promise.allSettled(fonts).then(() => {
     if (!discarded) {
       terminal.open(host);
+      deaf = heard(host, emulator);
       // It says the size at once, and then each new one.
       sized.observe(host);
     }
@@ -41,7 +39,7 @@ export function opened(
   return () => {
     discarded = true;
     sized.disconnect();
-    host.removeEventListener("paste", paste, true);
+    deaf();
     terminal.dispose();
   };
 }

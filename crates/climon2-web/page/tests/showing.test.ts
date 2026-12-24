@@ -12,6 +12,7 @@ function view() {
   const sent: unknown[] = [];
   const asked: string[] = [];
   const waiting: (() => void)[] = [];
+  let requests = 0;
   const screen = {
     begin(columns: number, rows: number, begun: () => void) {
       asked.push(`begin ${columns}x${rows}`);
@@ -26,6 +27,10 @@ function view() {
   const showing = new Showing(
     (message) => sent.push(typeof message === "string" ? JSON.parse(message) : [...message]),
     screen,
+    () => {
+      requests += 1;
+      return requests;
+    },
   );
   return {
     showing,
@@ -160,4 +165,31 @@ test("a show that is over before it began takes no input", () => {
   does();
   showing.typed(KEYS, input);
   expect(sent()).toEqual([ack(1, 0)]);
+});
+
+test("a paste is a request for the picture that is seen, and none where no session is", () => {
+  const { showing, sent, does } = view();
+  showing.pasted("early");
+  showing.told(selection("a"));
+  showing.told(show(1));
+  showing.pasted("early");
+  expect(sent()).toEqual([]);
+  does();
+  showing.told(show(2, "a"));
+  showing.pasted("one");
+  showing.pasted("two");
+  const paste = (id: number, text: string) => [
+    { type: "paste", id, session: "a", restoration: 1 },
+    { type: "part", id, number: 0, text, last: true },
+  ];
+  expect(sent()).toEqual([
+    ack(1, 0),
+    ...paste(1, "one"),
+    ...paste(2, "two"),
+  ]);
+  does();
+  expect(sent()).toEqual([ack(2, 0)]);
+  showing.told(selection("b"));
+  showing.pasted("late");
+  expect(sent()).toEqual([]);
 });

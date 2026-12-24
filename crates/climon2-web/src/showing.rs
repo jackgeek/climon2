@@ -6,9 +6,10 @@
 //!
 //! The loop holds a [`Line`] for each web view that said `hello`. Through
 //! it the web view asks ([`Ask`]): for a session, with what it reports of
-//! itself, with what it drew and with what its user typed. The library's
-//! thread answers there: the web view's `selection`, the answer to its
-//! `session_select`, and the `show` it draws with the bytes that follow.
+//! itself, with what it drew and with what its user typed or pasted. The
+//! library's thread answers there: the web view's `selection`, the answer to
+//! its `session_select` or `paste`, and the `show` it draws with the bytes
+//! that follow.
 //!
 //! Nothing here grows without a bound. A web view is read no further
 //! while [`ASKS_MOST`] of its asks wait. A new `show` takes the place of
@@ -75,20 +76,46 @@ pub(crate) struct Typed {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// What the acknowledgements of a web view came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Drew {
+    /// It has drawn the whole restoration of the `show` with this number.
+    Whole(u32),
+    /// It fell behind and draws again, so it needs a new `show`.
+    Again,
+}
+
+/// What the user of a web view pasted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Pasted {
+    /// The session reference of the session it is for.
+    pub(crate) session: String,
+    /// The number of the `show` that drew what the user saw.
+    pub(crate) restoration: u32,
+    /// The whole paste, as the bytes that the session is typed.
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// A request of a web view that the library's thread answers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Request {
+    /// `session_select` for this session reference.
+    Select(String),
+    /// `paste`: its user pasted this.
+    Paste(Pasted),
+}
+
 /// What a web view asks of the library's thread.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Ask {
     /// It reports this of itself from now on.
     Report(Report),
-    /// `session_select` for this session reference, which is answered.
-    Select(String),
-    /// It has drawn the whole restoration of the `show` with this number.
-    Painted(u32),
+    /// A request, which is answered.
+    Request(Request),
     /// Its user typed, or the mouse reported, this.
     Typed(Typed),
-    /// It fell behind, acknowledges what it draws again, and needs a new
-    /// `show`.
-    CaughtUp,
+    /// It acknowledged what it drew, and by that this.
+    Drew(Drew),
 }
 
 /// What the loop says next to a web view of its session.
@@ -160,7 +187,8 @@ struct Slot {
     gone: bool,
     /// The newest `selection` message.
     selection: String,
-    /// The answer to its `session_select`, until the loop takes it.
+    /// The answer to its `session_select` or its `paste`, until the loop
+    /// takes it.
     answer: Option<Answer>,
     /// The `show` that it was not told yet.
     show: Option<Said>,
@@ -211,7 +239,7 @@ impl Slot {
     fn resumes(&mut self) {
         if self.flow == Flow::Behind {
             self.flow = Flow::Awaited;
-            self.asks.push_back(Ask::CaughtUp);
+            self.asks.push_back(Ask::Drew(Drew::Again));
         }
     }
 
@@ -300,7 +328,7 @@ impl Exchange {
         self.with(view, |slot| slot.selection = selection);
     }
 
-    /// The `session_select` of `view` came to `answer`.
+    /// The `session_select` or the `paste` of `view` came to `answer`.
     pub(crate) fn answer(&self, view: Viewing, answer: Answer) {
         self.with(view, |slot| slot.answer = Some(answer));
     }
@@ -369,7 +397,8 @@ impl Line {
         selection.unwrap_or_else(|| NO_SELECTION.to_owned())
     }
 
-    /// The answer to the web view's `session_select`, once it is there.
+    /// The answer to the web view's `session_select` or `paste`, once it is
+    /// there.
     pub(crate) fn answer(&self) -> Option<Answer> {
         self.exchange.with(self.view, |slot| slot.answer.take())?
     }
@@ -440,12 +469,16 @@ pub(crate) mod tests {
         let first = exchange.line(VIEWED);
         let second = exchange.line(VIEWED);
         assert_ne!(first.view, second.view);
-        second.ask(Ask::Painted(1));
-        first.ask(Ask::Select("a".to_owned()));
-        first.ask(Ask::Painted(2));
+        second.ask(Ask::Drew(Drew::Whole(1)));
+        first.ask(Ask::Request(Request::Select("a".to_owned())));
+        first.ask(Ask::Drew(Drew::Whole(2)));
         let asked = exchange.asked();
         let report = Ask::Report(VIEWED);
-        let asks = vec![report.clone(), Ask::Select("a".to_owned()), Ask::Painted(2)];
+        let asks = vec![
+            report.clone(),
+            Ask::Request(Request::Select("a".to_owned())),
+            Ask::Drew(Drew::Whole(2)),
+        ];
         assert_eq!(
             asked,
             [
@@ -456,7 +489,7 @@ pub(crate) mod tests {
                 },
                 Asked {
                     view: second.view,
-                    asks: vec![report, Ask::Painted(1)],
+                    asks: vec![report, Ask::Drew(Drew::Whole(1))],
                     gone: false
                 },
             ]
@@ -475,11 +508,11 @@ pub(crate) mod tests {
         let line = exchange.line(VIEWED);
         let view = line.view;
         exchange.asked();
-        line.ask(Ask::Painted(1));
+        line.ask(Ask::Drew(Drew::Whole(1)));
         drop(line);
         let gone = Asked {
             view,
-            asks: vec![Ask::Painted(1)],
+            asks: vec![Ask::Drew(Drew::Whole(1))],
             gone: true,
         };
         assert_eq!(exchange.asked(), [gone]);
@@ -502,10 +535,10 @@ pub(crate) mod tests {
         let (line, other) = (exchange.line(VIEWED), exchange.line(VIEWED));
         // Its report is the first.
         for _ in 1..ASKS_MOST - 1 {
-            line.ask(Ask::Painted(1));
+            line.ask(Ask::Drew(Drew::Whole(1)));
         }
         assert!(!line.full(), "15 wait");
-        line.ask(Ask::Painted(1));
+        line.ask(Ask::Drew(Drew::Whole(1)));
         assert!(line.full(), "16 wait");
         assert!(!other.full());
         exchange.asked();
@@ -671,7 +704,7 @@ pub(crate) mod tests {
             assert_eq!(line.next(ANY), None);
             assert!(exchange.live(line.view, b"after"));
             assert!(!line.waits(ANY), "nothing is queued while it is behind");
-            assert_eq!(resumes(), [Ask::CaughtUp]);
+            assert_eq!(resumes(), [Ask::Drew(Drew::Again)]);
             assert_eq!(resumes(), [], "it asks once");
             assert!(exchange.live(line.view, b"still nothing"));
             assert_eq!(line.next(ANY), None);
