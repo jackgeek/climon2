@@ -1,6 +1,8 @@
 use climon2_core::{
+    SessionId,
     layout::HomeLayout,
     metadata::SessionMetadata,
+    selector::Selector,
     wire::{Annotations, Name},
 };
 use climon2_discovery::{Cleanup, MetadataLimits, Options, Outcome, StaleMetadata, Uncertainty};
@@ -77,19 +79,58 @@ pub fn discover_live(home: &Path) -> io::Result<Vec<LiveSession>> {
 
 /// [`discover_live`] on `clock`.
 fn discover_live_on(home: &Path, clock: &dyn Clock) -> io::Result<Vec<LiveSession>> {
+    probed(home, clock, |_| true).map(|found| found.live)
+}
+
+/// What a pass found of the sessions it probed.
+pub(crate) struct Found {
+    pub(crate) live: Vec<LiveSession>,
+    /// Those whose daemon may run but did not answer, each with why.
+    pub(crate) unanswered: Vec<(SessionId, String)>,
+}
+
+/// The sessions `selector` matches. Only they are probed: when many `attach`es start at once,
+/// each probing every session would leave the daemons too busy to answer in time (#2122).
+pub(crate) fn matching(home: &Path, selector: &Selector) -> io::Result<Found> {
+    probed(home, &climon2_discovery::System, |id| selector.matches(id))
+}
+
+fn probed(
+    home: &Path,
+    clock: &dyn Clock,
+    chosen: impl Fn(&SessionId) -> bool,
+) -> io::Result<Found> {
     let layout = HomeLayout::at(home).map_err(io::Error::other)?;
-    let pass = climon2_discovery::discover_on(&layout, DISCOVERY, clock)?;
+    let pass = climon2_discovery::discover_chosen_on(&layout, DISCOVERY, clock, chosen)?;
     for _ in &pass.invalid {
         tracing::warn!("invalid session metadata");
     }
     pass.sessions.iter().for_each(log_probe);
+    let unanswered = pass.sessions.iter().filter_map(unanswered).collect();
     let live: Vec<_> = pass
         .sessions
         .into_iter()
         .filter_map(Outcome::live)
         .collect();
     live.iter().for_each(warn_if_malformed);
-    Ok(live)
+    Ok(Found { live, unanswered })
+}
+
+/// A session whose daemon may still run although its probe failed, and why.
+fn unanswered(outcome: &Outcome) -> Option<(SessionId, String)> {
+    let Outcome::Uncertain(metadata, uncertainty) = outcome else {
+        return None;
+    };
+    silence(uncertainty).map(|why| (metadata.session_id.clone(), why))
+}
+
+/// Why a daemon that may still run gave no answer.
+fn silence(uncertainty: &Uncertainty) -> Option<String> {
+    match uncertainty {
+        Uncertainty::Unanswered(error) | Uncertainty::Unreachable(error) => Some(error.to_string()),
+        Uncertainty::DaemonAlive => Some("its daemon runs but takes no connection".to_owned()),
+        _ => None,
+    }
 }
 
 /// What each probe logged when discovery still lived in the CLI.

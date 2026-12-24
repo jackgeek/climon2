@@ -14,8 +14,8 @@ pub use incremental::{Batch, Continuation, Incomplete, Progress, Scan};
 pub use metadata::{InvalidMetadata, InvalidReason, MetadataLimits};
 pub use outcome::{Cleanup, LiveSession, Outcome, Uncertainty};
 
-use climon2_core::layout::HomeLayout;
-use std::{cmp::Ordering, io};
+use climon2_core::{SessionId, layout::HomeLayout, metadata::metadata_session_id};
+use std::{cmp::Ordering, io, path::Path};
 
 /// How a pass reads metadata, and what it may do besides observing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,7 +52,19 @@ pub fn discover(home: &HomeLayout, options: Options) -> io::Result<Pass> {
 
 /// [`discover`], with every hello deadline set and checked on `clock`.
 pub fn discover_on(home: &HomeLayout, options: Options, clock: &dyn Clock) -> io::Result<Pass> {
-    let entries = metadata::entries(home, options.limits)?;
+    discover_chosen_on(home, options, clock, |_| true)
+}
+
+/// [`discover_on`], of only the sessions whose ID is `chosen`: no other entry is read, probed,
+/// reported or cleaned up.
+pub fn discover_chosen_on(
+    home: &HomeLayout,
+    options: Options,
+    clock: &dyn Clock,
+    chosen: impl Fn(&SessionId) -> bool,
+) -> io::Result<Pass> {
+    let passes = |path: &Path| metadata_session_id(path).map_or(true, |id| chosen(&id));
+    let entries = metadata::entries(home, options.limits, passes)?;
     let mut sessions = outcome::probe_all(home, entries.valid, options.stale, clock)?;
     sessions.sort_by(newest_first);
     Ok(Pass {

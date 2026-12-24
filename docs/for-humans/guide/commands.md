@@ -264,6 +264,9 @@ digit. Case and hyphens do not matter.
 - A badly formed `<session>` is a usage error (status 2).
 - No match, or more than one, fails with 125. If the start of an ID matches
   more than one session, every match is listed.
+- A match that runs but does not answer within two seconds also fails with 125.
+  The message says `session <id> did not answer` and why. Try again: the
+  computer may be busy.
 - You cannot attach to the session you are running inside (see
   [What counts as inside](#sessions)).
 
