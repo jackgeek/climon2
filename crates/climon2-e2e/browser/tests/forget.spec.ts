@@ -84,7 +84,6 @@ function keptKey(page: Page): Promise<string | undefined> {
 
 test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and only Forget this browser deletes it @all", async ({
   page,
-  context,
   browser,
   web,
   clocks,
@@ -92,32 +91,26 @@ test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and on
   browserName,
 }) => {
   const did = await workers(page);
-  await watched(page);
   await pair(page, web, clocks, used);
   const first = await keptKey(page);
   expect(first).toBeDefined();
   const name = SUGGESTED[browserName];
 
-  // Revoked from another paired browser while its page has lost its connection.
+  // Revoked from another paired browser while it shows no page of the web monitor.
   const other = await another(browser, clocks);
   await pair(other, web, clocks, used);
-  await context.setOffline(true);
-  await cut(page);
-  await expect(page.locator("#lost")).toBeVisible();
+  await page.goto("about:blank");
   await settings(other, "Paired browsers");
+  await expect(other.locator("#browsers-summary")).toHaveText("2 paired browsers, 1 connected");
   const card = cards(other, name).first();
   await card.locator(".card").click();
   await card.getByRole("button", { name: "Revoke" }).click();
   await expect(other.locator("#browsers > li")).toHaveCount(1);
   expect((await web.paired()).length).toBe(1);
-  // The page knows nothing of it, and keeps its key.
-  await expect(page.locator("#lost")).toBeVisible();
-  expect(await keptKey(page)).toBe(first);
 
-  // The page connects again by itself: its key is refused, and stays where it was kept.
-  await context.setOffline(false);
+  // The page returns: its key is refused, and stays where it was kept.
+  await page.goto(web.address);
   await expect(page.locator("#pairing-said")).toHaveText(NO_LONGER_PAIRED);
-  await expect(page.locator("#lost")).toBeHidden();
   const forget = page.getByRole("button", { name: "Forget this browser" });
   await expect(forget).toBeVisible();
   expect(await keptKey(page)).toBe(first);

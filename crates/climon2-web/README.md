@@ -3096,10 +3096,9 @@ The licences of the packages, the font and the icons are in
   still waiting a millisecond before. `page/tests/admitting.test.ts` holds
   the dialog's logic.
 - `crates/climon2-e2e/browser/tests/forget.spec.ts` holds the Page layer of
-  WSIGN-13 in Chromium, Firefox and WebKit: a browser revoked while its
-  page was lost keeps its key through the refusal that meets it as it
-  connects again, a refused code and a
-  cancelled pairing; Forget this browser deletes it and unregisters the
+  WSIGN-13 in Chromium, Firefox and WebKit: a browser revoked while it
+  showed no page of the web monitor keeps its key through the refusal that
+  meets it as it returns, a refused code and a cancelled pairing; Forget this browser deletes it and unregisters the
   notification worker, on the pairing page, in both tabs of Settings and
   during a loss; and a completed pairing keeps a new key. The browser's
   answers about its workers are set by the test, because no browser
