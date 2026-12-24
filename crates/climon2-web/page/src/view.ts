@@ -78,6 +78,19 @@ export class View {
     this.fits();
     layout.arranged(this.wide.matches, this.touch.matches);
     this.draw();
+    if (told.selection?.session === null) {
+      this.goes(layout.begins());
+    }
+  }
+
+  /** The web monitor told the selection. */
+  selected(): void {
+    if (this.told.selection?.session) {
+      const place = this.layout.arrived();
+      if (place) {
+        this.moved(place);
+      }
+    }
   }
 
   /**

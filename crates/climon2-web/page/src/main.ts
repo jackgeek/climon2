@@ -136,6 +136,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           told.selection = message;
           emulator.reading.omits(message.older_omitted);
           showing.told(message);
+          shown?.view.selected();
           break;
         case "show":
           showing.told(message);

@@ -292,7 +292,7 @@ test("WSIGN-03 a paired browser keeps a signing key it cannot export, and nothin
   // The web monitor's file holds the public key, and nothing secret.
   const browsers = await web.paired();
   expect(browsers.length).toBe(1);
-  expect(Object.keys(browsers[0]).sort()).toEqual(["address", "key", "name", "paired", "used"]);
+  expect(Object.keys(browsers[0]).sort()).toEqual(["address", "key", "name", "paired", "shown", "used"]);
   const key = kept.raw.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
   expect(browsers[0].key).toBe(key);
 

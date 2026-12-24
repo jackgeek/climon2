@@ -42,6 +42,8 @@ export class Layout {
   private unclosed: Exclude<Sidebar, "closed"> = "expanded";
   /** The width to which the user has dragged the sidebar, until they let go. */
   private dragged: number | undefined;
+  /** Whether the sessions list is open because the page opened with no session, and for nothing the user did. */
+  private began = false;
 
   constructor(private readonly choices: Choices) {
     this.told();
@@ -140,20 +142,41 @@ export class Layout {
     return "session";
   }
 
+  /**
+   * The page has opened and has no session (WSEL-03): it opens on the
+   * sessions list. A sidebar that shows is one. Returns where the keyboard goes.
+   */
+  begins(): Place | undefined {
+    if (this.shown.sidebar) {
+      return undefined;
+    }
+    const place = this.open("sessions", false);
+    this.began = true;
+    return place;
+  }
+
+  /** A session is shown: the list that the page opened with is not needed. Returns where the keyboard goes. */
+  arrived(): Place | undefined {
+    return this.began ? this.close() : undefined;
+  }
+
   /** Opens `panel`, with the keyboard `within` the sidebar or not. Another tab of an open sheet takes its place. */
   open(panel: Panel, within: boolean): Place {
+    this.began = false;
     this.panels.show(panel, within ? "sidebar" : "session");
     return "panel";
   }
 
   /** Closes the top panel and returns where the keyboard goes: where it was, if that is still there. */
   close(): Place | undefined {
+    this.began = false;
     const from = this.panels.close();
     return from && (from === "sidebar" && this.shown.sidebar ? from : this.home);
   }
 
   /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
   chose(): Place {
+    this.began = false;
     return this.panels.close() ? this.home : "session";
   }
 
