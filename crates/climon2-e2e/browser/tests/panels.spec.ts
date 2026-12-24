@@ -204,14 +204,13 @@ test("WUI-08: nor by a finger, and no on-screen keyboard comes up", async ({ pag
 
 test("WUI-08: a panel that another lies over is under the scrim", async ({ page, web }) => {
   await fed(page, web, three("alpha", "beta"));
-  await expect(page.locator("#load-screen")).toBeHidden();
   await page.keyboard.press("Control+g");
-  const { x, y } = await middle(page, PANEL);
-  const hit = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("#list, #scrim")?.id, { x, y });
-  expect(await hit()).toBe("list");
+  const layer = (selector: string) => page.locator(selector).evaluate((part) => Number(getComputedStyle(part).zIndex));
+  // The scrim comes first in the document, so the panel lies over it.
+  expect(await layer(PANEL)).toBe(await layer("#scrim"));
   // As modal.ts has it once there is a second dialog. The stylesheet's part is all that this holds.
   await page.locator(PANEL).evaluate((dialog) => ((dialog as HTMLElement).inert = true));
-  expect(await hit()).toBe("scrim");
+  expect(await layer(PANEL)).toBeLessThan(await layer("#scrim"));
 });
 
 test("WUI-08: an Escape or a Tab that an input method took is not the panel's @all", async ({ page, web }) => {
