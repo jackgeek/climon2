@@ -195,6 +195,28 @@ impl Look {
         self.kept(name, &[], "reader.ps1")
     }
 
+    /// What `c2 list --json` says of the only session.
+    fn listed(&self) -> serde_json::Value {
+        let launcher = self.package.launcher();
+        let output = climon2_test_term::process_outside_any_session(&mut Command::new(launcher))
+            .args(["list", "--json"])
+            .env("CLIMON2_HOME", self.home.home())
+            .env("LOCALAPPDATA", self.home.local())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
+        let listed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        listed[0].clone()
+    }
+
+    /// Waits until `c2 list --json` says the only session's `field` is
+    /// `value`.
+    fn saved(&self, terminal: &Terminal, field: &str, value: &serde_json::Value) {
+        self.until(terminal, &format!("{field} saved as {value}"), |_| {
+            self.listed()[field] == *value
+        });
+    }
+
     /// The bytes the session `name`'s program has read, as it wrote them.
     fn read(&self, name: &str) -> String {
         fs::read_to_string(self.work().join(format!("{name}.read"))).unwrap_or_default()
@@ -1321,5 +1343,401 @@ fn tst_10_a_tips_count_is_kept_in_the_windows_home_under_windows_terminal() {
 fn tst_10_a_tips_count_is_kept_in_the_windows_home_under_vs_code() {
     if !rerun_outside() {
         tst_10_a_tips_count_is_kept_in_the_windows_home(HostModel::VsCode);
+    }
+}
+
+/// The annotations editor's first row on the host, its heading's.
+const TOP: usize = 24;
+/// The Revert cue with key hints on.
+const CUE: &str = "Ctrl+R: Revert field";
+
+/// Row `row` of `screen`.
+fn line(screen: &str, row: usize) -> &str {
+    screen.lines().nth(row).unwrap_or_default()
+}
+
+/// Whether the editor's heading is `label` and at its right `cue`, which
+/// may be empty, on its row.
+fn heading(screen: &str, label: &str, cue: &str) -> bool {
+    let start = format!("  Annotations  {label}");
+    let shown = line(screen, TOP).trim_end();
+    // The cue ends over the note's closing bracket, a cell before the last.
+    let end = shown.chars().count() == usize::from(COLS) - 1;
+    match cue {
+        "" => shown == start,
+        cue => {
+            end && shown.starts_with(&format!("{start}  ")) && shown.ends_with(&format!("  {cue}"))
+        }
+    }
+}
+
+/// Whether the name field holds `name`.
+fn named(screen: &str, name: &str) -> bool {
+    line(screen, TOP + 2).starts_with(&format!("  [ {name:<20} ]  ["))
+}
+
+/// The text of row `at` of the note field, from 0.
+fn noted(screen: &str, at: usize) -> String {
+    let shown: String = line(screen, TOP + 2 + at).chars().skip(30).collect();
+    let end = shown.rfind(" ]").unwrap_or_default();
+    shown[..end].trim_end().to_owned()
+}
+
+/// Whether the picker names its choice `colour`.
+fn chosen(screen: &str, colour: &str) -> bool {
+    let caption: String = line(screen, TOP + 3).chars().take(26).collect();
+    caption == format!("  Colour{colour:>18}")
+}
+
+/// Whether the caption of `field` alone is bold, as only the focused
+/// one's is; with `field` empty, whether the editor shows and none is.
+fn focused(terminal: &Terminal, field: &str) -> bool {
+    [("Name", 1, 2), ("Colour", 3, 2), ("Note", 1, 28)]
+        .iter()
+        .all(|(name, row, column)| {
+            let cell = &terminal.cells(TOP + row)[*column];
+            cell.text == name[..1] && cell.rendition.bold == (*name == field)
+        })
+}
+
+/// A monitor controlling a reading session named `api`, titled `text`,
+/// started with `options` of `c2 exec`; with the session's id.
+fn annotating(look: &Look, model: HostModel, options: &[&str]) -> (Terminal, String) {
+    fs::write(look.work().join("api.start"), "\x1b]2;text\x07READY").unwrap();
+    let id = look.kept("api", options, "reader.ps1");
+    let terminal = look.monitor(model, Options::default());
+    look.until(&terminal, "controlled, ready session", |terminal| {
+        controlling(terminal) && cell_of(terminal, "READY").is_some()
+    });
+    (terminal, id)
+}
+
+/// Presses `keys` in turn, then types `text`.
+fn edit(terminal: &mut Terminal, keys: &[Key], text: &str) {
+    for key in keys {
+        terminal.press(*key, Modifiers::NONE).unwrap();
+    }
+    terminal.type_text(text).unwrap();
+}
+
+/// Closes the editor with Escape, which without the kitty keyboard
+/// protocol takes effect when the next key arrives: `k`, which the
+/// session's program then reads, and nothing else ever.
+fn close(look: &Look, terminal: &mut Terminal) {
+    edit(terminal, &[Key::Escape], "k");
+    look.until(terminal, "the editor closed", |terminal| {
+        !terminal.screen().contains("Annotations")
+    });
+    look.read_exactly(terminal, "api", b"k");
+}
+
+/// ANN-04 (Monitor, terminal-facing) on Windows: each key of the editor's
+/// table reaches it as its own console record or sequence and does what
+/// the table says in the name and in the note; `Ctrl+R` and a click on the
+/// Revert cue restore a field; Enter saves the name; a click on the note
+/// focuses it; the wheel over the note scrolls it without moving the
+/// cursor; a click on the session saves the note and gives the keys back
+/// with the editor open, and a click on the editor takes them again;
+/// Shift+Tab from the name wraps to the note; Escape closes the editor.
+/// What `c2 list` then says is what was edited.
+fn ann_04_every_key_of_the_editors_table_arrives_as_itself(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let stored = "one\ntwo\nthree\nfour\nfive\nsix\nseven";
+    let options = ["--color", "cyan", "--note", stored];
+    let (mut terminal, id) = annotating(&look, model, &options);
+    let ctrl = Modifiers::CTRL;
+    let label = "api \u{2022} text";
+    terminal.press(Key::Char('e'), ctrl).unwrap();
+    look.until(&terminal, "the name focused", |terminal| {
+        let screen = terminal.screen();
+        heading(&screen, label, "") && named(&screen, "api") && focused(terminal, "Name")
+    });
+    let steps: [(&[Key], &str, &str); 5] = [
+        (&[Key::End], "X", "apiX"),
+        (&[Key::Home], "Y", "YapiX"),
+        (&[Key::Right, Key::Delete], "", "YaiX"),
+        (&[Key::Backspace], "", "YiX"),
+        (&[Key::Left, Key::Delete], "", "iX"),
+    ];
+    for (keys, typed, name) in steps {
+        edit(&mut terminal, keys, typed);
+        look.until(&terminal, &format!("the name {name}"), |terminal| {
+            let screen = terminal.screen();
+            named(&screen, name) && heading(&screen, label, CUE)
+        });
+    }
+    let reverted = |terminal: &Terminal| {
+        let screen = terminal.screen();
+        named(&screen, "api") && heading(&screen, label, "") && focused(terminal, "Name")
+    };
+    terminal.press(Key::Char('r'), ctrl).unwrap();
+    look.until(&terminal, "the name reverted by key", reverted);
+    terminal.type_text("!").unwrap();
+    look.until(&terminal, "the cue", |terminal| {
+        heading(&terminal.screen(), label, CUE)
+    });
+    // The cue's middle cell.
+    left_click(&mut terminal, (TOP, usize::from(COLS) - 8));
+    look.until(&terminal, "the name reverted by a click", reverted);
+    edit(&mut terminal, &[], "2");
+    edit(&mut terminal, &[Key::Enter], "");
+    look.saved(&terminal, "name", &"api2".into());
+    let label = "api2 \u{2022} text";
+
+    left_click(&mut terminal, (TOP + 3, 60));
+    look.until(&terminal, "the note focused", |terminal| {
+        focused(terminal, "Note")
+    });
+    // From the end of the last line: a page is the field's four rows.
+    let steps: [(&[Key], &str); 5] = [
+        (&[Key::PageUp], "P"),
+        (&[Key::Up, Key::Home], "h"),
+        (&[Key::PageDown, Key::End], "e"),
+        (&[Key::Down, Key::End], "d"),
+        (
+            &[
+                Key::Left,
+                Key::Delete,
+                Key::Backspace,
+                Key::Left,
+                Key::Left,
+                Key::Right,
+                Key::Backspace,
+                Key::Enter,
+            ],
+            "",
+        ),
+    ];
+    for (keys, typed) in steps {
+        edit(&mut terminal, keys, typed);
+    }
+    let rows = |terminal: &Terminal| {
+        let screen = terminal.screen();
+        [0, 1, 2, 3].map(|at| noted(&screen, at))
+    };
+    look.until(&terminal, "the note's last rows", |terminal| {
+        rows(terminal) == ["five", "sixe", "se", "e"] && terminal.cursor().visible
+    });
+    let over = (TOP + 3, 60);
+    for _ in 0..10 {
+        terminal.mouse(Mouse::WheelUp, over.0, over.1).unwrap();
+    }
+    look.until(&terminal, "the note's first rows, no cursor", |terminal| {
+        rows(terminal) == ["one", "htwo", "threeP", "four"] && !terminal.cursor().visible
+    });
+    terminal.mouse(Mouse::WheelDown, over.0, over.1).unwrap();
+    look.until(&terminal, "the note a row on", |terminal| {
+        rows(terminal) == ["htwo", "threeP", "four", "five"]
+    });
+    terminal.type_text("!").unwrap();
+    look.until(&terminal, "the key at the cursor, in view", |terminal| {
+        rows(terminal) == ["five", "sixe", "se", "!e"] && focused(terminal, "Note")
+    });
+    let note = "one\nhtwo\nthreeP\nfour\nfive\nsixe\nse\n!e";
+
+    left_click(&mut terminal, (10, 10));
+    look.saved(&terminal, "note", &note.into());
+    look.until(&terminal, "the editor open without the keys", |terminal| {
+        heading(&terminal.screen(), label, "") && focused(terminal, "")
+    });
+    left_click(&mut terminal, (TOP + 2, 10));
+    look.until(&terminal, "the name focused by a click", |terminal| {
+        focused(terminal, "Name")
+    });
+    terminal.press(Key::Tab, Modifiers::SHIFT).unwrap();
+    look.until(&terminal, "the note focused from the name", |terminal| {
+        focused(terminal, "Note")
+    });
+    terminal.type_text("zzz").unwrap();
+    look.until(&terminal, "the cue", |terminal| {
+        heading(&terminal.screen(), label, CUE)
+    });
+    terminal.press(Key::Char('r'), ctrl).unwrap();
+    look.until(&terminal, "the note reverted", |terminal| {
+        heading(&terminal.screen(), label, "") && focused(terminal, "Note")
+    });
+    close(&look, &mut terminal);
+    let listed = look.listed();
+    assert_eq!(listed["name"], "api2");
+    assert_eq!(listed["note"], note);
+    assert_eq!(listed["color"], "cyan");
+    exit(&look, &mut terminal);
+    look.kill(&[id]);
+}
+
+#[test]
+fn ann_04_every_key_of_the_editors_table_arrives_as_itself_under_windows_terminal() {
+    if !rerun_outside() {
+        ann_04_every_key_of_the_editors_table_arrives_as_itself(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn ann_04_every_key_of_the_editors_table_arrives_as_itself_under_vs_code() {
+    if !rerun_outside() {
+        ann_04_every_key_of_the_editors_table_arrives_as_itself(HostModel::VsCode);
+    }
+}
+
+/// ANN-05 (Monitor, terminal-facing) on Windows: what a host pastes
+/// reaches the editor whole through the console's input, line ends, tabs,
+/// control characters, wide characters and one outside the basic plane
+/// among it. Past the name's 64 characters or the note's 4,096 bytes a key
+/// is ignored and a paste, cleaned for its field, is cut to the longest
+/// start that fits on whole characters, with no message; nothing is
+/// trimmed; and a cleared name is saved as unset. `c2 list` says exactly
+/// that.
+fn ann_05_a_paste_past_a_limit_is_cut_on_whole_characters(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let (mut terminal, id) = annotating(&look, model, &[]);
+    terminal.press(Key::Char('e'), Modifiers::CTRL).unwrap();
+    look.until(&terminal, "the name focused", |terminal| {
+        named(&terminal.screen(), "api") && focused(terminal, "Name")
+    });
+    edit(
+        &mut terminal,
+        &[Key::Backspace; 3],
+        &("  ".to_owned() + &"n".repeat(54)),
+    );
+    // Cleaned, `a b cd` and two spaces more take 8 characters of which the
+    // last is wide; the rest does not fit, though `z` alone would.
+    terminal.paste("a\r\nb\tc\x07d\r\u{754c}\u{754c}z").unwrap();
+    edit(&mut terminal, &[], "yy");
+    edit(&mut terminal, &[Key::Tab], "");
+    let name = format!("  {}a b cd \u{754c}", "n".repeat(54));
+    assert_eq!(name.chars().count(), 64);
+    look.saved(&terminal, "name", &name.as_str().into());
+
+    edit(&mut terminal, &[Key::Enter], "");
+    look.until(&terminal, "the note focused", |terminal| {
+        focused(terminal, "Note")
+    });
+    // The last character that fits ends at byte 4,095, and the next, a
+    // surrogate pair to the console, takes four; a letter typed then
+    // takes the byte left.
+    let row = "\u{e9}".repeat(20) + "\r\n";
+    let filled = row.repeat(99) + "a\tb\r\u{1f600}" + &"m".repeat(28);
+    let clean = filled.replace("\r\n", "\n").replace('\r', "\n");
+    assert_eq!(clean.len(), 4095);
+    terminal.paste(filled + "\x07\u{1f600}\u{754c}z").unwrap();
+    edit(&mut terminal, &[], "z\u{e9}");
+    edit(&mut terminal, &[Key::Tab], "");
+    let note = clean + "z";
+    look.saved(&terminal, "note", &note.as_str().into());
+
+    look.until(&terminal, "the name focused again", |terminal| {
+        focused(terminal, "Name")
+    });
+    edit(&mut terminal, &[Key::Backspace; 64], "");
+    edit(&mut terminal, &[Key::Tab], "");
+    look.saved(&terminal, "name", &serde_json::Value::Null);
+    let screen = terminal.screen();
+    assert!(!screen.contains("at most"), "{screen}");
+    assert_eq!(line(&screen, TOP + 6).trim(), "", "a message: {screen}");
+    close(&look, &mut terminal);
+    assert_eq!(look.listed()["note"], note.as_str());
+    exit(&look, &mut terminal);
+    look.kill(&[id]);
+}
+
+#[test]
+fn ann_05_a_paste_past_a_limit_is_cut_on_whole_characters_under_windows_terminal() {
+    if !rerun_outside() {
+        ann_05_a_paste_past_a_limit_is_cut_on_whole_characters(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn ann_05_a_paste_past_a_limit_is_cut_on_whole_characters_under_vs_code() {
+    if !rerun_outside() {
+        ann_05_a_paste_past_a_limit_is_cut_on_whole_characters(HostModel::VsCode);
+    }
+}
+
+/// ANN-03 (Monitor, terminal-facing) on Windows: the arrow keys reach the
+/// colour picker as console records and clicks on its swatches as mouse
+/// reports. Left and Right wrap within the row, Up and Down each move
+/// between a colour and its bright form and do nothing on none, and a
+/// click chooses the swatch. The colour being picked shows at once on the
+/// session's frame, the band's label and the editor's heading, through
+/// ConPTY, and `c2 list` says each choice that was saved.
+fn ann_03_the_picker_takes_arrow_records_and_clicks(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let (mut terminal, id) = annotating(&look, model, &["--color", "green"]);
+    terminal.press(Key::Char('u'), Modifiers::CTRL).unwrap();
+    // The session frame's top and side, the band's label and the
+    // heading's.
+    let painted = |terminal: &Terminal, colour: Option<AnsiColor>, picked: &str| {
+        look.until(terminal, picked, |terminal| {
+            let cells = [
+                (1, 0, "\u{2584}"),
+                (2, 0, "\u{2588}"),
+                (0, 1, "a"),
+                (TOP, 15, "a"),
+            ];
+            let shown = cells.iter().all(|(row, column, text)| {
+                let cell = &terminal.cells(*row)[*column];
+                cell.text == *text
+                    && colour.is_none_or(|colour| cell.foreground == Color::Ansi(colour))
+            });
+            shown && chosen(&terminal.screen(), picked) && focused(terminal, "Colour")
+        });
+    };
+    painted(&terminal, Some(AnsiColor::Green), "green");
+    let steps = [
+        (Key::Right, Some(AnsiColor::Yellow), "yellow"),
+        (Key::Down, Some(AnsiColor::BrightYellow), "bright yellow"),
+        (Key::Down, Some(AnsiColor::Yellow), "yellow"),
+        (Key::Up, Some(AnsiColor::BrightYellow), "bright yellow"),
+        (Key::Up, Some(AnsiColor::Yellow), "yellow"),
+        (Key::Left, Some(AnsiColor::Green), "green"),
+        (Key::Left, Some(AnsiColor::Red), "red"),
+        // Black on this host's black fails the contrast check, so its
+        // text is in the default foreground: only the picker is asked.
+        (Key::Left, None, "black"),
+        (Key::Left, None, "none"),
+    ];
+    for (key, colour, picked) in steps {
+        edit(&mut terminal, &[key], "");
+        painted(&terminal, colour, picked);
+    }
+    look.saved(&terminal, "color", &serde_json::Value::Null);
+    // On none Up and Down do nothing: Left then wraps from it to white.
+    edit(&mut terminal, &[Key::Up, Key::Down, Key::Left], "");
+    painted(&terminal, Some(AnsiColor::White), "white");
+    edit(&mut terminal, &[Key::Right], "");
+    painted(&terminal, None, "none");
+    edit(&mut terminal, &[Key::Right], "");
+    painted(&terminal, None, "black");
+    // Magenta's swatch, and bright blue's under blue's.
+    left_click(&mut terminal, (TOP + 4, 15));
+    painted(&terminal, Some(AnsiColor::Magenta), "magenta");
+    look.saved(&terminal, "color", &"magenta".into());
+    left_click(&mut terminal, (TOP + 5, 13));
+    painted(&terminal, Some(AnsiColor::BrightBlue), "bright blue");
+    look.saved(&terminal, "color", &"bright-blue".into());
+    close(&look, &mut terminal);
+    assert_eq!(look.listed()["color"], "bright-blue");
+    exit(&look, &mut terminal);
+    look.kill(&[id]);
+}
+
+#[test]
+fn ann_03_the_picker_takes_arrow_records_and_clicks_under_windows_terminal() {
+    if !rerun_outside() {
+        ann_03_the_picker_takes_arrow_records_and_clicks(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn ann_03_the_picker_takes_arrow_records_and_clicks_under_vs_code() {
+    if !rerun_outside() {
+        ann_03_the_picker_takes_arrow_records_and_clicks(HostModel::VsCode);
     }
 }
