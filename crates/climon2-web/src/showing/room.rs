@@ -38,6 +38,12 @@ impl Line {
         room.unwrap_or(Room::Held)
     }
 
+    /// Whether more is read from the web view now: it has room, and fewer of
+    /// its asks wait than may.
+    pub(crate) fn takes_more(&self) -> bool {
+        self.room() == Room::Held && !self.full()
+    }
+
     /// Another web view gave way: the library's thread looks again.
     pub(crate) fn wants_room(&self) {
         self.exchange

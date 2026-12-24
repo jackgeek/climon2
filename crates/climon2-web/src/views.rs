@@ -49,7 +49,7 @@ use crate::{
     preferences::{Choice, Preferences},
     push::Subscribers,
     setup::Setup,
-    showing::{Exchange, Room, Said},
+    showing::{Exchange, Said},
     site::Site,
     socket::{Heard, Socket, close},
     telling::Told,
@@ -224,10 +224,7 @@ impl Stage {
     fn owes(&self) -> bool {
         match self {
             Self::Greeting { hello, .. } => hello.is_some(),
-            Self::Open(open) => {
-                let line = open.shows.line();
-                open.requests.owes() || line.full() || line.room() != Room::Held
-            }
+            Self::Open(open) => open.requests.owes() || !open.shows.line().takes_more(),
             Self::Closing(_) => false,
         }
     }
@@ -754,6 +751,7 @@ mod tests {
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
         request::Addresses,
+        showing::Room,
         signin::tests::{HERE, paired_at},
         site::tests::{LIFE, zeros},
         socket::{
