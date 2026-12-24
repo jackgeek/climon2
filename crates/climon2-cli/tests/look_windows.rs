@@ -1053,3 +1053,62 @@ fn drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_vs_code() {
         drw_03_every_key_of_the_drawers_table_arrives_as_itself(HostModel::VsCode);
     }
 }
+
+/// KEY-14 (Monitor, terminal-facing) on Windows: Tab and Shift+Tab reach
+/// the monitor as console records, apart from each other. After the
+/// prefix, each moves the keys from the session into the small drawer,
+/// opening it and saving it as small in the Windows home, and back; the
+/// program, which turned focus reports on in its own pseudoconsole, is
+/// told each time. Plain Tab and Shift+Tab in the drawer reach no
+/// session, and in the session they reach the program as themselves.
+fn key_14_tab_and_shift_tab_move_the_keys_between_the_areas(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let (mut terminal, id, _) = reading(&look, model, "\x1b]2;text\x07\x1b[?1004hREADY");
+    let mut read = b"\x1b[I".to_vec();
+    look.read_exactly(&terminal, "Alpha", &read);
+    let shift = Modifiers::SHIFT;
+    for (held, in_drawer) in [
+        (Modifiers::NONE, true),
+        (shift, false),
+        (shift, true),
+        (Modifiers::NONE, false),
+    ] {
+        terminal.send("\x1d").unwrap();
+        terminal.press(Key::Tab, held).unwrap();
+        look.until(&terminal, "the keys to move", |terminal| {
+            terminal.screen().contains(DRAWER_KEYS) == in_drawer
+        });
+        read.extend([b"\x1b[I", b"\x1b[O"][usize::from(in_drawer)]);
+        look.read_exactly(&terminal, "Alpha", &read);
+        if in_drawer {
+            assert!(look.preferences().contains("sessions_drawer = \"small\""));
+            terminal.press(Key::Tab, Modifiers::NONE).unwrap();
+            terminal.press(Key::Tab, shift).unwrap();
+        }
+    }
+    terminal.press(Key::Tab, Modifiers::NONE).unwrap();
+    read.extend(b"\t");
+    look.read_exactly(&terminal, "Alpha", &read);
+    terminal.press(Key::Tab, shift).unwrap();
+    read.extend(b"\x1b[Z");
+    look.read_exactly(&terminal, "Alpha", &read);
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    look.kill(&[id]);
+}
+
+#[test]
+fn key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_windows_terminal() {
+    if !rerun_outside() {
+        key_14_tab_and_shift_tab_move_the_keys_between_the_areas(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_vs_code() {
+    if !rerun_outside() {
+        key_14_tab_and_shift_tab_move_the_keys_between_the_areas(HostModel::VsCode);
+    }
+}
