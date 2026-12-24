@@ -129,6 +129,28 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    [trace.playwright.dev](https://trace.playwright.dev), which reads the file
    in your browser and uploads nothing.
 
+A test also fails when its browser crashes, though neither the page nor the
+test need be at fault. The failure then has a second error that says so, below
+the one that names the step which failed:
+
+```text
+Error: The browser crashed: firefox-1586 (process 1240296) ended by itself, with SIGSEGV. No test closed it.
+```
+
+- `firefox-1586` is Playwright's name and number for that build of the
+  browser. The number changes when Playwright is upgraded.
+- WebKit is started by a shell script, whose process this is, so its signal
+  reads `with status 139, which stands for SIGSEGV`.
+- `A page crashed` means that the process which showed the page ended and the
+  browser lived on. Playwright does not say with which signal.
+
+The test is not run again, because a page that crashes a browser is a fault to
+find. On a system that keeps core dumps with systemd,
+`coredumpctl info 1240296` shows the stack of that process. For WebKit and for
+a page, find the process in `coredumpctl list` by the time of the failure.
+[Issue #2106](https://github.com/jackgeek/climon2/issues/2106) describes a
+crash of Firefox: compare a new one with it.
+
 WebKit needs system libraries that your machine may lack, and Playwright then
 names them. The step `Install Linux packages` in
 `.github/workflows/check.yml` lists their Ubuntu packages.
