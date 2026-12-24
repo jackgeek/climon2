@@ -114,14 +114,12 @@ fn unfinished(bytes: &[u8]) -> usize {
     if bytes.ends_with(b"\r") {
         return 1;
     }
-    let started = |count: &usize| {
-        let at = bytes.len().checked_sub(*count);
-        at.is_some_and(|at| begun(&bytes[at..]))
-    };
-    (1..=3).find(started).unwrap_or_default()
+    let last = bytes.utf8_chunks().last().map(|chunk| chunk.invalid());
+    last.filter(|left| begun(left))
+        .map_or_else(usize::default, <[u8]>::len)
 }
 
-/// Whether `bytes` end in the start of a character, and not all of it.
+/// Whether `bytes` are the start of a character, and not all of it.
 fn begun(bytes: &[u8]) -> bool {
     let whole = std::str::from_utf8(bytes);
     whole.is_err_and(|error| error.error_len().is_none())
@@ -375,5 +373,19 @@ mod tests {
         assert_eq!(draft(&editor), "");
         pasted(&mut editor, "note", &stored);
         assert_eq!(draft(&editor), "note");
+    }
+
+    /// ANN-05 (pure supplement, #1496): a key that moves the cursor between
+    /// two parts of a paste cuts nothing: the rest goes in where it is now.
+    #[test]
+    fn ann_05_a_move_within_a_paste_does_not_cut_it() {
+        let stored = Annotations::default();
+        for part in [Part::Name, Part::Note] {
+            let mut editor = Editor::open(id(), part, &stored);
+            editor.key(Press::Pasted(&paste(b"ac", true, false)), &stored, true);
+            key(&mut editor, Press::Left, &stored);
+            editor.key(Press::Pasted(&paste(b"b", false, true)), &stored, true);
+            assert_eq!(draft(&editor), "abc");
+        }
     }
 }
