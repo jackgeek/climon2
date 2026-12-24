@@ -380,6 +380,7 @@ test("a page that was signed out makes no attempt, whatever happens", () => {
     out(one);
     // Nothing is left that would happen later.
     expect(jest.getTimerCount()).toBe(0);
+    expect(one.under()).toBe(0);
     one.shown();
     one.attempts.wakes();
     one.attempts.up();
@@ -418,6 +419,17 @@ test("wloss_06: a page that is lost soon after it was opened tries at once too, 
   expect(one.made.length).toBe(2);
   one.passes(1);
   expect(one.times()).toEqual([0, 500, 1600]);
+});
+
+test("a page that was stuck as it was signed out is not stuck when it is paired again", () => {
+  const one = failing();
+  one.passes(45_000);
+  expect(one.shows()).toContain("stuck");
+  one.attempts.stops();
+  one.shown();
+  one.starts();
+  expect(one.shown()).toEqual(["trying"]);
+  one.attempts.stops();
 });
 
 test("a page that never was connected does nothing until it starts", () => {
