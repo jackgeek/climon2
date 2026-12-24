@@ -277,11 +277,14 @@ test("WTERM-04: a page that falls behind its session is shown one new picture of
   expect(texts(await drawn(page))).toEqual(texts(before));
   expect(frames.shows.length).toBe(count);
   expect(frames.latest.bytes.length).toBeLessThanOrEqual(2 * 524_288);
-  await page.keyboard.type("lost");
+  // The page still shows the picture that is past, and what is typed on it
+  // reaches the session at once.
+  await page.keyboard.type("two");
+  await program.gets("onetwo");
 
   const after = await shows(page, clocks, "the end");
   expect(filled(after.rows)).toEqual({ 0: cells(0, "the end") });
   expect(frames.shows.length).toBe(count + 1);
-  await page.keyboard.type("two");
-  await program.gets("onetwo");
+  await page.keyboard.type("three");
+  await program.gets("onetwothree");
 });
