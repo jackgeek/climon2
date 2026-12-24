@@ -1,7 +1,8 @@
 //! The paired browsers a web monitor remembers (resolution #236, items 1
 //! and 14): one owner-only file in the home's `web` folder, which holds
-//! each browser's public key, name, address, pairing date and last use,
-//! and nothing that proves a pairing. Whoever reads it can check a
+//! each browser's public key, name, address, pairing date, last use and
+//! the session it showed last (`shown`), and nothing that proves a
+//! pairing. Whoever reads it can check a
 //! browser and cannot pose as one.
 //!
 //! A pairing's last use (resolution #1132, item 16) is the last moment
@@ -15,7 +16,7 @@
 //! never through a link, and replaced whole under a new name.
 //!
 //! The file is changed by the web monitor, which adds a browser it pairs,
-//! saves a last use, renames a browser and removes one that a web view
+//! saves a last use and the session shown last, renames a browser and removes one that a web view
 //! revokes or whose pairing ended without use, and by `c2 web edit` and
 //! `c2 web revoke`, which
 //! works whether a web monitor runs or not (resolution #1142, item 5). So
@@ -36,6 +37,10 @@ use std::{
     path::Path,
     time::Duration,
 };
+
+mod shown;
+
+pub(crate) use shown::{last_shown, shows};
 
 /// The file of paired browsers.
 const FILE: &str = "browsers.json";
@@ -75,6 +80,8 @@ pub(crate) struct Paired {
     pub(crate) paired: u64,
     /// Its last use, in seconds since the Unix epoch.
     used: u64,
+    /// The session reference of the session it showed last (`shown`).
+    shown: Option<String>,
 }
 
 impl Paired {
@@ -85,6 +92,7 @@ impl Paired {
             browser,
             paired,
             used: paired,
+            shown: None,
         }
     }
 
@@ -120,6 +128,7 @@ impl Paired {
             "address": self.browser.address,
             "paired": self.paired,
             "used": self.used,
+            "shown": self.shown,
         })
     }
 
@@ -127,10 +136,12 @@ impl Paired {
         let browser = Self::browser(entry)?;
         let paired = json::number(entry, "paired")?;
         let used = Self::last_use(entry, paired)?;
+        let shown = Self::shown(entry)?;
         Some(Self {
             browser,
             paired,
             used,
+            shown,
         })
     }
 
@@ -451,7 +462,8 @@ pub(crate) mod tests {
         add(folder.path(), &phone, THEN).unwrap();
         let expected = format!(
             "{{\"browsers\":[{{\"address\":\"http://localhost:7280\",\"key\":\"{}\",\
-             \"name\":\"My \\\"phone\\\"\",\"paired\":1797498720,\"used\":1797498720}}],\
+             \"name\":\"My \\\"phone\\\"\",\"paired\":1797498720,\
+             \"shown\":null,\"used\":1797498720}}],\
              \"version\":1}}\n",
             key_text(BASE_POINT)
         );

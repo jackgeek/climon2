@@ -71,6 +71,8 @@ export class View {
   );
   private readonly items: Items;
   private readonly strip: Strip;
+  /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
+  private awaited = false;
 
   constructor(
     private readonly layout: Layout,
@@ -88,6 +90,24 @@ export class View {
     this.fits();
     layout.arranged(this.wide.matches, this.touch.matches);
     this.draw();
+    if (told.selection?.session === null) {
+      this.goes(layout.begins(this.spot));
+    }
+    this.selected();
+  }
+
+  /** The web monitor told the selection. */
+  selected(): void {
+    if (this.told.selection?.session) {
+      this.moved(this.layout.arrived(document.activeElement === document.body));
+    }
+  }
+
+  /** The terminal is on the page: it gets the keyboard now, if that went to the session before. */
+  ready(): void {
+    if (this.awaited) {
+      this.page.focus();
+    }
   }
 
   /**
@@ -217,6 +237,7 @@ export class View {
   /** The layout changed, and the keyboard goes to `place`, if it moves. */
   private moved(place?: Place | Spot): void {
     this.draw();
+    this.awaited = place ? place === "session" : this.awaited;
     if (place instanceof Spot) {
       place.focus();
     } else if (place === "session") {

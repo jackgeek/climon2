@@ -119,6 +119,10 @@ pub(crate) enum Request {
 pub(crate) enum Ask {
     /// It reports this of itself from now on.
     Report(Report),
+    /// Its user opened the page, and its paired browser showed the session
+    /// with this session reference last: it goes there, if it can. It has
+    /// no answer.
+    Opens(String),
     /// A request, which is answered.
     Request(Request),
     /// Its user typed, or the mouse reported, this.

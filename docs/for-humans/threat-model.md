@@ -371,6 +371,12 @@ and recorded in
   leaves. It only ever saves a time that has passed. A web monitor that
   ends without warning therefore leaves a last use that is too early, by an
   hour at most, and such a pairing can only end sooner for it.
+- The same file holds, for each paired browser, the identifier of the
+  session it showed last, so that a page the user opens goes there. It holds
+  no session's name, title or content, and the browser keeps none of it. It
+  signs nobody in ([THR-15](#thr-15)), and only the user can read the file.
+  It goes when the pairing is revoked or expires, and a browser that is
+  paired anew starts without one.
 - Time in which the web monitor does not run, or the serving machine
   sleeps, is time without use. A pairing that was unused for its days when
   the web monitor starts ends then.

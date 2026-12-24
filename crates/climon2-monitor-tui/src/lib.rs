@@ -471,7 +471,7 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Link(library::Linking::Relay(_, library::Change::Forget))
     // Never asked for: this interface takes control of every session it
     // comes to show (ADR 0019).
-    | library::Action::Choose(Choice::Return(_))
+    | library::Action::Choose(Choice::Return(_) | Choice::Reopen(_))
     // A field the annotations editor saves (#861).
     | library::Action::Annotate(..) => {}
 };

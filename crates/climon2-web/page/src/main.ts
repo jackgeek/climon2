@@ -118,7 +118,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),
     };
     shown = { view: new View(layout, choices, page, told, setup), layout, choices };
-    close = opened(element("terminal"), emulator, (fitted) => settled.changed(room(fitted)));
+    close = opened(
+      element("terminal"),
+      emulator,
+      (fitted) => settled.changed(room(fitted)),
+      () => shown?.view.ready(),
+    );
   };
 
   begin(wire, hello(first), {
@@ -139,6 +144,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           emulator.reading.omits(message.older_omitted);
           showing.told(message);
           pane.told(message);
+          shown?.view.selected();
           break;
         case "show":
           showing.told(message);

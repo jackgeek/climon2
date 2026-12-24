@@ -42,6 +42,10 @@ export class Layout {
   private unclosed: Exclude<Sidebar, "closed"> = "expanded";
   /** The width to which the user has dragged the sidebar, until they let go. */
   private dragged: number | undefined;
+  /** Whether the panel opened last is the sessions list that the page opened with, and none that the user opened. */
+  private began = false;
+  /** Whether a session was shown. */
+  private had = false;
 
   constructor(
     private readonly choices: Choices,
@@ -145,8 +149,38 @@ export class Layout {
     return "session";
   }
 
+  /**
+   * The page has opened and has no session (WSEL-03): it opens on the
+   * sessions list, with the keyboard at `from`. A sidebar that shows is one.
+   * Returns where the keyboard goes.
+   */
+  begins(from: Spot): Place | undefined {
+    if (this.shown.sidebar) {
+      return undefined;
+    }
+    const place = this.open("sessions", from);
+    this.began = true;
+    return place;
+  }
+
+  /**
+   * A session is shown, with the keyboard `free` or not: nothing on the page
+   * has it. The list that the page opened with is not needed any more. The
+   * first session gets a free keyboard, but not on a touch device. Returns
+   * where the keyboard goes.
+   */
+  arrived(free: boolean): Place | Spot | undefined {
+    const first = !this.had;
+    this.had = true;
+    if (this.began) {
+      return this.close();
+    }
+    return first && free && !this.touch ? "session" : undefined;
+  }
+
   /** Opens `panel`, with the keyboard at `from`. Another tab of an open sheet takes its place. */
   open(panel: Panel, from: Spot): Place {
+    this.began = false;
     this.panels.show(panel, from);
     return "panel";
   }

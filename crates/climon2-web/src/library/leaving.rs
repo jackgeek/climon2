@@ -29,7 +29,7 @@ use std::time::Duration;
 fn takes(ask: &Ask) -> bool {
     matches!(
         ask,
-        Ask::Request(Request::Select(_) | Request::TakeControl(_))
+        Ask::Opens(_) | Ask::Request(Request::Select(_) | Request::TakeControl(_))
     )
 }
 
@@ -175,14 +175,15 @@ mod tests {
         );
     }
 
-    /// WLIFE-02 (PS7): a web monitor that stops takes no session: a choice
-    /// and a Take control that it had not come to are not done, nor is
+    /// WLIFE-02 (PS7): a web monitor that stops takes no session: a choice,
+    /// a Take control and the opening of a page on a session that it had
+    /// not come to are not done, nor is
     /// what the web view asked after them, which was made for that
     /// session. What it typed before them is.
     #[test]
     fn wlife_02_no_session_is_taken_once_the_web_monitor_stops() {
         let take = Ask::Request(Request::TakeControl(SESSION.to_owned()));
-        for taking in [select(OTHER), take] {
+        for taking in [select(OTHER), take, Ask::Opens(OTHER.to_owned())] {
             assert_eq!(
                 last([keys(1, "a"), taking, keys(1, "b")]),
                 ["Keys 1 a: Viewed true Some((80, 24))"]
