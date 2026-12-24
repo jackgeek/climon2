@@ -86,8 +86,8 @@ fn held(package: &Package, id: &str) -> (u64, bool) {
 /// web view that lost it is told the take control screen and its words,
 /// is sent nothing more of the session, and what it types reaches no
 /// session. Take control on that screen takes the session back from a
-/// monitor, from a terminal and when nobody controls it. No text of a
-/// session is in the web monitor's log.
+/// monitor and from a terminal; WSEL-09's test takes one that nobody
+/// controls. No text of a session is in the web monitor's log.
 #[test]
 fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
     let package = Package::new();
@@ -177,26 +177,6 @@ fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
     first.types(5, "c");
     gets(&package, "Beta", "bc");
 
-    // Take control, of a session that nobody controls any more.
-    terminal.send(TAKE_CONTROL).unwrap();
-    controls(&mut terminal, IN_TERMINAL);
-    first.loses(&beta);
-    detach(&mut terminal, &beta);
-    give_up::wait_for("Beta to be controlled by nobody", || {
-        (!held(&package, &beta).1).then_some(())
-    });
-    first.caught_up();
-    assert_eq!(
-        first.selection["view"], "placeholder",
-        "it took nothing back"
-    );
-    assert_eq!(first.show["restoration"], 5);
-    assert_eq!(first.takes(6, &beta), Value::Null);
-    first.shown(6, &beta, (120, 40), "SIZE 40 120");
-    first.acks();
-    first.controls();
-    first.types(6, "d");
-    gets(&package, "Beta", "bcd");
     assert_eq!(got(&package, "Alpha"), "a");
     assert_eq!(got(&package, "Gamma"), "ghi");
 
@@ -205,6 +185,9 @@ fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
         assert!(!log.contains(text), "{text}: {log}");
     }
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    terminal.send(TAKE_CONTROL).unwrap();
+    controls(&mut terminal, IN_TERMINAL);
+    detach(&mut terminal, &beta);
     monitor.send("\x1dx").unwrap();
     assert_eq!(monitor.wait_exit().unwrap(), 0, "{}", monitor.screen());
     finish(&package);
@@ -217,9 +200,9 @@ fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
 /// takeover, one `show`, and each has its one result. It is for the
 /// session that the web view selected, and not available for another. Once
 /// the web view that took a session lets go of it, the other says that the
-/// session is not controlled here, and takes nothing by itself. Of two web
-/// views that ask for a session one after the other the last one has it,
-/// and neither takes it back by itself. While a terminal's client
+/// session is not controlled here, and takes nothing by itself until its
+/// user presses Take control. Of two web views that ask for a session one
+/// after the other the last one has it, and neither takes it back by itself. While a terminal's client
 /// takes the session too, the last takeover wins, from either side, and
 /// what a web view types at a session it lost reaches no session.
 #[test]
@@ -281,48 +264,66 @@ fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
     second.caught_up();
     assert_eq!(second.show["restoration"], 1);
 
-    // Both ask for it: the last one has the session, and that is the end.
+    // Take control of a session that nobody controls.
+    give_up::wait_for("Alpha to be controlled by nobody", || {
+        (held(&package, &alpha) == (0, false)).then_some(())
+    });
     assert_eq!(second.takes(2, &alpha), Value::Null);
+    second.shown(2, &alpha, (90, 20), "SIZE 20 90");
+    second.acks();
+    second.controls();
+    second.types(2, "d");
+    gets(&package, "Alpha", "abcd");
+
+    // Both ask for it, one after the other, before either has a picture:
+    // the last one has the session, and that is the end.
     assert_eq!(first.selects(8, &alpha), Value::Null);
+    assert_eq!(second.takes(3, &alpha), Value::Null);
+    assert_eq!(first.selects(9, &alpha), Value::Null);
     first.shown(4, &alpha, (120, 40), "SIZE 40 120");
     first.acks();
     first.controls();
-    second.until("its own takeover", |page| page.show["restoration"] == 2);
+    second.until("its words", |page| {
+        page.selection["message"] == VIEWED_ELSEWHERE
+    });
     assert_eq!(second.loses(&alpha), VIEWED_ELSEWHERE);
-    second.types(2, "LOST");
-    first.types(4, "d");
-    gets(&package, "Alpha", "abcd");
+    for restoration in [2, 3] {
+        second.types(restoration, "LOST");
+    }
+    first.types(4, "e");
+    gets(&package, "Alpha", "abcde");
     for page in [&mut first, &mut second] {
         page.caught_up();
     }
     assert_eq!(first.show["restoration"], 4);
-    assert_eq!(second.show["restoration"], 2);
     assert_eq!(first.selection["control"], "controlling");
+    assert_eq!(second.selection["view"], "placeholder");
+    let theirs = second.show["restoration"].clone();
 
     // A terminal's client takes it meanwhile, and the last takeover wins.
     let mut terminal = attach(&package, &alpha);
     assert_eq!(first.loses(&alpha), VIEWED_ELSEWHERE);
     first.types(4, "LOST");
-    assert_eq!(first.takes(9, &alpha), Value::Null);
+    assert_eq!(first.takes(10, &alpha), Value::Null);
     first.shown(5, &alpha, (120, 40), "SIZE 40 120");
     shows(&mut terminal, VIEWED_ELSEWHERE);
     first.acks();
     first.controls();
-    first.types(5, "e");
-    gets(&package, "Alpha", "abcde");
+    first.types(5, "f");
+    gets(&package, "Alpha", "abcdef");
     terminal.send(TAKE_CONTROL).unwrap();
     controls(&mut terminal, IN_TERMINAL);
     assert_eq!(first.loses(&alpha), VIEWED_ELSEWHERE);
     first.types(5, "LOST");
     terminal.wait_for_input_ready().unwrap();
-    terminal.send("f").unwrap();
-    gets(&package, "Alpha", "abcdef");
+    terminal.send("g").unwrap();
+    gets(&package, "Alpha", "abcdefg");
     for page in [&mut first, &mut second] {
         page.caught_up();
         assert_eq!(page.selection["view"], "placeholder");
     }
     assert_eq!(first.show["restoration"], 5);
-    assert_eq!(second.show["restoration"], 2);
+    assert_eq!(second.show["restoration"], theirs);
     assert_eq!(got(&package, "Beta"), "");
 
     detach(&mut terminal, &alpha);

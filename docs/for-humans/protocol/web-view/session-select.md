@@ -5,9 +5,8 @@ A web view selects a session and takes it. See the
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1339](https://github.com/jackgeek/climon2/issues/1339)) for a session that
-no other web view shows. Sharing a session between web views comes with
-[#1368](https://github.com/jackgeek/climon2/issues/1368).**
+([#1339](https://github.com/jackgeek/climon2/issues/1339),
+[#1368](https://github.com/jackgeek/climon2/issues/1368)).**
 
 ## The web view sends
 
@@ -41,16 +40,25 @@ Then a [`selection`](selection.md) that names the session, and a
   prove that control was granted: the `selection` says how that stands, and
   the `show` comes when it was.
 - The web monitor takes control from whoever has it, a monitor in a terminal
-  included. It does so only for this message, never because a web view
-  connected.
+  included. It does so only for this message and for
+  [`session_take_control`](session-take-control.md), never because a web
+  view connected.
+- A session that another web view of this web monitor shows is taken from
+  that web view. The web monitor controls the session already, so no new
+  [control period](../../../../GLOSSARY.md#attachment-and-control) starts, and the
+  session takes this web view's size. The other web view is sent a
+  `selection` whose `view` is `placeholder`, and from then on nothing of the
+  session: what still waited to be sent to it is not sent, and its input
+  reaches no session.
+- Of several web views and clients that take one session, the last one has
+  it. A web view that lost a session takes it again only when its user
+  chooses it or presses Take control.
 - From the request on, the web view draws no session until its next `show`,
   and input made for an earlier `show` reaches no session.
 - Selecting the session that the web view already shows is allowed, and
   brings a new `show`.
 - `gone`: no listed session has that session reference. Any text that is no
   session reference gets this answer too. The selection does not change.
-- `unavailable`: another web view shows that session. The selection does not
-  change, and nothing changes for the other web view.
 - The web monitor reads no further message from the web view until it has
   sent the `result`.
 - An `id` that does not rise, and a field that is missing, unknown, given
