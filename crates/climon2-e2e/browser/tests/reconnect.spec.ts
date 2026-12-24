@@ -317,7 +317,9 @@ test("WLOSS-09: after 30 seconds of failing with the network up the page says mo
   }
   expect(loads).toBe(1);
 
-  // The user may reload it.
+  // The user may reload it. The load screen would hold their click back until
+  // the page is connected again, and Reload is gone then.
+  await expect(page.locator("#load-screen")).toBeHidden();
   await web.resume();
   await reload(page).click();
   await signedIn(page);
