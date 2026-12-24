@@ -165,10 +165,13 @@ struct Stream {
     /// The first 8 digits of the monitor instance whose stream it is, as
     /// each of its records in the log names it (spec #705, G2).
     monitor: String,
-    /// The readings a test build last said it kept the stream at, and
-    /// that its wait began at (`hooks::stream_kept`).
+    /// What the next event wants, while its events wait.
     #[cfg(feature = "test-hooks")]
-    said: Option<[u128; 2]>,
+    wanting: crate::hooks::Wanting,
+    /// What a test build last said as it kept the stream
+    /// (`hooks::stream_kept`).
+    #[cfg(feature = "test-hooks")]
+    said: Option<crate::hooks::Kept>,
 }
 
 impl<'a> Streams<'a> {
@@ -338,6 +341,8 @@ impl<'a> Streams<'a> {
             stopped: None,
             controls: false,
             parting: parting::Parting::default(),
+            #[cfg(feature = "test-hooks")]
+            wanting: crate::hooks::Wanting::Credit,
             #[cfg(feature = "test-hooks")]
             said: None,
         })
@@ -725,7 +730,7 @@ impl Stream {
     /// reading of a clock standing still its link last stepped at.
     #[cfg(feature = "test-hooks")]
     fn kept(&mut self, stream: u32, waited: Option<Duration>) {
-        if let Some(line) = crate::hooks::stream_kept(&mut self.said, waited) {
+        if let Some(line) = crate::hooks::stream_kept(&mut self.said, waited, self.wanting) {
             let monitor = &self.monitor;
             tracing::info!(session = %self.id, monitor, stream, "{line}");
         }
@@ -822,6 +827,10 @@ impl Stream {
                 .flatten();
             let Some(taken) = taken else {
                 self.starved.get_or_insert(now);
+                #[cfg(feature = "test-hooks")]
+                {
+                    self.wanting = crate::hooks::Wanting::with(*room);
+                }
                 return sent;
             };
             if taken {
@@ -2992,8 +3001,8 @@ pub(crate) mod tests {
         assert_eq!(
             said,
             [
-                "kept at 0 ms, waiting since 0 ms, on a clock standing still",
-                "kept at 2999 ms, waiting since 0 ms, on a clock standing still",
+                "kept at 0 ms, waiting for room since 0 ms, on a clock standing still",
+                "kept at 2999 ms, waiting for room since 0 ms, on a clock standing still",
                 "fell behind",
             ],
             "{log}"
@@ -3003,6 +3012,73 @@ pub(crate) mod tests {
         served_at(&mut streams, &mut link, at(4000), |streams, _| {
             streams.idle()
         });
+    }
+
+    /// LIM-11 in a test build (#2180): while a flood moves, each wait for
+    /// room ends once the link has taken every event drained, and the next
+    /// begins afresh at the clock's reading then. What such a stream is
+    /// logged as waiting for turns to credit once the credit is spent; that
+    /// wait goes on, and the stream falls behind at its end.
+    #[test]
+    fn lim_11_a_moving_streams_waits_begin_afresh_until_its_credit_is_spent() {
+        use climon2_platform::hook_clock::step;
+        const EVENT: usize = 1 + 8 + 16 + 4 + 3;
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.delivery_stall_ms = 4000;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x66)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.sent.clear();
+        link.credit.insert(1, 2 * EVENT);
+        let busy = the_fake(0x66);
+        let start = climon2_platform::clock::epoch();
+        let mut pass = |link: &mut Link, millis, room| {
+            link.room = room;
+            step(Some(Duration::from_millis(millis)));
+            serve(&mut streams, link, start + Duration::from_millis(millis));
+        };
+        let log = crate::tests::logged(|| {
+            for (from, bytes) in [(0, b"one"), (2999, b"two")] {
+                busy.deliver(vec![display(bytes)]);
+                pass(&mut link, from, Some(0));
+                pass(&mut link, from + 2999, Some(0));
+                pass(&mut link, from + 2999, None);
+                assert_eq!(link.on(1), [shown(bytes)]);
+            }
+            busy.deliver(vec![display(b"six")]);
+            pass(&mut link, 5998, Some(0));
+            pass(&mut link, 5998, None);
+            pass(&mut link, 8997, None);
+            assert!(!shut_down(busy), "left early");
+            pass(&mut link, 8998, None);
+        });
+        step(None);
+        assert!(shut_down(busy), "the wait for credit went on");
+        let said: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.split_once("session stream "))
+            .filter_map(|(_, said)| said.split(" session=").next())
+            .map(|said| said.trim_end_matches(", on a clock standing still"))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "kept at 0 ms, waiting for room since 0 ms",
+                "kept at 2999 ms, waiting for room since 0 ms",
+                "kept at 2999 ms, waiting for room since 2999 ms",
+                "kept at 5998 ms, waiting for room since 2999 ms",
+                "kept at 5998 ms, waiting for room since 5998 ms",
+                "kept at 5998 ms, waiting for credit since 5998 ms",
+                "kept at 8997 ms, waiting for credit since 5998 ms",
+                "fell behind",
+            ],
+            "{log}"
+        );
+        streams.close();
+        link.room = None;
+        let later = start + Duration::from_millis(9000);
+        served_at(&mut streams, &mut link, later, |streams, _| streams.idle());
     }
 
     /// LIM-11 (L4, LM11): events that wait for room on the link start the
