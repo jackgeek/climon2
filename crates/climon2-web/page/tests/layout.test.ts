@@ -340,3 +340,11 @@ test("WSEL-03: the first session that a page has gets a keyboard that nothing ha
   phone.begins();
   expect(phone.arrived(true)).toBe("rest");
 });
+
+test("WSEL-03: the keyboard goes to the session from the list a page opened with, also when a sidebar shows by then", () => {
+  const { mine } = layout({}, false);
+  mine.begins();
+  mine.arranged(true, false);
+  expect(mine.shown.sidebar).toBe(true);
+  expect(mine.arrived(false)).toBe("session");
+});
