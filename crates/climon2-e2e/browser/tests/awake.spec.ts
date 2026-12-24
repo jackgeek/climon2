@@ -175,8 +175,8 @@ test("#1934: a session that is chosen in the web monitor's list keeps the screen
   await keepsLocks(page);
   await shown(page, web, clocks, used);
   await holds(page, 1, true);
-  // Nothing comes from the web monitor for 15 seconds of the page's clock.
-  await page.clock.runFor(15_000);
+  // With no web monitor there the page cannot have its session back.
+  await web.pause();
   await expect(page.locator("#lost")).toBeVisible();
   await holds(page, 1, false);
 });
