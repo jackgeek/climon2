@@ -13,10 +13,6 @@ and the editor, where a name and colour show and the default keys by
 on 2026-12-18 (map [#1284](https://github.com/jackgeek/climon2/issues/1284),
 editor [#1287](https://github.com/jackgeek/climon2/issues/1287)).
 
-Not built yet: `Tab` moving on from the editor to the drawer ([#1500](https://github.com/jackgeek/climon2/issues/1500)).
-[What happens today](../for-humans/behaviour/monitor/annotations.md#not-built-yet)
-is in the specification.
-
 ## Where they live
 
 The session daemon holds the name, colour and note in memory for the

@@ -3,8 +3,9 @@
 //! packaged product, against real daemons: a click in the session or on a
 //! drawer row saves the focused field and gives the keys back while the
 //! editor stays open and follows the selected session; a click on the
-//! editor or its command takes them again; and only while it has them is it
-//! modal. Nothing here needs a test hook, so every test also runs against a
+//! editor or its command takes them again; only while it has them is it
+//! modal; and the focus commands, `Tab` and `Shift+Tab` move them between
+//! the session, the small drawer and the editor (#1500). Nothing here needs a test hook, so every test also runs against a
 //! release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -43,8 +44,13 @@ fn configure(package: &Package) {
 /// `$HOME/<title>.sizes`, and reports each state [`say`] names. It ends once
 /// `$HOME/finish` exists.
 fn session(package: &Package, title: &str) {
+    prepared(package, title, "");
+}
+
+/// [`session`] whose program first writes `modes`, as `printf` spells them.
+fn prepared(package: &Package, title: &str, modes: &str) {
     let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\\\033]2;{title}\\007'; \
+        "printf '{modes}\\033]7501;state=working\\033\\\\\\033]2;{title}\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & p=; \
          until [ -e \"$HOME/finish\" ]; do \
          if [ -e \"$HOME/{title}.say\" ]; then \
@@ -381,8 +387,8 @@ fn ann_08_the_session_is_viewed_while_the_editor_does_not_hold_the_keys() {
     finished(&package);
 }
 
-/// ANN-04 (Monitor, #1495, #1919): what is typed in the same burst as a
-/// click that gives the session the keys, and in and right after the one of
+/// ANN-04 (Monitor, #1495, #1500, #1919): what is typed in the same burst as
+/// a click or prefix `Tab` that gives the session the keys, and in and right after the one of
 /// an Escape that closes the editor and so resizes the session, reaches it.
 #[test]
 fn ann_04_keys_typed_right_after_the_keys_leave_reach_the_session() {
@@ -401,6 +407,9 @@ fn ann_04_keys_typed_right_after_the_keys_leave_reach_the_session() {
         terminal.send(key).unwrap();
     }
     got(&package, "Alpha", b"onetwomore");
+    terminal.send(format!("\x12{NEXT}then")).unwrap();
+    got(&package, "Alpha", b"onetwomorethen");
+    terminal.send(format!("\x12{ESCAPE}")).unwrap();
     sized(&package, "Alpha", ROWS - 5, 86);
     assert!(!terminal.screen().contains("Colour"));
     exited(terminal);
@@ -491,6 +500,214 @@ fn ann_04_a_letter_the_keys_move_in_goes_whole_to_the_session() {
     terminal.send("z").unwrap();
     got(&package, "Alpha", "éz".as_bytes());
     assert!(edits(&terminal.screen(), "alpha • Alpha", "alpha"));
+    exited(terminal);
+    finished(&package);
+}
+
+const NEXT: &str = "\x1d\t";
+const PREVIOUS: &str = "\x1d\x1b[Z";
+const TAB: &str = "\t";
+const BACK_TAB: &str = "\x1b[Z";
+/// What a program that asks for focus reports reads.
+const FOCUS_IN: &str = "\x1b[I";
+const FOCUS_OUT: &str = "\x1b[O";
+
+/// What has the keys, as the screen of a host of [`ROWS`] and 120 columns
+/// shows it: the editor's field whose caption is bold, the drawer, whose cue
+/// shows, or the session.
+fn holds(terminal: &Terminal) -> &'static str {
+    let captions = [("Name", 25, 2), ("Note", 25, 28), ("Colour", 27, 2)];
+    let bold = |(_, row, column): &(&str, usize, usize)| {
+        terminal.cells(*row)[DRAWER + column].rendition.bold
+    };
+    if let Some((caption, ..)) = captions.iter().find(|caption| bold(caption)) {
+        return caption;
+    }
+    let cue = terminal.screen().contains("Keys go to the sessions drawer");
+    if cue { "drawer" } else { "session" }
+}
+
+/// Presses each of `keys` and waits until what is beside it has the keys.
+fn moves(terminal: &mut Terminal, keys: &[(&str, &str)]) {
+    for (key, holder) in keys {
+        terminal.send(key).unwrap();
+        until(terminal, &format!("{key:?}: the {holder}"), |screen| {
+            screen.contains("Colour") && holds(terminal) == *holder
+        });
+    }
+}
+
+/// KEY-14 and ANN-04 (Monitor, #1500), in both key modes, with chrome on
+/// and off: with the editor open the focus commands go session, drawer,
+/// editor and back to the session, and the other way from the editor to the
+/// drawer; plain `Tab` from the note and `Shift+Tab` from the name go on to
+/// the drawer, and from it into the name and the note. Leaving a field saves
+/// it, and the editor stays open. The session's program reads one focus-out
+/// as the keys leave the session, one focus-in as they come back, whatever
+/// they went through, and what is typed in the session, but no `Tab`.
+/// Attention it asks for meanwhile is acknowledged as they come back.
+#[test]
+fn key_14_the_keys_go_round_the_areas_and_tab_walks_the_stops() {
+    let package = Package::new();
+    configure(&package);
+    prepared(&package, "Alpha", "\\033[?1004h");
+    let mut terminal = monitor(&package, (ROWS, 120));
+    let named = |screen: &str, name: &str| {
+        look::names(screen, &format!("{name} • Alpha")) && screen.contains(&format!("[ {name} "))
+    };
+    select(&mut terminal, "alpha");
+    // Each is waited for before the next key: the library sends no focus
+    // while the last is unanswered, so a quick one there and back is none.
+    let mut wanted = String::new();
+    let mut reads = |more: &str| {
+        wanted += more;
+        got(&package, "Alpha", wanted.as_bytes());
+    };
+    reads(FOCUS_IN);
+    let mut note = String::new();
+    for (chrome, height) in [("on", ROWS - 5), ("off", ROWS - 1)] {
+        for (mode, shown, prefix) in [("\x1d1", "Direct", ""), ("\x1d2", "Prefixed", "\x1d")] {
+            terminal.send(mode).unwrap();
+            until(&terminal, shown, |screen| {
+                look::header(screen).contains(shown)
+            });
+            // Editor to drawer and back in, then round to the session.
+            let opens = format!("{prefix}\x12");
+            moves(&mut terminal, &[(&opens, "Name")]);
+            reads(FOCUS_OUT);
+            terminal.send("2").unwrap();
+            moves(&mut terminal, &[(PREVIOUS, "drawer")]);
+            until(&terminal, "the name saved", |screen| {
+                named(screen, "alpha2")
+            });
+            assert!(!terminal.cursor().visible);
+            moves(&mut terminal, &[(NEXT, "Name")]);
+            terminal.send("\x7f").unwrap();
+            moves(&mut terminal, &[(NEXT, "session")]);
+            until(&terminal, "the name saved again", |screen| {
+                named(screen, "alpha") && cursor_in_session(&terminal)
+            });
+            reads(FOCUS_IN);
+            terminal.send("k").unwrap();
+            reads("k");
+
+            // Round the stops both ways.
+            let round = [
+                (NEXT, "drawer"),
+                (TAB, "Name"),
+                (TAB, "Colour"),
+                (TAB, "Note"),
+            ];
+            moves(&mut terminal, &round);
+            reads(FOCUS_OUT);
+            say(&package, "Alpha", "blocked");
+            has_status(&terminal, "alpha", "Needs attention");
+            terminal.send("n").unwrap();
+            note.push('n');
+            moves(&mut terminal, &[(TAB, "drawer")]);
+            give_up::wait_for("the note saved", || {
+                (package.list()[0]["note"] == note.as_str()).then_some(())
+            });
+            let back = [
+                (BACK_TAB, "Note"),
+                (BACK_TAB, "Colour"),
+                (BACK_TAB, "Name"),
+                (BACK_TAB, "drawer"),
+                (PREVIOUS, "session"),
+            ];
+            has_status(&terminal, "alpha", "Needs attention");
+            moves(&mut terminal, &back);
+            reads(FOCUS_IN);
+            has_status(&terminal, "alpha", "Acknowledged");
+            // From the drawer back, and by Escape.
+            moves(&mut terminal, &[(PREVIOUS, "drawer")]);
+            reads(FOCUS_OUT);
+            moves(&mut terminal, &[(ESCAPE, "session")]);
+            reads(FOCUS_IN);
+            terminal.send("z").unwrap();
+            reads("z");
+            has_status(&terminal, "alpha", "Running");
+            moves(&mut terminal, &[(&opens, "Name")]);
+            reads(FOCUS_OUT);
+            terminal.send(ESCAPE).unwrap();
+            until(&terminal, "the editor closed", |screen| {
+                !screen.contains("Colour")
+            });
+            reads(FOCUS_IN);
+            sized(&package, "Alpha", height, sizes_width(chrome));
+        }
+        if chrome == "on" {
+            terminal.send("\x1d\x10toggle chrome").unwrap();
+            until(&terminal, "the command", |screen| {
+                screen.contains("Toggle chrome")
+            });
+            reads(FOCUS_OUT);
+            terminal.send("\r").unwrap();
+            sized(&package, "Alpha", ROWS - 1, sizes_width("off"));
+            reads(FOCUS_IN);
+        }
+    }
+    exited(terminal);
+    finished(&package);
+}
+
+/// The session's columns beside the small drawer with chrome on or off.
+fn sizes_width(chrome: &str) -> u16 {
+    [90, 86][usize::from(chrome == "on")]
+}
+
+/// KEY-14 and ANN-04 (Monitor, #1500): with the drawer closed `Tab` and
+/// `Shift+Tab` wrap among the editor's fields and Focus previous area goes
+/// on to the session, from which it opens the drawer beside the open editor.
+/// A collapsed drawer takes the keys from the editor as it is, and is
+/// widened only from the session.
+#[test]
+fn key_14_the_editor_passes_a_closed_drawer_and_leaves_a_collapsed_one() {
+    let package = Package::new();
+    configure(&package);
+    session(&package, "Alpha");
+    let mut terminal = monitor(&package, (ROWS, 120));
+    select(&mut terminal, "alpha");
+    terminal.send("\x13\x13").unwrap();
+    sized(&package, "Alpha", ROWS - 5, 116);
+    terminal.send("\x12").unwrap();
+    let bold =
+        |terminal: &Terminal, row: usize, column: usize| terminal.cells(row)[column].rendition.bold;
+    let field = |terminal: &mut Terminal, key: &str, (row, column): (usize, usize)| {
+        terminal.send(key).unwrap();
+        until(terminal, &format!("{key:?} in the editor"), |screen| {
+            screen.contains("Colour") && bold(terminal, row, column)
+        });
+    };
+    let (name, note) = ((25, 2), (25, 28));
+    field(&mut terminal, "", name);
+    field(&mut terminal, BACK_TAB, note);
+    field(&mut terminal, TAB, name);
+    terminal.send(PREVIOUS).unwrap();
+    until(&terminal, "the session", |_| cursor_in_session(&terminal));
+    moves(&mut terminal, &[(PREVIOUS, "drawer")]);
+    sized(&package, "Alpha", ROWS - 11, 86);
+
+    // Collapsed by a click on its heading's mark, the keys staying in it.
+    let mark = terminal.screen().chars().position(|each| each == '≪');
+    click(&mut terminal, 0, mark.unwrap());
+    sized(&package, "Alpha", ROWS - 11, 116 - COLLAPSED as u16);
+    let caption = (name.0, COLLAPSED + name.1);
+    field(&mut terminal, TAB, caption);
+    terminal.send(BACK_TAB).unwrap();
+    let cue = "Keys go to the sessions drawer";
+    until(&terminal, "the collapsed drawer", |screen| {
+        screen.contains(cue) && look::small_drawer(screen).is_none()
+    });
+    terminal.send(PREVIOUS).unwrap();
+    until(&terminal, "the session again", |_| {
+        cursor_in_session(&terminal)
+    });
+    let before = sizes(&package, "Alpha").len();
+    moves(&mut terminal, &[(NEXT, "drawer")]);
+    sized(&package, "Alpha", ROWS - 11, 86);
+    assert_eq!(sizes(&package, "Alpha").len(), before + 1);
+    got(&package, "Alpha", b"");
     exited(terminal);
     finished(&package);
 }

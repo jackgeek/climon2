@@ -1,7 +1,8 @@
 //! The small sessions drawer's keys while it has the focus (#857): the
 //! highlight moves without wrapping or switching, Enter switches to it,
 //! Escape gives the focus back, `/` asks for the large drawer, Delete for
-//! the confirmation, and `+` and `-` change the width. Pure.
+//! the confirmation, `Tab` and `Shift+Tab` for the stop on either side, and
+//! `+` and `-` change the width. Pure.
 use super::*;
 
 impl SessionsDrawer {
@@ -112,12 +113,14 @@ const CURSORS: [(u8, Action); 4] = [
 
 /// Every other key the drawer acts on, by its bytes; any other does
 /// nothing.
-const BYTES: [(&[u8], Action); 9] = [
+const BYTES: [(&[u8], Action); 11] = [
     (b"\x1b[5~", |drawer, pressed| drawer.moved(pressed, 0, -1)),
     (b"\x1b[6~", |drawer, pressed| drawer.moved(pressed, 0, 1)),
     (b"\x1b[1~", |drawer, pressed| drawer.jumped(pressed, false)),
     (b"\x1b[4~", |drawer, pressed| drawer.jumped(pressed, true)),
     (b"\r", |drawer, pressed| drawer.enter(pressed.rows)),
+    (b"\t", |_, _| Asked::Walk(true)),
+    (b"\x1b[Z", |_, _| Asked::Walk(false)),
     (b"/", |_, _| Asked::Large),
     (b"\x1b[3~", |_, _| Asked::Delete),
     (b"+", |drawer, pressed| drawer.widen(pressed, 1)),
@@ -148,9 +151,10 @@ mod tests {
 
     /// DRW-03 (pure supplement): the arrows, PageUp, PageDown, Home and
     /// End move the highlight without wrapping and never switch; typed
-    /// characters, Tab, Backspace, Left and Right do nothing; `/` asks for
-    /// the large drawer and Delete for the confirmation; Enter with nothing
-    /// highlighted does nothing.
+    /// characters, Backspace, Left and Right do nothing; `/` asks for the
+    /// large drawer, Delete for the confirmation, and Tab and Shift+Tab for
+    /// the next stop and the one before, keeping the focus until there is
+    /// one; Enter with nothing highlighted does nothing.
     #[test]
     fn keys_move_the_highlight_without_wrapping_or_switching() {
         let rows = letters(5);
@@ -174,8 +178,6 @@ mod tests {
         }
         for ignored in [
             bytes(b"a"),
-            bytes(b"\t"),
-            bytes(b"\x1b[Z"),
             bytes(b"\x7f"),
             Key::Cursor(b'C'),
             Key::Cursor(b'D'),
@@ -187,6 +189,12 @@ mod tests {
         assert!(drawer.is_focused());
         assert_eq!(key(&mut drawer, bytes(b"/"), &rows), Asked::Large);
         assert_eq!(key(&mut drawer, bytes(b"\x1b[3~"), &rows), Asked::Delete);
+        assert_eq!(key(&mut drawer, bytes(b"\t"), &rows), Asked::Walk(true));
+        assert_eq!(
+            key(&mut drawer, bytes(b"\x1b[Z"), &rows),
+            Asked::Walk(false)
+        );
+        assert!(drawer.is_focused());
         drawer.update(&rows[..4]);
         assert_eq!(highlighted(&drawer), None, "its row went");
         assert_eq!(key(&mut drawer, bytes(b"\r"), &rows[..4]), Asked::Nothing);

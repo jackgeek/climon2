@@ -78,7 +78,7 @@ the band says `prefix…`.
 | `Ctrl+G` | Open the sessions list, with a search |
 | `Alt+Down`, `Alt+Up`; or prefix `Down`, prefix `Up` | Next or previous session |
 | `Ctrl+F` | Jump to the session that most recently started needing attention |
-| Prefix `Tab`, prefix `Shift+Tab` | Move the keys into the sessions drawer, and back |
+| Prefix `Tab`, prefix `Shift+Tab` | Move the keys between the session, the sessions drawer and the open [annotations editor](#names-colours-and-notes) |
 | `Ctrl+E` | Edit the session's name, colour and note |
 | `Ctrl+R`, `Ctrl+U`, prefix `N` | The same, starting at the name, the colour or the note |
 | `Ctrl+Y` | Send the session's last copy to your clipboard (see [Copies](#copies)) |
@@ -250,11 +250,13 @@ the session a name (up to 64 characters), one of 16 colours and a note (up to
 4,096 bytes). The session is made shorter to fit it. The session keeps them,
 so every monitor shows them.
 
-Tab and Shift+Tab move between the fields, and leaving a field saves it. A
+Tab and Shift+Tab move between the fields, and on to the sessions drawer
+beside them and back. Leaving a field saves it. A
 colour is saved as you choose it. `Ctrl+R` puts back what the field held when
 you came to it. Escape saves and closes the editor. If a save fails, the editor
 says so and keeps your text; a second Escape then discards it. While the
-editor is open it takes every key except exit and `Ctrl+F`.
+editor has the keys it takes every key except exit, `Ctrl+F`, prefix `Tab` and
+prefix `Shift+Tab`.
 
 ## Selecting and copying text
 

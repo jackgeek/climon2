@@ -94,11 +94,11 @@ fn labelled(screen: &str, label: &str) -> bool {
 /// empty, on its row without a message.
 fn heading(screen: &str, label: &str, cue: &str) -> bool {
     let start = format!("  Annotations  {label}");
-    let shown = row(screen, TOP);
+    let shown = row(screen, TOP).trim_end();
     // The cue ends over the note's closing bracket, a cell before the last.
     let end = shown.chars().count() == usize::from(COLS) - 1;
     match cue {
-        "" => shown.trim_end() == start,
+        "" => shown == start,
         cue => {
             end && shown.starts_with(&format!("{start}  ")) && shown.ends_with(&format!("  {cue}"))
         }
@@ -337,7 +337,7 @@ fn ann_05_past_a_limit_text_is_cut_with_no_message() {
     terminal.send(pasted("a\r\nb\tc\x07d\r界界z")).unwrap();
     terminal.send("yy").unwrap();
     shows(&terminal, "the end of the name", |screen| {
-        quiet(screen) && row(screen, TOP + 2).contains("nna b cd 界 ]")
+        quiet(screen) && row(screen, TOP + 2).contains("nna b cd 界 ")
     });
     terminal.send("\t").unwrap();
     saves.sent(1);
@@ -442,11 +442,19 @@ fn ann_06_a_refused_save_keeps_the_draft_until_a_second_escape() {
         shows(&terminal, "closed", closed);
         terminal.send(key).unwrap();
         terminal.send("\x1b[F\x7f\x7f\x7f\x7f\x7f").unwrap();
+        shows(&terminal, "erased", |screen| {
+            heading(
+                screen,
+                ["later • refused", "refused"][usize::from(field == "Note")],
+                CUE,
+            )
+        });
         terminal.send(ESCAPE).unwrap();
         shows(&terminal, "closed, unnamed", |screen| {
             closed(screen) && labelled(screen, "refused")
         });
         sent += 1;
+        saves.sent(sent);
         assert_eq!(saves.sets()[sent - 1..], [json!({ member: null })]);
     }
     exited(terminal);

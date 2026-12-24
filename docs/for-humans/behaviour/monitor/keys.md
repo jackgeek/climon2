@@ -1,6 +1,6 @@
 # Monitor commands, key modes, the palette and key bindings
 
-**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
+**Agreed specification, implemented**, from
 [Specify commands, key modes, the palette and the key bindings screen](https://github.com/jackgeek/climon2/issues/611),
 part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md); the full command table, default keys
@@ -15,15 +15,6 @@ renamed the annotations drawer the [annotations editor](annotations.md).
 amended it: one default key a command, areas and prefix `Tab`, a search on
 the key bindings screen, relay commands that open the links dialog from the
 palette, and a cue for keys that go nowhere.
-
-## Not built yet
-
-- **Moving between areas inside the interface** ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today prefix `Tab`
-  and prefix `Shift+Tab` move the keys from the session into the small drawer,
-  and from the drawer back to the session. While the annotations editor holds
-  the keys they do nothing, and they never give it the keys. Plain `Tab` does
-  nothing in the drawer, and in the editor it wraps among the editor's own
-  three fields.
 
 ## Terms
 
@@ -232,7 +223,11 @@ Focus next area is reached from the palette.
 - **Inside the interface,** they jump a whole area at a time, in the order
   session, drawer, editor (while it is open), and come back to the session
   after the last area: `focus.next` forward and `focus.previous` the other
-  way.
+  way. The editor takes the keys on the field it last had. The drawer takes
+  them from the editor with the highlight on the session edited, and as it is
+  drawn: a collapsed one stays collapsed. A drawer that is closed or hidden,
+  or has no row left above the editor, is not an area there, so
+  `focus.previous` goes from the editor to the session.
 - **Leaving the editor** saves its focused field and leaves the editor open
   without a cursor. A field that cannot be saved keeps the keys and shows its
   message.
@@ -246,7 +241,8 @@ Focus next area is reached from the palette.
 Plain `Tab` and `Shift+Tab` inside the interface walk the stops in order: the
 drawer's list, then the editor's Name, Colour and Note while it is open. They
 wrap within the interface and never reach the session. So the editor's `Tab`
-from Note, and its `Shift+Tab` from Name, go on to the drawer. Escape, a click
+from Note, and its `Shift+Tab` from Name, go on to the drawer, and the
+drawer's `Tab` and `Shift+Tab` go to Name and to Note. Escape, a click
 in the session, or the focus commands give the keys back to the session.
 Inside a dialog, plain `Tab` keeps walking the dialog's own fields and
 buttons.

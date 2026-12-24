@@ -197,6 +197,26 @@ mod tests {
         assert!(!drawer.is_focused());
     }
 
+    /// DRW-01 and KEY-14 (pure supplement, #1500): the focus coming into
+    /// the drawer by a key, or `Ctrl+S` closing it, ends a drag.
+    #[test]
+    fn key_14_a_key_that_moves_the_focus_ends_a_drag() {
+        let rows = letters(1);
+        let dragged = || {
+            let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+            drawer.mouse(click(19, 4), &rows, PLACE, 120);
+            assert!(drawer.is_dragging());
+            drawer
+        };
+        let mut drawer = dragged();
+        drawer.arrive(&rows, None);
+        assert!(drawer.is_focused() && !drawer.is_dragging());
+        drawer.mouse(click(19, 4), &rows, PLACE, 120);
+        assert!(drawer.is_dragging());
+        assert_eq!(drawer.step(&rows, None), super::super::Stepped::Closed);
+        assert!(!drawer.is_dragging());
+    }
+
     /// DRW-09 (pure supplement, #1480): a host that narrows during a drag
     /// until the drawer shows collapsed draws the collapsed drawer, and the
     /// next report gives the drag up, the width as it was.

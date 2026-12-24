@@ -192,11 +192,11 @@ const HANDLERS: [(ConsumerCommand, Handler); 29] = [
         None
     }),
     (ConsumerCommand::FocusNext, |interface, _| {
-        interface.focus_area();
+        interface.focus_area(true);
         None
     }),
     (ConsumerCommand::FocusPrevious, |interface, _| {
-        interface.focus_area();
+        interface.focus_area(false);
         None
     }),
     (ConsumerCommand::Bell, |interface, _| {

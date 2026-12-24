@@ -1,6 +1,6 @@
 # Monitor sessions drawer
 
-**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
+**Agreed specification, implemented**, from
 [Specify the sessions drawer in place of the selector](https://github.com/jackgeek/climon2/issues/610),
 part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaced the
@@ -13,13 +13,6 @@ terms.
 amended it: three-line rows framed like a tab, a highlight shown only while
 the drawer has the keys, a collapsed state, the sessions list's four columns,
 and rules for small hosts.
-
-## Not built yet
-
-No key moves the focus between the drawer and the
-[annotations editor](annotations.md) yet: plain `Tab` and `Shift+Tab` do
-nothing in the drawer, and prefix `Tab` from the drawer always goes back to the
-session ([#1500](https://github.com/jackgeek/climon2/issues/1500)).
 
 ## Terms
 

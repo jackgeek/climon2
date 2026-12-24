@@ -280,9 +280,7 @@ default key; the placeholder became the take control screen. It added DRW-12
 and DRW-13 (the collapsed drawer and the out-of-sight cue), KEY-14 and KEY-15
 (areas and the pending-prefix cue), CLP-04 and CLP-05 (text selection and
 Snapshot mode), INP-06 (dropped keys) and STA-10 (the machine chip cannot be
-imitated). It is built, except for what [#1500](https://github.com/jackgeek/climon2/issues/1500)
-brings: moving between areas inside the interface. The parts of ANN-01, ANN-04, KEY-04 and
-KEY-14 that need it are not executed yet. Windows is proven by
+imitated). It is built. Windows is proven by
 [#1471](https://github.com/jackgeek/climon2/issues/1471) and [#1509](https://github.com/jackgeek/climon2/issues/1509).
 
 Measuring the drawer fades
@@ -461,8 +459,7 @@ and [animation](chrome.md#animation) rules. Implemented.
 
 ## Sessions drawer (redesigned interface)
 
-Sources: [sessions drawer](sessions-drawer.md). Implemented, except for
-[what is not built yet](sessions-drawer.md#not-built-yet). These replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
+Sources: [sessions drawer](sessions-drawer.md). Implemented. These replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -482,8 +479,7 @@ Sources: [sessions drawer](sessions-drawer.md). Implemented, except for
 
 ## Keys and commands (redesigned interface)
 
-Sources: [keys](keys.md). Implemented, except for
-[what is not built yet](keys.md#not-built-yet). These replace the
+Sources: [keys](keys.md). Implemented. These replace the
 [retired](#retired-and-amended-scenarios) HLP-01 and HLP-02.
 
 | ID | Setup and action | Required observable result | Layers |
@@ -525,8 +521,7 @@ NOT-02 and CFG-01 are [amended](#retired-and-amended-scenarios) to match.
 ## Annotations editor (redesigned interface)
 
 Sources: [annotations editor](annotations.md), as amended by the
-[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574). Implemented,
-except for [what is not built yet](annotations.md#not-built-yet).
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574). Implemented.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|

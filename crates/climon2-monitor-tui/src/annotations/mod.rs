@@ -415,8 +415,11 @@ impl Editor {
     }
 
     /// Tab, Shift+Tab, or Enter in the name or colour: saves the field
-    /// left and moves on.
+    /// left and moves on; a draft that cannot be saved keeps the keys.
     fn moved(&mut self, forward: bool, values: &Annotations, writable: bool) -> Step {
+        if self.stuck(values, writable) {
+            return Step::default();
+        }
         let left = self.leave(values, writable);
         self.refocus(self.focus.next(forward), values);
         Step::saving(left)
