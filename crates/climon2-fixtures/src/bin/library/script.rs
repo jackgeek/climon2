@@ -20,10 +20,7 @@
 //!   authority drained so far (from Control granted, Restoration begin, or
 //!   an Acquire or Ready result), and `"$stale_period"` and
 //!   `"$stale_restoration"` the one before it (#94);
-//! - `run`, on the owner thread; `wait_run` for its report, with
-//!   `passing_ms` letting that many milliseconds pass on the library's clock
-//!   at each look until it comes, for a limit that alone can end the run and
-//!   that nothing shows the library has set (#2167);
+//! - `run`, on the owner thread; `wait_run` for its report;
 //! - `library_clock`: stand the library's hook clock still `to_ms` past its
 //!   origin and wait, bounded, until the instance's log at `kept_in`, if
 //!   named, says it kept a deadline at that time: whether it did; false at
@@ -155,12 +152,7 @@ impl World<'_> {
                 instance.run = Some(owner(instance).start(move || api.run(handles)));
                 json!("started")
             }
-            "wait_run" => {
-                if let Some(millis) = step["passing_ms"].as_u64() {
-                    pass_until_run(instance, millis);
-                }
-                wait_run(instance)
-            }
+            "wait_run" => wait_run(instance),
             "drain" => drain(api, instance, step),
             "observe" => Value::Array(instance.kept.iter().map(Drain::observe_again).collect()),
             "release" => release(api, instance),
@@ -315,20 +307,6 @@ fn displayed(records: &[Value]) -> String {
         .filter(|record| record["tag"] == native::DISPLAY)
         .filter_map(|record| record["presentation"]["bytes"].as_str())
         .collect()
-}
-
-/// Lets `millis` more pass on the library's clock at each look, bounded,
-/// until `run` has returned.
-fn pass_until_run(instance: &mut Instance, millis: u64) {
-    let Some(run) = instance.run.take() else {
-        return;
-    };
-    let ended = climon2_fixtures::poll_for(|| {
-        clock::pass(millis);
-        run.try_recv().ok()
-    });
-    let (call, report) = ended.expect("run returns once its limit has passed");
-    instance.report = Some(json!({ "call": call, "report": report }));
 }
 
 fn wait_run(instance: &mut Instance) -> Value {

@@ -192,9 +192,8 @@ out because the machine is slow. A scenario that needs a limit to run out
 moves that clock from inside the host: the fake peer's `hold_past` lets a
 limit pass once it holds what the library waits for, its `pause` sets a
 time, and the script's `library_clock` step sets one and waits for the
-library's log to say it kept a deadline there. Where nothing shows that the
-library has set the limit, as with a stopped real daemon, `wait_run`'s
-`passing_ms` moves the clock on until the run ends. A release archive's
+library's log to say it kept a deadline there, which shows that the library
+has set the limit when its daemon is a real one, stopped. A release archive's
 library has no hook clock, so there no variable is set and those limits run
 out in real time.
 

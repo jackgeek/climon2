@@ -52,8 +52,8 @@ pub fn library(home: &ExecutableHome, version: &str) -> PathBuf {
 /// The clock its libraries set and check their limits on stands still, a
 /// clock of this host's own: no limit, a daemon's hello's among them, runs
 /// out because the machine is slow (#2167). A scenario that needs one to run
-/// out moves that clock from inside the host (`hold_past`, `pause`,
-/// `library_clock` and `passing_ms`). A release archive's library has no
+/// out moves that clock from inside the host (`hold_past`, `pause`
+/// and `library_clock`). A release archive's library has no
 /// such clock, so its host is given none.
 pub fn host(package: &Package, version: &str, directory: &Path) -> Command {
     host_at(

@@ -493,21 +493,18 @@ fn a_held_hello_runs_out_only_on_the_clock_the_test_moves_in_either_release() {
         let helloed = |name: &str| {
             let mut peer = passive_peer(json!([leave_answer("ok", false, Value::Null)]));
             peer["hello"] = json!({ "after": go(name).to_str().unwrap() });
-            let logged = json!({ "present": 1, "value": { "bytes": log(name).to_str().unwrap() } });
-            let diagnostics = json!({ "log_path": logged, "filter": "info" });
             [
                 json!({ "do": "create", "instance": name, "release": release, "peer": peer,
-                        "startup": { "diagnostics": diagnostics } }),
+                        "startup": { "diagnostics": logged_to(&log(name)) } }),
                 json!({ "do": "submit", "instance": name, "request": open(1, &REQUIRED, &["title-v1"]) }),
                 json!({ "do": "run", "instance": name }),
                 json!({ "do": "await_peer", "instance": name, "frames": 1 }),
             ]
         };
-        let kept = |name: &str, millis: u64| json!({ "do": "library_clock", "instance": name, "to_ms": millis, "kept_in": log(name).to_str().unwrap() });
         let answer = |name: &str| json!({ "do": "touch", "path": go(name).to_str().unwrap() });
         let mut steps = Vec::from(helloed("late"));
         steps.extend([
-            kept("late", 1_999),
+            kept_at(1_999, &log("late")),
             answer("late"),
             json!({ "do": "drain", "instance": "late", "until": { "tag": INITIAL_METADATA } }),
             json!({ "do": "shutdown", "instance": "late" }),
@@ -516,8 +513,8 @@ fn a_held_hello_runs_out_only_on_the_clock_the_test_moves_in_either_release() {
         // Its hello is sent where the clock now stands.
         steps.extend(helloed("lost"));
         steps.extend([
-            kept("lost", 3_998),
-            json!({ "do": "library_clock", "to_ms": 3_999 }),
+            kept_at(3_998, &log("lost")),
+            clock_at(3_999),
             json!({ "do": "wait_run", "instance": "lost" }),
             answer("lost"),
             json!({ "do": "finish", "instance": "lost" }),
@@ -531,10 +528,7 @@ fn a_held_hello_runs_out_only_on_the_clock_the_test_moves_in_either_release() {
             &steps,
         );
         forker.stop();
-        for name in ["late", "lost"] {
-            let kept = step_of(&report, &steps, "library_clock", name);
-            assert_eq!(*kept, true, "{release} {name}: {report:#}");
-        }
+        assert_clock_moved(&report, &steps);
         assert_opened(&report, &steps, "late", 1);
         assert_departed(&report, &steps, "late", 1);
         let (records, terminal) = finished(step_of(&report, &steps, "finish", "lost"));
