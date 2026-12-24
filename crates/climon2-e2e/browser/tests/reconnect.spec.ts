@@ -133,13 +133,28 @@ test("WLOSS-06: the delays start again only after 15 seconds connected", async (
   await connected(page);
 });
 
-test("WLOSS-06: an attempt with no answer is given up at 10 seconds and counts as a failure", async ({ page, web, clocks, used }) => {
+test("WLOSS-06: an attempt with no answer is given up at 10 seconds and counts as a failure", async ({ page, web, clocks, used }, info) => {
   await watched(page);
-  await pair(page, web, clocks, used);
+  await page.setViewportSize(SIZES.wide);
+  const program = await shown(page, web, clocks, used);
+  await program.writes("\r\n$ make test".repeat(20));
+  await shows(page, clocks, "make test");
+  // All that the web monitor sent has come, so its silence begins now.
+  await seen(page);
+  await expect.poll(async () => (await heard(page)).pongs).toBe(1);
+  const looks = async (stage: string) => {
+    for (const [layout, size] of Object.entries(SIZES)) {
+      await page.setViewportSize(size);
+      await expect(page.locator(layout === "wide" ? "#header" : "#strip")).toBeVisible();
+      await page.clock.runFor(FRAME);
+      await page.screenshot({ path: info.outputPath(`${layout}-${stage}.png`) });
+    }
+  };
   await held(web, async () => {
     await page.clock.runFor(SILENCE);
     await expect(page.locator("#lost-trying")).toBeVisible();
-    await page.clock.runFor(UNANSWERED - 1);
+    await looks("trying");
+    await page.clock.runFor(UNANSWERED - 1 - 2 * FRAME);
     await expect(page.locator("#lost-trying")).toBeVisible();
     await expect(retry(page)).toHaveAttribute("aria-disabled", "true");
     await page.clock.runFor(1);
@@ -147,7 +162,13 @@ test("WLOSS-06: an attempt with no answer is given up at 10 seconds and counts a
     await waits(page);
     expect((await made(page)).length).toBe(2);
     await after(page, 1000);
+    await page.clock.runFor(UNANSWERED);
+    await waits(page);
+    await looks("waiting");
+    await page.clock.runFor(STUCK);
+    await looks("after-30-seconds");
   });
+  await seen(page);
   await connected(page);
 });
 
