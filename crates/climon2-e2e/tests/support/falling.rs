@@ -226,19 +226,34 @@ fn last_kept(log: &str, flood: &str, reader: Reader) -> Option<(u64, u64)> {
     Some((at.parse().unwrap(), since.parse().unwrap()))
 }
 
+/// How long the stream is to have waited next, once the relay kept it
+/// `waited` milliseconds into its wait: twice as long, up to the
+/// millisecond before [`BEHIND_MS`], and from there that millisecond. A
+/// wait that ends early, as bytes or credit already on their way arrive,
+/// so moves the clock little.
+fn next_wait(waited: u64) -> u64 {
+    match waited {
+        0 => 1,
+        waited if waited < BEHIND_MS - 1 => (2 * waited).min(BEHIND_MS - 1),
+        _ => BEHIND_MS,
+    }
+}
+
 /// LIM-11 on the relay's still `clock`: once the events of the stream of
 /// `flood` wait, from some reading on, in a wait that lasts with such a
-/// `reader`, the clock moves to the millisecond before they have waited
-/// [`BEHIND_MS`], where the relay keeps the stream, then to that
-/// millisecond, where it falls behind: not before and not later, however
-/// slow the machine.
+/// `reader`, the clock moves by steps ([`next_wait`]) to the millisecond
+/// before they have waited [`BEHIND_MS`], where the relay keeps the
+/// stream, then to that millisecond, where it falls behind: not before and
+/// not later, however slow the machine.
 ///
 /// The clock stands during any other wait. A flood on
 /// its way to a hub monitor that reads waits for room again and again, each
 /// wait begun afresh; moved on for each of those, the clock would pass the
 /// 15 seconds of silence that lose the link before the credit is spent
-/// (#2180). With a reader that stalls, only the little the sockets still
-/// take can begin a wait afresh, which is followed to its own end.
+/// (#2180). What the sockets still take from a reader that stalls, or
+/// credit granted before the flood and still on its way, can end a wait
+/// that would last; the next is followed to its own end, and the steps keep
+/// what each ended wait costs small.
 pub fn falls_behind(package: &Package, clock: &StillClock, flood: &str, reader: Reader) {
     falls_behind_again(package, clock, (flood, 1), reader);
 }
@@ -259,8 +274,7 @@ pub fn falls_behind_again(
             return Some(());
         }
         let (at, since) = last_kept(&log, flood, reader)?;
-        let short = since + BEHIND_MS - 1;
-        let next = [short, short + 1][usize::from(at == short)];
+        let next = since + next_wait(at - since);
         if next != set {
             clock.set(next);
             set = next;

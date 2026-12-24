@@ -321,12 +321,25 @@ fn last_kept(log: &str, flood: &str, stalls: bool) -> Option<(u64, u64)> {
     Some((at.parse().unwrap(), since.parse().unwrap()))
 }
 
+/// How long the stream is to have waited next, once the relay kept it
+/// `waited` milliseconds into its wait: twice as long, up to the
+/// millisecond before [`BEHIND_MS`], and from there that millisecond. A
+/// wait that ends early, as bytes or credit already on their way arrive,
+/// so moves the clock little.
+fn next_wait(waited: u64) -> u64 {
+    match waited {
+        0 => 1,
+        waited if waited < BEHIND_MS - 1 => (2 * waited).min(BEHIND_MS - 1),
+        _ => BEHIND_MS,
+    }
+}
+
 /// LIM-11 on the relay's still `clock`: once the events of the stream of
 /// `flood` wait, from some reading on, in a wait that lasts with a stand-in
-/// that `stalls` or does not, the clock moves to the millisecond before
-/// they have waited [`BEHIND_MS`], where the relay keeps the stream, then
-/// to that millisecond, where it falls behind. The clock stands during any
-/// other wait: moved on for each wait for room of a flood on its way, it
+/// that `stalls` or does not, the clock moves by steps ([`next_wait`]) to
+/// the millisecond before they have waited [`BEHIND_MS`], where the relay
+/// keeps the stream, then to that millisecond, where it falls behind. The
+/// clock stands during any other wait: moved on for each wait for room of a flood on its way, it
 /// would run out the link's 15 seconds of silence (#2180). However slow the
 /// machine, the stream falls behind at that millisecond of waiting, not
 /// before and not later.
@@ -339,8 +352,7 @@ fn falls_behind(relay: &RelayHome, clock: &StillClock, flood: &str, stalls: bool
             return Some(());
         }
         let (at, since) = last_kept(&log, flood, stalls)?;
-        let short = since + BEHIND_MS - 1;
-        let next = [short, short + 1][usize::from(at == short)];
+        let next = since + next_wait(at - since);
         if next != set {
             clock.set(next);
             set = next;
