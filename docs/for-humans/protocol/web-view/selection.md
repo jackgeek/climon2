@@ -6,7 +6,8 @@ What a web view shows. See the
 
 **Status: implemented
 ([#1337](https://github.com/jackgeek/climon2/issues/1337),
-[#1339](https://github.com/jackgeek/climon2/issues/1339)). The web view draws
+[#1339](https://github.com/jackgeek/climon2/issues/1339),
+[#1381](https://github.com/jackgeek/climon2/issues/1381)). The web view draws
 a session only for `live`, after a [`show`](show.md). For `history` nothing
 is drawn yet, and `placeholder` has no `message` yet.**
 
@@ -32,16 +33,29 @@ exactly these fields:
   session. A `selection` whose `control` is no longer `controlling` says that
   what the web view drew is no longer kept up to date, and that its input
   reaches no session until the next `show`.
+- For the `view` `too_large` the `message` is
+  `This session's screen is too large to show here`. The web view shows it and
+  nothing of the session, and what the user types there reaches no session.
+  The web monitor goes on controlling the session, and another monitor or a
+  terminal may show it. Once the session's screen fits again, a `selection`
+  with the `view` `live` and then a [`show`](show.md) come without a request.
+- `older_omitted` is about the picture as the latest `show` began it. A
+  program that clears its history afterwards has no older output, and no new
+  `selection` says so.
 - It has no answer.
 
 ## Example
 
-A web view that shows no session, and one whose session the web monitor
-controls:
+A web view that shows no session, one whose session the web monitor
+controls, and one whose session is too large:
 
 ```text
 <- {"type":"selection","session":null,"view":"none","control":null,
     "message":null,"older_omitted":false}
 <- {"type":"selection","session":"0b7c…","view":"live","control":"controlling",
     "message":null,"older_omitted":false}
+<- {"type":"selection","session":"0b7c…","view":"too_large",
+    "control":"controlling",
+    "message":"This session's screen is too large to show here",
+    "older_omitted":false}
 ```

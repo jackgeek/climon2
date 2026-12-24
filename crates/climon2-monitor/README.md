@@ -468,8 +468,9 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   taking bytes (a restoration from the daemon is applied, or output is
   refused part-way) `Event::Superseded` comes once and the bytes stop until
   a consumer asks again. Shortening history for memory relief does not
-  supersede: a copy may keep older history than the model. Nothing is kept
-  once delivered, and with no restoration asked for no event comes.
+  supersede: a copy may keep older history than the model. The same events
+  come after a screen that was `TooLarge` (#1381), so that a consumer knows
+  when it may fit. Nothing is kept once delivered, and with no restoration asked for no event comes.
 - **Canvas.** The selected session's active screen is painted directly below
   the top row at the model's geometry, clipped to the host, with blank
   margins: each cell's character and combining marks, a wide character over
