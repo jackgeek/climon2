@@ -10,9 +10,14 @@
 // so no connection has anything of the one before it to send, nor of what
 // the user did between the two.
 //
+// What the page shows of a connection that is lost is kept for ten minutes
+// and no longer (resolution #1015, items 6 and 19; WLOSS-05). They count from
+// when something last came on the connection that was there, on the page's
+// clock, so a page that slept counts the time it slept. `Outage` says when
+// they are over, once: what is emptied then is web-view.ts's.
+//
 // What is still to come joins here. What the page does for each close code
-// (#1387) adds its words to `REASONS`. The ten minutes after which the page
-// is emptied (#1389) count from `heard` of what is lost.
+// (#1387) adds its words to `REASONS`.
 
 /** What the bar says of a loss for which the web monitor gave no reason. */
 const UNCERTAIN = "Connection lost. Reconnecting...";
@@ -54,26 +59,66 @@ export type Lost = {
   heard: number | undefined;
 };
 
+/** For how long the page keeps what it shows after it was last told something, in ms. */
+export const KEPT = 600_000;
+
 /** The time without a connection, from a loss until another connection is there. */
 export class Outage {
   private lost: Lost | undefined;
+  /** The next look at whether the page is to be emptied. */
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * `now` reads the page's clock, in ms. `empty` is called once the page
+   * was told nothing for `KEPT`, with what the bar says from then on: the
+   * page shows nothing but that.
+   */
+  constructor(
+    private readonly now: () => number,
+    private readonly empty: (lost: Lost) => void,
+  ) {}
 
   /**
    * A connection that was there, heard of last at `heard`, or an attempt is
    * over, closed with `code` if with any. The last reason that the web
    * monitor gave stays, and so does the time of what the page shows. Returns
-   * what the bar says now.
+   * what the bar says now. A page that was told nothing for `KEPT` by then
+   * is emptied first.
    */
   ends(code: number | undefined, heard?: number): Lost {
     const { lost } = this;
     const says = REASONS.get(code as number) ?? lost?.says ?? UNCERTAIN;
     this.lost = { says, heard: lost ? lost.heard : heard };
+    this.looks();
     return this.lost;
   }
 
   /** A connection is there again. */
   over(): void {
+    clearTimeout(this.timer);
     this.lost = undefined;
+  }
+
+  /**
+   * Looks whether the page was told nothing for `KEPT`, and has it emptied
+   * if so. It names no time from then on: what it was the time of is gone.
+   * Otherwise it looks again when that is due. The page looks by itself
+   * then, and whoever finds that it slept or is seen again looks before
+   * doing anything else.
+   */
+  looks(): void {
+    clearTimeout(this.timer);
+    const { lost } = this;
+    if (lost?.heard === undefined) {
+      return;
+    }
+    const left = lost.heard + KEPT - this.now();
+    if (left > 0) {
+      this.timer = setTimeout(() => this.looks(), left);
+      return;
+    }
+    this.lost = { says: lost.says, heard: undefined };
+    this.empty(this.lost);
   }
 }
 

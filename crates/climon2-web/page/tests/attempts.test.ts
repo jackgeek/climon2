@@ -25,8 +25,11 @@ function page() {
   const shown: string[] = [];
   const ended: unknown[] = [];
   const checked = { count: 0 };
+  /** What the page did, in order: it heard that it woke, made an attempt, or asked its connection. */
+  const did: string[] = [];
   const attempts = new Attempts(
     {
+      woke: () => void did.push("woke"),
       shows: ({ now, stuck }) => void shown.push(`${now ? "trying" : "waiting"}${stuck ? ", stuck" : ""}`),
       ended: (code) => void ended.push(code),
       online: () => browser.online,
@@ -38,7 +41,12 @@ function page() {
       () => 0.5,
     ),
   );
-  const live = { checks: () => void (checked.count += 1) };
+  const live = {
+    checks() {
+      checked.count += 1;
+      did.push("checks");
+    },
+  };
   const last = () => made[made.length - 1];
   return {
     attempts,
@@ -46,6 +54,7 @@ function page() {
     made,
     ended,
     checked,
+    did,
     /** What it showed last. */
     shows: () => shown[shown.length - 1],
     /** What it showed since this was last read. */
@@ -58,6 +67,7 @@ function page() {
       attempts.starts((progress) => {
         const one = { at: time.at, progress, over: false };
         made.push(one);
+        did.push("attempt");
         return () => {
           one.over = true;
         };
@@ -448,4 +458,38 @@ test("started again while it is connected, a page abandons that connection first
   one.connects();
   one.starts();
   expect(one.made.map(({ over }) => over)).toEqual([true, false]);
+});
+
+test("wloss_05: a page that is seen again, or slept, says so before it asks its connection or makes an attempt", () => {
+  const one = page();
+  one.starts();
+  one.connects();
+  one.did.splice(0);
+  one.attempts.wakes();
+  expect(one.did).toEqual(["woke", "checks"]);
+  one.fails();
+  one.fails();
+  one.did.splice(0);
+  one.attempts.wakes();
+  expect(one.did).toEqual(["woke", "attempt"]);
+  // A timer that finds that the clock jumped.
+  one.did.splice(0);
+  one.sleeps(60_000);
+  one.passes(5000);
+  expect(one.did).toEqual(["woke", "attempt"]);
+  // The network is back.
+  one.did.splice(0);
+  one.attempts.up();
+  expect(one.did).toEqual(["woke", "attempt"]);
+});
+
+test("wloss_05: a page that is not to be connected says so too, and does nothing else", () => {
+  const one = page();
+  one.attempts.wakes();
+  expect(one.did).toEqual(["woke"]);
+  one.starts();
+  one.attempts.stops();
+  one.did.splice(0);
+  one.attempts.wakes();
+  expect(one.did).toEqual(["woke"]);
 });

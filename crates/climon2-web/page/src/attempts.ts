@@ -40,6 +40,8 @@ export type Trying = {
 
 /** What the attempts ask of the page. */
 export type Around = {
+  /** The page is seen again, or slept, or its network is back. It is said before anything is done about it. */
+  woke(): void;
   /** Shows how it stands with the attempts. */
   shows(trying: Trying): void;
   /** An attempt or a connection ended with `code`, if with any. */
@@ -125,9 +127,11 @@ export class Attempts {
   /**
    * The page can be seen again, or it slept. A connection that reads as
    * open may be dead, and is asked. Without one there is an attempt at
-   * once. Either way the delays start again.
+   * once. Either way the delays start again. The page hears of it first:
+   * what it keeps no longer is gone before anything else happens.
    */
   wakes(): void {
+    this.around.woke();
     const { state } = this;
     if (state.at === "rest") {
       return;
