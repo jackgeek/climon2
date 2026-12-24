@@ -27,11 +27,11 @@ function reads(terminal: Terminal, output: string): void {
 }
 
 function started() {
-  /** What it said: input, and each new place of the user. */
+  /** What it said: input, a paste, and each new place of the user. */
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
-    pasted: (text) => said.push(["pasted", text]),
+    pasted: (text) => said.push(["paste", text]),
     reads: (place) => said.push(place),
   });
   const { terminal } = emulator;
