@@ -55,6 +55,13 @@ test("WMSG-05: a text is cut between whole characters into messages that fit, an
   }
 });
 
+test("a character that lies on a cut goes whole into the next part", () => {
+  // A quarter of 65,536 code units is what fits, and it ends inside a character.
+  const [first, second] = read(all(`a${"😀".repeat(40_000)}`));
+  expect(first.text).toHaveLength(16_383);
+  expect(second.text.startsWith("😀")).toBe(true);
+});
+
 test("a message is filled to its last byte", () => {
   const empty = '{"type":"part","id":7,"number":0,"text":"","last":true}'.length;
   const fits = "x".repeat(65_536 - empty);

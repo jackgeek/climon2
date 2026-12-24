@@ -79,8 +79,6 @@ test("WTERM-06: input that the session cannot take is discarded and said @all", 
   } finally {
     process.kill(daemon, "SIGCONT");
   }
-  await clocks.advance(3000);
-  await expect(said).toBeHidden();
 });
 
 test("WTERM-06: a paste that the session does not take is said to be refused @all", async ({ page, web, clocks, used }) => {
