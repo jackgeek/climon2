@@ -27,8 +27,6 @@ impl Interface {
         self.choose(preferences::Choice::Switch(switch, true));
         self.device.resessioned(self.clock.now());
         self.resize = true;
-        let rows = self.monitor.rows();
-        self.reveal(&rows);
         self.ask(library::Action::Look(Look::Acknowledge));
     }
 
@@ -385,6 +383,29 @@ pub(super) mod tests {
         let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         assert_eq!(state(interface), (Some(91), viewed, false));
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// DRW-01 and CHR-04 (Monitor supplement): with every drawer hidden
+    /// while the small one had the keys, `Ctrl+S` brings it back small with
+    /// the keys, and does not collapse it.
+    #[test]
+    fn ctrl_s_brings_a_hidden_drawer_with_the_keys_back_small() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let small = (Some(66), Presence::Glanced, true);
+        interface.input(b"\x13").unwrap();
+        assert_eq!(state(interface), small);
+        interface.input(b"\x0f").unwrap();
+        assert!(interface.device.chrome().hidden);
+        interface.input(b"\x13").unwrap();
+        assert!(!interface.device.chrome().hidden);
+        assert_eq!(state(interface), small);
+        assert_eq!(kept(interface), (Saved::Small, false, false));
         interface.collected();
         interface.show().unwrap();
     }

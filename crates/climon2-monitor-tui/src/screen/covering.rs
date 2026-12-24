@@ -398,6 +398,24 @@ pub(super) mod tests {
         }
     }
 
+    /// DRW-11 (pure supplement, #860, #911): the large drawer opened while
+    /// the small one slides in leaves it its slide.
+    #[test]
+    fn drw_11_the_small_drawer_slides_on_under_the_large_one() {
+        let start = instant();
+        let colours = replied();
+        let (mut screen, mut drawer) = (screen(), drawer(false));
+        shot(&mut screen, &drawer, (start, 0), &colours);
+        drawer.arrive(&rows(), None);
+        screen.sessions_at(drawer.committed(), start);
+        drawer.enlarge(&rows(), None);
+        for (at, small) in [(75, "──────▄"), (150, "────────────▄")]
+        {
+            let row = shot(&mut screen, &drawer, (start, at), &colours).row(1);
+            assert!(row.starts_with(small), "{at}: {row}");
+        }
+    }
+
     /// DRW-11 (pure supplement, #911): closing the large drawer while it
     /// fades in is immediate, and so is opening it while it fades out.
     #[test]
