@@ -343,7 +343,57 @@ async function noted(page: Page): Promise<string[]> {
   return did;
 }
 
-for (const [why, title] of [
+// What a page under a worker does, by what the browser answers it, in each
+// browser. No worker is left here: the browser's own answers are set, so
+// that it says that a worker controls the page. A real worker that an
+// impostor left can be removed at any moment by the browser's own request
+// for its script, which the web monitor answers with the worker that
+// removes itself: the tests above and below hold that with real workers.
+
+/** What a browser answers a page about its workers. */
+type Answers = "stays" | "again" | "none" | "false";
+
+/**
+ * Has the browser of `page` say that a worker controls the page, until the
+ * page reloads to be rid of it, and answer the page as `answers` says:
+ *
+ * - `stays`: it removes no worker when it is asked to, and goes on listing it;
+ * - `again`: it lists none, in a tab whose page before this one reloaded to
+ *   be rid of a worker;
+ * - `none`: it lists none, having removed the worker itself;
+ * - `false`: it lists one and says that it removed none, and lists none
+ *   afterwards.
+ */
+async function answering(page: Page, answers: Answers): Promise<void> {
+  await page.addInitScript((answers) => {
+    // The load after the page's own reload, which the page's marker
+    // shows, is under no worker.
+    if (sessionStorage.getItem("released") !== null) {
+      return;
+    }
+    const workers = navigator.serviceWorker;
+    const script = `${location.origin}/left.js`;
+    Object.defineProperty(workers, "controller", { get: () => ({ scriptURL: script }) });
+    let listed = ["stays", "false"].includes(answers);
+    const left = {
+      scope: `${location.origin}/`,
+      installing: null,
+      waiting: null,
+      active: { scriptURL: script },
+      async unregister() {
+        listed = answers === "stays";
+        return false;
+      },
+    };
+    workers.getRegistrations = async () =>
+      (listed ? [left] : []) as unknown as ServiceWorkerRegistration[];
+    if (answers === "again") {
+      sessionStorage.setItem("released", "");
+    }
+  }, answers);
+}
+
+for (const [answers, title] of [
   ["stays", "whose worker the browser does not remove"],
   ["again", "that is under a worker after it reloaded to be rid of one"],
 ] as const) {
@@ -351,17 +401,8 @@ for (const [why, title] of [
     page,
     web,
   }) => {
-    await left(page, web, "passes");
+    await answering(page, answers);
     const did = await noted(page);
-    await page.addInitScript((why) => {
-      if (why === "stays") {
-        // A browser that removes no worker when it is asked to.
-        ServiceWorkerRegistration.prototype.unregister = async () => false;
-      } else if (navigator.serviceWorker.controller !== null) {
-        // A tab whose page before this one reloaded to be rid of a worker.
-        sessionStorage.setItem("released", "");
-      }
-    }, why);
     const asked: string[] = [];
     page.on("request", (request) => {
       if (request.method() !== "GET") {
@@ -394,7 +435,7 @@ for (const [why, title] of [
   });
 }
 
-for (const [answer, title] of [
+for (const [answers, title] of [
   ["none", "lists no registration"],
   ["false", "says that it removed none"],
 ] as const) {
@@ -402,32 +443,12 @@ for (const [answer, title] of [
     page,
     web,
   }) => {
-    await left(page, web, "passes");
+    await answering(page, answers);
     const did = await noted(page);
-    // The browser removes the registration itself, just before the page
-    // asks: the page finds none, or is told that there was none to remove.
-    await page.addInitScript((answer) => {
-      const workers = navigator.serviceWorker;
-      const list = workers.getRegistrations.bind(workers);
-      const unregister = ServiceWorkerRegistration.prototype.unregister;
-      if (answer === "none") {
-        workers.getRegistrations = async () => {
-          for (const registration of await list()) {
-            await unregister.call(registration);
-          }
-          return list();
-        };
-      } else {
-        ServiceWorkerRegistration.prototype.unregister = async function () {
-          await unregister.call(this);
-          return false;
-        };
-      }
-    }, answer);
 
     await page.goto(web.address);
 
-    // One reload freed the page, and it started.
+    // One reload, and the page started under no worker, with no marker left.
     await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
     await expect(page.getByText(COULD_NOT_START)).toHaveCount(0);
     expect(did).toEqual([
@@ -436,8 +457,6 @@ for (const [answer, title] of [
       "loaded free",
       "looked for released",
     ]);
-    expect(await controlled(page)).toBe(false);
-    expect(await held(page)).toEqual({ workers: [], caches: [] });
     expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
   });
 }

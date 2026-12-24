@@ -2265,11 +2265,14 @@ The licences of the packages, the font and the icons are in
   removed none, reloads once and starts. A page whose worker the browser
   does not remove, and one that is under a worker after its one reload,
   stops: the document's text is in sight, the address is as it was opened
-  and nothing was asked of the web monitor. With one that answers every
-  page load itself, the browser asks for its script, gets the worker that
-  removes itself, and the page that then loads is the web monitor's. Either
-  way the browser holds no worker and no cache afterwards, and the next
-  load is under no worker.
+  and nothing was asked of the web monitor. **What is simulated:** in those
+  four tests the test sets the browser's answers about its workers and
+  leaves no worker, because the browser may remove a real one at any
+  moment. With
+  a worker that answers every page load itself, the browser asks for its
+  script, gets the worker that removes itself, and the page that then loads
+  is the web monitor's. With a real worker of either kind the browser holds
+  no worker and no cache afterwards, and the next load is under no worker.
 - `crates/climon2-e2e/browser/tests/secure-context.spec.ts` holds WREQ-07 in
   Chromium. The web monitor is real and lists a public address, and the
   browser reaches it there over plain HTTP through a stand-in for a transport
