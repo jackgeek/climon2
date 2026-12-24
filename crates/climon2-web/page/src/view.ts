@@ -3,6 +3,7 @@
 // (sheet.ts), the sessions list in one of them (large-list.ts) and the strip
 // of the phone layout (strip.ts) draw themselves. What each does to the
 // layout is decided in layout.ts, and what the header says in header.ts.
+import { Awake } from "./awake";
 import { beside, step, stepped } from "./browsing";
 import type { Choices } from "./choices";
 import { deletes } from "./delete";
@@ -25,7 +26,7 @@ import { Strip } from "./strip";
 import { TakeControl } from "./take";
 import { tooLarge } from "./too-large";
 import { uncovered } from "./uncovered";
-import { type Between, returned } from "./viewing";
+import { type Between, returned, watched } from "./viewing";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -93,6 +94,7 @@ export class View {
   private readonly deletion: DeletePanel;
   private readonly items: Items;
   private readonly strip: Strip;
+  private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
 
@@ -199,8 +201,9 @@ export class View {
     return new Spot((document.activeElement ?? document.body) as HTMLElement);
   }
 
-  /** Draws everything as it is now. */
+  /** Draws everything as it is now, and has the screen kept on for it or not. */
   draw(): void {
+    this.awake.wants(watched(this.told, document.visibilityState === "visible"));
     const { layout } = this;
     const { panels, shown, sidebar, wide } = layout;
     const collapsed = sidebar === "collapsed";
@@ -367,6 +370,7 @@ export class View {
     for (const query of [this.wide, this.touch]) {
       query.addEventListener("change", () => this.arranges(), { signal });
     }
+    document.addEventListener("visibilitychange", () => this.draw(), { signal });
     window.addEventListener("resize", () => this.sizes(), { signal });
     window.visualViewport?.addEventListener("resize", () => this.fits(), { signal });
     window.visualViewport?.addEventListener("scroll", () => this.fits(), { signal });

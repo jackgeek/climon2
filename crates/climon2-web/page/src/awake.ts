@@ -13,7 +13,7 @@ type Lock = Pick<WakeLockSentinel, "released" | "release">;
 export class Awake {
   private wanted = false;
   /** Whether a lock came to be wanted since the last request was made. */
-  private due = false;
+  private due: boolean | undefined;
   private asking = false;
   private lock: Lock | undefined;
 
