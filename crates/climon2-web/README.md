@@ -1531,6 +1531,40 @@ What a ticket that puts something over the session does:
 A press on the session while the keyboard is in the sidebar is such a way
 back. It is used up by that, and the program hears nothing of it.
 
+### Keeping the screen awake
+
+While the user may be watching a session, the page has the browser keep the
+device's screen on
+([#1934](https://github.com/jackgeek/climon2/issues/1934)), with a
+[screen wake lock](https://www.w3.org/TR/screen-wake-lock/). It holds one
+while all three are so (`watched` in `page/src/viewing.ts`):
+
+- The web view shows a live session.
+- The page can be seen. It need not have the keyboard focus.
+- The connection is there.
+
+| What the page shows | Screen kept on |
+|---|---|
+| A live session, also under an open panel, or scrolled back in its history | Yes |
+| The take control screen, a session that is too large, or no session | No |
+| The history of a session that ended or is not connected | No |
+| Anything under the lost-connection bar | No |
+
+What does not change is no reason to keep a screen on, so a phone that lost
+its connection goes to sleep as it does over any page.
+
+The page asks for the lock each time all three come to be so. A browser drops
+the lock of a hidden page by itself, so a page that is seen again asks again.
+A browser may refuse the lock, or take it back while the page is seen, for
+example to save the battery. The page then says nothing, and asks again the
+next time that all three come to be so.
+
+`page/src/awake.ts` asks and lets go. One request is under way at most, and a
+lock that comes when it is wanted no longer is let go at once.
+
+What it does not do: it sets no limit to the time. A phone that is left lying
+with a live session on it stays on until the user locks it or leaves the page.
+
 ### Reading back in the history
 
 The wheel, or one finger drawn over the session, scrolls back in its
@@ -1696,7 +1730,7 @@ straight to the session.
 | Part | What it shows and does |
 |---|---|
 | Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [size of the text](#the-size-of-the-text) and for [Settings](#settings). |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [size of the text](#the-size-of-the-text), for [full screen](#full-screen) and for [Settings](#settings). |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
 Without a key row the strip has the button that opens the sheet. With one the
@@ -1776,6 +1810,38 @@ What it does not do yet:
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 - The font buttons have a fixed place in the key row. The order that the user
   gives it comes with [#1393](https://github.com/jackgeek/climon2/issues/1393).
+
+### Full screen
+
+A button, `Full screen`, has the page fill the screen, and leaves full screen
+again ([#1934](https://github.com/jackgeek/climon2/issues/1934)). A screen
+reader is told whether it is pressed, and its icon shows what a press does.
+
+- **Where it is.** In the toolbar of the wide layout, and in the key row of a
+  touch device before Settings.
+- **Only a press enters full screen.** The page never does so by itself.
+- **The browser's own way out works too**, such as `Escape`, and the button
+  follows.
+- **Everything is in it**: panels, the lost-connection bar and what the page
+  says. The whole document fills the screen, not a part of it.
+- **The session is resized once** each way, as for
+  [any change of the room](#the-wide-layout).
+- **A browser with no full screen for a page has no button.** Safari on an
+  iPhone is one. The page asks the browser and knows none by its name.
+- **A browser that refuses changes nothing**, and the page says nothing of it.
+
+`page/src/full-screen.ts` does all of this.
+
+What it does not do yet:
+
+- The browser takes the first `Escape` in full screen, and neither the session
+  nor an open panel gets it.
+- `key_row` has no name for the button, so the key row always has it, whatever
+  that [preference](#preferences) holds. The key row's order and editor are
+  [#1393](https://github.com/jackgeek/climon2/issues/1393)'s and
+  [#1394](https://github.com/jackgeek/climon2/issues/1394)'s.
+- A narrow window without a touch screen has no key row, and so no button. The
+  browser's own full screen, often `F11`, is there on most such devices.
 
 ### The status items
 
@@ -1963,6 +2029,8 @@ What the user sees:
 | Take control | Disabled. |
 | [Deleting a session](#deleting-a-session) | `Del` opens no confirmation. One that is open stays, and only its Cancel and Close work. |
 | [The size of the text](#the-size-of-the-text) | Its buttons work. The size holds on this page and is not sent, then or later. |
+| [Full screen](#full-screen) | Its button works. |
+| [The device's screen](#keeping-the-screen-awake) | It is no longer kept on. |
 | Panels | They open and close as before, [Settings](#settings) too. A preference chosen meanwhile, such as a collapsed sidebar, holds on this page and is not sent, then or later. |
 
 The bar is no banner. The banner of
@@ -2675,6 +2743,20 @@ The licences of the packages, the font and the icons are in
   read at sizes from 8 to 40 pixels, and at each of those 33 sizes every
   letter of a row of 200 is held to the place of its cell, within 1.6 pixels. The simulated finger is Chromium's
   alone.
+- `crates/climon2-e2e/browser/tests/awake.spec.ts` holds
+  [Keeping the screen awake](#keeping-the-screen-awake) in Chromium, Firefox
+  and WebKit, with each browser's own wake lock. No headless browser hides a
+  page, so the test says in the browser's place that the page is hidden. The
+  browser that refuses a lock, and the one that has none, are stand-ins. That
+  a phone's screen really stays on is not tested.
+- `crates/climon2-e2e/browser/tests/full-screen.spec.ts` holds
+  [Full screen](#full-screen) in the three browsers, which enter and leave it
+  with no window. Firefox gives the page the size of its screen, and in the
+  other two the test does. `Escape` leaves it in Firefox and WebKit. In
+  Chromium the test has the browser leave it from outside, because
+  Playwright's Chromium hands the key to the page. The browsers that have no
+  full screen or refuse it are stand-ins. The simulated finger is Chromium's
+  alone, and no real phone has a part in it.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
