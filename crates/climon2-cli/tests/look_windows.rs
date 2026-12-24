@@ -19,8 +19,8 @@
 mod support;
 
 use climon2_test_term::{
-    AnsiColor, Color, HostModel, HostSettings, JobShape, Key, Modifiers, Options, Terminal,
-    controlled_pwsh, dialog, give_up, rerun_outside,
+    AnsiColor, Color, HostModel, HostSettings, JobShape, Key, Modifiers, Mouse, MouseButton,
+    Options, Terminal, controlled_pwsh, dialog, give_up, rerun_outside,
 };
 use std::{fs, path::PathBuf, process::Command};
 use support::{Home, Package, enter, wait};
@@ -56,10 +56,10 @@ while (-not (Test-Path "$Dir\finish")) {
 "#;
 
 /// A session program: it puts its console input in VT input mode alone, so
-/// what a terminal sends arrives as bytes, turns focus reporting on, says
-/// `FOCUSING`, and appends each byte it reads to `$Dir\$Name.read` as two
-/// hex digits and a space.
-const FOCUSED: &str = r#"param($Name, $Dir)
+/// what a terminal sends arrives as bytes, writes what `$Dir\$Name.start`
+/// holds, and appends each byte it reads to `$Dir\$Name.read` as two hex
+/// digits and a space.
+const READER: &str = r#"param($Name, $Dir)
 $signatures = '[DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int n);
 [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);
 [DllImport("kernel32.dll")] public static extern bool ReadFile(System.IntPtr h, byte[] b, uint n, out uint r, System.IntPtr o);'
@@ -69,7 +69,7 @@ $in = [Climon2.Console]::GetStdHandle(-10)
 # ENABLE_VIRTUAL_TERMINAL_INPUT, and nothing processed, echoed or by line.
 [void][Climon2.Console]::SetConsoleMode($in, 0x200)
 [Console]::Write("$([char]27)]7501;state=working$([char]27)\")
-[Console]::Write("$([char]27)[?1004hFOCUS" + "ING`r`n")
+[Console]::Write([IO.File]::ReadAllText("$Dir\$Name.start"))
 $buffer = [byte[]]::new(256)
 while ($true) {
     $read = 0
@@ -103,7 +103,7 @@ impl Look {
         fs::create_dir_all(look.work()).unwrap();
         fs::write(look.work().join("waiting.ps1"), WAITING).unwrap();
         fs::write(look.work().join("sized.ps1"), SIZED).unwrap();
-        fs::write(look.work().join("focused.ps1"), FOCUSED).unwrap();
+        fs::write(look.work().join("reader.ps1"), READER).unwrap();
         Some(look)
     }
 
@@ -169,6 +169,13 @@ impl Look {
         terminal
     }
 
+    /// Starts a kept session named `name` running [`READER`], which first
+    /// writes `start`, and returns its id.
+    fn reader(&self, name: &str, start: &str) -> String {
+        fs::write(self.work().join(format!("{name}.start")), start).unwrap();
+        self.kept(name, &[], "reader.ps1")
+    }
+
     /// The bytes the session `name`'s program has read, as it wrote them.
     fn read(&self, name: &str) -> String {
         fs::read_to_string(self.work().join(format!("{name}.read"))).unwrap_or_default()
@@ -197,7 +204,8 @@ impl Look {
     fn until(&self, terminal: &Terminal, what: &str, seen: impl Fn(&Terminal) -> bool) {
         if give_up::poll_for(|| seen(terminal).then_some(())).is_none() {
             let (screen, logs) = (terminal.screen(), self.home.logs());
-            panic!("no {what}:\n{screen}\nLOGS:\n{logs}");
+            let asked = terminal.host_requests();
+            panic!("no {what}:\n{screen}\nHOST REQUESTS: {asked:?}\nLOGS:\n{logs}");
         }
     }
 
@@ -519,7 +527,7 @@ fn drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole(model: HostM
     let Some(look) = Look::new() else {
         return;
     };
-    let id = look.kept("Alpha", &[], "focused.ps1");
+    let id = look.reader("Alpha", "\x1b[?1004hFOCUSING");
     let mut terminal = look.monitor(model, Options::default());
     look.until(&terminal, "controlled, focusing session", |terminal| {
         controlling(terminal) && terminal.screen().contains("FOCUSING")
@@ -553,5 +561,212 @@ fn drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole_under_window
 fn drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole_under_vs_code() {
     if !rerun_outside() {
         drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole(HostModel::VsCode);
+    }
+}
+
+/// What the reading session shows: two short lines and `READY`, under a
+/// short title, which leaves the band room for a notice.
+const TEXT: &str = "\x1b]2;text\x07\x1b[2J\x1b[Hone two\r\nthree four\r\nREADY";
+/// The notice a copy shows.
+const SENT: &str = "Sent to your terminal's clipboard";
+
+/// The host cell, row first, where `text` first shows under the band.
+fn cell_of(terminal: &Terminal, text: &str) -> Option<(usize, usize)> {
+    (1..usize::from(ROWS)).find_map(|row| {
+        let shown: Vec<String> = terminal.cells(row).into_iter().map(|c| c.text).collect();
+        let wanted: Vec<String> = text.chars().map(String::from).collect();
+        let at = shown
+            .windows(wanted.len())
+            .position(|cells| cells == wanted)?;
+        Some((row, at))
+    })
+}
+
+/// A monitor controlling a reading session named `Alpha` that wrote
+/// `start`, which ends in `READY`; with the session's id and the host cell
+/// of `READY`.
+fn reading(look: &Look, model: HostModel, start: &str) -> (Terminal, String, (usize, usize)) {
+    let id = look.reader("Alpha", start);
+    let terminal = look.monitor(model, Options::default());
+    look.until(&terminal, "controlled, ready session", |terminal| {
+        controlling(terminal) && cell_of(terminal, "READY").is_some()
+    });
+    let ready = cell_of(&terminal, "READY").unwrap();
+    (terminal, id, ready)
+}
+
+/// Every text the host was asked to put on its clipboard.
+fn stores(terminal: &Terminal) -> Vec<String> {
+    let requests = terminal.host_requests().into_iter();
+    let stored = requests.filter_map(|request| {
+        let text = request.strip_prefix("ClipboardStore(Clipboard, ")?;
+        Some(text.strip_suffix(')')?.to_owned())
+    });
+    stored.collect()
+}
+
+/// Presses the left button at host cell `from`, row first, drags to `to`
+/// and releases.
+fn drag(terminal: &mut Terminal, from: (usize, usize), to: (usize, usize)) {
+    let left = MouseButton::Left;
+    for (action, (row, column)) in [
+        (Mouse::Press(left), from),
+        (Mouse::Drag(left), to),
+        (Mouse::Release(left), to),
+    ] {
+        terminal.mouse(action, row, column).unwrap();
+    }
+}
+
+/// A right-click at host cell (`row`, `column`) as VS Code on Windows
+/// sends it with `clipboard` on the clipboard: the right button's press
+/// and the clipboard as one bracketed paste, then the release.
+fn pasting_right_click(terminal: &mut Terminal, (row, column): (usize, usize), clipboard: &str) {
+    let at = format!("{};{}", column + 1, row + 1);
+    terminal
+        .send(format!("\x1b[<2;{at}M\x1b[200~{clipboard}\x1b[201~"))
+        .unwrap();
+    terminal.send(format!("\x1b[<2;{at}m")).unwrap();
+}
+
+/// CLP-04 (Monitor, terminal-facing) on Windows: the monitor's mouse modes
+/// reach the host through ConPTY and its reports come back as console
+/// input, so a drag over a program that takes no mouse reports selects,
+/// and a right-click writes the text selection as exactly one OSC 52,
+/// which reaches the host. As VS Code on Windows sends a right-click, with
+/// the clipboard as a bracketed paste between the press and the release,
+/// the paste after a press that copied is dropped; a paste after the
+/// release, and one within a right-click that copied nothing, reach the
+/// session whole. Nothing else reaches the program.
+fn clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let (mut terminal, id, _) = reading(&look, model, TEXT);
+    let (row, column) = cell_of(&terminal, "two").unwrap();
+    drag(&mut terminal, (row, column), (row, column + 2));
+    let right = MouseButton::Right;
+    terminal
+        .mouse(Mouse::Press(right), row + 1, column)
+        .unwrap();
+    terminal
+        .mouse(Mouse::Release(right), row + 1, column)
+        .unwrap();
+    look.until(&terminal, "copy of the text selection", |terminal| {
+        stores(terminal) == ["two"] && terminal.screen().contains(SENT)
+    });
+
+    drag(&mut terminal, (row, column + 2), (row, column));
+    pasting_right_click(&mut terminal, (row + 1, column), "HOST");
+    look.until(&terminal, "second copy", |terminal| {
+        stores(terminal) == ["two", "two"]
+    });
+    terminal.paste("after").unwrap();
+    look.read_exactly(&terminal, "Alpha", b"after");
+    // Nothing is selected, so this right-click copies nothing.
+    pasting_right_click(&mut terminal, (row + 1, column), "plain");
+    look.read_exactly(&terminal, "Alpha", b"afterplain");
+    assert_eq!(stores(&terminal), ["two", "two"]);
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    look.kill(&id);
+}
+
+#[test]
+fn clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped_under_windows_terminal() {
+    if !rerun_outside() {
+        clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped(
+            HostModel::WindowsTerminal,
+        );
+    }
+}
+
+#[test]
+fn clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped_under_vs_code() {
+    if !rerun_outside() {
+        clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped(HostModel::VsCode);
+    }
+}
+
+/// CLP-04 (Monitor, terminal-facing) on Windows: a program in a session's
+/// own pseudoconsole that takes mouse reports gets every press over it,
+/// at its own cell, and the monitor selects nothing.
+fn clp_04_a_press_reaches_a_program_that_takes_the_mouse(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let (mut terminal, id, (row, column)) = reading(&look, model, "\x1b[?1000h\x1b[?1006hREADY");
+    // The third cell of the session's first row.
+    let left = MouseButton::Left;
+    terminal.mouse(Mouse::Press(left), row, column + 2).unwrap();
+    terminal
+        .mouse(Mouse::Release(left), row, column + 2)
+        .unwrap();
+    look.read_exactly(&terminal, "Alpha", b"\x1b[<0;3;1M\x1b[<0;3;1m");
+    assert_eq!(stores(&terminal), Vec::<String>::new());
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    look.kill(&id);
+}
+
+#[test]
+fn clp_04_a_press_reaches_a_program_that_takes_the_mouse_under_windows_terminal() {
+    if !rerun_outside() {
+        clp_04_a_press_reaches_a_program_that_takes_the_mouse(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn clp_04_a_press_reaches_a_program_that_takes_the_mouse_under_vs_code() {
+    if !rerun_outside() {
+        clp_04_a_press_reaches_a_program_that_takes_the_mouse(HostModel::VsCode);
+    }
+}
+
+/// CLP-05 (Monitor, terminal-facing) on Windows: in Snapshot mode a
+/// right-click with no text selection copies the whole screen as one
+/// OSC 52, which reaches the host through ConPTY; as VS Code on Windows
+/// sends that right-click, the paste within it is dropped and the mode
+/// stays on. A key meant for the session ends the mode and reaches the
+/// session, alone.
+fn clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let (mut terminal, id, (row, column)) = reading(&look, model, TEXT);
+    let snapshot = |terminal: &Terminal| terminal.row(0).contains("Snapshot");
+    look.palette(&mut terminal, "Toggle snapshot mode");
+    look.until(&terminal, "Snapshot mode", snapshot);
+    pasting_right_click(&mut terminal, (row, column), "HOST");
+    look.until(&terminal, "copy of the whole screen", |terminal| {
+        let stored = stores(terminal);
+        stored.len() == 1 && stored[0].contains("one two") && stored[0].contains("READY")
+    });
+    // A later frame still shows the mode: the palette opens and closes.
+    terminal.send("\x10").unwrap();
+    look.until(&terminal, "command palette", |terminal| {
+        dialog::palette(&terminal.screen()).is_some()
+    });
+    terminal.press(Key::Escape, Modifiers::NONE).unwrap();
+    terminal.type_text("Q").unwrap();
+    look.until(&terminal, "the mode's end", |terminal| !snapshot(terminal));
+    look.read_exactly(&terminal, "Alpha", b"Q");
+    assert_eq!(stores(&terminal).len(), 1);
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    look.kill(&id);
+}
+
+#[test]
+fn clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste_under_windows_terminal() {
+    if !rerun_outside() {
+        clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste_under_vs_code() {
+    if !rerun_outside() {
+        clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste(HostModel::VsCode);
     }
 }
