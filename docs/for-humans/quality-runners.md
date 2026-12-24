@@ -980,7 +980,7 @@ the mutator starts, under no timeout, and a mutant's own build makes only what
 that mutant changed. The log says how long each took:
 
 ```text
-Made the build of worker-0 warm: 1.8s to copy or clean, 104.6s to build.
+Made the build of worker-0 warm: 1.8s to copy or clean, 17.1s to build.
 ```
 
 When a stage ends, whether it passed, failed or timed out, the script ends
