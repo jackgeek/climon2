@@ -22,14 +22,16 @@ LAND
 #!/usr/bin/env bash
 args="$*"
 fix() { cat "$FIX/$1" 2>/dev/null; }
+# The Quality runs of a commit: of one branch when the call names it, else of all.
+runs() { if [ "$3" = --branch ]; then fix "$1-$2-$4"; else cat "$FIX/$1-$2-"* 2>/dev/null; fi; true; }
 act() { echo "$1" >> "$FIX/actions"; }
 case $args in
   "pr view "*) n=$3; [ -e "$FIX/unreadable-$n" ] && exit 1; fix "pr-$n" ;;
   "api repos/{owner}/{repo}/compare/main..."*) sha=${2#*...}; fix "behind-$sha" || echo 0 ;;
   "pr update-branch "*) [ -e "$FIX/conflict-$3" ] && exit 1; act "update $3" ;;
   "pr ready "*) act "ready $3" ;;
-  "run list --workflow quality.yml --commit "*"--event workflow_dispatch"*) fix "dispatched-$6" ;;
-  "run list --workflow quality.yml --commit "*) fix "runs-$6" ;;
+  "run list --workflow quality.yml --commit "*"--event workflow_dispatch"*) runs dispatched "$6" "${7:-}" "${8:-}" ;;
+  "run list --workflow quality.yml --commit "*) runs runs "$6" "${7:-}" "${8:-}" ;;
   "run view "*) fix "gated-$3" || echo 0 ;;
   "workflow run quality.yml --ref "*) act "dispatch $5 $7" ;;
   *) echo "fake gh: unexpected: $args" >&2; exit 1 ;;
@@ -50,8 +52,8 @@ MACOS
   # selected no gate.
   printf '11\taaa\ttrue\ttopic-a\n' > "$d/fix/pr-11"
   printf '12\tbbb\ttrue\ttopic-b\n' > "$d/fix/pr-12"
-  printf '5\tcompleted\n' > "$d/fix/runs-aaa"
-  printf '6\tcompleted\n' > "$d/fix/runs-bbb"
+  printf '5\tcompleted\n' > "$d/fix/runs-aaa-topic-a"
+  printf '6\tcompleted\n' > "$d/fix/runs-bbb-topic-b"
   echo "$d"
 }
 
@@ -80,7 +82,7 @@ check "the dispatch is recorded" $'11\taaa' "$(cat "$d/coord/merge-loop.dispatch
 printf '11\taaa\tfalse\ttopic-a\n' > "$d/fix/pr-11"
 run_loop "$d" --once
 check "until GitHub lists the dispatched run, nothing lands" "" "$acts"
-echo 7 > "$d/fix/dispatched-aaa"
+echo 7 > "$d/fix/dispatched-aaa-topic-a"
 run_loop "$d" --once
 check "then only the head is landed" "land --once 11" "$acts"
 
@@ -100,7 +102,7 @@ echo 2 > "$d/fix/gated-5"
 run_loop "$d" --once
 check "a ready head whose push run selected gates lands without a dispatch" "land --once 11" "$acts"
 
-printf '5\tin_progress\n' > "$d/fix/runs-aaa"
+printf '5\tin_progress\n' > "$d/fix/runs-aaa-topic-a"
 rm "$d/fix/gated-5"
 run_loop "$d" --once
 check "a Quality run still deciding is left to land.sh to wait on" "land --once 11" "$acts"
@@ -108,6 +110,18 @@ check "a Quality run still deciding is left to land.sh to wait on" "land --once 
 touch "$d/fix/unreadable-11"
 run_loop "$d" --once
 check "an unreadable head holds the queue" "" "$acts"
+rm -rf "$d"
+
+# #2201: a run of the same commit on another branch is not the head's own.
+d=$(setup)
+printf '11\taaa\tfalse\ttopic-a\n' > "$d/fix/pr-11"
+printf '8\tcompleted\n' > "$d/fix/runs-aaa-other"
+echo 2 > "$d/fix/gated-8"
+run_loop "$d" --once
+check "another branch's gated run does not spare the head its own" "dispatch topic-a changed_paths=true" "$acts"
+echo 9 > "$d/fix/dispatched-aaa-other"
+run_loop "$d" --once
+check "another branch's manual run is not the dispatched one" "" "$acts"
 rm -rf "$d"
 
 d=$(setup)
