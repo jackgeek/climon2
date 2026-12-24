@@ -167,12 +167,11 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         take_control(&mut monitor);
         monitor.wait_for_text("SECRETCONTENT").unwrap();
         relay.wait_for(&format!("│◆ {secret} "));
-        // A session selected before keeps its control in the background.
-        relay.wait_for(if printer_first {
-            "│2 served · ◇ 1 open · ◆ 1 controlled"
-        } else {
-            "│2 served · ◇ 0 open · ◆ 2 controlled"
-        });
+        // The other session is open and not controlled: one selected before
+        // was yielded as the monitor switched away (ADR 0019).
+        let other = relay.session().to_owned();
+        relay.wait_for(&format!("│◇ {other} "));
+        relay.wait_for("│2 served · ◇ 1 open · ◆ 1 controlled");
         assert!(!relay.screen().contains("SECRET"), "{}", relay.screen());
         assert!(!relay.rang(), "the relay rang");
 
