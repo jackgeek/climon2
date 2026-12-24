@@ -25,7 +25,7 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::Span,
 };
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 
 mod elements;
 
@@ -109,8 +109,17 @@ impl Settings {
     }
 }
 
-/// Whether `colorterm`, the `COLORTERM` environment variable, says the
-/// host takes 24-bit colour: `truecolor` or `24bit`.
+/// What the host says of its colours, as `COLORTERM` would, by the
+/// environment `variable`s. Windows Terminal draws 24-bit colour and does not
+/// set `COLORTERM`, so it is known by its own `WT_SESSION`; a `COLORTERM`
+/// that is set decides, also an empty one.
+pub(crate) fn colorterm(variable: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+    let windows_terminal = || variable("WT_SESSION").filter(|session| !session.is_empty());
+    variable("COLORTERM").or_else(|| windows_terminal().map(|_| "truecolor".into()))
+}
+
+/// Whether `colorterm`, as [`colorterm`] gives it, says the host takes 24-bit
+/// colour: `truecolor` or `24bit`.
 fn direct(colorterm: Option<&OsStr>) -> bool {
     colorterm.is_some_and(|value| value == "truecolor" || value == "24bit")
 }
@@ -1196,6 +1205,29 @@ pub(crate) mod tests {
         );
         let label = theme.label(SessionState::FailedExit, "Failed (exit 2)");
         assert_eq!(label, Span::styled(" Failed (exit 2) ", failed));
+    }
+
+    /// STA-09, CHR-11 (pure supplement, #1509): Windows Terminal, which sets
+    /// `WT_SESSION` and no `COLORTERM`, takes 24-bit colour; whatever
+    /// `COLORTERM` says stands, and no other variable counts.
+    #[test]
+    fn sta_09_windows_terminal_takes_24_bit_colour() {
+        for (set, wanted) in [
+            (&[("WT_SESSION", "8f1c")][..], true),
+            (&[("WT_SESSION", "8f1c"), ("COLORTERM", "")], false),
+            (&[("WT_SESSION", "8f1c"), ("COLORTERM", "256")], false),
+            (&[("COLORTERM", "24bit")], true),
+            (&[("WT_SESSION", "")], false),
+            (&[("WT_PROFILE_ID", "8f1c")], false),
+            (&[], false),
+        ] {
+            let said = super::colorterm(|name| {
+                let found = set.iter().find(|(each, _)| *each == name);
+                found.map(|(_, value)| value.into())
+            });
+            let settings = Settings::of(&TuiSettings::default(), (None, said.as_deref()));
+            assert_eq!(settings.direct, wanted, "{set:?}");
+        }
     }
 
     /// COLORTERM says the host takes 24-bit colour only as `truecolor` or

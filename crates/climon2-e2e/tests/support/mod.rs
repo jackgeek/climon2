@@ -31,6 +31,9 @@ pub mod recorder;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;
+/// Only the annotations editor's suites use it (#1496).
+#[allow(dead_code)]
+pub mod saves;
 /// Only the text selection and Snapshot mode suites use it (#1508).
 #[allow(dead_code)]
 pub mod selecting;

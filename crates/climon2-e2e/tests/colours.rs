@@ -530,13 +530,15 @@ fn live_label_on(
 /// STA-09 and SET-01 (Monitor, #1473): `Running`, and a live status whose
 /// settings give it `fill`, is green on its colour mixed 30% into the
 /// host's background, padding included, where the host answered both
-/// colours and `COLORTERM` says it takes 24-bit colour; without 24-bit
+/// colours and `COLORTERM` says it takes 24-bit colour, or it is Windows
+/// Terminal, which only sets `WT_SESSION` (#1509); without 24-bit
 /// colour or without the answers it is plain green; `inverted` wins over
 /// `fill`.
 #[test]
 fn sta_09_running_is_green_on_a_quiet_fill_where_the_host_allows() {
     let direct = "COLORTERM=truecolor";
     live_label_on(live_filled(false), FILL_HOST, direct, FILL);
+    live_label_on(live_filled(false), FILL_HOST, "WT_SESSION=8f1c", FILL);
     live_label_on(live_filled(false), FILL_HOST, "COLORTERM=", Color::Default);
     live_label_on(live_filled(false), &[], direct, Color::Default);
     live_label_on(

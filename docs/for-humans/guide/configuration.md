@@ -758,7 +758,8 @@ chip that names a remote session's machine (`machine`), the command palette
 above. `fill`
 draws the text on its colour mixed 30% into your terminal's background, a quiet
 fill, but only where the terminal answered the colour queries and takes 24-bit
-colour (`COLORTERM` is `truecolor` or `24bit`); `inverted` wins over it.
+colour (`COLORTERM` is `truecolor` or `24bit`, or it is not set and the
+terminal is Windows Terminal); `inverted` wins over it.
 `brighten` draws the cells on your terminal's background moved 22% toward its
 text colour, every character keeping its own colour, under the same conditions;
 `inverted` is ignored while it is drawn, and used where it cannot be. Both

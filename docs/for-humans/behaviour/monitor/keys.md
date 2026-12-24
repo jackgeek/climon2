@@ -1,6 +1,6 @@
 # Monitor commands, key modes, the palette and key bindings
 
-**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
+**Agreed specification, implemented**, from
 [Specify commands, key modes, the palette and the key bindings screen](https://github.com/jackgeek/climon2/issues/611),
 part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md); the full command table, default keys
@@ -15,11 +15,6 @@ renamed the annotations drawer the [annotations editor](annotations.md).
 amended it: one default key a command, areas and prefix `Tab`, a search on
 the key bindings screen, relay commands that open the links dialog from the
 palette, and a cue for keys that go nowhere.
-
-## Not built yet
-
-- **The `Ctrl+R: Revert field` cue** ([#1496](https://github.com/jackgeek/climon2/issues/1496)). Today `Ctrl+R` reverts the
-  field, with no cue on screen.
 
 ## Terms
 

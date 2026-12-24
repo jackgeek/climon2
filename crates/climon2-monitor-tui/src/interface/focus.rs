@@ -4,7 +4,7 @@
 //! plain `Tab` and `Shift+Tab` walk on from the drawer's list and from the
 //! editor's first and last fields.
 use super::*;
-use crate::annotations::{Editor, Leave, Part};
+use crate::annotations::{Editor, Leave, Part, Spot};
 use crate::drawer::{Asked, Entered};
 
 /// The part of the screen that has the keys, with no dialog open.
@@ -82,7 +82,7 @@ impl Interface {
     /// The open editor takes the keys from the drawer, on the field `stop`
     /// or the one it last had, for the session it shows.
     fn keys_to_editor(&mut self, stop: Option<Part>) {
-        let at = stop.map(|part| (part, None));
+        let at = stop.map(Spot::Field);
         if let Some((values, writable)) = self.editing()
             && let Some(editor) = &mut self.device.editor
         {

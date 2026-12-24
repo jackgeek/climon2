@@ -193,8 +193,8 @@ impl Interface {
         let bindings = KeyBindings::new(bindings, problem.clone(), search);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
-        let environment = |name| std::env::var_os(name);
-        let (no_color, colorterm) = (environment("NO_COLOR"), environment("COLORTERM"));
+        let environment = |name: &str| std::env::var_os(name);
+        let (no_color, colorterm) = (environment("NO_COLOR"), theme::colorterm(environment));
         let colours =
             theme::Settings::of(config.tui(), (no_color.as_deref(), colorterm.as_deref()));
         let widths = config.tui().session_drawer;
@@ -546,7 +546,7 @@ impl Interface {
         self.held_bells(now);
         let freezing = mem::take(&mut self.freezing);
         let titling = self.monitor.titling(now, &self.device);
-        let rows = self.monitor.rows();
+        let rows = self.previewed();
         let relays = self.monitor.relays();
         let slot = self.slot(now, &rows);
         let edited = self.edited(&rows);
@@ -606,6 +606,7 @@ impl Interface {
                     values: &edited.0,
                     message: edited.1.as_deref(),
                     label: edited.2.clone(),
+                    reverts: editor.reverts(&edited.0, monitor.annotatable(editor.id()).is_ok()),
                 }),
             freeze: None,
         };

@@ -30,6 +30,8 @@ const BRIGHT_BLACK: Color = Color::DarkGray;
 /// The heading, and its cells with the space before the label.
 const HEADING: &str = "Annotations";
 const LABEL_AT: u16 = 13;
+/// The cells between the label and the Revert cue, at the least.
+const CUE_GAP: u16 = 2;
 
 /// What the editor draws with besides itself.
 pub(crate) struct Look<'a> {
@@ -39,6 +41,8 @@ pub(crate) struct Look<'a> {
     pub(crate) label: &'a str,
     /// The message row's text, if any.
     pub(crate) message: Option<&'a str>,
+    /// The Revert cue's text, where the layout gives it a place.
+    pub(crate) cue: &'a str,
     pub(crate) theme: Theme,
     /// The drawers' tint without the session frame, if it can be made.
     pub(crate) tint: Option<Color>,
@@ -99,13 +103,7 @@ impl Editor {
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
         clear(look, layout, buffer);
-        if let Some(heading) = layout.heading {
-            let label = past(heading, LABEL_AT);
-            let colour = look.values.color.map(drawn);
-            let coloured = colour.map_or(Style::new(), |colour| look.theme.text(colour));
-            line(HEADING, heading, bold(true), buffer);
-            line(look.label, label, coloured.patch(bold(true)), buffer);
-        }
+        headed(look, layout, buffer);
         if let (Some(row), Some(message)) = (layout.message, look.message) {
             line(message, row, Style::new(), buffer);
         }
@@ -155,29 +153,17 @@ impl Editor {
     }
 
     /// The note's text, and its draft while it has the focus.
-    fn note_text<'a>(&'a self, values: &'a Annotations) -> (&'a str, Option<&'a Text>) {
+    pub(super) fn note_text<'a>(&'a self, values: &'a Annotations) -> (&'a str, Option<&'a Text>) {
         match &self.draft {
             Some(Draft::Note(note)) => (note.as_str(), Some(note)),
             _ => (values.note.as_ref().map_or("", |note| note.as_str()), None),
         }
     }
 
-    /// The first of the wrapped note's rows in view of `rows`, which
-    /// follows the cursor's `row`.
-    fn scrolled(&self, row: usize, rows: usize) -> usize {
-        let top = self
-            .note_top
-            .get()
-            .min(row)
-            .max((row + 1).saturating_sub(rows));
-        self.note_top.set(top);
-        top
-    }
-
-    /// The note, wrapped to its field: its rows from the first in view,
-    /// which follows the cursor while it has the focus, and its scroll bar
-    /// down the column after the field. The cursor past a full row's last
-    /// cell is in the space before the bracket.
+    /// The note, wrapped to its field: its rows from the first in view
+    /// ([`Editor::scrolled`]), and its scroll bar down the column after the
+    /// field. The cursor past a full row's last cell is in the space before
+    /// the bracket; out of view it does not show.
     fn note(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Note)?;
         let style = bracket(look.theme, self.focused() == Some(Part::Note));
@@ -188,8 +174,8 @@ impl Editor {
         let (text, focused) = self.note_text(look.values);
         let rows = wrap::rows(text, width);
         let at = focused.map(|note| note.place(&rows));
-        let row = at.map_or(0, |(row, _)| row);
-        let top = self.scrolled(row, usize::from(inside.height));
+        let row = at.map(|(row, _)| row);
+        let top = self.scrolled(row, rows.len());
         let scrolled = Scrolled {
             total: rows.len(),
             shown: inside.height.into(),
@@ -205,13 +191,38 @@ impl Editor {
             let shown = wrap::drawn(&text[shown.clone()]);
             buffer.set_stringn(inside.x, y, shown, width, Style::new());
         }
-        let cells = u16::try_from(at?.1).unwrap_or(u16::MAX);
-        Some(HostCursor {
-            column: inside.x + cells.min(inside.width),
-            row: inside.y + (row - top) as u16,
-            style: 0,
-        })
+        at.and_then(|at| in_view(at, top, inside))
     }
+}
+
+/// The cursor at row `row` and cell `cells` of the note, whose rows show in
+/// `inside` from `top`; none out of view.
+fn in_view((row, cells): (usize, usize), top: usize, inside: Rect) -> Option<HostCursor> {
+    let shown = row.checked_sub(top)?;
+    let y = (inside.top()..inside.bottom()).nth(shown)?;
+    let cells = u16::try_from(cells).unwrap_or(u16::MAX);
+    Some(HostCursor {
+        column: inside.x + cells.min(inside.width),
+        row: y,
+        style: 0,
+    })
+}
+
+/// Draws the heading row, if there is one: the label, cut short of the
+/// Revert cue while that shows.
+fn headed(look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) {
+    let Some(heading) = layout.heading else {
+        return;
+    };
+    let colour = look.values.color.map(drawn);
+    let coloured = colour.map_or(Style::new(), |colour| look.theme.text(colour));
+    let mut label = past(heading, LABEL_AT);
+    if let Some(cue) = layout.cue {
+        label.width = cue.x.saturating_sub(label.x + CUE_GAP);
+        line(look.cue, cue, Style::new(), buffer);
+    }
+    line(HEADING, heading, bold(true), buffer);
+    line(look.label, label, coloured.patch(bold(true)), buffer);
 }
 
 /// Draws the picker's choice `index` in its cells `area`: `█` in its colour,
@@ -340,6 +351,7 @@ mod tests {
             values,
             label: "api • vim",
             message,
+            cue: "",
             theme: Theme::new(None),
             tint: None,
             track: Color::DarkGray,
@@ -432,6 +444,88 @@ mod tests {
         assert_eq!(none(19, 14), (Color::Reset, bold));
     }
 
+    /// ANN-02 (pure supplement, #1496): the Revert cue ends the heading row,
+    /// plain, over the note's last bracket, and a long label is cut two
+    /// cells short of it, or at the row's end without one; the compact form
+    /// draws none.
+    #[test]
+    fn ann_02_the_revert_cue_ends_the_heading_row() {
+        let values = values("api", "", Some(Colour::Red));
+        let editor = opened(Part::Name, &values);
+        let heading = |cols, label: &str, cued: bool| {
+            let shown = Shown {
+                message: false,
+                focus: Part::Name,
+                tint: false,
+            };
+            let look = Look {
+                values: &values,
+                label,
+                message: None,
+                cue: "Ctrl+R: Revert field",
+                theme: Theme::new(None),
+                tint: None,
+                track: Color::DarkGray,
+            };
+            let layout = Layout::new((cols, 20), 4, true, shown);
+            let layout = [layout, layout.cued(20)][usize::from(cued)];
+            let mut buffer = Buffer::empty(Rect::new(0, 0, cols, 20));
+            editor.render(&look, &layout, &mut buffer);
+            (rows(&buffer, 14).swap_remove(0), buffer[(50, 14)].clone())
+        };
+        let (row, cell) = heading(70, "api • vim", true);
+        let gap = " ".repeat(21);
+        assert_eq!(
+            row,
+            format!("      Annotations  api • vim{gap}Ctrl+R: Revert field")
+        );
+        assert_eq!((cell.fg, cell.modifier), (Color::Reset, Modifier::empty()));
+        let long = "n".repeat(64);
+        let cut = format!("{}…", "n".repeat(27));
+        let (row, _) = heading(70, &long, true);
+        assert_eq!(
+            row,
+            format!("      Annotations  {cut}  Ctrl+R: Revert field")
+        );
+        let (row, _) = heading(70, &long, false);
+        assert!(row.ends_with(&format!("{}…", "n".repeat(50))), "{row}");
+        assert!(!heading(60, "api", true).0.contains("Revert"));
+    }
+
+    /// ANN-04 (pure supplement, #1496): the note the wheel moved away from
+    /// its cursor, above it or below, shows no cursor, and one at the edge
+    /// of the rows in view still does.
+    #[test]
+    fn ann_04_a_cursor_the_wheel_left_out_of_view_does_not_show() {
+        let values = values("", "1\n2\n3\n4\n5\n6", None);
+        let mut editor = opened(Part::Note, &values);
+        let shown = |editor: &Editor| {
+            let (_, buffer, cursor) = drawn_on((70, 20), editor, (&values, None), true);
+            (buffer[(34, 16)].symbol().to_owned(), cursor)
+        };
+        assert_eq!(shown(&editor), ("3".to_owned(), at(35, 19)));
+        editor.wheel(-1, &values);
+        assert_eq!(shown(&editor), ("2".to_owned(), None));
+        editor.key(Press::Up, &values, true);
+        assert_eq!(shown(&editor), ("2".to_owned(), at(35, 19)));
+        for _ in 0..3 {
+            editor.key(Press::Up, &values, true);
+        }
+        assert_eq!(shown(&editor), ("2".to_owned(), at(35, 16)));
+        editor.wheel(1, &values);
+        assert_eq!(shown(&editor), ("3".to_owned(), None));
+    }
+
+    /// ANN-02 (pure supplement, #1496): however many cells of spaces its row
+    /// ends in, the note's cursor goes no further than the cell after them.
+    #[test]
+    fn ann_02_the_notes_cursor_stays_before_the_bracket() {
+        let inside = Rect::new(30, 16, 9, 4);
+        for (cells, column) in [(8, 38), (9, 39), (12, 39)] {
+            assert_eq!(in_view((2, cells), 1, inside), at(column, 17));
+        }
+    }
+
     /// ANN-02 (pure supplement, #1493): where the full form does not fit
     /// each field is beside its label, the colour's name after the name
     /// field while all of it fits; under no session frame the rows are on
@@ -475,6 +569,7 @@ mod tests {
             values: &values,
             label: "",
             message: None,
+            cue: "",
             theme: Theme::new(None),
             tint: Some(Color::Blue),
             track: Color::DarkGray,

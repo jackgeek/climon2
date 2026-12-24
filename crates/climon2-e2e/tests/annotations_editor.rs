@@ -3,9 +3,7 @@
 //! product, against real daemons: Ctrl+R, Ctrl+U and prefix+n open it
 //! under the session, which it resizes (#1493), on their field; a colour is saved the moment
 //! it is chosen (#1203), and the name and note when the focus leaves them
-//! and when the editor closes, and another monitor sees it at once; a change
-//! from another monitor to the focused name or note keeps the draft and says
-//! so; and a host too small refuses, or closes, the editor with a `Host too
+//! and when the editor closes, and another monitor sees it at once; and a host too small refuses, or closes, the editor with a `Host too
 //! small` toast. Nothing here needs a test hook, so every test also runs
 //! against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -15,7 +13,7 @@ mod support;
 
 use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up, look};
 use std::{fs, process::Stdio};
-use support::{NO_TIPS, Package, scripted_to, sized, sizes};
+use support::{NO_TIPS, Package, saves::Saves, scripted_to, sized, sizes};
 
 const ROWS: u16 = 30;
 /// Escape, then a focus-in report, so the monitor need not wait for a byte
@@ -40,13 +38,13 @@ fn configure(package: &Package) {
 
 /// A kept session titled `title`, held at Running, that appends every
 /// byte it receives to `$HOME/<title>.got` and its sizes to
-/// `$HOME/<title>.sizes`. It ends once `$HOME/finish` exists.
-fn session(package: &Package, title: &str) {
-    session_with(package, title, &[]);
+/// `$HOME/<title>.sizes`. It ends once `$HOME/finish` exists. Gives its ID.
+fn session(package: &Package, title: &str) -> String {
+    session_with(package, title, &[])
 }
 
 /// Like [`session`], started with `options` of `c2 exec`.
-fn session_with(package: &Package, title: &str, options: &[&str]) {
+fn session_with(package: &Package, title: &str, options: &[&str]) -> String {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & p=; \
@@ -58,6 +56,7 @@ fn session_with(package: &Package, title: &str, options: &[&str]) {
     let args = [&["exec"], options, &command].concat();
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// `c2 monitor` on its own host, `rows` by [`COLS`].
@@ -107,9 +106,14 @@ fn edited(screen: &str, row: usize) -> &str {
         .unwrap_or_default()
 }
 
-/// Whether the editor is open with `label` in its heading.
+/// Whether the editor is open with `label` in its heading, which may end in
+/// the Revert cue.
 fn editing(screen: &str, label: &str) -> bool {
-    edited(screen, 0).trim_end() == format!("  Annotations  {label}")
+    let heading = edited(screen, 0).trim_end();
+    let heading = heading
+        .strip_suffix("Ctrl+R: Revert field")
+        .unwrap_or(heading);
+    heading.trim_end() == format!("  Annotations  {label}")
 }
 
 /// Whether the name field holds `name`.
@@ -560,8 +564,8 @@ fn chosen(screen: &str, colour: &str) -> bool {
 /// ANN-03 and ANN-07 (Monitor, #1203, #1210): with the picker focused on two
 /// monitors, each choice on the first, by key past either end of both rows
 /// and between them, and by a click on a swatch of each row, is saved at
-/// once: the second's picker moves to it in place, with no `Changed on
-/// another monitor`, while the first is still in its picker. Revert field saves the colour the first's picker got the
+/// once: the second's picker moves to it in place, with no
+/// message, while the first is still in its picker. Revert field saves the colour the first's picker got the
 /// focus with; Enter and Escape change nothing more.
 #[test]
 fn ann_03_each_colour_chosen_is_saved_at_once() {
@@ -581,7 +585,8 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
     let both = |first: &Terminal, second: &Terminal, colour: &str| {
         for terminal in [first, second] {
             shows(terminal, colour, |screen| chosen(screen, colour));
-            assert!(!terminal.screen().contains("Changed on another monitor"));
+            let screen = terminal.screen();
+            assert!(row(&screen, 24).starts_with("  Annotations"), "{screen}");
         }
     };
     for (key, colour) in [
@@ -620,45 +625,6 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
             terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red)
         });
     }
-    exited(second);
-    exited(first);
-    finished(&package);
-}
-
-/// ANN-07 (Monitor, #861): while one monitor edits the name, another
-/// renames the session: the first keeps its draft and says `Changed on
-/// another monitor`; Ctrl+R then restores the new name; a colour changed
-/// elsewhere meanwhile shows in place without a message.
-#[test]
-fn ann_07_a_change_elsewhere_keeps_the_draft() {
-    let package = Package::new();
-    configure(&package);
-    session(&package, "shared");
-    let mut first = monitor(&package, ROWS);
-    started(&first, "shared");
-    let mut second = monitor(&package, ROWS);
-    started(&second, "shared");
-    first.send("\x12").unwrap();
-    first.send("mine").unwrap();
-    shows(&first, "the draft", |screen| named(screen, "mine"));
-    second.send("\x12").unwrap();
-    second.send(format!("theirs{ESCAPE}")).unwrap();
-    shows(&second, "renamed", |screen| {
-        labelled(screen, "theirs • shared")
-    });
-    shows(&first, "the conflict", |screen| {
-        named(screen, "mine") && screen.contains("Changed on another monitor")
-    });
-    second.send(format!("\x15\x1b[C\x1b[C{ESCAPE}")).unwrap();
-    shows(&first, "red in place", |screen| chosen(screen, "red"));
-    first.send("\x12").unwrap();
-    shows(&first, "the new name restored", |screen| {
-        named(screen, "theirs") && !screen.contains("Changed on another monitor")
-    });
-    first.send(ESCAPE).unwrap();
-    shows(&first, "closed", |screen| {
-        labelled(screen, "theirs • shared")
-    });
     exited(second);
     exited(first);
     finished(&package);
@@ -809,16 +775,17 @@ fn ann_08_an_ended_session_is_read_only() {
 
 /// ANN-02 and CHR-04 (Monitor, #1493): beside the small sessions drawer the
 /// editor starts at its edge, and the drawer still runs to the bottom of
-/// the host. A key past the name's limit shows its message on a row of its
+/// the host. A colour that is not saved shows its message on a row of its
 /// own, which takes a row more from the session, and the next key gives it
-/// back. A long note wraps in the note's four rows, which never grow, and
+/// back. The Revert cue cuts a long label short. A long note wraps in the note's four rows, which never grow, and
 /// scrolls to the cursor. "Hide all drawers" does nothing while the editor
 /// is open. Closing gives the session its rows back.
 #[test]
 fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
     let package = Package::new();
     configure(&package);
-    session(&package, "beside");
+    let saves = Saves::of(&package, &session(&package, "beside"));
+    saves.refuse("color", "invalid_argument");
     let mut terminal = monitor(&package, ROWS);
     started(&terminal, "beside");
     terminal.send("\x13\x1b\x1b[I").unwrap();
@@ -833,32 +800,38 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
     };
     let opens = |screen: &str, top: usize, label: &str| {
         beside(screen, top - 1).starts_with("▀▀▀▀")
-            && beside(screen, top).trim_end() == format!("  Annotations  {label}")
+            && beside(screen, top).starts_with(&format!("  Annotations  {label}"))
             && beside(screen, top + 2).starts_with("  [ ")
     };
     shows(&terminal, "the editor beside the drawer", |screen| {
         opens(screen, 24, "beside")
     });
     sized(&package, "beside", ROWS - 5 - 6, cols);
-    terminal.send("n".repeat(65)).unwrap();
+    let name = "n".repeat(63);
+    terminal.send(format!("{name}\t")).unwrap();
+    let saved = format!("{name} • beside");
+    shows(&terminal, "the name saved", |screen| {
+        opens(screen, 24, &saved)
+    });
+    terminal.send("\x1b[C").unwrap();
     shows(&terminal, "the message on its own row", |screen| {
-        opens(screen, 23, "beside")
-            && beside(screen, 29).starts_with("  Names are at most 64 characters")
+        opens(screen, 23, &saved) && beside(screen, 29).starts_with("  Colour not saved: ")
     });
     sized(&package, "beside", ROWS - 5 - 7, cols);
-    terminal.send("\x7f").unwrap();
+    terminal.send("\x12").unwrap();
     shows(&terminal, "the message gone", |screen| {
-        opens(screen, 24, "beside") && !screen.contains("Names are at most")
+        opens(screen, 24, &saved) && !screen.contains("not saved")
     });
     sized(&package, "beside", ROWS - 5 - 6, cols);
-    // Ctrl+O, then on to the note: the drawers stay. Leaving the name
-    // saves it, so the heading ends up naming the session by it.
-    terminal.send("\x0f\t\r").unwrap();
+    // Ctrl+O, then on to the note: the drawers stay.
+    terminal.send("\x0f\r").unwrap();
     let words: Vec<String> = (10..80).map(|word| format!("word{word}")).collect();
     terminal.send(words.join(" ")).unwrap();
-    let saved = format!("{} • beside", "n".repeat(63));
+    // The label starts 15 cells beside the drawer, and the cue ends over the
+    // note's bracket, the last cell but one.
+    let cut = format!("{}…  Ctrl+R: Revert field", "n".repeat(51));
     shows(&terminal, "the end of the note", |screen| {
-        opens(screen, 24, &saved)
+        opens(screen, 24, &cut)
             && !screen.contains("word10 ")
             && beside(screen, 29).contains("word79 ")
             && !screen.lines().next().unwrap_or_default().trim().is_empty()
@@ -876,6 +849,7 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
     assert_eq!(sizes(&package, "beside")[before..], rows, "once a change");
     assert!(got(&package, "beside").is_empty(), "nothing reached it");
     exited(terminal);
+    drop(saves);
     finished(&package);
 }
 
