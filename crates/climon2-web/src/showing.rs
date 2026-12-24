@@ -193,10 +193,10 @@ impl Slot {
     /// restoration, then what follows it.
     fn next(&mut self, room: usize) -> Option<Said> {
         self.show.take().or_else(|| {
-            let waiting = if self.restoration.bytes > 0 {
-                &mut self.restoration
-            } else {
+            let waiting = if self.restoration.messages.is_empty() {
                 &mut self.live
+            } else {
+                &mut self.restoration
             };
             waiting.pop(room).map(Said::Bytes)
         })
