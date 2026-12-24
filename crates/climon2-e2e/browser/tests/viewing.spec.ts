@@ -57,13 +57,16 @@ class Viewed {
     await this.program.gets(this.got);
   }
 
-  /** The program asks for attention, and the page hears of it. */
-  async raises(): Promise<void> {
+  /** The program asks for attention, and the page hears of it. Whether that is news, which has a toast: attention that nobody acknowledged goes on. */
+  async raises(): Promise<boolean> {
+    const news = this.frames.states[this.program.session] !== "needs_attention";
     // Another state than the last, as one that is reported again is no news.
     this.times += 1;
     const state = this.times % 2 ? "idle" : "done";
+    this.frames.toasted = undefined;
     await this.program.writes(`\x1b]7501;state=${state}\x1b\\`);
     await this.stands("needs_attention");
+    return news;
   }
 
   /** The session's status is `state`, now and once its program has written once more. */
@@ -78,10 +81,17 @@ class Viewed {
     await expect(page.locator("#take-control")).toBeHidden();
   }
 
+  /** What the page did with the toast of what was just raised. */
+  async toasted(): Promise<string | undefined> {
+    await expect.poll(() => this.frames.toasted).toBeDefined();
+    return this.frames.toasted;
+  }
+
   /** The toast that shows is dismissed, which acknowledges nothing. */
   async dismisses(): Promise<void> {
     const { page, frames, program } = this;
     const before = frames.states[program.session];
+    await expect(page.locator("#toast")).toBeVisible();
     const text = await page.locator("#toast-rest").textContent();
     await page.locator("#toast-dismiss").click();
     await expect(page.locator("#toast-rest")).not.toHaveText(text as string);
@@ -92,20 +102,27 @@ class Viewed {
   async without(leaves: () => Promise<unknown>, comes: () => Promise<unknown>, acknowledges: boolean): Promise<void> {
     await leaves();
     await this.gets(UNFOCUSED);
-    await this.raises();
+    const news = await this.raises();
     // The attention has a toast, which would be in the way of the session too.
-    // A page that cannot be seen shows it once it can.
-    const seen = this.frames.visible;
-    if (seen) {
+    // A page that cannot be seen shows it once it can, and one whose controls
+    // leave it no room once they do.
+    const shown = news && this.frames.visible && (await this.toasted()) === "toast_shown";
+    if (shown) {
       await this.dismisses();
     }
     const before = this.frames.requests.length;
     await comes();
-    if (!seen) {
+    const late = news && !shown;
+    if (late) {
       await this.dismisses();
+    } else {
+      await this.gets(FOCUSED);
     }
-    await this.gets(FOCUSED);
     await this.stands(acknowledges ? "acknowledged" : "needs_attention");
+    if (late) {
+      // The web monitor heard that the page has room for the toast before it had the page show it, so the session may have been viewed for a moment.
+      await this.follows();
+    }
     const sent = acknowledges ? ["session_acknowledge"] : [];
     expect(this.frames.requests.slice(before)).toEqual(sent);
   }
@@ -217,9 +234,8 @@ test("WSEL-07: a panel, the sidebar, a hidden tab, scrolling back and a notice e
       await other.writes("\x1b]7501;state=idle\x1b\\");
       await expect(page.locator("#toast-rest")).toHaveText("Quartz");
     };
-    // Dismissed, it leaves the place to the toast of the session itself, whose three seconds pass.
     const waits = async () => {
-      await expect(page.locator("#toast-rest")).toHaveText("Fixture");
+      await expect(page.locator("#toast-rest")).toHaveText("Quartz");
       await clocks.advance(3000);
       await expect(page.locator("#toast")).toBeHidden();
     };
@@ -273,6 +289,9 @@ test("WSEL-02 and WSEL-07: on the take control screen nothing but its button tak
   await page.bringToFront();
   await page.keyboard.press("Escape");
   await expect(page.locator("#list")).toBeHidden();
+  // The other page views the session, so that the toast is for this one alone, where it would be in the way.
+  await page.locator("#toast-dismiss").click();
+  await expect(page.locator("#toast")).toBeHidden();
   const [requests, pictures, typed] = [frames.requests.length, theirs.shows.length, frames.typed.length];
   for (const not of ["visible", "focused"] as const) {
     await finds(page, not);

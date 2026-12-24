@@ -223,21 +223,28 @@ mod tests {
         assert_eq!(viewed(&views)[1], Some(beta));
     }
 
-    /// Enter in a view dismisses only what covers its own session there.
+    /// Enter in a view dismisses what covers its own session there and, in
+    /// every view, a toast about the session it goes to, which that view
+    /// may not be shown (#1137). It leaves any other.
     #[test]
-    fn enter_leaves_a_toast_that_covers_nothing_there() {
+    fn enter_dismisses_the_toast_of_its_session_and_leaves_another_that_covers_nothing() {
         let mut views = two(Returning::Retake);
         let [alpha, beta] = views.viewing();
-        views.views.views[0].covers.set(true);
         views.needs_attention(&beta, 1);
         views.at(0);
-        assert_eq!(views.toasts(), [ATTENTION, None]);
-        views.act(1, Action::Choose(Choice::Select(beta)));
+        assert_eq!(views.toasts(), [ATTENTION, None], "its holder views it");
+        views.act(0, Action::Choose(Choice::Select(alpha.clone())));
         views.at(0);
-        assert_eq!(views.toasts(), [ATTENTION, None]);
-        views.act(0, Action::Choose(Choice::Select(alpha)));
+        assert_eq!(views.toasts(), [ATTENTION, None], "about another");
+        views.act(1, Action::Choose(Choice::Select(beta.clone())));
         views.at(0);
         assert_eq!(views.toasts(), [None; 2]);
+        views.needs_attention(&beta, 2);
+        views.at(0);
+        views.views.views[0].covers.set(true);
+        views.act(0, Action::Choose(Choice::Select(alpha)));
+        views.at(0);
+        assert_eq!(views.toasts(), [None; 2], "in the way");
     }
 
     /// WTOAST-03 (Library): an announcement interrupts in the views it

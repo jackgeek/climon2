@@ -27,6 +27,8 @@ export class Frames {
   scrolled: boolean | undefined;
   /** The type of each request about a session that the page sent, in order. */
   readonly requests: string[] = [];
+  /** What the page last answered for a toast. */
+  toasted: string | undefined;
   /** The status of each session that the page was told of, by its session reference. */
   readonly states: Record<string, string> = {};
   /** The latest acknowledgement: how many bytes of which `show` are drawn. */
@@ -54,6 +56,9 @@ export class Frames {
     }
     if (type === "ack") {
       this.acknowledged = { restoration, bytes };
+    }
+    if (type.startsWith("toast_")) {
+      this.toasted = type;
     }
     if (type.startsWith("session_")) {
       this.requests.push(type);

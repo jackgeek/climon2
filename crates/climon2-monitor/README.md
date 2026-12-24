@@ -2269,6 +2269,10 @@ What a consumer does for each view:
 - **Dismissed.** `act_for(holder, …Toasting::Dismiss…)`. It is about whichever
   toast shows now, so a consumer that hears of a dismissal late first compares
   `toast_for`.
+- **Its session chosen.** Nothing: choosing or jumping to the session of the
+  toast that shows clears it in every view, whichever view did that (#1137).
+  A toast that covers the canvas of the session a view goes to is cleared as
+  well, whatever it is about, as in the terminal interface.
 - **No room any more.** `act_for(holder, …Toasting::Requeue…)`, for a view that
   is hidden or no longer answers too. The toast goes back to the queue once no
   view it is for has room. Until some view shows its title a toast has no end,

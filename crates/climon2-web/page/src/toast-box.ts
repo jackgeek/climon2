@@ -102,12 +102,14 @@ export class ToastBox implements Draws {
     // clear of an on-screen keyboard, and from the page's otherwise.
     const { left, top, width, height } = box.getBoundingClientRect();
     const at = spot(room, { width, height }, this.taken());
-    box.hidden = !at;
-    if (at) {
-      box.style.left = `${at.left - left}px`;
-      box.style.top = `${at.top - top}px`;
+    if (!at) {
+      // One that waits is written nowhere on the page.
+      this.hides();
+      return false;
     }
-    return at !== undefined;
+    box.style.left = `${at.left - left}px`;
+    box.style.top = `${at.top - top}px`;
+    return true;
   }
 
   hides(): void {

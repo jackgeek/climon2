@@ -435,7 +435,7 @@ mod tests {
     /// Selects `last`, and asks for control of it while its row is
     /// connected, as Enter does.
     fn selects(monitor: &mut Monitor, last: u8) {
-        monitor.choose(HolderId::SOLE, &remote(last));
+        monitor.choose(HolderId::SOLE, &remote(last), Instant::now());
         if monitor.registry.connected(&remote(last)) {
             monitor.acquire(&remote(last), &Viewing);
         }
@@ -595,7 +595,7 @@ mod tests {
             let holder = monitor.join(Returning::Retake);
             advertises(&mut monitor);
             opens(&mut monitor, 1);
-            monitor.choose(holder, &remote(1));
+            monitor.choose(holder, &remote(1), Instant::now());
             if controlled {
                 granted(&mut monitor, 1);
             }

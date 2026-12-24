@@ -158,6 +158,15 @@ impl Toasts {
         }
     }
 
+    /// The user of some view chose the session `id`: the shown toast goes in
+    /// every view if it is about that one, shown in that view or not.
+    pub(crate) fn chosen(&mut self, id: &SessionAt, now: Instant) {
+        let about = self.shown.as_ref().map(|shown| &shown.content.session);
+        if about == Some(&Some(id.clone())) {
+            self.dismiss(now);
+        }
+    }
+
     /// `view` has no room for the shown toast any more: once no view has,
     /// it goes back to the queue ([`Toasts::requeue`]).
     pub(crate) fn requeue_in(&mut self, view: HolderId, now: Instant) {

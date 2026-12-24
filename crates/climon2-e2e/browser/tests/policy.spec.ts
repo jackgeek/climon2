@@ -392,7 +392,7 @@ test("WREQ-17 a violation is reported on the page's connection and shown nowhere
   // The web view shows nothing of it.
   expect(await page.locator("body").innerText()).toBe(before);
   await expect(page.locator("#error")).toBeEmpty();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
 
   // The repeated one is a number, which leaves when the web monitor's
   // minute is over, whether or not the page is still connected then.

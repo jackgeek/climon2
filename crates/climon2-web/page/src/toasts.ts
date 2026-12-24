@@ -18,7 +18,7 @@ export type Answer = "toast_shown" | "toast_blocked" | "toast_dismissed";
 
 /** What puts a toast on the page. */
 export type Draws = {
-  /** Shows `toast` in a clear spot. Whether there is one: without, it is not seen. */
+  /** Shows `toast` in a clear spot. Whether there is one: without, nothing of it is on the page. */
   shows(toast: Toast): boolean;
   /** Shows none. */
   hides(): void;
