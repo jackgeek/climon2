@@ -80,7 +80,7 @@ impl Holders {
         Self {
             records: BTreeMap::from([(HolderId::SOLE, sole)]),
             next: 1,
-            hands: 0,
+            hands: u64::default(),
             joining: Holder::new(Returning::TakeControl, Reacquire::default()),
         }
     }
