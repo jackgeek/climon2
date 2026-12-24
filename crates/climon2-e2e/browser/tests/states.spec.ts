@@ -56,7 +56,7 @@ interface State {
 
 const session = (status: string, state = "idle") => sessions([row("1", { title: "vim", status, state })]);
 const listed = session("Idle");
-const none = sessions([]);
+const none = { ...sessions([]), gone: ["1"] };
 
 const STATES: State[] = [
   {
@@ -203,7 +203,7 @@ async function places(page: Page, { name, place, buttons = [] }: State): Promise
 }
 
 test("WSEL-10: each state shows its agreed words and controls in the wide layout @all", async ({ page, web }) => {
-  await fed(page, web, [PREFERENCES, ...STATES[0].told]);
+  await fed(page, web, [...STATES[0].told, PREFERENCES]);
   await resizeWindow(page, WIDE.width, WIDE.height);
   for (const state of STATES) {
     await tell(page, state.told);
@@ -217,7 +217,7 @@ test("WSEL-10: each state shows its agreed words and controls in the wide layout
 
 test("WSEL-10: each state shows its agreed words and controls in the phone layout @all", async ({ page, web }) => {
   await page.setViewportSize(PHONE);
-  await fed(page, web, [PREFERENCES, ...STATES[0].told]);
+  await fed(page, web, [...STATES[0].told, PREFERENCES]);
   // The page opens on the sessions list, which lies over most of the session's place.
   await expect(page.locator("#search")).toBeVisible();
   for (const [told, says] of [
@@ -252,7 +252,7 @@ test("WSEL-10: each state shows its agreed words and controls in the phone layou
 test("WSEL-10: in every state the keyboard reaches the session list and the state's own button, and types into no session @all", async ({ page, web }) => {
   for (const size of [WIDE, PHONE]) {
     await page.setViewportSize(size);
-    await fed(page, web, [PREFERENCES, ...STATES[0].told]);
+    await fed(page, web, [...STATES[0].told, PREFERENCES]);
     for (const state of STATES) {
       const { name, told, buttons = [] } = state;
       await tell(page, told);
@@ -309,7 +309,8 @@ test("WSEL-10: no button of the page stops the web monitor, in name or in what i
         // One that asks for the page anew, or signs it out, ends this page and nothing else.
         const [id, name] = await button.evaluate((button) => [
           button.id,
-          button.getAttribute("aria-label") ?? (button.textContent as string),
+          // A row's button has its session's own texts.
+          button.closest("li") ? "" : (button.getAttribute("aria-label") ?? (button.textContent as string)),
         ]);
         names.add(name);
         if (!["lost-reload", "browser-forget"].includes(id)) {
@@ -359,6 +360,28 @@ async function cannotDraw(page: Page): Promise<void> {
   }
 }
 
+/**
+ * Has the browser of `page` tell the page of an error in a timer or a frame,
+ * as a browser does, from the next page it loads on. The test's clock runs
+ * both itself, and would keep the error for the test.
+ */
+async function tells(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const told =
+      (run: (...given: unknown[]) => void) =>
+      (...given: unknown[]) => {
+        try {
+          run(...given);
+        } catch (error) {
+          reportError(error);
+        }
+      };
+    const [timer, frame] = [window.setTimeout, window.requestAnimationFrame];
+    window.setTimeout = ((run: () => void, ...rest: number[]) => timer(told(run), ...rest)) as never;
+    window.requestAnimationFrame = (run) => frame(told(run as () => void));
+  });
+}
+
 /** Takes from the browser of `page` what its script puts rows into the document with. */
 function breaks(page: Page): Promise<void> {
   return page.evaluate(() => {
@@ -377,6 +400,7 @@ async function fails(page: Page, clocks: Clocks): Promise<void> {
 }
 
 test("WSEL-10: a page that cannot draw says so and offers Reload, and neither the web monitor nor another page is affected @all", async ({ page, context, web, clocks, used }) => {
+  await tells(page);
   const first = await shown(page, web, clocks, used);
   const other = await context.newPage();
   await other.goto(web.address);
@@ -430,7 +454,8 @@ test("WSEL-10: a page that cannot draw says so and offers Reload, and neither th
 });
 
 test("WSEL-10: a page that cannot draw its lists, or cannot begin to draw at all, says so too @all", async ({ page, web, clocks }) => {
-  await fed(page, web, [PREFERENCES, ...STATES[4].told]);
+  await tells(page);
+  await fed(page, web, [...STATES[4].told, PREFERENCES]);
   await breaks(page);
   await tell(page, [session("Running", "running")]);
   await fails(page, clocks);
@@ -446,7 +471,7 @@ test("WSEL-10: a page that cannot draw its lists, or cannot begin to draw at all
   await page.evaluate(() => {
     Document.prototype.createDocumentFragment = undefined as never;
   });
-  await feed(page, [PREFERENCES, ...STATES[4].told]);
+  await feed(page, [...STATES[4].told, PREFERENCES]);
   await fails(page, clocks);
   await cannotDraw(page);
 
@@ -470,9 +495,9 @@ test("WSEL-10: an error of another script, and a notice of the browser's, leave 
   });
   await clocks.advance(1_000);
   await expect(page.locator("#cannot-draw")).toBeHidden();
-  await page.locator("#terminal").click();
+  await page.locator("#terminal .xterm-screen").click();
   await page.keyboard.type("a");
-  expect(await input(page)).toEqual(["input a"]);
+  await expect.poll(() => input(page)).toEqual(["input a"]);
   // The page draws with elements alone. It has no graphics context that a browser could take from it.
   await expect(page.locator("canvas")).toHaveCount(0);
 });
