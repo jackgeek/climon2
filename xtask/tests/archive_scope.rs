@@ -75,6 +75,8 @@ fn what_builds_installs_or_tests_an_archive_is_packaging() {
         ("xtask/src/release.rs", true),
         ("xtask/src/release/unix.rs", true),
         ("xtask/src/pe.rs", true),
+        ("xtask/src/licences.rs", true),
+        ("pins/crate-licences/some-crate-1.2.3.txt", true),
         ("crates/climon2-core/src/layout.rs", true),
         // The release profile, the version every package ships under, the
         // dependencies built into the shipped programs, the toolchain.

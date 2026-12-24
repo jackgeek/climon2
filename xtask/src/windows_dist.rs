@@ -13,8 +13,10 @@
 //! This is release tooling: it runs in the Windows Dist job and is outside
 //! CRAP and mutation, as the Unix dist is.
 use crate::{
+    licences,
     pe::{self, Kind},
-    quality, release,
+    quality,
+    release::{self, WINDOWS_PACKAGES as PACKAGES, WINDOWS_TARGET as TARGET},
 };
 use climon2_core::{VersionName, layout::ExecutableHome, native};
 use climon2_test_term::ConPty;
@@ -28,19 +30,7 @@ use std::{
     process::Command,
 };
 
-const TARGET: &str = "x86_64-pc-windows-msvc";
 const SUFFIX: &str = "windows-x86_64-msvc";
-/// The packages a Windows release builds, each with its binary: the
-/// launcher, the installer, then the version folder's programs.
-const PACKAGES: &[(&str, &str)] = &[
-    ("climon2-launcher", "c2"),
-    ("climon2-install", "climon2-install"),
-    ("climon2-cli", "climon2-cli"),
-    ("climon2-daemon", "climon2-daemon"),
-    ("climon2-client", "climon2-client"),
-    ("climon2-monitor-tui", "climon2-monitor"),
-    ("climon2-relay", "climon2-relay"),
-];
 /// The notice for the ConPTY files, shipped beside them.
 const NOTICE: &str = "pins/THIRD-PARTY-NOTICES.txt";
 /// The download script, published beside the zip with this release's version.
@@ -55,6 +45,8 @@ enum Source {
     Installer,
     /// The pinned ConPTY package.
     ConPty,
+    /// The third-party crates' licences, made for this release.
+    Licences,
     /// A checked-in file, by its path in the workspace.
     Workspace(&'static str),
 }
@@ -99,6 +91,7 @@ fn shipped(version: &str) -> Vec<Shipped> {
         program(format!("{}.exe", launcher.1), Source::Built),
         program("install.exe".into(), Source::Installer),
         Shipped::new("LICENSE".into(), Source::Workspace("LICENSE"), None),
+        Shipped::new(licences::FILE.into(), Source::Licences, None),
         Shipped::new("README.md".into(), Source::Workspace("README.md"), None),
     ];
     for (_, binary) in programs {
@@ -125,6 +118,8 @@ struct Sources {
     workspace: PathBuf,
     built: PathBuf,
     conpty: PathBuf,
+    /// The made file of the crates' licences.
+    licences: PathBuf,
 }
 
 impl Sources {
@@ -133,6 +128,7 @@ impl Sources {
             Source::Built => self.built.join(file.name()),
             Source::Installer => self.built.join("climon2-install.exe"),
             Source::ConPty => self.conpty.join(file.name()),
+            Source::Licences => self.licences.clone(),
             Source::Workspace(path) => self.workspace.join(path),
         }
     }
@@ -149,18 +145,24 @@ fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
     let version = env!("CARGO_PKG_VERSION");
     release::validate_versions(root, version, PACKAGES)?;
     let conpty = ConPty::provide_files(&root.join("target/conpty"))?;
+    let text = licences::text(root, PACKAGES, &[TARGET])?;
     let build = release::production_directory(root)?;
+    let mut messages = String::new();
     for (package, _) in PACKAGES {
-        release::build(root, &build, package, Some(TARGET))?;
+        messages += &release::build(root, &build, package, Some(TARGET))?;
     }
+    licences::verify(&text, &messages, &build.join(TARGET))?;
+    let scratch = tempfile::Builder::new()
+        .prefix("dist-")
+        .tempdir_in(root.join("target"))?;
+    let licences = scratch.path().join(licences::FILE);
+    fs::write(&licences, text)?;
     let sources = Sources {
         workspace: root.to_owned(),
         built: build.join(TARGET).join("release"),
         conpty,
+        licences,
     };
-    let scratch = tempfile::Builder::new()
-        .prefix("dist-")
-        .tempdir_in(root.join("target"))?;
     let name = folder(version);
     lay_out(&sources, &scratch.path().join(&name), &shipped(version))?;
     verify_library(&scratch.path().join(&name), version)?;
@@ -398,6 +400,7 @@ mod tests {
                 "c2.exe",
                 "install.exe",
                 "LICENSE",
+                "THIRD-PARTY-LICENSES.txt",
                 "README.md",
                 "1.2.3/climon2-cli.exe",
                 "1.2.3/climon2-daemon.exe",
@@ -415,8 +418,8 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                program, program, None, None, program, program, program, program, program, library,
-                library, program, None
+                program, program, None, None, None, program, program, program, program, program,
+                library, library, program, None
             ]
         );
         assert_eq!(files[1].source, Source::Installer);
@@ -483,10 +486,12 @@ mod tests {
 
         fs::remove_file(payload.join("1.2.3/climon2_client.pdb")).unwrap();
         fs::remove_file(payload.join("1.2.3/OpenConsole.exe")).unwrap();
+        fs::remove_file(payload.join("THIRD-PARTY-LICENSES.txt")).unwrap();
         let error = zip(scratch.path(), "1.2.3").unwrap_err().to_string();
         assert!(
             error.ends_with(&format!(
-                "holds [] it should not and lacks [\"{name}/1.2.3/OpenConsole.exe\"]"
+                "holds [] it should not and lacks [\"{name}/1.2.3/OpenConsole.exe\", \
+                 \"{name}/THIRD-PARTY-LICENSES.txt\"]"
             )),
             "{error}"
         );
