@@ -394,6 +394,8 @@ pub(crate) mod tests {
                 Action::Look(Look::Toast(Toasting::Dismiss)) => Asked::Report("toast_dismissed"),
                 Action::Look(Look::Toast(Toasting::Requeue)) => Asked::Report("toast_blocked"),
                 Action::Look(Look::Toast(Toasting::Notice(..))) => Asked::Never,
+                // The web monitor announces a pairing or a revocation itself.
+                Action::Look(Look::Toast(Toasting::Announce(..))) => Asked::Never,
                 Action::Look(Look::Acknowledge) => Asked::Request("session_acknowledge"),
                 Action::Link(Linking::Pair { .. }) => Asked::Request("relay_pair"),
                 Action::Link(Linking::Relay(_, Change::Edit { .. })) => {
@@ -431,6 +433,7 @@ pub(crate) mod tests {
             let toasts = [
                 Toasting::Dismiss,
                 Toasting::Notice(Kind::Notice, String::new()),
+                Toasting::Announce(Vec::new(), String::new()),
                 Toasting::Requeue,
             ];
             let changes = [edit, Change::Disconnect, Change::Reconnect, Change::Forget];
@@ -483,16 +486,17 @@ pub(crate) mod tests {
         /// WMSG-03 (B, LB, W10): every action of the monitor library has exactly
         /// one message of the protocol, and no two share one, except scrolling
         /// and a change of size, which are part of `report`, and keys and mouse
-        /// reports, which are both the session's own bytes. A notice and the
-        /// return to a session are asked for by no message: the web monitor
-        /// asks for them itself. Nor is one part of a paste: the library is
+        /// reports, which are both the session's own bytes. A notice, an
+        /// announcement and the return to a session are asked for by no
+        /// message: the web monitor asks for them itself. Nor is one part of a paste: the library is
         /// given a paste whole.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 22);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 23);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
+            let announcement = Toasting::Announce(Vec::new(), String::new());
             let returned =
                 SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
             let part = Paste {
@@ -504,6 +508,7 @@ pub(crate) mod tests {
                 Action::Choose(Choice::Return(returned)),
                 Action::Drive(Drive::Paste(part)),
                 Action::Look(Look::Toast(notice)),
+                Action::Look(Look::Toast(announcement)),
             ];
             let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
             for (asked, actions) in &carried {

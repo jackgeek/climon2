@@ -85,7 +85,9 @@ impl Monitor {
     /// ([`Consumer::view`]). `returning` says what it does about control
     /// of a session its user did not choose.
     pub fn join(&mut self, returning: Returning) -> HolderId {
-        self.holders.join(returning)
+        let holder = self.holders.join(returning);
+        self.toasts.join(holder);
+        holder
     }
 
     /// `holder` is gone: it lets go of its session at once, and shows
@@ -95,6 +97,7 @@ impl Monitor {
     pub fn part(&mut self, holder: HolderId) {
         self.let_go(holder);
         self.holders.part(holder);
+        self.toasts.part(holder);
     }
 
     /// Every holder there is now, in the order they joined.
@@ -134,6 +137,10 @@ pub(super) mod tests {
         pub(in crate::monitor) presence: Cell<Presence>,
         focused: Cell<bool>,
         pub(in crate::monitor) size: Cell<TerminalSize>,
+        /// It has room for a toast.
+        pub(in crate::monitor) room: Cell<bool>,
+        /// A toast shown in it covers its session.
+        pub(in crate::monitor) covers: Cell<bool>,
     }
 
     impl OneView {
@@ -142,6 +149,8 @@ pub(super) mod tests {
                 presence: Cell::new(Presence::Viewed),
                 focused: Cell::new(true),
                 size: Cell::new(size),
+                room: Cell::new(true),
+                covers: Cell::new(false),
             }
         }
     }
@@ -164,11 +173,11 @@ pub(super) mod tests {
         }
 
         fn fits(&self, _: &Toast) -> bool {
-            true
+            self.room.get()
         }
 
         fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-            false
+            self.covers.get()
         }
     }
 
@@ -230,7 +239,7 @@ pub(super) mod tests {
     }
 
     pub(in crate::monitor) fn now() -> Instant {
-        crate::clipboard::tests::epoch()
+        climon2_platform::clock::epoch()
     }
 
     pub(in crate::monitor) fn two(returning: Returning) -> Two {

@@ -37,7 +37,7 @@ impl Monitor {
         }
         self.terminal(&id).afresh();
         if kind == Some(Kind::Connected) {
-            self.dismiss_toast(&id, now, consumer::view(consumer, holder));
+            self.dismiss_toast(holder, &id, now, consumer);
             self.control_chosen(&id, handed, consumer);
             self.defer_acknowledgement(holder);
         }
