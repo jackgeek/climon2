@@ -147,8 +147,9 @@ impl Monitor {
 
     /// Control, display and every request's answer go to the session's
     /// terminal, a save's answer to its consumer too, a confirmed
-    /// Delete's end dismisses its row (#117), and every other event goes to
-    /// [`Monitor::beside`].
+    /// Delete's end dismisses its row (#117), typed input a client left
+    /// unanswered is told to the consumer (#2114), and every other event goes
+    /// to [`Monitor::beside`].
     pub(super) fn report(
         &mut self,
         id: &SessionAt,
@@ -164,6 +165,7 @@ impl Monitor {
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
+            ClientEvent::Unanswered => self.unconfirmed(id),
             event => self.beside(id, event, now, consumer),
         }
     }
@@ -182,7 +184,6 @@ impl Monitor {
             ClientEvent::Controlled(_) => self.holders.found(id),
             ClientEvent::Copy(copy) => self.copied(id, copy),
             ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
-            ClientEvent::Unanswered => self.unconfirmed(id),
             event => self.client(id, event, now, consumer),
         }
     }
@@ -220,12 +221,18 @@ impl Monitor {
     fn unsettled(&mut self, id: &SessionAt, presentation: &Presentation) {
         let unsettled = match presentation {
             Presentation::Begin(..) => self.holders.pasting(id),
-            Presentation::Ended => self.terminal(id).forsakes_keys() || self.holders.pasting(id),
+            Presentation::Ended => self.forsaken(id),
             answer => unconfirmed::unsettled(answer),
         };
         if unsettled {
             self.unconfirmed(id);
         }
+    }
+
+    /// Whether the end of `id`'s client takes away keys kept for a
+    /// restoration, or the rest of a paste.
+    fn forsaken(&mut self, id: &SessionAt) -> bool {
+        self.terminal(id).forsakes_keys() || self.holders.pasting(id)
     }
 
     /// Input typed into `id` may not have arrived: its consumer hears so
