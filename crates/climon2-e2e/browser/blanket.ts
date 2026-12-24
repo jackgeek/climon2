@@ -63,14 +63,21 @@ const OF_THE_PAGE = ["data:", "blob:", "about:"];
 /**
  * Which of `addresses` are not of the web monitor at `hosts`, each a host
  * with its port. A request to one of them left the page for elsewhere.
+ * `secure` are those of `hosts` that a transport serves over HTTPS: only
+ * there is a request over HTTPS, or a socket over it, the web monitor's.
  */
-export function elsewhere(addresses: readonly string[], hosts: readonly string[]): string[] {
+export function elsewhere(
+  addresses: readonly string[],
+  hosts: readonly string[],
+  secure: readonly string[] = [],
+): string[] {
   return addresses.filter((address) => {
     const { protocol, host } = new URL(address);
     if (OF_THE_PAGE.includes(protocol)) {
       return false;
     }
-    return !(["http:", "ws:"].includes(protocol) && hosts.includes(host));
+    const plain = ["http:", "ws:"].includes(protocol) && hosts.includes(host);
+    return !(plain || (["https:", "wss:"].includes(protocol) && secure.includes(host)));
   });
 }
 
@@ -237,7 +244,8 @@ export async function found(
 ): Promise<string[]> {
   // One fault for each other origin, with the first address asked of it.
   const origins = new Map<string, string>();
-  for (const address of elsewhere(requests.asked(), [...web.hosts, ...sites]).reverse()) {
+  const own = [...web.hosts, ...sites];
+  for (const address of elsewhere(requests.asked(), own, web.publicHosts).reverse()) {
     origins.set(new URL(address).origin, address);
   }
   const faults = [...origins.values()].map((address) => `a request left the page for ${address}`);

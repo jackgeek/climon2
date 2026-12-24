@@ -1,47 +1,82 @@
 // The page under the content security policy that every answer carries
-// (#1331; resolution #1014, items 7 to 9): the page as it ships breaks none
-// of it, and the policy does refuse what it is there to refuse.
-import { expect, test } from "../harness";
+// (#1331, #1367; resolution #1014, items 7 to 10): the page as it ships
+// breaks none of it and asks no address but the web monitor's for anything,
+// the policy does refuse what it is there to refuse, and what the browser
+// refuses is reported to the web monitor on the page's own connection.
+//
+// WREQ-11 is run again by the last ticket of the interface, with every
+// panel open and notifications on. To extend it, add a part to `PARTS`:
+// what a user does in a web view that is signed in and shows a session. The
+// scenario runs every part at `localhost` and through the transport
+// stand-in, in all three browsers.
+import type { Page } from "@playwright/test";
+import type { Used } from "../blanket";
+import { choose, shows } from "../drawn";
+import { type Clocks, expect, test } from "../harness";
 import { pair } from "../pairing";
+import { Asked, POLICY, keepViolations, recorded, violations } from "../policy";
+import { Program } from "../program";
+import { CLEAR } from "../shown";
+import { carried } from "../transport";
+import type { WebMonitor } from "../web-monitor";
 
-/** The policy of every answer, written out by hand from the resolution. */
-const POLICY =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  "connect-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; " +
-  "worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
-  "require-trusted-types-for 'script'; trusted-types climon2-worker";
+/** What a user does in a web view, a part at a time. */
+const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> }[] = [
+  {
+    name: "the session takes what is typed",
+    async use(page) {
+      await page.locator("#terminal").click();
+      await page.keyboard.type("hello");
+    },
+  },
+  {
+    name: "the window is made smaller",
+    async use(page) {
+      await page.setViewportSize({ width: 700, height: 400 });
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
+    },
+  },
+  {
+    name: "the sessions list is opened and closed",
+    async use(page) {
+      await page.locator("#open-list").click();
+      await expect(page.locator("#list")).toBeVisible();
+      await page.locator("#close-list").click();
+      await expect(page.locator("#list")).toBeHidden();
+    },
+  },
+];
 
-declare global {
-  /** The directive of each policy violation the page reported, in order. */
-  var violations: string[];
-}
+/**
+ * WREQ-11 at `address`, one of the web monitor's: the page is loaded and
+ * paired, shows a session and is used in every part, and has asked nothing
+ * of any other address and broken none of its policy.
+ */
+async function used(
+  page: Page,
+  web: WebMonitor,
+  clocks: Clocks,
+  used: Used,
+  address: string,
+): Promise<void> {
+  const origin = new URL(address).origin;
+  const asked = new Asked(page);
+  await keepViolations(page);
+  const program = await Program.start(web, "Fixture", used);
+  await program.writes("ready");
 
-test("the page breaks none of its policy, and text cannot become markup @all", async ({
-  page,
-  web,
-  clocks,
-  used,
-}) => {
-  await page.addInitScript(() => {
-    globalThis.violations = [];
-    document.addEventListener("securitypolicyviolation", (event) => {
-      globalThis.violations.push(event.effectiveDirective);
-    });
-  });
-
-  const response = await page.goto(web.address);
+  const response = await page.goto(address);
   expect(response?.headers()["content-security-policy"]).toBe(POLICY);
+  await pair(page, web, clocks, used, address);
+  await choose(page, "Fixture");
+  await shows(page, clocks, "ready");
+  for (const part of PARTS) {
+    await test.step(part.name, () => part.use(page, clocks));
+  }
 
-  // The page loads, pairs, signs in, takes input and is resized.
-  await pair(page, web, clocks, used);
-  await page.locator("#terminal").click();
-  await page.keyboard.type("hello");
-  await page.setViewportSize({ width: 700, height: 400 });
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
-
-  // The control: the browser refuses to turn text into markup, and reports
-  // it as a violation. Violations are reported in order, so once this one
-  // has arrived, any that the page caused before it has arrived too.
+  // The control: the browser refuses to turn text into markup, and tells
+  // the page so. Violations are told in order, so once this one has
+  // arrived, any that the page caused before it has arrived too.
   const refused = await page.evaluate(() => {
     try {
       document.createElement("div").innerHTML = "<b>text</b>";
@@ -51,7 +86,147 @@ test("the page breaks none of its policy, and text cannot become markup @all", a
     }
   });
   expect(refused).toBe(true);
+  await expect.poll(() => violations(page)).toEqual(["require-trusted-types-for"]);
+
+  // Its socket opened under `connect-src 'self'`, at this address, and the
+  // control is the one thing it had to report there. The web monitor has
+  // that one record, so the reports do arrive.
+  const socket = `${origin.replace(/^http/, "ws")}/socket?build=`;
+  expect(asked.sockets.length).toBeGreaterThan(0);
+  for (const opened of asked.sockets) {
+    expect(opened.startsWith(socket), opened).toBe(true);
+  }
+  const control = 'directive="require-trusted-types-for" blocked="trusted-types-sink"';
+  await expect.poll(() => recorded(web)).toEqual([`policy violation reported ${control}`]);
+  expect(asked.reports.map(({ directive }) => directive)).toEqual(["require-trusted-types-for"]);
+  // Every request went to this address of the web monitor.
+  expect(asked.elsewhere(origin)).toEqual([]);
+  expect(asked.addresses.length).toBeGreaterThan(5);
+}
+
+test("WREQ-11 the page asks only the web monitor and breaks none of its policy @all", async ({
+  page,
+  web,
+  clocks,
+  used: kept,
+}) => {
+  await used(page, web, clocks, kept, web.address);
+});
+
+carried()(
+  "WREQ-11 through a transport the page asks only the web monitor and breaks none of its policy @all",
+  async ({ page, web, clocks, used: kept, transport }) => {
+    await used(page, web, clocks, kept, `${transport.address}/`);
+  },
+);
+
+/** The directives of a policy that allows a style only from the page's own stylesheet. */
+const WITHOUT_INLINE_STYLES = POLICY.replace("style-src 'self' 'unsafe-inline'", "style-src 'self'");
+
+test("WREQ-12 without the permission for inline styles xterm.js does not draw a session as it is", async ({
+  page,
+  web,
+  clocks,
+  used: kept,
+}) => {
+  expect(WITHOUT_INLINE_STYLES).not.toBe(POLICY);
+  // The document comes with the policy that the permission is taken from.
+  // Chromium takes a document that a test answers for as one from far
+  // away, and lets it reach this machine only with this permission.
+  await page.context().grantPermissions(["local-network-access"]);
+  await page.route(web.address, async (route) => {
+    const response = await route.fetch();
+    const headers = { ...response.headers(), "content-security-policy": WITHOUT_INLINE_STYLES };
+    await route.fulfill({ response, headers });
+  });
+  await keepViolations(page);
+  const program = await Program.start(web, "Fixture", kept);
+  await program.writes(`${CLEAR}\x1b[31mred\x1b[0m ready`);
+  await pair(page, web, clocks, kept);
+  await choose(page, "Fixture");
+  const text = page.locator("#terminal .xterm-rows span", { hasText: "red" });
   await expect
-    .poll(() => page.evaluate(() => globalThis.violations))
-    .toEqual(["require-trusted-types-for"]);
+    .poll(async () => {
+      await clocks.advance(20);
+      return text.count();
+    })
+    .toBe(1);
+
+  // This is where the test fails, on purpose, once xterm.js writes no
+  // style into the page any more: take 'unsafe-inline' out of the policy
+  // then (ADR 0021), and this test with it.
+  const broken = await violations(page);
+  expect(broken, "xterm.js no longer needs the permission for inline styles").not.toEqual([]);
+  expect([...new Set(broken)]).toEqual(["style-src-elem"]);
+  // The letters that the program made red are not drawn red.
+  const colour = await text.evaluate((part) => getComputedStyle(part).color);
+  expect(colour).not.toBe("rgb(204, 0, 0)");
+});
+
+test("WREQ-17 a violation is reported on the page's connection and shown nowhere", async ({
+  page,
+  web,
+  clocks,
+  used: kept,
+}) => {
+  const asked = new Asked(page);
+  await keepViolations(page);
+  await pair(page, web, clocks, kept);
+  const origin = new URL(web.address).origin;
+  const before = await page.locator("body").innerText();
+
+  // The page breaks its policy twice in one way and once in another: it
+  // plays something, twice, and frames something. The address of each is
+  // the web monitor's own, with control characters and more after its
+  // origin.
+  const rest = "/not\u0007\u001b[31m-kept\r\n/anywhere?named=nowhere";
+  for (const [kind, broken] of [
+    ["audio", ["media-src"]],
+    ["audio", ["media-src", "media-src"]],
+    ["iframe", ["media-src", "media-src", "frame-src"]],
+  ] as const) {
+    await page.evaluate(
+      ([kind, address]) => {
+        const element = document.createElement(kind);
+        element.hidden = true;
+        element.setAttribute("src", address);
+        document.body.append(element);
+      },
+      [kind, `${origin}${rest}`],
+    );
+    await expect.poll(() => violations(page)).toEqual(broken);
+  }
+  await page.evaluate(() => {
+    for (const element of document.querySelectorAll("body > audio, body > iframe")) {
+      element.remove();
+    }
+  });
+
+  // Each is reported on the connection that signed in, with the origin
+  // alone, and nothing is asked of any other address.
+  const socket = asked.sockets[asked.sockets.length - 1];
+  const report = (directive: string) => ({ directive, blocked: origin, socket });
+  await expect
+    .poll(() => asked.reports)
+    .toEqual([report("media-src"), report("media-src"), report("frame-src")]);
+  expect(asked.elsewhere(origin)).toEqual([]);
+
+  // The log holds one record for each case.
+  const listed = ["media-src", "frame-src"].map(
+    (directive) => `policy violation reported directive="${directive}" blocked="${origin}"`,
+  );
+  await expect.poll(() => recorded(web)).toEqual(listed);
+  // The web view shows nothing of it.
+  expect(await page.locator("body").innerText()).toBe(before);
+  await expect(page.locator("#error")).toBeEmpty();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // The repeated one is a number, which leaves when the web monitor's
+  // minute is over, whether or not the page is still connected then.
+  await web.moveClock(60_000);
+  expect(await recorded(web)).toEqual([...listed, "policy violations counted count=1"]);
+  const log = await web.log();
+  for (const sent of ["kept", "anywhere", "nowhere"]) {
+    expect(log).not.toContain(sent);
+  }
 });

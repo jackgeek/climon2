@@ -119,4 +119,12 @@ test("only the web monitor's addresses are its own", () => {
     "ftp://localhost:7280/",
   ];
   expect(elsewhere([...own, ...others], hosts)).toEqual(others);
+
+  // A public address is the web monitor's over HTTPS too, and no other host is.
+  const listed = [...hosts, "front.example:8443"];
+  const secure = ["https://front.example:8443/", "wss://front.example:8443/socket"];
+  expect(elsewhere(secure, listed)).toEqual(secure);
+  expect(elsewhere([...own, ...secure], listed, ["front.example:8443"])).toEqual([]);
+  const insecure = ["https://front.example/", "wss://front.example:8444/socket", ...others];
+  expect(elsewhere(insecure, listed, ["front.example:8443"])).toEqual(insecure);
 });
