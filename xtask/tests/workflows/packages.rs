@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 
 const NAME: &str = "Install Linux packages";
 const SCRIPT: &str = "tools/apt-install.sh";
-/// Such a step takes a second, and about 23 when it needs the mirror.
+/// Such a step takes a few seconds, and about 23 when it needs the mirror.
 const LONGEST_MINUTES: u32 = 10;
 /// Commands that GitHub's ubuntu-24.04 image has, each in a package of its own
 /// name. A step may name only these, so that it needs no mirror. Before adding
