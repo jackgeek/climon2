@@ -59,10 +59,11 @@ impl Monitor {
     /// `session`, which `holder` selected, as its view shows it: a reader's
     /// as it reads it ([`Session::read`]).
     pub(super) fn as_read<'a>(&self, holder: HolderId, session: Session<'a>) -> Session<'a> {
-        let reads = self.holders.get(holder).and_then(|record| record.reads());
+        let record = self.holders.get(holder);
+        let reads = record.and_then(|record| Some((record.reads()?, record.taken())));
         let live = self.live(session.id);
         match reads {
-            Some(back) => session.read(live, back),
+            Some((back, taken)) => session.read(live, back, taken),
             None => session,
         }
     }
@@ -378,7 +379,7 @@ mod tests {
         assert_eq!(sizes, [(alpha.clone(), resize)], "its holder's alone");
         three.scrolls(1, 9);
         three.act(1, Action::Drive(Drive::Input(b"x".to_vec())));
-        three.act(1, Action::Drive(Drive::TakeControl));
+        three.act(1, Action::Drive(Drive::Resize));
         assert_eq!(three.asked(), []);
         assert_eq!(three.tops(), [Some("row177".to_owned()), None, None]);
         for view in [1, 2] {
@@ -390,12 +391,14 @@ mod tests {
             assert_eq!(shown, Some(expected));
             assert_eq!(three.monitor.authority_for(three.holders[view]), None);
         }
+        let back = Action::Choose(Choice::Return(alpha.clone()));
         let refused = Event::Refused {
             holder: three.holders[1],
             id: alpha.clone(),
         };
-        assert_eq!(three.chooses(1, &alpha), [refused]);
+        assert_eq!(three.act(1, back), [refused], "no choice of its user's");
         assert_eq!(three.selected(1), Some(&alpha), "nothing changed");
+        assert_eq!(three.asked(), []);
 
         three.loses(&alpha);
         assert_eq!(three.tops(), some(["row177"; 3]));
@@ -556,9 +559,11 @@ mod tests {
     }
 
     /// A reader that asks for control of a session its holder does not
-    /// control is refused it, since another view still shows it.
+    /// control takes it from that holder, with one Take control (#1368):
+    /// the holder, which reads it from then on, asks for it back while
+    /// that request is under way, and no second one is sent.
     #[test]
-    fn a_reader_is_refused_control_while_another_view_holds_the_session() {
+    fn a_reader_takes_a_session_its_holder_does_not_control() {
         let (mut three, alpha) = Three::with(Returning::Retake);
         three.loses(&alpha);
         three.reading(&alpha);
@@ -569,15 +574,15 @@ mod tests {
             Presentation::Answered(Request::Retake(4), Err(declined)),
         );
         three.asked();
-        let refused = Event::Refused {
-            holder: three.holders[1],
-            id: alpha.clone(),
-        };
         let takes = || Action::Drive(Drive::TakeControl);
-        assert_eq!(three.act(1, takes()), [refused]);
-        assert_eq!(three.asked(), []);
+        assert_eq!(three.act(1, takes()), []);
+        assert_eq!(three.asked(), [(alpha.clone(), Request::Acquire)]);
         assert_eq!(three.act(0, takes()), []);
-        assert_eq!(three.asked(), [(alpha, Request::Acquire)]);
+        assert_eq!(three.asked(), []);
+        three.controls(&alpha, 6, "back");
+        let taking = three.monitor.taking_for(three.holders[0], &three.views);
+        assert_eq!(taking.unwrap().target, (alpha, authority(6)));
+        assert_eq!(three.monitor.authority_for(three.holders[1]), None);
     }
 
     /// An acknowledgement a newer restoration superseded is owed again by

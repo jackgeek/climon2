@@ -30,6 +30,9 @@ Nothing. The page tells its user for a few seconds.
   want it.
 - It says neither what was discarded nor how much. One message stands for all
   that was discarded since the last one.
+- It comes to the web view that shows the session, and to no other. A web
+  view whose session passed to another web view is not told that the rest of
+  its paste was dropped, and neither is the web view that took the session.
 - A paste that is refused whole has no `input_discarded`. Its
   [`result`](result.md) says so.
 - It does not come for input that is dropped because it was made on a picture

@@ -41,8 +41,9 @@ use support::{
 /// nor does anything typed for the `show` of another session. Keys typed
 /// over a change of size reach the session in order and once when the new
 /// restoration is ready, and a mouse report made then does not (owner's
-/// decision on #1339). A session that another web view shows is refused,
-/// and one that is not listed is gone.
+/// decision on #1339). A session that is not listed is gone, and a web
+/// view that drew nothing cannot have typed. What two web views do with
+/// one session is `web_share.rs`'s.
 #[test]
 fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
     let package = Package::new();
@@ -117,21 +118,19 @@ fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
     gets(&package, "Beta", "b");
     assert_eq!(got(&package, "Alpha"), "akeptmorez");
 
-    // Another web view is refused the session that this one shows.
+    // What another web view never drew, it cannot have typed on.
     let mut other = Page::open(&browser, 90, 20);
-    assert_eq!(
-        other.selects(1, &beta),
-        json!({ "code": "unavailable", "text": null })
-    );
     other.caught_up();
     assert_eq!(other.show, Value::Null);
     assert_eq!(other.selection["session"], Value::Null);
-    // What it never drew, it cannot have typed on.
     other.types(1, "never");
-    let Heard::Frame(closed) = other.view.hear() else {
-        panic!("no close");
-    };
-    assert_eq!(closed.close_code(), Some(VIOLATION));
+    // What the web monitor tells a web view at its start may still be on
+    // its way: the close comes after it, and nothing comes after the close.
+    let closed = (0..64).find_map(|_| match other.view.hear() {
+        Heard::Frame(frame) => frame.close_code(),
+        Heard::Ended => panic!("no close"),
+    });
+    assert_eq!(closed, Some(VIOLATION));
     page.types(6, "c");
     gets(&package, "Beta", "bc");
 

@@ -23,7 +23,7 @@ use crate::{
     relayed::Relays,
     relays::{Paired, RelayView},
     remote::{Dialling, Heard, LinkClock, LinkState, Links, Remote, Standing},
-    session::{Session, control, placeholder, retained, selected, shown},
+    session::{Session, control, retained, selected, shown},
     shutdown::{self, Verdict},
     snapshot,
     subject::Subject,
@@ -149,7 +149,9 @@ pub enum Event {
     /// over the selection.
     Selected,
     /// `holder` was refused `id`: another holder shows that session, which
-    /// is connected. It changed nothing for either of them, and the session was sent
+    /// is connected, and `holder` came to it by no choice of its user's
+    /// (a choice takes it, #1368), or `holder` has parted. It changed
+    /// nothing for either of them, and the session was sent
     /// nothing. A selection that fell to `id` because its row went away is
     /// left with none. A consumer with one holder never hears this.
     Refused { holder: HolderId, id: SessionAt },
@@ -228,6 +230,7 @@ mod linking;
 mod listing;
 mod presenting;
 mod reading;
+mod sharing;
 mod showing;
 mod snapshotting;
 

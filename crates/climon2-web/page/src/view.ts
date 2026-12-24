@@ -11,6 +11,7 @@ import { LargeList, inSight } from "./large-list";
 import { draw, enter } from "./list";
 import type { Report, Row, Selection } from "./messages";
 import { lines } from "./rows";
+import { TakeControl } from "./take";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -18,6 +19,8 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export type Page = {
   /** The user chose `session`. */
   choose(session: string): void;
+  /** The user asked for control of `session` on its take control screen: the request's number. */
+  take(session: string): number;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -27,7 +30,7 @@ export type Page = {
 };
 
 /** The parts of the view that the large list covers. */
-const COVERED = ["sidebar", "show-drawers", "header", "terminal"];
+const COVERED = ["sidebar", "show-drawers", "header", "terminal", "take-control"];
 
 /** What the web monitor told that the view shows. */
 export type Told = {
@@ -42,6 +45,7 @@ export type Told = {
 
 export class View {
   private readonly heard = new AbortController();
+  private readonly take: TakeControl;
   private readonly list = new LargeList(
     { choose: (session) => this.chosen(session), close: () => this.moved(this.layout.closeList()) },
     this.heard.signal,
@@ -53,7 +57,23 @@ export class View {
     private readonly page: Page,
     private told: Readonly<Told>,
   ) {
+    this.take = new TakeControl((session) => page.take(session));
     this.hears();
+    this.draw();
+  }
+
+  /**
+   * Take control of the session whose take control screen is shown, as its
+   * button does. Anywhere else it does nothing.
+   */
+  takeControl(): void {
+    this.take.press(this.told.selection);
+    this.draw();
+  }
+
+  /** The web monitor answered the request `request`: Take control can be pressed again. */
+  answered(request: number): void {
+    this.take.answered(request);
     this.draw();
   }
 
@@ -126,6 +146,10 @@ export class View {
     for (const [item, text] of Object.entries(items)) {
       element(item).textContent = text;
     }
+    const screen = this.take.screen(selection);
+    element("take-control").hidden = !screen;
+    element("take-control-says").textContent = screen?.says ?? "";
+    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed;
   }
 
   private chosen(session: string): void {
@@ -205,6 +229,11 @@ export class View {
       return undefined;
     });
     pressed("show-sessions", () => layout.sessions(false));
+    // The keyboard that pressed it is the session's once it is shown.
+    pressed("take-control-button", () => {
+      this.take.press(this.told.selection);
+      return "session";
+    });
     pressed("show-drawers", () => layout.drawers());
     element("open-list").addEventListener("click", () => this.opensList(), { signal });
     element("close-list").addEventListener("click", () => this.moved(layout.closeList()), { signal });

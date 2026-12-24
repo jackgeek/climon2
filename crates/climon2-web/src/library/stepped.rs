@@ -9,7 +9,7 @@ use super::{
     View,
     library::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Monitor, Returning, SessionAt, System, toast::Toast,
+        Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
     },
     reference,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
@@ -83,19 +83,6 @@ fn drive(kind: Kind, bytes: Vec<u8>) -> Drive {
     }
 }
 
-/// The answer to a choice of `holder` after which the library said
-/// `events`: it is not available when the library refused that holder.
-fn answer(holder: HolderId, events: &[Event]) -> Answer {
-    let refused = |event: &Event| match event {
-        Event::Refused { holder: whom, .. } => *whom == holder,
-        _ => false,
-    };
-    match events.iter().any(refused) {
-        true => Err(refusal(Code::Unavailable)),
-        false => Ok(()),
-    }
-}
-
 /// The answer to a paste after which the library said `events`, and what
 /// they say besides: it is not available when the library sent nothing of
 /// it.
@@ -126,15 +113,15 @@ impl Sessions for Stepped {
         self.monitor.part(holder);
     }
 
-    /// A session that is not listed is gone. One that another web view
-    /// shows is refused until web views share a session
-    /// ([#1368](https://github.com/jackgeek/climon2/issues/1368)).
+    /// A session that is not listed is gone. Any other is the web view's
+    /// from now on: one that another web view shows is taken from it
+    /// (`shared`), since the library refuses a choice to no holder that
+    /// is there.
     fn select(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> Answer {
         let id = self.listed(session).ok_or(refusal(Code::Gone))?;
         let events = self.acts(holder, Action::Choose(Choice::Select(id)), views);
-        let answer = answer(holder, &events);
         self.hears(events);
-        answer
+        Ok(())
     }
 
     fn take(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
@@ -205,8 +192,9 @@ impl Sessions for Stepped {
 pub(super) enum Shape {
     /// The session's own screen, or none yet, under this control.
     Screen(Option<Control>),
-    /// Somebody else controls it: no content of it.
-    Placeholder,
+    /// Somebody else controls it, or another web view shows it: no
+    /// content of it, and whether it was taken from this one.
+    Placeholder(Placeholder),
     /// What was kept of a session that is not connected, and what its
     /// recovery says.
     Kept(Option<String>),
@@ -222,6 +210,17 @@ const CONTROLS: [(Control, &str); 5] = [
     (Control::NotControlling, "not_controlling"),
     (Control::Ended, "history"),
 ];
+
+/// What the take control screen says of a session, in the words of the
+/// terminal interface's placeholder (owner's decision on #1455, item 6):
+/// that it is viewed elsewhere once another client or web view took it
+/// from this one, and otherwise only that it is not controlled here.
+fn placeholder(says: Placeholder) -> &'static str {
+    match says {
+        Placeholder::TakenOver => "This session is being viewed elsewhere.",
+        Placeholder::NotControlled => "This session is not controlled here.",
+    }
+}
 
 /// What a session's recovery says in its place.
 fn recovering(recovery: &library::Recovery) -> String {
@@ -254,7 +253,7 @@ impl Shape {
     /// canvas is `canvas`.
     pub(super) fn of(control: &str, canvas: &Canvas<'_>) -> Self {
         match canvas {
-            Canvas::Placeholder(_) => Self::Placeholder,
+            Canvas::Placeholder(says) => Self::Placeholder(*says),
             Canvas::NoContent(status, _) => Self::Nothing((*status).to_owned()),
             screen => Self::screened(control, screen),
         }
@@ -278,7 +277,10 @@ impl Shape {
         match self {
             Self::Screen(control) => (drawn(*control), control.and_then(word), None),
             Self::Kept(says) => ("history", Some("history"), says.clone()),
-            Self::Placeholder => ("placeholder", Some("not_controlling"), None),
+            Self::Placeholder(says) => {
+                let says = placeholder(*says).to_owned();
+                ("placeholder", Some("not_controlling"), Some(says))
+            }
             Self::Nothing(says) => ("empty", None, Some(says.clone())),
         }
     }
@@ -608,7 +610,12 @@ mod tests {
         );
         let not = Some("not_controlling");
         assert_eq!(said(screen(Control::NotControlling)), ("live", not, None));
-        assert_eq!(said(Shape::Placeholder), ("placeholder", not, None));
+        let taken = Shape::Placeholder(Placeholder::TakenOver);
+        let elsewhere = Some("This session is being viewed elsewhere.".to_owned());
+        assert_eq!(said(taken), ("placeholder", not, elsewhere));
+        let unheld = Shape::Placeholder(Placeholder::NotControlled);
+        let not_here = Some("This session is not controlled here.".to_owned());
+        assert_eq!(said(unheld), ("placeholder", not, not_here));
         let history = Some("history");
         assert_eq!(said(screen(Control::Ended)), ("history", history, None));
         assert_eq!(said(Shape::Kept(None)), ("history", history, None));
@@ -634,7 +641,8 @@ mod tests {
             screen(Control::Acquiring),
             screen(Control::NotControlling),
             screen(Control::Ended),
-            Shape::Placeholder,
+            Shape::Placeholder(Placeholder::TakenOver),
+            Shape::Placeholder(Placeholder::NotControlled),
             Shape::Kept(None),
             Shape::Nothing(String::new()),
         ] {
@@ -667,11 +675,13 @@ mod tests {
     /// content, with what its row says.
     #[test]
     fn a_sessions_shape_is_what_its_canvas_shows() {
-        let placeholder = Canvas::Placeholder(library::Placeholder::TakenOver);
-        assert_eq!(
-            Shape::of("Not controlling", &placeholder),
-            Shape::Placeholder
-        );
+        for says in [Placeholder::TakenOver, Placeholder::NotControlled] {
+            let placeholder = Canvas::Placeholder(says);
+            assert_eq!(
+                Shape::of("Not controlling", &placeholder),
+                Shape::Placeholder(says)
+            );
+        }
         let nothing = Shape::Nothing("Starting".to_owned());
         let starting = Canvas::NoContent("Starting", None);
         assert_eq!(Shape::of("Not controlling", &starting), nothing);
@@ -683,9 +693,8 @@ mod tests {
     }
 
     /// A restoration of the library's is handed on with its size, and
-    /// why there is none is said as it is. A choice is not available
-    /// when the library refused it to that holder, and to no other. Only
-    /// keys are asked of the library as input that it keeps.
+    /// why there is none is said as it is. Only keys are asked of the
+    /// library as input that it keeps.
     #[test]
     fn what_the_library_answers_is_handed_on_as_it_is() {
         let restoration = library::Restoration {
@@ -707,25 +716,6 @@ mod tests {
             budget: 8,
         };
         assert_eq!(restored(Err(large)), Err(Unrestored::TooLarge));
-
-        let mut stood = Stood::new();
-        let id = stood.stepped.monitor.rows()[0].id.clone();
-        let refused = |holder| Event::Refused {
-            holder,
-            id: id.clone(),
-        };
-        let _lines = [stood.exchange.line(VIEWED), stood.exchange.line(VIEWED)];
-        stood.turn();
-        let [_, first, second] = stood.stepped.monitor.holders()[..] else {
-            panic!("two web views joined");
-        };
-        assert_eq!(answer(first, &[]), Ok(()));
-        assert_eq!(answer(first, &[Event::Selected, refused(second)]), Ok(()));
-        let unavailable = Err(refusal(Code::Unavailable));
-        assert_eq!(
-            answer(first, &[Event::Selected, refused(first)]),
-            unavailable
-        );
 
         assert_eq!(
             drive(Kind::Keys, b"k".to_vec()),

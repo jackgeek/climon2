@@ -2075,8 +2075,8 @@ gives the terminal interface's side.
 
 ### Several holders
 
-Status: built (#1314, #1315), but for two holders of one connected session
-(#1368, #1369).
+Status: built (#1314, #1315, #1368). A holder that returns by itself to a
+session another holder shows is still refused, until #1369.
 
 A consumer with several views calls `Monitor::join` for each, and
 `Monitor::part` when one is gone: it lets go of its session at once. A
@@ -2091,13 +2091,37 @@ are the monitor's, once: a session any holder shows or reads is relieved of
 memory as the selected one is.
 
 A session is shown by one holder at most. `Monitor::show`
-(`src/monitor/showing.rs`) decides it for every way of selecting: a choice,
-an automatic return, a selection that falls after a Delete, and initial
-selection. A connected one that another holder shows is refused with
-`Event::Refused`: nothing changes for either holder and the session is sent
-nothing. A selection that fell to it is left with none. `Monitor::let_go`,
-beside it, is the one place a holder stops showing a session. #1368 and
-#1369 replace the refusal with what #239 and #1137 decided.
+(`src/monitor/showing.rs`) decides it for every way of selecting that is not
+the user's deliberate act: an automatic return, a selection that falls after
+a Delete, and initial selection. A connected session that another holder
+shows is refused to these with `Event::Refused`: nothing changes for either
+holder and the session is sent nothing. A selection that fell to it is left
+with none. `Monitor::let_go`, beside it, is the one place a holder stops
+showing a session. #1369 replaces the refusal of a return with what #1137
+decided.
+
+**Sharing (#1368).** A deliberate act takes a connected session from the
+holder that shows it (`Monitor::take` in `src/monitor/sharing.rs`): a choice,
+the jump to a session that needs attention, and Take control. As #239
+decided:
+
+- The session is the new holder's at once. The monitor controls it already,
+  so the session daemon is asked for no new control period, only for the new
+  holder's size. A session the monitor does not control is acquired as any
+  chosen session is.
+- The holder that lost it reads it from then on: it shows the placeholder,
+  which says `TakenOver` until the holder that took the session lets go of
+  it and `NotControlled` afterwards. It keeps the session selected, and
+  yields, resizes, focuses and acknowledges nothing.
+- Nothing of the holder that lost it reaches the session afterwards: its
+  input goes nowhere, keys it typed over a change of size that were not sent
+  yet are forgotten, and a paste it had under way is ended. That holds for
+  the rest of a whole paste that still went in parts (#1376) too: it is
+  dropped without `Event::Unsent`, and the holder that took the session
+  types at once.
+- Take control acts for a holder that shows the placeholder, and does nothing
+  for one that shows the session. Of several holders that take one session
+  the last has it, and no holder takes a session back by itself.
 
 **Reading (#1315).** A finished, disconnected or link-lost session needs no
 control, so a view that selects one another view holds is not refused: it
@@ -2119,9 +2143,8 @@ way of selecting comes to it through `Monitor::show`.
   the row from every view, and each selection falls, the holder's first.
 - As the session's next client opens, the history goes from every reader. The
   holder has the session back as `Returning` says; a reader keeps it selected,
-  shown as the placeholder with `Not controlling`, and choosing it or taking
-  control is refused while another view holds it. Once nobody does, either makes
-  the reader its holder. Lost or finished again, it is read again, from its
+  shown as the placeholder with `Not controlling`. Choosing it or taking
+  control makes the reader its holder, as [Sharing](#several-holders) says. Lost or finished again, it is read again, from its
   newest row.
 - `snapshot` and `restoration` are asked for by session, so any reader may ask.
 
@@ -2437,7 +2460,8 @@ library through its own interface.
 | CTL-10 (Monitor, Fault; test build only; CTL-04 as it stood before ADR 0019, #110): with a session daemon that withholds `yield-v1`, promotion keeps a background model live without selection, resize or input; Enter then shows it at once and only then resizes | `promotion_keeps_a_background_model_without_selection_resize_or_input` (e2e) |
 | CTL-02, CTL-04, CTL-08, CTL-09 and CTL-10 (Monitor; ADR 0019, #1310): yielding on a switch, taking control of a session chosen again or that the selection falls to, also from another client, two monitors on one session that settle, a promotion yielded at once, a session left with no attachment, a switch away and back before the Yield is answered, also with no room for it, a session that ends while yielded and shows its last screen (#1913), and a daemon without `yield-v1` | `climon2-e2e/tests/yielding_monitor.rs`, listed in the [e2e README](../climon2-e2e/README.md) |
 | CTL-02 and CTL-04 (Contract; #1310), the stepped monitor told each report in a chosen order: a switch yields the session left and acquires the one chosen, whether or not it was yielded; a selection that falls to a session acquires it; the selected session controlled when its connection ended is acquired again on the next, and not one another client had taken; a grant for a session not shown is yielded at once; a selection that falls away yields, and a remote session is never yielded | `ctl_02_switching_away_yields_and_choosing_again_takes_control_afresh`, `a_selection_that_falls_to_a_session_takes_control_of_it`, `a_selected_session_controlled_when_its_connection_ended_is_taken_again`, `ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once`, `a_selection_that_falls_away_yields_the_session_it_leaves`, `a_remote_session_is_never_yielded` (`src/monitor/choosing.rs`) |
-| Several holders (Contract; #1314), the stepped monitor told each report in a chosen order: each holder's control, size, focus, viewing, input, paste and acknowledgement reach its own session only; an explicit choice against an automatic return; the refusal of a session another holder shows, by a choice, the jump, a return, a fall and initial selection; memory relief; the holder a monitor starts with is never refused. With real session daemons: `climon2-e2e/tests/holders_library.rs` | `src/monitor/showing.rs`, `src/monitor/holder.rs` |
+| Several holders (Contract; #1314), the stepped monitor told each report in a chosen order: each holder's control, size, focus, viewing, input, paste and acknowledgement reach its own session only; an explicit choice against an automatic return; the refusal of a session another holder shows, by a return, a fall and initial selection; memory relief; the holder a monitor starts with is never refused. With real session daemons: `climon2-e2e/tests/holders_library.rs` | `src/monitor/showing.rs`, `src/monitor/holder.rs` |
+| Sharing a session between holders (Contract; #1368, resolution #239 items 3, 4, 8 and 9): a choice, the jump and Take control take a connected session from the holder that shows it, with a resize and no Acquire when the monitor controls it and one Acquire when another client does; while it is acquiring or restoring too; the input, paste, resize and acknowledgement of the holder that lost it reach nothing, its kept keys are forgotten and its paste is ended once, the rest of a whole paste too, after which the taker types at once; focus and viewing follow the taker; Take control acts once and nothing takes a session back; the words of the placeholder before and after the taker lets go; a return and a holder that parted take nothing. With real session daemons: `a_choice_takes_a_session_from_another_holder_in_the_same_control_period` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/sharing.rs`, `src/monitor/holder.rs` |
 | Several readers of retained history (Contract; #1315): three views of different sizes at positions of their own on a lost and on a finished session, which is asked nothing; rows given up under a reader; an unread session relieved first; a reconnect, a Delete, and readers that come and go. With a real session daemon, whose session keeps the one size its holder gave it: `three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/reading.rs`, `src/monitor/holder.rs` |
 | CTL-02, CTL-04, CTL-09 and CTL-10 (pure supplement; #1310), one terminal: nothing is held from the moment a session is left; a grant before a Yield's answer is not held; control granted while not shown, or taken by another client, is yielded; a Yield waits for room and is otherwise given up; control wanted again goes only once the Yield is answered, whichever way that comes to it, and a waiting Ready, the Yield and that request never displace each other; the end of a connection ends its Yield; a session that ended is not yielded, and one that ends while yielded has no view unless its last screen came; without the family nothing changes | `src/terminal/yielding.rs` |
 | CTL-09 (pure supplement; #1913), one terminal: a last screen is shown once the end is known and brings no control or Ready; none, or one not complete, shows no content; it is taken only without control and before the end; one cut short or over the model's limit is dropped; it supersedes a consumer's copy | `src/terminal/last.rs` |

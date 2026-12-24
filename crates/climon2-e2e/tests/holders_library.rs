@@ -19,7 +19,8 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId, Inputs, Look,
-    Monitor, Presence, Returning, Session, SessionAt, SessionState, System, Verdict, load,
+    Monitor, Placeholder, Presence, Returning, Session, SessionAt, SessionState, System, Verdict,
+    load,
     toast::{Timings, Toast},
 };
 use climon2_test_term::{Terminal, give_up::wait_for};
@@ -328,10 +329,11 @@ fn controlled() -> Value {
 }
 
 /// Two views on two sessions: each session has its own view's size, and
-/// receives the keys typed in that view alone. The second view choosing the
-/// first one's session is refused, and changes nothing for either.
+/// receives the keys typed in that view alone. A view that comes back to
+/// the first one's session by itself is refused it, and changes nothing for
+/// either.
 #[test]
-fn two_holders_show_two_sessions_and_neither_takes_the_others() {
+fn two_holders_show_two_sessions_and_a_return_takes_neither() {
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -350,10 +352,8 @@ fn two_holders_show_two_sessions_and_neither_takes_the_others() {
         holder: second,
         id: alpha.clone(),
     };
-    for choice in [Choice::Select(alpha.clone()), Choice::Return(alpha.clone())] {
-        let events = watching.act(1, Action::Choose(choice));
-        assert_eq!(events, std::slice::from_ref(&refused));
-    }
+    let events = watching.act(1, Action::Choose(Choice::Return(alpha.clone())));
+    assert_eq!(events, [refused]);
     // Keys that arrive after it show that nothing sent before them changed
     // the session.
     watching.types(0, b"A");
@@ -367,6 +367,69 @@ fn two_holders_show_two_sessions_and_neither_takes_the_others() {
     for id in &ids {
         assert_eq!(state(&package, id), controlled());
     }
+    watching.leave(&package);
+}
+
+/// #1368 (resolution #239, items 3, 4 and 8): a view's user chooses the
+/// session that another view of the same consumer shows. It is that view's
+/// at once, at that view's size, in the control period the monitor already
+/// had: the session's daemon is asked for no new one. The view that lost it
+/// shows the placeholder that says it is viewed elsewhere, and what is typed
+/// there reaches no session. The session that the choosing view showed
+/// before is given up. Taking it back with Take control is the same, once.
+#[test]
+fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
+    let package = Package::new();
+    let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
+    let mut watching = Watching::on(&package);
+    let [alpha, beta] = [&ids[0], &ids[1]].map(|id| watching.listed(id));
+    watching.chooses(0, &alpha);
+    watching.chooses(1, &beta);
+    watching.shows(0, &alpha);
+    watching.types(0, b"a");
+    received_by(&package, "Alpha", b"a");
+    let [first, second, _] = watching.views.holders;
+    let before = watching.monitor.authority_for(first).unwrap();
+
+    watching.chooses(1, &alpha);
+    let after = watching.monitor.authority_for(second).unwrap();
+    assert_eq!(
+        (after.generation, after.period),
+        (before.generation, before.period)
+    );
+    assert_eq!(watching.monitor.authority_for(first), None);
+    let lost = |watching: &Watching, view: usize| {
+        watching.session(view, |session| match session.canvas {
+            Canvas::Placeholder(says) => Some(says),
+            _ => None,
+        })
+    };
+    assert_eq!(lost(&watching, 0), Some(Some(Placeholder::TakenOver)));
+    assert_eq!(lost(&watching, 1), Some(None));
+    watching.types(0, b"LOST");
+    watching.types(1, b"b");
+    received_by(&package, "Alpha", b"ab");
+    assert_eq!(state(&package, &ids[0]), controlled());
+    wait_for("Beta to be given up", || {
+        watching.round();
+        (state(&package, &ids[1]) == free()).then_some(())
+    });
+
+    // Take control in the view that lost it: the same, the other way, and a
+    // second press is of a view that shows the session, so it is nothing.
+    for _ in 0..2 {
+        watching.act(0, Action::Drive(Drive::TakeControl));
+        watching.shows(0, &alpha);
+    }
+    let back = watching.monitor.authority_for(first).unwrap();
+    assert_eq!(
+        (back.generation, back.period),
+        (before.generation, before.period)
+    );
+    assert_eq!(lost(&watching, 1), Some(Some(Placeholder::TakenOver)));
+    watching.types(1, b"LOST");
+    watching.types(0, b"c");
+    received_by(&package, "Alpha", b"abc");
     watching.leave(&package);
 }
 
