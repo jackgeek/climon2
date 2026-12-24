@@ -42,7 +42,7 @@ export class Layout {
   private unclosed: Exclude<Sidebar, "closed"> = "expanded";
   /** The width to which the user has dragged the sidebar, until they let go. */
   private dragged: number | undefined;
-  /** Whether the sessions list is open because the page opened with no session, and for nothing the user did. */
+  /** Whether the panel opened last is the sessions list that the page opened with, and none that the user opened. */
   private began = false;
   /** Whether a session was shown. */
   private had = false;
@@ -181,14 +181,12 @@ export class Layout {
 
   /** Closes the top panel and returns where the keyboard goes: where it was, if that is still there. */
   close(): Place | undefined {
-    this.began = false;
     const from = this.panels.close();
     return from && (from === "sidebar" && this.shown.sidebar ? from : this.home);
   }
 
   /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
   chose(): Place {
-    this.began = false;
     return this.panels.close() ? this.home : "session";
   }
 
