@@ -61,6 +61,7 @@ use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod annotating;
 mod browsers;
+mod counted;
 mod deleting;
 mod lingering;
 mod notifications;
@@ -76,7 +77,9 @@ mod stopping;
 mod window;
 
 pub(crate) use browsers::Arrived;
+pub(crate) use lingering::GRACE;
 use pairing::{approves, starts};
+pub(crate) use pasting::PASTE_MOST;
 pub(crate) use revoking::Revoking;
 pub(crate) use seats::MOST;
 use seats::Seat;
@@ -89,8 +92,12 @@ const TURN_MESSAGES: usize = 16;
 /// #1134, M25).
 pub(crate) const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
+/// The most bytes of a session on their way to one web view (resolution
+/// #1134, M19).
+pub(crate) const UNACKNOWLEDGED_BYTES_MOST: usize = window::UNACKNOWLEDGED_MOST;
+
 /// How long a browser has to answer the close of its socket.
-const CLOSE_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const CLOSE_WITHIN: Duration = Duration::from_secs(10);
 
 const PING: &str = "{\"type\":\"ping\"}";
 const PONG: &str = "{\"type\":\"pong\"}";

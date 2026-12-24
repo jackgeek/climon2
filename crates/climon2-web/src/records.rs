@@ -7,7 +7,7 @@
 use crate::{
     browsers::Paired,
     clock::Now,
-    control, heartbeat,
+    control, heartbeat, limits,
     log::Log,
     pairing::{self, Ending, Event, Happened, Starter},
     policy::{self, Case, Violations},
@@ -84,7 +84,7 @@ impl Records {
 
     /// The web monitor serves as `serving` says, from `now` on. The record
     /// holds its effective settings and the release's own limits (D2, M37):
-    /// a limit that is fixed in the code joins it here.
+    /// a limit that is fixed in the code joins them in [`limits::fixed`].
     pub(crate) fn started(&mut self, now: Now, serving: &Serving) -> io::Result<()> {
         let listening = serving.listening()?;
         tracing::info!(
@@ -108,6 +108,7 @@ impl Records {
             hello_ms_most = views::HELLO_WITHIN.as_millis(),
             ping_ms = heartbeat::EVERY.as_millis(),
             silence_ms_most = heartbeat::SILENCE.as_millis(),
+            limits = %limits::fixed(),
             "web monitor started"
         );
         serving.reported().iter().for_each(reported);
@@ -627,7 +628,9 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "web_views_most"), "16");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
-        assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");
+        assert_eq!(field(&log, "silence_ms_most"), "15000");
+        let limits: Value = serde_json::from_str(field(&log, "limits").trim_end()).unwrap();
+        assert_eq!(limits, limits::fixed());
         assert_eq!(field(&log, "request_head_bytes_most"), "32768");
         assert_eq!(field(&log, "request_headers_most"), "64");
         assert_eq!(field(&log, "request_body_bytes_most"), "16384");

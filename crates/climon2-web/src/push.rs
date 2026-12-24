@@ -43,7 +43,9 @@ mod text;
 mod token;
 
 pub(crate) use hosts::Hosts;
+pub(crate) use https::LIMIT as SENT_WITHIN;
 pub(crate) use news::{Sighting, Standing};
+pub(crate) use post::HOLD_SECONDS;
 pub(crate) use subscribers::{Refused, Subscribers};
 
 use crate::{browsers, state};

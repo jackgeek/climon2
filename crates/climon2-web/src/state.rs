@@ -21,7 +21,7 @@ use std::{
 /// The lock's file in the home's `web` folder.
 pub(crate) const LOCK: &str = "web.lock";
 /// The state file beside it.
-const STATE: &str = "state.json";
+pub(crate) const STATE: &str = "state.json";
 /// Where a new state file is written before it takes the state file's name.
 const FRESH: &str = "state.json.new";
 
@@ -70,6 +70,11 @@ const STATE_MOST: u64 = 64 * 1024;
 /// Where a command finds the web monitor that a state file names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Found {
+    /// The process ID it says it has. Alone it proves nothing: a killed web
+    /// monitor leaves its state file, and another process may get its ID.
+    pub(crate) pid: u32,
+    /// When it says it started, in seconds since the Unix epoch.
+    pub(crate) since: u64,
     /// The port it serves on loopback.
     pub(crate) port: u16,
     /// Its command socket.
@@ -97,12 +102,16 @@ pub(crate) fn found(folder: &Path) -> io::Result<Option<Found>> {
 /// What the state file's `text` names.
 fn read(text: &str) -> Option<Found> {
     let state: Value = serde_json::from_str(text).ok()?;
+    let pid = json::number(&state, "pid").and_then(|pid| u32::try_from(pid).ok())?;
+    let since = json::number(&state, "since")?;
     let port = json::number(&state, "port").and_then(|port| u16::try_from(port).ok());
     let port = port.filter(|port| *port != 0)?;
     let [socket] = json::texts(&state, ["socket"])?;
     let socket = PathBuf::from(socket);
     let addresses = addresses(&state)?;
     socket.is_absolute().then_some(Found {
+        pid,
+        since,
         port,
         socket,
         addresses,
@@ -289,6 +298,8 @@ mod tests {
         key_files::assert_owner_only_file(&path);
         assert!(!folder.path().join("state.json.new").exists());
         let named = Found {
+            pid: 41873,
+            since: 1_797_498_720,
             port: 7280,
             socket: PathBuf::from(SOCKET),
             addresses: served(),
@@ -310,7 +321,8 @@ mod tests {
         drop(state);
     }
 
-    /// A state file that is damaged, names no port, names a socket by a
+    /// A state file that is damaged, names no process,
+    /// no start or no port, names a socket by a
     /// path that is not absolute, or lists no addresses or one that is no
     /// public address is a failure, never "no web monitor". So is one that
     /// is no plain file.
@@ -322,18 +334,21 @@ mod tests {
             "",
             "{",
             "[]",
-            "{\"port\":7280}",
-            "{\"socket\":\"/tmp/web.sock\"}",
-            "{\"port\":0,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
-            "{\"port\":65536,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
-            "{\"port\":\"7280\",\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
-            "{\"port\":7280,\"socket\":\"web.sock\",\"addresses\":[]}",
-            "{\"port\":7280,\"socket\":7,\"addresses\":[]}",
-            "{\"port\":7280,\"socket\":\"/tmp/web.sock\"}",
-            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":\"https://a.example\"}",
-            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[7]}",
-            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[\"http://a.example\"]}",
-            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\
+            "{\"since\":5,\"port\":1,\"socket\":\"/s\",\"addresses\":[]}",
+            "{\"pid\":1,\"port\":1,\"socket\":\"/s\",\"addresses\":[]}",
+            "{\"pid\":4294967296,\"since\":5,\"port\":1,\"socket\":\"/s\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280}",
+            "{\"pid\":1,\"since\":5,\"socket\":\"/tmp/web.sock\"}",
+            "{\"pid\":1,\"since\":5,\"port\":0,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":65536,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":\"7280\",\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":7,\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\"}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":\"https://a.example\"}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[7]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[\"http://a.example\"]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\
              \"addresses\":[\"https://a.example\",\"http://localhost:7280\"]}",
         ] {
             fs::write(&path, damaged).unwrap();
@@ -341,7 +356,8 @@ mod tests {
             assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{damaged}");
             assert_eq!(failed.to_string(), "the state file is damaged");
         }
-        let later = "{\"port\":1,\"socket\":\"/s\",\"addresses\":[],\"later\":true}";
+        let later =
+            "{\"pid\":1,\"since\":5,\"port\":1,\"socket\":\"/s\",\"addresses\":[],\"later\":true}";
         fs::write(&path, later).unwrap();
         let named = found(folder.path()).unwrap().unwrap();
         assert_eq!((named.port, named.socket), (1, PathBuf::from("/s")));

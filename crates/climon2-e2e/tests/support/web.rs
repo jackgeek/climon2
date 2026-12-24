@@ -248,7 +248,16 @@ fn pairing_for(package: &Package, used: &str) -> Terminal {
 ///
 /// When the pairing does not go as WSIGN-04 has it.
 pub fn pair_at(package: &Package, browser: &Browser, name: &str, used: &str) {
-    let mut command = pairing_for(package, used);
+    pair_with(pairing_for(package, used), browser, name, used);
+}
+
+/// As [`pair_at`], with `command` as the `c2 web pair` that runs in its
+/// terminal: it has its address, and shows its code next.
+///
+/// # Panics
+///
+/// When the pairing does not go as WSIGN-04 has it.
+pub fn pair_with(mut command: Terminal, browser: &Browser, name: &str, used: &str) {
     let code = shown_code(&mut command);
     assert_eq!(browser.enter(&code, name)["result"], "waiting");
     command.wait_for_text("[> Cancel <]").expect("the dialog");

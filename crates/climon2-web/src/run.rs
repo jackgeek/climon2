@@ -12,6 +12,7 @@ use crate::{
     revoke, revoke_all,
     serve::{self, Doors},
     start::{self, Given, Serving},
+    status,
     terminal::Lines,
     transport::NoPlugins,
     visitors,
@@ -49,6 +50,7 @@ fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
             logged(home, |log| web(home, &replaced, log)).map_err(Error::from)
         }
         WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
+        WebArgs::Status { json } => status::status(home, json),
         WebArgs::Browsers(asked) => browsers(asked, home),
         WebArgs::Revoke(revoked) => revoking(&revoked, home),
     }

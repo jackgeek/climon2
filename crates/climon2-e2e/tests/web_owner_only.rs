@@ -488,6 +488,7 @@ fn wcmd_07_no_request_of_a_browser_reaches_the_command_socket() {
         json!({ "type": "pair", "address": origin }).to_string(),
         "{\"type\":\"reread\"}".to_owned(),
         "{\"type\":\"list\"}".to_owned(),
+        "{\"type\":\"status\"}".to_owned(),
         "{\"type\":\"approve\",\"name\":\"Mine\"}".to_owned(),
         "{\"type\":\"cancel\"}".to_owned(),
     ];

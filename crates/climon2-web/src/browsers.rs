@@ -241,18 +241,23 @@ pub(crate) enum Pairs {
     Full,
 }
 
-/// Whether as many of `browsers` are paired as may be, at the wall-clock
-/// time `now`. A pairing that was not used for `life` has ended and does
-/// not count, whether or not the file still holds it.
-fn full<'a>(browsers: impl Iterator<Item = &'a Paired>, life: Life, now: Duration) -> bool {
-    let live = browsers.filter(|paired| !paired.ended(life, now));
-    live.count() >= MOST
+/// How many of `browsers` count against [`MOST`] at the wall-clock time
+/// `now`. A pairing that was not used for `life` has ended and does not
+/// count, whether or not the file still holds it.
+fn counted<'a>(browsers: impl Iterator<Item = &'a Paired>, life: Life, now: Duration) -> usize {
+    browsers.filter(|paired| !paired.ended(life, now)).count()
+}
+
+/// How many browsers are paired in `folder`, of the [`MOST`] that may be,
+/// at the wall-clock time `now`.
+pub(crate) fn count(folder: &Path, life: Life, now: Duration) -> io::Result<usize> {
+    Ok(counted(read(folder)?.iter(), life, now))
 }
 
 /// Whether as many browsers are paired in `folder` as may be, at the
 /// wall-clock time `now`: one more pairing is not started then.
 pub(crate) fn filled(folder: &Path, life: Life, now: Duration) -> io::Result<bool> {
-    Ok(full(read(folder)?.iter(), life, now))
+    Ok(count(folder, life, now)? >= MOST)
 }
 
 /// Puts `anew` among `browsers` at the wall-clock time `now`, where a
@@ -274,7 +279,7 @@ fn placed(
         return Pairs::Already;
     }
     let others = browsers.iter().filter(|paired| !paired.is(&anew));
-    if full(others, life, now) {
+    if counted(others, life, now) >= MOST {
         return Pairs::Full;
     }
     browsers.retain(|paired| !paired.is(&anew));

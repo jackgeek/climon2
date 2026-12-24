@@ -1,18 +1,20 @@
 //! What `c2 web` is told (spec #1300; resolution #1142, items 1 and 6):
 //! nothing but flags, which runs the web monitor, or a verb: `pair` for the
-//! web monitor already running, and `list`, `edit` and `revoke` for the
-//! home's paired browsers and passkeys whether one runs or not. Pure data:
+//! web monitor already running, `status` for whether one runs, and `list`,
+//! `edit` and `revoke` for the home's paired browsers and passkeys whether
+//! one runs or not. Pure data:
 //! nothing here opens a socket or reads a file.
 use crate::{
     cli::{
         Syntax, UsageError,
-        flags::{BROWSER_NAME, JSON, PAIR_ADDRESS, PORT, REVOKE_ALL, TRANSPORT, WEB_ADDRESS},
+        flags::{BROWSER_NAME, PAIR_ADDRESS, PORT, REVOKE_ALL, TRANSPORT, WEB_ADDRESS, WEB_JSON},
     },
     config::web::{self, Origin, Transport, WebConfig, WebSettings},
 };
 use std::ffi::{OsStr, OsString};
 
 const PAIR: &str = "pair";
+const STATUS: &str = "status";
 const LIST: &str = "list";
 const EDIT: &str = "edit";
 const REVOKE: &str = "revoke";
@@ -36,15 +38,18 @@ impl Browsers {
     /// These arguments as [`WebArgs::parse`] reads them back.
     fn arguments(&self) -> Vec<OsString> {
         match self {
-            Self::List { json } => {
-                let json = json.then_some(JSON.long);
-                [LIST].into_iter().chain(json).map(OsString::from).collect()
-            }
+            Self::List { json } => reporting(LIST, *json),
             Self::Edit { browser, name } => [EDIT, BROWSER_NAME.long, name, browser]
                 .map(OsString::from)
                 .to_vec(),
         }
     }
+}
+
+/// `verb`, which reports something, with `--json` when `json` is set.
+fn reporting(verb: &str, json: bool) -> Vec<OsString> {
+    let json = json.then_some(WEB_JSON.long);
+    [verb].into_iter().chain(json).map(OsString::from).collect()
 }
 
 /// `pair`, for the public address `address` when one is named, as
@@ -58,7 +63,7 @@ fn pair_arguments(address: Option<&Origin>) -> Vec<OsString> {
 }
 
 /// The arguments of `c2 web`, and of the web monitor's executable the CLI
-/// hands them to. The other verbs arrive with their own tickets.
+/// hands them to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WebArgs {
     /// `c2 web` and its flags: the web monitor itself.
@@ -68,6 +73,11 @@ pub enum WebArgs {
     /// named, when one is. Whether the web monitor serves that address is
     /// for the command to find out.
     Pair(Option<Origin>),
+    /// `c2 web status [-j]`: say whether the web monitor runs, where, and
+    /// how many web views and paired browsers it has (resolution #1142,
+    /// items 7, 11 and 13), as text, or as one line of JSON when `json`
+    /// is set.
+    Status { json: bool },
     /// `c2 web list` and `c2 web edit`: the list of the home's paired
     /// browsers, shown or changed.
     Browsers(Browsers),
@@ -207,7 +217,7 @@ fn once<T>(place: &mut Option<T>, value: Option<T>) -> Option<()> {
 }
 
 /// How each verb is written, in usage order.
-static VERBS: [Syntax; 4] = [
+static VERBS: [Syntax; 5] = [
     Syntax {
         name: PAIR,
         shortcut: "p",
@@ -216,11 +226,18 @@ static VERBS: [Syntax; 4] = [
         flags: &[PAIR_ADDRESS],
     },
     Syntax {
+        name: STATUS,
+        shortcut: "s",
+        operands: "",
+        summary: "Say whether the web monitor runs, where, and how full it is",
+        flags: &[WEB_JSON],
+    },
+    Syntax {
         name: LIST,
         shortcut: "l",
         operands: "",
         summary: "List the paired browsers, then the passkeys",
-        flags: &[JSON],
+        flags: &[WEB_JSON],
     },
     Syntax {
         name: EDIT,
@@ -270,12 +287,22 @@ fn pair(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     }
 }
 
-/// What follows the verb `list`: nothing, or `--json`. Anything else is a
-/// usage error.
+/// What follows the verb `status`: nothing, or `--json`.
+fn status(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    json(rest).map(|json| WebArgs::Status { json })
+}
+
+/// What follows the verb `list`: nothing, or `--json`.
 fn list(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    json(rest).map(|json| WebArgs::Browsers(Browsers::List { json }))
+}
+
+/// Whether `rest` is `--json`: it may be nothing, too. Anything else is a
+/// usage error.
+fn json(rest: &[OsString]) -> Result<bool, UsageError> {
     match rest {
-        [] => Ok(WebArgs::Browsers(Browsers::List { json: false })),
-        [flag] if flag == JSON.long => Ok(WebArgs::Browsers(Browsers::List { json: true })),
+        [] => Ok(false),
+        [flag] if flag == WEB_JSON.long => Ok(true),
         _ => Err(UsageError),
     }
 }
@@ -307,18 +334,18 @@ fn revoke(rest: &[OsString]) -> Result<WebArgs, UsageError> {
 }
 
 /// What reads the words after each verb of [`VERBS`], in that order.
-const READERS: [Reader; 4] = [pair, list, edit, revoke];
+const READERS: [Reader; 5] = [pair, status, list, edit, revoke];
 
 /// What reads the arguments after a verb.
 type Reader = fn(&[OsString]) -> Result<WebArgs, UsageError>;
 
 impl WebArgs {
     /// A verb, by its name or its shortcut, with what it takes after it:
-    /// `pair` with the address it may name, `list` with `--json` or
-    /// nothing, `edit` with a new name and the one browser, and `revoke`
-    /// with the one browser or passkey, or with `--all`. Without a verb, the flags of the
-    /// web monitor itself, which may be none. Anything else is a usage
-    /// error.
+    /// `pair` with the address it may name, `status` and `list` with
+    /// `--json` or nothing, `edit` with a new name and the one browser, and
+    /// `revoke` with the one browser or passkey, or with `--all`. Without a
+    /// verb, the flags of the web monitor itself, which may be none.
+    /// Anything else is a usage error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
         let verb = arguments.split_first().and_then(|(word, rest)| {
@@ -334,6 +361,7 @@ impl WebArgs {
         match self {
             Self::Run(replaced) => replaced.arguments(),
             Self::Pair(address) => pair_arguments(address.as_ref()),
+            Self::Status { json } => reporting(STATUS, *json),
             Self::Browsers(browsers) => browsers.arguments(),
             Self::Revoke(revoked) => [REVOKE, revoked.argument()].map(OsString::from).to_vec(),
         }

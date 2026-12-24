@@ -17,6 +17,7 @@ use crate::{
     settings,
     setup::Setup,
     state::{self, LOCK, Running, StateFile},
+    status::Facts,
     transport::{self, Chosen, Plugins, Reported},
 };
 use climon2_core::{
@@ -69,6 +70,8 @@ pub(crate) struct Serving {
     setup: Setup,
     /// The web view preferences, read once the lock was held.
     preferences: Preferences,
+    /// Where it runs, for `c2 web status`.
+    facts: Facts,
     _state: StateFile,
     /// One web monitor per climon2 home.
     lock: Held,
@@ -93,6 +96,7 @@ impl Serving {
             setup: &self.setup,
             preferences: &mut self.preferences,
             notifications,
+            facts: &self.facts,
         }
     }
 
@@ -208,6 +212,7 @@ impl Serving {
             .chain(transport::served(&reported))
             .cloned()
             .collect();
+        let facts = Facts::of(running, config.web(), &reported);
         let state = StateFile::write(&folder, running, &served)?;
         Ok(Self {
             listeners,
@@ -219,6 +224,7 @@ impl Serving {
             board: Board::default(),
             setup,
             preferences: Preferences::read(home, settings),
+            facts,
             _state: state,
             lock,
         })
