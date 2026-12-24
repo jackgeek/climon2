@@ -45,6 +45,12 @@ pub trait Within {
         bound: Duration,
         condition: impl Fn(&str) -> bool,
     ) -> io::Result<()>;
+    /// Waits for a screen that is one whole frame with a cursor.
+    fn wait_for_frame_within(
+        &mut self,
+        bound: Duration,
+        condition: impl Fn(&str) -> bool,
+    ) -> io::Result<()>;
     fn wait_for_screen_and_row_within(
         &mut self,
         bound: Duration,
@@ -78,6 +84,14 @@ impl Within for Terminal {
         condition: impl Fn(&str) -> bool,
     ) -> io::Result<()> {
         self.wait_for_screen_timed(&mut Deadline::after(bound), condition)
+    }
+
+    fn wait_for_frame_within(
+        &mut self,
+        bound: Duration,
+        condition: impl Fn(&str) -> bool,
+    ) -> io::Result<()> {
+        self.wait_for_frame_timed(&mut Deadline::after(bound), condition)
     }
 
     fn wait_for_screen_and_row_within(

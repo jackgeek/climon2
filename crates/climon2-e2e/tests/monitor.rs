@@ -4729,25 +4729,12 @@ fn detach(mut attach: Terminal) {
 /// The whole host showing `label`'s session revoked: its top row not
 /// controlling, and only the placeholder, never its cached output.
 fn placeholder_screen(label: &str, status: &str) -> String {
-    uncontrolled_screen(label, status, VIEWED_ELSEWHERE)
-}
-
-/// The whole host showing `label`'s session selected without acquiring
-/// it, and taken by no other client: its top row not controlling, and only
-/// the placeholder saying it is not controlled here (#400).
-fn not_controlled_screen(label: &str, status: &str) -> String {
-    uncontrolled_screen(label, status, NOT_CONTROLLED_HERE)
-}
-
-/// The whole host showing `label`'s session not controlled: its top row,
-/// and only the placeholder that `says` with its takeover hint.
-fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
     let top = session_top_row(
         usize::from(COLS),
         label,
         &[status, NOT_CONTROLLING, SESSIONS_HINT],
     );
-    centred_below(&top, ROWS, COLS, &[says, TAKEOVER_HINT])
+    centred_below(&top, ROWS, COLS, &[VIEWED_ELSEWHERE, TAKEOVER_HINT])
 }
 
 /// CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and
@@ -5006,9 +4993,9 @@ fn status_keeps_updating_for_background_covered_and_revoked_rows() {
 /// 2026-11-16). Once Slow's
 /// Initial metadata reports its status, it is the first eligible row and
 /// becomes the one-time initial selection, acquired. Had the user selected
-/// a row meanwhile, even read-only, Slow would not be selected: here the
-/// user selects Slow itself while it still starts, and it stays not
-/// controlled once eligible. Slow's Open stays unanswered until the test
+/// a row meanwhile, even read-only, Slow would not be selected by it: here
+/// the user selects Slow itself while it still starts, and the monitor takes
+/// control of it once its client opens, with no key pressed (#1963). Slow's Open stays unanswered until the test
 /// releases it, so Slow is the late session whatever the host's speed;
 /// Held's client fails at its own start deadline soon after collection
 /// ends, and its row then shows that failure instead. Its passive retry
@@ -5090,11 +5077,11 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
             listed_with(&terminal, STATUS, "Slow");
             terminal.send(ESCAPE).unwrap();
             drawer_closed(&terminal);
-            // Eligible now, but selected by the user: never acquired.
+            // Selected by the user while it started: acquired as it opened.
             let top = session_top_row(
                 usize::from(WIDE),
                 "Slow",
-                &[STATUS, "Not controlling", SESSIONS_HINT],
+                &[STATUS, "Acquiring", SESSIONS_HINT],
             );
             top_row_is(&mut terminal, &top);
         } else {
@@ -5141,13 +5128,11 @@ fn read_only_shows(terminal: &Terminal, status: &str, control: &str, lines: &[&s
 /// never completes its client's Open, Enter on an Unavailable row with no
 /// client (its daemon stopped) and then on a Starting row selects each
 /// read-only: no terminal content, its condition, nothing acquired, and
-/// typed keys reach no session, not even the one the monitor controls in
-/// the background. Once the Starting row's client connects, it shows the
-/// not-controlled placeholder (`This session is not controlled here.`,
-/// #400), since no other client took it, until the take-control key
-/// acquires it.
+/// typed keys reach no session, not even the one the monitor controlled
+/// before. Once the Starting row's client connects, the monitor takes
+/// control of it with no key pressed (#1963).
 #[test]
-fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires() {
+fn enter_selects_starting_and_unavailable_rows_read_only_until_their_client_opens() {
     const HELD: &str = "0d5c0000-0000-4000-8000-0000000000c1";
     let package = Package::new();
     without_first_run_toast(&package);
@@ -5210,24 +5195,17 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     read_only_shows(&terminal, "Starting", "", &[NO_CONTENT, "Starting"]);
     terminal.send("kt").unwrap();
     // Keys are handled in order, so once the drawer opens, `t` was handled
-    // while Slow was still starting. Only then may Slow connect: a `t`
-    // handled after that is a request to take control of it (#1205).
+    // while Slow was still starting. Only then may Slow connect: a key
+    // handled after that could reach it (#1205).
     terminal.send("\x1dg").unwrap();
     lists_count(&terminal, 4);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
 
     drop(held);
-    shows(&mut terminal, &not_controlled_screen("Slow", RUNNING));
-    listed_as(
-        &package,
-        "Slow",
-        &serde_json::json!({"lifecycle": "detached", "attachments": 0, "controlled": false}),
-    );
-    terminal.send("t").unwrap();
     top_row_is(&mut terminal, &controlled("Slow", RUNNING));
     ready_at(&mut terminal, "Slow", RUNNING, "29 120");
-    // The take-control key and keys typed before reached no session.
+    // The keys typed before reached no session.
     terminal.send("s").unwrap();
     received_by(&package, "Slow", b"s");
 
@@ -9630,10 +9608,10 @@ const RELEASE_AND_PARSER: u64 = 2_097_152 + 67_108_864;
 /// sessions start and a third, arriving later, is resource-blocked. It is
 /// listed as `Awaiting resources` among the not-connected rows; Enter
 /// selects it read-only, with no terminal content, its condition and what
-/// is short, and never acquires. Once one session ends its reservation is
-/// freed and the blocked session is admitted: it shows the not-controlled
-/// placeholder (#400), sending no Acquire, until the take-control key
-/// acquires it.
+/// is short, and acquires nothing. Once one session ends its reservation is
+/// freed and the blocked session is admitted: as its client opens the
+/// monitor, which has it selected, sends one Acquire with no key pressed
+/// (#1963).
 #[test]
 fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
     let package = Package::new();
@@ -9719,20 +9697,15 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
     let top = session_top_row(
         usize::from(WIDE),
         "Gamma",
-        &[STATUS, NOT_CONTROLLING, SESSIONS_HINT],
+        &[STATUS, "Acquiring", SESSIONS_HINT],
     );
-    shows(
-        &mut terminal,
-        &centred_below(&top, ROWS, WIDE, &[NOT_CONTROLLED_HERE, TAKEOVER_HINT]),
-    );
-    assert!(!requests_by_turn(&ear, gamma).concat().contains(&ACQUIRE));
-    terminal.send("t").unwrap();
-    let reached = climon2_test_term::give_up::poll_for(|| {
-        (requests_by_turn(&ear, gamma).concat().contains(&ACQUIRE)).then_some(())
-    });
-    assert!(reached.is_some(), "the take-control key sent no Acquire");
+    shows(&mut terminal, &centred_below(&top, ROWS, WIDE, &[]));
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
+    // The daemon has heard everything once the monitor has left.
+    let asked = requests_by_turn(&ear, gamma).concat();
+    let acquires = asked.iter().filter(|request| **request == ACQUIRE).count();
+    assert_eq!(acquires, 1, "{asked:?}");
     drop(fakes);
     package.assert_clean();
 }
@@ -9813,8 +9786,8 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
 /// `resources.descriptor_headroom` (64). With the limit at 100, the
 /// release's 12 and two clients' 12 each fill it: two sessions start and a
 /// third is resource-blocked, saying so. Raising the running monitor's
-/// limit to exactly 112 admits it, and it shows the not-controlled
-/// placeholder (#400). The monitor raises its own soft limit at its start
+/// limit to exactly 112 admits it, and the monitor, which has it selected,
+/// asks for control of it as its client opens (#1963). The monitor raises its own soft limit at its start
 /// (#1256), so the test lowers it to 100 once two sessions have started.
 #[cfg(target_os = "linux")]
 #[test]
@@ -9856,12 +9829,9 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     let top = session_top_row(
         usize::from(WIDE),
         "Three",
-        &[STATUS, NOT_CONTROLLING, SESSIONS_HINT],
+        &[STATUS, "Acquiring", SESSIONS_HINT],
     );
-    shows(
-        &mut terminal,
-        &centred_below(&top, ROWS, WIDE, &[NOT_CONTROLLED_HERE, TAKEOVER_HINT]),
-    );
+    shows(&mut terminal, &centred_below(&top, ROWS, WIDE, &[]));
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     drop(fakes);

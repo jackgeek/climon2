@@ -9,7 +9,7 @@
 use crate::hello::Part;
 
 /// The most parts of a run that were not acknowledged.
-pub(crate) const UNACKNOWLEDGED_MOST: u32 = 8;
+pub(crate) const UNACKNOWLEDGED_MOST: usize = 8;
 
 /// The parts of one run that came so far.
 #[derive(Debug)]
@@ -17,9 +17,10 @@ pub(crate) struct Run {
     /// The most bytes of the whole text.
     most: usize,
     text: String,
-    /// How many parts came, and how many of them were acknowledged.
-    came: u32,
-    acknowledged: u32,
+    /// The number of the next part.
+    next: u32,
+    /// The numbers of the parts that came and were not acknowledged.
+    owed: Vec<u32>,
 }
 
 /// What a part made of its run.
@@ -37,8 +38,8 @@ impl Run {
         Self {
             most,
             text: String::new(),
-            came: 0,
-            acknowledged: 0,
+            next: 0,
+            owed: Vec::new(),
         }
     }
 
@@ -46,15 +47,16 @@ impl Run {
     /// the next one, more came than may be unacknowledged, the text is
     /// longer than it may be, or it holds nothing and is not the last.
     pub(crate) fn takes(&mut self, part: &Part) -> Option<Taken> {
-        let next = part.number == self.came;
-        let awaited = self.came - self.acknowledged < UNACKNOWLEDGED_MOST;
+        let next = part.number == self.next;
+        let awaited = self.owed.len() < UNACKNOWLEDGED_MOST;
         let fits = part.text.len() <= self.most - self.text.len();
         let says = part.last || !part.text.is_empty();
         if ![next, awaited, fits, says].into_iter().all(|holds| holds) {
             return None;
         }
         self.text.push_str(&part.text);
-        self.came += 1;
+        self.next += 1;
+        self.owed.push(part.number);
         Some(match part.last {
             true => Taken::Whole(std::mem::take(&mut self.text)),
             false => Taken::More,
@@ -64,10 +66,7 @@ impl Run {
     /// The number of the last part that came, when it was not acknowledged:
     /// it is from now on, with every part before it.
     pub(crate) fn acknowledges(&mut self) -> Option<u32> {
-        let last = self.came.checked_sub(1)?;
-        let owed = self.came > self.acknowledged;
-        self.acknowledged = self.came;
-        owed.then_some(last)
+        std::mem::take(&mut self.owed).pop()
     }
 }
 

@@ -1,19 +1,17 @@
-//! Taking control back after a reconnect (#505; resolution #198, item 9;
-//! owner decision of 2026-12-22 on #1310): pure. The monitor takes control
-//! of a session again by itself when both hold: it controlled the session
-//! when its connection ended, and it is still the selected session, with
-//! no selection change in between. It does so whoever has controlled the
-//! session since: the monitor shows the session, so it takes control of
-//! it, and the last takeover wins. A session whose control another client
-//! had taken before the connection ended is not taken back: losing control
-//! to another client is never by itself a reason to take it back. A local
-//! session is taken back as its new client opens. A remote one waits for
-//! its relay to link again and to start its new client. At most one
-//! session waits: the one selected when its connection ended. The end of a client that went with its
-//! link can be heard later than the link's end, even after its relay has
-//! linked again (#1163). Whichever end is heard first settles which session
-//! was selected, so every selection change after it counts (#737); the
-//! client's own end settles whether the monitor controlled it.
+//! Retaking a session after a reconnect (#505; resolution #198, item 9),
+//! for a holder that takes nothing from anyone (`Returning::Retake`): pure.
+//! The terminal interface, which takes control of whatever it shows as its
+//! client opens, does not ask it (`terminal/opening.rs`, #1963). A session
+//! is retaken when both hold: the monitor controlled it when its connection
+//! ended, and it is still the selected session, with no selection change in
+//! between. A local session is retaken as its new client opens. A remote one
+//! waits for its relay to link again and to start its new client. At most
+//! one session waits: the one selected when its connection ended. The end of
+//! a client that went with its link can be heard later than the link's end,
+//! even after its relay has linked again (#1163). Whichever end is heard
+//! first settles which session was selected, so every selection change after
+//! it counts (#737); the client's own end settles whether the monitor
+//! controlled it.
 
 use crate::machine::{Machine, SessionAt};
 use climon2_link::PublicKey;

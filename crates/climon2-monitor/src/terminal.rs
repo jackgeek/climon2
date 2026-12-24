@@ -17,6 +17,7 @@ mod content;
 mod held;
 mod kept;
 mod last;
+mod opening;
 mod pasting;
 mod presenting;
 mod report;
@@ -25,6 +26,7 @@ use acquiring::Acquiring;
 use held::{Held, Phase, Readiness};
 use kept::Kept;
 use last::Last;
+use opening::Opening;
 use pasting::Pasting;
 pub(crate) use presenting::Live;
 use presenting::Presenting;
@@ -156,6 +158,8 @@ pub(crate) struct Terminal {
     /// Another client took the control this monitor last held on this
     /// connection: it was revoked, and not granted again since (#400).
     taken: bool,
+    /// Whether control is taken as the session's client opens (#1963).
+    opening: Opening,
     /// What the monitor remembers of the session once it stops showing it
     /// (ADR 0019).
     yielding: Yielding,
@@ -189,6 +193,7 @@ impl Terminal {
             rejection: None,
             dropped: false,
             taken: false,
+            opening: Opening::default(),
             yielding: Yielding::default(),
             presenting: Presenting::default(),
             last: Last::default(),
@@ -254,6 +259,9 @@ impl Terminal {
             return;
         }
         self.taken = false;
+        if !self.dropped {
+            self.opening = Opening::Free;
+        }
         self.held = Some(Held {
             authority,
             effective,
@@ -350,6 +358,7 @@ impl Terminal {
             self.acquiring = self.acquiring.ended(open);
             self.held = None;
             self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
+            self.opening = self.opening.ended(self.taken, open);
             self.focusable &= open;
             self.viewable &= open;
             if !open {

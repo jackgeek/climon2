@@ -63,7 +63,7 @@ export class Pasting {
   /** A request was answered. When it is a paste that was refused, the user is told. */
   answered({ id, error }: Result): void {
     if (this.asked.delete(id) && error) {
-      this.say("Paste not sent: the session takes no input now");
+      this.say("Paste not sent: the session takes no paste now");
     }
   }
 

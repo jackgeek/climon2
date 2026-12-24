@@ -57,12 +57,12 @@ Largest input 65,536.
 - Controlled says nothing about which client controls the session, and
   nothing about the time before the pass: a client that took control and
   left again before it leaves no trace.
-- After a reconnect the hub monitor takes control of a session again by
-  itself when it controlled the session when the link ended and the
-  session is still its selected one, whatever Controlled says (owner
-  decision, 2026-12-22,
-  [lifecycle](../../behaviour/monitor/lifecycle.md#taking-control-back-after-a-reconnect)).
-  Otherwise its recovery is passive. The field stays in the record.
+- As the session's client opens, after a reconnect too, the hub monitor
+  takes control of it by itself when it is the selected one, whatever
+  Controlled says (owner decision, 2026-12-22; the cases in which it does
+  not are in the
+  [lifecycle](../../behaviour/monitor/lifecycle.md#taking-control-as-a-client-opens)).
+  The field stays in the record.
 - The hub monitor never puts more than Largest input bytes in one Input on
   this stream. It splits longer input into ordered Inputs, by this number or
   by its own limits, whichever is less. The relay takes the number from its

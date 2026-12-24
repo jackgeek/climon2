@@ -93,7 +93,7 @@ test("WTERM-06: a paste that the session does not take is said to be refused @al
     // to take the rest of it when the second comes.
     await pastes(page, text);
     await pastes(page, "second");
-    await expect(page.locator("#said")).toHaveText("Paste not sent: the session takes no input now");
+    await expect(page.locator("#said")).toHaveText("Paste not sent: the session takes no paste now");
   } finally {
     process.kill(daemon, "SIGCONT");
   }

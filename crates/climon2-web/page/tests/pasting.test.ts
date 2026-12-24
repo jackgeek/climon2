@@ -98,7 +98,7 @@ test("WTERM-06: a paste that was refused is said, and no other request", () => {
   made.answered(result(3));
   expect(said()).toEqual([]);
   made.answered(result(4, "unavailable"));
-  expect(said()).toEqual(["Paste not sent: the session takes no input now"]);
+  expect(said()).toEqual(["Paste not sent: the session takes no paste now"]);
   made.answered(result(4, "unavailable"));
   expect(said()).toEqual([]);
 });

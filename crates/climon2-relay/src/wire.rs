@@ -160,6 +160,11 @@ pub(crate) struct Wire {
     /// Whether nothing waits in `unsent`, as the streams see it: they hand
     /// the link events only then.
     clear: Arc<AtomicBool>,
+    /// Whether a send has failed: the socket refused bytes, or more would
+    /// wait than the wire holds. Nothing more is handed to the socket
+    /// then, so a receive still gives what had already arrived: a hub
+    /// monitor's Close ahead of the failure (#1992).
+    broken: bool,
     clock: LinkClock,
     pub(crate) sent: u64,
     pub(crate) received: u64,
@@ -180,6 +185,7 @@ impl Wire {
             stream,
             unsent: Unsent::new(most),
             clear,
+            broken: false,
             clock,
             sent: 0,
             received: 0,
@@ -223,6 +229,7 @@ impl Wire {
             .send(|bytes| stream.write_some(bytes, WRITE_WAIT));
         let clear = self.unsent.waiting().is_empty();
         self.clear.store(clear, Ordering::Relaxed);
+        self.broken |= flushed.is_err();
         flushed
     }
 
@@ -238,6 +245,17 @@ impl Wire {
         let readable = self.stream.wait_to_send_or_read(wait)?;
         self.flush()?;
         arrived(readable)
+    }
+
+    /// Hands the socket what waits, then waits as [`Wire::ready`] does.
+    /// Once a send has failed the socket is handed nothing, and nothing
+    /// is waited for to go.
+    fn sending(&mut self, wait: Duration) -> io::Result<()> {
+        if self.broken {
+            return Ok(());
+        }
+        self.flush()?;
+        self.ready(wait)
     }
 }
 
@@ -265,15 +283,16 @@ impl Carrier for Wire {
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.unsent.hold(bytes)?;
+        let held = self.unsent.hold(bytes);
+        self.broken |= held.is_err();
+        held?;
         self.sent += bytes.len() as u64;
         self.flush()
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        self.flush()?;
         let wait = ticked(wait);
-        self.ready(wait)?;
+        self.sending(wait)?;
         let received = self.stream.read(buffer, wait)?;
         self.received += received as u64;
         Ok(received)
@@ -455,5 +474,57 @@ mod tests {
         wire.finish_on(|| Duration::ZERO);
         assert!(clear.load(Ordering::Relaxed));
         assert_eq!(reader.join().unwrap(), sent);
+    }
+
+    /// #1992: once a send has failed, a receive hands the socket nothing
+    /// and still gives what the hub monitor had sent. Here more would wait
+    /// than the wire holds; what waited before still waits.
+    #[test]
+    fn a_wire_whose_send_failed_still_reads_and_sends_nothing_more() {
+        let (mut wire, mut peer, clear) = wired();
+        let sent = filled(&mut wire, &clear);
+        let waiting = wire.unsent.waiting().len();
+        wire.unsent = Unsent::new(waiting);
+        wire.unsent.hold(&vec![b'x'; waiting]).unwrap();
+        assert!(wire.send(b"one more").is_err());
+        assert_eq!(wire.sent, sent as u64, "a refused send is not counted");
+
+        // The hub monitor reads, so the socket would take more.
+        let mut drained = vec![0; 1 << 20];
+        assert!(peer.read(&mut drained, WAIT).unwrap() > 0);
+        peer.write_all(b"bye").unwrap();
+        let mut buffer = [0; 64];
+        let read = climon2_test_term::give_up::wait_for("the peer's bytes", || {
+            wire.receive(&mut buffer, Some(Duration::ZERO)).ok()
+        });
+        assert_eq!((read, &buffer[..3]), (3, &b"bye"[..]));
+        assert_eq!(wire.unsent.waiting().len(), waiting, "nothing more went");
+    }
+
+    /// A socket that refuses bytes fails the send, and the wire then hands
+    /// it nothing more: a receive is the socket's own answer, never the
+    /// failure of another send.
+    #[test]
+    fn a_wire_whose_socket_refused_bytes_hands_it_nothing_more() {
+        let (mut wire, peer, _clear) = wired();
+        drop(peer);
+        climon2_test_term::give_up::wait_for("the socket to refuse bytes", || {
+            wire.send(b"x").is_err().then_some(())
+        });
+        assert!(wire.broken);
+        wire.unsent = Unsent::new(usize::MAX);
+        wire.unsent.hold(b"more").unwrap();
+        let _ = wire.receive(&mut [0; 8], Some(Duration::ZERO));
+        assert_eq!(wire.unsent.waiting(), b"more");
+    }
+
+    /// A wire that holds nothing and whose sends go is not broken.
+    #[test]
+    fn a_wire_whose_sends_go_is_not_broken() {
+        let (mut wire, mut peer, _clear) = wired();
+        wire.send(b"hello").unwrap();
+        assert_eq!(peer.read(&mut [0; 8], WAIT).unwrap(), 5);
+        assert!(timed_out(wire.receive(&mut [0; 8], Some(Duration::ZERO))));
+        assert!(!wire.broken);
     }
 }

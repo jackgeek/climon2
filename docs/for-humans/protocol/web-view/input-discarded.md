@@ -33,7 +33,8 @@ Nothing. The page tells its user for a few seconds.
 - A paste that is refused whole has no `input_discarded`. Its
   [`result`](result.md) says so.
 - It does not come for input that is dropped because it was made on a picture
-  that the session no longer shows, or on one not yet drawn whole
+  that the session no longer shows, or on one not yet drawn whole, or for a
+  mouse report made while the web view is behind
   ([Terminal bytes](README.md#terminal-bytes)).
 
 ## Example

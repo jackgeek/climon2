@@ -65,8 +65,10 @@ fn bursts(package: &Package, page: &mut Page, session: &str, number: u32) {
 /// newest state, and stays for as long as it answers pings. Its session
 /// writes on, and another web view types into another session and sees what
 /// that shows, as ever. When it acknowledges again it has one new `show`,
-/// of the session as it is then. What was typed on the picture before,
-/// while it was behind or after, reaches no session.
+/// of the session as it is then. Keys typed while it is behind, on the
+/// picture before it or on the new one before that is drawn, reach its
+/// session, in order and once. Once the new one is drawn, keys for the one
+/// before reach none.
 #[test]
 fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
     let package = Package::new();
@@ -97,7 +99,8 @@ fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
         (UNACKNOWLEDGED_MOST - MESSAGE_MOST + 1..=UNACKNOWLEDGED_MOST).contains(&unacknowledged),
         "{unacknowledged} bytes are unacknowledged"
     );
-    slow.types(1, "DROPPED-KEYS");
+    slow.types(1, "b");
+    gets(&package, "Flood", "ab");
 
     // The other web view and its session go on as before, and so does the
     // session of the slow one.
@@ -125,22 +128,23 @@ fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
     // Acknowledgements resume: one `show`, of the session as it is now.
     slow.acks();
     slow.until("the show", |page| page.show["restoration"] == 2);
-    slow.types(1, "DROPPED-KEYS");
-    slow.types(2, "DROPPED-KEYS");
+    slow.types(1, "c");
+    slow.types(2, "d");
+    gets(&package, "Flood", "abcd");
     // Its history alone is more than the window holds.
     slow.draws("BURST 2 END");
     assert!(slow.drawn > UNACKNOWLEDGED_MOST, "{} bytes", slow.drawn);
     assert!(!slow.shows("BURST 1 END"), "{:?}", slow.rows());
     slow.acks();
     slow.types(1, "DROPPED-KEYS");
-    slow.types(2, "c");
-    gets(&package, "Flood", "ac");
+    slow.types(2, "e");
+    gets(&package, "Flood", "abcde");
     slow.caught_up();
     assert_eq!(slow.show["restoration"], 2, "one show");
     quick.types(1, "d");
     gets(&package, "Beta", "bd");
     assert_eq!(quick.show["restoration"], 1);
-    assert_eq!(got(&package, "Flood"), "ac");
+    assert_eq!(got(&package, "Flood"), "abcde");
 
     let log = web.log();
     for text in [

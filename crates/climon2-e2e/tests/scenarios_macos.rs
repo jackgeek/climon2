@@ -4,9 +4,8 @@
 //! programs, and how they drive a macOS terminal, are facts no climon2
 //! source decides, so no unit test of a platform file can hold them.
 //!
-//! They run beside their twins in `packaged.rs` until the macOS switch, when
-//! `packaged.rs` becomes Linux-only and this file is macOS's platform
-//! scenarios.
+//! Their twins in `packaged.rs` run on Linux, and on macOS only where macOS
+//! runs its full tests.
 
 #![cfg(target_os = "macos")]
 

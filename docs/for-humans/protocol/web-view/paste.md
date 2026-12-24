@@ -61,8 +61,9 @@ message with exactly these fields:
   session. That is so unless `restoration` is the latest `show`, that one is
   of `session`, the web view has acknowledged the whole of its
   [restoration](../../../../GLOSSARY.md#restoration-and-presentation), and the
-  session takes input. It is so over a change of size too: a paste is never
-  kept for later, as keys are.
+  session takes input. It is so over a change of size, and while the web view
+  is [behind](README.md#the-acknowledged-window), too: keys reach the session
+  then and a paste does not. A paste is never kept for later.
 - Nothing of a paste is used before its last part. When the connection is lost
   before that, the paste is lost with it.
 - A second `paste` before the last part of the first, a `restoration` above

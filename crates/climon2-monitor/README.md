@@ -587,13 +587,12 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
 - **Enter by row condition** (`registry.rs`, one `Kind` per row): a
   connected row not known to be final, a connected Unavailable row
   included, is selected and acquired; a Starting row, or an Unavailable row
-  with no connected client (uncertain or failed), is selected but never
-  acquired; disconnected and final rows are selected read-only (#116,
+  with no connected client (uncertain or failed), is selected without
+  acquiring, and acquired as its client opens (#1963, below); disconnected and final rows are selected read-only (#116,
   below). The monitor's own session has no row to press Enter on. An
   Awaiting resources row is selected read-only like a Starting one, with its
-  condition, any retained cache and its overlay, and never acquired; once
-  admitted and connected it shows the placeholder until the user acquires
-  (#120).
+  condition, any retained cache and its overlay, and acquired once
+  admitted and connected (#120, #1963).
 - **Switching** yields the session switched away from (ADR 0019, #1310),
   where it is a session of this machine whose daemon offers `yield-v1`
   and the monitor's connection is an attachment. Its client stays
@@ -623,8 +622,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   Retake, a success with its own result tag, as a refusal, so nothing can
   take it for a grant.
 
-  With a daemon that lacks `yield-v1`, and for every remote session until
-  #1312, switching keeps control in the background as before: the client
+  With a daemon that lacks `yield-v1`, and for a remote session whose
+  link does not carry Yield (#1312), switching keeps control in the background as before: the client
   stays, its model stays live, it gets no input or resize, and Enter on it
   again acquires it, which the daemon answers without a new restoration.
   A session that ends while yielded shows its outcome and its last
@@ -707,7 +706,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   loss alone is never shown as completion. Discovery proving the session
   gone marks a not-connected, not-final row so for good: `Session no
   longer exists`, the state #117's Delete reads to offer Remove alone.
-- **Enter** on a disconnected or final row selects it read-only, never
+- **Enter** on a disconnected or final row selects it read-only without
   acquiring, as on Starting and Unavailable rows with no connected client.
 - **What a not-connected row shows** (`lib.rs`, `screen.rs`). A row neither
   connected nor known final shows its terminal's retained history
@@ -1572,8 +1571,12 @@ client is the client-instance interface's other adapter.
   carries (`relayed/record.rs`), with the supervisor's own reader, and grants
   its length back as credit. Request refused answers its request as refused,
   for want of room when its code is `CM1_FULL` (#1266), and monitor Open's makes the client unavailable.
-  Yield and Retake are declined at `submit`, with nothing sent: the link
-  does not carry them until #1312 (ADR 0019).
+  Yield, Retake, their answers and a last screen cross a link with the
+  `yield-v1` link capability in use (#1312, ADR 0019): the Hello lists it
+  (`greeting.rs`), monitor Open then asks for the `yield-v1` family, and a
+  last screen is taken once, on a stream whose Open selected it
+  (`relayed/checked.rs`). On any other link Open does not ask, and both
+  requests are declined at `submit`, with nothing sent.
 - **Starts.** A start for a session that already has an instance waits until
   that instance is joined; one waiting out a retry's backoff starts at once.
   A stream the relay has not answered within `deadlines.start_ms` is closed
@@ -1732,31 +1735,36 @@ HOME-03 at the Contract layer is `tests/instance.rs`, with relays made from
 the link code that say which instance each Hello stated, and the two
 `home_03_` tests of `tests/pair/instance.rs` for a pairer.
 
-## Taking control back after a reconnect (#505)
+## Taking control as a client opens (#505, #1963)
 
-The one exception to passive recovery (L9; resolution #198, item 9;
-amended by the owner's decision of 2026-12-22 on #1310, which extends it
-to local sessions and drops the question of who controlled the session
-meanwhile). `reacquire.rs`, pure, holds at most one session: the one
-selected when its connection ended, if the monitor still controlled it
-when its client ended (`Terminal::takes_back`: not a client the monitor
-dropped itself for a refused update, #119). A session whose control
-another client had taken is never taken back.
+The one exception to passive recovery (owner decision of 2026-12-22 on
+#1310). As the client of a session opens, the holder that has it selected
+says what follows (`Holder::opened`), by its `Returning`:
 
-A local session is taken back as its next client opens. For a remote one
-the monitor hears the link's end and the client's end in either order, and
-the client's even after the next link (#1163). The first one heard settles
-the selection, so a selection moved away and back between them is a change
-(#737): `Monitor::unlinked` says the link has ended once its rows leave the
-linked state, or at the next link if that is heard first. Its relay's next
-link, then a new client's Stream opened (`ClientEvent::Controlled`,
-drained first, `relayed.rs`; what it says no longer decides anything), lets
-the monitor send one Acquire once that client is open. Any selection change
-in between, or a client opened without a reconnect, as after a stream fell
-behind, leaves recovery passive. `tests/streams.rs` proves LOSS-06 through
-the library, `src/monitor/heard.rs` each order of those ends and
-`src/monitor/choosing.rs` the local case; the Pair layer is in
-`climon2-e2e/tests/loss.rs`.
+- **`TakeControl`**, the terminal interface's rule. Control is owed, and goes
+  as one Acquire, unless it is withheld. `terminal/opening.rs`, pure, keeps
+  that for each session: `Withheld` from a takeover's revocation or a refused
+  update's drop (#119) until control is asked for or granted, or the session
+  is shown afresh, across any number of connections. `Monitor::resize` sends
+  the Acquire owed while the view has room, so on a host too small it waits
+  for room. A session left, lost or ended meanwhile is owed nothing.
+- **`Retake`**, for a view of another consumer. `reacquire.rs`, pure, holds
+  at most one session: the one selected when its connection ended, if the
+  monitor still controlled it when its client ended (`Terminal::takes_back`).
+  A local session is retaken as its next client opens. For a remote one the
+  monitor hears the link's end and the client's end in either order, and the
+  client's even after the next link (#1163). The first one heard settles the
+  selection, so a selection moved away and back between them is a change
+  (#737): `Monitor::unlinked` says the link has ended once its rows leave the
+  linked state, or at the next link if that is heard first. Its relay's next
+  link, then a new client's Stream opened (`ClientEvent::Controlled`, drained
+  first, `relayed.rs`; what it says no longer decides anything), settles it.
+  A holder that retakes asks for a remote session by its period as that
+  client opens, where the link carries Retake (#1312).
+
+`tests/streams.rs` proves LOSS-06 through the library, `src/monitor/heard.rs`
+each order of those ends and `src/monitor/choosing.rs` the rest; the Pair
+layer is in `climon2-e2e/tests/loss.rs`.
 
 ## Link state in the large sessions drawer (#511)
 
@@ -2131,8 +2139,8 @@ which its terminal remembers in memory until a request for control goes. Like
 every such request it goes only once an unanswered Yield is answered
 (Switching above), because the session daemon declines a Retake while the
 monitor still counts as the controller. Declined, or with no period remembered, the holder shows
-the placeholder with no error. None is asked of a remote session (until
-#1312) or on a connection without `yield-v1`.
+the placeholder with no error. None is asked on a connection without `yield-v1`, which includes every
+remote session whose link does not carry Retake (#1312).
 
 ### Presence
 
@@ -2424,8 +2432,8 @@ library through its own interface.
 | #94 rule for #108 and COM-06 (Monitor labels, #107): a finished session's view freezes at Command final, its top row showing `Failed (exit 3)` after its connection closes; Enter does not acquire a final row | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
 | CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and revoked), DSC-05 (Monitor: revocation), INP-01 (Monitor: takeover and the placeholder screen) (#110), titles: switching yields the session left, which its daemon reports with no attachment, and switching back takes control of it again (ADR 0019, #1310); input reaches only the selection; titles update while yielded, under the large sessions drawer and after revocation; another client's takeover wins and the selection shows only the placeholder with its hint, no input or resize reaches any session, the take-control key does nothing in modals and the monitor never takes control back; the key acquires and is consumed, then is ordinary input; prefix+g and prefix+? act from the placeholder | `a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key` (e2e) |
 | CTL-03 (Monitor, status-value case, moved from #107 to #266): effective status keeps updating for a background controller, a selected row covered by the open large sessions drawer (and its top row once uncovered) and a row revoked by another client's takeover | `status_keeps_updating_for_background_covered_and_revoked_rows` (e2e) |
-| DSC-01 (Monitor, bounded collection; uncertainty explicit), owner decisions of 2026-11-16, spec #73 initial selection: progress while two first-pass clients start; at `deadlines.start_ms` collection ends selecting nothing, and `Discovery incomplete: some sessions are still starting` shows while one still starts, in the top row's error slot once a row is selected; the late row, once eligible, is selected and acquired once; an explicit read-only selection made meanwhile prevents it | `a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible` (e2e, Fault peers) |
-| Spec #73 Enter on Starting and Unavailable rows without a connected client (derived scenarios), CTL-05 (Monitor: unavailable) (#110): selected without acquiring, with no terminal content and the condition, keys reach no session; once the client connects, the placeholder until the take-control key acquires | `enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires` (e2e) |
+| DSC-01 (Monitor, bounded collection; uncertainty explicit), owner decisions of 2026-11-16, spec #73 initial selection: progress while two first-pass clients start; at `deadlines.start_ms` collection ends selecting nothing, and `Discovery incomplete: some sessions are still starting` shows while one still starts, in the top row's error slot once a row is selected; the late row, once eligible, is selected and acquired once; an explicit read-only selection made meanwhile prevents it, and the row it chose is acquired as its client opens (#1963) | `a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible` (e2e, Fault peers) |
+| Spec #73 Enter on Starting and Unavailable rows without a connected client (derived scenarios), CTL-05 (Monitor: unavailable) (#110): selected without acquiring, with no terminal content and the condition, keys reach no session; once the client connects, the monitor takes control with no key pressed (#1963) | `enter_selects_starting_and_unavailable_rows_read_only_until_their_client_opens` (e2e) |
 | CTL-10 (Monitor, Fault; test build only; CTL-04 as it stood before ADR 0019, #110): with a session daemon that withholds `yield-v1`, promotion keeps a background model live without selection, resize or input; Enter then shows it at once and only then resizes | `promotion_keeps_a_background_model_without_selection_resize_or_input` (e2e) |
 | CTL-02, CTL-04, CTL-08, CTL-09 and CTL-10 (Monitor; ADR 0019, #1310): yielding on a switch, taking control of a session chosen again or that the selection falls to, also from another client, two monitors on one session that settle, a promotion yielded at once, a session left with no attachment, a switch away and back before the Yield is answered, also with no room for it, a session that ends while yielded and shows its last screen (#1913), and a daemon without `yield-v1` | `climon2-e2e/tests/yielding_monitor.rs`, listed in the [e2e README](../climon2-e2e/README.md) |
 | CTL-02 and CTL-04 (Contract; #1310), the stepped monitor told each report in a chosen order: a switch yields the session left and acquires the one chosen, whether or not it was yielded; a selection that falls to a session acquires it; the selected session controlled when its connection ended is acquired again on the next, and not one another client had taken; a grant for a session not shown is yielded at once; a selection that falls away yields, and a remote session is never yielded | `ctl_02_switching_away_yields_and_choosing_again_takes_control_afresh`, `a_selection_that_falls_to_a_session_takes_control_of_it`, `a_selected_session_controlled_when_its_connection_ended_is_taken_again`, `ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once`, `a_selection_that_falls_away_yields_the_session_it_leaves`, `a_remote_session_is_never_yielded` (`src/monitor/choosing.rs`) |
@@ -2594,8 +2602,8 @@ library through its own interface.
 | DSC-02 (Monitor), LIM-06 (Monitor, start case): stalled newer starts with one start slot and a burst of one start newest first with the oldest's turn after each newer start; every session started; the large sessions drawer lists them and prefix+x exits meanwhile (#120) | `stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_responds` (e2e) |
 | DSC-02, LIM-06 (pure supplement): newest first with ascending ID ties; the oldest's turn after exactly the burst, not before; continuous newer arrivals never starve the oldest; retries in arrival order alternate with first starts; ineligible sessions (stalled release, admission interval) keep their place and block no other (#120) | `first_starts_run_newest_first_with_ascending_id_ties`, `the_oldest_gets_a_turn_after_each_burst_of_newer_starts`, `continuous_newer_arrivals_never_starve_the_oldest`, `retries_and_first_starts_take_turns`, `ineligible_sessions_keep_their_place_and_block_no_other` (`src/supervisor/queue.rs`) |
 | DSC-02 (Fault: one release stalled), Linux amendment, `deadlines.load_ms` owner decision: a FIFO-stalled load shows `library loading slowly`, never aborted; the loaded release's running client still reports, the large sessions drawer and exit respond; once the open returns the release is refused and a session created meanwhile starts (#120) | `a_stalled_release_load_is_reported_and_never_holds_up_the_monitor` (e2e); `a_slow_load_is_reported_and_never_blocks_a_loaded_release` (`src/supervisor.rs`) |
-| LIM-04 (Monitor, Fault: memory), relaxed qualification (raised reservation), Awaiting resources rows (not-connected order, Enter read-only with condition and diagnostic, never acquired, placeholder once admitted until the take-control key acquires) (#120) | `a_resource_blocked_session_awaits_resources_until_capacity_is_freed` (e2e) |
-| LIM-04 (Monitor, Fault: operating-system limits): the soft descriptor limit less the headroom bounds admission; raising it admits the blocked session (#120, Linux) | `the_operating_system_descriptor_limit_bounds_admission_until_it_rises` (e2e); `the_descriptor_headroom_below_the_os_limit_bounds_admission` (`src/supervisor.rs`) |
+| LIM-04 (Monitor, Fault: memory), relaxed qualification (raised reservation), Awaiting resources rows (not-connected order, Enter read-only with condition and diagnostic, acquired by itself once admitted) (#120, #1963) | `a_resource_blocked_session_awaits_resources_until_capacity_is_freed` (e2e) |
+| LIM-04 (Monitor, Fault: operating-system limits): the soft descriptor limit less the headroom bounds admission; raising it admits the blocked session, which is selected and so acquired (#120, #1963, Linux) | `the_operating_system_descriptor_limit_bounds_admission_until_it_rises` (e2e); `the_descriptor_headroom_below_the_os_limit_bounds_admission` (`src/supervisor.rs`) |
 | LIM-04 (pure supplement): reservations at capacity and one past, for memory and descriptors; one reservation per holder (shared release counted once, raised in place, kept when a raise fails); release and load thread together or neither; freeing; configured, loader, qualified (greater) and per-instance amounts; partially started instances held until joined; a blocked session admitted once capacity is freed; the release reserved before load and raised before create at the boundary, its handle loaded once (#120) | `a_reservation_is_admitted_at_its_capacity_and_refused_one_past_it`, `each_holder_counts_once_until_freed`, `holdings_reserved_together_are_admitted_whole_or_not_at_all`, `a_release_reserves_its_configured_amount_then_the_greater_qualified_one`, `an_instance_reserves_its_share_stacks_and_descriptors` (`../climon2-embed/src/admission.rs`), `a_session_admission_cannot_reserve_is_resource_blocked_until_capacity_is_freed`, `a_release_is_raised_to_its_qualified_reservation_before_any_create` (`src/supervisor.rs`) |
 | LIM-01 (Monitor), relaxed qualification: qualified workers above `resources.max_workers_per_client` and a library share too small for the qualified instance allocation rejected explicitly, at the limit and one past, before any create (#120) | `too_many_qualified_workers_is_an_explicit_rejection_before_any_create` (e2e); `too_many_qualified_workers_is_an_explicit_rejection` (`src/supervisor.rs`), `unsupported_release_requirements_are_rejected_explicitly` (`../climon2-embed/src/admission.rs`) |
 | LIM-01 (Monitor): a release that needs no workers reserves no worker stack and is admitted with `resources.max_workers_per_client` at zero (#1222) | `a_release_without_workers_is_admitted_where_none_is_allowed` (e2e); `an_instance_without_workers_reserves_no_worker_stack` (`../climon2-embed/src/admission.rs`) |
@@ -2627,7 +2635,9 @@ library through its own interface.
 | STR-08 (Pair, #862): the hub monitor reads and saves a relay's session's name, colour and note, which a monitor on the relay's machine shows; cleared fields are unset there | `str_08_a_remote_sessions_annotations_are_read_and_saved` (e2e, `tests/annotations_link.rs`) |
 | STR-09 (Pair, #862): while the hub monitor edits a relay's session's note, another monitor's save keeps the draft with `Changed on another monitor` and its rename shows in place; the hub monitor's later save wins | `str_09_two_monitors_editing_one_remote_session_last_save_wins` (e2e, `tests/annotations_link.rs`) |
 | STR-10 (Monitor, Pair, Fault, #943): behind a packaged relay, a session of the second-release fixture, whose daemon withholds `annotations-v1`, is read-only in the hub monitor's editor with `This session's daemon cannot store a name, colour or note.`, no reason of the relay's own and no value it was never sent; typing changes nothing | `str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only` (e2e, `tests/annotations_link.rs`) |
-| LOSS-06 (Monitor, #505, #737, #1163): control held at the drop is taken back, in whichever order the link's end, the client's end and the relink are heard; not of a session uncontrolled at the drop, nor after any selection change since the link ended, even away and back before the client's end is heard | the `loss_06_` tests of `tests/streams.rs`; `loss_06_a_selection_moved_before_the_clients_end_is_a_change`, `loss_06_an_unmoved_selection_is_taken_back_in_any_order` (`src/monitor/heard.rs`); the `loss_06_` tests of `src/reacquire.rs` |
+| LOSS-06 (Monitor, #505, #1163, #1963): the selected session is taken after a reconnect, in whichever order the link's end, the client's end and the relink are heard, also after the selection moved away and back; not one another client took before the drop, nor one not selected | the `loss_06_` tests of `tests/streams.rs`; `loss_06_a_session_selected_again_before_the_clients_end_is_taken`, `loss_06_an_unmoved_selection_is_taken_back_in_any_order` (`src/monitor/heard.rs`) |
+| LOSS-06 for a view that retakes (#505, #737, #1314): only a session controlled at the drop, with no selection change since the link ended | the `loss_06_` tests of `src/reacquire.rs`; `a_session_lost_while_selected_is_retaken_for_its_holder` (`src/monitor/holder.rs`) |
+| CTL-02, CTL-09, TRM-04, LIM-03 (Contract, #1963): a selected row is taken as its client opens, once, local or remote, selected by Enter or by a fall, first started or connecting again; not one left meanwhile, one another client took, or one whose client the monitor dropped, until the user asks; on a too small host once there is room | `ctl_02_a_row_selected_while_starting_is_taken_as_its_client_opens`, `ctl_02_an_unavailable_row_is_taken_as_it_connects_again`, `ctl_02_a_session_left_before_its_client_opens_is_not_taken`, `ctl_09_a_session_another_client_took_is_not_taken_as_its_client_opens`, `lim_03_a_session_the_monitor_dropped_is_not_taken_as_its_client_opens`, `trm_04_a_session_that_opens_on_a_too_small_host_is_taken_once_there_is_room` (`src/monitor/choosing.rs`) |
 | LOSS-10 (Pair, Fault, #862): a lost link keeps the last values read-only, `Not connected: changes not saved` for a draft and `Not connected` afresh; a change made in the gap arrives with the new stream's first Annotations record | `loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns` (e2e, `tests/annotations_link.rs`) |
 | LIM-14 (Monitor, #862): `payload.wire_frame_bytes` or `queues.event_bytes` below 16,384 is refused at start, naming the setting; at 16,384 the hub monitor links and the largest annotations record crosses both ways | `lim_14_a_ceiling_or_event_queue_below_16384_is_refused_at_start` (`src/startup.rs`); `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e, `tests/monitor.rs`); `lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings` (e2e, `tests/annotations_link.rs`) |
 | HOS-06 (Library, #862): an Annotations record breaking a limit, before Initial metadata, or on a stream whose Open did not select `annotations-v1` ends only its stream, reported once, and is never read; one at the limits is read | the `hos_06_` tests of `src/relayed/checked.rs` |
