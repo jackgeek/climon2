@@ -32,7 +32,7 @@ pub(crate) const MESSAGE_MOST: usize = 65_536;
 /// The bytes read from a browser at once. One message and this much more
 /// are the most kept for a browser that does not take what is written to
 /// it.
-const BUFFER_BYTES: usize = 4096;
+pub(crate) const BUFFER_BYTES: usize = 4096;
 
 /// The headers that make a request a WebSocket upgrade. A request has
 /// each exactly once.
@@ -54,6 +54,8 @@ pub(crate) mod close {
     /// There are too many web views: this one gave way to one that its user
     /// opened, or its page connected by itself and found no place.
     pub(crate) const DISPLACED: u16 = 4005;
+    /// The monitor's memory has no room for this web view.
+    pub(crate) const NO_ROOM: u16 = 4006;
     /// The web view sent what the protocol does not allow, or not then.
     pub(crate) const VIOLATION: u16 = 4007;
 }

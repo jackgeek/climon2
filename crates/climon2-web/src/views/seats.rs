@@ -46,9 +46,29 @@ pub(super) struct Seat {
     visible: bool,
     /// When its user last did something in it. None when that is not known.
     used: Option<Duration>,
+    /// Whether its user opened it, and no other web view gave way yet to
+    /// the memory it needs (`super::memory`).
+    displaces: bool,
+}
+
+/// Why a web view was closed that did nothing wrong.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Why {
+    /// It gave way: as many were open as may be.
+    Most,
+    /// It gave way: there was no memory for another.
+    Memory,
+    /// It is the one that there was no memory for.
+    NoRoom,
 }
 
 impl Seat {
+    /// Whether another web view may give way to the memory this one needs.
+    /// It is asked once.
+    pub(super) fn displaces(&mut self) -> bool {
+        std::mem::take(&mut self.displaces)
+    }
+
     /// Its page sent `message` at `now`.
     pub(super) fn hears(&mut self, message: &Message, now: Duration) {
         match message {
@@ -106,14 +126,17 @@ impl View {
 
     /// Its page is back on another connection at `now`, and takes its seat,
     /// if it has one. A page that `returns` to a session has it from this
-    /// web view, which the library's thread then lets go of. With none
+    /// web view, which the library's thread then lets go of: until then it
+    /// is away, as after a loss, so that its room is its page's. With none
     /// there is nothing to wait for, and it is over.
     fn yields(&mut self, returns: bool, now: Duration) -> Option<Seat> {
         let Stage::Open(open) = &mut self.stage else {
             return None;
         };
         let seat = open.seat.take();
-        if !returns {
+        if returns {
+            open.shows.line().lingers();
+        } else {
             self.stage = Stage::Closing(now);
         }
         seat
@@ -122,9 +145,10 @@ impl View {
 
 impl Views {
     /// The first half of the turn of the web view at `index`, as
-    /// [`View::reached`]. One that said `hello` is given its seat, and what
-    /// it sent after that is read.
+    /// [`View::reached`]. One that said `hello` is given its seat. What it
+    /// sent after that is read once it has room in the monitor's memory.
     pub(super) fn reaches(&mut self, index: usize, ready: bool, news: &mut News<'_>) -> bool {
+        self.finds_room(index, news.now.monotonic);
         let reached = self.views[index].reached(ready, news);
         let Some(hello) = self.views[index].arrives() else {
             return reached;
@@ -143,7 +167,7 @@ impl Views {
             return;
         };
         let View { stage, browser, .. } = &mut self.views[index];
-        let line = news.lines.line(hello.report());
+        let line = news.lines.opens(hello.report());
         remembering::opens(hello, &line, browser, news);
         *stage = Stage::Open(Box::new(Open::at(now, line, seat)));
     }
@@ -160,6 +184,7 @@ impl Views {
                 page,
                 visible,
                 used,
+                displaces: true,
             });
         }
         let earlier = self.earlier(&page, hello.returns_to().is_some(), now);
@@ -168,6 +193,7 @@ impl Views {
             page,
             visible,
             used,
+            displaces: false,
         })
     }
 
@@ -184,17 +210,32 @@ impl Views {
     }
 
     /// Closes the web view that gives way at `now`, when every seat is
-    /// taken. Of several that are alike the one that signed in first does.
+    /// taken.
     fn makes_room(&mut self, now: Duration) {
-        if !self.is_full() {
-            return;
+        if self.is_full() {
+            self.gives_way(|_| true, Why::Most, now);
         }
+    }
+
+    /// Closes the one web view, of those with a seat of which `may` says
+    /// so, that gives way at `now`, for the reason `why`. Of several that
+    /// are alike the one that signed in first does. False when there is
+    /// none.
+    pub(super) fn gives_way(
+        &mut self,
+        may: impl Fn(&View) -> bool,
+        why: Why,
+        now: Duration,
+    ) -> bool {
         let seated = self.views.iter_mut().filter(|view| view.seat().is_some());
-        let first = seated.min_by_key(|view| view.seat().map(|seat| (seat.visible, seat.used)));
-        if let Some(view) = first {
-            view.closes(close::DISPLACED, now);
-            self.displaced.push(view.browser.paired.clone());
-        }
+        let among = seated.filter(|view| may(view));
+        let first = among.min_by_key(|view| view.seat().map(|seat| (seat.visible, seat.used)));
+        let Some(view) = first else {
+            return false;
+        };
+        view.closes(close::DISPLACED, now);
+        self.displaced.push((view.browser.paired.clone(), why));
+        true
     }
 
     /// The connection of `view` is over: when its page was used is
@@ -205,15 +246,15 @@ impl Views {
         }
     }
 
-    /// The paired browser of each web view that was displaced since this
-    /// was last asked, in that order.
-    pub(crate) fn displaced(&mut self) -> Vec<Paired> {
+    /// The paired browser of each web view that was displaced, or found no
+    /// room, since this was last asked, in that order, and why.
+    pub(crate) fn displaced(&mut self) -> Vec<(Paired, Why)> {
         std::mem::take(&mut self.displaced)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     // WLIM-01 of the web monitor acceptance documents, in the crate: who
     // gives way to whom, against browsers that the test plays, on a clock
     // that the test moves. Each expectation is written from that row, from
@@ -232,11 +273,11 @@ mod tests {
     use std::{io::Write, net::TcpStream, time::Duration};
     use tungstenite::WebSocket;
 
-    type Browser = WebSocket<TcpStream>;
+    pub(in crate::views) type Browser = WebSocket<TcpStream>;
 
     /// The `hello` of the page `page`, which connects as `opened` says and
     /// showed `session` last.
-    fn hello(opened: &str, page: usize, session: Option<&str>) -> Value {
+    pub(in crate::views) fn hello(opened: &str, page: usize, session: Option<&str>) -> Value {
         let mut hello: Value = serde_json::from_str(HELLO).unwrap();
         hello["opened"] = json!(opened);
         hello["page"] = json!(format!("{page:032x}"));
@@ -246,7 +287,7 @@ mod tests {
 
     /// The web view at `index`, whose browser's end is `browser`, sends
     /// `message`, and a turn at `now` reads it.
-    fn sends(
+    pub(in crate::views) fn sends(
         hall: &mut Hall,
         index: usize,
         mut browser: &TcpStream,
@@ -262,7 +303,7 @@ mod tests {
     }
 
     /// A web view of "Phone" that says `hello` at `now`: its browser's end.
-    fn connects(hall: &mut Hall, hello: &Value, now: Duration) -> Browser {
+    pub(in crate::views) fn connects(hall: &mut Hall, hello: &Value, now: Duration) -> Browser {
         let index = hall.views.len();
         let stream = hall.signs_in_as(paired_at(HERE, "Phone"), now);
         sends(hall, index, &stream, Frame::text(hello.to_string()), now);
@@ -270,7 +311,12 @@ mod tests {
     }
 
     /// As [`connects`], once it has read all that a web view is told first.
-    fn opens(hall: &mut Hall, opened: &str, page: usize, now: Duration) -> Browser {
+    pub(in crate::views) fn opens(
+        hall: &mut Hall,
+        opened: &str,
+        page: usize,
+        now: Duration,
+    ) -> Browser {
         let mut browser = connects(hall, &hello(opened, page, None), now);
         assert_eq!(FIRST.map(|_| said(&mut browser)), FIRST, "{page}");
         browser
@@ -285,12 +331,12 @@ mod tests {
     }
 
     /// `millis` after [`AT`].
-    fn at(millis: usize) -> Duration {
+    pub(in crate::views) fn at(millis: usize) -> Duration {
         AT + MILLI * u32::try_from(millis).unwrap()
     }
 
     /// The report of a page that is `visible` or not.
-    fn report(visible: bool) -> Frame {
+    pub(in crate::views) fn report(visible: bool) -> Frame {
         let mut report = hello("user", 0, None)["report"].take();
         report["type"] = json!("report");
         report["visible"] = json!(visible);
@@ -299,7 +345,7 @@ mod tests {
 
     /// The code `browser` was closed with, if it was, with no reason
     /// beside it. One that was not was told nothing it has not read.
-    fn code(browser: &mut Browser) -> Option<u16> {
+    pub(in crate::views) fn code(browser: &mut Browser) -> Option<u16> {
         if quiet(browser.get_ref()) {
             return None;
         }
@@ -314,7 +360,7 @@ mod tests {
 
     /// Which of `browsers` were closed since this was last asked, each with
     /// 4005.
-    fn closed(browsers: &mut [Browser]) -> Vec<usize> {
+    pub(in crate::views) fn closed(browsers: &mut [Browser]) -> Vec<usize> {
         let codes = browsers.iter_mut().map(|browser| match browser.can_read() {
             true => code(browser),
             false => None,
@@ -379,8 +425,11 @@ mod tests {
             assert_eq!(closed(&mut browsers), [expected]);
             assert_eq!(parted(&hall), (vec![views[expected]], vec![]), "{expected}");
             let told = hall.views.displaced();
-            let told: Vec<_> = told.iter().map(Paired::id).collect();
-            assert_eq!(told, [paired_at(HERE, "Phone").id()]);
+            let told: Vec<_> = told
+                .iter()
+                .map(|(paired, why)| (paired.id(), *why))
+                .collect();
+            assert_eq!(told, [(paired_at(HERE, "Phone").id(), Why::Most)]);
             assert!(hall.views.displaced().is_empty());
         }
         assert_eq!(closed(&mut newer), [0; 0]);
@@ -451,7 +500,7 @@ mod tests {
 
     /// WLIM-01, WLOSS-10: a page that connects by itself while its earlier
     /// connection still stands takes its own place, so it is let in at the
-    /// cap. The earlier one stays until the library's thread is done with
+    /// cap. The earlier one is away until the library's thread is done with
     /// it, when the page names a session, and is over at once when it names
     /// none. It holds no place meanwhile, nor does it give one way.
     #[test]
@@ -461,10 +510,18 @@ mod tests {
             let mut browsers = sixteen(&mut hall);
             let views: Vec<_> = hall.lines.asked().iter().map(|asked| asked.view).collect();
             let back = connects(&mut hall, &hello("itself", 3, session), at(20));
+            let mut its_browser = browsers.remove(3);
             assert_eq!(closed(&mut browsers), [0; 0], "{session:?}");
-            let gone = Vec::from_iter(session.is_none().then_some(views[3]));
-            assert_eq!(parted(&hall), (gone, vec![]), "{session:?}");
-            browsers.remove(3);
+            if session.is_some() {
+                assert_eq!(code(&mut its_browser), None);
+            }
+            let earlier = vec![views[3]];
+            let expected = match session {
+                Some(_) => (vec![], earlier),
+                None => (earlier, vec![]),
+            };
+            assert_eq!(parted(&hall), expected, "{session:?}");
+            drop(its_browser);
             hall.turn(&[false; 17], at(20));
             let left = if session.is_some() { 17 } else { 16 };
             assert_eq!(hall.views.len(), left, "{session:?}");
@@ -482,7 +539,7 @@ mod tests {
     }
 
     /// The code that `browser` is closed with, after whatever it was told.
-    fn ends(browser: &mut Browser) -> u16 {
+    pub(in crate::views) fn ends(browser: &mut Browser) -> u16 {
         loop {
             if let Frame::Close(Some(frame)) = browser.read().unwrap() {
                 return u16::from(frame.code);

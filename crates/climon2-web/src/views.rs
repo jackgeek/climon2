@@ -49,7 +49,7 @@ use crate::{
     preferences::{Choice, Preferences},
     push::Subscribers,
     setup::Setup,
-    showing::{Exchange, Said},
+    showing::{Exchange, Room, Said},
     site::Site,
     socket::{Heard, Socket, close},
     telling::Told,
@@ -63,6 +63,7 @@ mod annotating;
 mod browsers;
 mod deleting;
 mod lingering;
+mod memory;
 mod notifications;
 mod pairing;
 mod passkeys;
@@ -77,9 +78,10 @@ mod window;
 
 pub(crate) use browsers::Arrived;
 use pairing::{approves, starts};
+pub(crate) use pasting::PASTE_MOST;
 pub(crate) use revoking::Revoking;
-pub(crate) use seats::MOST;
 use seats::Seat;
+pub(crate) use seats::{MOST, Why};
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -216,12 +218,16 @@ impl Stage {
     }
 
     /// Whether nothing more is read from the web view for now: it said
-    /// `hello` and has no seat yet, it has a `result` to come, or as many of
-    /// its asks wait for the library's thread as may.
+    /// `hello` and has no seat yet, or no room in the monitor's memory, it
+    /// has a `result` to come, or as many of its asks wait for the library's
+    /// thread as may.
     fn owes(&self) -> bool {
         match self {
             Self::Greeting { hello, .. } => hello.is_some(),
-            Self::Open(open) => open.requests.owes() || open.shows.line().full(),
+            Self::Open(open) => {
+                let line = open.shows.line();
+                open.requests.owes() || line.full() || line.room() != Room::Held
+            }
             Self::Closing(_) => false,
         }
     }
@@ -659,9 +665,9 @@ pub(crate) struct Views {
     lingering: lingering::Lingering,
     /// When the pages were used whose web views are gone.
     uses: seats::Uses,
-    /// The paired browser of each web view that was displaced and that
-    /// nobody was told of yet.
-    displaced: Vec<Paired>,
+    /// The paired browser of each web view that was displaced, or found no
+    /// room in the monitor's memory, and that nobody was told of yet.
+    displaced: Vec<(Paired, Why)>,
 }
 
 impl Views {
@@ -1580,6 +1586,9 @@ mod tests {
         pub(super) home: Home,
         /// Where the web views ask for their sessions.
         pub(super) lines: Exchange,
+        /// What a web view that wants room in the monitor's memory finds, in
+        /// place of that thread, when so many have it.
+        pub(super) room: fn(usize) -> Room,
         /// What each request that the library's thread answers is answered at the end of its turn,
         /// in place of the thread that owns the monitor library. With
         /// none, a test reads what the web views asked itself.
@@ -1628,6 +1637,7 @@ mod tests {
                 browsers: LISTED.to_owned(),
                 home,
                 lines: Exchange::default(),
+                room: |_| Room::Held,
                 answers: None,
                 violations: Violations::default(),
                 views: Views::default(),
@@ -1664,6 +1674,12 @@ mod tests {
         /// browser is still there.
         pub(super) fn turn(&mut self, ready: &[bool], now: Duration) {
             self.attend(ready, now);
+            // What a web view sent behind its `hello` is read once it has
+            // room, which is found between two turns of the loop.
+            if self.lines.grants(self.room) {
+                let held: Vec<bool> = self.views.held().collect();
+                self.attend(&held, now);
+            }
             // The answer is told in the loop's next turn, which comes
             // because the web view's connection has room.
             if self.answer() {

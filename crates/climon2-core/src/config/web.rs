@@ -269,7 +269,13 @@ const PASTE_BYTES: u64 = 1_048_576;
 const ASKS: u64 = 16;
 /// The state messages of which a web view's last is kept: `monitor`,
 /// `selection`, `preferences` and `browsers`.
-const STATES: u64 = 4;
+pub const WEB_VIEW_STATES: u64 = 4;
+/// What a web view reserves beside its largest `show`: none of it is a
+/// setting. The web monitor holds its own limits to this.
+pub const WEB_VIEW_BESIDE_SHOW: u64 = LIVE_BYTES
+    + 2 * (MESSAGE_BYTES + SOCKET_BYTES)
+    + PASTE_BYTES
+    + (ASKS + WEB_VIEW_STATES) * MESSAGE_BYTES;
 
 impl WebLimits {
     /// What one web view reserves of `monitor.limits.memory.total_bytes`
@@ -278,11 +284,7 @@ impl WebLimits {
     /// wait behind it, a message each way at its socket, a paste, the
     /// messages that wait for the monitor and the state it was last told.
     pub fn web_view_bytes(&self) -> u64 {
-        u64::from(self.show_bytes)
-            + LIVE_BYTES
-            + 2 * (MESSAGE_BYTES + SOCKET_BYTES)
-            + PASTE_BYTES
-            + (ASKS + STATES) * MESSAGE_BYTES
+        u64::from(self.show_bytes) + WEB_VIEW_BESIDE_SHOW
     }
 
     fn read(limits: &Section<'_>) -> Result<Self, String> {

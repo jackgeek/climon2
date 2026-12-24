@@ -9,7 +9,7 @@ use super::{
     View, history,
     library::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Look, Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
+        Look, Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
     },
     opening, reference,
     saving::Saves,
@@ -125,6 +125,10 @@ pub(super) fn refusal(code: Code) -> Refusal {
 
 impl Sessions for Stepped {
     type Holder = HolderId;
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), usize> {
+        self.monitor.reserve(bytes).map_err(|Short(bytes)| bytes)
+    }
 
     fn join(&mut self) -> HolderId {
         self.monitor.join(Returning::Retake)

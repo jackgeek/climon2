@@ -19,10 +19,13 @@ use crate::{
     supplied::Supplied,
     terminal::Lines,
     transport::{Reach, Reader, Reported},
-    views::{self, Arrived},
+    views::{self, Arrived, Why},
     visitors,
 };
 use std::io;
+
+/// What to do when the monitor's memory has no room for a web view.
+const RAISE: &str = "Raise monitor.limits.memory.total_bytes.";
 
 /// A transport reported `one`: what it is served as for this run, or
 /// that it is no address. The record holds nothing the transport wrote
@@ -105,6 +108,7 @@ impl Records {
             policy_cases_most = policy::CASES_MOST,
             policy_records_minute_most = policy::LISTED_MOST,
             web_views_most = views::MOST,
+            web_view_bytes = serving.config().web().limits.web_view_bytes(),
             hello_ms_most = views::HELLO_WITHIN.as_millis(),
             ping_ms = heartbeat::EVERY.as_millis(),
             silence_ms_most = heartbeat::SILENCE.as_millis(),
@@ -278,17 +282,29 @@ impl Records {
         }
     }
 
-    /// A web view of `paired` was closed at `now`, because its user opened
-    /// another and as many were open as may be (M38): one record and one
-    /// line, which name the browser and its browser ID.
-    pub(crate) fn displaced(&mut self, now: Now, paired: &Paired) {
+    /// A web view of `paired` was closed at `now` for the reason `why`: to
+    /// make way for one that its user opened, or because there was no memory
+    /// for it (M38). It is one record and one line, which name the browser
+    /// and its browser ID. For want of memory the line names the setting to
+    /// raise as well, which the web view is not told.
+    pub(crate) fn displaced(&mut self, now: Now, paired: &Paired, why: Why) {
         let (id, name) = (paired.id(), &paired.browser.name);
-        tracing::info!(browser = %name, %id, "web view displaced");
-        let line = format!(
-            "web view of {name} ({id}) closed: more than {} were open",
-            views::MOST
-        );
-        self.say(now, &line);
+        let (record, came) = match why {
+            Why::Most => (
+                "web view displaced",
+                format!("closed: more than {} were open", views::MOST),
+            ),
+            Why::Memory => (
+                "web view displaced: no memory for another",
+                format!("closed: no memory for another. {RAISE}"),
+            ),
+            Why::NoRoom => (
+                "web view refused: no memory for it",
+                format!("refused: no memory for it. {RAISE}"),
+            ),
+        };
+        tracing::info!(browser = %name, %id, "{record}");
+        self.say(now, &format!("web view of {name} ({id}) {came}"));
     }
 
     /// The pairing `paired` ended at `now`, because it was not used for
@@ -625,6 +641,7 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "visitor_ms_most"), "10000");
         assert_eq!(field(&log, "visitors_summary_ms"), "60000");
         assert_eq!(field(&log, "web_views_most"), "16");
+        assert_eq!(field(&log, "web_view_bytes"), "7741440");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
         assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");
@@ -884,7 +901,7 @@ pub(crate) mod tests {
             record.to_owned()
         };
         let (log, printed) = recorded(usize::MAX, |records| {
-            records.displaced(after(HOUR), &phone);
+            records.displaced(after(HOUR), &phone, Why::Most);
         });
         assert_eq!(record(&log), format!("web view displaced {named}"));
         assert_eq!(
@@ -900,6 +917,41 @@ pub(crate) mod tests {
             format!("web view refused: too many are open {named}")
         );
         assert_eq!(printed, "");
+    }
+
+    /// WLIM-02: a web view that gave way to the memory of another, and one
+    /// for which there was none, are one record and one line each. The line
+    /// names the browser and the setting to raise.
+    #[test]
+    fn wlim_02_what_memory_turned_away_is_one_record_and_one_line_each() {
+        use crate::{browsers::Paired, key::tests::ID_OF_BASE, pairing::tests::browser};
+        let phone = Paired::at(browser(crate::key::tests::BASE_POINT, "Phone"), 5);
+        for (why, record, line) in [
+            (
+                Why::Memory,
+                "web view displaced: no memory for another",
+                "closed: no memory for another",
+            ),
+            (
+                Why::NoRoom,
+                "web view refused: no memory for it",
+                "refused: no memory for it",
+            ),
+        ] {
+            let (log, printed) = recorded(usize::MAX, |records| {
+                records.displaced(after(HOUR), &phone, why);
+            });
+            assert_eq!(log.lines().count(), 1, "{log}");
+            let expected = format!("{record} browser=\"Phone\" id={ID_OF_BASE}\n");
+            assert!(log.ends_with(&expected), "{log}");
+            assert_eq!(
+                printed,
+                format!(
+                    "2026-12-23 01:05:09 c2 web: web view of \"Phone\" ({ID_OF_BASE}) {line}. \
+                     Raise monitor.limits.memory.total_bytes.\n"
+                )
+            );
+        }
     }
 
     /// WREV-03 (D2, D14): a pairing that ended without use is one record
