@@ -1,6 +1,6 @@
 //! A browser stand-in's page, as far as it shows a session (web view
-//! protocol, `session_select`, `session_take_control`, `show`, `ack`,
-//! `report` and Terminal bytes),
+//! protocol, `session_select`, `session_take_control`, `paste`, `show`,
+//! `ack`, `report` and Terminal bytes),
 //! and the [`watched`](super::remote::watched) session it shows. It draws
 //! what it is sent into a terminal model of its own.
 use super::Package;
@@ -150,7 +150,26 @@ impl Page {
     /// error of its one `result`.
     pub fn selects(&mut self, id: u64, session: &str) -> Value {
         let select = json!({ "type": "session_select", "id": id, "session": session });
-        self.view.say(&select.to_string());
+        self.answered(id, &[select])
+    }
+
+    /// Pastes `text` into `session` as the `show` with the number
+    /// `restoration` drew it, with the request number `id`, and gives the
+    /// error of its one `result`.
+    pub fn pastes(&mut self, id: u64, session: &str, restoration: u32, text: &str) -> Value {
+        let paste = json!({
+            "type": "paste", "id": id, "session": session, "restoration": restoration,
+        });
+        let part = json!({ "type": "part", "id": id, "number": 0, "text": text, "last": true });
+        self.answered(id, &[paste, part])
+    }
+
+    /// Sends the request `id`, which is `messages`, and gives the error of
+    /// its one `result`.
+    fn answered(&mut self, id: u64, messages: &[Value]) -> Value {
+        for message in messages {
+            self.view.say(&message.to_string());
+        }
         let before = self.results.len();
         self.until("the result", |page| page.results.len() > before);
         assert_eq!(self.results[before]["id"], id);

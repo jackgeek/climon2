@@ -59,6 +59,8 @@ const REPORT = /^\x1b\[<\d+;\d+;\d+[Mm]$/;
 export type User = {
   /** The user typed `input`, or the mouse reported it. */
   typed(kind: Kind, input: Uint8Array): void;
+  /** The user pasted `text`, which has at least one character. */
+  pasted(text: string): void;
   /** The user scrolled back from the newest output, or is there again. */
   scrolled(back: boolean): void;
 };
@@ -109,6 +111,17 @@ export class Emulator implements Screen {
       this.user.typed(POINTER, Uint8Array.from(text, (one) => one.charCodeAt(0)));
     });
     this.terminal.onScroll(() => this.follows());
+  }
+
+  /**
+   * The user pasted `text`. xterm.js would bracket it by itself, so it is
+   * told nothing. As typing does, this shows the newest output again.
+   */
+  pastes(text: string): void {
+    if (text) {
+      this.terminal.scrollToBottom();
+      this.user.pasted(text);
+    }
   }
 
   /** Says whether the user is scrolled back, when that changed. */

@@ -72,12 +72,13 @@ export function signedIn(wire: Wire, lost: () => void): void {
 
   const emulator = new Emulator({
     typed: (kind, input) => showing.typed(kind, input),
+    pasted: (text) => showing.pasted(text),
     scrolled(back) {
       scrolled = back;
       says();
     },
   });
-  const showing = new Showing(send, emulator);
+  const showing = new Showing(send, emulator, () => requests.number());
   const rows = new Rows();
   const settled = new Settled<Size | null>((fits) => {
     size = fits;

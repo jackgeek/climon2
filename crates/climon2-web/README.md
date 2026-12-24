@@ -513,6 +513,7 @@ The parts:
 | `src/board.rs` | The newest state, which that thread puts there and the serving loop reads. |
 | `src/showing.rs` | What a web view asks about its session and what it is to draw, which the two threads leave each other there. Neither waits for the other. |
 | `src/filter.rs` | The browser filter: what never reaches a browser of a session's bytes. |
+| `src/pasted.rs` | What a session is typed for a pasted text. |
 | `src/typed.rs` | The layout of a binary message from a web view: keys or a mouse report, for one `show`. |
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
 | `src/setup.rs` | The `setup` message, from the configuration, and whether notifications are offered. |
@@ -523,6 +524,7 @@ The parts:
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
 | `src/views/window.rs` | The acknowledged window's arithmetic: how much a web view was sent and has not said that it drew. |
 | `src/views/showing.rs` | `session_select`, `report`, `ack` and binary messages: each is held to what the web view was sent, and passed to the library's thread. |
+| `src/views/pasting.rs` | The request to paste and the text that follows it. |
 | `src/views/pairing.rs` | The requests that pair another browser: what each asks of the pairing, and its answer. |
 | `src/views/notifications.rs` | The requests about a browser's own notifications, and their answers. See [Notifications](#notifications). |
 | `src/views/passkeys.rs` | The requests about passkeys, which are a family of their own among a web view's requests, and the challenge a connection was given. See [Passkeys](#passkeys). |
@@ -580,6 +582,12 @@ What it promises:
   ([#1937](https://github.com/jackgeek/climon2/issues/1937)). A mouse report
   is never kept, and is dropped from the moment the web view reports another
   size.
+- A paste is typed into the session as one piece. The monitor library, and
+  never the page, brackets it when the program asked for that. Each line end
+  becomes a carriage return, a tab stays, and every other control character
+  is left out, so no text ends its own paste or presses a key. It is never
+  kept: one that the session cannot be given now is refused with
+  `unavailable`, and none of it is typed.
 - A message that says more than the web view can know closes its socket: an
   acknowledgement of bytes it was not sent, and input for a `show` it was
   not sent.
@@ -608,6 +616,13 @@ What it promises:
 
 What it does not do yet:
 
+- Keys may be lost when they come much faster than anyone types. The client
+  library holds 16 requests at most that the session has not answered, each
+  message of input is one, and what comes past them is dropped. The user is
+  told of it with
+  [#1376](https://github.com/jackgeek/climon2/issues/1376).
+- A paste is one message, so 65,536 bytes at most. Larger ones come with
+  [#1376](https://github.com/jackgeek/climon2/issues/1376).
 - A web view that connects shows no session until its user selects one, and
   one that disconnects lets go of its session at once. Returning to a
   session, and the wait before one is let go, come with
@@ -1205,6 +1220,19 @@ What it promises:
   does this with xterm.js as it is released: it drops each string that
   xterm.js has a use for, gives it no addon that copies, shows images or
   finds addresses, and leaves its window operations off.
+- Whatever the user types with is sent once: a key, the repeats of a held
+  key, a dead key with its letter, an emoji, and the text of an
+  [input method](https://www.w3.org/TR/uievents/#input-method-editor) when it
+  is chosen. Text still being composed is shown at the cursor and not sent.
+- When the browser or an on-screen keyboard changes what it typed last, the
+  session is typed one `DEL`, the Backspace key's byte, for each character
+  that goes, and then the new text. A key that does more than type a
+  character, such as Enter or an arrow, ends what can be changed.
+- A paste goes to the web monitor as the clipboard's text. The page brackets
+  nothing.
+- The mouse is reported as the program asked, and not when it did not. A drag
+  with Shift selects text, on every platform, and the program is told nothing
+  of it.
 - Each character has the cells that the unicode11 addon gives it. Of the
   tables xterm.js offers, that one is nearest to the monitor library's model
   of a terminal. `crates/climon2-e2e/browser/widths.ts` names each character
@@ -1216,8 +1244,6 @@ What it does not do yet:
 
 - Bold text keeps the colour its program chose, and a click with `Alt` does
   not move the cursor.
-- A paste is ignored until
-  [#1376](https://github.com/jackgeek/climon2/issues/1376).
 - A session that is shown elsewhere is the take control screen
   ([#1368](https://github.com/jackgeek/climon2/issues/1368)): the web
   monitor's words and a Take control button over a blank terminal. The
@@ -1225,6 +1251,16 @@ What it does not do yet:
   so, and what is typed then is sent nowhere. The button is pressed with the
   mouse or the keyboard, and asks once for each thing the web monitor said
   of the session.
+- A paste that does not fit one message is not sent, and the page does not
+  say so. One the web monitor refuses is not said to be either. Both come
+  with [#1376](https://github.com/jackgeek/climon2/issues/1376).
+- `Ctrl+V` types the control character it stands for. The browser's other
+  keys for a paste, such as `Shift+Insert`, and its menu paste.
+- In a program that deletes something else than one character for each `DEL`,
+  a correction goes wrong: one that counts the parts of a joined emoji, for
+  example.
+- With a program that asked for no mouse reports, a drag with Shift extends
+  the last selection. Before the first click it selects nothing.
 - A choice the web monitor refuses changes nothing, and the page does not
   say so.
 - With less room than five columns by three rows the page reports no size,
@@ -1757,6 +1793,20 @@ The licences of the packages, the font and the icons are in
   [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test
   fills the links slot itself until
   [#1408](https://github.com/jackgeek/climon2/issues/1408).
+- `crates/climon2-e2e/browser/tests/typing.spec.ts` holds the Page layer of
+  WTERM-05 in Chromium, Firefox and WebKit. A program in a real session keeps
+  every byte it reads, and is typed keys, held keys, dead keys, emoji, an
+  input method's text and an on-screen keyboard's corrections; is pasted
+  into, with bracketed paste on and off; and asks for each kind of mouse
+  report and for none. A drag with Shift selects text and the program reads
+  nothing.
+  **What is simulated:** no test drives a real input method, on-screen
+  keyboard or phone. `browser/input-method.ts` gives the page the browser
+  events that one brings, in the order of the W3C's UI Events and Input Events
+  specifications. One test, in Chromium alone, uses that browser's own support
+  for input methods through its debugging protocol. Most pastes are made
+  events too; one in each browser uses the browser's own key and clipboard. A Mac is
+  a browser that says it is one.
 - `crates/climon2-e2e/browser/tests/widths.spec.ts` holds the Page layer of
   WREQ-19 in Chromium. The page and the monitor library's model, run by the
   test tool `climon2-page-model`, are given one table of characters. The
@@ -2015,6 +2065,8 @@ scenario say `supplement` there instead of a layer.
 | WSEL-01 and WSEL-09 (supplement, #1368), in the crate, against a monitor library the test plays: a web view that lost its session is sent nothing more of it, with a full queue too; a lost session is let go of before its bytes are handed on; its input reaches no session; Take control is for the selected session alone; two web views that take from each other in one turn; a later choice ends one that still waited for the session; a choice that got its session takes nothing back; nothing that waited is said to a web view without a picture; the two sentences of the take control screen; `session_take_control` is read and has one result | `wsel_01_a_web_view_that_lost_its_session_is_sent_nothing_more_of_it`, `wsel_01_a_lost_session_is_let_go_of_before_its_bytes_are_handed_on`, `wsel_09_input_of_a_web_view_that_lost_its_session_reaches_no_session`, `wsel_09_take_control_is_asked_for_the_selected_session_alone`, `wsel_09_two_web_views_take_a_session_from_each_other_in_one_turn`, `wsel_09_a_later_choice_ends_one_that_still_waited_for_the_session`, `wsel_09_a_choice_that_got_its_session_takes_nothing_back`, `wsel_01_a_web_view_that_is_behind_loses_its_session_and_is_sent_nothing` (`src/library/shared.rs`), `wsel_01_nothing_that_waited_is_said_to_a_web_view_without_a_picture` (`src/showing.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`) |
 | WTERM-04 Web, a choice, a change of size and a switch, with each acknowledgement delayed and keys typed throughout: each is one `show` with a higher number at exactly the reported size, at the smallest and the largest size a session has too, and nothing of the picture before is in the one after; what is typed before a restoration is acknowledged, and for the `show` of another session, reaches no session; keys typed over a change of size reach the session in order and once, and a mouse report made then does not; a session not listed is gone, and input for a `show` that was never sent closes the socket. Falling behind is with WLIM-07 below; reconnecting comes with #1369. Its Page layer is held for a switch and a resize (`browser/tests/terminal.spec.ts`, above) | `wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-04 (supplement, #1339), in the crate, against a monitor library the test plays: a `show` only at the reported size and only of a controlled session; input dropped until the restoration is whole; keys and mouse reports over a change of size; every case that begins anew; a session too large; each web view a holder of its own; a chosen session that could not be taken at once; what an `ack` and a binary message may say | `wterm_04_a_show_is_at_exactly_the_reported_size`, `wterm_04_a_web_view_without_a_size_is_shown_nothing`, `wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole`, `wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not`, `wterm_04_a_change_of_size_never_shows_more_than_was_reported`, `wterm_04_nothing_is_kept_over_a_change_of_size_of_a_picture_that_was_never_whole`, `wterm_04_input_for_an_older_restoration_reaches_no_session`, `wterm_04_a_session_that_is_not_controlled_takes_nothing`, `wterm_04_a_selection_is_told_as_the_session_stands`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be`, `wterm_04_each_web_view_is_a_holder_of_its_own`, `wterm_04_a_chosen_session_that_was_not_connected_is_taken_once_it_is` (`src/library/viewers.rs`), `wterm_04_only_a_controlled_session_has_a_period_to_draw_in`, `a_sessions_shape_is_what_its_canvas_shows`, `what_the_library_answers_is_handed_on_as_it_is`, `a_web_view_answers_for_its_own_holder_and_nobody_for_any_other`, `what_the_monitor_says_of_a_sessions_bytes_is_heard_once` (`src/library/stepped.rs`), `wterm_04_a_restoration_is_painted_once_all_of_it_is_acknowledged`, `wterm_04_an_ack_of_what_was_not_sent_is_a_violation`, `wterm_04_input_is_passed_on_with_its_restoration_number`, `wterm_04_a_selection_is_told_when_it_changes_and_a_show_after_the_state` (`src/views/showing.rs`) |
+| WTERM-05 (supplement, #1375), a paste over a socket into a real session (its Page layer is `browser/tests/typing.spec.ts`, above): it reaches the session as one text with a carriage return for each line end and no other control, in brackets only once the program asked, before what is typed after it; one made before the picture is whole, or for another session, is refused and reaches nothing | `wterm_05_a_paste_is_bracketed_as_the_program_asked` (`climon2-e2e/tests/web_show.rs`) |
+| WTERM-05 (supplement, #1375), in the crate: what a paste types; which picture and which session it must name; one answer under its own number, with other requests between; a paste or a part that the protocol does not have closes the socket | `wterm_05_a_line_end_is_a_carriage_return_and_text_is_left_as_it_is`, `wterm_05_no_other_control_is_typed` (`src/pasted.rs`), `wterm_05_a_paste_is_for_the_session_as_it_is_shown_or_is_refused` (`src/library/viewers.rs`), `wterm_05_a_session_that_takes_no_input_takes_no_paste` (`src/library/stepped.rs`), `wterm_05_a_paste_is_passed_on_whole_and_answered_once`, `wmsg_02_a_paste_that_is_not_as_the_protocol_has_it_is_a_violation` (`src/views/pasting.rs`), `wmsg_03_a_request_in_parts_is_answered_under_its_own_number` (`src/asked.rs`) |
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
 | WLOSS-01 Web, on the test's clock: `ping` messages every 5 seconds and none of the WebSocket's own; a web view that answers stays; one silent for 14.999 seconds is there and one silent for 15 is not. Its Page layer comes with the page's sign-in | `wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before` (`climon2-e2e/tests/web_views.rs`) |

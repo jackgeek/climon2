@@ -1,7 +1,7 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `ack`, `session_select`, `session_take_control`, `preference_set`, `pairing_start`, `pairing_approve`,
-//! `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
+//! `report`, `ack`, `session_select`, `session_take_control`, `paste` with its `part`,
+//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
 //! that is not exactly what the protocol says of its fields, is a protocol
@@ -43,6 +43,14 @@ pub(crate) enum Message {
         id: u64,
         session: String,
     },
+    /// A request to paste into the session `session`, as the `show` with
+    /// the number `restoration` drew it. Its text follows in a [`Part`].
+    Paste {
+        id: u64,
+        session: String,
+        restoration: u32,
+    },
+    Part(Part),
     PreferenceSet(PreferenceSet),
     /// A request to start pairing another browser, for `address`.
     PairingStart {
@@ -111,6 +119,18 @@ pub(crate) enum Message {
         id: u64,
         passkey: String,
     },
+}
+
+/// One part of the content of the request with the number `id`.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Part {
+    pub(crate) id: u64,
+    /// Which part it is, from 0.
+    pub(crate) number: u32,
+    pub(crate) text: String,
+    /// No part follows it.
+    pub(crate) last: bool,
 }
 
 /// A request to change one web view preference. Whether there is one of
@@ -280,6 +300,8 @@ pub(crate) mod tests {
             "ack",
             "session_select",
             "session_take_control",
+            "paste",
+            "part",
             "preference_set",
             "pairing_start",
             "pairing_approve",
@@ -347,6 +369,45 @@ pub(crate) mod tests {
         assert_eq!(read(" {\"type\": \"pong\"} "), Some(Message::Pong {}));
         assert_eq!(read("{\"type\":\"ping\",\"id\":1}"), None);
         assert_eq!(read("{\"type\":\"pong\",\"type\":\"pong\"}"), None);
+    }
+
+    /// A `paste` has a number, a session and a restoration number, and a
+    /// `part` a number, its place, its text and whether it is the last,
+    /// each once and nothing else.
+    #[test]
+    fn a_paste_and_its_part_are_read_as_the_protocol_says() {
+        let paste = r#"{"type":"paste","id":7,"session":"0b7c","restoration":2}"#;
+        let begun = Message::Paste {
+            id: 7,
+            session: "0b7c".to_owned(),
+            restoration: 2,
+        };
+        assert_eq!(read(paste), Some(begun));
+        let part = r#"{"type":"part","id":7,"number":0,"text":"a\r\nb","last":true}"#;
+        let one = Part {
+            id: 7,
+            number: 0,
+            text: "a\r\nb".to_owned(),
+            last: true,
+        };
+        assert_eq!(read(part), Some(Message::Part(one)));
+        for (text, field, wrong) in [
+            (paste, "\"id\":7,", ""),
+            (paste, "\"session\":\"0b7c\",", ""),
+            (paste, ",\"restoration\":2", ""),
+            (paste, ":2", ":4294967296"),
+            (paste, ":2", ":2,\"text\":\"a\""),
+            (part, "\"id\":7,", ""),
+            (part, "\"number\":0,", ""),
+            (part, ",\"last\":true", ""),
+            (part, "true", "null"),
+            (part, "true", "true,\"rows\":[]"),
+            (part, "a\\r", "\\ud800"),
+        ] {
+            let changed = text.replacen(field, wrong, 1);
+            assert_ne!(changed, text, "{field}");
+            assert_eq!(read(&changed), None, "{changed}");
+        }
     }
 
     /// A request to change a preference has a number, a name and a value,

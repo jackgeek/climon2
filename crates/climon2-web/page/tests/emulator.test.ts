@@ -22,6 +22,7 @@ function started() {
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
+    pasted: (text) => said.push(["pasted", text]),
     scrolled: (back) => said.push(back),
   });
   const { terminal } = emulator;
@@ -192,6 +193,18 @@ test("the user is scrolled back from the first row up to the newest output again
   terminal.scrollLines(-1);
   begins(20, 3);
   expect(said()).toEqual([true, false]);
+});
+
+test("a paste is told as it is, whatever the program asked, and shows the newest output", () => {
+  const { emulator, terminal, said, begins, draws } = started();
+  begins(20, 3);
+  draws("\x1b[?2004h1\r\n2\r\n3\r\n4");
+  terminal.scrollLines(-1);
+  emulator.pastes("a\nb");
+  expect(said()).toEqual([true, false, ["pasted", "a\nb"]]);
+  terminal.scrollLines(-1);
+  emulator.pastes("");
+  expect(said()).toEqual([true]);
 });
 
 test("history is held up to the most rows a session can have", () => {

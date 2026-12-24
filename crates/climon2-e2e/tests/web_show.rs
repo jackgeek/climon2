@@ -1,10 +1,11 @@
 //! #1339 (spec #1300): a web view shows one session over its socket, at
 //! the Web layer: the packaged web monitor beside real sessions, and a
 //! browser stand-in, with no browser. The scenarios are WTERM-04, for a
-//! switch and a change of size, and WTERM-02 of the web monitor acceptance
-//! documents (`docs/for-humans/behaviour/web-monitor/`). Every expectation
-//! is written here from those rows, from ADR 0012 and from the web view
-//! protocol's pages of `session_select`, `show`, `ack`, `report` and
+//! switch and a change of size, WTERM-05 for a paste, and WTERM-02 of the
+//! web monitor acceptance documents
+//! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is written
+//! here from those rows, from ADR 0012 and from the web view
+//! protocol's pages of `session_select`, `paste`, `show`, `ack`, `report` and
 //! Terminal bytes, never taken from the code under test. Nothing here
 //! needs time to pass.
 //!
@@ -140,6 +141,40 @@ fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
     ] {
         assert!(!log.contains(text), "{text}: {log}");
     }
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    finish(&package);
+    package.assert_clean();
+}
+
+/// WTERM-05 for a paste, with no browser: it reaches the session as
+/// one text with a carriage return for each line end and no other control,
+/// bracketed by the monitor library only once the program asked for that,
+/// and before what is typed after it. One made on a picture that is not the
+/// session's as it is now is refused and reaches nothing.
+#[test]
+fn wterm_05_a_paste_is_bracketed_as_the_program_asked() {
+    let package = Package::new();
+    let alpha = watched(&package, "Alpha");
+    let web = unhurried(&package, "");
+    let browser = pair(&package, &web, "Phone");
+    let mut page = Page::open(&browser, 120, 40);
+    assert_eq!(page.selects(1, &alpha), Value::Null);
+    page.shown(1, &alpha, (120, 40), "SIZE 40 120");
+    let unavailable = json!({ "code": "unavailable", "text": null });
+    assert_eq!(page.pastes(2, &alpha, 1, "early"), unavailable);
+    page.acks();
+    assert_eq!(page.pastes(3, &alpha, 1, "one\r\ntwo\n"), Value::Null);
+    page.types(1, "k");
+    gets(&package, "Alpha", "one\rtwo\rk");
+
+    says(&package, "Alpha", "\u{1b}[?2004hbracketed");
+    page.until("the mode", |page| page.shows("bracketed"));
+    assert_eq!(page.pastes(4, "0000", 1, "stray"), unavailable);
+    assert_eq!(page.pastes(5, &alpha, 1, "a\u{1b}[201~b"), Value::Null);
+    page.types(1, "z");
+    let bracketed = "\u{1b}[200~a[201~b\u{1b}[201~";
+    gets(&package, "Alpha", &format!("one\rtwo\rk{bracketed}z"));
+
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     finish(&package);
     package.assert_clean();

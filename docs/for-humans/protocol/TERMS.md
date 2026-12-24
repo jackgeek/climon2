@@ -57,6 +57,12 @@ independently of session-output forwarding.
 An integer encoding that puts its most significant byte first.
 For example, the four bytes `00 00 00 0f` encode the decimal number 15.
 
+## Bracketed paste
+
+A terminal mode that a program asks for, so that it can tell pasted text from
+typed text. While it is on, each paste comes between two markers:
+`ESC [ 200 ~` before it and `ESC [ 201 ~` after it.
+
 ## Byte
 
 A unit of eight bits, with a value from 0 through 255.

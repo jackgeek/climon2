@@ -62,6 +62,7 @@ mod browsers;
 mod notifications;
 mod pairing;
 mod passkeys;
+mod pasting;
 mod revoking;
 mod showing;
 mod window;
@@ -144,6 +145,8 @@ struct Open {
     passkey: passkeys::Begun,
     /// The session it shows.
     shows: showing::Shows,
+    /// The paste it began, whose text has not come yet.
+    paste: Option<pasting::Begun>,
 }
 
 /// What a web view is said next.
@@ -258,6 +261,7 @@ impl Open {
             told: Told::default(),
             passkey: passkeys::Begun::default(),
             shows: showing::Shows::on(line),
+            paste: None,
         }
     }
 
@@ -280,6 +284,7 @@ impl Open {
     ) -> Result<Message, bool> {
         let message = self
             .shows(message)
+            .and_then(|message| self.pastes(message))
             .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -953,6 +958,17 @@ mod tests {
                     })],
                 },
                 Built {
+                    kind: "paste",
+                    request: |id| json!({ "type": "paste", "id": id, "session": "0b7c", "restoration": 1 }),
+                    before: |hall| {
+                        hall.answers = Some(Ok(()));
+                        a_session_is_shown(hall);
+                    },
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
+                    })],
+                },
+                Built {
                     kind: "preference_set",
                     request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
                     before: |_| {},
@@ -1100,6 +1116,22 @@ mod tests {
                     ],
                 },
             ]
+        }
+
+        /// The one web view was sent a `show`, with the number 1.
+        fn a_session_is_shown(hall: &mut Hall) {
+            let view = hall.lines.asked()[0].view;
+            let mut show = crate::showing::tests::show(1, b"");
+            show.message = json!({ "type": "show" }).to_string();
+            hall.lines.show(view, show);
+            hall.turn(&[false], AT);
+        }
+
+        /// What follows `request`, when it goes on in another message.
+        fn goes_on(request: &Value) -> Option<Frame> {
+            let (id, text) = (&request["id"], "x");
+            let part = json!({ "type": "part", "id": id, "number": 0, "text": text, "last": true });
+            (request["type"] == "paste").then(|| Frame::text(part.to_string()))
         }
 
         /// The device these tests' passkeys are made by, and the challenge
@@ -1259,7 +1291,8 @@ mod tests {
                             request: Value,
                             code: &str| {
                 let kind = request["type"].as_str().unwrap().to_owned();
-                let sent = vec![Frame::text(request.to_string())];
+                let mut sent = vec![Frame::text(request.to_string())];
+                sent.extend(goes_on(&request));
                 hall.sent(browser.get_ref(), sent, AT);
                 let mut told = all(hall, browser);
                 let results = told.remove("result").unwrap_or_default();
@@ -1343,11 +1376,10 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 13] = [
+        const TO_COME: [Asked; 12] = [
             Asked::Request("annotations_set"),
             Asked::Request("attention_jump"),
             Asked::Request("clipboard_pull"),
-            Asked::Request("paste"),
             Asked::Request("relay_disconnect"),
             Asked::Request("relay_edit"),
             Asked::Request("relay_forget"),
@@ -1428,7 +1460,7 @@ mod tests {
         pub(super) home: Home,
         /// Where the web views ask for their sessions.
         pub(super) lines: Exchange,
-        /// What each request about a session is answered at the end of its turn,
+        /// What each request that the library's thread answers is answered at the end of its turn,
         /// in place of the thread that owns the monitor library. With
         /// none, a test reads what the web views asked itself.
         pub(super) answers: Option<Result<(), Code>>,
@@ -1538,9 +1570,9 @@ mod tests {
             self.site.attended(self.views.places(), now);
         }
 
-        /// Answers each `session_select` and `session_take_control` that
-        /// was asked, when the test said how ([`Self::answers`]). Whether
-        /// there was one.
+        /// Answers each `session_select`, `session_take_control` and `paste`
+        /// that was asked, when the test said how ([`Self::answers`]).
+        /// Whether there was one.
         fn answer(&self) -> bool {
             let Some(answers) = self.answers else {
                 return false;
@@ -1549,9 +1581,9 @@ mod tests {
             let mut answered = false;
             for asked in self.lines.asked() {
                 use crate::showing::Ask;
-                let selects = asked.asks.iter();
-                let selects = selects.filter(|ask| matches!(ask, Ask::Session(..)));
-                selects.for_each(|_| {
+                let answered_later = asked.asks.iter();
+                let answered_later = answered_later.filter(|ask| matches!(ask, Ask::Request(_)));
+                answered_later.for_each(|_| {
                     self.lines.answer(asked.view, answers());
                     answered = true;
                 });

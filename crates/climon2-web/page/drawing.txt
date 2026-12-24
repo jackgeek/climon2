@@ -3,6 +3,7 @@
 # mutates them; the web monitor's Page scenarios cover them. Every other
 # TypeScript file under src/ is the page's logic, held to the same rules as
 # Rust. One file a line, by its path here.
+src/input.ts
 src/main.ts
 src/pairing-page.ts
 src/screen.ts

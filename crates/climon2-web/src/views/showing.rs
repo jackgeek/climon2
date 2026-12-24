@@ -11,7 +11,7 @@
 use super::{Open, window::Window};
 use crate::{
     hello::Message,
-    showing::{Ask, Drew, Line, Said, Typed, Wants},
+    showing::{Ask, Drew, Line, Request, Said, Typed},
     typed,
 };
 
@@ -57,13 +57,19 @@ impl Shows {
         true
     }
 
+    /// Whether the web view was sent the `show` with the number
+    /// `restoration`, or a later one.
+    pub(super) fn was_sent(&self, restoration: u32) -> bool {
+        let latest = self.window.latest();
+        latest.is_some_and(|latest| restoration <= latest)
+    }
+
     /// Takes the binary message `message`: what the user typed, or the
     /// mouse reported, on a `show` the web view was sent. False for a
     /// violation: a message that is not as the protocol has it, or one for
     /// a `show` that the web view was not sent.
     pub(super) fn typed(&mut self, message: &[u8]) -> bool {
-        let latest = self.window.latest();
-        let sent = |typed: &Typed| latest.is_some_and(|latest| typed.restoration <= latest);
+        let sent = |typed: &Typed| self.was_sent(typed.restoration);
         let typed = typed::read(message).filter(sent);
         typed.is_some_and(|typed| {
             self.line.ask(Ask::Typed(typed));
@@ -99,10 +105,10 @@ impl Open {
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
         match message {
             Message::SessionSelect { id, session } => {
-                Err(self.asks(id, Ask::Session(Wants::Shown, session)))
+                Err(self.asks(id, Ask::Request(Request::Select(session))))
             }
             Message::SessionTakeControl { id, session } => {
-                Err(self.asks(id, Ask::Session(Wants::Control, session)))
+                Err(self.asks(id, Ask::Request(Request::TakeControl(session))))
             }
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
@@ -125,8 +131,8 @@ impl Open {
         taken
     }
 
-    /// The answer of the library's thread to the web view's request about
-    /// a session, when it waits for one and the answer is there, is
+    /// The answer of the library's thread to the web view's
+    /// `session_select`, `session_take_control` or `paste`, when it waits for one and the answer is there, is
     /// its `result` from now on.
     pub(super) fn answered(&mut self) {
         if self.requests.is_awaiting()
@@ -549,7 +555,7 @@ mod tests {
         sends(&mut hall, &browser, select(3));
         assert_eq!(
             asked(&hall).asks,
-            [Ask::Session(Wants::Shown, "0b7c".to_owned())]
+            [Ask::Request(Request::Select("0b7c".to_owned()))]
         );
         // What it sends meanwhile waits, and wakes no wait: the loop does
         // not turn for a message that it does not read yet.
@@ -591,7 +597,7 @@ mod tests {
         sends(&mut hall, &browser, text(&take));
         assert_eq!(
             asked(&hall).asks,
-            [Ask::Session(Wants::Control, "0b7c".to_owned())]
+            [Ask::Request(Request::TakeControl("0b7c".to_owned()))]
         );
         hall.turn(&[false], AT);
         assert!(
