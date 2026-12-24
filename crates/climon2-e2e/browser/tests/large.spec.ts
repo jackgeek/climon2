@@ -111,13 +111,16 @@ for (const [size, limit] of [
       const room = limit - (small.length - history) - each * ROWS * CELLS * 4;
 
       // The screen alone is one byte over the limit. The page's time stands
-      // still while it grows, so the page draws none of that.
+      // still while it grows, so the page draws none of that and may fall
+      // behind. It is told how its session stands once it draws again.
       await large.fills(page, each);
       await large.writes(`\x1b[H${cell(room + 1)}`);
       await large.listed(page);
       const before = frames.shows.length;
       await choose(page, large.text);
-      await expect(page.getByText(WORDS)).toBeVisible();
+      await drawing(clocks, "the words", async () =>
+        (await page.getByText(WORDS).isVisible()) ? true : undefined,
+      );
       await page.screenshot({ path: test.info().outputPath("too-large.png") });
       await expect(page.locator("#control")).toHaveText("Controlling");
       await expect(page.locator("#error")).toBeEmpty();
@@ -131,6 +134,10 @@ for (const [size, limit] of [
 
       // Exactly at the limit it is shown by itself, with none of its history.
       await large.writes(`\x1b[H${cell(room)}`);
+      // The picture is read only once it is whole: until then its largest cells are on it.
+      await drawing(clocks, "the show that fits", async () =>
+        frames.shows.length > before && frames.drew(large.text) ? true : undefined,
+      );
       await shows(page, clocks, large.text);
       await expect(page.getByText(WORDS)).toBeHidden();
       expect(frames.shows.length).toBe(before + 1);
