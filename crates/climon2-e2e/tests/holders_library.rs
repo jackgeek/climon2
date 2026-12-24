@@ -330,8 +330,10 @@ fn controlled() -> Value {
 
 /// Two views on two sessions: each session has its own view's size, and
 /// receives the keys typed in that view alone. A view that comes back to
-/// the first one's session by itself is refused it, and changes nothing for
-/// either.
+/// the first one's session by itself takes nothing from the view that
+/// shows it (#1369; resolution #239, item 6): it shows the take control
+/// screen for it, and gives up the session it showed. The first view's
+/// session is its own as before, in the control period it had.
 #[test]
 fn two_holders_show_two_sessions_and_a_return_takes_neither() {
     let package = Package::new();
@@ -345,28 +347,102 @@ fn two_holders_show_two_sessions_and_a_return_takes_neither() {
     watching.types(1, b"b");
     received_by(&package, "Alpha", b"a");
     received_by(&package, "Beta", b"b");
-
-    let [first, second, _] = watching.views.holders;
-    let held = [first, second].map(|holder| watching.monitor.authority_for(holder));
-    let refused = Event::Refused {
-        holder: second,
-        id: alpha.clone(),
-    };
-    let events = watching.act(1, Action::Choose(Choice::Return(alpha.clone())));
-    assert_eq!(events, [refused]);
-    // Keys that arrive after it show that nothing sent before them changed
-    // the session.
-    watching.types(0, b"A");
-    watching.types(1, b"B");
-    received_by(&package, "Alpha", b"aA");
-    received_by(&package, "Beta", b"bB");
-    watching.shows(0, &alpha);
-    watching.shows(1, &beta);
-    let after = [first, second].map(|holder| watching.monitor.authority_for(holder));
-    assert_eq!(after, held, "each still controls its own as it did");
     for id in &ids {
         assert_eq!(state(&package, id), controlled());
     }
+
+    let [first, second, _] = watching.views.holders;
+    let held = watching.monitor.authority_for(first);
+    let events = watching.act(1, Action::Choose(Choice::Return(alpha.clone())));
+    assert_eq!(events, []);
+    assert_eq!(watching.monitor.authority_for(second), None);
+    // Nobody took it from this view, so it says only that it is not
+    // controlled here.
+    assert_eq!(placeholder(&watching, 1), Some(Placeholder::NotControlled));
+    wait_for("Beta to be given up", || {
+        watching.round();
+        (state(&package, &ids[1]) == free()).then_some(())
+    });
+    // Keys that arrive after it show that nothing sent before them changed
+    // the session.
+    watching.types(1, b"LOST");
+    watching.types(0, b"A");
+    received_by(&package, "Alpha", b"aA");
+    received_by(&package, "Beta", b"b");
+    watching.shows(0, &alpha);
+    assert_eq!(watching.monitor.authority_for(first), held);
+    assert_eq!(state(&package, &ids[0]), controlled());
+    watching.leave(&package);
+}
+
+/// What the placeholder says that `view` shows for its session, when it
+/// shows one.
+fn placeholder(watching: &Watching, view: usize) -> Option<Placeholder> {
+    let says = watching.session(view, |session| match session.canvas {
+        Canvas::Placeholder(says) => Some(says),
+        _ => None,
+    });
+    says.flatten()
+}
+
+/// #1369 (resolution #239, item 7; ADR 0019): a session goes back to the
+/// view that held it before and still has it selected, when the view that
+/// took it chooses another session and when that view is gone. It is that
+/// view's at once, at that view's size, in the control period the monitor
+/// already had: the session's daemon is asked for no new one, and the
+/// session is never without a controller. With no such view the session is
+/// given up.
+#[test]
+fn a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period() {
+    let package = Package::new();
+    let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
+    let mut watching = Watching::on(&package);
+    let [alpha, beta] = [&ids[0], &ids[1]].map(|id| watching.listed(id));
+    watching.chooses(0, &alpha);
+    let [first, second, third] = watching.views.holders;
+    let before = watching.monitor.authority_for(first).unwrap();
+    let period = |watching: &Watching, holder| {
+        let held = watching.monitor.authority_for(holder).unwrap();
+        (held.generation, held.period)
+    };
+
+    // The view that took it chooses another session.
+    watching.chooses(1, &alpha);
+    watching.chooses(1, &beta);
+    watching.shows(0, &alpha);
+    assert_eq!(period(&watching, first), (before.generation, before.period));
+    watching.types(0, b"a");
+    received_by(&package, "Alpha", b"a");
+
+    // Two views took it in turn, and both are gone: it goes back to the
+    // one that held it last, and then to the first.
+    watching.chooses(1, &alpha);
+    watching.chooses(2, &alpha);
+    watching.until("Beta to be given up", |_| {
+        state(&package, &ids[1]) == free()
+    });
+    watching.monitor.part(third);
+    watching.act(1, Action::Drive(Drive::Resize));
+    watching.shows(1, &alpha);
+    assert_eq!(
+        period(&watching, second),
+        (before.generation, before.period)
+    );
+    watching.types(1, b"b");
+    received_by(&package, "Alpha", b"ab");
+    watching.monitor.part(second);
+    watching.act(0, Action::Drive(Drive::Resize));
+    watching.shows(0, &alpha);
+    assert_eq!(period(&watching, first), (before.generation, before.period));
+    watching.types(0, b"c");
+    received_by(&package, "Alpha", b"abc");
+    assert_eq!(state(&package, &ids[0]), controlled());
+
+    // No view has it selected: it is given up.
+    watching.chooses(0, &beta);
+    watching.until("Alpha to be given up", |_| {
+        state(&package, &ids[0]) == free()
+    });
     watching.leave(&package);
 }
 

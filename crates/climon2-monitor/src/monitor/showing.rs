@@ -7,9 +7,8 @@
 //! A session has one holder at most. One that another holder shows is
 //! read instead while it is not connected (`reading`, #1315). While it is
 //! connected, its user's choice takes it from that holder (`sharing`,
-//! #1368), and anything else is refused: an automatic return, a fall and
-//! initial selection. What a return does about it is decided (#239,
-//! #1137) and built by #1369.
+//! #1368), and an automatic return shows the placeholder for it
+//! (`succession`, #1369). A fall and initial selection are refused it.
 use super::*;
 
 impl Monitor {
@@ -22,7 +21,9 @@ impl Monitor {
     /// [`Event::Refused`]. Taking control is the caller's, once it is
     /// shown, and only a connected session is ever taken. A choice of its
     /// user's comes here through [`Monitor::take`], which takes a
-    /// connected session from the holder that shows it first.
+    /// connected session from the holder that shows it first, and an
+    /// automatic return through [`Monitor::come_back`], which shows the
+    /// placeholder for one instead.
     pub(super) fn show(&mut self, holder: HolderId, id: &SessionAt) -> bool {
         let shown = self.holders.showing(id);
         if shown == Some(holder) || self.reads_on(holder, id) {
@@ -66,17 +67,16 @@ impl Monitor {
     }
 
     /// `holder` lets go of the session it shows, if it shows one: no
-    /// session is taken back by itself after a reconnect (#505), and the
-    /// session, if it held it, is no longer shown, so it is yielded (ADR
-    /// 0019); one it only read is not. No view that lost the session to
-    /// this one is said to have had it taken any more. The
-    /// control period it was shown under is remembered for an automatic
-    /// return ([`Terminal::hidden`]).
+    /// session is taken back by itself after a reconnect (#505). The
+    /// session, if it held it, goes back to the view that held it before
+    /// and still has it selected, or is shown no longer and yielded (ADR
+    /// 0019), as [`Monitor::pass_on`] has it; one it only read is not
+    /// changed. The control period a yielded session was shown under is
+    /// remembered for an automatic return ([`Terminal::hidden`]).
     pub(super) fn let_go(&mut self, holder: HolderId) {
         let record = self.holders.get_mut(holder);
         if let Some(id) = record.and_then(|record| record.select(None)) {
-            self.holders.left(&id);
-            self.hide(&id);
+            self.pass_on(&id);
         }
     }
 
@@ -89,7 +89,9 @@ impl Monitor {
     }
 
     /// `holder` is gone: it lets go of its session at once, and shows
-    /// nothing again.
+    /// nothing again. A session that goes back to another view by that
+    /// ([`Monitor::pass_on`]) has that view's size with the consumer's
+    /// next report of sizes (`Drive::Resize`).
     pub fn part(&mut self, holder: HolderId) {
         self.let_go(holder);
         self.holders.part(holder);
@@ -683,28 +685,6 @@ pub(super) mod tests {
             holder: two.holders[1],
             id: id.clone(),
         }
-    }
-
-    /// #1314: a session another holder shows is refused to an automatic
-    /// return. Neither holder changes, the session is sent nothing, and the
-    /// consumer is told. A choice of its user's takes it (`sharing`,
-    /// #1368).
-    #[test]
-    fn a_session_another_holder_shows_is_refused_to_a_return() {
-        let mut two = two(Returning::Retake);
-        let [alpha, beta] = two.showing();
-        for at in [&alpha, &beta] {
-            let held = two.monitor.terminals[at].authority().unwrap();
-            two.accepted(at, Request::Focus(held, true));
-            two.accepted(at, Request::Viewing(held, true));
-        }
-        two.frame();
-        two.asked();
-        let events = two.returns(1, &alpha);
-        assert_eq!(events, [refused(&two, &alpha)]);
-        unmoved(&mut two, &alpha);
-        assert_eq!(two.selected(1), Some(&beta));
-        assert_eq!(two.monitor.control(&beta), Control::Controlling);
     }
 
     /// #1314: a selection that falls to a session another holder shows, as

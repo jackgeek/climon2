@@ -90,8 +90,10 @@ impl View {
 impl Views {
     /// Closes with 4003, at `now`, every web view of a browser of which
     /// `goes` says that its pairing is gone, and cancels the pairing of
-    /// `site` when that browser started it.
+    /// `site` when that browser started it. A web view of such a browser
+    /// whose connection was lost has no grace any more.
     fn part(&mut self, goes: impl Fn(&Paired) -> bool, now: Duration, site: &mut Site) {
+        self.lingering.part(&goes);
         let gone = |view: &&mut View| goes(&view.browser.paired);
         for view in self.views.iter_mut().filter(gone) {
             view.parts(now);

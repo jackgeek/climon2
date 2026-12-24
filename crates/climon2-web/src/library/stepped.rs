@@ -129,6 +129,11 @@ impl Sessions for Stepped {
         self.saves.parted(holder);
     }
 
+    fn lapse(&mut self, holder: HolderId) {
+        self.monitor.lapse(holder);
+        self.saves.parted(holder);
+    }
+
     /// A session that is not listed is gone. Any other is the web view's
     /// from now on: one that another web view shows is taken from it
     /// (`shared`), since the library refuses a choice to no holder that
@@ -742,7 +747,7 @@ mod tests {
         let save = |session: &str| {
             let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
             let session = session.to_owned();
-            Ask::Save(Save { session, change })
+            Ask::Request(Request::Save(Save { session, change }))
         };
         let not_connected = || {
             Err(Refusal {
@@ -772,6 +777,28 @@ mod tests {
         stood.turn();
         assert_eq!(next.answer(), None);
         assert_eq!(stood.stepped.saved(), []);
+    }
+
+    /// A web view that is away waits for no answer: the one that comes to
+    /// its save is given to nobody, and another web view that waits for the
+    /// same change has its own.
+    #[test]
+    fn a_web_view_that_is_away_waits_for_no_save() {
+        use library::annotations::{Annotated, Change, Color};
+        let mut stood = Stood::new();
+        let id = stood.stepped.monitor.rows()[0].id.clone();
+        let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
+        let away = stood.stepped.join();
+        let stays = stood.stepped.join();
+        for holder in [away, stays] {
+            let saves = &mut stood.stepped.saves;
+            saves.awaits(holder, id.clone(), change.clone());
+        }
+        stood.stepped.lapse(away);
+        let result = Ok(());
+        let saved = Event::Annotations(id, Annotated::Saved { change, result });
+        stood.stepped.hears(vec![saved]);
+        assert_eq!(stood.stepped.saved(), [(stays, Ok(()))]);
     }
 
     /// A restoration of the library's is handed on with its size, and

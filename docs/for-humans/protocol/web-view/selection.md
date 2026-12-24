@@ -7,6 +7,7 @@ What a web view shows. See the
 **Status: implemented
 ([#1337](https://github.com/jackgeek/climon2/issues/1337),
 [#1339](https://github.com/jackgeek/climon2/issues/1339),
+[#1369](https://github.com/jackgeek/climon2/issues/1369),
 [#1381](https://github.com/jackgeek/climon2/issues/1381)). The web view draws
 a session only for `live`, after a [`show`](show.md). For `history` nothing
 is drawn yet. For `placeholder` it shows the take control screen
@@ -45,6 +46,9 @@ exactly these fields:
   | `This session is being viewed elsewhere.` | Another web view or another client took the session from this web view, and has not let go of it since. |
   | `This session is not controlled here.` | Otherwise. |
 
+- A `placeholder` can be followed by a `selection` with `live` and a `show`
+  that the web view did not ask for: the session came back to it, as
+  [Selection](README.md#selection) says. No `result` comes with them.
 - A web view that is sent a `placeholder` is sent nothing more of the session
   until its next `show`. Terminal bytes that were sent before the
   `placeholder` may still arrive after it; the web view acknowledges them

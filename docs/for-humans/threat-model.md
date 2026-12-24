@@ -625,6 +625,11 @@ use up ever refuses a paired browser.
   too large for that size is not shown in the web view.
 - A slow browser is never disconnected for being slow, and never slows a
   session or another web view.
+- A web view whose connection is lost keeps its session for 15 seconds, and
+  the session is sent nothing in that time. At most 16 web views are waited
+  for at once. A browser whose pairing is revoked is not waited for, and a
+  session that comes back to a web view by itself is never taken from
+  another client.
 - One paired browser receives at most five notifications a minute, then one
   that says more events occurred. A session does not repeat that it needs
   attention until the user has looked at it. The notification of a new

@@ -20,7 +20,9 @@ impl Monitor {
     /// acknowledges its attention once viewed (#114).
     /// A connected session another view holds is taken from that view,
     /// and one this monitor controls already is asked for nothing but its
-    /// new view's size ([`Monitor::take`], #1368).
+    /// new view's size ([`Monitor::take`], #1368). The session selected
+    /// before goes back to the view that held it before, at that view's
+    /// size, or is yielded ([`Monitor::pass_on`], #1369).
     pub(super) fn enter(
         &mut self,
         holder: HolderId,
@@ -39,6 +41,8 @@ impl Monitor {
             self.control_chosen(&id, handed, consumer);
             self.defer_acknowledgement(holder);
         }
+        // The session it showed before may have gone back to another view.
+        self.resize(consumer);
     }
 
     /// Selects `id` for `holder` as its user chose, which its consumer
@@ -65,14 +69,21 @@ impl Monitor {
     /// `holder` shows `id` again without its user choosing it (ADR 0019,
     /// #1137): a connected one this monitor held while it was shown is
     /// retaken by its control period, which the session daemon declines if
-    /// anyone controlled it since. Nothing is acknowledged by it.
+    /// anyone controlled it since. Nothing is acknowledged by it. One that
+    /// another view holds is taken from nobody: `holder` has it selected
+    /// and shows the placeholder ([`Monitor::defer`]). The size of a view
+    /// that the session it showed before goes back to is asked for too.
     pub(super) fn come_back(&mut self, holder: HolderId, id: &SessionAt, consumer: &dyn Consumer) {
-        let listed = self.registry.kind(id).is_some();
-        if listed && self.show(holder, id) {
+        if self.registry.kind(id).is_none() {
+            return;
+        }
+        if self.held_elsewhere(holder, id).is_some() {
+            self.defer(holder, id);
+        } else if self.show(holder, id) {
             self.chosen(holder);
             self.retake(id);
-            self.resize(consumer);
         }
+        self.resize(consumer);
     }
 
     /// Takes `id` back by the control period it was last shown under, if

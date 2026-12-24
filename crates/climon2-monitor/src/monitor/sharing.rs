@@ -46,14 +46,8 @@ impl Monitor {
     /// yielded, since it is still shown. `to` lets go of the session it
     /// showed before.
     fn hand(&mut self, from: HolderId, to: HolderId, id: &SessionAt) {
-        self.cut(from, None);
-        if let Some(record) = self.holders.get_mut(from) {
-            record.lose();
-        }
-        if let Some(terminal) = self.terminals.get_mut(id) {
-            terminal.forget_kept();
-            terminal.paste_handed();
-        }
+        self.lapse(from);
+        self.holders.lose(from);
         self.let_go(to);
         self.hold(to, id);
     }
@@ -462,47 +456,51 @@ mod tests {
         }
     }
 
-    /// Once the view that took a session lets go of it, nothing is known
-    /// of who views it: the view that lost it says only that the session
+    /// Once the view that took a session lets go of it while it is not
+    /// connected, nobody holds it and nothing is known of who views it:
+    /// connected again, the view that lost it says only that the session
     /// is not controlled here, and takes it by taking control, as a Take
-    /// control of a session nobody holds.
+    /// control of a session nobody holds. A connected session goes back
+    /// to the view that lost it instead (`succession`, #1369).
     #[test]
     fn a_session_its_taker_left_is_no_longer_said_to_be_viewed_elsewhere() {
         let mut two = two(Returning::Retake);
         let [alpha, beta] = two.showing();
         two.chooses(1, &alpha);
         two.accepted(&beta, Request::Yield);
+        assert_eq!(shows(&two, 0), "TakenOver, Not controlling");
+        let ended = ClientEvent::Ended;
+        two.monitor
+            .report(&alpha, ended, choosing::tests::AT, &two.views);
         two.asked();
         two.chooses(1, &beta);
-        assert_eq!(
-            asked(&mut two),
-            [(alpha.clone(), Request::Yield), (beta, Request::Acquire)]
-        );
-        two.accepted(&alpha, Request::Yield);
+        assert_eq!(asked(&mut two), [(beta, Request::Acquire)]);
+        choosing::tests::opens(&mut two.monitor, &alpha);
         assert_eq!(shows(&two, 0), "NotControlled, Not controlling");
         assert_eq!(two.act(0, TAKE), []);
         assert_eq!(asked(&mut two), [(alpha, Request::Acquire)]);
     }
 
     /// What is not a choice takes nothing from a view: an automatic return
-    /// to a session another view holds is refused, and changes nothing for
-    /// either. A view that has parted is refused whatever it asks.
+    /// to a session another view holds shows the placeholder for it, and
+    /// the view that holds it is not changed. A view that has parted is
+    /// refused whatever it asks.
     #[test]
     fn only_a_choice_takes_a_session_from_a_view() {
         let mut two = two(Returning::Retake);
-        let [alpha, beta] = two.showing();
+        let [alpha, _] = two.showing();
         let refused = Event::Refused {
             holder: two.holders[1],
             id: alpha.clone(),
         };
-        assert_eq!(two.returns(1, &alpha), std::slice::from_ref(&refused));
-        assert_eq!(asked(&mut two), []);
-        assert_eq!(two.selected(1), Some(&beta));
+        assert_eq!(two.returns(1, &alpha), []);
+        two.asked();
         assert_eq!(shows(&two, 0), "content, Controlling");
+        assert_eq!(shows(&two, 1), "NotControlled, Not controlling");
 
         two.monitor.part(two.holders[1]);
-        two.asked();
-        assert_eq!(two.chooses(1, &alpha), [refused]);
+        assert_eq!(two.chooses(1, &alpha), std::slice::from_ref(&refused));
+        assert_eq!(two.returns(1, &alpha), [refused]);
         assert_eq!(asked(&mut two), []);
         assert_eq!(shows(&two, 0), "content, Controlling");
         assert_eq!(two.monitor.held_elsewhere(two.holders[0], &alpha), None);
