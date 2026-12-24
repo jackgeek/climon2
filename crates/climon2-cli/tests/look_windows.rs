@@ -112,15 +112,10 @@ impl Look {
         assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
     }
 
-    /// `c2 m` in an outer `pwsh` under `model`, on a host with `options`
-    /// and, for `COLORTERM`, `colorterm`. It waits until the monitor owns
-    /// the console.
-    fn monitor(&self, model: HostModel, options: Options, colorterm: Option<&str>) -> Terminal {
-        let mut shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
-        match colorterm {
-            Some(value) => shell.env("COLORTERM", value),
-            None => shell.env_remove("COLORTERM"),
-        }
+    /// `c2 m` in an outer `pwsh` under `model`, on a host with `options`.
+    /// It waits until the monitor owns the console.
+    fn monitor(&self, model: HostModel, options: Options) -> Terminal {
+        let shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
         let settings = HostSettings {
             model,
             job: JobShape::None,
@@ -203,7 +198,7 @@ fn bright_black_label_drawn(model: HostModel, colours: &'static [(usize, [u8; 3]
         colours,
         ..Options::default()
     };
-    let mut terminal = look.monitor(model, options, None);
+    let mut terminal = look.monitor(model, options);
     look.logged("host queries answered");
     // The queries crossed ConPTY to the host, whatever it answered.
     let asked = terminal.host_requests();
@@ -315,7 +310,7 @@ fn chr_03_the_frame_crosses_conpty_and_the_choice_is_kept(model: HostModel) {
     };
     let cyan = Color::Ansi(AnsiColor::Cyan);
     look.kept("Alpha", &["--color", "cyan"], "sized.ps1");
-    let mut terminal = look.monitor(model, Options::default(), None);
+    let mut terminal = look.monitor(model, Options::default());
     look.until(&terminal, "band and frame", |terminal| {
         framed(terminal, ROWS, cyan) && sized(terminal, ROWS - 5, COLS - 4)
     });
@@ -330,7 +325,7 @@ fn chr_03_the_frame_crosses_conpty_and_the_choice_is_kept(model: HostModel) {
     wait(&mut terminal, &look.home, "OUTER-STATUS=0");
     drop(terminal);
 
-    let mut terminal = look.monitor(model, Options::default(), None);
+    let mut terminal = look.monitor(model, Options::default());
     look.until(&terminal, "status bar after a restart", |terminal| {
         barred(terminal) && sized(terminal, ROWS - 1, COLS)
     });
@@ -371,5 +366,82 @@ fn chr_03_the_frame_crosses_conpty_and_the_choice_is_kept_under_windows_terminal
 fn chr_03_the_frame_crosses_conpty_and_the_choice_is_kept_under_vs_code() {
     if !rerun_outside() {
         chr_03_the_frame_crosses_conpty_and_the_choice_is_kept(HostModel::VsCode);
+    }
+}
+
+/// A host that answers its foreground as `#c8c8c8`, its background as
+/// black and green as `#00c864`.
+const FILL_HOST: &[(usize, [u8; 3])] = &[(2, [0, 200, 100]), (256, [200; 3]), (257, [0; 3])];
+/// Running's quiet fill on [`FILL_HOST`]: black moved 30% toward green.
+const FILL: Color = Color::Rgb(0, 60, 30);
+
+/// The cells of `text` where row `row` of the host first shows it.
+fn cells_of(terminal: &Terminal, row: usize, text: &str) -> Option<Vec<climon2_test_term::Cell>> {
+    let cells = terminal.cells(row);
+    let shown: Vec<&str> = cells.iter().map(|cell| cell.text.as_str()).collect();
+    let wanted: Vec<String> = text.chars().map(String::from).collect();
+    let at = shown
+        .windows(wanted.len())
+        .position(|cells| cells == wanted)?;
+    Some(cells[at..at + wanted.len()].to_vec())
+}
+
+/// CHR-11 and STA-09 (Monitor, terminal-facing) on Windows: each host is
+/// known to take 24-bit colour as the real one says it, Windows Terminal
+/// by `WT_SESSION` with no `COLORTERM` and VS Code by
+/// `COLORTERM=truecolor`, which the host models set. So on a host that
+/// answers its colours, at each model's own defaults, Running has its
+/// quiet fill, and with the sessions list open the cells behind it are
+/// darkened, the band's among them, and the highlighted row is brightened.
+fn chr_11_each_hosts_own_defaults_draw_the_24_bit_look(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    look.kept("Alpha", &[], "waiting.ps1");
+    let options = Options {
+        colours: FILL_HOST,
+        ..Options::default()
+    };
+    let mut terminal = look.monitor(model, options);
+    let label = |terminal: &Terminal| cells_of(terminal, 0, " Running ");
+    look.until(&terminal, "Running's quiet fill", |terminal| {
+        label(terminal).is_some_and(|label| label.iter().all(|cell| cell.background == FILL))
+    });
+    support::drawer::open(&mut terminal);
+    // Behind the list every cell moves 50% toward black: the fill, and
+    // the band's text from the host's foreground.
+    look.until(&terminal, "darkened band", |terminal| {
+        let filled = label(terminal).is_some_and(|label| {
+            let darkened = Color::Rgb(0, 30, 15);
+            label.iter().all(|cell| cell.background == darkened)
+        });
+        let named = cells_of(terminal, 0, "Alpha").is_some_and(|name| {
+            let darkened = Color::Rgb(100, 100, 100);
+            name.iter().all(|cell| cell.foreground == darkened)
+        });
+        filled && named
+    });
+    // The highlighted row's fill is brighter than the list's own tint,
+    // which is the background moved 8% toward the foreground.
+    let brighter = |cell: &climon2_test_term::Cell| matches!(cell.background, Color::Rgb(r, g, b) if r > 16 && g > 16 && b > 16);
+    let highlighted = (1..usize::from(ROWS))
+        .any(|row| cells_of(&terminal, row, "Alpha").is_some_and(|name| name.iter().all(brighter)));
+    assert!(highlighted, "no brightened row:\n{}", terminal.screen());
+    terminal.send("\r").unwrap();
+    support::drawer::wait_closed(&mut terminal);
+    look.leave(&mut terminal);
+}
+
+#[test]
+fn chr_11_each_hosts_own_defaults_draw_the_24_bit_look_under_windows_terminal() {
+    if !rerun_outside() {
+        chr_11_each_hosts_own_defaults_draw_the_24_bit_look(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn chr_11_each_hosts_own_defaults_draw_the_24_bit_look_under_vs_code() {
+    if !rerun_outside() {
+        chr_11_each_hosts_own_defaults_draw_the_24_bit_look(HostModel::VsCode);
     }
 }
