@@ -128,17 +128,30 @@ impl Monitor {
     /// Enter on its row would, whoever controls it (owner decision,
     /// 2026-12-22): a connected row is acquired, and any other is selected
     /// read-only until its client opens (#1963). Its size follows with its
-    /// grant. Any other holder only selects it (#1137). One another holder
-    /// shows is refused, and nothing is selected.
+    /// grant. It is refused one that another holder shows, and has nothing
+    /// selected then. Any other holder only selects it (#1137), and shows
+    /// the placeholder for one that another holder shows
+    /// ([`Monitor::defer`]): it takes nothing from anyone, and is not left
+    /// with nothing.
     pub(super) fn fall(&mut self, holder: HolderId, id: Option<SessionAt>) {
         self.let_go(holder);
-        let Some(id) = id.filter(|id| self.show(holder, id)) else {
+        let Some(id) = id else {
             return;
         };
         let takes = self.holders.returning(holder) == Some(Returning::TakeControl);
-        if takes && self.registry.kind(&id) == Some(Kind::Connected) {
-            let request = self.terminal(&id).acquire();
-            self.request(&id, request);
+        if !takes && self.held_elsewhere(holder, &id).is_some() {
+            self.defer(holder, &id);
+        } else if self.show(holder, &id) && takes {
+            self.control_fallen(&id);
+        }
+    }
+
+    /// Control of `id`, which the selection of a holder that takes control
+    /// of what it shows fell to: asked for afresh where it is connected.
+    fn control_fallen(&mut self, id: &SessionAt) {
+        if self.registry.kind(id) == Some(Kind::Connected) {
+            let request = self.terminal(id).acquire();
+            self.request(id, request);
         }
     }
 

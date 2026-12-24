@@ -8,7 +8,8 @@
 //! read instead while it is not connected (`reading`, #1315). While it is
 //! connected, its user's choice takes it from that holder (`sharing`,
 //! #1368), and an automatic return shows the placeholder for it
-//! (`succession`, #1369). A fall and initial selection are refused it.
+//! (`succession`, #1369), as a fall does for a holder that takes nothing
+//! from anyone. Any other fall and initial selection are refused it.
 use super::*;
 
 impl Monitor {
@@ -694,10 +695,13 @@ pub(super) mod tests {
         }
     }
 
-    /// #1314: a selection that falls to a session another holder shows, as
-    /// its own row is deleted, is refused it: it is left with none.
+    /// #1314, #1137 (WSEL-11): a selection falls, as its own row is deleted,
+    /// to a session another holder shows. It is taken from nobody, and that
+    /// holder's session is sent nothing. A holder that takes control of what
+    /// it shows is refused it and left with none; any other has it selected
+    /// and shows the placeholder.
     #[test]
-    fn a_session_another_holder_shows_is_refused_to_a_fall() {
+    fn a_fall_takes_no_session_from_the_holder_that_shows_it() {
         for returning in [Returning::Retake, Returning::TakeControl] {
             let mut two = two(returning);
             let [alpha, beta] = two.showing();
@@ -705,10 +709,18 @@ pub(super) mod tests {
             two.accepted(&alpha, Request::Focus(held, true));
             two.accepted(&alpha, Request::Viewing(held, true));
             two.monitor.dismiss(&beta);
-            let events = two.monitor.events();
-            assert_eq!(events[0], refused(&two, &alpha));
-            assert!(matches!(&events[1], Event::Removed { id, .. } if *id == beta));
-            assert_eq!(two.selected(1), None);
+            let mut events = two.monitor.events();
+            let removed = events.pop();
+            assert!(matches!(removed, Some(Event::Removed { id, .. }) if id == beta));
+            if returning == Returning::TakeControl {
+                assert_eq!(events, [refused(&two, &alpha)]);
+                assert_eq!(two.selected(1), None);
+            } else {
+                assert_eq!(events, []);
+                assert_eq!(two.selected(1), Some(&alpha));
+                assert!(two.monitor.placeholder_for(two.holders[1], &alpha));
+            }
+            assert!(!two.monitor.placeholder_for(two.holders[0], &alpha));
             unmoved(&mut two, &alpha);
         }
     }

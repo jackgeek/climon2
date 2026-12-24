@@ -54,7 +54,8 @@ pub enum Returning {
     TakeControl,
     /// Takes nothing from anyone: a session whose connection was lost is
     /// retaken by its control period, only if nobody has controlled it
-    /// since, and one the selection falls to is only selected (#1137).
+    /// since, and one the selection falls to is only selected, also where
+    /// another holder shows it (#1137).
     Retake,
 }
 
