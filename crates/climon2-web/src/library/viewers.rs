@@ -843,8 +843,7 @@ impl<H: Copy + Eq> Viewers<H> {
                     .into_iter()
                     .for_each(|answer| exchange.answer(view, answer));
             }
-            ask @ (Ask::Typed(_) | Ask::Drew(_)) => self.drives(view, holder, ask, sessions),
-            ask @ (Ask::Toast(_) | Ask::Notice(_)) => self.toasts(view, holder, ask, sessions),
+            ask => self.drives(view, holder, ask, sessions),
         }
     }
 
@@ -868,7 +867,8 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// The web view `view`, the library's `holder`, did `ask` with the
-    /// screen it shows: its user typed there, or it drew some of it.
+    /// screen it shows: its user typed there, it drew some of it, or a toast
+    /// is over it.
     fn drives<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -880,6 +880,8 @@ impl<H: Copy + Eq> Viewers<H> {
             self.typed(view, holder, typed, sessions);
         } else if let Ask::Drew(drew) = ask {
             self.drew(view, drew, sessions);
+        } else {
+            self.toasts(view, holder, ask, sessions);
         }
     }
 

@@ -2292,7 +2292,7 @@ and draws it. The styles are in `toasts.css`.
 
 How a later part joins:
 
-- **A new kind** is a word in `word` of `src/library/toasts.rs`, a colour in
+- **A new kind** is a word in `WORDS` of `src/library/toasts.rs`, a colour in
   `toasts.css`, and an entry in `urgent` of `toasts.ts` if it interrupts.
 - **A confirmation** that must be clear as a whole joins `WHOLE` in
   `toast-box.ts`. Every button and field is found by itself.

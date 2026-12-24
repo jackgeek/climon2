@@ -226,18 +226,21 @@ fn toasting(does: Does) -> Action {
     Action::Look(Look::Toast(does))
 }
 
-/// The protocol's word for each kind of toast.
+/// The protocol's word for each kind of toast. A kind that is not here is a
+/// `notice`.
+const WORDS: [(Kind, &str); 7] = [
+    (Kind::Announcement, "announcement"),
+    (Kind::Attention, "attention"),
+    (Kind::Failed, "failed"),
+    (Kind::Succeeded, "succeeded"),
+    (Kind::Copy, "copy"),
+    (Kind::Overflow, "overflow"),
+    (Kind::Hint, "hint"),
+];
+
 fn word(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Announcement => "announcement",
-        Kind::Attention => "attention",
-        Kind::Failed => "failed",
-        Kind::Succeeded => "succeeded",
-        Kind::Copy => "copy",
-        Kind::Overflow => "overflow",
-        Kind::Notice => "notice",
-        Kind::Hint => "hint",
-    }
+    let known = WORDS.iter().find(|(known, _)| *known == kind);
+    known.map_or("notice", |(_, word)| word)
 }
 
 /// Whether a toast of `kind` says what became of its session, so that its

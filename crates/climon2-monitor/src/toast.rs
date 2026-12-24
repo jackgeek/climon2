@@ -156,8 +156,8 @@ impl Toasts {
         let views = self.all_but(viewer);
         let viewed = views.is_empty();
         let kind = Kind::of(news);
-        let quiet = viewed && viewer.is_some() && kind == Kind::Attention;
-        if quiet || !self.ledger.insert((id.clone(), news)) {
+        let eligible = viewer.is_some_and(|_| kind == Kind::Attention);
+        if viewed && eligible || !self.ledger.insert((id.clone(), news)) {
             return;
         }
         if !viewed {
