@@ -4,9 +4,9 @@
 //! visitor and no command holds up another or the stop.
 use crate::{
     board::Board,
-    browsers::Life,
+    browsers::{self, Life},
     clock::{Clock, Now},
-    control::Control,
+    control::{Asked, Control},
     listing::Listing,
     page,
     passkeys::Passkeys,
@@ -17,6 +17,7 @@ use crate::{
     request::Addresses,
     setup::Setup,
     site::Site,
+    status::Facts,
     uses::Uses,
     views::{News, Revoking, Views},
     visitors::{Desk, MOST, Visitors},
@@ -34,6 +35,8 @@ use std::{
 };
 
 mod stopping;
+
+pub(crate) use stopping::ANSWER_WITHIN;
 
 /// How long one wait for a connection or for bytes lasts before the stop
 /// is checked again.
@@ -60,12 +63,20 @@ pub(crate) struct Doors<'a> {
     /// Who is subscribed to notifications, which a web view may change
     /// for its own paired browser.
     pub(crate) notifications: &'a mut Subscribers,
+    /// Where it runs, for the command that asks.
+    pub(crate) facts: &'a Facts,
 }
 
 /// What the turns of the loop act on.
 struct Hall<'a> {
     listeners: &'a [TcpListener],
     control: &'a mut Control,
+    /// The home's `web` folder.
+    folder: &'a Path,
+    /// How long a pairing lasts without use.
+    life: Life,
+    /// Where the web monitor runs, for the command that asks.
+    facts: &'a Facts,
     visitors: Visitors,
     /// The connections that signed in.
     views: Views,
@@ -95,6 +106,9 @@ impl<'a> Hall<'a> {
         Ok(Self {
             listeners: doors.listeners,
             control: doors.control,
+            folder: doors.folder,
+            life: doors.life,
+            facts: doors.facts,
             visitors: Visitors::of(addresses.clone()),
             views: Views::default(),
             site: Site::new(doors.folder, addresses, randomness::fill, doors.life),
@@ -245,15 +259,26 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     records.visitors(now, site.refused());
     records.violations(now, &mut hall.violations);
     listed(hall, now);
+    told_status(hall, now);
     Ok(())
+}
+
+/// The end of a turn at `now`: answers each command that asked how the web
+/// monitor stands.
+fn told_status(hall: &mut Hall<'_>, now: Now) {
+    if hall.control.asks(Asked::Status) {
+        let paired = browsers::count(hall.folder, hall.life, now.wall).ok();
+        let status = hall.facts.message(hall.views.seated(), paired);
+        hall.control.answer(Asked::Status, &status);
+    }
 }
 
 /// The end of a turn at `now`: makes the list of paired browsers and
 /// passkeys for the web views, and answers each command that asked for it.
 fn listed(hall: &mut Hall<'_>, now: Now) {
-    let asked = hall.control.lists();
+    let asked = hall.control.asks(Asked::List);
     if let Some(list) = hall.listing.turn(&hall.views.viewing(), asked, now.wall) {
-        hall.control.list(&list);
+        hall.control.answer(Asked::List, &list);
     }
 }
 
@@ -379,6 +404,7 @@ pub(crate) mod tests {
         setup: Setup,
         preferences: Preferences,
         notifications: Subscribers,
+        facts: Facts,
         /// The public addresses its web monitor lists: none, unless a
         /// test names some.
         addresses: Vec<Origin>,
@@ -399,6 +425,7 @@ pub(crate) mod tests {
                 control,
                 board: Board::default(),
                 setup: Setup::of(&config),
+                facts: crate::status::tests::plain(),
                 addresses: Vec::new(),
                 life: Life::days(30),
             }
@@ -420,6 +447,7 @@ pub(crate) mod tests {
                 setup: &self.setup,
                 preferences: &mut self.preferences,
                 notifications: &mut self.notifications,
+                facts: &self.facts,
             }
         }
     }
@@ -1222,6 +1250,7 @@ pub(crate) mod tests {
             format!("{{\"type\":\"hello\",\"build\":\"{}\"}}", page::BUILD),
             "{\"type\":\"reread\"}".to_owned(),
             "{\"type\":\"list\"}".to_owned(),
+            "{\"type\":\"status\"}".to_owned(),
             "{\"type\":\"pair\",\"address\":\"http://localhost:7280\"}".to_owned(),
             "{\"type\":\"approve\",\"name\":\"Mine\"}".to_owned(),
             "{\"type\":\"cancel\"}".to_owned(),
@@ -1233,7 +1262,7 @@ pub(crate) mod tests {
                 let closed = sent_to(hall, stream, 4);
                 assert_eq!(closed, closing(close::VIOLATION), "{command}");
                 assert_eq!(hall.control.len(), 0, "{command}");
-                assert!(!hall.control.lists(), "{command}");
+                assert!(!hall.control.asks(Asked::List), "{command}");
 
                 // The same as lines, to the listener itself.
                 let mut visitor = TcpStream::connect(stream.peer_addr().unwrap()).unwrap();
@@ -1256,7 +1285,7 @@ pub(crate) mod tests {
                 });
                 assert_eq!(answer.escape_ascii().to_string(), "", "{command}");
                 assert_eq!(hall.control.len(), 0, "{command}");
-                assert!(!hall.control.lists(), "{command}");
+                assert!(!hall.control.asks(Asked::List), "{command}");
                 assert!(hall.site.events().is_empty(), "{command}");
             });
         }
@@ -1277,6 +1306,50 @@ pub(crate) mod tests {
             (hall.control.len() == 1).then_some(())
         });
         assert_eq!(ready(&hall).unwrap(), [false, false]);
+    }
+
+    /// C11, M40: a command that asks how the web monitor stands is told
+    /// where it runs, how many web views there are and how many browsers
+    /// are paired. A pairing that ended does not count, and with a file
+    /// that cannot be read their number is not known.
+    #[test]
+    fn a_command_is_told_how_the_web_monitor_stands() {
+        use crate::{key::tests::BASE_POINT, pairing::tests::browser};
+        use climon2_platform::runtime::SocketStream;
+        use std::io::{BufRead, BufReader};
+        struct At(Now);
+        impl Clock for At {
+            fn now(&mut self) -> Now {
+                self.0
+            }
+        }
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let (listeners, mut place) = ([listener], Place::new());
+        let folder = place.folder().to_owned();
+        let facts = place.facts.clone();
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let mut told = |now: Now| {
+            let mut command = SocketStream::connect(folder.join("web.sock")).unwrap();
+            let build = page::BUILD;
+            let hello = format!("{{\"type\":\"hello\",\"build\":\"{build}\"}}");
+            write!(command, "{hello}\n{{\"type\":\"status\"}}\n").unwrap();
+            give_up::wait_for("the command to be done", || {
+                timed(&mut hall, &mut At(now), &mut unread(START)).unwrap();
+                (hall.control.len() == 0).then_some(())
+            });
+            let lines = BufReader::new(command).lines();
+            lines.map(Result::unwrap).last().unwrap()
+        };
+        assert_eq!(told(START), facts.message(0, Some(0)));
+        browsers::add(&folder, &browser(BASE_POINT, "Phone"), START.wall).unwrap();
+        assert_eq!(told(START), facts.message(0, Some(1)));
+        let later = Now {
+            wall: Duration::from_secs(30 * 24 * 60 * 60),
+            ..START
+        };
+        assert_eq!(told(later), facts.message(0, Some(0)));
+        std::fs::write(folder.join("browsers.json"), "{").unwrap();
+        assert_eq!(told(START), facts.message(0, None));
     }
 
     pub(super) const START: Now = Now {

@@ -13,7 +13,7 @@ use std::{io, iter, time::Duration};
 
 /// How long the web views of a web monitor that stops have, all together,
 /// to answer their close. It is no setting.
-pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 
 /// Ends what the loop does in `hall`, by `clock`. The last use of each
 /// browser that is connected is saved, as when its last web view leaves.

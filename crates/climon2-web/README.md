@@ -44,7 +44,8 @@ A start checks these in order, and the first that fails ends it:
 
 1. **Arguments.** None or the flags that replace a setting for one run
    ([Addresses, transports and flags](#addresses-transports-and-flags)),
-   which run the web monitor, the verb `pair` ([Pairing](#pairing)) or the
+   which run the web monitor, the verb `pair` ([Pairing](#pairing)), the
+   verb `status` ([Whether it runs](#whether-it-runs)) or the
    verb `revoke` with one browser or passkey
    ([Revoking a browser](#revoking-a-browser), [Passkeys](#passkeys)) or
    with `--all` ([Revoking everything](#revoking-everything)):
@@ -343,6 +344,41 @@ What it does not promise:
   and stops nothing. The files are gone by then.
 - The revocation leaves no record of its own yet
   ([#1429](https://github.com/jackgeek/climon2/issues/1429)).
+
+## Whether it runs
+
+`c2 web status [-j]` says whether the web monitor of the climon2 home runs,
+where, and how many web views and paired browsers it has against the limits
+of both ([#1413](https://github.com/jackgeek/climon2/issues/1413)). The parts:
+
+| File | What it holds |
+|---|---|
+| `src/status.rs` | The facts of a running web monitor, the [`status`](../../docs/for-humans/protocol/web-control/status.md) message made of them, and the command that asks for it and writes it as text or as one line of JSON. |
+| `src/state.rs` | The state file, which names the command socket, the process ID and the start. |
+| `src/question.rs` | The question, and the 5 seconds it waits for the answer. |
+| `src/views/counted.rs` | How many web views have a seat. |
+
+What it promises:
+
+- It exits 0 when the web monitor runs, 1 when none does and 125 when that
+  is not known. It never says that none runs without knowing so.
+- Only an answer at the command socket says that one runs, and only one with
+  the process ID and the start of the state file. A state file that a killed
+  web monitor left behind reads as not running, also when another process
+  has that process ID by now.
+- It takes no lock, so asking again and again keeps no `c2 web` from
+  starting.
+- All it shows comes from one answer, and the text and the JSON say the
+  same. It reads no setting and changes no file.
+- With a file of paired browsers that cannot be read it still exits 0: the
+  web monitor runs. Their number is then not known.
+
+What it does not do yet:
+
+- Whether notifications are on and which push hosts were refused come with
+  [#1420](https://github.com/jackgeek/climon2/issues/1420).
+- Whether a transport is up comes with the transport plugins
+  ([#895](https://github.com/jackgeek/climon2/issues/895)).
 
 ## The list of paired browsers
 
@@ -1122,7 +1158,7 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most`; and `limits`, one JSON object with the rest of them (`src/limits.rs`): `close_ms_most`, `message_bytes_most`, `notification_hold_seconds_most`, `notification_send_ms_most`, `paired_browsers_most`, `pairing_away_ms_most`, `passkey_challenge_ms_most`, `passkeys_most`, `paste_bytes_most`, `session_grace_ms`, `stop_ms_most`, `unacknowledged_bytes_most` and `unacknowledged_parts_most` |
 | `transport reported an address` | `transport`, the plugin's name; `address`, as the web monitor read it; `reads`: `your devices only`, the provider's name as it is shown, or `not known`; `reach`: `gated`, `open` or `not known`. One for each address, after the start record. No shipped build writes it yet: see [Addresses, transports and flags](#addresses-transports-and-flags) |
 | `transport reported what is no address` | `transport`. At the warning level, and it repeats nothing the plugin sent |
 | `web monitor still running` | `hours` |
@@ -3049,7 +3085,7 @@ The licences of the packages, the font and the icons are in
 - The scenarios of the
   [acceptance documents](../../docs/for-humans/behaviour/web-monitor/README.md)
   run it through `c2 web` in a package: `crates/climon2-e2e/tests/web.rs`
-  (WREQ-01, WLIFE-01, WCMD-08 for `c2 web`, the "still running" record of
+  (WREQ-01, WLIFE-01, WCMD-08 for `c2 web` and `c2 exec`, the "still running" record of
   WLOG-01, and WLOG-06), `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
   the notification worker's script, which does not exist yet, and the Web
   part of WREQ-18) and `crates/climon2-e2e/tests/web_requests.rs` (the
@@ -3092,7 +3128,8 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_large.rs` (WLIM-06),
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
-  `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
+  `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04, WLIM-08 and WLOG-03),
+  `crates/climon2-e2e/tests/web_status.rs` (WCMD-01 and WCMD-02),
   `crates/climon2-e2e/tests/web_passkey_pairing.rs` (WSIGN-11 and the
   browser half of WLIM-03),
   `crates/climon2-e2e/tests/web_passkeys.rs` (the passkey half of WLIM-03,
@@ -3660,6 +3697,7 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-02 Web, on the test's clocks: web views that never answer keep the web monitor for 2 seconds and no longer, while its sessions are left, and further signals change nothing; a session kept for a web view that lost its connection is left as any other; a paste that was taken is handed over whole, and so are the keys of a session that answers late; a session whose daemon does not answer holds up no web view and no other session, no second web monitor starts meanwhile, and at the monitor's own deadline, not a millisecond before, the status is 125 with that session named; web views that read the history of a session that ended and of one that waits for its next retry are closed as any other, and neither session is waited for. That a web monitor which is killed leaves its sessions to the same rules is WSEL-06 | `wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2_seconds`, `wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other`, `wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop`, `wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_session`, `wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for` (`climon2-e2e/tests/web_stop.rs`) |
 | WLIFE-02 (supplement, #1414), in the crate: every web view is closed with 4002 once, one closed before keeps its code, and each is let go once it answers; what comes after the close is read and not done; a browser that reads late finds the close behind the rest; the 2 seconds to the millisecond, and the last use that is saved; what was typed, pasted and saved before the stop is handed over in order, and no session is taken; the wait for what is still to be sent, and its bound; no web view is gone or away for the library's thread once the web monitor stops | `wlife_02_every_web_view_is_closed_with_4002_and_let_go_once_it_answers`, `wlife_02_what_a_browser_sends_after_the_close_is_read_and_not_done`, `wlife_02_a_browser_that_reads_late_finds_the_close_behind_what_it_was_sent` (`src/views/stopping.rs`), `wlife_02_a_browser_that_never_answers_holds_the_stop_for_2_seconds`, `wlife_02_a_stop_is_over_once_every_browser_answered`, `only_an_interrupted_wait_is_no_failure` (`src/serve/stopping.rs`), `wlife_02_what_was_typed_before_the_stop_is_still_handed_over`, `wlife_02_no_session_is_taken_once_the_web_monitor_stops`, `wlife_02_a_save_before_the_stop_is_handed_over`, `wlife_02_the_monitor_is_stepped_until_nothing_is_owed_or_the_time_is_over` (`src/library/leaving.rs`), `wlife_02_no_web_view_goes_or_is_away_once_the_web_monitor_stops` (`src/showing/stopping.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
+| WCMD-08 Web, `c2 exec`'s part: a mistake in the `web` table stops `c2 exec` with 125 and the registry's message, and no session starts | `wcmd_08_a_mistake_in_the_web_table_stops_c2_exec_too` (`climon2-e2e/tests/web.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
 | WREQ-02 Web, the `localhost` cases: `localhost` on any port is served; the two numeric addresses are redirected with 307 to the root of `localhost` on the web monitor's own port, whatever path was asked for; anything else, a missing or repeated `Host` included, gets 421 and the one fixed line; asked again afterwards, each address is answered as before | `wreq_02_localhost_is_served_the_numeric_addresses_redirected_and_the_rest_refused` (`climon2-e2e/tests/web_requests.rs`) |
@@ -3763,6 +3801,9 @@ scenario say `supplement` there instead of a layer.
 | WREV-03 (supplement, #1358): the rule to the second, the ending of the unused and never of the connected, a date that leaps, the judging once a second, a pairing that cannot be removed, the sign-in that refuses an ended pairing the file still holds, and the record and line | `wrev_03_a_pairing_ends_when_it_was_not_used_for_its_days`, `the_pairings_that_end_go_from_the_file_and_no_other` (`src/browsers.rs`), `wrev_03_an_unused_pairing_ends_at_the_bound_and_a_connected_one_never`, `wrev_03_the_days_count_from_the_last_use`, `wrev_03_a_date_that_leaps_ends_no_pairing_in_use`, `the_pairings_are_judged_once_a_second`, `an_ended_pairing_that_cannot_be_removed_is_recorded_once_and_tried_again` (`src/uses.rs`), `wrev_03_an_ended_pairing_signs_in_no_more_though_the_file_holds_it` (`src/site.rs`), `wrev_03_an_expiry_is_one_record_and_one_line` (`src/records.rs`), `wrev_03_a_turn_ends_the_pairing_that_was_not_used_for_its_days` (`src/serve.rs`) |
 | WREV-04 Web: last used is saved when the browser connects, at the hour and not a second before, and when its last web view leaves, not when one of two does; it is in the file after a restart, and the browser signs in again. That a notification is no use comes with #1423 | `wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept` (`climon2-e2e/tests/web_expiry.rs`) |
 | WREV-04 (supplement, #1358): when a last use is saved and which time, the hour on the measuring clock, a save that fails, and the file's entry | `wrev_04_a_last_use_is_saved_on_connecting_and_once_an_hour`, `wrev_04_a_last_use_is_saved_when_the_last_web_view_has_left`, `the_hour_is_measured_and_the_date_is_saved`, `a_last_use_that_cannot_be_saved_is_recorded_and_tried_again` (`src/uses.rs`), `a_last_use_is_saved_for_the_pairings_named_and_no_other`, `a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock`, `an_entry_with_no_last_use_counts_from_its_pairing` (`src/browsers.rs`), `wrev_04_a_turn_saves_the_last_use_of_a_browser_that_connects_and_that_leaves` (`src/serve.rs`) |
+| WCMD-01 Web: each verb that exists, `pair`, `status`, `list`, `edit` and `revoke`, by its name and by its shortcut, does what the command table says with a web monitor running and exits 0; bad usage exits 2; a climon2 error exits 125. `c2 web edit --notifications off` comes with #1423 | `wcmd_01_every_verb_and_its_shortcut_exits_0_2_or_125` (`climon2-e2e/tests/web_status.rs`) |
+| WCMD-02 Web, without the state of notifications and the refused push hosts, which come with #1420: `c2 web status`, as text and as JSON, with the web monitor running, stopped, killed with its state file left behind, and with a state file that cannot be read, exits 0, 1, 1 and 125 | `wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not` (`climon2-e2e/tests/web_status.rs`) |
+| WCMD-02 (supplement, #1413): the exact text and JSON; who reads and who reaches an address, as a transport reported it; another home's web monitor at the same socket is not this home's; no answer within 5 seconds, another build and a damaged file are 125; what the web monitor answers; which web views count | `wcmd_02_no_state_file_and_one_left_behind_are_not_running`, `wcmd_02_a_web_monitor_that_runs_says_how_it_stands`, `an_address_says_who_reads_and_who_reaches_it`, `another_homes_web_monitor_is_not_this_homes`, `wcmd_02_what_cannot_be_told_fails_and_says_why` (`src/status.rs`), `a_command_is_told_how_the_web_monitor_stands` (`src/serve.rs`), `a_web_view_counts_from_its_hello_until_it_is_closed` (`src/views/counted.rs`), `status_exits_1_with_no_web_monitor_and_125_when_it_cannot_tell` (`tests/web.rs`) |
 | WCMD-04 Web, listing and renaming; muting comes with #1423 and revoking is WREV-01's: `c2 web list` and `c2 web edit` work with the web monitor running and stopped; a browser is named by its name or its browser ID; a shared name is refused with the IDs; `edit` needs its option; a running web monitor has acted on a rename when the command returns; stopped, a pairing whose days are over is not listed, and a `config.toml` that cannot be used fails the list | `wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped` (`climon2-e2e/tests/web_list.rs`) |
 | WCMD-04 (supplement, #1356): the table and the JSON of a known home; who is connected as a running web monitor says it; `not known` and 125 when it does not say within 5 seconds or is another build; a damaged file; names shown in quotes; each refusal of a rename; the `list` command on the socket | the tests of `src/list.rs` and `src/edit.rs`, `a_question_is_answered_or_not_within_5_seconds` (`src/question.rs`), `list_is_answered_with_the_list_once`, `a_list_that_is_not_in_order_closes_its_connection` (`src/control.rs`) |
 | WREV-02 Web: with two paired browsers, a passkey, a pairing code out and three web views connected, one of which had not said `hello`, `c2 web revoke --all` closes every web view with 4003, the code is good no more, no pairing and no passkey is left, nothing either browser signs is accepted again and the web preferences file is as it was; the web monitor runs on; stopped, the command removes all the same. With notifications on and all 64 visitor connections in use: the command returns as without them, the subscription and the notification key are gone, nothing more is sent and the next key is a new one | `wrev_02_revoke_all_closes_every_web_view_ends_the_code_and_removes_everything`, `wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it` (`climon2-e2e/tests/web_revoke_all.rs`) |
@@ -3800,6 +3841,8 @@ scenario say `supplement` there instead of a layer.
 | WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
 | WLIM-04 and WLOG-03 (supplement, #1351), on the test's clock, through a transport stand-in that connects to the web monitor before anything has come over TLS: a visitor that never begins TLS, one that stops within its handshake, its headers or its body, and one that opened the socket and does not sign in each hold one of the 64 places for 10 seconds at most and not a millisecond less, while a web view at the public address stays; each refusal at the public address is counted once, by its reason; no record names what a visitor sent, and every address in a record is one the web monitor is served at | `visitors_through_a_transport_are_bound_and_counted_as_at_localhost` (`climon2-e2e/tests/web_visitors.rs`) |
+| WLIM-08 Web: the start record holds every effective setting and every limit the release fixes; `c2 web status` counts web views and paired browsers against theirs; each cap that a visitor can reach is counted in the minute's summary by its reason | `wlim_08_the_limits_are_recorded_shown_and_counted_when_reached` (`climon2-e2e/tests/web_visitors.rs`) |
+| WLIM-08 (supplement, #1413): the limits that are recorded together, each with its value | `wlim_08_the_limits_the_release_fixes_are_named_with_their_values` (`src/limits.rs`) |
 | WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
 | WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The other reasons to withhold, the pairing kind and a subscription that is gone come with their tickets. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |

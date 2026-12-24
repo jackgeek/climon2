@@ -14,6 +14,7 @@
 //! ([`crate::described`]). An address that passes is served for this run
 //! only. Nothing here is written to `config.toml`.
 use climon2_core::config::web::{Origin, PluginName, Transport};
+use serde::{Deserialize, Serialize};
 use std::io;
 
 /// The transport plugins that are installed.
@@ -69,14 +70,8 @@ pub(crate) enum Reads {
 }
 
 /// Who can reach an address, as a plugin reports it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the transport plugin specification's code, and tests, make one"
-    )
-)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Reach {
     /// The provider lets in only the people the user allowed.
     Gated,
@@ -127,7 +122,8 @@ pub(crate) struct Reported {
 }
 
 /// Who can read the traffic of a reported address.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Reader {
     Devices,
     /// The provider's name, cut to what is shown of it.

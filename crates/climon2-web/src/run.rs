@@ -12,6 +12,7 @@ use crate::{
     revoke, revoke_all,
     serve::{self, Doors},
     start::{self, Given, Serving},
+    status,
     terminal::Lines,
     transport::NoPlugins,
     visitors,
@@ -49,8 +50,8 @@ fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
             logged(home, |log| web(home, &replaced, log)).map_err(Error::from)
         }
         WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
+        WebArgs::Status { json } => status::status(home, json),
         WebArgs::Browsers(asked) => browsers(asked, home),
-        WebArgs::Revoke(revoked) => revoking(&revoked, home),
     }
 }
 
@@ -62,12 +63,13 @@ fn revoking(revoked: &Revoked, home: &Path) -> Result<u32, Error> {
     }
 }
 
-/// Lists the paired browsers of the canonical climon2 home `home`, or
-/// renames one, as `asked` says.
+/// Lists the paired browsers of the canonical climon2 home `home`, renames
+/// one, or revokes, as `asked` says.
 fn browsers(asked: Browsers, home: &Path) -> Result<u32, Error> {
     match asked {
         Browsers::List { json } => list::list(home, json),
         Browsers::Edit { browser, name } => edit::edit(home, &browser, &name),
+        Browsers::Revoke(revoked) => revoking(&revoked, home),
     }
 }
 
