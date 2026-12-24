@@ -101,8 +101,19 @@ export class View {
     this.hearsWindow();
     this.fits();
     layout.arranged(this.wide.matches, this.touch.matches);
-    this.draw();
-    if (told.selection?.session === null) {
+    this.renewed();
+  }
+
+  /** The web monitor told everything anew. With no session shown the page opens on its sessions list, unless a panel is open. */
+  renewed(): void {
+    const { layout } = this;
+    // The bar goes, and cannot keep the keyboard.
+    if (element("lost").contains(document.activeElement)) {
+      this.moved(layout.panel ? "panel" : layout.home);
+    } else {
+      this.draw();
+    }
+    if (this.told.selection?.session === null && !layout.panel) {
       this.goes(layout.begins(this.spot));
     }
     this.selected();
@@ -155,6 +166,7 @@ export class View {
     this.draw();
     settings(undefined);
     element("view").hidden = true;
+    element("view").classList.add("empty");
   }
 
   /**
@@ -188,6 +200,7 @@ export class View {
     const { panels, shown, sidebar, wide } = layout;
     const collapsed = sidebar === "collapsed";
     element("view").hidden = false;
+    element("view").classList.remove("empty");
     element("view").classList.toggle("phone", !wide);
     element("sidebar").hidden = !shown.sidebar;
     element("sessions").hidden = !this.told.rows;

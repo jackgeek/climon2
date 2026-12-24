@@ -1,0 +1,427 @@
+// WLOSS-06 to WLOSS-09 of the web monitor acceptance documents, as far as
+// the page decides them without a browser: WLOSS-06 is proven here at
+// Contract. Each expectation is written from those rows and from resolutions
+// #1015 (items 14 to 20) and #1134 (item 26). The timers are Bun's fake
+// ones and the clock is the test's, which moves both together, or the clock
+// alone while the page sleeps. The random number is in its middle.
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
+import { Attempts, type Progress } from "../src/attempts";
+import { Schedule } from "../src/schedule";
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+/** An attempt, as the page made it. */
+type Made = { at: number; progress: Progress; over: boolean };
+
+/** A page that is to be connected, and what became of it. */
+function page() {
+  const time = { at: 0 };
+  const browser = { online: true, visible: true };
+  const made: Made[] = [];
+  const shown: string[] = [];
+  const ended: unknown[] = [];
+  const checked = { count: 0 };
+  const attempts = new Attempts(
+    {
+      shows: ({ now, stuck }) => void shown.push(`${now ? "trying" : "waiting"}${stuck ? ", stuck" : ""}`),
+      ended: (code) => void ended.push(code),
+      online: () => browser.online,
+      visible: () => browser.visible,
+      now: () => time.at,
+    },
+    new Schedule(
+      () => time.at,
+      () => 0.5,
+    ),
+  );
+  const live = { checks: () => void (checked.count += 1) };
+  const last = () => made[made.length - 1];
+  return {
+    attempts,
+    browser,
+    made,
+    ended,
+    checked,
+    /** What it showed last. */
+    shows: () => shown[shown.length - 1],
+    /** What it showed since this was last read. */
+    shown: () => shown.splice(0),
+    /** When each attempt was made. */
+    times: () => made.map(({ at }) => at),
+    /** The attempts that are not over: abandoned, or ended. */
+    under: () => made.filter(({ over }) => !over).length,
+    starts() {
+      attempts.starts((progress) => {
+        const one = { at: time.at, progress, over: false };
+        made.push(one);
+        return () => {
+          one.over = true;
+        };
+      });
+    },
+    /** `millis` pass, a millisecond at a time where it matters: every timer is run at its own time. */
+    passes(millis: number) {
+      for (let left = millis; left > 0; left -= 1) {
+        time.at += 1;
+        jest.advanceTimersByTime(1);
+      }
+    },
+    /** The page sleeps for `millis`: its clock goes on and its timers do not. */
+    sleeps(millis: number) {
+      time.at += millis;
+    },
+    connects() {
+      last().progress.opened();
+      last().progress.connected(live);
+    },
+    fails(code?: number) {
+      last().over = true;
+      last().progress.ended(code);
+    },
+  };
+}
+
+/** A page that was connected and is lost, whose first attempt has failed too: it waits for 1 second. */
+function failing() {
+  const one = page();
+  one.starts();
+  one.connects();
+  one.passes(15_000);
+  one.fails();
+  one.fails();
+  one.made.splice(0);
+  one.shown();
+  return one;
+}
+
+test("wloss_06: refused every time, the page tries at once, then after 1, 2, 4, 8, 16 and 30 seconds, without end", () => {
+  const one = page();
+  one.starts();
+  expect(one.times()).toEqual([0]);
+  one.connects();
+  one.passes(20_000);
+  one.fails(1006);
+  // The first is at the moment of the loss, and one at a time.
+  expect(one.times()).toEqual([0, 20_000]);
+  let at = 20_000;
+  const expected = [0, at];
+  for (const delay of [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000]) {
+    one.fails(1006);
+    expect(one.shows()).toContain("waiting");
+    one.passes(delay - 1);
+    expect(one.times()).toEqual(expected);
+    one.passes(1);
+    at += delay;
+    expected.push(at);
+    expect(one.times()).toEqual(expected);
+    expect(one.shows()).toContain("trying");
+    expect(one.under()).toBe(1);
+  }
+  expect(one.ended).toEqual(Array(9).fill(1006));
+});
+
+test("wloss_06: the delays go on after 14.999 seconds connected and start again after 15", () => {
+  for (const [connected, next] of [
+    [14_999, 2000],
+    [15_000, 0],
+  ]) {
+    const one = failing();
+    one.passes(1000);
+    one.connects();
+    one.passes(connected);
+    const lost = one.made[0].at + connected;
+    one.fails();
+    one.passes(2000);
+    expect(one.times()[1] - lost).toBe(next);
+  }
+});
+
+test("wloss_06: an attempt that is not accepted is given up at 10 seconds and counts as a failure", () => {
+  const one = failing();
+  one.passes(1000);
+  one.passes(9999);
+  expect(one.under()).toBe(1);
+  expect(one.shows()).toBe("trying");
+  one.passes(1);
+  expect(one.under()).toBe(0);
+  expect(one.shows()).toBe("waiting");
+  // The next delay is the next one.
+  one.passes(1999);
+  expect(one.made.length).toBe(1);
+  one.passes(1);
+  expect(one.made.length).toBe(2);
+});
+
+test("wloss_06: a socket that opened has 10 seconds more until the web monitor tells something", () => {
+  const one = failing();
+  one.passes(1000);
+  one.passes(9999);
+  one.made[0].progress.opened();
+  one.passes(9999);
+  expect(one.under()).toBe(1);
+  one.passes(1);
+  expect(one.under()).toBe(0);
+  // One that is connected has no such end.
+  one.passes(2000);
+  one.connects();
+  one.shown();
+  one.passes(60_000);
+  expect(one.under()).toBe(1);
+  expect(one.made.length).toBe(2);
+  expect(one.shown()).toEqual([]);
+});
+
+test("wloss_07: seen again, back on the network and by Retry now, a page that waits tries at once and its delays start again", () => {
+  for (const way of ["wakes", "up", "retries"] as const) {
+    const one = failing();
+    one.passes(1000);
+    one.fails();
+    one.passes(500);
+    one.attempts[way]();
+    expect([way, one.times()]).toEqual([way, [16_000, 16_500]]);
+    expect(one.under()).toBe(1);
+    // The wait that it came before brings no other, and the delays are the first.
+    one.fails();
+    one.passes(999);
+    expect(one.made.length).toBe(2);
+    one.passes(1);
+    expect(one.made.length).toBe(3);
+    one.fails();
+    one.passes(2000);
+    expect(one.made.length).toBe(4);
+  }
+});
+
+test("wloss_07: there is one attempt at a time, whatever asks for another", () => {
+  const one = failing();
+  one.passes(1000);
+  one.shown();
+  // The user asks while one is under way: it goes on.
+  one.attempts.retries();
+  expect(one.made.length).toBe(1);
+  // What the browser says may mean that it is dead: it is abandoned first.
+  one.attempts.wakes();
+  expect(one.made.map(({ over }) => over)).toEqual([true, false]);
+  one.attempts.up();
+  expect(one.made.map(({ over }) => over)).toEqual([true, true, false]);
+  expect(one.shows()).toBe("trying");
+  // The new one has its whole time.
+  one.passes(9999);
+  expect(one.under()).toBe(1);
+  one.passes(1);
+  expect(one.under()).toBe(0);
+});
+
+test("wloss_07, wloss_08: a page that is connected asks its connection, and its delays start again", () => {
+  for (const way of ["wakes", "up"] as const) {
+    const one = failing();
+    one.passes(1000);
+    one.fails();
+    one.passes(2000);
+    one.connects();
+    one.passes(100);
+    one.attempts[way]();
+    expect(one.checked.count).toBe(1);
+    expect(one.made.length).toBe(2);
+    expect(one.under()).toBe(1);
+    // It is dead: the next attempt is at once, though it was connected for a moment only.
+    one.fails();
+    expect(one.made.length).toBe(3);
+    one.fails();
+    one.passes(1000);
+    expect(one.made.length).toBe(4);
+  }
+  // Retry now is not there to be pressed.
+  const one = failing();
+  one.passes(1000);
+  one.connects();
+  one.attempts.retries();
+  expect([one.made.length, one.checked.count]).toEqual([1, 0]);
+});
+
+test("wloss_08: a page that is seen and finds its clock jumped is woken", () => {
+  const one = failing();
+  one.passes(1000);
+  one.connects();
+  one.passes(12_000);
+  expect(one.checked.count).toBe(0);
+  one.sleeps(4999);
+  one.passes(5000);
+  expect(one.checked.count).toBe(0);
+  one.sleeps(60_000);
+  one.passes(5000);
+  expect(one.checked.count).toBe(1);
+  // Once for one sleep.
+  one.passes(21_000);
+  expect(one.checked.count).toBe(1);
+  // While it waits it tries at once.
+  one.fails();
+  one.fails();
+  const { length } = one.made;
+  one.passes(1000);
+  one.fails();
+  one.passes(2000);
+  one.fails();
+  one.sleeps(60_000);
+  one.passes(3999);
+  expect(one.made.length).toBe(length + 3);
+});
+
+test("wloss_08: a page that nobody sees is not woken by its slow timers, but when it is seen", () => {
+  const one = failing();
+  one.passes(1000);
+  one.connects();
+  one.browser.visible = false;
+  for (let looks = 0; looks < 5; looks += 1) {
+    one.sleeps(55_000);
+    one.passes(5000);
+  }
+  expect(one.checked.count).toBe(0);
+  one.sleeps(55_000);
+  one.browser.visible = true;
+  one.attempts.wakes();
+  expect(one.checked.count).toBe(1);
+  // The look that was under way does not wake it again.
+  one.passes(5000);
+  expect(one.checked.count).toBe(1);
+});
+
+test("wloss_09: after 30 seconds of failing with the network up the page is stuck, until it is connected", () => {
+  const one = page();
+  one.starts();
+  one.connects();
+  one.passes(15_000);
+  one.fails();
+  // It never gets an answer.
+  one.passes(29_999);
+  expect(one.shown().some((said) => said.includes("stuck"))).toBe(false);
+  one.passes(1);
+  expect(one.shows()).toContain("stuck");
+  one.passes(20_000);
+  expect(one.shows()).toContain("stuck");
+  one.attempts.wakes();
+  expect(one.shows()).toBe("trying, stuck");
+  one.connects();
+  one.passes(15_000);
+  one.shown();
+  one.fails();
+  expect(one.shown()).toEqual(["trying"]);
+  one.passes(29_999);
+  expect(one.shows()).not.toContain("stuck");
+});
+
+test("wloss_09: a connection ends the 30 seconds, and they do not go on after it", () => {
+  const one = failing();
+  one.passes(1000);
+  one.connects();
+  one.shown();
+  one.passes(60_000);
+  expect(one.shown()).toEqual([]);
+});
+
+test("wloss_09: with the network down the page is not stuck, however long it fails", () => {
+  const one = failing();
+  one.passes(1000);
+  one.browser.online = false;
+  one.attempts.down();
+  one.passes(120_000);
+  expect(one.shown().some((said) => said.includes("stuck"))).toBe(false);
+  // It goes on trying all the same.
+  expect(one.made.length).toBeGreaterThan(3);
+  one.browser.online = true;
+  one.attempts.up();
+  one.passes(29_999);
+  expect(one.shows()).not.toContain("stuck");
+  one.passes(1);
+  expect(one.shows()).toContain("stuck");
+  // And what it says goes when the network does.
+  one.attempts.down();
+  expect(one.shows()).not.toContain("stuck");
+});
+
+test("wloss_09: a page that is lost with the network down is not stuck either", () => {
+  const one = page();
+  one.browser.online = false;
+  one.starts();
+  one.fails();
+  one.passes(120_000);
+  expect(one.shown().some((said) => said.includes("stuck"))).toBe(false);
+});
+
+test("a page that is connected shows nothing of attempts when the network comes and goes", () => {
+  const one = page();
+  one.starts();
+  one.connects();
+  one.shown();
+  one.attempts.down();
+  one.attempts.up();
+  one.passes(60_000);
+  expect(one.shown()).toEqual([]);
+});
+
+test("a page that was signed out makes no attempt, whatever happens", () => {
+  const signedOut = [
+    (one: ReturnType<typeof page>) => one.made[0].progress.stopped(),
+    (one: ReturnType<typeof page>) => one.attempts.stops(),
+  ];
+  for (const out of signedOut) {
+    const one = failing();
+    one.passes(1000);
+    out(one);
+    one.shown();
+    one.attempts.wakes();
+    one.attempts.up();
+    one.attempts.down();
+    one.attempts.retries();
+    one.sleeps(60_000);
+    one.passes(120_000);
+    expect(one.made.length).toBe(1);
+    expect(one.checked.count).toBe(0);
+    expect(one.shown()).toEqual([]);
+    // Paired again it starts as any page.
+    one.starts();
+    expect(one.made.length).toBe(2);
+    one.fails();
+    expect(one.made.length).toBe(3);
+    one.fails();
+    expect(one.shows()).toBe("waiting");
+    one.passes(1000);
+    expect(one.made.length).toBe(4);
+  }
+});
+
+test("wloss_06: a page that is lost soon after it was opened tries at once too, and then goes on with its delays", () => {
+  const one = page();
+  one.starts();
+  one.passes(400);
+  one.connects();
+  one.passes(100);
+  one.fails();
+  expect(one.times()).toEqual([0, 500]);
+  one.connects();
+  one.passes(100);
+  one.fails();
+  one.passes(999);
+  expect(one.made.length).toBe(2);
+  one.passes(1);
+  expect(one.times()).toEqual([0, 500, 1600]);
+});
+
+test("a page that never was connected does nothing until it starts", () => {
+  const one = page();
+  one.attempts.wakes();
+  one.attempts.up();
+  one.attempts.down();
+  one.attempts.retries();
+  one.passes(60_000);
+  expect([one.made, one.shown()]).toEqual([[], []]);
+});
+
+test("started again while it is connected, a page abandons that connection first", () => {
+  const one = page();
+  one.starts();
+  one.connects();
+  one.starts();
+  expect(one.made.map(({ over }) => over)).toEqual([true, false]);
+});

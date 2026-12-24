@@ -8,8 +8,14 @@
 // closed with that same code. Either way the page then holds nothing but
 // the pairing page, and the key stays where the browser kept it: a refusal
 // never removes it.
+//
+// Each connection is one attempt (attempts.ts), on a socket and a challenge
+// of its own. It is over once: when its socket closes, when the page closes
+// it, or when it is abandoned. From then on nothing is heard from its socket
+// and nothing is sent on it, whatever was still under way.
+import type { Attempt, Progress } from "./attempts";
 import { unbase64url } from "./bytes";
-import { type Socket, VIOLATION, type Wire } from "./connection";
+import { type Live, VIOLATION, type Wire } from "./connection";
 import { type Credential, signIn } from "./credential";
 
 /** The close code of a socket whose page is of another build. */
@@ -18,17 +24,26 @@ export const OUT_OF_DATE = 4000;
 /** The close code of a socket whose browser is not paired. */
 export const NOT_PAIRED = 4003;
 
-/** What becomes of a socket that is to sign in. */
+/** A WebSocket of the page's: its terminal bytes come as a buffer, once it says so. */
+export type Socket = Pick<WebSocket, "binaryType" | "send" | "close" | "onopen" | "onmessage" | "onclose">;
+
+/** What becomes of a socket that is to sign in. It is one of the last three once, and nothing after it. */
 export type Outcome = {
+  /** The web monitor accepted the socket. */
+  opened(): void;
   /**
    * The page has answered the challenge. `wire` is the socket for what
-   * comes after: it hears and closes as the socket does.
+   * comes after, whose end `wire` says first.
    */
   answered(wire: Wire): void;
-  /** The browser is not paired. It can be said after `answered`. */
+  /** The web monitor sent something after the answer, so it was good. It is said before `wire` hears of it. */
+  accepted(): void;
+  /** The browser is not paired. */
   refused(): void;
   /** The page is of another build than the web monitor. */
   outOfDate(): void;
+  /** It is over in another way, with `code` if with any. */
+  ended(code?: number): void;
 };
 
 /** The nonce of the challenge that `data` holds. It throws when `data` holds none. */
@@ -41,48 +56,79 @@ function nonce(data: string): Uint8Array {
 }
 
 /** Tells `outcome` what `code`, which closed the socket, says of the page. */
-function closed(code: number, outcome: Outcome): void {
+function closed(code: number | undefined, outcome: Outcome): void {
   if (code === NOT_PAIRED) {
     outcome.refused();
   } else if (code === OUT_OF_DATE) {
     outcome.outOfDate();
+  } else {
+    outcome.ended(code);
   }
 }
 
 /**
  * Answers the challenge that comes first on `socket` with
  * `respond(nonce)`, a `sign_in` message, and tells `outcome` what became of
- * it. A first message that is no challenge closes the socket.
+ * it. A first message that is no challenge closes the socket. Returns what
+ * abandons it: `outcome` is told nothing from then on.
  */
 export function answer(
   socket: Socket,
   respond: (nonce: Uint8Array) => Promise<string>,
   outcome: Outcome,
-): void {
+): () => void {
+  let over = false;
   const wire: Wire = {
     send: (data) => socket.send(data),
-    close: (code) => socket.close(code),
+    close(code) {
+      leave();
+      socket.close(code);
+      outcome.ended(code);
+    },
     onmessage: null,
     onclose: null,
   };
-  socket.binaryType = "arraybuffer";
-  socket.onclose = (event) => {
+  /** Nothing of the socket is heard any more. */
+  const leave = () => {
+    over = true;
+    socket.onopen = null;
     socket.onmessage = null;
     socket.onclose = null;
-    wire.onclose?.call(socket as WebSocket, event);
-    closed(event.code, outcome);
+  };
+  socket.binaryType = "arraybuffer";
+  socket.onopen = () => outcome.opened();
+  socket.onclose = ({ code }) => {
+    leave();
+    wire.onclose?.({ code });
+    closed(code, outcome);
   };
   socket.onmessage = async ({ data }) => {
-    socket.onmessage = (event) => wire.onmessage?.call(socket as WebSocket, event);
+    socket.onmessage = null;
     let challenge: Uint8Array;
     try {
       challenge = nonce(data);
     } catch {
-      socket.close(VIOLATION);
+      wire.close(VIOLATION);
       return;
     }
-    socket.send(await respond(challenge));
+    const signed = await respond(challenge);
+    if (over) {
+      return;
+    }
+    socket.send(signed);
+    socket.onmessage = (event) => {
+      socket.onmessage = (event) => wire.onmessage?.(event);
+      outcome.accepted();
+      wire.onmessage?.(event);
+    };
     outcome.answered(wire);
+  };
+  return () => {
+    if (!over) {
+      leave();
+      socket.close();
+      wire.onclose?.({});
+    }
   };
 }
 
@@ -100,24 +146,41 @@ export type Page = {
    */
   pair(refused: boolean): void;
   /** Shows the web view, which `wire` tells of the user's sessions. */
-  view(wire: Wire): void;
+  view(wire: Wire): Live;
+  /** Has the page connected by `attempt` from now on. */
+  connects(attempt: Attempt): void;
   /** The web monitor is of the page's build. */
   match(): void;
   /** The web monitor is of another build. */
   differ(): void;
 };
 
-/** Signs in with `credential` on a new socket, and shows what comes of it. */
-export function enter(page: Page, credential: Credential): void {
-  answer(page.connect(), (nonce) => signIn(credential, nonce, page.address), {
+/** One attempt to sign in with `credential` on a new socket, which shows what comes of it. */
+function attempt(page: Page, credential: Credential, progress: Progress): () => void {
+  let live: Live;
+  return answer(page.connect(), (nonce) => signIn(credential, nonce, page.address), {
+    opened: progress.opened,
     answered(wire) {
       // Only a page of the web monitor's build is sent a challenge.
       page.match();
-      page.view(wire);
+      live = page.view(wire);
     },
-    refused: () => page.pair(true),
-    outOfDate: () => page.differ(),
+    accepted: () => progress.connected(live),
+    refused() {
+      progress.stopped();
+      page.pair(true);
+    },
+    outOfDate() {
+      progress.stopped();
+      page.differ();
+    },
+    ended: progress.ended,
   });
+}
+
+/** Has the page signed in with `credential`, now and whenever its connection is lost. */
+export function enter(page: Page, credential: Credential): void {
+  page.connects((progress) => attempt(page, credential, progress));
 }
 
 /**

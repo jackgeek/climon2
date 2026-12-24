@@ -94,9 +94,9 @@ export class HistoryPane {
   /**
    * The session is only read from now on, though it may be no history: its
    * connection is lost. A key that moves the user nowhere in it is given to
-   * `other`, and to nothing else of the page.
+   * `other`, and to nothing else of the page. With none it is as before.
    */
-  reads(other: (event: KeyboardEvent) => void): void {
+  reads(other: ((event: KeyboardEvent) => void) | undefined): void {
     this.other = other;
   }
 

@@ -4,53 +4,91 @@
 // something, and flashes when what the user does is thrown away. While it
 // shows, the view is marked stale, which the stylesheet draws.
 //
-// Its words are written once, when it is shown, so that a screen reader
-// says them once. A flash changes how it looks and nothing that it says.
-// What it holds is decided in loss.ts.
+// Its words are written when they change and not again, so that a screen
+// reader says them once. A flash changes how it looks and nothing that it
+// says, and so does an attempt to connect, which the document has a screen
+// reader leave out. What the bar says is decided in loss.ts, and how it
+// stands with the attempts in attempts.ts.
+import type { Trying } from "./attempts";
 import { type Lost, clock } from "./loss";
 
 /** How long a flash lasts, in ms. */
 export const FLASH = 600;
 
-/** A part of the document that is shown or not, and looks as its classes say. */
-type Part = { classList: Pick<DOMTokenList, "add" | "remove"> };
+/** A part of the document that is shown or not. */
+type Shown = Pick<HTMLElement, "hidden">;
+
+/** A part of the document that looks as its classes say. */
+type Part = Shown & { classList: Pick<DOMTokenList, "add" | "remove"> };
 
 /** A part of the document that holds words. */
 type Words = Pick<HTMLElement, "textContent">;
 
+/** The parts of the document that the bar draws in. */
+export type Parts = {
+  bar: Part;
+  /** What is lost. */
+  says: Words;
+  /** When the page was last told something. */
+  at: Words;
+  /** Says that an attempt is under way. */
+  trying: Shown;
+  /** The button with which the user asks for an attempt. */
+  retry: Pick<HTMLElement, "setAttribute">;
+  /** What is said of an outage that goes on. */
+  more: Shown;
+  /** The web view, which the bar lies over. */
+  view: Part;
+};
+
+/** Has `words` say `text`. */
+function write(words: Words, text: string): void {
+  if (words.textContent !== text) {
+    words.textContent = text;
+  }
+}
+
 export class Bar {
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  /** The bar is `bar`, with its words in `says` and its time in `at`, over `view`. */
-  constructor(
-    private readonly bar: Part & Pick<HTMLElement, "hidden">,
-    private readonly says: Words,
-    private readonly at: Words,
-    private readonly view: Part,
-  ) {}
+  constructor(private readonly parts: Parts) {}
 
-  /** Shows `lost` over the view, which is stale from now on. */
-  show(lost: Lost): void {
-    this.says.textContent = lost.says;
-    this.at.textContent = `last update ${clock(new Date(lost.heard))}`;
-    this.bar.hidden = false;
-    this.view.classList.add("stale");
+  /** Shows `lost` over the view, which is stale from now on. A page that has shown nothing yet shows the bar alone. */
+  show({ says, heard }: Lost): void {
+    const { parts } = this;
+    write(parts.says, says);
+    write(parts.at, heard === undefined ? "" : `last update ${clock(new Date(heard))}`);
+    parts.bar.hidden = false;
+    parts.view.hidden = false;
+    parts.view.classList.add("stale");
+  }
+
+  /** Says how it stands with the attempts to connect. */
+  tries({ now, stuck }: Trying): void {
+    const { trying, retry, more } = this.parts;
+    trying.hidden = !now;
+    // One that was disabled would lose the keyboard as it is pressed.
+    retry.setAttribute("aria-disabled", `${now}`);
+    more.hidden = !stuck;
   }
 
   /** Something that the user did was thrown away: the bar flashes. */
   flash(): void {
+    const { classList } = this.parts.bar;
     clearTimeout(this.timer);
-    this.bar.classList.add("flash");
-    this.timer = setTimeout(() => this.bar.classList.remove("flash"), FLASH);
+    classList.add("flash");
+    this.timer = setTimeout(() => classList.remove("flash"), FLASH);
   }
 
   /** Shows nothing any more, and the view is not stale. */
   clear(): void {
+    const { bar, says, at, view } = this.parts;
     clearTimeout(this.timer);
-    this.bar.hidden = true;
-    this.bar.classList.remove("flash");
-    this.view.classList.remove("stale");
-    this.says.textContent = "";
-    this.at.textContent = "";
+    bar.hidden = true;
+    bar.classList.remove("flash");
+    view.classList.remove("stale");
+    write(says, "");
+    write(at, "");
+    this.tries({ now: false, stuck: false });
   }
 }

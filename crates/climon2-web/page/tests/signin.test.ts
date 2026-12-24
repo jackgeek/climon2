@@ -1,15 +1,17 @@
 import { expect, test } from "bun:test";
+import type { Attempt } from "../src/attempts";
 import { base64url, unbase64url } from "../src/bytes";
-import type { Socket as Given, Wire } from "../src/connection";
+import type { Live, Wire } from "../src/connection";
 import { type Credential, made, signInBytes } from "../src/credential";
-import { type Page, answer, enter, start } from "../src/signin";
+import { type Socket as Given, type Page, answer, enter, start } from "../src/signin";
 import { BASE_POINT, bytes, known, settled } from "./keys";
 
 /** A socket that notes what the page does with it. */
 class Socket implements Given {
   binaryType: BinaryType = "blob";
-  onmessage: Wire["onmessage"] = null;
-  onclose: Wire["onclose"] = null;
+  onopen: Given["onopen"] = null;
+  onmessage: Given["onmessage"] = null;
+  onclose: Given["onclose"] = null;
   /** What was sent, and `closed` with a close code. */
   readonly noted: unknown[] = [];
 
@@ -32,6 +34,11 @@ class Socket implements Given {
     this.noted.push(["closed", code]);
   }
 
+  /** The web monitor accepts the socket. */
+  opens() {
+    this.onopen?.call(null as never, {} as Event);
+  }
+
   /** The web monitor sends `data`. */
   hears(data: string) {
     this.onmessage?.call(null as never, { data } as MessageEvent);
@@ -51,46 +58,98 @@ function signing() {
   const socket = new Socket();
   const came: unknown[] = [];
   let wire: Wire | undefined;
-  answer(socket, async (nonce) => `signed ${base64url(nonce)}`, {
+  const abandon = answer(socket, async (nonce) => `signed ${base64url(nonce)}`, {
+    opened: () => came.push("opened"),
     answered(given) {
       wire = given;
       came.push("answered");
     },
+    accepted: () => came.push("accepted"),
     refused: () => came.push("refused"),
     outOfDate: () => came.push("out of date"),
+    ended: (code) => came.push(["ended", code]),
   });
-  return { socket, came, wire: () => wire as Wire };
+  return { socket, came, wire: () => wire as Wire, abandon };
 }
 
 test("the challenge is answered with its nonce, and the socket is then a web view's", async () => {
   const { socket, came, wire } = signing();
   expect(socket.noted).toEqual([]);
+  socket.opens();
+  expect(came.splice(0)).toEqual(["opened"]);
   socket.hears(CHALLENGE);
   expect(came).toEqual([]);
   await settled();
   expect(socket.noted).toEqual([`signed ${base64url(NONCE)}`]);
   expect(came).toEqual(["answered"]);
 
-  // What comes next is heard on the wire, and what the wire sends and
-  // closes is the socket's.
+  // What comes next is heard on the wire, and what the wire sends is the
+  // socket's. The first thing that comes shows that the answer was good.
   const heard: unknown[] = [];
-  wire().onmessage = function (this: unknown, event) {
-    heard.push(event.data, this === socket);
-  };
+  wire().onmessage = ({ data }) => heard.push(data, [...came]);
   socket.hears("news");
-  expect(heard).toEqual(["news", true]);
+  socket.hears("more");
+  expect(heard).toEqual(["news", ["answered", "accepted"], "more", ["answered", "accepted"]]);
   wire().send("hello");
-  wire().close(4007);
-  expect(socket.noted.slice(1)).toEqual(["hello", ["closed", 4007]]);
+  expect(socket.noted.slice(1)).toEqual(["hello"]);
 
-  wire().onclose = function (this: unknown, event) {
-    heard.push(`closed ${event.code}`, this === socket);
-  };
+  // The wire hears of the end first.
+  wire().onclose = ({ code }) => came.push(["wire", code]);
   socket.closes(1006);
-  expect(heard.slice(2)).toEqual(["closed 1006", true]);
-  expect(came).toEqual(["answered"]);
-  expect(socket.onmessage).toBeNull();
-  expect(socket.onclose).toBeNull();
+  expect(came.slice(2)).toEqual([["wire", 1006], ["ended", 1006]]);
+  expect([socket.onopen, socket.onmessage, socket.onclose]).toEqual([null, null, null]);
+});
+
+test("wloss_08: a socket that the page closes is over at once, and says nothing when it closes later", async () => {
+  const { socket, came, wire } = signing();
+  socket.hears(CHALLENGE);
+  await settled();
+  const heard: unknown[] = [];
+  wire().onmessage = ({ data }) => heard.push(data);
+  wire().close(4007);
+  expect(socket.noted.slice(1)).toEqual([["closed", 4007]]);
+  expect(came).toEqual(["answered", ["ended", 4007]]);
+  socket.hears("late");
+  socket.closes(4003);
+  expect(heard).toEqual([]);
+  expect(came.length).toBe(2);
+  expect([socket.onopen, socket.onmessage, socket.onclose]).toEqual([null, null, null]);
+});
+
+test("wloss_08: an attempt that is abandoned closes its socket, ends its web view's part and says nothing more", async () => {
+  const early = signing();
+  early.abandon();
+  expect(early.socket.noted).toEqual([["closed", undefined]]);
+  early.socket.closes(4003);
+  early.socket.hears(CHALLENGE);
+  await settled();
+  expect(early.came).toEqual([]);
+  expect(early.socket.noted.length).toBe(1);
+
+  const late = signing();
+  late.socket.hears(CHALLENGE);
+  await settled();
+  late.wire().onclose = (event) => late.came.push(["wire", event]);
+  late.abandon();
+  // Once is enough, and what is over cannot be abandoned.
+  late.abandon();
+  expect(late.came).toEqual(["answered", ["wire", {}]]);
+  expect(late.socket.noted.slice(1)).toEqual([["closed", undefined]]);
+});
+
+test("wloss_08: a socket that is over while the page signs is sent no signature", async () => {
+  for (const ends of [
+    (one: ReturnType<typeof signing>) => one.abandon(),
+    (one: ReturnType<typeof signing>) => one.socket.closes(1006),
+  ]) {
+    const one = signing();
+    one.socket.hears(CHALLENGE);
+    ends(one);
+    await settled();
+    expect(one.came).not.toContain("answered");
+    expect(one.socket.noted.filter((sent) => `${sent}`.startsWith("signed"))).toEqual([]);
+    expect(one.socket.onmessage).toBeNull();
+  }
 });
 
 test("the socket itself is told to give terminal bytes as a buffer", () => {
@@ -115,7 +174,7 @@ test("a browser that is not paired is refused, before its answer or after", asyn
   const late = signing();
   late.socket.hears(CHALLENGE);
   await settled();
-  const closed: number[] = [];
+  const closed: unknown[] = [];
   late.wire().onclose = (event) => closed.push(event.code);
   late.socket.closes(4003);
   // The web view's end of the socket hears of the close first.
@@ -129,11 +188,11 @@ test("a page of another build is told so, and is not refused", () => {
   expect(came).toEqual(["out of date"]);
 });
 
-test("a socket that closes for another reason refuses nobody", () => {
+test("a socket that closes for another reason is over, and refuses nobody", () => {
   for (const code of [1000, 1006, 3999, 4001, 4002, 4004]) {
     const { socket, came } = signing();
     socket.closes(code);
-    expect(came).toEqual([]);
+    expect(came).toEqual([["ended", code]]);
   }
 });
 
@@ -151,14 +210,18 @@ test("a first message that is no challenge closes the socket", async () => {
     socket.hears(data);
     await settled();
     expect(socket.noted).toEqual([["closed", 4007]]);
-    expect(came).toEqual([]);
+    expect(came).toEqual([["ended", 4007]]);
   }
 });
 
-/** A page with the key `kept`, which notes what it is told to show. */
+const LIVE: Live = { checks() {} };
+
+/** A page with the key `kept`, which notes what it is told to show, and makes each attempt once. */
 function page(kept: () => Promise<Credential | undefined>) {
   const sockets: Socket[] = [];
   const shown: unknown[] = [];
+  const progress: unknown[] = [];
+  const attempts: Attempt[] = [];
   const page: Page = {
     kept,
     connect() {
@@ -169,22 +232,28 @@ function page(kept: () => Promise<Credential | undefined>) {
     pair: (refused) => shown.push(refused ? "pair, refused" : "pair"),
     match: () => shown.push("match"),
     differ: () => shown.push("differ"),
-    view: (wire) => shown.push(["view", wire]),
+    view(wire) {
+      shown.push(["view", wire]);
+      return LIVE;
+    },
+    connects(attempt) {
+      attempts.push(attempt);
+      attempt({
+        opened: () => progress.push("opened"),
+        connected: (live) => progress.push(["connected", live]),
+        ended: (code) => progress.push(["ended", code]),
+        stopped: () => {
+          progress.push("stopped");
+          shown.push("stopped");
+        },
+      });
+    },
   };
-  return { page, sockets, shown };
+  return { page, sockets, shown, progress, attempts };
 }
 
-test("a browser that kept a key signs in with it at the page's address", async () => {
-  const credential = await made();
-  const { page: opened, sockets, shown } = page(async () => credential);
-  await start(opened);
-  expect(shown).toEqual([]);
-  expect(sockets.length).toBe(1);
-  sockets[0].hears(CHALLENGE);
-  await sockets[0].sends();
-  await settled();
-
-  const [sent] = sockets[0].noted as string[];
+/** Whether `sent` is a `sign_in` of `credential` for `nonce` at the page's address. */
+async function signs(sent: string, credential: Credential, nonce: Uint8Array): Promise<boolean> {
   const { key, signature } = JSON.parse(sent);
   expect(key).toBe(base64url(credential.publicKey));
   const verifying = await crypto.subtle.importKey(
@@ -194,14 +263,24 @@ test("a browser that kept a key signs in with it at the page's address", async (
     true,
     ["verify"],
   );
-  const signed = signInBytes(NONCE, credential.publicKey, "http://localhost:7280");
-  const checks = await crypto.subtle.verify(
-    { name: "ECDSA", hash: "SHA-256" },
-    verifying,
-    unbase64url(signature),
-    signed,
-  );
-  expect(checks).toBe(true);
+  const signed = signInBytes(nonce, credential.publicKey, "http://localhost:7280");
+  const algorithm = { name: "ECDSA", hash: "SHA-256" };
+  return crypto.subtle.verify(algorithm, verifying, unbase64url(signature), signed);
+}
+
+test("a browser that kept a key signs in with it at the page's address", async () => {
+  const credential = await made();
+  const { page: opened, sockets, shown, progress } = page(async () => credential);
+  await start(opened);
+  expect(shown).toEqual([]);
+  sockets[0].opens();
+  expect(progress).toEqual(["opened"]);
+  expect(sockets.length).toBe(1);
+  sockets[0].hears(CHALLENGE);
+  await sockets[0].sends();
+  await settled();
+
+  expect(await signs(sockets[0].noted[0] as string, credential, NONCE)).toBe(true);
 
   // The web monitor's challenge says that the builds match. The web view
   // gets the wire, and a refusal brings the pairing page.
@@ -210,9 +289,13 @@ test("a browser that kept a key signs in with it at the page's address", async (
   const [, wire] = shown[1] as [string, Wire];
   wire.send("hello");
   expect(sockets[0].noted[1]).toBe("hello");
+  // It is connected once the web monitor has told it something.
+  expect(progress.length).toBe(1);
+  sockets[0].hears("news");
+  expect(progress.slice(1)).toEqual([["connected", LIVE]]);
   sockets[0].closes(4003);
-  // The page says that the browser is paired no longer.
-  expect(shown.slice(2)).toEqual(["pair, refused"]);
+  // The page tries no more, and then says that the browser is paired no longer.
+  expect(shown.slice(2)).toEqual(["stopped", "pair, refused"]);
 });
 
 test("a kept key that the web monitor refuses brings the pairing page, which says so", async () => {
@@ -223,7 +306,7 @@ test("a kept key that the web monitor refuses brings the pairing page, which say
   });
   await start(opened);
   sockets[0].closes(4003);
-  expect(shown).toEqual(["pair, refused"]);
+  expect(shown).toEqual(["stopped", "pair, refused"]);
   // It does not try again by itself, and the key is left where it was kept.
   expect(sockets.length).toBe(1);
   expect(asked).toBe(1);
@@ -233,7 +316,7 @@ test("a page whose sign-in is closed for its build is out of date, and shows not
   const { page: opened, sockets, shown } = page(async () => known(BASE_POINT));
   await start(opened);
   sockets[0].closes(4000);
-  expect(shown).toEqual(["differ"]);
+  expect(shown).toEqual(["stopped", "differ"]);
   expect(sockets.length).toBe(1);
 });
 
@@ -256,4 +339,21 @@ test("a browser signs in with the credential it is given", async () => {
   expect(JSON.parse(sockets[0].noted[0] as string).key).toBe(base64url(credential.publicKey));
   expect(shown.length).toBe(2);
   expect(shown[1]).toEqual(["view", expect.anything()]);
+});
+
+test("wloss_06: each attempt signs a challenge of its own on a socket of its own, with the same key", async () => {
+  const credential = await made();
+  const { page: opened, sockets, shown, attempts, progress } = page(async () => credential);
+  await start(opened);
+  sockets[0].closes(1006);
+  expect(progress).toEqual([["ended", 1006]]);
+  expect(shown).toEqual([]);
+  attempts[0]({ opened() {}, connected() {}, ended() {}, stopped() {} });
+  expect(sockets.length).toBe(2);
+  const other = bytes("cd".repeat(32));
+  sockets[1].hears(JSON.stringify({ type: "challenge", nonce: base64url(other) }));
+  await sockets[1].sends();
+  await settled();
+  expect(await signs(sockets[1].noted[0] as string, credential, other)).toBe(true);
+  expect(sockets[0].noted).toEqual([]);
 });

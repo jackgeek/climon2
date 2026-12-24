@@ -146,14 +146,16 @@ export type Report = {
 };
 
 /**
- * The page's first message once it has signed in, from a page that the user
- * opened and that shows no session yet.
+ * The page's first message once it has signed in. A page that the user
+ * opened and that has shown no web view yet says so. One that has shown one
+ * connects again by itself, and names the session that it showed last, if
+ * it showed any: `shown`.
  */
-export function hello(report: Report): string {
+export function hello(report: Report, shown?: { session: string | null }): string {
   return JSON.stringify({
     type: "hello",
-    opened: "user",
-    session: null,
+    opened: shown ? "itself" : "user",
+    session: shown?.session ?? null,
     notification: null,
     report,
   });

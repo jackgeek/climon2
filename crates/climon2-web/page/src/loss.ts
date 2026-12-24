@@ -1,18 +1,18 @@
 // The state of the web view connection, as the page knows it (resolution
-// #1015, items 1 to 5 and 8; web view protocol, Close codes): whether it is
-// lost, what the page says of that, and when something last came on it. It
-// reads no clock of its own and touches nothing of the browser: bar.ts
-// draws what it holds.
+// #1015, items 1 to 5 and 8; web view protocol, Close codes): whether a
+// connection is there, when something last came on it, and what the page
+// says from a loss until another one is there. It reads no clock of its own
+// and touches nothing of the browser: bar.ts draws what it holds.
 //
-// A connection that is lost stays lost here. From that moment nothing
-// passes `sends`, and nothing is kept there either, so no later connection
-// has anything of this one to send.
+// A connection is there once it has told the page its state, and until it is
+// lost. A lost one stays lost, and the next has a `Loss` of its own. Only
+// while it is there does anything pass `sends`, and nothing is kept there,
+// so no connection has anything of the one before it to send, nor of what
+// the user did between the two.
 //
-// What is still to come joins here. Connecting again (#1386) adds the way
-// back from lost and the state of an attempt. What the page does for each
-// close code (#1387) decides it from the code that `lose` is given. The ten
-// minutes after which the page is emptied (#1389) count from `heard` of
-// what is lost, on the clock that this is given.
+// What is still to come joins here. What the page does for each close code
+// (#1387) adds its words to `REASONS`. The ten minutes after which the page
+// is emptied (#1389) count from `heard` of what is lost.
 
 /** What the bar says of a loss for which the web monitor gave no reason. */
 const UNCERTAIN = "Connection lost. Reconnecting...";
@@ -23,11 +23,6 @@ const REASONS = new Map([
   [4002, "The web monitor was stopped"],
   [4004, "This address is no longer served"],
 ]);
-
-/** What the bar says of a connection that ended with `code`, or with none. */
-export function reason(code: number | undefined): string {
-  return REASONS.get(code as number) ?? UNCERTAIN;
-}
 
 /** The time of day of `at`, as the bar writes it. */
 export function clock(at: Date): string {
@@ -51,18 +46,42 @@ export function typed(key: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "
   return !held && !MODIFIERS.includes(key.key);
 }
 
-/** A connection that is lost. */
+/** What the bar says of a connection that is lost. */
 export type Lost = {
-  /** What the bar says of it. */
+  /** What is lost, and why. */
   says: string;
-  /** When something last came on it, in ms of the page's clock. */
-  heard: number;
+  /** When the page was last told something, in ms of its clock. Not there when it never was. */
+  heard: number | undefined;
 };
 
+/** The time without a connection, from a loss until another connection is there. */
+export class Outage {
+  private lost: Lost | undefined;
+
+  /**
+   * A connection that was there, heard of last at `heard`, or an attempt is
+   * over, closed with `code` if with any. The last reason that the web
+   * monitor gave stays, and so does the time of what the page shows. Returns
+   * what the bar says now.
+   */
+  ends(code: number | undefined, heard?: number): Lost {
+    const { lost } = this;
+    const says = REASONS.get(code as number) ?? lost?.says ?? UNCERTAIN;
+    this.lost = { says, heard: lost ? lost.heard : heard };
+    return this.lost;
+  }
+
+  /** A connection is there again. */
+  over(): void {
+    this.lost = undefined;
+  }
+}
+
+/** One connection. */
 export class Loss {
   /** When something last came, or the connection began. */
   private last: number;
-  private over: Lost | undefined;
+  private state: "coming" | "there" | "lost" = "coming";
 
   /** `now` reads the page's clock, in ms. */
   constructor(private readonly now: () => number) {
@@ -74,24 +93,35 @@ export class Loss {
     this.last = this.now();
   }
 
-  /** The connection is over, closed with `code` if with any. Only the first time counts. Returns the loss. */
-  lose(code: number | undefined): Lost {
-    this.over ??= { says: reason(code), heard: this.last };
-    return this.over;
+  /** For how long nothing came, in ms. */
+  get quiet(): number {
+    return this.now() - this.last;
   }
 
-  /** The loss, once the connection is lost. */
-  get lost(): Lost | undefined {
-    return this.over;
+  /** The connection has told the page its state: it is there from now on. */
+  arrives(): void {
+    this.state = "there";
+  }
+
+  /** The connection is over. Returns when something last came on it, if it was there. */
+  lose(): number | undefined {
+    const { there } = this;
+    this.state = "lost";
+    return there ? this.last : undefined;
+  }
+
+  /** Whether the connection is there. */
+  get there(): boolean {
+    return this.state === "there";
   }
 
   /**
-   * What sends with `send` while the connection is there. Once it is lost
-   * a message goes nowhere and is not kept.
+   * What sends with `send` while the connection is there. Before and after
+   * that a message goes nowhere and is not kept.
    */
   sends<Message>(send: (message: Message) => void): (message: Message) => void {
     return (message) => {
-      if (!this.over) {
+      if (this.there) {
         send(message);
       }
     };

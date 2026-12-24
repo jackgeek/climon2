@@ -10,11 +10,18 @@ test("a hello has every field of the protocol", () => {
     scrolled: false,
     highlighted: null,
   };
-  expect(JSON.parse(hello(report))).toEqual({
-    type: "hello",
-    opened: "user",
+  const rest = { type: "hello", notification: null, report };
+  expect(JSON.parse(hello(report))).toEqual({ ...rest, opened: "user", session: null });
+  // A page that has shown a web view connects again by itself, and names
+  // the session it showed last.
+  expect(JSON.parse(hello(report, { session: "1" }))).toEqual({
+    ...rest,
+    opened: "itself",
+    session: "1",
+  });
+  expect(JSON.parse(hello(report, { session: null }))).toEqual({
+    ...rest,
+    opened: "itself",
     session: null,
-    notification: null,
-    report,
   });
 });

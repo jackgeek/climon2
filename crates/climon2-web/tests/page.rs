@@ -166,6 +166,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
         own,
         [
             "src/alternate.ts",
+            "src/attempts.ts",
             "src/bar.ts",
             "src/browsing.ts",
             "src/bytes.ts",
@@ -210,6 +211,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/rows.css",
             "src/rows.ts",
             "src/said.ts",
+            "src/schedule.ts",
             "src/screen.ts",
             "src/search.ts",
             "src/secure.ts",
@@ -230,6 +232,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/versions.ts",
             "src/view.ts",
             "src/violations.ts",
+            "src/web-view.ts",
         ]
     );
     assert_eq!(
