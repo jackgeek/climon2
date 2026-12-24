@@ -267,8 +267,10 @@ function page(): Page {
 
 /** Starts the page, whose stylesheet the browser has taken. */
 function open(): void {
-  // The script has started, so the document's text that it did not goes.
-  element("not-started").remove();
+  // The document's text for a page that did not start. It stays until the
+  // page starts, or says something of its own in its place: a page that
+  // stops says nothing but this.
+  const text = element("not-started");
   // Nothing of the page is made before this: a page that refuses has read
   // and kept nothing. One that runs starts only when every worker but the
   // web monitor's own is gone, the page cache is empty and no worker
@@ -286,12 +288,14 @@ function open(): void {
         if (next === "start") {
           const own = page();
           forget(() => sessionStorage);
+          text.remove();
           start(own);
         } else if (next === "reload") {
           location.reload();
         }
       }),
     refuse() {
+      text.remove();
       element("not-secure").hidden = false;
     },
   });

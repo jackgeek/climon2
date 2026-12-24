@@ -315,6 +315,133 @@ test("WREQ-16 under a worker that an impostor left, the page reloads before it t
   expect(asked.filter((what) => !what.endsWith(" 3"))).toEqual([]);
 });
 
+/** The document's text for a page that did not start. */
+const COULD_NOT_START = "climon2 could not start in this browser.";
+
+/**
+ * Has `page` write down each of its loads, with whether a worker controlled
+ * it at that moment, and each time it looked for the marker of its one
+ * reload, which a page under a worker does when it has asked the browser
+ * about the workers. Gives the list.
+ */
+async function noted(page: Page): Promise<string[]> {
+  const did: string[] = [];
+  await page.exposeFunction("note", (what: string) => {
+    did.push(what);
+  });
+  await page.addInitScript(() => {
+    const at = navigator.serviceWorker.controller === null ? "free" : "controlled";
+    void globalThis.note(`loaded ${at}`);
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (name) {
+      remove.call(this, name);
+      if (name === "released") {
+        void globalThis.note("looked for released");
+      }
+    };
+  });
+  return did;
+}
+
+for (const [why, title] of [
+  ["stays", "whose worker the browser does not remove"],
+  ["again", "that is under a worker after it reloaded to be rid of one"],
+] as const) {
+  test(`WREQ-16 a page ${title} stops, and the document says that climon2 could not start @all`, async ({
+    page,
+    web,
+  }) => {
+    await left(page, web, "passes");
+    const did = await noted(page);
+    await page.addInitScript((why) => {
+      if (why === "stays") {
+        // A browser that removes no worker when it is asked to.
+        ServiceWorkerRegistration.prototype.unregister = async () => false;
+      } else if (navigator.serviceWorker.controller !== null) {
+        // A tab whose page before this one reloaded to be rid of a worker.
+        sessionStorage.setItem("released", "");
+      }
+    }, why);
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "GET") {
+        asked.push(request.url());
+      }
+    });
+    page.on("websocket", (socket) => asked.push(socket.url()));
+
+    // The address of a pairing link, with eight characters where its code goes.
+    const link = `${web.address}#pair=7KQ2M4XP`;
+    await page.goto(link);
+    await expect.poll(() => did).toContain("looked for released");
+
+    // The page is where the document left it: its text says that climon2
+    // could not start and what to do, and nothing else is shown.
+    await expect(page.getByRole("heading", { name: COULD_NOT_START })).toBeVisible();
+    await expect(
+      page.getByText("Clear this site's data in the browser's settings, then reload this page."),
+    ).toBeVisible();
+    for (const part of ["#pairing", "#out-of-date", "#not-secure", "#view"]) {
+      await expect(page.locator(part)).toBeHidden();
+    }
+    // It loaded once, under the worker, took nothing out of its address,
+    // asked the web monitor for nothing and keeps no marker.
+    expect(did).toEqual(["loaded controlled", "looked for released"]);
+    await expect(page).toHaveURL(link);
+    expect(asked).toEqual([]);
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+    expect(await web.paired()).toEqual([]);
+  });
+}
+
+for (const [answer, title] of [
+  ["none", "lists no registration"],
+  ["false", "says that it removed none"],
+] as const) {
+  test(`WREQ-16 a page whose worker's registration is gone already reloads, when the browser ${title} @all`, async ({
+    page,
+    web,
+  }) => {
+    await left(page, web, "passes");
+    const did = await noted(page);
+    // The browser removes the registration itself, just before the page
+    // asks: the page finds none, or is told that there was none to remove.
+    await page.addInitScript((answer) => {
+      const workers = navigator.serviceWorker;
+      const list = workers.getRegistrations.bind(workers);
+      const unregister = ServiceWorkerRegistration.prototype.unregister;
+      if (answer === "none") {
+        workers.getRegistrations = async () => {
+          for (const registration of await list()) {
+            await unregister.call(registration);
+          }
+          return list();
+        };
+      } else {
+        ServiceWorkerRegistration.prototype.unregister = async function () {
+          await unregister.call(this);
+          return false;
+        };
+      }
+    }, answer);
+
+    await page.goto(web.address);
+
+    // One reload freed the page, and it started.
+    await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
+    await expect(page.getByText(COULD_NOT_START)).toHaveCount(0);
+    expect(did).toEqual([
+      "loaded controlled",
+      "looked for released",
+      "loaded free",
+      "looked for released",
+    ]);
+    expect(await controlled(page)).toBe(false);
+    expect(await held(page)).toEqual({ workers: [], caches: [] });
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  });
+}
+
 test("WREQ-16 a worker that an impostor left is removed when the browser asks for its script @all", async ({
   page,
   web,
