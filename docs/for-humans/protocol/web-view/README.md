@@ -76,6 +76,10 @@ Use the [overview](../README.md), the
 | [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
 | [acted.md](acted.md) | `acted`: a web view says that its user did something there. |
 | [report.md](report.md) | `report`: a web view says how it presents its session. |
+| [toast.md](toast.md) | `toast`: the toast that a web view is to show now. |
+| [toast-shown.md](toast-shown.md) | `toast_shown`: a web view shows it in full. |
+| [toast-blocked.md](toast-blocked.md) | `toast_blocked`: a web view has no clear spot for it. |
+| [toast-dismissed.md](toast-dismissed.md) | `toast_dismissed`: the user of a web view dismissed it. |
 | [policy-violation.md](policy-violation.md) | `policy_violation`: a web view says that its browser refused the page something under the content security policy. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
@@ -321,7 +325,7 @@ the web monitor keeps only the newest of each.
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
 | `relays` | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. |
-| `toast` | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, session, text, detail, remaining_ms}`. |
+| [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
 | `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | `availability` | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
@@ -380,9 +384,9 @@ Reports have no answer.
 | `part_ack` | `id`, `number` | The page has taken this part. |
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
-| `toast_shown` | `toast` | The toast is fully drawn and visible. |
-| `toast_blocked` | `toast` | The toast has no room or no clear spot. |
-| `toast_dismissed` | `toast` | The user dismissed it. |
+| [`toast_shown`](toast-shown.md) | `toast` | The toast is fully drawn and visible. |
+| [`toast_blocked`](toast-blocked.md) | `toast` | The toast has no room or no clear spot. |
+| [`toast_dismissed`](toast-dismissed.md) | `toast` | The user dismissed it. |
 | [`policy_violation`](policy-violation.md) | `directive`, `blocked` | The browser refused something under the content security policy. |
 
 ### Requests
