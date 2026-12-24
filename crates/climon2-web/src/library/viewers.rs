@@ -814,9 +814,9 @@ impl<H: Copy + Eq> Viewers<H> {
     ) {
         match ask {
             Ask::Report(report) => self.reported(view, holder, report, sessions),
-            Ask::Page(page) => self.is(view, page),
-            Ask::Opens(session) => self.opens(view, session),
-            Ask::Returns(session) => self.returns(view, session, sessions, exchange),
+            ask @ (Ask::Page(_) | Ask::Opens(_) | Ask::Returns(_)) => {
+                self.connects(view, ask, sessions, exchange);
+            }
             Ask::Request(request) => {
                 let answer = self.requested(view, holder, request, sessions);
                 self.releases(sessions, exchange);
@@ -825,6 +825,25 @@ impl<H: Copy + Eq> Viewers<H> {
                     .for_each(|answer| exchange.answer(view, answer));
             }
             ask @ (Ask::Typed(_) | Ask::Drew(_)) => self.drives(view, holder, ask, sessions),
+        }
+    }
+
+    /// The page of the web view `view` connected, and `ask` is what its
+    /// `hello` says of it: which page it is, or the session that it opens
+    /// on or comes back to.
+    fn connects<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        ask: Ask,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        if let Ask::Page(page) = ask {
+            self.is(view, page);
+        } else if let Ask::Opens(session) = ask {
+            self.opens(view, session);
+        } else if let Ask::Returns(session) = ask {
+            self.returns(view, session, sessions, exchange);
         }
     }
 

@@ -29,6 +29,7 @@ how to write one.
 | `scrolling.ts` | The wheel and the fingers of a user who reads back in a session's history, and what the browser's own copy takes of a row. |
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
 | `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
+| `memory.ts` | What a page still holds: all the text of its document, hidden or not, and in Chromium what the memory of its script holds after a garbage collection. |
 | `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |
 | `resizing.ts` | That a session is given one new size for a change of its room, and none without one. |
 | `full-screen.ts` | Full screen as each browser of Playwright's has it: the size of the screen, and the browser's own way out. |

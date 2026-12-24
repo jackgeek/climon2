@@ -210,6 +210,11 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   moves, so wait with `shows` or `drawing`, which move it. Until then what
   came for the page is not drawn, and `Frames` from `frames.ts` says what
   came.
+- `written` and `remembered` from `crates/climon2-e2e/browser/memory.ts`
+  say which texts a page still holds: in its document, hidden or not, and,
+  in Chromium, in the memory of its script. Use them where text must be
+  gone and not only out of sight, and never give the page the text that you
+  look for: it would be found there.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 

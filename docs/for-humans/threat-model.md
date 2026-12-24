@@ -28,7 +28,10 @@ on the serving machine, `c2 web list`, and the list that a web view is told
 are implemented
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), and the page
 draws the browsers of it, though not yet the passkeys
-([#1360](https://github.com/jackgeek/climon2/issues/1360)). Nothing else
+([#1360](https://github.com/jackgeek/climon2/issues/1360)). Of
+[THR-10](#thr-10), the page empties itself after ten minutes without a
+connection and when its user leaves it
+([#1389](https://github.com/jackgeek/climon2/issues/1389)). Nothing else
 here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
@@ -550,9 +553,18 @@ view connects again by itself.
   content, the list of sessions and the toasts it holds
   ([THR-10](#thr-10)). A browser that was revoked while it could not be
   reached therefore shows nothing of the user's sessions ten minutes after it
-  lost its connection.
+  lost its connection. The ten minutes count from the last thing that the
+  page received. What is discarded is removed from the document and from the
+  page's memory, not hidden, and the page goes on trying to connect.
+- The page keeps two things past those ten minutes, so that it can come back
+  to its session: the random identifier that tells it from other tabs, and
+  the session reference of the session it showed last. Neither says anything
+  of a session, and a browser that is no longer paired gets nothing for
+  them.
 - A page that was asleep measures those ten minutes by the clock when it
-  wakes, before it shows anything else.
+  wakes, before it shows anything else. The browser decides when a page that
+  wakes first runs its script, so the picture that the browser itself kept
+  of the page may be on the screen for that moment.
 - When the web monitor refuses a browser because its pairing was revoked or
   has expired, the web view discards everything it holds at once, drafts
   included, and shows only the pairing screen ([THR-01](#thr-01),
@@ -560,9 +572,10 @@ view connects again by itself.
 - A refusal never removes the browser's credential. Only a completed pairing
   replaces it, and only the user's own "Forget this browser" deletes it
   ([THR-19](#thr-19)).
-- When the user navigates away, the page discards everything it holds, so a
-  copy the browser keeps for its Back button holds no session content. A
-  restored copy loads afresh.
+- When the user navigates away, the page closes its connection and discards
+  everything it holds, drafts included, so a copy the browser keeps for its
+  Back button holds no session content. A restored copy loads afresh, which
+  counts as the user opening the page.
 - The page reloads itself after an upgrade. Across that one reload it keeps a
   marker in the tab: that it reloaded itself, and the identifier of the
   session it was showing. The marker holds no session content, is deleted
@@ -638,7 +651,8 @@ use up ever refuses a paired browser.
   is refused when it is started. Nothing is removed to make room, so a new
   pairing never pushes out one the user relies on.
 - At most 16 web views are connected. A web view the user opens when 16 are
-  connected takes the place of the one used least recently; a page that
+  connected takes the place of one that cannot be seen, or else of one that
+  can, and of either kind of the one used least recently; a page that
   reconnects by itself never takes a place. Every web view is the user's own,
   so this bound guards against forgotten tabs, not against an adversary.
 - What a session or a relay writes is untrusted, so what the web monitor holds

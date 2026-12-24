@@ -14,21 +14,18 @@
 //! file, and one that sent what the protocol does not allow. A pairing
 //! that is revoked during a grace ends that grace at once.
 //!
-//! Only as many lines are kept as a web monitor serves web views. A line
+//! Only as many lines are kept as a web monitor serves web views, beside
+//! those of the web views that are connected (`super::seats`). A line
 //! that the library's thread keeps nothing for is let go of at the next
 //! turn. Past the bound the oldest grace ends early: the session is
 //! yielded, or goes to another web view, sooner than it would.
-use super::{Member, Stage, View};
+use super::{MOST, Member, Stage, View};
 use crate::{browsers::Paired, showing::Line};
 use std::{collections::VecDeque, time::Duration};
 
 /// How long the line of a web view is kept after its connection was lost.
 /// It is no setting.
 pub(crate) const GRACE: Duration = Duration::from_secs(15);
-
-/// The most lines kept: the number of web views a web monitor serves at
-/// once (resolution #1134).
-const MOST: usize = 16;
 
 /// The line of a web view whose connection was lost.
 #[derive(Debug)]

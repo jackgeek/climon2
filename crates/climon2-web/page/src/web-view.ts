@@ -11,6 +11,24 @@
 // picture is gone. The terminal takes input again with the first picture of
 // the new one. Whatever the user did in between was thrown away, and what
 // they chose on the page alone gives way to what the web monitor says.
+//
+// What the web view has on the page and holds of the web monitor's goes in
+// two ways (resolution #1015, items 6, 10 and 23):
+//
+// - `empty`, when the page was told nothing for ten minutes (loss.ts). All
+//   of it is discarded, and what is on the page is made anew, with nothing
+//   in it: `Parts`. The page goes on trying to connect, under the bar, and
+//   shows the web view again once a connection has told its state. What
+//   outlives that is beside the parts: which page this is, the session it
+//   showed last, by which it has its session back, and the user's drafts,
+//   once there are any (#1398, #1407).
+// - `close`, when the browser is signed out or its user leaves the page.
+//   Everything goes, the drafts too, and nothing comes back.
+//
+// A part that shows or holds anything of a session, or anything else that
+// the web monitor told, is made in `made` and discarded in `discards`, or
+// it is the view's (view.ts) and discarded by its `close`. Then both ways
+// reach it. What a connection holds is its `Link`, which goes with it.
 import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
@@ -40,7 +58,7 @@ import { Rows } from "./rows";
 import { Said } from "./said";
 import { type Opened, opened } from "./screen";
 import { Settled } from "./settled";
-import { Showing } from "./showing";
+import { type Screen, Showing } from "./showing";
 import { type Told, View } from "./view";
 import { presence } from "./viewing";
 import type { Violations } from "./violations";
@@ -60,8 +78,38 @@ export type Around = {
   forgets: (revoke: () => void) => void;
 };
 
+/** What a connection has of the web monitor's settings before the web monitor says them. */
+const UNSAID: Setup = {
+  type: "setup",
+  browser: "",
+  address: "",
+  wide_from_px: 0,
+  header_items: null,
+  strip_items: null,
+  notifications: false,
+};
+
+/**
+ * What the web view has on the page besides its view: the terminal with
+ * the session's picture and history, and what lies over it or in a panel.
+ * Each holds what it shows, and is discarded with it.
+ */
+type Parts = {
+  emulator: Emulator;
+  pane: HistoryPane;
+  history: HistoryView;
+  said: Said;
+  settled: Settled<Size | null>;
+  browsers: BrowsersPanel;
+  dialog: PairDialog;
+  /** The terminal on the page, once the web view is shown. */
+  screen: Opened;
+};
+
 /** Everything of one connection. Nothing of it is ever another's. */
 type Link = {
+  /** Whether it has ended. It tells nothing more then. */
+  over: boolean;
   /** What lets the parts below send, while the connection is there. */
   loss: Loss;
   send: (message: string | Bytes) => void;
@@ -84,7 +132,14 @@ type Link = {
 export type WebView = {
   /** Shows what the web monitor tells on `wire`, on which the page has just answered its challenge. */
   begins(wire: Wire): Live;
-  /** Discards everything that the web view shows and holds. */
+  /**
+   * Discards everything that the web view shows and holds of the web
+   * monitor's, and leaves the page with nothing of it. The web view is
+   * shown again when a connection has told its state. Which page this is
+   * and which session it showed last stay, and so do the user's drafts.
+   */
+  empty(): void;
+  /** Discards everything that the web view shows and holds, for good. */
   close(): void;
 };
 
@@ -98,7 +153,12 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
    * the page's memory alone, and every web view has its own.
    */
   const id = pageId();
-  /** The session that the page showed last. */
+  /**
+   * Whether the page has shown a web view. From then on it connects again
+   * by itself, also once it is emptied: no user opened it anew.
+   */
+  let resumes = false;
+  /** The session that the page showed last: its reference, which says nothing of the session. It stays when the page is emptied. */
   let session: string | null = null;
   let size: Size | null = null;
   const told: Told = {
@@ -124,7 +184,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       visible: document.visibilityState === "visible",
       focused: document.hasFocus(),
       // What else comes to lie over the session joins what is said over it.
-      presence: shown ? presence({ ...shown.view.between, over: said.shown }) : "covered",
+      presence: shown ? presence({ ...shown.view.between, over: parts.said.shown }) : "covered",
       size,
       scrolled: told.back,
     });
@@ -134,40 +194,77 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     }
   };
 
-  const emulator = new Emulator({
-    typed: (kind, input) => link?.showing.typed(kind, input),
-    pasted: (text) => link?.showing.pasted(text),
-    reads(place) {
-      told.back = place.back;
-      history.shows(place);
-      shown?.view.draw();
-      says();
+  // What the user asks of the paired browsers, and of a pairing of another.
+  // Nothing of it is sent while the connection is lost (loss.ts).
+  const asks = {
+    ask(type: string, fields: object, done?: string) {
+      const { answers, requests } = link as Link;
+      answers.awaits(requests.make(type, fields), done);
     },
-  });
-  const pane = new HistoryPane(element("terminal"), emulator);
-  const history = new HistoryView(element("terminal"), emulator, pane);
-  const said = new Said(element("said"), says);
-  const settled = new Settled<Size | null>((fits) => {
-    size = fits;
-    says();
-  });
-  let screen: Opened = { measures() {}, close: () => emulator.terminal.dispose() };
+    forget: () =>
+      forgets(() => void link?.requests.make("browser_revoke", { browser: link.setup.browser })),
+  };
+
+  /** Makes what the web view has on the page, with nothing in it. */
+  const made = (): Parts => {
+    const emulator = new Emulator({
+      typed: (kind, input) => link?.showing.typed(kind, input),
+      pasted: (text) => link?.showing.pasted(text),
+      reads(place) {
+        told.back = place.back;
+        history.shows(place);
+        shown?.view.draw();
+        says();
+      },
+    });
+    const pane = new HistoryPane(element("terminal"), emulator);
+    const history = new HistoryView(element("terminal"), emulator, pane);
+    return {
+      emulator,
+      pane,
+      history,
+      said: new Said(element("said"), says),
+      settled: new Settled<Size | null>((fits) => {
+        size = fits;
+        says();
+      }),
+      browsers: new BrowsersPanel(asks, () => shown?.setup ?? link?.setup ?? UNSAID),
+      dialog: new PairDialog(asks),
+      screen: { measures() {}, close: () => emulator.terminal.dispose() },
+    };
+  };
+  let parts = made();
+
+  /** Discards what the web view has on the page, with all that it shows and holds. */
+  const discards = () => {
+    const { settled, history, pane, said, screen, browsers, dialog } = parts;
+    settled.stop();
+    history.close();
+    pane.close();
+    said.clear();
+    screen.close();
+    browsers.close();
+    dialog.close();
+    shown?.view.close();
+  };
 
   /** A new connection on `wire`, whose `hello` holds `first`. */
   const linked = (wire: Wire, first: ReturnType<typeof report>): Link => {
     const loss = new Loss(() => Date.now());
     const send = loss.sends((message: string | Bytes) => wire.send(message));
     const requests = new Requests(send);
-    const pasting = new Pasting(send, () => requests.number(), (text) => said.say(text));
+    const pasting = new Pasting(send, () => requests.number(), (text) => parts.said.say(text));
     // A picture of a connection that is lost may still be drawn. It does
-    // not have the terminal take input.
-    const screen = {
-      begin: emulator.begin.bind(emulator),
-      draw: emulator.draw.bind(emulator),
-      blank: () => emulator.blank(),
-      freeze: (frozen: boolean) => loss.there && emulator.freeze(frozen),
+    // not have the terminal take input. The terminal is the one that is on
+    // the page when it draws.
+    const screen: Screen = {
+      begin: (columns, rows, begun) => parts.emulator.begin(columns, rows, begun),
+      draw: (bytes, drawn) => parts.emulator.draw(bytes, drawn),
+      blank: () => parts.emulator.blank(),
+      freeze: (frozen) => loss.there && parts.emulator.freeze(frozen),
     };
     return {
+      over: false,
       loss,
       send,
       requests,
@@ -181,30 +278,9 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       browsers: undefined,
       pairing: undefined,
       // The web monitor says it before anything else.
-      setup: {
-        type: "setup",
-        browser: "",
-        address: "",
-        wide_from_px: 0,
-        header_items: null,
-        strip_items: null,
-        notifications: false,
-      },
+      setup: UNSAID,
     };
   };
-
-  // What the user asks of the paired browsers, and of a pairing of another.
-  // Nothing of it is sent while the connection is lost (loss.ts).
-  const asks = {
-    ask(type: string, fields: object, done?: string) {
-      const { answers, requests } = link as Link;
-      answers.awaits(requests.make(type, fields), done);
-    },
-    forget: () =>
-      forgets(() => void link?.requests.make("browser_revoke", { browser: link.setup.browser })),
-  };
-  const browsers = new BrowsersPanel(asks, () => shown?.setup ?? (link as Link).setup);
-  const dialog = new PairDialog(asks);
 
   /** What the view asks of the page. */
   const page = {
@@ -227,16 +303,16 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         asks.ask("pairing_cancel", {});
       }
     },
-    focus: () => emulator.terminal.focus(),
+    focus: () => parts.emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {
       // Every drawing of the view says it.
-      if (emulator.terminal.options.fontSize !== pixels) {
-        pane.sizes(pixels);
-        screen.measures();
+      if (parts.emulator.terminal.options.fontSize !== pixels) {
+        parts.pane.sizes(pixels);
+        parts.screen.measures();
       }
     },
-    holds: (held: boolean) => (held ? settled.hold() : settled.release()),
+    holds: (held: boolean) => (held ? parts.settled.hold() : parts.settled.release()),
   };
 
   /** Shows the web view for the first time, so that it never moves on the way. */
@@ -246,7 +322,9 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     );
     const layout = new Layout(choices);
     shown = { view: new View(layout, choices, page, told, setup), layout, choices, setup };
-    screen = opened(
+    resumes = true;
+    const { emulator, settled } = parts;
+    parts.screen = opened(
       element("terminal"),
       emulator,
       (fitted) => settled.changed(room(fitted)),
@@ -274,17 +352,17 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     const { selection } = news;
     if (selection) {
       session = selection.session ?? session;
-      emulator.reading.omits(selection.older_omitted);
+      parts.emulator.reading.omits(selection.older_omitted);
       showing.told(selection);
-      pane.told(selection);
+      parts.pane.told(selection);
     }
   };
 
   /** Shows how the pairing stands that `link` told of, if it told of one: it may be approved and cancelled again. */
   const invites = ({ pairing }: Link) => {
     if (pairing !== undefined) {
-      dialog.loses(false);
-      dialog.tells(pairing);
+      parts.dialog.loses(false);
+      parts.dialog.tells(pairing);
     }
   };
 
@@ -294,8 +372,8 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     if (told.lost) {
       // The picture is another connection's, whose session may be shown
       // elsewhere by now.
-      emulator.blank();
-      pane.reads(undefined);
+      parts.emulator.blank();
+      parts.pane.reads(undefined);
       told.lost = false;
     }
     outage.over();
@@ -304,9 +382,9 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     // The web monitor tells the paired browsers and the pairing after the
     // preferences. Until it has, the list is the last that was told, and
     // the dialog of a pairing asks for nothing.
-    browsers.loses(false);
+    parts.browsers.loses(false);
     if (link.browsers) {
-      browsers.lists(link.browsers);
+      parts.browsers.lists(link.browsers);
     }
     invites(link);
     if (shown) {
@@ -322,7 +400,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   /** Tells the user what could not be done or saved, if something could not. */
   const unsaved = (text: string | undefined) => {
     if (text !== undefined) {
-      said.say(text);
+      parts.said.say(text);
     }
   };
 
@@ -356,7 +434,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         link.pasting.acknowledged(message);
         return;
       case "input_discarded":
-        said.say("Some input was not sent: the session could not take it");
+        parts.said.say("Some input was not sent: the session could not take it");
         return;
       case "result":
         link.pasting.answered(message);
@@ -367,7 +445,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       case "browsers":
         link.browsers = message.browsers;
         if (link.loss.there) {
-          browsers.lists(message.browsers);
+          parts.browsers.lists(message.browsers);
         }
         return;
       case "pairing":
@@ -378,7 +456,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         }
         break;
       case "notice":
-        said.say(message.text);
+        parts.said.say(message.text);
         return;
       case "preferences":
         if (link.loss.there) {
@@ -398,23 +476,49 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     }
   };
 
-  /** `link` is over, closed with `code` if with any: what the page shows stays, to be read. */
-  const lost = (link: Link, code: number | undefined) => {
+  /**
+   * `ended` is over, closed with `code` if with any: what the page shows
+   * stays, to be read, until the page is emptied. A page that was told
+   * nothing for ten minutes by now is emptied at once.
+   */
+  const lost = (ended: Link, code: number | undefined) => {
     violations.lost();
-    const heard = link.loss.lose();
+    ended.over = true;
+    const heard = ended.loss.lose();
     told.lost = true;
     // The session is read and not typed into: the terminal takes nothing,
     // and its keys are those of a history.
-    emulator.freeze(true);
-    pane.reads((key) => {
+    parts.emulator.freeze(true);
+    parts.pane.reads((key) => {
       if (typed(key)) {
         bar.flash();
       }
     });
-    bar.show(outage.ends(code, heard));
-    browsers.loses(true);
-    dialog.loses(true);
+    parts.browsers.loses(true);
+    parts.dialog.loses(true);
     shown?.view.draw();
+    bar.show(outage.ends(code, heard));
+    if (!shown && link === ended) {
+      // Nothing of it is shown: what it told is not kept.
+      link = undefined;
+    }
+  };
+
+  /** Empties the page of the web view: see `WebView.empty`. */
+  const empty = () => {
+    discards();
+    shown = undefined;
+    size = null;
+    Object.assign(told, { rows: undefined, selection: undefined, back: false, starting: null, incomplete: null, pairing: false });
+    if (link?.over) {
+      // It told all that it ever will, and nothing of that is kept.
+      link = undefined;
+    } else if (link) {
+      // One that is on its way shows what it tells in a web view that is
+      // made anew, with no dialog of a pairing that it did not tell of.
+      link.news.pairing = false;
+    }
+    parts = made();
   };
 
   const closed = new AbortController();
@@ -441,7 +545,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       const first = report();
       const next = linked(wire, first);
       link = next;
-      return begin(wire, hello(first, id, shown && { session }), {
+      return begin(wire, hello(first, id, resumes ? { session } : undefined), {
         heard: () => next.loss.heard(),
         quiet: () => next.loss.quiet,
         told: (message) => hears(next, message),
@@ -455,18 +559,12 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         },
       });
     },
+    empty,
     close() {
       closed.abort();
       violations.lost();
       link?.loss.lose();
-      settled.stop();
-      history.close();
-      pane.close();
-      said.clear();
-      screen.close();
-      browsers.close();
-      dialog.close();
-      shown?.view.close();
+      discards();
     },
   };
 }

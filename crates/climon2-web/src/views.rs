@@ -21,8 +21,8 @@
 //! is bounded too ([`crate::showing`]). So a `ping` is never behind more
 //! than a window of bytes, and a browser that draws slowly is not let go
 //! while something comes from it at least every 15 seconds: an `ack` for
-//! each message it drew is enough. How many web views there may be is
-//! [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
+//! each message it drew is enough. There are [`seats::MOST`] web views at
+//! most ([`seats`]).
 //!
 //! A web view starts, approves and cancels the pairing of its own paired
 //! browser and of no other place, and is shown that pairing alone
@@ -42,7 +42,7 @@ use crate::{
     browsers::Paired,
     clock::Now,
     heartbeat::Heartbeat,
-    hello::{self, Message, PreferenceSet},
+    hello::{self, Hello, Message, PreferenceSet},
     pairing::Starter,
     passkeys::Passkeys,
     policy::{Seen, Violations},
@@ -70,6 +70,7 @@ mod pasting;
 mod policy;
 mod remembering;
 mod revoking;
+mod seats;
 mod showing;
 mod stopping;
 mod window;
@@ -77,6 +78,8 @@ mod window;
 pub(crate) use browsers::Arrived;
 use pairing::{approves, starts};
 pub(crate) use revoking::Revoking;
+pub(crate) use seats::MOST;
+use seats::Seat;
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -133,8 +136,12 @@ struct Member {
 /// How far a web view's connection has come.
 #[derive(Debug)]
 enum Stage {
-    /// It signed in, and has until then to say `hello`.
-    Greeting(Duration),
+    /// It signed in, and has `until` then to say `hello`. The one it said
+    /// waits for the web view to be given its seat ([`seats`]).
+    Greeting {
+        until: Duration,
+        hello: Option<Box<Hello>>,
+    },
     /// It said `hello`.
     Open(Box<Open>),
     /// Its socket was closed, and its browser has until then to answer.
@@ -144,6 +151,9 @@ enum Stage {
 /// A web view that said `hello`.
 #[derive(Debug)]
 struct Open {
+    /// Its place among the web views there may be. None once its page is
+    /// back on another connection, which has it now.
+    seat: Option<Seat>,
     heartbeat: Heartbeat,
     /// Whether its last `ping` is still to be answered. Several before the
     /// answer are one.
@@ -184,7 +194,7 @@ struct View {
 impl Stage {
     /// Whether the time it has is up at `now`.
     fn late(&self, now: Duration) -> bool {
-        matches!(self, Self::Greeting(until) | Self::Closing(until) if now >= *until)
+        matches!(self, Self::Greeting { until, .. } | Self::Closing(until) if now >= *until)
     }
 
     /// Whether it has given nothing for too long at `now`.
@@ -205,11 +215,15 @@ impl Stage {
         }
     }
 
-    /// Whether nothing more is read from the web view for now: it has a
-    /// `result` to come, or as many of its asks wait for the library's
-    /// thread as may.
+    /// Whether nothing more is read from the web view for now: it said
+    /// `hello` and has no seat yet, it has a `result` to come, or as many of
+    /// its asks wait for the library's thread as may.
     fn owes(&self) -> bool {
-        matches!(self, Self::Open(open) if open.requests.owes() || open.shows.line().full())
+        match self {
+            Self::Greeting { hello, .. } => hello.is_some(),
+            Self::Open(open) => open.requests.owes() || open.shows.line().full(),
+            Self::Closing(_) => false,
+        }
     }
 
     /// Whether something of its session waits that its window has room
@@ -224,10 +238,8 @@ impl Stage {
         match (self, hello::read(text)) {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
-            (stage @ Self::Greeting(_), Some(Message::Hello(hello))) => {
-                let line = news.lines.line(hello.report());
-                remembering::opens(&hello, &line, browser, news);
-                *stage = Self::Open(Box::new(Open::at(news.now.monotonic, line)));
+            (Self::Greeting { hello, .. }, Some(Message::Hello(said))) => {
+                *hello = Some(Box::new(said));
                 true
             }
             (Self::Open(open), Some(message)) => open.takes(message, browser, news),
@@ -240,21 +252,24 @@ impl Stage {
     fn allows(&mut self, heard: &Heard, browser: &Member, news: &mut News<'_>) -> bool {
         match heard {
             Heard::Said(text) => self.takes(text, browser, news),
-            Heard::Bytes(bytes) => self.types(bytes),
+            Heard::Bytes(bytes) => self.types(bytes, news.now.monotonic),
             Heard::TooLong => false,
             _ => true,
         }
     }
 
-    /// Takes the binary message `bytes`. False when the protocol does not
+    /// Takes the binary message `bytes`, which came at `now`. False when the protocol does not
     /// allow it: before `hello`, and what [`showing::Shows::typed`]
     /// refuses.
-    fn types(&mut self, bytes: &[u8]) -> bool {
+    fn types(&mut self, bytes: &[u8], now: Duration) -> bool {
         match self {
             // What a browser sent before it read the close is discarded.
             Self::Closing(_) => true,
-            Self::Open(open) => open.shows.typed(bytes),
-            Self::Greeting(_) => false,
+            Self::Open(open) => {
+                open.seat.iter_mut().for_each(|seat| seat.typed(now));
+                open.shows.typed(bytes)
+            }
+            Self::Greeting { .. } => false,
         }
     }
 }
@@ -271,10 +286,11 @@ fn chooses(name: &str, value: Value, preferences: &mut Preferences) -> Option<An
 }
 
 impl Open {
-    /// A web view that said `hello` at `now`, and asks for its session on
-    /// `line`.
-    fn at(now: Duration, line: crate::showing::Line) -> Self {
+    /// A web view that said `hello` at `now`, asks for its session on
+    /// `line` and has `seat`.
+    fn at(now: Duration, line: crate::showing::Line, seat: Seat) -> Self {
         Self {
+            seat: Some(seat),
             heartbeat: Heartbeat::from(now),
             asked: false,
             requests: Requests::default(),
@@ -291,6 +307,9 @@ impl Open {
     /// violation: then nothing is changed. Every request is answered
     /// through [`Requests::answers`], which holds what all requests share.
     fn takes(&mut self, message: Message, browser: &Member, news: &mut News<'_>) -> bool {
+        let now = news.now.monotonic;
+        let seat = self.seat.iter_mut();
+        seat.for_each(|seat| seat.hears(&message, now));
         let requested = self.requested(message, browser, news);
         requested.map_or_else(|taken| taken, |other| self.heard(&other))
     }
@@ -318,7 +337,7 @@ impl Open {
     }
 
     /// Takes `message` when it is no request: a `ping` is to be answered,
-    /// a `pong` says nothing more, and anything else is not allowed after
+    /// a `pong` and an `acted` say nothing more, and anything else is not allowed after
     /// `hello`.
     fn heard(&mut self, message: &Message) -> bool {
         match message {
@@ -326,7 +345,7 @@ impl Open {
                 self.asked = true;
                 true
             }
-            Message::Pong {} => true,
+            Message::Pong {} | Message::Acted {} => true,
             _ => false,
         }
     }
@@ -499,7 +518,10 @@ impl View {
                 place,
             },
             since: now.wall.saturating_sub(ago).as_secs(),
-            stage: Stage::Greeting(now.monotonic + HELLO_WITHIN),
+            stage: Stage::Greeting {
+                until: now.monotonic + HELLO_WITHIN,
+                hello: None,
+            },
         }
     }
 
@@ -635,6 +657,11 @@ pub(crate) struct Views {
     /// The lines of web views whose connections were lost, for their
     /// grace.
     lingering: lingering::Lingering,
+    /// When the pages were used whose web views are gone.
+    uses: seats::Uses,
+    /// The paired browser of each web view that was displaced and that
+    /// nobody was told of yet.
+    displaced: Vec<Paired>,
 }
 
 impl Views {
@@ -676,7 +703,7 @@ impl Views {
         let mut ready = ready.iter().copied();
         let mut stay = Vec::with_capacity(self.views.len());
         for index in 0..self.views.len() {
-            let reached = self.views[index].reached(ready.next().unwrap_or_default(), news);
+            let reached = self.reaches(index, ready.next().unwrap_or_default(), news);
             self.revoked(news);
             self.renamed(news);
             stay.push(reached && self.views[index].speaks(news));
@@ -685,7 +712,8 @@ impl Views {
         let over = self
             .views
             .extract_if(.., |_| !stay.next().unwrap_or_default());
-        for view in over {
+        for view in over.collect::<Vec<_>>() {
+            self.leaves(&view);
             self.lingering.lost(view, news.now.monotonic);
         }
     }
@@ -1826,18 +1854,19 @@ mod tests {
     /// the browser sent after it is discarded.
     #[test]
     fn wmsg_01_a_message_out_of_turn_closes_with_4007() {
-        let before = ["{\"type\":\"ping\"}", "{\"type\":\"pong\"}", "hello", ""];
+        let before = ["{\"type\":\"ping\"}", "{\"type\":\"pong\"}", "hello", ""].map(Frame::text);
+        let before = Vec::from_iter(before.into_iter().chain([Frame::binary(HELLO)]));
         for message in before {
             let mut hall = Hall::new();
             let stream = hall.signs_in();
-            let sent = vec![Frame::text(message), Frame::text(HELLO)];
+            let sent = vec![message.clone(), Frame::text(HELLO)];
             hall.sent(&stream, sent, AT);
             hall.shown = shown(1, &[]);
             hall.turn(&[true], AT + 9 * SECOND);
             assert_eq!(hall.views.len(), 1, "it may still answer the close");
             hall.turn(&[true], AT + 10 * SECOND);
             assert_eq!(hall.views.len(), 0);
-            assert_eq!(rest(&stream), closing(4007), "{message}");
+            assert_eq!(rest(&stream), closing(4007), "{message:?}");
         }
         let after = [
             Frame::text(HELLO),

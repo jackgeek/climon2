@@ -9,6 +9,13 @@
 // user's sessions beside it in the wide layout and in a sheet on a phone. Everything else a
 // web view does arrives with later tickets of spec #1300.
 //
+// What the page shows of its user's sessions is theirs to see for as long
+// as it is connected, and for ten minutes after it was last told something
+// (resolution #1015, items 6, 19 and 23). Then the web view is emptied, and
+// the page goes on trying to connect under its bar. A page that its user
+// leaves closes its socket and keeps nothing at all, and a copy of it that
+// the browser brings back loads itself anew.
+//
 // From its first line the script keeps what the browser refuses it under the
 // content security policy, and reports it on a connection it has signed in
 // on, and nowhere else (violations.ts). A page whose stylesheet the browser
@@ -43,7 +50,8 @@ document.addEventListener("securitypolicyviolation", (event) => violations.seen(
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
-const outage = new Outage();
+/** What the web view has of the document. It stays known once a page that cannot draw took it out. */
+const view = element("view");
 const bar = new Bar({
   bar: element("lost"),
   says: element("lost-says"),
@@ -51,7 +59,7 @@ const bar = new Bar({
   trying: element("lost-trying"),
   retry: element("lost-retry"),
   more: element("lost-more"),
-  view: element("view"),
+  view,
 });
 /** What ends the page once it cannot draw. It is there before anything is drawn. */
 let fails = () => {};
@@ -60,6 +68,19 @@ const failing = new Failing(import.meta.url, () => fails());
 window.addEventListener("error", (event) => failing.seen(event));
 /** The web view, once the page has signed in and until the browser is signed out. */
 let shown: WebView | undefined;
+/**
+ * The time without a connection. When the page was told nothing for ten
+ * minutes, the web view is emptied and the bar alone is left, with the
+ * keyboard on its button: what had it is gone.
+ */
+const outage = new Outage(
+  () => Date.now(),
+  (lost) => {
+    shown?.empty();
+    bar.show(lost);
+    element("lost-retry").focus();
+  },
+);
 
 /** Discards the web view, with everything it holds, and the bar. */
 function discard(): void {
@@ -68,7 +89,7 @@ function discard(): void {
   shown = undefined;
   outage.over();
   bar.clear();
-  element("view").hidden = true;
+  view.hidden = true;
 }
 
 /**
@@ -100,11 +121,15 @@ function broken(stops: () => void): void {
   element("pairing").hidden = true;
   element("cannot-draw").hidden = false;
   element("draw-again").focus();
+  // The bar goes with the view: nothing is left to be emptied under it.
+  outage.over();
+  const closing = shown;
+  shown = undefined;
   try {
-    shown?.close();
+    closing?.close();
   } finally {
     // What could not draw may not be able to clear itself either.
-    element("view").remove();
+    view.remove();
     stops();
   }
 }
@@ -115,6 +140,7 @@ function attempts(): Attempts {
   const now = () => Date.now();
   const made = new Attempts(
     {
+      woke: () => outage.looks(),
       shows: (trying) => bar.tries(trying),
       ended: (code) => bar.show(outage.ends(code)),
       online: () => navigator.onLine,
@@ -128,10 +154,34 @@ function attempts(): Attempts {
       made.wakes();
     }
   });
+  // However the page comes back to its user, it looks first whether what
+  // it shows is too old to be shown.
+  window.addEventListener("pageshow", () => outage.looks());
+  window.addEventListener("focus", () => outage.looks());
   window.addEventListener("online", () => made.up());
   window.addEventListener("offline", () => made.down());
   element("lost-retry").addEventListener("click", () => made.retries());
   return made;
+}
+
+/**
+ * The user leaves the page, and `connecting` are its attempts: its socket
+ * is closed, it connects no more, and nothing that it showed or held is
+ * left, in the document or in the script, the user's drafts included. A
+ * copy of this page that the browser kept and brings back, as its Back
+ * button may, loads the page anew, as its user opening it does.
+ */
+function leaves(connecting: Attempts): void {
+  window.addEventListener("pagehide", () => {
+    connecting.stops();
+    discard();
+    document.body.replaceChildren();
+  });
+  window.addEventListener("pageshow", ({ persisted }) => {
+    if (persisted) {
+      location.reload();
+    }
+  });
 }
 
 /** Shows that the page is out of date, and a button that loads it again. */
@@ -162,6 +212,7 @@ function page(): Page {
   element("draw-again").addEventListener("click", reload);
   const connecting = attempts();
   fails = () => broken(() => connecting.stops());
+  leaves(connecting);
   const versions = new Versions({ storage: () => sessionStorage, reload, stop });
   let pairing: Pairing;
   // Whether the browser keeps a key that the web monitor refused.

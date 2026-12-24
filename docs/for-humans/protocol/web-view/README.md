@@ -74,6 +74,7 @@ Use the [overview](../README.md), the
 | [input-discarded.md](input-discarded.md) | `input_discarded`: the session could not take some of a web view's input. |
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
 | [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
+| [acted.md](acted.md) | `acted`: a web view says that its user did something there. |
 | [report.md](report.md) | `report`: a web view says how it presents its session. |
 | [policy-violation.md](policy-violation.md) | `policy_violation`: a web view says that its browser refused the page something under the content security policy. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
@@ -378,7 +379,7 @@ Reports have no answer.
 | [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
 | `part_ack` | `id`, `number` | The page has taken this part. |
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
-| `acted` | | The user did something that sends nothing else. At most one every 10 seconds. |
+| [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
 | `toast_shown` | `toast` | The toast is fully drawn and visible. |
 | `toast_blocked` | `toast` | The toast has no room or no clear spot. |
 | `toast_dismissed` | `toast` | The user dismissed it. |
@@ -440,8 +441,8 @@ of a binary message, which says which of the two it carries
 
 | Value | When | Effect |
 |---|---|---|
-| `user` | The user opened or reloaded the page | Goes to the session this paired browser showed last, and takes it from another web view. At the web view cap it displaces one. |
-| `notification` | The user tapped a notification | Goes to the session of `notification`, the number after `#notification=` in the address, and takes it. |
+| `user` | The user opened or reloaded the page | Goes to the session this paired browser showed last, and takes it from another web view. With [16 web views](#how-many-web-views) open it displaces one. |
+| `notification` | The user tapped a notification | Goes to the session of `notification`, the number after `#notification=` in the address, and takes it. It displaces one as `user` does. |
 | `itself` | The page reconnected or reloaded itself | Resumes `session` only if nobody took it meanwhile. Displaces nobody. |
 
 `report` is the first `report`, so the web monitor knows the size before it
@@ -490,6 +491,31 @@ A page that connects again by itself comes back to `session`:
   longer listed leaves the web view with no session and no error.
 - The `show` starts at the newest row, and nothing that the user did during
   the loss is sent. Coming back acknowledges no attention.
+
+### How many web views
+
+At most 16 web views are connected to a web monitor, of all its paired
+browsers together. One counts from its `hello` until its socket is closed or
+its connection is found lost. One that is lost does not count, also in the 15
+seconds for which its session is kept.
+
+- With 16 connected, a web view whose `opened` is `user` or `notification`
+  displaces one. A web view that is not `visible`, by its last
+  [`report`](report.md), goes before one that is. Of either kind the one goes
+  whose user used it longest ago.
+- Opening the page is a use, and so are typing, a mouse report, every request
+  and [`acted`](acted.md). A `report` is none, nor is anything else that a
+  page sends by itself.
+- The displaced web view is closed with code 4005. Its session goes back at
+  once, as when its user selects another one: nothing is kept for 15 seconds.
+- With 16 connected, a web view whose `opened` is `itself` is closed with code
+  4005 before it is told anything. It displaces nobody. What the web monitor
+  keeps of its page's earlier web view stays as it was.
+- A page that connects again by itself before its earlier connection was found
+  lost takes that one's place, so it is let in.
+- Coming back by itself is no use: the web view was used when its page was
+  before. The web monitor remembers that in memory for the latest 64 pages. A
+  page that it does not know counts as used longest ago.
 
 ### Selection
 
@@ -613,6 +639,9 @@ close code after an accepted upgrade. The close reason text is always empty.
 - Any other code, and a socket that ends without one, is an uncertain loss.
   The page retries on the usual schedule: 1 second doubling to 30, with no
   end.
+- 4005 comes to a web view that gave way to another, and to one that connected
+  by itself and found [no place](#how-many-web-views). The page keeps what it
+  shows, and connects again only when its user asks.
 - "Not paired" is the one answer to a key the web monitor does not know, a
   signature that does not check and a pairing that was revoked or expired.
 - A refused `Host` or `Origin` is an HTTP status, which a page cannot read. It

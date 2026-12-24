@@ -6,7 +6,7 @@ import { type Page, expect } from "@playwright/test";
 
 declare global {
   /** Each socket that the page opened, from the first of this document. */
-  var attempts: { at: number; socket: WebSocket; pings: number; pongs: number; answers: number }[];
+  var attempts: { at: number; socket: WebSocket; pings: number; pongs: number; answers: number; heard: number }[];
 }
 
 /** How long the browser waits before an attempt, in ms, when the page's random number is in its middle. */
@@ -26,9 +26,10 @@ export async function watched(page: Page): Promise<void> {
 
       constructor(address: string | URL) {
         super(address);
-        this.kept = { at: Date.now(), socket: this, pings: 0, pongs: 0, answers: 0 };
+        this.kept = { at: Date.now(), socket: this, pings: 0, pongs: 0, answers: 0, heard: Date.now() };
         attempts.push(this.kept);
         this.addEventListener("message", ({ data }) => {
+          this.kept.heard = Date.now();
           this.kept.pongs += Number(data === '{"type":"pong"}');
         });
       }
@@ -75,6 +76,11 @@ export async function after(page: Page, delay: number): Promise<void> {
   expect(await made(page)).toEqual(before);
   await page.clock.runFor(1);
   expect(await made(page)).toEqual([...before, now + delay]);
+}
+
+/** When something last came on the latest socket of `page`, in ms of its clock. */
+export function lastHeard(page: Page): Promise<number> {
+  return page.evaluate(() => attempts[attempts.length - 1].heard);
 }
 
 /** The connection of `page` ends, while its web monitor goes on. */

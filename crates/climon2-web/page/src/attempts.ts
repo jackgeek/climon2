@@ -11,8 +11,11 @@
 //
 // What is still to come joins here. What the page does for each close code
 // (#1387) is decided where `ended` is given one: a page that is not to try
-// again is `stopped`, and Reconnect is `starts` with the attempt it had.
+// again is `stopped`, and Reconnect is `starts` with the attempt it had. A
+// web view that is closed because there are too many (#1383) is there
+// already: it rests until its user asks.
 import type { Live } from "./connection";
+import { DISPLACED } from "./loss";
 import { LOOK, STUCK, type Schedule, UNANSWERED, slept } from "./schedule";
 
 /** What becomes of one attempt. */
@@ -21,7 +24,7 @@ export type Progress = {
   opened(): void;
   /** The page signed in, and the web monitor told it something: it is connected, by `live`. */
   connected(live: Live): void;
-  /** The attempt or its connection is over, and the page tries again. `code` is its close code, if it has one. */
+  /** The attempt or its connection is over, and the page tries again unless `code` says not to. `code` is its close code, if it has one. */
   ended(code?: number): void;
   /** It is over, and the page does not try again by itself. */
   stopped(): void;
@@ -40,6 +43,8 @@ export type Trying = {
 
 /** What the attempts ask of the page. */
 export type Around = {
+  /** The page is seen again, or slept, or its network is back. It is said before anything is done about it. */
+  woke(): void;
   /** Shows how it stands with the attempts. */
   shows(trying: Trying): void;
   /** An attempt or a connection ended with `code`, if with any. */
@@ -76,9 +81,9 @@ class Timer {
   }
 }
 
-/** How it stands: at rest, waiting for the next attempt, with one under way, or connected. */
+/** How it stands: at rest, closed until its user asks, waiting for the next attempt, with one under way, or connected. */
 type State =
-  | { at: "rest" | "waiting" }
+  | { at: "rest" | "closed" | "waiting" }
   | { at: "trying"; abandon: () => void }
   | { at: "connected"; abandon: () => void; live: Live };
 
@@ -125,11 +130,13 @@ export class Attempts {
   /**
    * The page can be seen again, or it slept. A connection that reads as
    * open may be dead, and is asked. Without one there is an attempt at
-   * once. Either way the delays start again.
+   * once. Either way the delays start again. The page hears of it first:
+   * what it keeps no longer is gone before anything else happens.
    */
   wakes(): void {
+    this.around.woke();
     const { state } = this;
-    if (state.at === "rest") {
+    if (state.at === "rest" || state.at === "closed") {
       return;
     }
     this.looks();
@@ -156,10 +163,12 @@ export class Attempts {
     this.shows();
   }
 
-  /** The user asks for an attempt. One that is under way goes on. */
+  /** The user asks for an attempt, also where the page makes none by itself. One that is under way goes on. */
   retries(): void {
     if (this.state.at === "waiting") {
       this.again();
+    } else if (this.state.at === "closed") {
+      this.starts(this.attempt);
     }
   }
 
@@ -223,6 +232,12 @@ export class Attempts {
 
   private ended(code: number | undefined): void {
     this.around.ended(code);
+    if (code === DISPLACED) {
+      this.stops();
+      this.state = { at: "closed" };
+      this.around.shows({ now: false, stuck: false });
+      return;
+    }
     this.fails();
     this.goes();
   }
