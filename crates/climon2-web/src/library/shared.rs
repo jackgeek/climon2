@@ -260,6 +260,28 @@ mod tests {
         assert_eq!(shown.said(), [show(1, SESSION, SIZE), "back".into()]);
     }
 
+    /// WSEL-09: a take that changes nothing, as when the session is held
+    /// elsewhere again before this web view could be told. The request has
+    /// its one answer, and the `selection` is word for word the one from
+    /// before: a web view is told a `selection` only when it changed, so
+    /// the answer is all that says the request is over.
+    #[test]
+    fn wsel_09_a_take_that_changes_nothing_has_its_answer_and_no_new_selection() {
+        let mut shown = Shown::new();
+        shown.played.stands.insert(1, lost(SESSION));
+        shown.turn();
+        let before = shown.line.selection();
+        assert_eq!(told(&shown.line), taken());
+
+        let takes = [Ask::Request(Request::TakeControl(SESSION.to_owned()))];
+        assert_eq!(shown.asks(takes), ["take 1"]);
+        assert_eq!(shown.line.answer(), Some(Ok(())));
+        assert_eq!(shown.line.answer(), None);
+        shown.turn();
+        assert_eq!(shown.line.selection(), before);
+        assert_eq!(shown.said(), [""; 0]);
+    }
+
     /// WSEL-09: two web views take a session from each other within one
     /// turn. Each take is done once, in the order asked, and the last one
     /// wins: the web view that has it back draws a new `show`, and input

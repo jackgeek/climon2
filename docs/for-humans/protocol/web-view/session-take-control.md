@@ -48,6 +48,11 @@ Then, when the session was taken, a `selection` whose `view` is `live`, and a
 - It acts once. While the web view's `selection` is not a `placeholder`, as
   after an earlier press that has taken the session, the request changes
   nothing and its `result` has no error.
+- A take can change nothing that the web monitor says of the session: another
+  client may have it again before the web view is told. No `selection` follows
+  then, because a `selection` is sent only when it changed. The `result` is
+  what says that the request is over, so a web view lets its user press Take
+  control again once the `result` came, whatever it says.
 - A `result` without an error proves that the web monitor took the request
   for this web view's selected session. It does not prove that the web view
   holds the session afterwards: another web view or another client may take

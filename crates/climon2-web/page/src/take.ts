@@ -3,10 +3,12 @@
 // another client holds. It has nothing of the session, the web monitor's
 // words for it, and a Take control button.
 //
-// Take control acts once for each thing the web monitor said of the
-// session: a second press before the web monitor says how the session
-// stands now asks for nothing. The web monitor decides who holds a session,
-// and takes control once for a session, however often it is asked.
+// Take control acts once for each press that the web monitor has not
+// answered: a second press before the request's `result`, or before the
+// web monitor says how the session stands now, asks for nothing. After
+// either the button can be pressed again, because a request that changed
+// nothing brings no new `selection`. The web monitor decides who holds a
+// session, and takes control once for a session, however often it is asked.
 import type { Selection } from "./messages";
 
 /** What the take control screen shows. */
@@ -18,11 +20,13 @@ export type Screen = {
 };
 
 export class TakeControl {
-  /** What the web monitor had said when Take control was pressed last. */
+  /** What the web monitor had said at the press that still waits for its answer. */
   private pressed: Selection | undefined;
+  /** The number of the last press's request. */
+  private request: number | undefined;
 
-  /** `take` asks the web monitor to take control of a session. */
-  constructor(private readonly take: (session: string) => void) {}
+  /** `take` asks the web monitor to take control of a session, and returns the request's number. */
+  constructor(private readonly take: (session: string) => number) {}
 
   /** The take control screen for `selection`, when that is what the web view shows. */
   screen(selection: Selection | undefined): Screen | undefined {
@@ -36,7 +40,14 @@ export class TakeControl {
   press(selection: Selection | undefined): void {
     if (selection?.session && this.screen(selection)?.armed) {
       this.pressed = selection;
-      this.take(selection.session);
+      this.request = this.take(selection.session);
+    }
+  }
+
+  /** The web monitor answered the request `request`, with whatever result. */
+  answered(request: number): void {
+    if (request === this.request) {
+      this.pressed = undefined;
     }
   }
 }

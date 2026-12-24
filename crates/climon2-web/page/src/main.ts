@@ -94,7 +94,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     const layout = new Layout(choices);
     const page = {
       choose: (session: string) => void requests.make("session_select", { session }),
-      take: (session: string) => void requests.make("session_take_control", { session }),
+      take: (session: string) => requests.make("session_take_control", { session }),
       focus: () => emulator.terminal.focus(),
       presents: says,
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),
@@ -123,6 +123,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           return;
         case "result":
           shown?.choices.answered(message);
+          shown?.view.answered(message.id);
           break;
         case "preferences":
           if (shown) {

@@ -17,8 +17,8 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export type Page = {
   /** The user chose `session`. */
   choose(session: string): void;
-  /** The user asked for control of `session` on its take control screen. */
-  take(session: string): void;
+  /** The user asked for control of `session` on its take control screen: the request's number. */
+  take(session: string): number;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -62,6 +62,12 @@ export class View {
    */
   takeControl(): void {
     this.take.press(this.told.selection);
+    this.draw();
+  }
+
+  /** The web monitor answered the request `request`: Take control can be pressed again. */
+  answered(request: number): void {
+    this.take.answered(request);
     this.draw();
   }
 

@@ -14,7 +14,7 @@ function selection(rest: Partial<Selection> = {}): Selection {
   return { type: "selection", ...taken, message: ELSEWHERE, older_omitted: false, ...rest };
 }
 
-/** A take control screen, and the sessions it asked for. */
+/** A take control screen, and the sessions it asked for: the first request is number 1. */
 function screen() {
   const asked: string[] = [];
   return { take: new TakeControl((session) => asked.push(session)), asked };
@@ -59,5 +59,46 @@ test("WSEL-09: a press on anything but the take control screen asks for nothing"
   expect(asked).toEqual([]);
   // It was no press of the screen that is shown next.
   const lost = selection();
+  expect(take.screen(lost)?.armed).toBe(true);
+});
+
+test("WSEL-09: a press whose result comes with no new word of the session can be pressed again", () => {
+  const { take, asked } = screen();
+  const lost = selection();
+  for (let pressed = 0; pressed < 3; pressed += 1) {
+    take.press(lost);
+  }
+  expect(asked).toEqual(["b/a"]);
+  // The result of another request is not this press's.
+  take.answered(2);
+  expect(take.screen(lost)?.armed).toBe(false);
+  // Its own result, whatever it says: the web monitor said nothing new.
+  take.answered(1);
+  expect(take.screen(lost)).toEqual({ says: ELSEWHERE, armed: true });
+  take.press(lost);
+  take.press(lost);
+  expect(asked).toEqual(["b/a", "b/a"]);
+  expect(take.screen(lost)?.armed).toBe(false);
+});
+
+test("WSEL-09: a result that comes late is for no press but its own", () => {
+  const { take, asked } = screen();
+  const lost = selection();
+  take.press(lost);
+  // The web monitor says how the session stands, and the user presses again.
+  const again = selection();
+  take.press(again);
+  expect(asked).toEqual(["b/a", "b/a"]);
+  // The first press's result: the second still waits for its own.
+  take.answered(1);
+  expect(take.screen(again)?.armed).toBe(false);
+  take.press(again);
+  expect(asked).toEqual(["b/a", "b/a"]);
+  take.answered(2);
+  expect(take.screen(again)?.armed).toBe(true);
+  // A result with no press waiting changes nothing.
+  take.answered(2);
+  take.answered(1);
+  expect(take.screen(again)?.armed).toBe(true);
   expect(take.screen(lost)?.armed).toBe(true);
 });
