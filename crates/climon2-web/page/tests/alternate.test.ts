@@ -17,6 +17,11 @@ function started() {
   const terminal = new Terminal({ allowProposedApi: true, cols: 20, rows: 3 });
   const typed: string[] = [];
   terminal.onData((text) => typed.push(text));
+  // What it tells xterm.js of the wheel, which only a document has.
+  let wheel = () => false;
+  terminal.attachCustomWheelEventHandler = (leaves) => {
+    wheel = () => leaves({} as WheelEvent);
+  };
   const alternate = new Alternate(terminal);
   return {
     alternate,
@@ -26,7 +31,7 @@ function started() {
       jest.runAllTimers();
       alternate.drawn(-2);
       alternate.drawn(1);
-      return [typed.splice(0), alternate.leaves()];
+      return [typed.splice(0), wheel()];
     },
   };
 }
@@ -36,6 +41,8 @@ const KEYS = [`${UP}${UP}`, DOWN];
 test("over the alternate screen the wheel and a finger are cursor keys only where the program asked for that", () => {
   const { after } = started();
   expect(after("")).toEqual([[], true]);
+  expect(after("\x1b[?1049h")).toEqual([[], false]);
+  expect(after("\x1b[?1049l")).toEqual([[], true]);
   // The mode alone does nothing on the normal screen.
   expect(after("\x1b[?1007h")).toEqual([[], true]);
   expect(after("\x1b[?1049h")).toEqual([KEYS, true]);

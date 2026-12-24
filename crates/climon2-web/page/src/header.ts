@@ -36,6 +36,10 @@ function controlled(selection: Selection | undefined, back: boolean): string {
   if (back && selection?.view === "live") {
     return "History";
   }
+  return worded(selection);
+}
+
+function worded(selection: Selection | undefined): string {
   return CONTROL[String(selection?.control)] ?? "";
 }
 

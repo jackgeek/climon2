@@ -195,7 +195,7 @@ test("the user is scrolled back from the first row up to the newest output again
 });
 
 test("a program that resets its terminal, and a new picture, end what was asked for before", () => {
-  const { emulator, begins, draws, said } = started();
+  const { emulator, begins, draws, said, rows } = started();
   begins(20, 3);
   for (const anew of [() => draws("\x1bc"), () => begins(20, 3)]) {
     draws("1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1007h\x1b[?1049h");
@@ -204,6 +204,7 @@ test("a program that resets its terminal, and a new picture, end what was asked 
     emulator.reading.by(-1);
     draws("\x1b[3J");
     anew();
+    expect(rows()).toEqual(["", "", ""]);
     expect(said()).toEqual([true, false]);
     draws("1\r\n2\r\n3\r\n4\r\n5\r\n6");
     emulator.reading.by(-1);

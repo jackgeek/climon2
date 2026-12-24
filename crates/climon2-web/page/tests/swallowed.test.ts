@@ -27,11 +27,11 @@ function reads(terminal: Terminal, output: string): void {
 }
 
 function started() {
-  /** What it said: input, and whether it is scrolled back. */
+  /** What it said: input, and each new place of the user. */
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
-    scrolled: (back) => said.push(back),
+    reads: (place) => said.push(place),
   });
   const { terminal } = emulator;
   emulator.begin(20, 3, () => {});

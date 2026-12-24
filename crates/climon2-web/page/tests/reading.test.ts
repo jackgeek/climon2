@@ -82,7 +82,7 @@ test("rows that fall off a full history leave the user at the oldest row there i
 });
 
 test("a history that came without its older rows says so at its oldest", () => {
-  const { reading, told, draws } = started();
+  const { reading, terminal, told, draws } = started();
   reading.omits(true);
   draws(rows(1, 6));
   expect(told()).toEqual([]);
@@ -97,7 +97,7 @@ test("a history that came without its older rows says so at its oldest", () => {
   expect(told()).toEqual([OLDEST]);
   // With no history at all nothing is back.
   draws("\x1b[3J");
-  expect(told()).toEqual([LIVE]);
+  expect([told(), terminal.buffer.normal.baseY]).toEqual([[LIVE], 0]);
 });
 
 test("the alternate screen has no history, and the normal screen is where it was after it", () => {

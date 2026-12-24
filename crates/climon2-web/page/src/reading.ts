@@ -99,14 +99,23 @@ export class Reading {
     this.says();
   }
 
-  /** Says where the user reads, when that changed. A full history counts as one that lost rows. */
+  /** Says where the user reads, when that changed. */
   private says(): void {
-    const { viewportY, baseY } = this.terminal.buffer.normal;
-    const back = this.normal && this.behind && !this.returns;
-    const older = back && viewportY === 0 && (this.omitted || baseY === this.most);
+    const { back, older } = this.place;
     if (back !== this.told.back || older !== this.told.older) {
       this.told = { back, older };
       this.tell(this.told);
     }
+  }
+
+  private get place(): Place {
+    const back = this.normal && this.behind && !this.returns;
+    return { back, older: back && this.cut };
+  }
+
+  /** Whether the oldest row is in sight and older ones were lost. A full history counts as one that lost some. */
+  private get cut(): boolean {
+    const { viewportY, baseY } = this.terminal.buffer.normal;
+    return viewportY === 0 && (this.omitted || baseY === this.most);
   }
 }

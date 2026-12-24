@@ -35,8 +35,7 @@ export class Alternate {
    * reports to a program that has the mouse, and else types a cursor key.
    */
   leaves(): boolean {
-    const { buffer, modes } = this.terminal;
-    return this.asked || buffer.active.type === "normal" || modes.mouseTrackingMode !== "none";
+    return this.asked || !this.alone;
   }
 
   /**
@@ -44,10 +43,16 @@ export class Alternate {
    * has the mouse is told nothing of it: a finger is no wheel.
    */
   drawn(rows: number): void {
-    const { buffer, modes } = this.terminal;
-    if (this.asked && buffer.active.type === "alternate" && modes.mouseTrackingMode === "none") {
-      const key = `\x1b${modes.applicationCursorKeysMode ? "O" : "["}${rows < 0 ? "A" : "B"}`;
-      this.terminal.input(key.repeat(Math.abs(rows)));
+    if (this.asked && this.alone) {
+      const key = this.terminal.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[";
+      const [up, down] = [Math.max(-rows, 0), Math.max(rows, 0)];
+      this.terminal.input(`${key}A`.repeat(up) + `${key}B`.repeat(down));
     }
+  }
+
+  /** Whether the alternate screen is there, and its program does not have the mouse. */
+  private get alone(): boolean {
+    const { buffer, modes } = this.terminal;
+    return buffer.active.type === "alternate" && modes.mouseTrackingMode === "none";
   }
 }
