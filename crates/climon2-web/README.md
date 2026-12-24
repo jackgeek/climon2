@@ -2007,7 +2007,7 @@ When it tries:
 | The connection is lost | It tries at once. |
 | An attempt failed | It waits, then tries again: 1, 2, 4, 8, 16 and 30 seconds, then every 30 seconds. Each wait is up to 20% shorter or longer, so that many pages do not come back together. |
 | It was connected for 15 seconds | The waits start again from the beginning. After a shorter connection they go on where they were. |
-| An attempt has no answer | It is given up after 10 seconds, and counts as failed. The web monitor then has 10 seconds more to sign the page in and tell it something. |
+| An attempt has no answer | It is given up, and counts as failed, when the web monitor has not accepted it after 10 seconds, or has told the page nothing 10 seconds after it accepted it. |
 | The user presses **Retry now** | It tries at once, and the waits start again. |
 | The page is seen again, or the browser says that the network is back | The same. An attempt that was under way is given up for the new one. |
 
