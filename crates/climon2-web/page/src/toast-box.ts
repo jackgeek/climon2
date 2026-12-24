@@ -81,7 +81,8 @@ export class ToastBox implements Draws {
     for (const end of ["pointerup", "pointercancel"]) {
       const ends = () => {
         this.presses(undefined);
-        on.changed();
+        // A toast comes or moves after the click that ends the press, not under it.
+        setTimeout(on.changed);
       };
       document.addEventListener(end, ends, { capture: true, signal });
     }

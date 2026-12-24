@@ -48,7 +48,7 @@ impl Monitor {
     /// yielded, since it is still shown. `to` lets go of the session it
     /// showed before.
     fn hand(&mut self, from: HolderId, to: HolderId, id: &SessionAt) {
-        self.lapse(from);
+        self.interrupt(from);
         self.holders.lose(from);
         self.let_go(to);
         self.hold(to, id);

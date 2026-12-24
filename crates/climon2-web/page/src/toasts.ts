@@ -130,12 +130,15 @@ export class Toasts {
     this.over();
   }
 
-  /** The connection is lost. A toast that shows stays for what is left of its time. */
+  /** The connection is lost. A toast that shows stays for what is left of its time, and one that waits is dropped. */
   loses(): void {
     this.lost = true;
     clearTimeout(this.timer);
-    // Without one that shows there is nothing to go.
-    this.timer = setTimeout(() => this.goes(), (this.ends ?? 0) - Date.now());
+    if (this.seen) {
+      this.timer = setTimeout(() => this.drops(), (this.ends as number) - Date.now());
+    } else {
+      this.drops();
+    }
   }
 
   /** Discards what it shows and holds, and tells nobody. What the web monitor tells next is another connection's. */
@@ -156,8 +159,14 @@ export class Toasts {
   /** Keeps the toast that shows in a clear spot once the connection is lost, or has it go for good. */
   private stays(): void {
     if (this.seen && !this.draws.shows(this.toast as Toast)) {
-      this.goes();
+      this.drops();
     }
+  }
+
+  /** The toast is over on a page whose connection is lost, which is told of no other. */
+  private drops(): void {
+    this.toast = undefined;
+    this.goes();
   }
 
   /** Shows `toast` if there is a clear spot for it, and tells the web monitor when that is news. */

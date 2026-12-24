@@ -72,6 +72,12 @@ impl Monitor {
     /// none that was raised before.
     pub fn lapse(&mut self, holder: HolderId) {
         self.toasts.part(holder);
+        self.interrupt(holder);
+    }
+
+    /// What `holder` had under way for its session ends: a paste is cut,
+    /// and keys that waited for a restoration are forgotten.
+    pub(super) fn interrupt(&mut self, holder: HolderId) {
         self.cut(holder, None);
         let held = self.holds(holder).cloned();
         if let Some(terminal) = held.and_then(|id| self.terminals.get_mut(&id)) {

@@ -39,7 +39,12 @@ function page() {
     },
     {
       visible: () => page.visible,
-      thrown: () => page.lost,
+      thrown() {
+        if (page.lost) {
+          log.push("thrown");
+        }
+        return page.lost;
+      },
       answers: (how, id) => void log.push(`${how} ${id}`),
       again: () => void log.push("again"),
       changed: () => void log.push(toasts.shown ? "over" : "clear"),
@@ -190,15 +195,19 @@ test("wtoast_02: a toast that shows as the connection is lost goes when its time
   took();
   around.lost = true;
   toasts.loses();
-  // Neither of its buttons does anything.
+  // Neither of its buttons does anything, and the user is told so.
   toasts.tapped();
   toasts.dismissed();
+  expect(took()).toEqual(["thrown", "thrown"]);
   jest.advanceTimersByTime(1499);
   expect(drawn()).toBe(1);
   expect(took()).toEqual([]);
   jest.advanceTimersByTime(1);
   expect(drawn()).toBeUndefined();
   expect(took()).toEqual(["quiet", "clear"]);
+  // Nothing of it is kept.
+  toasts.tapped();
+  expect(took()).toEqual([]);
 });
 
 test("wtoast_02: its time counts from when it was first shown here", () => {
@@ -227,6 +236,9 @@ test("wtoast_02: the bar may take the spot of the toast that shows, which then g
   around.room = false;
   toasts.places();
   expect(took()).toEqual(["quiet", "clear"]);
+  around.lost = true;
+  toasts.tapped();
+  expect(took()).toEqual([]);
   around.room = true;
   toasts.places();
   jest.advanceTimersByTime(3000);
@@ -240,8 +252,9 @@ test("wtoast_02: nothing that waited is shown once the connection is lost, nor a
   toasts.tells(toast(1));
   took();
   toasts.loses();
-  around.room = true;
+  around.room = around.lost = true;
   toasts.places();
+  toasts.tapped();
   expect(took()).toEqual([]);
   // Another connection is there, and the page asks nothing for the old one's sake.
   toasts.clear();

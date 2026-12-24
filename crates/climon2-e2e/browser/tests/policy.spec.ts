@@ -172,6 +172,17 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
     },
   },
   {
+    // The script gives a toast its place, its width and the colour of a name.
+    name: "a toast shows over the session and is dismissed",
+    async use(page, _clocks, web, used) {
+      const other = await Program.start(web, "Toasted", used);
+      await other.writes("\x1b]7501;state=idle\x1b\\");
+      await expect(page.locator("#toast-rest")).toHaveText("Toasted");
+      await page.locator("#toast-dismiss").click();
+      await expect(page.locator("#toast")).toBeHidden();
+    },
+  },
+  {
     // While the connection is lost the page can report nothing, and once it
     // is back the page reports only what is refused from then on. So what
     // was broken in between is read here.

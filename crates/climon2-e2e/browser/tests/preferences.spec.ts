@@ -9,8 +9,8 @@ import { stored } from "../blanket";
 import { type Clocks, expect, test } from "../harness";
 import { another, pair, signedIn } from "../pairing";
 
-/** How long the page says what could not be done, in ms: as long as a toast stays. */
-const SAID = 3_000;
+/** How long a toast shows, in ms. */
+const SHOWN = 3_000;
 
 /** What the page shows of the preferences. */
 type Shown = { sidebar: "expanded" | "collapsed" | "closed"; width: number; hidden: boolean; font: number };
@@ -116,7 +116,7 @@ test("WPREF-01: a change applies at once in every open web view, and is what a r
   const last: Shown = { sidebar: "expanded", width: 346, hidden: false, font: 15 };
   for (const view of views) {
     await expect.poll(() => shown(view)).toEqual(last);
-    await expect(view.locator("#said")).toBeEmpty();
+    await expect(view.locator("#toast")).toBeHidden();
   }
   for (const view of views) {
     await view.reload();
@@ -143,13 +143,15 @@ test("WPREF-03: a choice that cannot be saved is kept, and the web view that mad
   await chmod(web.home, 0o500);
   try {
     await page.locator("#collapse").click();
-    await expect(page.locator("#said")).toHaveText(/^Could not save preferences: .*Permission denied/);
+    await expect(page.locator("#toast-rest")).toHaveText(/^Could not save preferences: .*Permission denied/);
+    // It is said there and nowhere else.
+    await expect(page.locator("#said")).toBeEmpty();
     for (const view of views) {
       await expect.poll(async () => (await shown(view)).sidebar).toBe("collapsed");
     }
-    await expect(other.locator("#said")).toBeEmpty();
-    await clocks.advance(SAID);
-    await expect(page.locator("#said")).toBeEmpty();
+    await expect(other.locator("#toast")).toBeHidden();
+    await clocks.advance(SHOWN);
+    await expect(page.locator("#toast")).toBeHidden();
     // It holds for as long as the web monitor runs, also in a web view that is loaded later.
     await other.reload();
     await signedIn(other);
@@ -162,6 +164,6 @@ test("WPREF-03: a choice that cannot be saved is kept, and the web view that mad
   for (const view of views) {
     await expect.poll(async () => (await shown(view)).sidebar).toBe("expanded");
   }
-  await expect(page.locator("#said")).toBeEmpty();
+  await expect(page.locator("#toast")).toBeHidden();
   await other.context().close();
 });

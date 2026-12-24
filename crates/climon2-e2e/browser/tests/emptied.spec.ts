@@ -10,8 +10,9 @@
 // others feed a page what a web monitor would tell it, so that each part of
 // the page holds something at a moment the test knows. A sleeping page is
 // one whose clock jumps, and a page that is seen again is told so by the
-// test: no headless browser hides a page. There are no toasts and no
-// drafts yet (#1399, #1398, #1407).
+// test: no headless browser hides a page. There are no drafts yet (#1398,
+// #1407). A toast is no part of the list below: once the connection is lost
+// it goes when its three seconds are over, and has a test of its own.
 import type { BrowserContext, Page } from "@playwright/test";
 import { connected, cut, lastHeard, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
@@ -259,6 +260,32 @@ for (const part of PARTS) {
     expect(browserName === "chromium" ? await remembered(page, held) : []).toEqual([]);
   });
 }
+
+test("WLOSS-05: nothing is left of the toast that showed as the connection was lost, nor of one that waited for room", async ({ page, web, used, browserName }) => {
+  const texts = ["Peridot shows", "Zircon waits"];
+  texts.forEach((text) => used.sessionText(text));
+  const about = { kind: "attention", session: "9", machine: null, detail: null, remaining_ms: 3000 };
+  const held = () => (browserName === "chromium" ? remembered(page, texts) : written(page, texts));
+  for (const [at, text] of texts.entries()) {
+    // The second is told to a page as low as its own confirmation, where it has no room.
+    await page.setViewportSize(at === 0 ? WIDE : { width: 720, height: 260 });
+    await given(page, web, "drawn");
+    if (at === 1) {
+      await tell(page, [sessions([row("1", { title: "Fixture" })])]);
+      await page.locator('#sessions button[data-session="1"]').focus();
+      await page.keyboard.press("Delete");
+      await expect(page.locator("#delete-panel")).toBeVisible();
+    }
+    await tell(page, [{ type: "toast", toast: { id: 1, text: `${text} ${"wide ".repeat(40)}`, ...about } }]);
+    await expect(page.locator("#toast")).toBeVisible({ visible: at === 0 });
+    await page.evaluate(() => ends());
+    await expect(bar(page)).toBeVisible();
+    expect(await written(page, texts)).toEqual(at === 0 ? [text] : []);
+    await page.clock.runFor(3000);
+    expect(await written(page, texts)).toEqual([]);
+    expect(await held()).toEqual([]);
+  }
+});
 
 /** How a page learns that it is before its user again. */
 const WAYS: [name: string, wake: () => void][] = [

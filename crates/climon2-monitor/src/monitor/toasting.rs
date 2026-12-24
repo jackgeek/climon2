@@ -328,6 +328,24 @@ mod tests {
         assert_eq!(views.toasts(), [ATTENTION; 2], "raised since it is back");
     }
 
+    /// WTOAST-01 (Library): a view whose session another view takes is
+    /// still there, and is shown every toast as before.
+    #[test]
+    fn a_view_whose_session_was_taken_is_shown_toasts_as_before() {
+        let mut views = two(Returning::Retake);
+        let [alpha, beta] = views.viewing();
+        views.monitor.act_for(
+            views.holders[1],
+            Action::Choose(Choice::Select(alpha.clone())),
+            now(),
+            &views.views,
+        );
+        assert_eq!(views.monitor.selected_for(views.holders[0]), Some(&alpha));
+        views.needs_attention(&beta, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+    }
+
     /// WTOAST-02 (Library): a monitor that selects nothing by itself shows
     /// its user nothing by itself either: nothing waits for the holder it
     /// starts with.

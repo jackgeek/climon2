@@ -516,6 +516,8 @@ The parts:
 | `src/pasted.rs` | What a session is typed for a pasted text. |
 | `src/parts.rs` | A text that comes in parts: which part may come next, how much is held, and what is acknowledged. |
 | `src/typed.rs` | The layout of a binary message from a web view: keys or a mouse report, for one `show`. |
+| `src/library/toasts.rs` | The toast of each web view: what the library's one queue has it show, its number, its words and what is left of its time. See [Toasts](#toasts). |
+| `src/showing/toasts.rs`, `src/views/toasts.rs` | What a web view says of its toast, from its connection to the library's thread. |
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
 | `src/setup.rs` | The `setup` message, from the configuration, and whether notifications are offered. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
@@ -970,6 +972,8 @@ are one set for every web view. The steps for one change:
 2. The choice holds from then on, whether or not it is saved.
 3. If it changes anything, or was not saved before, the file is replaced
    through `climon2_monitor::saved`, as the TUI's preferences file is.
+   When it cannot be saved, the web view that asked is shown a
+   [toast](#toasts) that says why.
 4. The web view gets the `result`, then every web view the new `preferences`,
    made from the newest state as the other state messages are.
 
@@ -1447,8 +1451,9 @@ What it promises:
   meanwhile is not sent either: nothing is kept for later.
 - The page says each of these in one line over the bottom of the session, for
   3 seconds. It also says there that the web monitor refused a paste, or that
-  the session could not take some of the input. The page's toasts will take
-  the line's place.
+  the session could not take some of the input. This line is no
+  [toast](#toasts): it answers what the user just did, in that web view alone
+  and at once, and waits for nothing.
 - The mouse is reported as the program asked, and not when it did not. A drag
   with Shift selects text, on every platform, and the program is told nothing
   of it.
@@ -1516,10 +1521,10 @@ What a ticket that puts something over the session does:
 
 - **A panel** covers the session by being a panel of `layout.ts`. It needs
   nothing more.
-- **Something small over the cells**, such as a toast
-  ([#1399](https://github.com/jackgeek/climon2/issues/1399)), joins `over` in
-  `web-view.ts` beside `said.shown`, and calls `says` when it comes and when it
-  goes. What the page says of a paste (`said.ts`) does so.
+- **Something small over the cells** joins `over` in `web-view.ts` beside
+  `said.shown` and `toasts.shown`, and calls `says` when it comes and when it
+  goes. What the page says of a paste (`said.ts`) and a [toast](#toasts)
+  (`toasts.ts`) do so.
 - **The lost-connection bar** ([A lost connection](#a-lost-connection)) needs
   nothing. While it shows, no report and no request can go, and the web
   monitor counts a web view that is away as covering its session. If a later
@@ -1709,11 +1714,8 @@ What it promises:
   drawers are hidden are [web view preferences](#preferences). A choice shows
   at once, before the web monitor answers.
 - **A choice that could not be saved holds.** The web view that made it, and
-  no other, says `Could not save preferences:` and why for three seconds,
-  over the bottom of the session
-  ([#1346](https://github.com/jackgeek/climon2/issues/1346)). The toasts of
-  [#1399](https://github.com/jackgeek/climon2/issues/1399) take that line's
-  place.
+  no other, says `Could not save preferences:` and why in a
+  [toast](#toasts).
 
 The sidebar's Collapse button calls `Layout.collapse()` in
 `page/src/layout.ts`. No command of the monitor library does this yet. One
@@ -2012,8 +2014,8 @@ What it does not do yet:
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 - What the page says of what was just done lies over an open panel, at the
   foot of the session's room. On a phone that is in the upper part of a
-  sheet. Toasts take its place
-  ([#1399](https://github.com/jackgeek/climon2/issues/1399)).
+  sheet. A [toast](#toasts) moves clear of the panel's controls, and this
+  line does not.
 
 ### Paired browsers in Settings
 
@@ -2222,8 +2224,7 @@ How a later part of the page joins:
   button, such as a row, asks `Page.choose`, which throws it away and
   flashes the bar.
 - **What it shows of the web monitor's state** is dimmed under
-  `#view.stale` in `lost.css`. A toast is dimmed as what the page said is
-  now ([#1399](https://github.com/jackgeek/climon2/issues/1399)).
+  `#view.stale` in `lost.css`, as a [toast](#toasts) is.
 - **A draft stays.** The composer's text and an unsaved annotation are not
   the connection's, and a loss does not empty them
   ([#1375](https://github.com/jackgeek/climon2/issues/1375),
@@ -2238,6 +2239,74 @@ What it does not do yet:
 - A mouse report is thrown away without a flash.
 - In the phone layout the bar covers the top three rows or so of a live
   session, and about seven once it says more.
+
+### Toasts
+
+A [toast](../../GLOSSARY.md#status-and-attention) is a brief message at the
+top of the page, for three seconds
+([#1399](https://github.com/jackgeek/climon2/issues/1399); resolutions
+[#1137](https://github.com/jackgeek/climon2/issues/1137),
+[#1139](https://github.com/jackgeek/climon2/issues/1139) and
+[#1141](https://github.com/jackgeek/climon2/issues/1141)). The monitor
+library has the one queue and every rule of it
+([Toasts in several views](../climon2-monitor/README.md#toasts-in-several-views)). The web monitor
+tells each web view which toast to show now, and holds no second queue.
+
+What it promises:
+
+- **One toast at a time, the same in every web view.** The queue holds three,
+  the one that shows among them, and then one
+  `More events occurred. Check sessions list`.
+- **Three seconds from when a web view first shows it whole.** The web
+  monitor counts them, on its own clock.
+- **A web view with no room delays nobody.** It says so, and may show what is
+  left of the toast once it has room. If no web view has room, the toast goes
+  back to the queue and shows for its whole time later.
+- **A dismissal removes the toast in every web view.** It acknowledges
+  nothing. A tap also goes to the toast's session, as choosing it in the
+  sessions list does: panels close and a confirmation is cancelled. The dialog
+  of a pairing stays. If the session is gone, the sessions list opens.
+- **It covers no control.** On a phone it is at the top of the page, and in
+  the wide layout at the top right of the session. Where that would cover a
+  button, a field, a confirmation, the lost-connection bar or what a pointer
+  is pressed on, it goes to the nearest clear place, and with none it waits.
+- **It takes no drag** that began beside it, such as a selection in the
+  session.
+- **It keeps its session from being viewed** while it shows
+  ([When a session is viewed](#when-a-session-is-viewed)).
+- **A screen reader says each toast once.** `Needs attention` interrupts what
+  it is saying, and the others wait. A toast is no `Tab` stop and never takes
+  the keyboard: the sessions list is the keyboard's way to a session that
+  needs attention.
+- **Nothing is shown late.** A web view that connects, or comes back, is told
+  of no toast from before. Once the connection is lost no other toast shows,
+  and the one that shows goes when its time is over by the page's own clock.
+- **The machine is a chip** beside the words, and comes from the relay's name
+  as this web monitor remembers it, never from what a session says.
+
+In `page/src/`, `toasts.ts` decides what is shown and what is answered,
+`placing.ts` where it goes, and `toast-box.ts` finds what it may not cover
+and draws it. The styles are in `toasts.css`.
+
+How a later part joins:
+
+- **A new kind** is a word in `word` of `src/library/toasts.rs`, a colour in
+  `toasts.css`, and an entry in `urgent` of `toasts.ts` if it interrupts.
+- **A confirmation** that must be clear as a whole joins `WHOLE` in
+  `toast-box.ts`. Every button and field is found by itself.
+- **The machine** that the library's toasts come to name replaces `machine`
+  in `src/library/toasts.rs`
+  ([#1408](https://github.com/jackgeek/climon2/issues/1408)), and a tap on a
+  link's toast opens the links dialog from `goes` in `web-view.ts`.
+
+What it does not do yet:
+
+- The attention jump comes with the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+- A toast that lost its place in every web view is said again when it comes
+  back, for it shows for its whole time anew.
+- News that comes while no web view is connected is told in no toast later.
+  The session's status in the sessions list says it.
 
 ### Emptying the page
 
@@ -2279,6 +2348,7 @@ that the web monitor told, and what removes it:
 | The session's picture and its history, and what the terminal read last | The terminal, in `emulator.ts` | The terminal is discarded, with its part of the document, and another is made that holds nothing. It is not reset. |
 | The banner of a history, and the notes over the session | `history-pane.ts`, `history.ts` | They are taken out of the document and made anew. |
 | The line that says what the page just did | `said.ts` | Cleared. |
+| The toast, and one that waits for room | `toasts.ts`, `toast-box.ts` | Dropped when its time is over after the loss, which is long before the ten minutes, and one that waits at the loss. A page that is left drops it at once. |
 | The sidebar, the header, the strip, the large list with its search, the take control screen, the session that is too large, the confirmation of a Delete | `view.ts` and its parts | The view's `close`, which draws them with nothing and closes every panel. |
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
@@ -2322,10 +2392,6 @@ How a later part of the page joins:
   the view and discarded by the view's `close`. Then the ten minutes, a
   browser that is signed out and a page that is left all reach it. A part
   that is made once, outside both, is never emptied.
-- **Toasts** ([#1399](https://github.com/jackgeek/climon2/issues/1399)) are
-  such a part. A toast names a session, so every toast that is shown or
-  waits goes at the ten minutes, with its timers, and none is left in the
-  document. `tests/emptied.spec.ts` gets a part for them.
 - **A draft** ([#1398](https://github.com/jackgeek/climon2/issues/1398),
   [#1407](https://github.com/jackgeek/climon2/issues/1407)) is kept beside
   the page's identifier in `web-view.ts`, outside `made`, so that `empty`
@@ -3227,9 +3293,19 @@ The licences of the packages, the font and the icons are in
   sent, a preference included. After it the page connects again by itself. Not
   held yet, because the parts are not built: a tap on a key of the key row
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)), copying an open
-  snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)) and toasts. `page/tests/loss.test.ts`,
+  snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)). `page/tests/loss.test.ts`,
   `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
   page's side without a browser.
+- `crates/climon2-e2e/browser/tests/toasts.spec.ts` holds the Page layer of
+  WTOAST-01 and WTOAST-02 in the three browsers. With a real web monitor, five
+  sessions ask for attention with two web views open: one toast is dismissed,
+  one tapped and one viewed, and the overflow's shows for its three seconds.
+  Pages that a test feeds show a toast in both layouts over the session, over
+  the sessions list and Settings, beside a confirmation, where one leaves no
+  room, under a pressed pointer and under the lost-connection bar. What lies
+  under the toast is read from the browser. No screen reader is run: the test
+  reads the lines that one is told. `page/tests/toasts.test.ts` and
+  `page/tests/placing.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/emptied.spec.ts` holds the Page layer of
   WLOSS-05 in Chromium. With a real web monitor and session, a browser that
   is offline keeps everything a second before the ten minutes and nothing at
@@ -3353,8 +3429,8 @@ The licences of the packages, the font and the icons are in
   the session that ends the sidebar's focus does not reach the program. On the
   take control screen no focus, browsing, panel or typing asks for anything.
   A page that a test feeds asks for nothing when its session is deleted.
-  A real toast comes with
-  [#1399](https://github.com/jackgeek/climon2/issues/1399). A deletion by the
+  A real toast of another session, and one of the session itself, each keep it
+  from being viewed too. A deletion by the
   page is WSEL-11's (`browser/tests/delete.spec.ts`).
   `page/tests/viewing.test.ts` and `page/tests/said.test.ts` hold the same in
   the page's logic.

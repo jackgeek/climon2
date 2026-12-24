@@ -15,7 +15,7 @@ import { pastes } from "../input-method";
 import { signedIn } from "../pairing";
 import { PANELS, SETTINGS } from "../panels";
 import { PHONE } from "../phone";
-import type { Program } from "../program";
+import { Program } from "../program";
 import { resizeWindow, settles } from "../room";
 import { wheel } from "../scrolling";
 import { shown } from "../shown";
@@ -78,13 +78,32 @@ class Viewed {
     await expect(page.locator("#take-control")).toBeHidden();
   }
 
+  /** The toast that shows is dismissed, which acknowledges nothing. */
+  async dismisses(): Promise<void> {
+    const { page, frames, program } = this;
+    const before = frames.states[program.session];
+    const text = await page.locator("#toast-rest").textContent();
+    await page.locator("#toast-dismiss").click();
+    await expect(page.locator("#toast-rest")).not.toHaveText(text as string);
+    expect(frames.states[program.session]).toBe(before);
+  }
+
   /** What `leaves` does keeps the session from being viewed, and it is viewed again after `comes`, which `acknowledges` its attention or not. */
   async without(leaves: () => Promise<unknown>, comes: () => Promise<unknown>, acknowledges: boolean): Promise<void> {
     await leaves();
     await this.gets(UNFOCUSED);
     await this.raises();
+    // The attention has a toast, which would be in the way of the session too.
+    // A page that cannot be seen shows it once it can.
+    const seen = this.frames.visible;
+    if (seen) {
+      await this.dismisses();
+    }
     const before = this.frames.requests.length;
     await comes();
+    if (!seen) {
+      await this.dismisses();
+    }
     await this.gets(FOCUSED);
     await this.stands(acknowledges ? "acknowledged" : "needs_attention");
     const sent = acknowledges ? ["session_acknowledge"] : [];
@@ -97,6 +116,7 @@ class Viewed {
     await page.keyboard.press("Control+s");
     await this.gets(UNFOCUSED);
     await this.raises();
+    await this.dismisses();
     const [requests, pictures] = [frames.requests.length, frames.shows.length];
     await page.keyboard.press("Control+s");
     await expect(page.locator("#sidebar")).toBeHidden();
@@ -190,6 +210,20 @@ test("WSEL-07: a panel, the sidebar, a hidden tab, scrolling back and a notice e
       await expect(said).toBeHidden();
     };
     await viewed.without(pastesTooMuch, waits, false);
+  });
+  await test.step("a toast over the cells", async () => {
+    const other = await Program.start(web, "Quartz", used);
+    const raises = async () => {
+      await other.writes("\x1b]7501;state=idle\x1b\\");
+      await expect(page.locator("#toast-rest")).toHaveText("Quartz");
+    };
+    // Dismissed, it leaves the place to the toast of the session itself, whose three seconds pass.
+    const waits = async () => {
+      await expect(page.locator("#toast-rest")).toHaveText("Fixture");
+      await clocks.advance(3000);
+      await expect(page.locator("#toast")).toBeHidden();
+    };
+    await viewed.without(raises, waits, false);
   });
 });
 

@@ -79,6 +79,7 @@ test("a state message is told, a ping is answered and a pong is not", () => {
     "browsers",
     "pairing",
     "notice",
+    "toast",
   ];
   for (const type of told) {
     wire.hears(JSON.stringify({ type }));
