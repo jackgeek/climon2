@@ -32,19 +32,24 @@ function parts() {
     },
   });
   const bar = { hidden: true, classList: names() };
-  const view = { classList: names() };
-  return { bar, view, says: text("says"), at: text("at"), written };
+  const view = { hidden: true, classList: names() };
+  const [trying, more] = [{ hidden: true }, { hidden: true }];
+  const set: string[] = [];
+  const retry = { setAttribute: (name: string, value: string) => void set.push(`${name}=${value}`) };
+  return { bar, view, says: text("says"), at: text("at"), trying, more, retry, set, written };
 }
 
 const LOST = { says: "The web monitor was stopped", heard: new Date(2030, 0, 1, 9, 5, 7).getTime() };
 
 test("wloss_02: the bar shows what is lost and the last update's time, and marks the view stale", () => {
-  const { bar, view, says, at, written } = parts();
-  const drawn = new Bar(bar, says, at, view);
+  const all = parts();
+  const { bar, view, says, at, written } = all;
+  const drawn = new Bar(all);
   expect(bar.hidden).toBe(true);
   expect([...view.classList.held]).toEqual([]);
   drawn.show(LOST);
   expect(bar.hidden).toBe(false);
+  expect(view.hidden).toBe(false);
   expect(says.textContent).toBe("The web monitor was stopped");
   expect(at.textContent).toBe("last update 09:05:07");
   expect([...view.classList.held]).toEqual(["stale"]);
@@ -53,8 +58,9 @@ test("wloss_02: the bar shows what is lost and the last update's time, and marks
 
 test("wloss_03: the bar flashes for a moment each time something is thrown away, and says nothing anew", () => {
   expect(FLASH).toBe(600);
-  const { bar, view, says, at, written } = parts();
-  const drawn = new Bar(bar, says, at, view);
+  const all = parts();
+  const { bar, view, says, at, written } = all;
+  const drawn = new Bar(all);
   drawn.show(LOST);
   written.length = 0;
   drawn.flash();
@@ -72,8 +78,9 @@ test("wloss_03: the bar flashes for a moment each time something is thrown away,
 });
 
 test("a bar that is cleared shows nothing, marks nothing and flashes no more", () => {
-  const { bar, view, says, at } = parts();
-  const drawn = new Bar(bar, says, at, view);
+  const all = parts();
+  const { bar, view, says, at } = all;
+  const drawn = new Bar(all);
   drawn.show(LOST);
   drawn.flash();
   drawn.clear();
@@ -86,4 +93,41 @@ test("a bar that is cleared shows nothing, marks nothing and flashes no more", (
   bar.classList.add("flash");
   jest.advanceTimersByTime(600);
   expect([...bar.classList.held]).toEqual(["flash"]);
+});
+
+test("wloss_06: words that stay as they are are not written again, and another reason is", () => {
+  const all = parts();
+  const drawn = new Bar(all);
+  drawn.show(LOST);
+  all.written.length = 0;
+  drawn.show({ ...LOST });
+  expect(all.written).toEqual([]);
+  drawn.show({ ...LOST, says: "The web monitor is restarting" });
+  expect(all.written).toEqual(["says: The web monitor is restarting"]);
+});
+
+test("a page that was never told anything names no time", () => {
+  const all = parts();
+  new Bar(all).show({ says: "Connection lost. Reconnecting...", heard: undefined });
+  expect(all.at.textContent).toBe("");
+  expect(all.says.textContent).toBe("Connection lost. Reconnecting...");
+});
+
+test("wloss_06, wloss_09: the bar says when an attempt is under way, and more once the page is stuck, and writes no words for it", () => {
+  const all = parts();
+  const { trying, more, set, written } = all;
+  const drawn = new Bar(all);
+  drawn.show(LOST);
+  written.length = 0;
+  drawn.tries({ now: true, stuck: false });
+  expect([trying.hidden, more.hidden]).toEqual([false, true]);
+  drawn.tries({ now: false, stuck: true });
+  expect([trying.hidden, more.hidden]).toEqual([true, false]);
+  // Retry now can be pressed while the page waits for its next attempt.
+  expect(set).toEqual(["aria-disabled=true", "aria-disabled=false"]);
+  expect(written).toEqual([]);
+  drawn.tries({ now: true, stuck: true });
+  drawn.clear();
+  expect([trying.hidden, more.hidden]).toEqual([true, true]);
+  expect(set.at(-1)).toBe("aria-disabled=false");
 });

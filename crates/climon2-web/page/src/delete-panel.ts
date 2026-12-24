@@ -68,6 +68,11 @@ export class DeletePanel {
     return open && asked !== undefined;
   }
 
+  /** Another connection is there: no Delete that the one before was asked for is answered any more. */
+  renews(): void {
+    this.deletion.renews();
+  }
+
   /** The web monitor answered a request. What the user is told, if that was a Delete that it refused. */
   answered(result: Result): string | undefined {
     return this.deletion.answered(result);

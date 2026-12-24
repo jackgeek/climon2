@@ -54,10 +54,14 @@ export type Around = {
   close(): void;
 };
 
-/** The controls of `dialog` that Tab reaches, in their order. */
+/** The controls that Tab reaches while `dialog` is on top, in their order: its own, and those of the lost-connection bar that lies over it. */
 function stops(dialog: HTMLElement): HTMLElement[] {
-  return [...dialog.querySelectorAll<HTMLElement>(CONTROLS)].filter(
-    (one) => one.tabIndex >= 0 && !one.matches(":disabled") && one.getClientRects().length > 0,
+  return [...document.querySelectorAll<HTMLElement>(CONTROLS)].filter(
+    (one) =>
+      (dialog.contains(one) || element("lost").contains(one)) &&
+      one.tabIndex >= 0 &&
+      !one.matches(":disabled") &&
+      one.getClientRects().length > 0,
   );
 }
 

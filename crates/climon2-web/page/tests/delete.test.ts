@@ -133,3 +133,15 @@ test("a row's Delete is one of the web monitor's three words", () => {
   const { deletion } = made();
   expect(offers.map((offer) => deletion.opens(row("1", { delete: offer })))).toEqual([true, true, false]);
 });
+
+test("a Delete that a lost connection did not answer is no request of the next one", () => {
+  const { deletion } = made();
+  deletion.opens(row("1"));
+  deletion.confirms();
+  deletion.renews();
+  expect(deletion.answered(result(1, "conflict"))).toBeUndefined();
+  // A confirmation that is open stays, for its user to confirm.
+  deletion.opens(row("2"));
+  deletion.renews();
+  expect(deletion.asks([row("2")])).toBeDefined();
+});

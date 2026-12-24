@@ -59,7 +59,7 @@
 <!-- The web view. The icons are Fluent UI System Icons, whose licence heads
 the script. A button of the toolbar is disabled until the ticket that gives it
 its panel. -->
-<div id="view" hidden>
+<div id="view" class="empty" hidden>
 <nav id="sidebar" aria-label="Sessions">
 <div class="heading">
 <span class="name">c2</span>
@@ -100,10 +100,16 @@ its panel. -->
 <p id="said" role="status"></p>
 <!-- The lost-connection bar. It lies over everything of the web view, also
 over a panel. The script writes its words once, when the connection is lost. -->
-<div id="lost" role="alert" hidden>
+<div id="lost" role="alert" aria-atomic="false" hidden>
 <span id="lost-mark" aria-hidden="true"></span>
 <p id="lost-says"></p>
 <p id="lost-at"></p>
+<p id="lost-trying" aria-live="off" hidden>Trying…</p>
+<button type="button" id="lost-retry">Retry now</button>
+<div id="lost-more" hidden>
+<p>Still trying. If you reach the web monitor through a tunnel, reloading may ask you to sign in again.</p>
+<button type="button" id="lost-reload">Reload</button>
+</div>
 </div>
 <!-- The status strip of the phone layout. The script makes the status items
 of both layouts. A tap on the label opens nothing until #1406. -->

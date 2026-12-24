@@ -55,3 +55,17 @@ test("WPREF-03: the web view that made a choice is told why it was not saved, on
   expect(mine.now).toMatchObject({ sidebar: "closed", drawers_hidden: true });
   expect(asked().length).toBe(2);
 });
+
+test("wloss_03: what was chosen on a lost connection gives way to what the next one tells", () => {
+  const { choices: mine, asked } = choices();
+  mine.choose("sidebar", "closed");
+  mine.choose("font_size_wide", 20);
+  asked();
+  mine.renews(preferences({ sidebar_width: 400 }));
+  expect(mine.now).toMatchObject({ sidebar: "expanded", font_size_wide: 13, sidebar_width: 400 });
+  // An answer on the new connection is to a request of its own, though it
+  // may have the number of an older one.
+  mine.answered({ type: "result", id: 1, error: null });
+  expect(mine.now.sidebar).toBe("expanded");
+  expect(asked()).toEqual([]);
+});
