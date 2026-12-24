@@ -250,7 +250,11 @@ fn wsel_11_a_disconnected_session_is_deleted_once_its_daemon_is_reached() {
     later.lists(&alpha, "delete", &json!("pending"));
     between.mends();
     later.unlists(&alpha);
-    assert_eq!(order(&later), [beta.clone()], "no other was deleted");
+    assert_eq!(
+        order(&later),
+        std::slice::from_ref(&beta),
+        "no other was deleted"
+    );
     assert_eq!(later.listed[&beta]["delete"], "terminate");
     assert_eq!(listed(&package), [beta]);
     assert_eq!(got(&package, "Beta"), "");
