@@ -10,7 +10,7 @@
 //! ask, and what they are told and draw, crosses between the threads on
 //! the board's lines ([`crate::showing`]).
 use crate::{
-    board::{Board, Row, Shown, fitted},
+    board::{Board, REASON_MOST, Row, Shown, fitted, within},
     deleting::Offered,
     push::{Notifier, Sighting, Standing},
     showing::Exchange,
@@ -183,6 +183,8 @@ struct Listed {
     view: View,
     detail: Detail,
     offer: Option<Offer>,
+    /// Why its latest Delete came to nothing, if it did.
+    undeleted: Option<String>,
     /// Why its annotations cannot be changed now, if they cannot.
     read_only: Option<String>,
 }
@@ -202,6 +204,7 @@ impl Seen {
             let offer = monitor.offer(&view.id);
             let annotatable = monitor.annotatable(&view.id);
             Some(Listed {
+                undeleted: monitor.undeleted(&view.id).map(str::to_owned),
                 read_only: annotatable.err().map(|why| why.to_string()),
                 view,
                 detail,
@@ -278,6 +281,7 @@ impl Listed {
             "delete": offered(self.offer),
             // One source for the words of every monitor: the library's.
             "delete_label": self.offer.map(Offer::label),
+            "delete_error": self.undeleted.as_deref().map(|why| within(why, REASON_MOST)),
             "annotate": self.read_only,
         });
         Row {
@@ -567,6 +571,7 @@ pub(crate) mod tests {
                 changed: UNIX_EPOCH + Duration::from_micros(1_797_498_720_123_900),
             },
             offer: Some(Offer::TerminateAndRemove),
+            undeleted: None,
             read_only: None,
         }
     }
@@ -581,6 +586,7 @@ pub(crate) mod tests {
         row.detail.needs_attention = false;
         row.detail.order = 6;
         row.offer = None;
+        row.undeleted = Some("Termination not confirmed: lost".to_owned());
         row.read_only = Some("Not connected".to_owned());
         row
     }
@@ -602,7 +608,8 @@ pub(crate) mod tests {
                 "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
                 "order": 0, "history": false, "copy": null,
                 "delete": "terminate",
-                "delete_label": "Terminate and remove", "annotate": null,
+                "delete_label": "Terminate and remove", "delete_error": null,
+                "annotate": null,
             })
         );
         assert_eq!(
@@ -613,7 +620,7 @@ pub(crate) mod tests {
                 "state": "disconnected", "letter": "D", "status": "Disconnected",
                 "changed": 1_797_498_720_123_u64, "order": 6,
                 "history": false, "copy": null, "delete": "pending",
-                "delete_label": null,
+                "delete_label": null, "delete_error": "Termination not confirmed: lost",
                 "annotate": "Not connected",
             })
         );
@@ -677,6 +684,7 @@ pub(crate) mod tests {
         let relay = library::PublicKey::from_bytes([1; 32]);
         row.view.id = SessionAt::remote(relay, id());
         row.view.machine = Some("\"".repeat(64));
+        row.undeleted = Some("\"".repeat(100_000));
         row.read_only = Some(library::annotations::ReadOnly::Unsupported.to_string());
         let sent = row.row().json;
         assert!(
@@ -685,7 +693,7 @@ pub(crate) mod tests {
             sent.len()
         );
         let sent: Value = serde_json::from_str(&sent).unwrap();
-        for text in ["title", "command"] {
+        for text in ["title", "command", "delete_error"] {
             assert!(sent[text].as_str().unwrap().ends_with('…'), "{text}");
         }
     }
