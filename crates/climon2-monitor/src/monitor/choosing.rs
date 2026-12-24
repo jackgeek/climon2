@@ -86,6 +86,21 @@ impl Monitor {
         self.resize(consumer);
     }
 
+    /// `holder` opens on `id`, where its user left off (#1370; #1137).
+    /// Between the views it is a choice: a connected session another view
+    /// holds is taken from that view ([`Monitor::take`]). Towards every
+    /// other client it is an automatic return: one this monitor does not
+    /// control is only asked for by its control period
+    /// ([`Monitor::retake`]), so nobody loses it who took it since. Like
+    /// that return it acknowledges nothing.
+    pub(super) fn reopen(&mut self, holder: HolderId, id: &SessionAt, consumer: &dyn Consumer) {
+        if self.registry.kind(id).is_some() && self.take(holder, id) {
+            self.chosen(holder);
+            self.retake(id);
+        }
+        self.resize(consumer);
+    }
+
     /// Takes `id` back by the control period it was last shown under, if
     /// there is one ([`Terminal::back`]). A remote session is retaken as
     /// a local one where its client opened with `yield-v1`, which a hub

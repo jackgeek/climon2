@@ -15,6 +15,7 @@ import { draw, enter } from "./list";
 import type { Report, Row, Selection, Setup } from "./messages";
 import type { Panel } from "./panels";
 import { lines } from "./rows";
+import { settings } from "./settings";
 import { Sheet } from "./sheet";
 import { Spot } from "./spot";
 import { Strip } from "./strip";
@@ -73,23 +74,44 @@ export class View {
   );
   private readonly items: Items;
   private readonly strip: Strip;
+  /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
+  private awaited = false;
 
   constructor(
     private readonly layout: Layout,
     private readonly choices: Choices,
     private readonly page: Page,
     private told: Readonly<Told>,
-    { wide_from_px, header_items, strip_items }: Setup,
+    setup: Setup,
   ) {
-    this.wide = matchMedia(`(min-width: ${wide_from_px}px)`);
-    this.items = this.headed(header_items ?? HEADER);
-    this.strip = new Strip((by) => this.swiped(by), strip_items, this.heard.signal);
+    this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
+    this.items = this.headed(setup.header_items ?? HEADER);
+    this.strip = new Strip((by) => this.swiped(by), setup.strip_items, this.heard.signal);
+    settings(setup);
     this.take = new TakeControl((session) => page.take(session));
     this.hears();
     this.hearsWindow();
     this.fits();
     layout.arranged(this.wide.matches, this.touch.matches);
     this.draw();
+    if (told.selection?.session === null) {
+      this.goes(layout.begins(this.spot));
+    }
+    this.selected();
+  }
+
+  /** The web monitor told the selection. */
+  selected(): void {
+    if (this.told.selection?.session) {
+      this.moved(this.layout.arrived(document.activeElement === document.body));
+    }
+  }
+
+  /** The terminal is on the page: it gets the keyboard now, if that went to the session before. */
+  ready(): void {
+    if (this.awaited) {
+      this.page.focus();
+    }
   }
 
   /**
@@ -123,6 +145,7 @@ export class View {
     }
     this.told = { ...this.told, rows: undefined, selection: undefined, back: false, incomplete: null };
     this.draw();
+    settings(undefined);
     element("view").hidden = true;
   }
 
@@ -154,7 +177,7 @@ export class View {
   /** Draws everything as it is now. */
   draw(): void {
     const { layout } = this;
-    const { panel, shown, sidebar, wide } = layout;
+    const { panels, shown, sidebar, wide } = layout;
     const collapsed = sidebar === "collapsed";
     element("view").hidden = false;
     element("view").classList.toggle("phone", !wide);
@@ -175,7 +198,7 @@ export class View {
     // no button for a keyboard that a device has by itself.
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
-    this.sheet.draw(layout.panels.open, !wide);
+    this.sheet.draw(panels.open, !wide);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
@@ -185,7 +208,7 @@ export class View {
       lines,
       refuge: element("sessions"),
     });
-    if (panel) {
+    if (panels.has("sessions")) {
       this.list.told(this.rows, selected);
     } else {
       this.list.close();
@@ -221,6 +244,7 @@ export class View {
   /** The layout changed, and the keyboard goes to `place`, if it moves. */
   private moved(place?: Place | Spot): void {
     this.draw();
+    this.awaited = place ? place === "session" : this.awaited;
     if (place instanceof Spot) {
       place.focus();
     } else if (place === "session") {
@@ -240,9 +264,18 @@ export class View {
     const { layout } = this;
     const focused = document.activeElement;
     layout.arranged(this.wide.matches, this.touch.matches);
-    this.draw();
+    this.sizes();
     const lost = focused?.getClientRects().length === 0;
     this.moved(lost ? (layout.panel ? "panel" : layout.home) : undefined);
+  }
+
+  /** Draws the page at its new size, with the chosen tab in sight. */
+  private sizes(): void {
+    this.fits();
+    this.draw();
+    if (this.layout.panel) {
+      this.sheet.sees(this.layout.panel);
+    }
   }
 
   /** Keeps the view above an on-screen keyboard. */
@@ -258,14 +291,7 @@ export class View {
     for (const query of [this.wide, this.touch]) {
       query.addEventListener("change", () => this.arranges(), { signal });
     }
-    window.addEventListener(
-      "resize",
-      () => {
-        this.fits();
-        this.draw();
-      },
-      { signal },
-    );
+    window.addEventListener("resize", () => this.sizes(), { signal });
     window.visualViewport?.addEventListener("resize", () => this.fits(), { signal });
     window.visualViewport?.addEventListener("scroll", () => this.fits(), { signal });
   }
@@ -350,6 +376,9 @@ export class View {
     for (const way of ["open-list", "strip-sessions", "key-sessions"]) {
       element(way).addEventListener("click", () => this.opens("sessions"), { signal });
     }
+    for (const way of ["settings", "key-settings"]) {
+      element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
+    }
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);
   }
@@ -361,9 +390,9 @@ export class View {
     }
   }
 
-  /** A command had the keyboard go to `place`. A sheet that it opened has a new search. */
+  /** A command had the keyboard go to `place`. A sessions list that it opened has a new search. */
   private goes(place?: Place): void {
-    if (place === "panel") {
+    if (place === "panel" && this.layout.panels.has("sessions")) {
       this.draw();
       this.list.open(this.rows, this.told.selection?.session ?? null);
     }

@@ -5,8 +5,9 @@
 //! session.
 //!
 //! Only what the user does on purpose takes a session from another view:
-//! choosing it, the attention jump and taking control
-//! ([`Monitor::take`]). An automatic return, a selection that falls to it
+//! choosing it, the attention jump, taking control, and opening a view
+//! that goes to it ([`Monitor::take`]). That last one takes it from no
+//! other client ([`Monitor::reopen`]). An automatic return, a selection that falls to it
 //! and initial selection never do ([`Monitor::show`]).
 //!
 //! The monitor stays one client of the session. So a session it controls
@@ -507,5 +508,85 @@ mod tests {
         assert_eq!(asked(&mut two), []);
         assert_eq!(shows(&two, 0), "content, Controlling");
         assert_eq!(two.monitor.held_elsewhere(two.holders[0], &alpha), None);
+    }
+
+    /// #1370; #239, items 5 and 9; WSEL-03: a view opens on the session
+    /// that another view holds. It is taken from that view as by a choice:
+    /// with no new control period, at the new view's size, and the view
+    /// that lost it shows the placeholder.
+    #[test]
+    fn a_view_that_opens_on_a_session_takes_it_from_the_view_that_holds_it() {
+        let mut two = two(Returning::Retake);
+        let [alpha, beta] = two.showing();
+        let held = authority(4);
+        two.reopens(1, &alpha);
+        assert_eq!(
+            asked(&mut two),
+            [
+                (beta, Request::Yield),
+                (alpha.clone(), Request::Resize(held, LARGE)),
+            ]
+        );
+        assert_eq!(two.monitor.authority_for(two.holders[1]), Some(held));
+        assert_eq!(shows(&two, 0), "TakenOver, Not controlling");
+        assert_eq!(shows(&two, 1), "content, Controlling");
+        two.act(1, typed(b"mine"));
+        let input = Request::Input(held, b"mine".to_vec());
+        assert_eq!(asked(&mut two), [(alpha, input)]);
+    }
+
+    /// #1370; #1137; WSEL-03: another client controls the session, whether
+    /// another view has it selected still or none has. A view that opens on
+    /// it shows the placeholder, and control is never asked for afresh: at
+    /// most the session daemon is asked for the control period this monitor
+    /// held, which it gives only when nobody controlled the session since.
+    #[test]
+    fn a_view_that_opens_on_a_session_takes_it_from_no_other_client() {
+        for held in [true, false] {
+            let mut two = two(Returning::Retake);
+            let [alpha, beta] = two.showing();
+            two.hears(&alpha, Presentation::Revoked(Revocation::Takeover));
+            if !held {
+                two.monitor.part(two.holders[0]);
+            }
+            two.frame();
+            two.asked();
+            two.reopens(1, &alpha);
+            assert_eq!(asked(&mut two), [(beta, Request::Yield)], "{held}");
+            assert_eq!(two.selected(1), Some(&alpha));
+            assert!(shows(&two, 1).ends_with(", Not controlling"), "{held}");
+            assert_eq!(two.monitor.authority_for(two.holders[1]), None);
+        }
+    }
+
+    /// #1370; ADR 0019: nobody holds the session any more, and this monitor
+    /// yielded it. A view that opens on it takes it back by the control
+    /// period it was shown under, as an automatic return does. A session
+    /// that this monitor never held is only selected. One with no row is no
+    /// session to open on: the view keeps what it has.
+    #[test]
+    fn a_view_that_opens_on_a_session_nobody_holds_retakes_it() {
+        let mut two = two(Returning::Retake);
+        let [alpha, beta] = two.showing();
+        let gamma = discovered(&mut two.monitor, 3);
+        two.monitor.part(two.holders[0]);
+        two.accepted(&alpha, Request::Yield);
+        two.asked();
+        two.reopens(1, &alpha);
+        assert_eq!(
+            asked(&mut two),
+            [(beta, Request::Yield), (alpha.clone(), Request::Retake(4))]
+        );
+        two.controls(&alpha, 5, "back");
+        assert_eq!(shows(&two, 1), "content, Controlling");
+        two.asked();
+
+        two.reopens(1, &choosing::tests::local(9));
+        assert_eq!(asked(&mut two), []);
+        assert_eq!(two.selected(1), Some(&alpha));
+
+        two.reopens(1, &gamma);
+        assert_eq!(asked(&mut two), [(alpha, Request::Yield)]);
+        assert_eq!(shows(&two, 1), "NotControlled, Not controlling");
     }
 }

@@ -9,9 +9,11 @@ it presents its session. See the
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)). The web monitor
 checks every field and answers with the state messages. Its `report` is
 acted on as every [`report`](report.md) is
-([#1339](https://github.com/jackgeek/climon2/issues/1339)). `opened`,
-`session` and `notification` are not acted on yet: a web view shows a session
-only once its user selects one.**
+([#1339](https://github.com/jackgeek/climon2/issues/1339)). An `opened`
+that is `user` is acted on
+([#1370](https://github.com/jackgeek/climon2/issues/1370)). The other two,
+`session` and `notification` are not acted on yet: such a web view shows a
+session only once its user selects one.**
 
 ## The web view sends
 
@@ -56,8 +58,13 @@ From then on it sends one of them again only when it changes.
   out of range, and a binary message.
 - A first message that is `hello` instead of `sign_in` is an answer to the
   challenge that signs nobody in: it gets code 4003.
-- The answers do not show that anything else was done. In particular, the web
-  monitor takes control of no session because of a `hello` yet.
+- When `opened` is `user`, the web view goes to the session that its paired
+  browser showed last, as [Hello](README.md#hello) says. That comes after the
+  answers: a second [`selection`](selection.md) that names the session, and a
+  [`show`](show.md) once this web view has it. There is no `result`, because
+  the web view made no request.
+- With no session to go to, the first `selection` stays, whose `session` is
+  null, and no error is sent. The page then shows its sessions list.
 
 ## Example
 
@@ -71,4 +78,6 @@ From then on it sends one of them again only when it changes.
 <- {"type":"selection",…}
 <- {"type":"preferences",…}
 <- {"type":"pairing","pairing":null}
+<- {"type":"selection","session":"0b7c…",…}
+<- {"type":"show","restoration":1,"session":"0b7c…",…}
 ```

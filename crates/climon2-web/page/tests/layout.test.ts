@@ -286,3 +286,65 @@ test("the keys move the edge from where it is drawn, and only that of an expande
     expect(other.asked()).toEqual([]);
   }
 });
+
+test("WSEL-03: a page that opens with no session has the sessions list open, unless the sidebar shows it", () => {
+  for (const [chosen, wide, opens] of [
+    [{}, true, false],
+    [{ sidebar: "collapsed" }, true, false],
+    [{ sidebar: "closed" }, true, true],
+    [{ drawers_hidden: true }, true, true],
+    [{}, false, true],
+  ] as const) {
+    const { mine, asked } = layout(chosen, wide);
+    expect(mine.begins(spot(true))).toBe(opens ? "panel" : undefined);
+    expect(mine.panel).toBe(opens ? "sessions" : undefined);
+    expect(asked()).toEqual([]);
+  }
+});
+
+test("WSEL-03: the list that a page opened with goes once a session is shown, and one the user opened stays", () => {
+  const { mine } = layout({}, false);
+  mine.begins(spot(true));
+  expect(mine.arrived(false)).toBe("session");
+  expect(mine.panel).toBeUndefined();
+  expect(mine.arrived(false)).toBeUndefined();
+
+  // The user opened it: after they closed the first one, or on another tab.
+  mine.sessions(false, spot(true));
+  expect(mine.arrived(false)).toBeUndefined();
+  expect(mine.panel).toBe("sessions");
+  mine.close();
+  mine.begins(spot(true));
+  mine.close();
+  mine.sessions(false, spot(true));
+  expect(mine.arrived(false)).toBeUndefined();
+  mine.close();
+  mine.begins(spot(true));
+  mine.chose();
+  mine.sessions(false, spot(true));
+  expect(mine.arrived(false)).toBeUndefined();
+  mine.close();
+  mine.begins(spot(true));
+  mine.open("keys", spot(true));
+  expect(mine.arrived(false)).toBeUndefined();
+  expect(mine.panel).toBe("keys");
+});
+
+test("WSEL-03: the first session that a page has gets a keyboard that nothing has, but not on a touch device", () => {
+  const { mine } = layout();
+  expect(mine.arrived(true)).toBe("session");
+  expect(mine.arrived(true)).toBeUndefined();
+  expect(layout().mine.arrived(false)).toBeUndefined();
+  expect(layout({}, true, true).mine.arrived(true)).toBeUndefined();
+  const phone = layout({}, false, true).mine;
+  phone.begins(spot(true));
+  expect(phone.arrived(true)).toBe("rest");
+});
+
+test("WSEL-03: the keyboard goes to the session from the list a page opened with, also when a sidebar shows by then", () => {
+  const { mine } = layout({}, false);
+  mine.begins(spot(true));
+  mine.arranged(true, false);
+  expect(mine.shown.sidebar).toBe(true);
+  expect(mine.arrived(false)).toBe("session");
+});

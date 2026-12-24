@@ -8,7 +8,7 @@
 //! that it was not sent. A message that says otherwise is a protocol
 //! violation. Whether what the user typed reaches the session is decided
 //! where the session is ([`crate::library`]).
-use super::{Open, window::Window};
+use super::{Member, News, Open, window::Window};
 use crate::{
     hello::Message,
     showing::{Ask, Drew, Line, Request, Said, Typed},
@@ -21,6 +21,9 @@ use crate::{
 pub(super) struct Shows {
     line: Line,
     window: Window,
+    /// The session that its user chose, or asked for control of, until the
+    /// library's thread has answered.
+    chosen: Option<String>,
 }
 
 impl Shows {
@@ -28,6 +31,7 @@ impl Shows {
         Self {
             line,
             window: Window::default(),
+            chosen: None,
         }
     }
 
@@ -123,12 +127,13 @@ impl Open {
     /// thread has answered. Gives whether it was taken, as an error, and
     /// otherwise the message back.
     fn asked_of_a_session(&mut self, message: Message) -> Result<Message, bool> {
-        let (id, request) = match message {
-            Message::SessionSelect { id, session } => (id, Request::Select(session)),
-            Message::SessionTakeControl { id, session } => (id, Request::TakeControl(session)),
+        let (id, session, request): (_, _, fn(String) -> Request) = match message {
+            Message::SessionSelect { id, session } => (id, session, Request::Select),
+            Message::SessionTakeControl { id, session } => (id, session, Request::TakeControl),
             other => return Ok(other),
         };
-        Err(self.asks(id, Ask::Request(request)))
+        self.shows.chosen = Some(session.clone());
+        Err(self.asks(id, Ask::Request(request(session))))
     }
 
     /// Takes the request with the number `id` that asks `ask` about a
@@ -147,11 +152,14 @@ impl Open {
     /// The answer of the library's thread to the web view's
     /// `session_select`, `session_take_control`, `paste` or
     /// `annotations_set`, when it waits for one and the answer is there,
-    /// is its `result` from now on.
-    pub(super) fn answered(&mut self) {
+    /// is its `result` from now on. A session that its user has so is the
+    /// one that its `browser` showed last, before the web view is told.
+    pub(super) fn answered(&mut self, browser: &Member, news: &News<'_>) {
         if self.requests.is_awaiting()
             && let Some(answer) = self.shows.line.answer()
         {
+            let chosen = self.shows.chosen.take().filter(|_| answer.is_ok());
+            news.revoking.remembers(&browser.paired, chosen);
             self.requests.settles(&answer);
         }
     }

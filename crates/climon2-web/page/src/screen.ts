@@ -11,13 +11,14 @@ type Fitted = { cols: number; rows: number } | undefined;
 /**
  * Opens the terminal of `emulator` in `host` once the page has its font, by
  * which cells are measured, and gives `fits` what fits there, then and
- * whenever `host` changes its size. Returns what discards the terminal, with
- * everything it holds.
+ * whenever `host` changes its size. `ready` is told when the terminal is
+ * there. Returns what discards the terminal, with everything it holds.
  */
 export function opened(
   host: HTMLElement,
   emulator: Emulator,
   fits: (fitted: Fitted) => void,
+  ready: () => void,
 ): () => void {
   const { terminal } = emulator;
   const fit = new FitAddon();
@@ -32,6 +33,7 @@ export function opened(
     if (!discarded) {
       terminal.open(host);
       deaf = heard(host, emulator);
+      ready();
       // It says the size at once, and then each new one.
       sized.observe(host);
     }

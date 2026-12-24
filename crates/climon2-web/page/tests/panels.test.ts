@@ -8,8 +8,11 @@ function panels() {
   return new Panels<string, string>([["a", "b", "c"], ["d"], ["e"]]);
 }
 
-test("the panels of the page are the tabs of one sheet, in their order", () => {
-  expect(SHEETS).toEqual([["sessions", "commands", "keys"]]);
+test("the panels of the page are the tabs of two sheets, in their order", () => {
+  expect(SHEETS).toEqual([
+    ["sessions", "commands", "keys"],
+    ["this-browser", "notifications", "key-row", "paired-browsers", "passkeys"],
+  ]);
 });
 
 test("a panel opens and closes, and gives back where the keyboard was", () => {
@@ -64,6 +67,20 @@ test("the open panels are told from the lowest to the top one, and the sheet of 
   mine.show("c", "session");
   expect(mine.open).toEqual(["c"]);
   expect(mine.sheet).toBe(sheet);
+});
+
+test("a sheet is open whichever of its tabs shows, and also under another", () => {
+  const mine = panels();
+  const open = () => ["a", "b", "c", "d", "e"].filter((panel) => mine.has(panel));
+  expect(open()).toEqual([]);
+  mine.show("b", "session");
+  expect(open()).toEqual(["a", "b", "c"]);
+  mine.show("d", "session");
+  expect(open()).toEqual(["a", "b", "c", "d"]);
+  mine.close();
+  mine.close();
+  mine.show("e", "session");
+  expect(open()).toEqual(["e"]);
 });
 
 test("the arrow keys walk the tabs round, and Home and End go to an end", () => {

@@ -3,28 +3,37 @@
 // covers the session and is modal: nothing of the page beside it can be
 // pressed or has the keyboard. In the phone layout it is a sheet at the
 // bottom of the page. In the wide layout the sessions list is docked to the
-// page's left edge, and any other panel is a dialog in its middle. The
-// stylesheets make that difference (panels.css and phone.css), so a panel
-// that is open stays the same one when the layout changes.
+// page's left edge, Settings to its right one, and any other panel is a
+// dialog in its middle. The stylesheets make that difference (panels.css and
+// phone.css), so a panel that is open stays the same one when the layout
+// changes.
 //
 // Which panel is open is decided in layout.ts and panels.ts. To add a panel
 // as a tab, name it in `SHEETS` and here, and give the document its tab
 // `tab-<panel>` and its part `pane-<panel>`. A panel of another sheet, such
 // as a confirmation, has a dialog of its own in the document, after the
-// others, and is named in `DIALOGS`; its close button and its Cancel call
-// `Around.close`. What a panel holds is its own file's, as the sessions list
-// is large-list.ts's.
+// others, and is named in `DIALOGS`; a button of it with the class `close`
+// closes it, and its Cancel calls `Around.close`. What a panel holds is its
+// own file's, as the sessions list is large-list.ts's.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
-const TITLES: Record<Panel, string> = { sessions: "Sessions", commands: "Commands", keys: "Keys" };
+/** The titles of the panels whose sheet has none of its own: the wide layout shows them in place of the tabs. */
+const TITLES: Partial<Record<Panel, string>> = { sessions: "Sessions", commands: "Commands", keys: "Keys" };
 
 /** The dialog of the document that each panel is shown in. */
-const DIALOGS: Record<Panel, string> = { sessions: "list", commands: "list", keys: "list" };
-
-const [TABS] = SHEETS;
+const DIALOGS: Record<Panel, string> = {
+  sessions: "list",
+  commands: "list",
+  keys: "list",
+  "this-browser": "settings-panel",
+  notifications: "settings-panel",
+  "key-row": "settings-panel",
+  "paired-browsers": "settings-panel",
+  passkeys: "settings-panel",
+};
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
 const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
@@ -52,23 +61,14 @@ export class Sheet {
   private top: HTMLElement | undefined;
 
   constructor(around: Around, signal: AbortSignal) {
-    for (const panel of TABS) {
-      const tab = element(`tab-${panel}`);
-      tab.addEventListener("click", () => around.tab(panel), { signal });
-      tab.addEventListener(
-        "keydown",
-        (event) => {
-          const { ctrlKey, altKey, metaKey, shiftKey, key } = event;
-          const to = turned(TABS, panel, key);
-          if (to && !(ctrlKey || altKey || metaKey || shiftKey)) {
-            event.preventDefault();
-            around.tab(to);
-          }
-        },
-        { signal },
-      );
+    for (const tabs of SHEETS) {
+      for (const panel of tabs) {
+        this.hears(tabs, panel, around, signal);
+      }
     }
-    element("close-list").addEventListener("click", () => around.close(), { signal });
+    for (const button of document.querySelectorAll("#view > [role=dialog] .close")) {
+      button.addEventListener("click", () => around.close(), { signal });
+    }
     // A tap outside. What is under the scrim hears nothing of it.
     element("scrim").addEventListener("click", () => around.close(), { signal });
     // Before anything else of the page hears of the key.
@@ -87,6 +87,24 @@ export class Sheet {
     document.addEventListener("keydown", (event) => this.key(event, around), { signal });
   }
 
+  /** Has the tab of `panel` heard, which is one of `tabs`. */
+  private hears(tabs: readonly Panel[], panel: Panel, around: Around, signal: AbortSignal): void {
+    const tab = element(`tab-${panel}`);
+    tab.addEventListener("click", () => around.tab(panel), { signal });
+    tab.addEventListener(
+      "keydown",
+      (event) => {
+        const { ctrlKey, altKey, metaKey, shiftKey, key } = event;
+        const to = turned(tabs, panel, key);
+        if (to && !(ctrlKey || altKey || metaKey || shiftKey)) {
+          event.preventDefault();
+          around.tab(to);
+        }
+      },
+      { signal },
+    );
+  }
+
   /** Does what `event` asks of the panel on top. */
   private key(event: KeyboardEvent, around: Around): void {
     const asked = asks(event);
@@ -102,7 +120,7 @@ export class Sheet {
     }
   }
 
-  /** Shows the panels that are `open`, the last on top, with the `tabs` of the first sheet or its title alone. */
+  /** Shows the panels that are `open`, the last on top, the one of a sheet with no title of its own by the sheet's `tabs` or by its own title. */
   draw(open: readonly Panel[], tabs: boolean): void {
     const dialogs = open.map((panel) => element(DIALOGS[panel]));
     this.top = dialogs.at(-1);
@@ -114,23 +132,27 @@ export class Sheet {
       document.querySelectorAll<HTMLElement>("#view > [role=dialog]"),
       dialogs,
     );
-    const panel = open.find((one) => TABS.includes(one));
-    element("list").classList.toggle("docked", panel === "sessions");
-    element("list-title").textContent = panel ? TITLES[panel] : "";
+    element("list").classList.toggle("docked", open.includes("sessions"));
+    element("list-title").textContent = open.map((panel) => TITLES[panel] ?? "").join("");
     element("list-title").hidden = tabs;
     element("tabs").hidden = !tabs;
-    for (const one of TABS) {
-      const [tab, pane] = [element(`tab-${one}`), element(`pane-${one}`)];
-      tab.setAttribute("aria-selected", `${one === panel}`);
-      tab.tabIndex = one === panel ? 0 : -1;
-      pane.hidden = one !== panel;
-      if (tabs) {
-        pane.setAttribute("role", "tabpanel");
-        pane.setAttribute("aria-labelledby", tab.id);
-      } else {
-        pane.removeAttribute("role");
-        pane.removeAttribute("aria-labelledby");
-      }
+    for (const panel of SHEETS.flat()) {
+      this.pane(panel, open.includes(panel), tabs || !TITLES[panel]);
+    }
+  }
+
+  /** Shows what `panel` holds if it is `open`, as that of a tab where its sheet shows `tabs`. */
+  private pane(panel: Panel, open: boolean, tabs: boolean): void {
+    const [tab, pane] = [element(`tab-${panel}`), element(`pane-${panel}`)];
+    tab.setAttribute("aria-selected", `${open}`);
+    tab.tabIndex = open ? 0 : -1;
+    pane.hidden = !open;
+    if (tabs) {
+      pane.setAttribute("role", "tabpanel");
+      pane.setAttribute("aria-labelledby", tab.id);
+    } else {
+      pane.removeAttribute("role");
+      pane.removeAttribute("aria-labelledby");
     }
   }
 
@@ -146,8 +168,16 @@ export class Sheet {
     }
   }
 
-  /** Gives the tab of `panel` the keyboard, or the close button where there are no tabs. */
+  /** Has all of the tab of `panel` in sight, where not all tabs of its sheet are. */
+  sees(panel: Panel): void {
+    element(`tab-${panel}`).scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** Gives the tab of `panel` the keyboard, and has all of it in sight, or the close button where there are no tabs. */
   keeps(panel: Panel): void {
-    element(element("tabs").hidden ? "close-list" : `tab-${panel}`).focus();
+    const tab = element(`tab-${panel}`);
+    const close = element(DIALOGS[panel]).querySelector(".close") as HTMLElement;
+    (tab.getClientRects().length > 0 ? tab : close).focus();
+    this.sees(panel);
   }
 }

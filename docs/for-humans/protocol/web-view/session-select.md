@@ -42,7 +42,10 @@ Then a [`selection`](selection.md) that names the session, and a
 - The web monitor takes control from whoever has it, a monitor in a terminal
   included. It does so only for this message and for
   [`session_take_control`](session-take-control.md), never because a web
-  view connected.
+  view connected. A page that the user opens takes its session from another
+  web view at most ([Hello](README.md#hello)).
+- The session is then the one that this paired browser showed last. The web
+  monitor saves that before it sends the `result`.
 - A session that another web view of this web monitor shows is taken from
   that web view. The web monitor controls the session already, so no new
   [control period](../../../../GLOSSARY.md#attachment-and-control) starts, and the

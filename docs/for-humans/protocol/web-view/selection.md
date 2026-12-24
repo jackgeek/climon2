@@ -49,6 +49,8 @@ exactly these fields:
 - A `placeholder` can be followed by a `selection` with `live` and a `show`
   that the web view did not ask for: the session came back to it, as
   [Selection](README.md#selection) says. No `result` comes with them.
+- A `selection` that names a session can also come without a request soon
+  after a [`hello`](hello.md) whose `opened` is `user`.
 - A web view that is sent a `placeholder` is sent nothing more of the session
   until its next `show`. Terminal bytes that were sent before the
   `placeholder` may still arrive after it; the web view acknowledges them

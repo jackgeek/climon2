@@ -532,6 +532,11 @@ body {
   height: 40px;
 }
 
+/* At the far right (resolution #1139, item 6). */
+#key-row #key-settings {
+  margin-left: auto;
+}
+
 #pane-sessions {
   display: flex;
   flex-direction: column;

@@ -93,7 +93,15 @@ export function signedIn(wire: Wire, lost: () => void): void {
   // Whether the page has let go of everything of this connection.
   let discarded = false;
   // The web monitor says it before anything else.
-  let setup: Setup = { type: "setup", wide_from_px: 0, header_items: null, strip_items: null };
+  let setup: Setup = {
+    type: "setup",
+    browser: "",
+    address: "",
+    wide_from_px: 0,
+    header_items: null,
+    strip_items: null,
+    notifications: false,
+  };
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
   const report = () =>
     reported({
@@ -127,6 +135,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
     size = fits;
     says();
   });
+  /** Tells the user what could not be saved, if something could not. */
+  const unsaved = (text: string | undefined) => {
+    if (text !== undefined) {
+      said.say(text);
+    }
+  };
   let close = () => emulator.terminal.dispose();
 
   const show = (preferences: Preferences) => {
@@ -146,7 +160,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),
     };
     shown = { view: new View(layout, choices, page, told, setup), layout, choices };
-    close = opened(element("terminal"), emulator, (fitted) => settled.changed(room(fitted)));
+    close = opened(
+      element("terminal"),
+      emulator,
+      (fitted) => settled.changed(room(fitted)),
+      () => shown?.view.ready(),
+    );
   };
 
   begin(wire, hello(first), {
@@ -168,6 +187,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           emulator.reading.omits(message.older_omitted);
           showing.told(message);
           pane.told(message);
+          shown?.view.selected();
           break;
         case "show":
           showing.told(message);
@@ -180,7 +200,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           return;
         case "result":
           pasting.answered(message);
-          shown?.choices.answered(message);
+          unsaved(shown?.choices.answered(message));
           shown?.view.answered(message.id);
           break;
         case "preferences":

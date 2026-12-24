@@ -309,7 +309,10 @@ fn wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in() {
     assert_eq!(entries.len(), 2);
     for (entry, browser) in entries.iter().zip([&phone, &laptop]) {
         let members: Vec<_> = entry.as_object().expect("an object").keys().collect();
-        assert_eq!(members, ["address", "key", "name", "paired", "used"]);
+        assert_eq!(
+            members,
+            ["address", "key", "name", "paired", "shown", "used"]
+        );
         // The key is the public one: the 65 bytes of a point.
         assert_eq!(entry["key"], json!(browser.key_text()));
         assert_eq!(browser.public_key().len(), 65);

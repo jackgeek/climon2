@@ -144,9 +144,12 @@ fn wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole() {
 }
 
 /// WTERM-06 (M23): input comes faster than the session takes it. Nothing
-/// slows the web view down. What the session had room for reaches it once,
-/// in order and with nothing between; the rest is said to be discarded and
-/// never comes, also once the session takes input again.
+/// slows the web view down. What the session had room for reaches it once
+/// and in order; the rest is said to be discarded and never comes, also once
+/// the session takes input again. The page can hear of the first that was
+/// discarded while more of what it sent is still under way inside the web
+/// monitor. The session may have room again for some of that, so what
+/// reaches it can go on after a gap.
 #[test]
 fn wterm_06_input_that_a_session_cannot_take_is_discarded_and_said() {
     let package = Package::new();
@@ -171,17 +174,29 @@ fn wterm_06_input_that_a_session_cannot_take_is_discarded_and_said() {
         sent.push(input);
     }
     drop(stopped);
-    let all = give_up::wait_for("the session to take input again", || {
+    give_up::wait_for("the session to take input again", || {
         page.types(1, "z");
         page.caught_up();
-        let got = got(&package, "Alpha");
-        got.ends_with('z').then_some(got)
+        got(&package, "Alpha").ends_with('z').then_some(())
     });
-    let taken = all.trim_end_matches('z');
-    let some = |count: usize| format!("a{}", sent[..count].concat());
-    let count = (1..=sent.len()).find(|count| some(*count) == taken);
-    let count = count.unwrap_or_else(|| panic!("{all:?} of {sent:?}"));
-    assert!(count < sent.len(), "something was discarded");
+    page.types(1, "k");
+    let all = give_up::wait_for("the last key", || {
+        let got = got(&package, "Alpha");
+        got.ends_with('k').then_some(got)
+    });
+    // Each is looked for behind the one before it, so none is there twice,
+    // none is out of order and none comes after what was typed later.
+    let mut rest = all.trim_end_matches('k').trim_end_matches('z');
+    rest = rest.strip_prefix('a').unwrap();
+    let mut taken = 0;
+    for input in &sent {
+        if let Some(after) = rest.strip_prefix(input.as_str()) {
+            (rest, taken) = (after, taken + 1);
+        }
+    }
+    assert_eq!(rest, "", "{all:?} of {sent:?}");
+    assert!(all.starts_with("a<0>"), "{all:?}");
+    assert!(taken < sent.len(), "something was discarded");
 
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     finish(&package);

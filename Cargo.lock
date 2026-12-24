@@ -725,7 +725,6 @@ dependencies = [
  "climon2-monitor",
  "climon2-platform",
  "climon2-test-term",
- "climon2-vt",
  "climon2-web",
  "coset",
  "hkdf",
