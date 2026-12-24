@@ -39,6 +39,7 @@ use viewers::Viewers;
 
 mod grace;
 mod leaving;
+mod opening;
 mod saving;
 mod shared;
 mod stepped;
@@ -378,6 +379,9 @@ pub(crate) mod tests {
                 // A web view whose connection came back says so in its `hello`,
                 // and the web monitor asks for its session on its behalf.
                 Action::Choose(Choice::Return(_)) => Asked::Never,
+                // So for a page that its user opened: the session is the one
+                // that the web monitor remembers for its paired browser.
+                Action::Choose(Choice::Reopen(_)) => Asked::Never,
                 Action::Choose(Choice::Jump) => Asked::Request("attention_jump"),
                 Action::Choose(Choice::Delete(_)) => Asked::Request("session_delete"),
                 Action::Choose(Choice::Copy) => Asked::Request("clipboard_pull"),
@@ -437,6 +441,7 @@ pub(crate) mod tests {
             let chosen = [
                 Choice::Select(session()),
                 Choice::Return(session()),
+                Choice::Reopen(session()),
                 Choice::Jump,
                 Choice::Delete(session()),
                 Choice::Copy,
@@ -483,14 +488,14 @@ pub(crate) mod tests {
         /// WMSG-03 (B, LB, W10): every action of the monitor library has exactly
         /// one message of the protocol, and no two share one, except scrolling
         /// and a change of size, which are part of `report`, and keys and mouse
-        /// reports, which are both the session's own bytes. A notice and the
-        /// return to a session are asked for by no message: the web monitor
-        /// asks for them itself. Nor is one part of a paste: the library is
+        /// reports, which are both the session's own bytes. A notice, the
+        /// return to a session and the opening of a page on one are asked for
+        /// by no message: the web monitor asks for them itself. Nor is one part of a paste: the library is
         /// given a paste whole.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 22);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 23);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
             let returned =
@@ -501,7 +506,8 @@ pub(crate) mod tests {
                 ends: true,
             };
             let never = vec![
-                Action::Choose(Choice::Return(returned)),
+                Action::Choose(Choice::Return(returned.clone())),
+                Action::Choose(Choice::Reopen(returned)),
                 Action::Drive(Drive::Paste(part)),
                 Action::Look(Look::Toast(notice)),
             ];

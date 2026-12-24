@@ -161,6 +161,16 @@ pub(super) trait Sessions {
         views: &Viewers<Self::Holder>,
     ) -> Answer;
 
+    /// The user of `holder` opened its page, which goes to the session
+    /// with the reference `session` (`opening`). False while it is not
+    /// known yet whether it can: it is asked again then.
+    fn reopen(
+        &mut self,
+        holder: Self::Holder,
+        session: &str,
+        views: &Viewers<Self::Holder>,
+    ) -> bool;
+
     /// `holder` takes control of the session it selected, which shows the
     /// placeholder: its user chose the session, and it could not be taken
     /// at that moment, or its user asks for it on the take control screen.
@@ -341,6 +351,9 @@ pub(super) struct Viewer<H> {
     /// Its user chose its session, which this web monitor has not asked
     /// for control of yet.
     pub(super) choosing: bool,
+    /// The session that its page, which its user opened, is still to go to
+    /// (`opening`).
+    pub(super) opening: Option<String>,
     /// The screen of its session was too large for a `show`.
     too_large: Option<TooLarge>,
     pub(super) screen: Option<Screen>,
@@ -369,6 +382,7 @@ impl<H> Viewer<H> {
             // reported, and the first size makes one due.
             due: bool::default(),
             choosing: false,
+            opening: None,
             too_large: None,
             screen: None,
             behind: false,
@@ -430,6 +444,7 @@ impl<H> Viewer<H> {
         self.too_large = None;
         self.due = true;
         self.choosing = true;
+        self.opening = None;
     }
 
     /// Whether control of its session is to be taken now, as it `stands`:
@@ -666,6 +681,7 @@ impl<H: Copy + Eq> Viewers<H> {
             .map(|(view, viewer)| (*view, viewer.holder));
         let views = views.collect::<Vec<_>>();
         for (view, holder) in &views {
+            self.goes(*view, *holder, sessions);
             self.honours(*view, *holder, sessions);
         }
         self.releases(sessions, exchange);
@@ -734,6 +750,7 @@ impl<H: Copy + Eq> Viewers<H> {
     ) {
         match ask {
             Ask::Report(report) => self.reported(view, holder, report, sessions),
+            Ask::Opens(session) => self.opens(view, session),
             Ask::Request(request) => {
                 let answer = self.requested(view, holder, request, sessions);
                 self.releases(sessions, exchange);
@@ -825,13 +842,15 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// The user of `view` chose `session`, or asked for control of it.
     /// That is the last word on who shows it: the choice of any other web
-    /// view that still waited to take that session is over, so no web
-    /// view takes a session back by a choice made before another's.
+    /// view that still waited to take that session is over, and so is the
+    /// opening of a page that was still to go to it. So no web view takes a
+    /// session back by a choice made before another's.
     pub(super) fn outranks(&mut self, view: Viewing, session: &str) {
         let others = self.views.iter_mut().filter(|(other, _)| **other != view);
         for (_, viewer) in others {
             let waits = viewer.selected.as_deref() == Some(session);
             viewer.choosing = viewer.choosing && !waits;
+            viewer.opening.take_if(|opening| opening == session);
         }
     }
 
@@ -995,6 +1014,9 @@ pub(super) mod tests {
         pub(in crate::library) steps: Vec<(u32, Standing)>,
         /// What the library answers next to saves, each with its holder.
         pub(in crate::library) saved: Vec<(u32, Answer)>,
+        /// Whether the monitor still looks for its sessions: it is not
+        /// known yet where a page can go.
+        pub(in crate::library) looks: bool,
     }
 
     impl Played {
@@ -1048,6 +1070,14 @@ pub(super) mod tests {
                     Ok(())
                 }
             }
+        }
+
+        fn reopen(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> bool {
+            self.log.push(format!("reopen {holder} {session}"));
+            if !self.looks {
+                self.passed();
+            }
+            !self.looks
         }
 
         fn take(&mut self, holder: u32, _: &Viewers<u32>) {

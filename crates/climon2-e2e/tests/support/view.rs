@@ -55,8 +55,19 @@ pub struct Page {
 impl Page {
     /// A web view of `browser` that reports `columns` by `rows`.
     pub fn open(browser: &Browser, columns: u16, rows: u16) -> Self {
+        Self::on(browser.view(), columns, rows)
+    }
+
+    /// As [`Self::open`], for a page that the user opened or reloaded by
+    /// hand: it goes to the session that `browser` showed last.
+    pub fn by_hand(browser: &Browser, columns: u16, rows: u16) -> Self {
+        Self::on(browser.view_by_hand(), columns, rows)
+    }
+
+    /// The page with the web view `view`.
+    fn on(view: Socket, columns: u16, rows: u16) -> Self {
         let mut page = Self {
-            view: browser.view(),
+            view,
             show: Value::Null,
             model: None,
             drawn: 0,

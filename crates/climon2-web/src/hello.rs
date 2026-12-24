@@ -9,9 +9,10 @@
 //! violation.
 //!
 //! Of what a `hello` says, its report is acted on
-//! ([`crate::showing`]). Why the page connected and the session it
-//! showed last are read and checked here, and acted on by the tickets
-//! that bring a web view back to its session.
+//! ([`crate::showing`]), and that the user opened the page
+//! (`views::remembering`). That the page connected for another reason,
+//! and the session it says it showed last, are read and checked here, and
+//! acted on by the tickets that bring such a page back to its session.
 use crate::{annotating::AnnotationsSet, showing};
 use serde::Deserialize;
 use serde_json::Value;
@@ -175,6 +176,11 @@ impl Hello {
     /// What the web view reports of itself as it starts.
     pub(crate) fn report(&self) -> showing::Report {
         self.report.shown()
+    }
+
+    /// Whether the user opened the page, or reloaded it by hand.
+    pub(crate) fn by_user(&self) -> bool {
+        self.opened == Opened::User
     }
 }
 

@@ -324,6 +324,12 @@ pub(crate) fn last_use_not_saved(error: &io::Error) {
     tracing::warn!(%error, "last use of paired browsers not saved");
 }
 
+/// The session that a paired browser showed last could not be saved
+/// (#1370). The file keeps the one it had.
+pub(crate) fn last_shown_not_saved(error: &io::Error) {
+    tracing::warn!(%error, "session shown last not saved");
+}
+
 /// A pairing for `address` was not started or not completed, because as
 /// many browsers are paired as may be (P13, M13). Its place is told so.
 pub(crate) fn pairing_full(address: &str) {

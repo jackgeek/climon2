@@ -67,6 +67,7 @@ mod pairing;
 mod passkeys;
 mod pasting;
 mod policy;
+mod remembering;
 mod revoking;
 mod showing;
 mod stopping;
@@ -218,6 +219,7 @@ impl Stage {
             (Self::Closing(_), _) => true,
             (stage @ Self::Greeting(_), Some(Message::Hello(hello))) => {
                 let line = news.lines.line(hello.report());
+                remembering::opens(&hello, &line, browser, news);
                 *stage = Self::Open(Box::new(Open::at(news.now.monotonic, line)));
                 true
             }
@@ -422,9 +424,9 @@ impl Open {
         told.or_else(|| self.shows.next().map(drawn))
     }
 
-    /// The `result` that is still to be said.
-    fn answers(&mut self) -> Option<String> {
-        self.answered();
+    /// The `result` that is still to be said to the web view of `browser`.
+    fn answers(&mut self, browser: &Member, news: &News<'_>) -> Option<String> {
+        self.answered(browser, news);
         self.requests.result()
     }
 
@@ -445,7 +447,7 @@ impl Open {
             return Some(PING.to_owned());
         }
         let input = self.acknowledges().or_else(|| self.discards());
-        let result = input.or_else(|| self.answers());
+        let result = input.or_else(|| self.answers(browser, news));
         result.or_else(|| {
             let offered = news.notifications.is_offered();
             let setup = || news.setup.message(&browser.paired, offered);

@@ -261,6 +261,10 @@ pub(super) mod tests {
             self.act(view, Action::Choose(Choice::Return(at.clone())))
         }
 
+        pub(in crate::monitor) fn reopens(&mut self, view: usize, at: &SessionAt) -> Vec<Event> {
+            self.act(view, Action::Choose(Choice::Reopen(at.clone())))
+        }
+
         pub(in crate::monitor) fn selected(&self, view: usize) -> Option<&SessionAt> {
             self.monitor.selected_for(self.holders[view])
         }

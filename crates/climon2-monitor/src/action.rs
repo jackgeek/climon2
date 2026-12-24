@@ -49,6 +49,13 @@ pub enum Choice {
     /// terminal interface never asks for this: it takes control of every
     /// session it comes to show.
     Return(SessionAt),
+    /// The user opened a view, which goes to this session because the user
+    /// left off there (#1370): between [`Self::Select`] and
+    /// [`Self::Return`]. It is taken from another view of this consumer's,
+    /// as by a choice, and never from another client: this monitor takes
+    /// control only as an automatic return does. Otherwise it shows the
+    /// placeholder. The terminal interface never asks for this.
+    Reopen(SessionAt),
     /// The attention jump (spec #73, "Attention jump target").
     Jump,
     /// A confirmed Delete (#117): kills the session first while its row

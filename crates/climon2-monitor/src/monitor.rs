@@ -421,6 +421,7 @@ impl Monitor {
         match choice {
             Choice::Select(id) => self.enter(holder, id, now, consumer),
             Choice::Return(id) => self.come_back(holder, &id, consumer),
+            Choice::Reopen(id) => self.reopen(holder, &id, consumer),
             Choice::Jump => self.jump(holder, now, consumer),
             staying => self.choose_no_other(holder, staying, now, consumer),
         }
@@ -437,7 +438,7 @@ impl Monitor {
         match choice {
             Choice::Delete(id) => self.delete(&id),
             Choice::Copy => self.copy(holder, now, consumer),
-            Choice::Select(_) | Choice::Return(_) | Choice::Jump => {}
+            Choice::Select(_) | Choice::Return(_) | Choice::Reopen(_) | Choice::Jump => {}
         }
     }
 

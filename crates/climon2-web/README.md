@@ -118,7 +118,7 @@ say. The parts:
 | `src/pairing/starter.rs` | The place that started a pairing: a connection of the command socket, or a paired browser, which is one key at one address. |
 | `src/code.rs` | A pairing code: drawn from the operating system's randomness with every character equally likely, and compared in constant time. |
 | `src/key.rs` | A browser's public key, accepted only as a point on the curve in the one encoding, and the check number and browser ID worked out from it. |
-| `src/browsers.rs` | `web/browsers.json`, the owner-only file of paired browsers: the name, the public key, the address, the time of the pairing and the last use of each. |
+| `src/browsers.rs` | `web/browsers.json`, the owner-only file of paired browsers: the name, the public key, the address, the time of the pairing, the last use and the session shown last of each. |
 | `src/site.rs` | What joins them: the answers to `POST /pair` and `POST /pair/status`, and the start, approval and cancellation that the command socket or a web view asks for. |
 | `src/standing.rs` | What a web view is told of its paired browser's pairing: the `pairing` message, and the `notice` for one that ended with nobody paired. |
 | `src/control.rs` | The command socket: the peer check, the opening, and `pair`, `approve` and `cancel`. |
@@ -696,6 +696,22 @@ What it promises:
   until its user takes control. A choice by hand always takes the session.
 - For a session whose daemon does not offer `yield-v1`, the web monitor
   keeps control when its web view leaves it, as every monitor does.
+- A page that its user opens or reloads goes to the session that its paired
+  browser showed last
+  ([#1370](https://github.com/jackgeek/climon2/issues/1370)). That is the
+  last session a web view of that browser selected or took control of by its
+  user's act (`src/views/remembering.rs`). It is kept in the browser's entry
+  of `web/browsers.json` (`src/browsers/shown.rs`) and nowhere in the
+  browser, and it goes with the pairing. It is saved before the web view is
+  told that it has the session. If it cannot be saved, the choice stands and
+  the log has a record, which does not name the session.
+- Such a page takes its session from another web view and from no other
+  client (`src/library/opening.rs`, `Choice::Reopen` of the monitor library).
+  With no session remembered, or one that has ended or is not listed, it has
+  none and is told no error. The page then shows the sessions list: the
+  sidebar, or the list over the session where no sidebar shows, which
+  closes when a session arrives. A page that connected by itself, or from a
+  notification, does not go to that session.
 - With no web view at all the web monitor holds no control, keeps hearing
   its sessions and never ends for being idle.
 - A `show` takes `web.limits.show_bytes` at most: the screen first, then
@@ -2130,6 +2146,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_show.rs` (WTERM-04 for a choice, a change of
   size and a switch, and WTERM-02),
   `crates/climon2-e2e/tests/web_share.rs` (WSEL-01 and WSEL-09),
+  `crates/climon2-e2e/tests/web_reopen.rs` (WSEL-03),
   `crates/climon2-e2e/tests/web_grace.rs` (WSEL-04 to WSEL-06),
   `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
   `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
@@ -2269,6 +2286,12 @@ The licences of the packages, the font and the icons are in
   has the page's own xterm.js read what the browser filter passes of 1,331
   short runs (`page/tests/filtered.txt`), and holds that it never comes to
   read a string.
+- `crates/climon2-e2e/browser/tests/reopen.spec.ts` holds WSEL-03 in the
+  three browsers: a reload, a second tab, a second paired browser and a
+  session that has ended. It reads all that the browser stores, which names
+  no session, and holds that the phone layout opens on the sessions list and
+  shows the session with nothing over it. `page/tests/layout.test.ts` holds
+  when that list opens and closes.
 - `crates/climon2-e2e/browser/tests/swallowed.spec.ts` holds the rest of
   WTERM-02 at the Page layer in the three browsers. The page is given
   titles, links, an address written as text, clipboard writes, images,
@@ -2548,6 +2571,8 @@ scenario say `supplement` there instead of a layer.
 | WTERM-02 (supplement, #1339), in the crate: the filter over every kind of string, every one-byte control in both forms, malformed and cut-off characters, an escape with controls before the byte that finishes it, and any cut of the stream into parts; a restoration and the bytes after it are one stream | `wterm_02_text_and_cell_control_pass_unchanged`, `wterm_02_no_one_byte_control_passes`, `wterm_02_no_operating_system_command_or_other_string_passes`, `wterm_02_an_escape_in_a_string_begins_something_new`, `wterm_02_a_control_does_not_finish_an_escape`, `wterm_02_bytes_that_are_no_text_do_not_pass`, `wterm_02_what_passes_does_not_depend_on_how_the_bytes_are_cut`, `wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control`, `wterm_02_the_pages_tests_have_what_the_filter_passes` (`src/filter.rs`), `wterm_02_everything_a_web_view_draws_passed_the_filter` (`src/library/viewers.rs`) |
 | WSEL-01 Web, beside a terminal's `c2 attach` and a monitor in a terminal: one `session_select` takes a session that nobody controls, one that the terminal controls and one that the monitor controls, and each of those two then shows that the session is viewed elsewhere; one `session_select` takes a session that another web view shows, at the new web view's size; the web view that lost it is told the take control screen and its words, is sent no byte more of the session, and what it types reaches no session; Take control takes a session back from the monitor and from the terminal; no text of a session is in the log. That no control period starts between web views is held with real session daemons on the monitor library (`a_choice_takes_a_session_from_another_holder_in_the_same_control_period`, `climon2-e2e/tests/holders_library.rs`). Its Page layer is `browser/tests/share.spec.ts`, above | `wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held` (`climon2-e2e/tests/web_share.rs`) |
 | WSEL-09 Web: Take control pressed three times before any answer is one takeover and one `show`, and each press has its one result; for a session the web view has not selected it is `unavailable`; once the web view that took a session lets go of it the session goes back to the other (WSEL-04), where Take control is then nothing; of two web views that ask one after the other the last has the session and neither takes it back; while a terminal's client takes it too the last takeover wins from either side; what is typed at a lost session reaches no session. Its Page layer is `browser/tests/share.spec.ts`, above | `wsel_09_take_control_acts_once_and_the_last_takeover_wins` (`climon2-e2e/tests/web_share.rs`) |
+| WSEL-03 Web, beside a terminal's `c2 attach`: a page opened by hand with nothing remembered has no session; reloaded after its user chose one it is shown that session and types in it, with no request; a second page of the same browser takes it from the first, which is told the take control screen; another paired browser has its own, none at first; the file has each and a web monitor started since goes there too; one that the terminal controls stays the terminal's until the user takes control; one that ended, and a browser revoked and paired again, bring no session and no error | `wsel_03_a_page_opened_by_hand_goes_to_the_session_its_browser_showed_last`, `wsel_03_a_page_opened_by_hand_takes_its_session_from_no_other_client`, `wsel_03_with_no_session_to_go_to_a_page_opens_on_the_sessions_list` (`climon2-e2e/tests/web_reopen.rs`) |
+| WSEL-03 (supplement, #1370), in the crate: what the file holds for each browser and when it goes; that only a successful choice or Take control is remembered; which `hello` brings it back; that a page waits for the monitor's first look for sessions, and that a choice made meanwhile comes first; which sessions can be gone to | `wsel_03_each_paired_browser_has_the_session_it_showed_last`, `wsel_03_what_was_shown_last_goes_with_the_pairing` (`src/browsers/shown.rs`), `wsel_03_what_a_user_chose_is_what_their_browser_showed_last`, `wsel_03_a_choice_that_cannot_be_saved_is_recorded_without_its_session`, `wsel_03_only_a_page_that_its_user_opened_goes_to_the_session_shown_last` (`src/views/remembering.rs`), `wsel_03_a_page_goes_to_its_session_and_is_shown_it`, `wsel_03_a_page_takes_its_session_from_no_other_client`, `wsel_03_a_page_waits_for_its_session_until_somebody_chooses`, `wsel_03_a_session_that_ended_or_is_not_listed_is_not_gone_to`, `wsel_03_a_page_goes_to_a_listed_session_once_the_monitor_has_looked` (`src/library/opening.rs`) |
 | WSEL-04 Web, on the test's clock: the web view that holds a session loses its connection with a paste under way; at 14.999 seconds the web monitor controls the session, another web view that has it selected is on the take control screen and the session got nothing; at 15 seconds the session is that web view's, with a `show` at its size, and with no such web view it is yielded at 15 seconds and not before; a web view that switches away has no wait: the session goes back at once, or is yielded at once, and a web view that left it has no claim to it | `wsel_04_control_is_kept_for_15_seconds_after_the_holder_is_lost_and_no_longer` (`climon2-e2e/tests/web_grace.rs`) |
 | WSEL-05 Web, beside a terminal's `c2 attach`: a session that nobody took comes back to its web view by itself; one that the terminal took comes back to the take control screen and the terminal goes on typing; Take control takes it; a session whose daemon withholds `yield-v1` stays controlled when its web view leaves it, where another is yielded, and a choice shows it again. That a return after a yield takes a session only when nobody controlled it since is held with real session daemons on the monitor library (`an_automatic_return_takes_back_only_what_nobody_controlled_since`, `climon2-e2e/tests/holders_library.rs`): no page asks for such a return until #1370 and #1388 | `wsel_05_a_return_takes_a_session_from_nobody_and_a_choice_always_takes_it` (`climon2-e2e/tests/web_grace.rs`) |
 | WSEL-06 Web, on the test's clock: with every web view closed the session is yielded when the 15 seconds are over; a day later the web monitor runs, holds nothing, and shows a new web view the session with what it wrote meanwhile; killed outright while it holds a kept and an ordinary session, the kept one runs on with no controller and the ordinary one ends, and the next web monitor takes the kept one by a choice | `wsel_06_a_web_monitor_with_no_web_view_holds_nothing_and_runs_on` (`climon2-e2e/tests/web_grace.rs`) |

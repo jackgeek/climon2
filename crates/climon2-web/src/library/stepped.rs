@@ -11,7 +11,7 @@ use super::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
         Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
     },
-    reference,
+    opening, reference,
     saving::Saves,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
 };
@@ -143,6 +143,21 @@ impl Sessions for Stepped {
         let events = self.acts(holder, Action::Choose(Choice::Select(id)), views);
         self.hears(events);
         Ok(())
+    }
+
+    /// Nothing is known of a session before the monitor's first look for
+    /// sessions is over. One that is not listed then, or has ended, is no
+    /// session to go to. Any other is the web view's from now on, and is
+    /// taken from another web view and from no other client.
+    fn reopen(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> bool {
+        if self.monitor.starting().is_some() {
+            return false;
+        }
+        if let Some(id) = opening::going(self.monitor.rows(), session) {
+            let events = self.acts(holder, Action::Choose(Choice::Reopen(id)), views);
+            self.hears(events);
+        }
+        true
     }
 
     fn take(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
