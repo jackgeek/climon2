@@ -19,6 +19,11 @@ pub mod passive;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;
+/// The session daemon stand-in: only the web monitor's suite of
+/// annotations uses it (#1403).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod session_daemon;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;

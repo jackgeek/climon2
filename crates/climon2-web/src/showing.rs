@@ -8,8 +8,8 @@
 //! it the web view asks ([`Ask`]): for a session, with what it reports of
 //! itself, with what it drew and with what its user typed or pasted. The
 //! library's thread answers there: the web view's `selection`, the answer to
-//! its `session_select` or `paste`, and the `show` it draws with the bytes
-//! that follow.
+//! its `session_select`, `paste` or `annotations_set`, and the `show` it
+//! draws with the bytes that follow.
 //!
 //! Nothing here grows without a bound. A web view is read no further
 //! while [`ASKS_MOST`] of its asks wait. A new `show` takes the place of
@@ -20,7 +20,7 @@
 //! view's acknowledged window has room for (`views::window`), so a browser
 //! that draws slowly falls behind here and slows neither thread. Once it
 //! acknowledges again the loop asks for one new `show` for it.
-use crate::{asked::Answer, socket::MESSAGE_MOST};
+use crate::{annotating::Save, asked::Answer, socket::MESSAGE_MOST};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -116,6 +116,9 @@ pub(crate) enum Ask {
     Report(Report),
     /// A request, which is answered.
     Request(Request),
+    /// `annotations_set`: its user saves this. It is answered once its
+    /// session's daemon has answered.
+    Save(Save),
     /// Its user typed, or the mouse reported, this.
     Typed(Typed),
     /// It acknowledged what it drew, and by that this.
@@ -191,8 +194,8 @@ struct Slot {
     gone: bool,
     /// The newest `selection` message.
     selection: String,
-    /// The answer to its `session_select`, `session_take_control` or
-    /// `paste`, until the loop takes it.
+    /// The answer to its `session_select`, `session_take_control`,
+    /// `paste` or `annotations_set`, until the loop takes it.
     answer: Option<Answer>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
@@ -336,8 +339,8 @@ impl Exchange {
         self.with(view, |slot| slot.selection = selection);
     }
 
-    /// The `session_select`, `session_take_control` or `paste` of `view`
-    /// came to `answer`.
+    /// The `session_select`, `session_take_control`, `paste` or
+    /// `annotations_set` of `view` came to `answer`.
     pub(crate) fn answer(&self, view: Viewing, answer: Answer) {
         self.with(view, |slot| slot.answer = Some(answer));
     }

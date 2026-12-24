@@ -29,8 +29,9 @@ A row has exactly these fields:
 |---|---|---|
 | `session` | text | Its session reference. |
 | `machine` | text or null | The name of its [relay](../../../../GLOSSARY.md#monitor-links), as the user of the serving machine named it. Null for a session of the serving machine. |
-| `name`, `note` | text or null | Its [annotations](../../../../GLOSSARY.md#annotations), null when unset. |
-| `colour` | text or null | The token of its colour, such as `bright-blue`. |
+| `name` | text or null | Its name, one of its [annotations](../../../../GLOSSARY.md#annotations): 1 to 64 [Unicode scalar values](../TERMS.md#unicode-scalar-value) and no control character. Null when unset. |
+| `note` | text or null | Its note: 1 to 4,096 [bytes](../TERMS.md#byte) of [UTF-8](../TERMS.md#unicode-and-utf-8), whose only control characters are line feed and tab. Null when unset. |
+| `colour` | text or null | Its colour, as one of the sixteen names of [`annotations_set`](annotations-set.md), such as `bright-blue`. Null when unset. |
 | `title` | text or null | The latest title its program set. |
 | `command` | text | Its command and arguments. |
 | `state` | text | Its status as one of the words below. |
@@ -57,8 +58,15 @@ A row has exactly these fields:
 - The page sorts by `order`, the smallest first, then by `changed`, the
   newest first, then by session ID, and by relay for two sessions of one ID.
   That is the monitor's order, which the rows of one message also have.
+- The web monitor checks a name, a note and a colour that a session's
+  daemon or a relay supplies against the limits above before it sends them.
+  One that fails is sent as null, as if it were unset, and the session is
+  still listed. The other two may be null with it, and the row may say that
+  the session is not connected: the monitor ends a connection on which such
+  a value came. No `colour` is ever sent that is not one of the sixteen
+  names.
 - A row always fits one message. A title or a command that takes more than
-  24,000 [bytes](../TERMS.md#byte) as JSON is cut between characters and ends
+  24,000 bytes as JSON is cut between characters and ends
   with `…`.
 - A relay may have any name, `local` too. Whether a session is of the serving
   machine is told by `machine` being null, and never by its text.

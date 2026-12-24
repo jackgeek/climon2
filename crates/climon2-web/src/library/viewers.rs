@@ -43,6 +43,7 @@
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
 use crate::{
+    annotating::Save,
     asked::{Answer, Code, Refusal},
     filter::Filter,
     showing::{
@@ -180,6 +181,14 @@ pub(super) trait Sessions {
         bytes: Vec<u8>,
         views: &Viewers<Self::Holder>,
     ) -> Answer;
+
+    /// The user of `holder` saves `save`, one field of a session's
+    /// annotations. What it came to is said by [`Self::saved`], once.
+    fn save(&mut self, holder: Self::Holder, save: Save, views: &Viewers<Self::Holder>);
+
+    /// What the saves that were answered since the last call came to, each
+    /// with the holder that asked.
+    fn saved(&mut self) -> Vec<(Self::Holder, Answer)>;
 
     /// One step of the monitor.
     fn step(&mut self, views: &Viewers<Self::Holder>);
@@ -655,6 +664,7 @@ impl<H: Copy + Eq> Viewers<H> {
         for view in views {
             self.settles(view, sessions, exchange);
         }
+        self.saved(sessions, exchange);
     }
 
     /// Each web view lets go of a screen that is no picture of how its
@@ -712,6 +722,7 @@ impl<H: Copy + Eq> Viewers<H> {
                 self.releases(sessions, exchange);
                 exchange.answer(view, answer);
             }
+            Ask::Save(save) => sessions.save(holder, save, self),
             Ask::Typed(typed) => self.typed(view, holder, typed, sessions),
             Ask::Drew(drew) => self.drew(view, drew, sessions),
         }
@@ -954,6 +965,8 @@ pub(super) mod tests {
         pub(in crate::library) passes: std::collections::VecDeque<Vec<(u32, Standing)>>,
         /// How these holders stand from the next step of the monitor on.
         pub(in crate::library) steps: Vec<(u32, Standing)>,
+        /// What the library answers next to saves, each with its holder.
+        pub(in crate::library) saved: Vec<(u32, Answer)>,
     }
 
     impl Played {
@@ -1028,6 +1041,14 @@ pub(super) mod tests {
                 Some(code) => Err(Refusal { code, text: None }),
                 None => Ok(()),
             }
+        }
+
+        fn save(&mut self, holder: u32, save: Save, _: &Viewers<u32>) {
+            self.log.push(format!("save {holder} {}", save.session));
+        }
+
+        fn saved(&mut self) -> Vec<(u32, Answer)> {
+            std::mem::take(&mut self.saved)
         }
 
         fn step(&mut self, _: &Viewers<u32>) {

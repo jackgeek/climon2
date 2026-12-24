@@ -683,9 +683,18 @@ another release, and are untrusted like everything else a session supplies.
 
 - The web monitor checks every name, note and colour it receives against the
   limits a session daemon applies, before any browser sees it. One that fails
-  is shown as not set.
+  is shown as not set ([THR-07](#thr-07)). The session is still listed, and
+  nothing of the value that failed is sent to a browser. The monitor ends
+  the connection on which such a value came, so the session may show as not
+  connected, with its other annotations not set either. The check is made
+  for every message that carries one of the three: a session's row, and the
+  label of a notification, which is made from that row.
 - A colour reaches the page only as one of sixteen known names. Anything
   else is no colour.
+- Whoever may see a session may change its annotations: any web view of a
+  paired browser, whichever session it shows and whether or not it controls
+  one. Of two saves the last one a session daemon takes wins, and every web
+  view is told the stored value.
 - A web view shows a name and a note as plain text wherever they appear. They
   cannot change the order of the text beside them, and an address written in
   a note is not a link ([THR-07](#thr-07)).
@@ -693,7 +702,13 @@ another release, and are untrusted like everything else a session supplies.
   the browser's storage. Text the user has typed but not saved stays in the
   open page's memory only ([THR-10](#thr-10)).
 - The web monitor applies the same limits to a name, a note and a colour
-  that a web view sends, before the session daemon sees them.
+  that a web view sends, before the session daemon sees them. A value that
+  fails reaches no session. The refusal names the field and never repeats
+  the value, and the web monitor writes no name and no note to its log.
+- When a session daemon or a relay refuses a save, or does not answer, the
+  web view is told why in that party's own words. They are untrusted too:
+  the web monitor cuts them to a fixed length and the web view shows them as
+  plain text ([THR-07](#thr-07)).
 - Every field of a web view that the user types into, whatever it is for,
   asks the browser not to remember, suggest, correct or spell-check what is
   typed.

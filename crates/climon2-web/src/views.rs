@@ -59,6 +59,7 @@ use climon2_platform::waiting::{Interest, Watch};
 use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
+mod annotating;
 mod browsers;
 mod notifications;
 mod pairing;
@@ -295,6 +296,7 @@ impl Open {
             .shows(message)
             .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
+            .and_then(|message| self.annotates(message))
             .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -981,6 +983,17 @@ mod tests {
                     })],
                 },
                 Built {
+                    kind: "annotations_set",
+                    request: |id| json!({ "type": "annotations_set", "id": id, "session": "0b7c", "name": "api" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
                     kind: "paste",
                     request: |id| json!({ "type": "paste", "id": id, "session": "0b7c", "restoration": 1 }),
                     before: |hall| {
@@ -1230,6 +1243,15 @@ mod tests {
         /// the code of its `result`.
         fn refused_as_said() -> Vec<Said> {
             vec![
+                // A name of 65 characters.
+                (
+                    "annotations_set",
+                    |id| {
+                        let name = "n".repeat(65);
+                        json!({ "type": "annotations_set", "id": id, "session": "0b7c", "name": name })
+                    },
+                    "invalid",
+                ),
                 // No passkey was begun on its connection.
                 (
                     "passkey_add",
@@ -1399,8 +1421,7 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 12] = [
-            Asked::Request("annotations_set"),
+        const TO_COME: [Asked; 11] = [
             Asked::Request("attention_jump"),
             Asked::Request("clipboard_pull"),
             Asked::Request("relay_disconnect"),
@@ -1597,8 +1618,8 @@ mod tests {
             self.site.attended(self.views.places(), now);
         }
 
-        /// Answers each `session_select`, `session_take_control` and `paste`
-        /// that was asked, when the test said how ([`Self::answers`]).
+        /// Answers each `session_select`, `session_take_control`, `paste` and
+        /// `annotations_set` that was asked, when the test said how ([`Self::answers`]).
         /// Whether there was one.
         fn answer(&self) -> bool {
             let Some(answers) = self.answers else {
@@ -1609,7 +1630,8 @@ mod tests {
             for asked in self.lines.asked() {
                 use crate::showing::Ask;
                 let answered_later = asked.asks.iter();
-                let answered_later = answered_later.filter(|ask| matches!(ask, Ask::Request(_)));
+                let answered_later =
+                    answered_later.filter(|ask| matches!(ask, Ask::Request(_) | Ask::Save(_)));
                 answered_later.for_each(|_| {
                     self.lines.answer(asked.view, answers());
                     answered = true;

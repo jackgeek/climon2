@@ -27,6 +27,7 @@
 //! (`climon2_platform::loopback::served`), until
 //! [#1433](https://github.com/jackgeek/climon2/issues/1433).
 
+mod annotating;
 mod answers;
 mod asked;
 mod board;

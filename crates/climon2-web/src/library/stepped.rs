@@ -12,9 +12,11 @@ use super::{
         Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
     },
     reference,
+    saving::Saves,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
 };
 use crate::{
+    annotating::Save,
     asked::{Answer, Code, Refusal},
     showing::{Kind, Presence},
 };
@@ -25,6 +27,8 @@ use climon2_core::protocol::TerminalSize;
 pub(super) struct Stepped {
     pub(super) monitor: Monitor,
     heard: Vec<Heard>,
+    /// The saves of annotations that wait for the monitor's answer.
+    saves: Saves<HolderId>,
 }
 
 impl Stepped {
@@ -32,19 +36,20 @@ impl Stepped {
         Self {
             monitor,
             heard: Vec::new(),
+            saves: Saves::default(),
         }
     }
 
-    /// Keeps what `events` say of a session's bytes. The other events are
-    /// about what no web view has yet: a toast, a bell, a copy.
+    /// Keeps what `events` say of a session's bytes, and what they answer
+    /// to a save of annotations. The other events are about what no web
+    /// view has yet: a toast, a bell, a copy.
     fn hears(&mut self, events: Vec<Event>) {
-        let heard = events.into_iter().filter_map(|event| match event {
-            Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
-            Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
-            Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
-            _ => None,
-        });
-        self.heard.extend(heard);
+        for event in events {
+            match event {
+                Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+                other => self.heard.extend(of_bytes(other)),
+            }
+        }
     }
 
     /// The listed session with the session reference `session`.
@@ -56,6 +61,16 @@ impl Stepped {
     /// Asks `action` of the monitor for `holder`.
     fn acts(&mut self, holder: HolderId, action: Action, views: &Viewers<HolderId>) -> Vec<Event> {
         self.monitor.act_for(holder, action, System.now(), views)
+    }
+}
+
+/// What `event` says of a session's bytes, if it is about them.
+fn of_bytes(event: Event) -> Option<Heard> {
+    match event {
+        Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
+        Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
+        Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
+        _ => None,
     }
 }
 
@@ -111,6 +126,7 @@ impl Sessions for Stepped {
 
     fn part(&mut self, holder: HolderId) {
         self.monitor.part(holder);
+        self.saves.parted(holder);
     }
 
     /// A session that is not listed is gone. Any other is the web view's
@@ -150,10 +166,30 @@ impl Sessions for Stepped {
         answer
     }
 
-    /// One step, and the frame after it.
+    /// A session that is not listed is gone. Any other is asked of the
+    /// library, whichever session the web view selected and whoever
+    /// controls it: the library answers when it cannot be changed now.
+    fn save(&mut self, holder: HolderId, save: Save, views: &Viewers<HolderId>) {
+        let Some(id) = self.listed(&save.session) else {
+            return self.saves.answers(holder, Err(refusal(Code::Gone)));
+        };
+        self.saves.awaits(holder, id.clone(), save.change.clone());
+        let events = self.acts(holder, Action::Annotate(id, save.change), views);
+        self.hears(events);
+    }
+
+    fn saved(&mut self) -> Vec<(HolderId, Answer)> {
+        self.saves.take()
+    }
+
+    /// One step, and the frame after it. A save of a session that is
+    /// listed no longer is over.
     fn step(&mut self, views: &Viewers<HolderId>) {
         let events = self.monitor.step(&System, views);
         self.hears(events);
+        let monitor = &self.monitor;
+        let listed = || monitor.rows().into_iter().map(|row| row.id).collect();
+        self.saves.lists(listed);
         self.seen(views);
     }
 
@@ -690,6 +726,52 @@ mod tests {
         assert_eq!(Shape::of("", &Canvas::Nothing), Shape::Screen(None));
         let rejected = library::Recovery::Rejected("Rejected by the test".to_owned());
         assert_eq!(recovering(&rejected), "Rejected by the test");
+    }
+
+    /// A save is answered once, whichever session its web view selected:
+    /// `gone` for a session that is not listed, and for one whose
+    /// annotations cannot be changed now what the library says of it, as
+    /// the session's row says it too. A web view that is gone is answered
+    /// nothing.
+    #[test]
+    fn a_save_is_answered_once_whatever_its_web_view_shows() {
+        use crate::annotating::Save;
+        use library::annotations::{Change, Color};
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        let save = |session: &str| {
+            let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
+            let session = session.to_owned();
+            Ask::Save(Save { session, change })
+        };
+        let not_connected = || {
+            Err(Refusal {
+                code: Code::Unavailable,
+                text: Some("Not connected".to_owned()),
+            })
+        };
+        // It selected nothing.
+        line.ask(save("0000"));
+        stood.turn();
+        assert_eq!(line.answer(), Some(Err(refusal(Code::Gone))));
+        line.ask(save(LOCAL));
+        stood.turn();
+        assert_eq!(line.answer(), Some(not_connected()));
+        stood.turn();
+        assert_eq!(line.answer(), None, "it is answered once");
+        // It selected the session.
+        assert_eq!(stood.chooses(&line, LOCAL), Ok(()));
+        line.ask(save(LOCAL));
+        stood.turn();
+        assert_eq!(line.answer(), Some(not_connected()));
+        // One that is gone before its answer is left none, and the next
+        // web view is not answered in its place.
+        line.ask(save("0000"));
+        drop(line);
+        let next = stood.exchange.line(VIEWED);
+        stood.turn();
+        assert_eq!(next.answer(), None);
+        assert_eq!(stood.stepped.saved(), []);
     }
 
     /// A restoration of the library's is handed on with its size, and

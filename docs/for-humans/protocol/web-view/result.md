@@ -9,6 +9,7 @@ the [technical terms](../TERMS.md).
 ([#1338](https://github.com/jackgeek/climon2/issues/1338)) for every request
 that is implemented. So far those are
 [`paste`](paste.md),
+[`annotations_set`](annotations-set.md),
 [`preference_set`](preference-set.md),
 [`pairing_start`](pairing-start.md),
 [`pairing_approve`](pairing-approve.md),
