@@ -61,6 +61,7 @@ use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod annotating;
 mod browsers;
+mod deleting;
 mod lingering;
 mod notifications;
 mod pairing;
@@ -301,6 +302,7 @@ impl Open {
             .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
             .and_then(|message| self.annotates(message))
+            .and_then(|message| self.deletes(message))
             .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -1012,6 +1014,15 @@ mod tests {
                     })],
                 },
                 Built {
+                    kind: "session_delete",
+                    request: |id| json!({ "type": "session_delete", "id": id, "session": "0b7c", "offer": "remove" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("conflict", |hall| hall.answers = Some(Err(Code::Conflict))),
+                    ],
+                },
+                Built {
                     kind: "annotations_set",
                     request: |id| json!({ "type": "annotations_set", "id": id, "session": "0b7c", "name": "api" }),
                     before: |hall| hall.answers = Some(Ok(())),
@@ -1450,7 +1461,7 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 10] = [
+        const TO_COME: [Asked; 9] = [
             Asked::Request("attention_jump"),
             Asked::Request("clipboard_pull"),
             Asked::Request("relay_disconnect"),
@@ -1458,7 +1469,6 @@ mod tests {
             Asked::Request("relay_forget"),
             Asked::Request("relay_pair"),
             Asked::Request("relay_reconnect"),
-            Asked::Request("session_delete"),
             Asked::Report("toast_blocked"),
             Asked::Report("toast_dismissed"),
         ];
@@ -1646,8 +1656,8 @@ mod tests {
             self.site.attended(self.views.places(), now);
         }
 
-        /// Answers each `session_select`, `session_take_control`, `paste` and
-        /// `annotations_set` that was asked, when the test said how ([`Self::answers`]).
+        /// Answers each `session_select`, `session_take_control`, `paste`,
+        /// `annotations_set` and `session_delete` that was asked, when the test said how ([`Self::answers`]).
         /// Whether there was one.
         fn answer(&self) -> bool {
             let Some(answers) = self.answers else {

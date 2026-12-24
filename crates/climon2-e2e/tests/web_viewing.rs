@@ -320,8 +320,8 @@ fn wsel_07_a_choice_and_take_control_acknowledge_once_the_session_is_viewed() {
 /// reaches no session, and the attention that session asked for stays.
 ///
 /// The session that goes is a relay's that the user forgets: a row that a
-/// user deletes goes by the same rule, and the request that deletes one
-/// comes with #1373.
+/// user deletes goes by the same rule, which WSEL-11 holds
+/// (`web_delete.rs`).
 #[test]
 fn wsel_02_nothing_but_a_deliberate_act_takes_a_session() {
     let (package, relay) = linked(&["laptop"]);

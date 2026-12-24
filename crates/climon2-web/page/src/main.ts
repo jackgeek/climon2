@@ -148,7 +148,7 @@ export function signedIn(
     size = fits;
     says();
   });
-  /** Tells the user what could not be saved, if something could not. */
+  /** Tells the user what could not be done or saved, if something could not. */
   const unsaved = (text: string | undefined) => {
     if (text !== undefined) {
       said.say(text);
@@ -168,6 +168,7 @@ export function signedIn(
     const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
     const layout = new Layout(choices);
     const page = {
+      thrown,
       choose(session: string) {
         const asked = !thrown();
         if (asked) {
@@ -177,6 +178,7 @@ export function signedIn(
       },
       take: (session: string) => requests.make("session_take_control", { session }),
       acknowledge: (session: string) => void requests.make("session_acknowledge", { session }),
+      remove: (session: string, offer: string) => requests.make("session_delete", { session, offer }),
       unpair() {
         told.pairing = false;
         if (!thrown()) {
@@ -237,7 +239,7 @@ export function signedIn(
           pasting.answered(message);
           unsaved(shown?.choices.answered(message));
           unsaved(answers.answered(message));
-          shown?.view.answered(message.id);
+          unsaved(shown?.view.answered(message));
           break;
         case "browsers":
           browsers.lists(message.browsers);

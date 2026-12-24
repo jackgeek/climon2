@@ -20,7 +20,7 @@
 //! view's acknowledged window has room for (`views::window`), so a browser
 //! that draws slowly falls behind here and slows neither thread. Once it
 //! acknowledges again the loop asks for one new `show` for it.
-use crate::{annotating::Save, asked::Answer, socket::MESSAGE_MOST};
+use crate::{annotating::Save, asked::Answer, deleting::Delete, socket::MESSAGE_MOST};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -122,9 +122,19 @@ pub(crate) enum Request {
     OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
+    /// It is about any session that is listed, whether the web view shows it
+    /// or not.
+    Listed(Listed),
+}
+
+/// A request about a session that is listed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Listed {
     /// `annotations_set`: its user saves this. It is answered once its
     /// session's daemon has answered.
     Save(Save),
+    /// `session_delete`: its user confirmed this.
+    Delete(Delete),
 }
 
 /// What a web view asks of the library's thread.
@@ -216,7 +226,7 @@ struct Slot {
     /// The newest `selection` message.
     selection: String,
     /// The answer to its `session_select`, `session_take_control`,
-    /// `paste` or `annotations_set`, until the loop takes it.
+    /// `paste`, `annotations_set` or `session_delete`, until the loop takes it.
     answer: Option<Answer>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
@@ -368,8 +378,8 @@ impl Exchange {
         self.with(view, |slot| slot.selection = selection);
     }
 
-    /// The `session_select`, `session_take_control`, `paste` or
-    /// `annotations_set` of `view` came to `answer`.
+    /// The `session_select`, `session_take_control`, `paste`,
+    /// `annotations_set` or `session_delete` of `view` came to `answer`.
     pub(crate) fn answer(&self, view: Viewing, answer: Answer) {
         self.with(view, |slot| slot.answer = Some(answer));
     }
@@ -451,7 +461,8 @@ impl Line {
     }
 
     /// The answer to the web view's `session_select`,
-    /// `session_take_control` or `paste`, once it is there.
+    /// `session_take_control`, `paste` or `session_delete`, once it is
+    /// there.
     pub(crate) fn answer(&self) -> Option<Answer> {
         self.exchange.with(self.view, |slot| slot.answer.take())?
     }

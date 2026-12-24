@@ -48,12 +48,18 @@ function worded(selection: Selection | undefined): string {
 /** What the web view draws with the web monitor's words in the session's place or over it. */
 const INSTEAD = ["placeholder", "too_large", "history"];
 
+/** What is wrong with the selected session, if something is: first that a Delete of it failed. */
+function wrong({ row, selection }: Facts): string | null | undefined {
+  return row?.delete_error ?? told(selection);
+}
+
 /**
- * What is wrong with the session of `selection`, if something is. What is
- * said in the place of a session is said there: that it is shown elsewhere,
- * with which nothing is wrong, that it is too large, or what its history is of.
+ * What the web monitor says is wrong with the session of `selection`, if
+ * something is. What is said in the place of a session is said there: that it
+ * is shown elsewhere, with which nothing is wrong, that it is too large, or
+ * what its history is of.
  */
-function wrong(selection: Selection | undefined): string | null | undefined {
+function told(selection: Selection | undefined): string | null | undefined {
   return INSTEAD.includes(String(selection?.view)) ? null : selection?.message;
 }
 
@@ -61,7 +67,8 @@ function wrong(selection: Selection | undefined): string | null | undefined {
  * What the header says now. The links slot has marks from #1408 on, and the
  * hint of the palette comes with the palette (#1396).
  */
-export function header({ row, selection, back, mode, incomplete }: Facts): Texts {
+export function header(facts: Facts): Texts {
+  const { row, selection, back, mode, incomplete } = facts;
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
   return {
     label,
@@ -69,7 +76,7 @@ export function header({ row, selection, back, mode, incomplete }: Facts): Texts
     control: controlled(selection, back),
     key_mode: MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.
-    error: wrong(selection) ?? incomplete ?? "",
+    error: wrong(facts) ?? incomplete ?? "",
     links: "",
     palette_hint: "",
   };

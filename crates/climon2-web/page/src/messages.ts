@@ -25,6 +25,12 @@ export type Row = {
   changed: number;
   /** Its place among the monitor's groups, the first the smallest. */
   order: number;
+  /** What Delete offers, or that one is under way. */
+  delete: "terminate" | "remove" | "pending";
+  /** What the button that confirms that offer says. Null while a Delete is under way. */
+  delete_label: string | null;
+  /** Why its latest Delete ended no session, if it did not. */
+  delete_error: string | null;
 };
 
 /** What does not change while the page is connected, as far as the page uses it. */

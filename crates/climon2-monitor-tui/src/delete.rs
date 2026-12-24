@@ -139,10 +139,7 @@ impl Confirmation {
 
     /// Cancel, then the offer, the focused one reversed.
     fn buttons(&self, offer: Offer) -> Line<'static> {
-        let confirm = match offer {
-            Offer::TerminateAndRemove => "[ Terminate and remove ]",
-            Offer::Remove => "[ Remove ]",
-        };
+        let confirm = format!("[ {} ]", offer.label());
         let styles = [Style::new(), Style::new().reversed()];
         let focused = |focused: bool| styles[usize::from(focused)];
         Line::from(vec![

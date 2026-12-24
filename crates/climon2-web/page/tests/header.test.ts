@@ -66,6 +66,16 @@ test("what is wrong with the session comes before what is wrong with the list", 
   expect(header({ ...NOTHING, selection: lost }).error).toBe("Connection lost");
 });
 
+test("WSEL-11: a Delete that ended no session is what is wrong with it, before all else", () => {
+  const why = "Termination refused: busy";
+  const failed = row("1", { delete_error: why });
+  const lost = selection({ message: "Connection lost" });
+  expect(header({ ...NOTHING, row: failed, selection: lost, incomplete: "cannot read" }).error).toBe(why);
+  const placeholder = selection({ view: "placeholder", message: "elsewhere" });
+  expect(header({ ...NOTHING, row: failed, selection: placeholder }).error).toBe(why);
+  expect(header({ ...NOTHING, row: row("1"), selection: lost }).error).toBe("Connection lost");
+});
+
 test("WLIM-06: what is said in place of a session that is too large is not said in the header too", () => {
   const incomplete = "cannot read the sessions";
   const refused = selection({ view: "too_large", message: "too large" });

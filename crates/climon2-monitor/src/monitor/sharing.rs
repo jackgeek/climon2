@@ -7,8 +7,9 @@
 //! Only what the user does on purpose takes a session from another view:
 //! choosing it, the attention jump, taking control, and opening a view
 //! that goes to it ([`Monitor::take`]). That last one takes it from no
-//! other client ([`Monitor::reopen`]). An automatic return, a selection that falls to it
-//! and initial selection never do ([`Monitor::show`]).
+//! other client ([`Monitor::reopen`]). An automatic return, a selection
+//! that falls to it ([`Monitor::fall`]) and initial selection never do
+//! ([`Monitor::show`]).
 //!
 //! The monitor stays one client of the session. So a session it controls
 //! already is asked for nothing but the new view's size: no control period

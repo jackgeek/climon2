@@ -1,8 +1,8 @@
 // WUI-08 (#1344): every panel closes the same way in both layouts, and
 // nothing of what closes it reaches what is under it. The keyboard's part of
 // it is WACC-04's too: a panel takes the keyboard, keeps it and gives it
-// back. No panel opens a confirmation yet: one over a panel is held by the
-// page's unit tests (modal.test.ts and layout.test.ts) until #1373.
+// back. The one confirmation there is, of a Delete (#1373), lies over the
+// panel that it was asked for in.
 import type { Page } from "@playwright/test";
 import { FRAME, shows } from "../drawn";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
@@ -10,7 +10,7 @@ import { Frames } from "../frames";
 import { given, input } from "../given";
 import { expect, test } from "../harness";
 import { does } from "../input-method";
-import { PANELS, type Panel, opens } from "../panels";
+import { CONFIRMATION, PANELS, type Panel, confirms, opens } from "../panels";
 import { PHONE, type Point, Touch, middle, takesText } from "../phone";
 import { Program } from "../program";
 import { resizeWindow } from "../room";
@@ -248,15 +248,78 @@ test("WUI-08: a panel over retained history has the keys, and the history stays 
   expect(await input(page)).toEqual([]);
 });
 
+for (const layout of LAYOUTS) {
+  test(`WUI-08: a confirmation over a panel closes alone, and what is under it hears of nothing: ${layout.name} @all`, async ({ page, web, clocks, used }) => {
+    const program = await shown(page, web, clocks, used);
+    const other = await Program.start(web, "Other", used);
+    await other.writes("other");
+    const search = page.getByRole("combobox", { name: "Search sessions" });
+    const confirmation = page.getByRole("dialog", { name: CONFIRMATION.name });
+    const press = (name: string) => () => confirmation.getByRole("button", { name, exact: true }).click();
+    // The panel under it has a close button too, which is inert.
+    const ways: typeof WAYS = { ...WAYS, "its button": press("Close"), "its Cancel": press("Cancel") };
+    let typed = "";
+    for (const [way, closes] of Object.entries(ways)) {
+      await test.step(way, async () => {
+        await confirms(page, "Other", layout);
+        await expect(confirmation).toHaveAttribute("aria-modal", "true");
+        // What is abandoned has a Cancel, beside the one close button that every heading has.
+        await expect(confirmation.getByRole("button")).toHaveText(["", "Cancel", "Terminate and remove"]);
+        await expect(confirmation.getByRole("button", { name: "Close", exact: true })).toHaveCount(1);
+        await page.screenshot({ path: test.info().outputPath("confirmation.png") });
+        await closes(page, PANELS[0], layout.outside);
+        await expect(confirmation).toBeHidden();
+        // The panel under it is as it was, and has the keyboard again.
+        await expect(page.locator(PANEL)).toBeVisible();
+        await expect(page.locator("#scrim")).toBeVisible();
+        await expect(search).toBeFocused();
+        await expect(search).toHaveValue("Other");
+        await expect(page.locator("#list-rows li")).toHaveCount(1);
+        await page.keyboard.press("Escape");
+        await expect(page.locator(PANEL)).toBeHidden();
+        await sessionHasKeyboard(page);
+        await page.keyboard.type("k");
+        typed += "k";
+        await program.gets(typed);
+      });
+    }
+    expect(await other.got()).toBe("");
+  });
+
+  test(`WACC-04: Tab, Shift+Tab, Left and Right stay in the confirmation, whose Cancel has the keyboard first: ${layout.name} @all`, async ({ page, web }) => {
+    await fed(page, web, three("alpha", "beta"));
+    await confirms(page, "beta", layout);
+    const [close, cancel, confirm] = CONFIRMATION.controls;
+    const presses: [string, string][] = [
+      ["Tab", confirm],
+      ["Tab", close],
+      ["Tab", cancel],
+      ["Shift+Tab", close],
+      ["Shift+Tab", confirm],
+      ["ArrowLeft", cancel],
+      ["ArrowLeft", cancel],
+      ["ArrowRight", confirm],
+      ["ArrowRight", confirm],
+    ];
+    expect(await focus(page)).toBe(cancel);
+    for (const [key, to] of presses) {
+      await page.keyboard.press(key);
+      expect(await focus(page), key).toBe(to);
+    }
+    expect(await asked(page, "session_delete")).toEqual([]);
+  });
+}
+
 test("WUI-08: a panel that another lies over is under the scrim", async ({ page, web }) => {
   await fed(page, web, three("alpha", "beta"));
   await page.keyboard.press("Control+g");
   const layer = (selector: string) => page.locator(selector).evaluate((part) => Number(getComputedStyle(part).zIndex));
   // The scrim comes first in the document, so the panel lies over it.
   expect(await layer(PANEL)).toBe(await layer("#scrim"));
-  // As modal.ts has it once there is a second dialog. The stylesheet's part is all that this holds.
-  await page.locator(PANEL).evaluate((dialog) => ((dialog as HTMLElement).inert = true));
+  await page.keyboard.press("Delete");
+  await expect(page.locator(CONFIRMATION.dialog)).toBeVisible();
   expect(await layer(PANEL)).toBeLessThan(await layer("#scrim"));
+  expect(await layer(CONFIRMATION.dialog)).toBe(await layer("#scrim"));
 });
 
 test("WUI-08: an Escape or a Tab that an input method took is not the panel's @all", async ({ page, web }) => {

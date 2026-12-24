@@ -5,6 +5,7 @@
 // search and its highlight for as long as its sheet is open, whichever tab
 // shows and whatever the layout, and nothing after.
 import { Browsing, step } from "./browsing";
+import { deletes } from "./delete";
 import { draw, optionId } from "./list";
 import type { Row } from "./messages";
 import { columns, lines } from "./rows";
@@ -17,6 +18,8 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export type Around = {
   /** The user chose `session`. */
   choose(session: string): void;
+  /** The user asks to delete `session`. */
+  remove(session: string): void;
 };
 
 /** How many rows of the list `host` are in sight at once, one at least. */
@@ -150,6 +153,11 @@ export class LargeList {
       this.browsing.move(by);
       this.shows(true);
       this.field.focus();
+    } else if (deletes(event, event.target === this.field ? this.field : undefined)) {
+      event.preventDefault();
+      if (this.browsing.highlighted !== null) {
+        this.around.remove(this.browsing.highlighted);
+      }
     } else if (event.key === "Enter" && event.target === this.field) {
       event.preventDefault();
       if (this.browsing.highlighted !== null) {

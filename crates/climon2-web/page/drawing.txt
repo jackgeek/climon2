@@ -4,6 +4,7 @@
 # TypeScript file under src/ is the page's logic, held to the same rules as
 # Rust. One file a line, by its path here.
 src/browsers-panel.ts
+src/delete-panel.ts
 src/history-pane.ts
 src/history.ts
 src/input.ts

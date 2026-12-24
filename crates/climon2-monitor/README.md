@@ -846,6 +846,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   row's selection falls to the row now at its place, else the one before
   it, else none, and the open large sessions drawer's highlight likewise among the
   rows it lists. The monitor takes control of the row its selection falls to (`Monitor::fall`; owner decision, 2026-12-22) and routes no input by itself.
+  A holder that returns with `Returning::Retake`, as a web view does, takes no
+  control of it (#1373).
 - **Short of removal.** A refused Kill ends the Delete: the row is back to
   its status with `Termination refused: <why>`, a retry it held is
   started again, and Delete may ask again. A failed or lost one (or a
@@ -2098,12 +2100,12 @@ A session is shown by one holder at most. `Monitor::show`
 (`src/monitor/showing.rs`) decides it for every way of selecting that is not
 the user's deliberate act: an automatic return, a selection that falls after
 a Delete, and initial selection. A connected session that another holder
-shows is refused to a fall and to initial selection with `Event::Refused`:
-nothing changes for either holder and the session is sent nothing. A
-selection that fell to it is left with none. An automatic return to such a
-session takes nothing either, but it is not refused: the holder lets go of
-its own session and has the one it came back to selected, shown as the
-placeholder that says `NotControlled`. `Monitor::let_go`, beside it, is the
+shows is refused to initial selection with `Event::Refused`:
+nothing changes for either holder and the session is sent nothing. An
+automatic return or a fall to such a session takes nothing either, but it is
+not refused: the holder lets go of its own session and has the other
+selected, shown as the placeholder that says `NotControlled`. After a Delete
+(#1373) this holds for each holder that had the session selected. `Monitor::let_go`, beside it, is the
 one place a holder stops showing a session.
 
 **Going back (#1369).** A session that its holder lets go of goes back to

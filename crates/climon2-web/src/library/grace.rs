@@ -57,7 +57,7 @@ impl<H> Viewer<H> {
         self.away = true;
         self.report = AWAY;
         self.screen = None;
-        self.choosing = false;
+        self.choosing = None;
         new
     }
 }

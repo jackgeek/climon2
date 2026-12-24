@@ -32,6 +32,14 @@ export const PANELS: readonly Panel[] = [
   ].map((panel) => ({ ...panel, title: "Settings", dialog: "#settings-panel" })),
 ];
 
+/** The confirmation of a Delete, which lies over the panel it was asked for in, or over the session. */
+export const CONFIRMATION = {
+  name: "Delete session",
+  dialog: "#delete-panel",
+  /** Its controls, in the order in which Tab reaches them. */
+  controls: ["close-delete", "delete-cancel", "delete-confirm"],
+};
+
 /** The tabs of Settings, in their order. */
 export const SETTINGS = PANELS.filter(({ title }) => title === "Settings");
 
@@ -47,4 +55,17 @@ export async function opens(page: Page, panel: Panel, { width, height }: { width
   await page.getByRole("tab", { name: panel.name, exact: true }).click();
   await resizeWindow(page, width, height);
   await expect(page.getByRole("dialog", { name: panel.title ?? panel.name }).locator(panel.shows)).toBeVisible();
+}
+
+/**
+ * Opens the confirmation of a Delete of `session` over the sessions list, in
+ * a window `width` wide: by Delete in the search field, which finds it.
+ */
+export async function confirms(page: Page, session: string, { width, height }: { width: number; height: number }): Promise<void> {
+  await opens(page, PANELS[0], { width, height });
+  await page.locator("#search").focus();
+  await page.keyboard.type(session);
+  await expect(page.locator('#list-rows [aria-selected="true"]')).toContainText(session);
+  await page.keyboard.press("Delete");
+  await expect(page.getByRole("dialog", { name: CONFIRMATION.name })).toBeVisible();
 }

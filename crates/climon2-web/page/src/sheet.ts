@@ -11,12 +11,13 @@
 // Which panel is open is decided in layout.ts and panels.ts. To add a panel
 // as a tab, name it in `SHEETS` and here, and give the document its tab
 // `tab-<panel>` and its part `pane-<panel>`. A panel of another sheet, such
-// as the pairing of another browser, has a dialog of its own in the document,
-// after the others, and is named in `ALL` and in `DIALOGS`; a button of it
-// with the class `close` closes it, its Cancel calls `Around.close`, and
-// `FIRST` names what gets the keyboard as it opens. What a panel holds is its
-// own file's, as the sessions list is large-list.ts's and the pairing's
-// dialog pair-dialog.ts's.
+// as a confirmation or the pairing of another browser, has a dialog of its
+// own in the document, after the others, and is named in `ALL` and in
+// `DIALOGS`; a button of it with the class `close` closes it, its Cancel
+// calls `Around.close`, and `FIRST` names what gets the keyboard as it opens.
+// What a panel holds is its own file's, as the sessions list is
+// large-list.ts's, the confirmation of a Delete delete-panel.ts's and the
+// pairing's dialog pair-dialog.ts's.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
 
@@ -35,11 +36,12 @@ const DIALOGS: Record<Panel, string> = {
   "key-row": "settings-panel",
   "paired-browsers": "settings-panel",
   passkeys: "settings-panel",
+  delete: "delete-panel",
   pair: "pair-panel",
 };
 
-/** What gets the keyboard as a panel without a tab opens: the Cancel of the pairing. */
-const FIRST: Partial<Record<Panel, string>> = { pair: "pair-cancel" };
+/** What gets the keyboard as a panel without a tab opens: its Cancel. */
+const FIRST: Partial<Record<Panel, string>> = { delete: "delete-cancel", pair: "pair-cancel" };
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
 const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";

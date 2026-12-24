@@ -167,6 +167,23 @@ test("a panel over another gives the keyboard back to that one, in it if what ha
   expect(mine.close()).toBe(beside);
 });
 
+test("WUI-08: a confirmation lies over the panel it was asked for in, and closes alone", () => {
+  for (const [panel, touch] of [["sessions", false], ["paired-browsers", true]] as const) {
+    const { mine } = layout({}, !touch, touch);
+    const [beside, within] = [spot(), spot()];
+    mine.open(panel, beside);
+    expect(mine.open("delete", within)).toBe("panel");
+    expect(mine.panels.open).toEqual([panel, "delete"]);
+    expect(mine.close()).toBe(within);
+    expect(mine.panel).toBe(panel);
+    expect(mine.close()).toBe(beside);
+    // From the sidebar there is no panel under it.
+    mine.open("delete", beside);
+    expect(mine.panels.open).toEqual(["delete"]);
+    expect(mine.close()).toBe(beside);
+  }
+});
+
 test("the pairing's dialog opens over Settings, which is there again when it closes", () => {
   const { mine } = layout();
   const [beside, within] = [spot(), spot()];

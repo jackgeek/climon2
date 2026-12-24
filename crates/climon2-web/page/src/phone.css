@@ -44,12 +44,13 @@
   border-radius: 14px 14px 0 0;
 }
 
-/* The pairing's dialog is as high as what it says. */
+/* A confirmation is as high as what it says, and so is the pairing's dialog. */
+#view.phone > #delete-panel:not([hidden]),
 #view.phone > #pair-panel:not([hidden]) {
   height: auto;
 }
 
-/* Two buttons for a thumb, side by side. */
+/* Two buttons for a thumb, side by side where there is room. */
 #view.phone .buttons button {
   flex: 1;
   min-height: 48px;
@@ -75,6 +76,7 @@
 }
 
 .phone #settings-title,
+.phone #delete-title,
 .phone #pair-title {
   padding-left: 12px;
 }

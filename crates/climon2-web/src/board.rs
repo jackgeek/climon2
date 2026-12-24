@@ -64,13 +64,23 @@ fn json_bytes(text: &str) -> usize {
     Value::from(text).to_string().len() - 2
 }
 
+/// The most bytes that the reason why a Delete failed takes in a row, as
+/// JSON.
+pub(crate) const REASON_MOST: usize = 1_000;
+
 /// `text`, cut between characters and ended with `…` when it takes more
 /// than [`TEXT_MOST`] bytes as JSON.
 pub(crate) fn fitted(text: &str) -> String {
-    if json_bytes(text) <= TEXT_MOST {
+    within(text, TEXT_MOST)
+}
+
+/// `text`, cut between characters and ended with `…` when it takes more
+/// than `most` bytes as JSON.
+pub(crate) fn within(text: &str, most: usize) -> String {
+    if json_bytes(text) <= most {
         return text.to_owned();
     }
-    let mut left = TEXT_MOST - '…'.len_utf8();
+    let mut left = most - '…'.len_utf8();
     let fits = |character: &char| {
         let rest = left.checked_sub(json_bytes(character.encode_utf8(&mut [u8::default(); 4])));
         left = rest.unwrap_or_default();

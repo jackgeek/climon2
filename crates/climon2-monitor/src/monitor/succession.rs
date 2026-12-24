@@ -40,9 +40,10 @@ impl Monitor {
         }
     }
 
-    /// `holder` comes back to `id`, a connected session that the view
-    /// `from` holds, without its user choosing it: it takes nothing from
-    /// that view (#239, item 6; #1137). It lets go of the session it
+    /// `holder` comes to `id`, a connected session that another view holds,
+    /// without its user choosing it: by itself, or because its selection
+    /// falls to it. It takes nothing from that view (#239, item 6; #1137).
+    /// It lets go of the session it
     /// showed before, has `id` selected and shows the placeholder, until
     /// its user chooses the session or takes control. One that shows that
     /// already is not changed.
