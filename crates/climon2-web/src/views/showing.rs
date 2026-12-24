@@ -11,7 +11,7 @@
 use super::{Open, window::Window};
 use crate::{
     hello::Message,
-    showing::{Ask, Line, Said, Typed},
+    showing::{Ask, Drew, Line, Said, Typed},
     typed,
 };
 
@@ -49,7 +49,7 @@ impl Shows {
             return false;
         };
         if acked.whole {
-            self.line.ask(Ask::Painted(restoration));
+            self.line.ask(Ask::Drew(Drew::Whole(restoration)));
         }
         if acked.frees {
             self.line.resumes();
@@ -288,7 +288,7 @@ mod tests {
         sends(&mut hall, &browser, acks(1, 65_541));
         let browser = draws(&mut hall, browser, 5);
         sends(&mut hall, &browser, acks(1, 589_829));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(1)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(1))]);
         assert_eq!(hall.views.len(), 1);
     }
 
@@ -307,17 +307,21 @@ mod tests {
         sends(&mut hall, &browser, acks(1, 0));
         assert_eq!(asked(&hall).asks, [], "it drew nothing yet");
         sends(&mut hall, &browser, acks(1, 1));
-        assert_eq!(asked(&hall).asks, [Ask::CaughtUp]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Again)]);
         sends(&mut hall, &browser, acks(1, 8));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(1)], "it asks once");
+        assert_eq!(
+            asked(&hall).asks,
+            [Ask::Drew(Drew::Whole(1))],
+            "it asks once"
+        );
 
         shown(&mut hall, &mut browser, view, 2, b"again");
         sends(&mut hall, &browser, acks(2, 5));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(2)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(2))]);
         assert!(hall.lines.live(view, &vec![b'l'; 1_048_577]));
         hall.turn(&[false], AT);
         hall.turn(&[false], AT);
-        assert_eq!(asked(&hall).asks, [Ask::CaughtUp]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Again)]);
         assert!(super::super::tests::quiet(browser.get_ref()));
         assert_eq!(hall.views.len(), 1);
     }
@@ -363,7 +367,7 @@ mod tests {
         assert_eq!(asked(&hall).asks, [], "one byte is not drawn yet");
         sends(&mut hall, &browser, ack(7));
         sends(&mut hall, &browser, ack(8));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(1)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(1))]);
         sends(&mut hall, &browser, ack(8));
         sends(&mut hall, &browser, ack(12));
         assert_eq!(asked(&hall).asks, [], "it is said once");
@@ -373,7 +377,7 @@ mod tests {
         shown(&mut hall, &mut browser, view, 2, b"again");
         let ack = text(&json!({ "type": "ack", "restoration": 2, "bytes": 5 }));
         sends(&mut hall, &browser, ack);
-        assert_eq!(asked(&hall).asks, [Ask::Painted(2)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(2))]);
         // An `ack` for the `show` before says nothing any more.
         let late = text(&json!({ "type": "ack", "restoration": 1, "bytes": 99 }));
         sends(&mut hall, &browser, late);

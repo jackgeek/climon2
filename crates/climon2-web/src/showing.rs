@@ -75,6 +75,15 @@ pub(crate) struct Typed {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// What the acknowledgements of a web view came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Drew {
+    /// It has drawn the whole restoration of the `show` with this number.
+    Whole(u32),
+    /// It fell behind and draws again, so it needs a new `show`.
+    Again,
+}
+
 /// What a web view asks of the library's thread.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Ask {
@@ -82,13 +91,10 @@ pub(crate) enum Ask {
     Report(Report),
     /// `session_select` for this session reference, which is answered.
     Select(String),
-    /// It has drawn the whole restoration of the `show` with this number.
-    Painted(u32),
     /// Its user typed, or the mouse reported, this.
     Typed(Typed),
-    /// It fell behind, acknowledges what it draws again, and needs a new
-    /// `show`.
-    CaughtUp,
+    /// It acknowledged what it drew, and by that this.
+    Drew(Drew),
 }
 
 /// What the loop says next to a web view of its session.
@@ -211,7 +217,7 @@ impl Slot {
     fn resumes(&mut self) {
         if self.flow == Flow::Behind {
             self.flow = Flow::Awaited;
-            self.asks.push_back(Ask::CaughtUp);
+            self.asks.push_back(Ask::Drew(Drew::Again));
         }
     }
 
@@ -440,12 +446,16 @@ pub(crate) mod tests {
         let first = exchange.line(VIEWED);
         let second = exchange.line(VIEWED);
         assert_ne!(first.view, second.view);
-        second.ask(Ask::Painted(1));
+        second.ask(Ask::Drew(Drew::Whole(1)));
         first.ask(Ask::Select("a".to_owned()));
-        first.ask(Ask::Painted(2));
+        first.ask(Ask::Drew(Drew::Whole(2)));
         let asked = exchange.asked();
         let report = Ask::Report(VIEWED);
-        let asks = vec![report.clone(), Ask::Select("a".to_owned()), Ask::Painted(2)];
+        let asks = vec![
+            report.clone(),
+            Ask::Select("a".to_owned()),
+            Ask::Drew(Drew::Whole(2)),
+        ];
         assert_eq!(
             asked,
             [
@@ -456,7 +466,7 @@ pub(crate) mod tests {
                 },
                 Asked {
                     view: second.view,
-                    asks: vec![report, Ask::Painted(1)],
+                    asks: vec![report, Ask::Drew(Drew::Whole(1))],
                     gone: false
                 },
             ]
@@ -475,11 +485,11 @@ pub(crate) mod tests {
         let line = exchange.line(VIEWED);
         let view = line.view;
         exchange.asked();
-        line.ask(Ask::Painted(1));
+        line.ask(Ask::Drew(Drew::Whole(1)));
         drop(line);
         let gone = Asked {
             view,
-            asks: vec![Ask::Painted(1)],
+            asks: vec![Ask::Drew(Drew::Whole(1))],
             gone: true,
         };
         assert_eq!(exchange.asked(), [gone]);
@@ -502,10 +512,10 @@ pub(crate) mod tests {
         let (line, other) = (exchange.line(VIEWED), exchange.line(VIEWED));
         // Its report is the first.
         for _ in 1..ASKS_MOST - 1 {
-            line.ask(Ask::Painted(1));
+            line.ask(Ask::Drew(Drew::Whole(1)));
         }
         assert!(!line.full(), "15 wait");
-        line.ask(Ask::Painted(1));
+        line.ask(Ask::Drew(Drew::Whole(1)));
         assert!(line.full(), "16 wait");
         assert!(!other.full());
         exchange.asked();
@@ -671,7 +681,7 @@ pub(crate) mod tests {
             assert_eq!(line.next(ANY), None);
             assert!(exchange.live(line.view, b"after"));
             assert!(!line.waits(ANY), "nothing is queued while it is behind");
-            assert_eq!(resumes(), [Ask::CaughtUp]);
+            assert_eq!(resumes(), [Ask::Drew(Drew::Again)]);
             assert_eq!(resumes(), [], "it asks once");
             assert!(exchange.live(line.view, b"still nothing"));
             assert_eq!(line.next(ANY), None);
