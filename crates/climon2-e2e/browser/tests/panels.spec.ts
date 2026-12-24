@@ -257,7 +257,7 @@ for (const layout of LAYOUTS) {
     const confirmation = page.getByRole("dialog", { name: CONFIRMATION.name });
     const press = (name: string) => () => confirmation.getByRole("button", { name, exact: true }).click();
     // The panel under it has a close button too, which is inert.
-    const ways = { ...WAYS, "its button": press("Close"), "its Cancel": press("Cancel") };
+    const ways: typeof WAYS = { ...WAYS, "its button": press("Close"), "its Cancel": press("Cancel") };
     let typed = "";
     for (const [way, closes] of Object.entries(ways)) {
       await test.step(way, async () => {
