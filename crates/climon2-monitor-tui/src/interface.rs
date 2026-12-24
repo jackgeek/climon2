@@ -193,8 +193,8 @@ impl Interface {
         let bindings = KeyBindings::new(bindings, problem.clone(), search);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
-        let environment = |name| std::env::var_os(name);
-        let (no_color, colorterm) = (environment("NO_COLOR"), environment("COLORTERM"));
+        let environment = |name: &str| std::env::var_os(name);
+        let (no_color, colorterm) = (environment("NO_COLOR"), theme::colorterm(environment));
         let colours =
             theme::Settings::of(config.tui(), (no_color.as_deref(), colorterm.as_deref()));
         let widths = config.tui().session_drawer;

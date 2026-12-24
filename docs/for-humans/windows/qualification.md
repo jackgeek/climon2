@@ -518,7 +518,9 @@ both with default settings. The limits that follow:
 
 - **Colour.** Both hosts answer the colour queries and draw 24-bit colour,
   so highlights are brightened and the screen behind a dialog is darkened,
-  as on any host that does. In VS Code, text whose colour has too little
+  as on any host that does. Windows Terminal does not set `COLORTERM`, by
+  which other hosts say that they draw 24-bit colour, so the monitor knows it
+  by the `WT_SESSION` it sets. In VS Code, text whose colour has too little
   contrast with its background is drawn lighter than the monitor wrote it:
   VS Code's `terminal.integrated.minimumContrastRatio` is 4.5 by default.
   Backgrounds, frames and block characters keep their colour.
