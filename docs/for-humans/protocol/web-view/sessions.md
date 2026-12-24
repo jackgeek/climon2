@@ -28,6 +28,7 @@ A row has exactly these fields:
 | Field | Type | Meaning |
 |---|---|---|
 | `session` | text | Its session reference. |
+| `machine` | text or null | The name of its [relay](../../../../GLOSSARY.md#monitor-links), as the user of the serving machine named it. Null for a session of the serving machine. |
 | `name`, `note` | text or null | Its [annotations](../../../../GLOSSARY.md#annotations), null when unset. |
 | `colour` | text or null | The token of its colour, such as `bright-blue`. |
 | `title` | text or null | The latest title its program set. |
@@ -59,6 +60,8 @@ A row has exactly these fields:
 - A row always fits one message. A title or a command that takes more than
   24,000 [bytes](../TERMS.md#byte) as JSON is cut between characters and ends
   with `…`.
+- A relay may have any name, `local` too. Whether a session is of the serving
+  machine is told by `machine` being null, and never by its text.
 - Control characters in a title or a command are written out as text, such as
   `\u{1b}`. The page shows every text as text and never as markup, because a
   program in a session, perhaps on another machine, chose it.
@@ -69,7 +72,7 @@ A row has exactly these fields:
 ## Example
 
 ```text
-<- {"type":"sessions","rows":[{"session":"0b7c…","name":"api","title":null,
+<- {"type":"sessions","rows":[{"session":"0b7c…","machine":null,"name":"api","title":null,
     "command":"cargo watch","colour":"bright-blue","note":null,
     "state":"running","letter":"R","status":"Running","changed":1797498720123,"order":2,
     "history":false,"copy":null,"delete":"terminate","annotate":null}],

@@ -370,6 +370,8 @@ impl Device {
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)
             | library::Event::Superseded(_)
+            // The top row's error slot says it.
+            | library::Event::Unsent(_)
             // Only a consumer with several holders hears this (#1314).
             | library::Event::Refused { .. } => {}
         }
@@ -442,6 +444,9 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Drive(Drive::Pointer(_))
     // A bracketed paste from the host.
     | library::Action::Drive(Drive::Paste(_))
+    // Never asked for: the host's terminal brings a paste in parts of its
+    // own.
+    | library::Action::Drive(Drive::PasteWhole(_))
     // A host resize.
     | library::Action::Drive(Drive::Resize)
     // A wheel notch over the selected session or its read-only history.

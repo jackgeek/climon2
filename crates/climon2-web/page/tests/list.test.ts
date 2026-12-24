@@ -3,9 +3,9 @@
 // attributes, their own style, a click and the keyboard focus. Setting markup, or anything
 // else, throws.
 import { expect, test } from "bun:test";
-import { draw } from "../src/list";
+import { type Choice, draw, enter } from "../src/list";
 import type { Row } from "../src/messages";
-import { label } from "../src/rows";
+import { type Cell, lines } from "../src/rows";
 import { row } from "./row";
 
 class Fake {
@@ -20,25 +20,70 @@ class Fake {
     },
   };
   clicked: (() => void)[] = [];
-  /** How often it was given other children. */
+  /** How often its children changed. */
   replaced = 0;
+  parent: Fake | null = null;
 
   constructor(
     readonly name: string,
-    readonly ownerDocument: { createElement(name: string): Fake; activeElement: Fake | null },
+    readonly ownerDocument: {
+      createElement(name: string): Fake;
+      activeElement: Fake | null;
+      /** How often an element that had the focus was taken out. */
+      lost: number;
+    },
   ) {
     Object.seal(this);
   }
 
   append(...children: (Fake | string)[]) {
-    this.children.push(...children);
+    for (const child of children) {
+      if (child instanceof Fake) {
+        child.remove();
+        child.parent = this;
+      }
+      this.children.push(child);
+    }
   }
 
-  replaceChildren(...children: (Fake | string)[]) {
+  /** Takes it out of its parent. An element that is taken out, even to be put back, loses the focus. */
+  remove() {
+    if (this.parent === null) {
+      return;
+    }
+    if (this.contains(this.ownerDocument.activeElement)) {
+      this.ownerDocument.activeElement = null;
+      this.ownerDocument.lost += 1;
+    }
+    this.parent.children = this.parent.children.filter((child) => child !== this);
+    this.parent = null;
+  }
+
+  replaceChildren(...children: Fake[]) {
     this.replaced += 1;
-    this.children = children;
-    // An element that is taken out of a document loses the focus.
-    this.ownerDocument.activeElement = null;
+    for (const child of [...this.children]) {
+      (child as Fake).remove();
+    }
+    this.append(...children);
+  }
+
+  before(...others: Fake[]) {
+    this.beside(0, others);
+  }
+
+  after(...others: Fake[]) {
+    this.beside(1, others);
+  }
+
+  /** Puts `others` in front of it, or `past` it. */
+  private beside(past: number, others: Fake[]) {
+    const parent = this.parent as Fake;
+    parent.replaced += 1;
+    for (const other of others) {
+      other.remove();
+      other.parent = parent;
+    }
+    parent.children.splice(parent.children.indexOf(this) + past, 0, ...others);
   }
 
   setAttribute(name: string, value: string) {
@@ -76,25 +121,32 @@ class Fake {
 function list() {
   const page = {
     activeElement: null as Fake | null,
+    lost: 0,
     createElement: (name: string): Fake => new Fake(name, page),
   };
   const host = new Fake("ul", page);
   const chosen: string[] = [];
-  const choose = (session: string) => chosen.push(session);
-  const cells = (row: Row) => [label(row), row.status];
-  const shows = (rows: Row[], selected: string | null = null) =>
-    draw(host as unknown as HTMLElement, rows, { selected, choose, cells });
-  return { page, host, chosen, shows };
+  const refuge = new Fake("input", page);
+  const choice = {
+    choose: (session: string) => chosen.push(session),
+    lines: (row: Row): Cell[][] => [
+      [{ kind: "name", text: row.title ?? "bash" }, { kind: "status", text: row.status }],
+    ],
+    refuge: refuge as unknown as HTMLElement,
+  };
+  const shows = (rows: Row[], selected: string | null = null, rest: Partial<Choice> = {}) =>
+    draw(host as unknown as HTMLElement, rows, { selected, ...choice, ...rest });
+  return { page, host, chosen, shows, refuge };
 }
 
 test("each row is drawn as the text of its cells", () => {
   const { host, shows } = list();
   const markup = "<img src=x onerror=alert(1)>";
-  shows([row("1", { title: markup, status: "<b>Idle</b>" }), row("2", { name: "api" })]);
+  shows([row("1", { title: markup, status: "<b>Idle</b>" }), row("2", { title: "api" })]);
   expect(host.outline()).toEqual([
     "ul",
-    ["li", ["button", ["bdi", markup], " ", ["bdi", "<b>Idle</b>"]]],
-    ["li", ["button", ["bdi", "api"], " ", ["bdi", "Idle"]]],
+    ["li", ["button", ["span", ["bdi", markup], " ", ["bdi", "<b>Idle</b>"]]]],
+    ["li", ["button", ["span", ["bdi", "api"], " ", ["bdi", "Idle"]]]],
   ]);
   shows([]);
   expect(host.outline()).toEqual(["ul"]);
@@ -118,7 +170,7 @@ test("a click on a row chooses its session, and the selected row says so", () =>
 });
 
 test("news about a row changes it in place, so a click and the focus outlive it", () => {
-  const { page, host, shows } = list();
+  const { page, host, shows, refuge } = list();
   shows([row("1"), row("2"), row("3")]);
   const [first, second, third] = host.buttons();
   expect(host.replaced).toBe(1);
@@ -126,7 +178,7 @@ test("news about a row changes it in place, so a click and the focus outlive it"
   shows([row("1"), row("2", { status: "Working" }), row("3")]);
   expect(host.replaced).toBe(1);
   expect(page.activeElement).toBe(second);
-  expect(second.outline()).toEqual(["button", ["bdi", "bash"], " ", ["bdi", "Working"]]);
+  expect(second.outline()).toEqual(["button", ["span", ["bdi", "bash"], " ", ["bdi", "Working"]]]);
   // In another order, with a row gone and one that is new, each is still itself.
   shows([row("4"), row("2"), row("1")]);
   expect(host.buttons().slice(1)).toEqual([second, first]);
@@ -135,10 +187,14 @@ test("news about a row changes it in place, so a click and the focus outlive it"
   // The same number of rows in another order is another list.
   shows([row("2"), row("4"), row("1")]);
   expect(host.buttons()[0]).toBe(second);
-  // One that is gone does not come back as it was, and gives no focus back.
+  // One that is gone does not come back as it was. No other row gets its focus.
   second.focus();
   shows([row("3")]);
   expect(host.buttons()[0]).not.toBe(third);
+  expect(page.activeElement).toBe(refuge);
+  // The keyboard is not taken from where it is besides.
+  page.activeElement = null;
+  shows([]);
   expect(page.activeElement).toBeNull();
 });
 
@@ -155,9 +211,91 @@ test("a row is a circle too: its colour, its letter, and what it stands for in f
     "aria-label": "api • vim\nNeeds attention",
     "aria-current": "false",
   });
-  expect(button.styled).toEqual({ "--circle": "#5c6370", "--letter": "white" });
+  expect(button.styled).toEqual({ "--circle": "#5c6370", "--letter": "white", "--edge": "#969dab" });
   // News changes the circle in place.
   shows([row("b/1", { colour: "bright-white", letter: null })]);
   expect(button.attributes).toMatchObject({ "data-letter": "", title: "bash\nIdle" });
-  expect(button.styled).toEqual({ "--circle": "#ffffff", "--letter": "black" });
+  expect(button.styled).toEqual({ "--circle": "#ffffff", "--letter": "black", "--edge": "#ffffff" });
+  // One without a colour has no edge.
+  shows([row("b/1", { machine: "laptop" })]);
+  expect(button.styled).toMatchObject({ "--circle": "#5c6370", "--edge": "" });
+  // The machine is a line of its own, which no text of a session can make.
+  expect(button.attributes).toMatchObject({
+    title: "bash\nIdle\nlaptop",
+    "aria-label": "bash\nIdle\nlaptop",
+  });
+});
+
+test("a row can be of several lines, and each text says what it is", () => {
+  const { host, shows } = list();
+  shows([row("1", { name: "api", title: "vim", machine: "laptop" })], null, { lines });
+  const [button] = host.buttons();
+  expect(button.outline()).toEqual([
+    "button",
+    ["span", ["bdi", "api"], " ", ["bdi", "Idle"]],
+    " ",
+    ["span", ["bdi", "vim"], " ", ["bdi", "laptop"]],
+  ]);
+  const parts = ({ children }: Fake) => children.filter((part) => part instanceof Fake);
+  const cells = parts(button).flatMap(parts);
+  expect(cells.map(({ attributes }) => attributes.class)).toEqual(["name", "status", "title", "machine"]);
+  // The status is a pill in its colours, in place too.
+  expect(cells.map(({ styled }) => Object.keys(styled).length)).toEqual([0, 2, 0, 0]);
+  expect(cells[1].styled).toEqual({ color: "#c8ccd6", background: "#1c1f26" });
+  shows([row("1", { state: "running", status: "Running" })], null, { lines });
+  expect(cells[1].styled).toEqual({ color: "#a6d3a0", background: "#223d27" });
+  expect(button.outline()).toEqual([
+    "button",
+    ["span", ["bdi", "bash"], " ", ["bdi", "Running"]],
+    " ",
+    ["span", ["bdi"], " ", ["bdi"]],
+  ]);
+});
+
+test("in a list that is searched each row is an option, and the highlighted one says so", () => {
+  const { host, shows } = list();
+  shows([row("a/1"), row("2")], "2", { highlighted: "a/1" });
+  const [first, second] = host.buttons();
+  expect((host.children[0] as Fake).attributes).toEqual({ role: "presentation" });
+  expect(first.attributes).toMatchObject({ role: "option", id: "row-a/1", "aria-selected": "true" });
+  expect(second.attributes).toMatchObject({ "aria-selected": "false", "aria-current": "true" });
+  shows([row("a/1"), row("2")], "2", { highlighted: null });
+  expect(first.attributes["aria-selected"]).toBe("false");
+  // In a list that is not, they are buttons.
+  const other = list();
+  other.shows([row("1")]);
+  expect((other.host.children[0] as Fake).attributes).toEqual({});
+  for (const name of ["role", "id", "aria-selected"]) {
+    expect(other.host.buttons()[0].attributes).not.toHaveProperty(name);
+  }
+});
+
+test("the keyboard goes to the row of a session, and nowhere without one", () => {
+  const { page, host, shows } = list();
+  const element = host as unknown as HTMLElement;
+  enter(element, "1");
+  shows([row("1"), row("2")]);
+  enter(element, "2");
+  expect(page.activeElement).toBe(host.buttons()[1]);
+  enter(element, "3");
+  enter(element, null);
+  expect(page.activeElement).toBe(host.buttons()[1]);
+});
+
+test("the row with the keyboard never loses it for a moment, wherever it moves", () => {
+  const orders = ["2 1 3 4", "1 3 4 2", "4 3 2 1", "5 2 6", "2", "3 1 2 4", "1 2"];
+  const { page, host, shows } = list();
+  shows([row("1"), row("2"), row("3"), row("4")]);
+  const second = host.buttons()[1];
+  second.focus();
+  for (const order of orders) {
+    const sessions = order.split(" ");
+    shows(sessions.map((session, at) => row(session, { order: at })));
+    expect(host.buttons().map((button) => button.attributes["data-session"])).toEqual(sessions);
+    expect(page.activeElement).toBe(second);
+  }
+  // The refuge has it before the row is gone.
+  shows([row("1")]);
+  expect(host.buttons()).toHaveLength(1);
+  expect(page.lost).toBe(0);
 });

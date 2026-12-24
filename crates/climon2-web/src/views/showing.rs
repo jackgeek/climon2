@@ -682,7 +682,9 @@ mod tests {
         let mut hall = Hall::new();
         let (mut browser, view) = opened(&mut hall);
         shown(&mut hall, &mut browser, view, 1, b"restored");
-        let many: Vec<Frame> = (0..40).map(|_| keys(1, b"k")).collect();
+        // Keys and mouse reports in turn, which never wait as one.
+        let typed = |at: u8| Frame::binary(vec![0, 0, 0, 1, at % 2, b'k']);
+        let many: Vec<Frame> = (0..40).map(typed).collect();
         hall.sent(browser.get_ref(), many, AT);
         for _ in 0..3 {
             hall.turn(&[true], AT);

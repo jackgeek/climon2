@@ -34,7 +34,11 @@ impl Terminal {
 
     /// Keys the user typed for this session while [`Terminal::typing`]: the
     /// Input to submit now, or none while they wait for a restoration.
+    /// Keys typed while a paste still goes are refused.
     pub(crate) fn typed(&mut self, bytes: &[u8]) -> Option<Request> {
+        if self.refuses(bytes.len()) {
+            return None;
+        }
         self.keep(bytes, |kept| &mut kept.typed);
         self.kept_input()
     }
@@ -95,6 +99,7 @@ impl Terminal {
             end(&mut kept).extend_from_slice(bytes);
         } else {
             self.error = Some(not_sent(bytes.len(), "the session is being restored"));
+            self.unsent = true;
         }
         self.kept = Some(kept).filter(|kept| kept.len() > 0);
     }
@@ -238,6 +243,7 @@ mod tests {
                 "Input not sent (2 bytes; earlier input was accepted): the session is being restored"
             )
         );
+        assert!(terminal.take_unsent());
         ready(&mut terminal, 4);
         let kept = [b"r", &most[..]].concat();
         assert_eq!(terminal.kept_input(), Some(input(4, &kept)));

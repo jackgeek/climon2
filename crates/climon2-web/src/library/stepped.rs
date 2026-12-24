@@ -9,7 +9,7 @@ use super::{
     View,
     library::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Monitor, Paste, Placeholder, Returning, SessionAt, System, toast::Toast,
+        Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
     },
     reference,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
@@ -41,6 +41,7 @@ impl Stepped {
         let heard = events.into_iter().filter_map(|event| match event {
             Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
             Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
+            Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
             _ => None,
         });
         self.heard.extend(heard);
@@ -82,13 +83,19 @@ fn drive(kind: Kind, bytes: Vec<u8>) -> Drive {
     }
 }
 
-/// A paste of `bytes`, all of it.
-fn whole(bytes: Vec<u8>) -> Paste {
-    Paste {
-        starts: true,
-        bytes,
-        ends: true,
+/// The answer to a paste after which the library said `events`, and what
+/// they say besides: it is not available when the library sent nothing of
+/// it.
+fn pasted(events: Vec<Event>) -> (Answer, Vec<Event>) {
+    let mut answer = Ok(());
+    let mut others = Vec::new();
+    for event in events {
+        match event {
+            Event::Unsent(_) => answer = Err(refusal(Code::Unavailable)),
+            other => others.push(other),
+        }
     }
+    (answer, others)
 }
 
 fn refusal(code: Code) -> Refusal {
@@ -132,13 +139,15 @@ impl Sessions for Stepped {
         self.hears(events);
     }
 
-    /// The whole paste is one part of the library's, which brackets it.
+    /// The library brackets the paste and gives it to the session as that
+    /// takes it. One that comes while the one before still goes is refused.
     fn paste(&mut self, holder: HolderId, bytes: Vec<u8>, views: &Viewers<HolderId>) -> Answer {
         let taking = self.monitor.taking_for(holder, views);
         taking.ok_or(refusal(Code::Unavailable))?;
-        let events = self.acts(holder, Action::Drive(Drive::Paste(whole(bytes))), views);
-        self.hears(events);
-        Ok(())
+        let events = self.acts(holder, Action::Drive(Drive::PasteWhole(bytes)), views);
+        let (answer, others) = pasted(events);
+        self.hears(others);
+        answer
     }
 
     /// One step, and the frame after it.
@@ -529,11 +538,13 @@ mod tests {
         stood.stepped.hears(vec![
             Event::Presentation(id.clone(), b"bytes".to_vec()),
             Event::Selected,
-            Event::Superseded(id),
+            Event::Superseded(id.clone()),
+            Event::Unsent(id),
         ]);
         let heard = [
             Heard::Bytes(LOCAL.to_owned(), b"bytes".to_vec()),
             Heard::Superseded(LOCAL.to_owned()),
+            Heard::Unsent(LOCAL.to_owned()),
         ];
         assert_eq!(stood.stepped.heard(), heard);
         assert_eq!(stood.stepped.heard(), []);
@@ -550,12 +561,20 @@ mod tests {
         let holder = stood.stepped.monitor.holders()[1];
         let pasted = stood.stepped.paste(holder, b"text".to_vec(), &stood.views);
         assert_eq!(pasted, Err(refusal(Code::Unavailable)));
-        let part = Paste {
-            starts: true,
-            bytes: b"text".to_vec(),
-            ends: true,
-        };
-        assert_eq!(whole(b"text".to_vec()), part);
+        assert_eq!(stood.stepped.heard(), []);
+    }
+
+    /// A paste is refused when the library could not send it, which its
+    /// answer says and nothing else does. What else came is still heard.
+    #[test]
+    fn wterm_06_a_paste_that_the_library_cannot_send_is_refused() {
+        let stood = Stood::new();
+        let id = stood.stepped.monitor.rows()[0].id.clone();
+        let other = || vec![Event::Selected];
+        let unsent = [vec![Event::Unsent(id)], other()].concat();
+        let refused = Err(refusal(Code::Unavailable));
+        assert_eq!(pasted(unsent), (refused, other()));
+        assert_eq!(pasted(other()), (Ok(()), other()));
     }
 
     /// How a session stands for its web view, by what its canvas shows

@@ -26,6 +26,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+mod waiting;
+
 /// The `selection` of a web view that shows no session.
 pub(crate) const NO_SELECTION: &str = "{\"type\":\"selection\",\"session\":null,\"view\":\"none\",\
                                        \"control\":null,\"message\":null,\"older_omitted\":false}";
@@ -192,6 +194,9 @@ struct Slot {
     /// The answer to its `session_select`, `session_take_control` or
     /// `paste`, until the loop takes it.
     answer: Option<Answer>,
+    /// Its session could not take some of its input, which the web view was
+    /// not told yet.
+    discarded: Option<()>,
     /// The `show` that it was not told yet.
     show: Option<Said>,
     /// What it was not sent yet of its restoration.
@@ -208,6 +213,7 @@ impl Slot {
             gone: false,
             selection: NO_SELECTION.to_owned(),
             answer: None,
+            discarded: None,
             show: None,
             restoration: Queue::default(),
             live: Queue::default(),
@@ -336,6 +342,11 @@ impl Exchange {
         self.with(view, |slot| slot.answer = Some(answer));
     }
 
+    /// The session of `view` could not take some of its input: it is lost.
+    pub(crate) fn discards(&self, view: Viewing) {
+        self.with(view, |slot| slot.discarded = Some(()));
+    }
+
     /// `view` draws `show` from now on: it takes the place of everything
     /// of its session that still waited.
     pub(crate) fn show(&self, view: Viewing, show: Show) {
@@ -391,7 +402,7 @@ impl Line {
     /// Asks `ask` of the library's thread.
     pub(crate) fn ask(&self, ask: Ask) {
         self.exchange
-            .with(self.view, |slot| slot.asks.push_back(ask));
+            .with(self.view, |slot| waiting::push(&mut slot.asks, ask));
     }
 
     /// Whether as many asks wait as may: the web view is read no further
@@ -411,6 +422,13 @@ impl Line {
     /// `session_take_control` or `paste`, once it is there.
     pub(crate) fn answer(&self) -> Option<Answer> {
         self.exchange.with(self.view, |slot| slot.answer.take())?
+    }
+
+    /// That the session could not take some of the web view's input since
+    /// the last call, if so.
+    pub(crate) fn discarded(&self) -> Option<()> {
+        self.exchange
+            .with(self.view, |slot| slot.discarded.take())?
     }
 
     /// The next of its session to say to the web view, when its

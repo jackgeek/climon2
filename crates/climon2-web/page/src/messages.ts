@@ -6,12 +6,16 @@
 export type Row = {
   /** Its session ID, with its relay's public key and `/` before it if it is a relay's. */
   session: string;
+  /** The name of its relay if it is a relay's. */
+  machine: string | null;
   name: string | null;
   title: string | null;
   command: string;
   /** The token of its colour, such as `bright-blue`. */
   colour: string | null;
   note: string | null;
+  /** Its status as one word of a closed set, such as `needs_attention`. */
+  state: string;
   /** The letter that stands for its status in a circle. */
   letter: string | null;
   status: string;
@@ -86,6 +90,9 @@ export type Result = {
   error: { code: string; text: string | null } | null;
 };
 
+/** The part `number` of the request `id` came, and every one before it. */
+export type PartAck = { type: "part_ack"; id: number; number: number };
+
 /** What the web monitor sends after `hello`. */
 export type Message =
   | { type: "setup" }
@@ -94,6 +101,8 @@ export type Message =
   | Selection
   | Show
   | Result
+  | PartAck
+  | { type: "input_discarded" }
   | Preferences
   // What the page does with these three comes with the Settings panel (#1360).
   | { type: "browsers" }

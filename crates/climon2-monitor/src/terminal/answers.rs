@@ -28,7 +28,16 @@ fn waits(request: &Request, declined: &Declined) -> bool {
     declined.full && again
 }
 
-const PASTE_TRUNCATED: &str = "Paste truncated";
+pub(super) const PASTE_TRUNCATED: &str = "Paste truncated";
+
+/// Whether `request` carries what the user typed, pasted or did with the
+/// mouse.
+fn is_input(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Input(..) | Request::Pointer(..) | Request::Paste(..)
+    )
+}
 
 impl Terminal {
     /// An answer: Ready accepted, or a refusal shown as the error. A
@@ -47,14 +56,16 @@ impl Terminal {
         let current = self.current(&request);
         self.settled(&request);
         self.superseded(&request, &answer);
+        let part = self.part_answered(&request, answer.is_ok());
         match answer {
             Ok(()) => self.accepted(&request),
             Err(declined) if current && !waits(&request, &declined) => {
+                self.unsent |= is_input(&request);
                 self.error = Some(refusal(&request, declined));
             }
             Err(_) => self.unsent(&request),
         }
-        self.again()
+        part.or_else(|| self.again())
     }
 
     /// The Yield that waited for room, once there may be some, or the

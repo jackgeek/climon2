@@ -61,6 +61,8 @@ test("a state message is told, a ping is answered and a pong is not", () => {
     "selection",
     "show",
     "result",
+    "part_ack",
+    "input_discarded",
     "preferences",
     "browsers",
     "pairing",

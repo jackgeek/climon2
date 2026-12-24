@@ -3,15 +3,6 @@
 use super::*;
 
 impl Monitor {
-    /// Gives the session `holder` selected the user's keys or mouse report.
-    pub(super) fn give(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
-        match input {
-            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
-            Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
-            _ => {}
-        }
-    }
-
     /// A paste is data for the target that took input when it began, sent
     /// with that target's markers while it still takes input; once it does
     /// not, the paste is [cut](Monitor::cut) (spec #73, "Paste rules",
@@ -34,6 +25,27 @@ impl Monitor {
             self.terminal(&id).return_live();
             self.request(&id, Some(Request::Paste(authority, paste)));
         }
+    }
+
+    /// A whole paste of `bytes` for the target taking input now, whose
+    /// terminal sends it part by part. Without a target it is discarded.
+    pub(super) fn paste_whole(
+        &mut self,
+        holder: HolderId,
+        bytes: Vec<u8>,
+        consumer: &dyn Consumer,
+    ) {
+        let Some(taking) = self.taking_for(holder, consumer) else {
+            return;
+        };
+        let (id, authority) = taking.target;
+        let terminal = self.terminal(&id);
+        terminal.return_live();
+        // A paste cut short ends before the one after it.
+        let end = terminal.paste_end();
+        let part = terminal.pastes(authority, taking.modes.bracketed_paste, bytes);
+        self.request(&id, end);
+        self.request(&id, part);
     }
 
     /// A paste whose target no longer takes input as `current` (spec #73,
@@ -135,8 +147,11 @@ impl Monitor {
             .target(holder, consumer)
             .map(|(id, _, authority)| (id.clone(), authority));
         if let Some((id, authority)) = target {
-            self.terminal(&id).return_live();
-            self.request(&id, Some(Request::Pointer(authority, bytes)));
+            let terminal = self.terminal(&id);
+            terminal.return_live();
+            let refused = terminal.refuses(bytes.len());
+            let report = Request::Pointer(authority, bytes);
+            self.request(&id, Some(report).filter(|_| !refused));
         }
     }
 

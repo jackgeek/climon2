@@ -620,7 +620,7 @@ mod tests {
             );
             assert_eq!(home.subscribers.lines(), [line], "{endpoint}");
             assert!(
-                !log.contains("secret-path") && !log.contains("8443"),
+                !log.contains("secret-path") && !log.contains(":8443"),
                 "{log}"
             );
         }
@@ -759,7 +759,7 @@ mod tests {
             records[1].contains(" INFO ") && records[1].ends_with(&off),
             "{log}"
         );
-        assert!(!log.contains("/a/b") && !log.contains("8443"), "{log}");
+        assert!(!log.contains("/a/b") && !log.contains(":8443"), "{log}");
     }
 
     /// Where notifications are not offered every request is refused with

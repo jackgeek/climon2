@@ -244,6 +244,9 @@ impl Listed {
         let annotations = &view.annotations;
         let json = json!({
             "session": session,
+            // The library calls this machine `local`, as a relay may be
+            // called too: only a relay's session is said to have one.
+            "machine": view.id.machine.relay().and(view.machine.as_deref()),
             "name": annotations.name.as_ref().map(|name| name.as_str()),
             "title": detail.title.as_deref().map(fitted),
             "command": fitted(&detail.command),
@@ -371,7 +374,9 @@ pub(crate) mod tests {
                 Action::Choose(Choice::Copy) => Asked::Request("clipboard_pull"),
                 Action::Drive(Drive::TakeControl) => Asked::Request("session_take_control"),
                 Action::Drive(Drive::Input(_) | Drive::Pointer(_)) => Asked::Bytes,
-                Action::Drive(Drive::Paste(_)) => Asked::Request("paste"),
+                Action::Drive(Drive::PasteWhole(_)) => Asked::Request("paste"),
+                // A web view's paste is whole before it is asked for.
+                Action::Drive(Drive::Paste(_)) => Asked::Never,
                 // The protocol's two exceptions: a change of size and scrolling
                 // are part of a report.
                 Action::Drive(Drive::Resize) | Action::Look(Look::Scroll(_)) => {
@@ -432,6 +437,7 @@ pub(crate) mod tests {
                 Drive::Input(Vec::new()),
                 Drive::Pointer(Vec::new()),
                 Drive::Paste(paste),
+                Drive::PasteWhole(Vec::new()),
                 Drive::Resize,
             ];
             let unset = annotations::Change::new(Some(None), None, None).unwrap();
@@ -470,17 +476,24 @@ pub(crate) mod tests {
         /// and a change of size, which are part of `report`, and keys and mouse
         /// reports, which are both the session's own bytes. A notice and the
         /// return to a session are asked for by no message: the web monitor
-        /// asks for them itself.
+        /// asks for them itself. Nor is one part of a paste: the library is
+        /// given a paste whole.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 21);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 22);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
             let returned =
                 SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
+            let part = Paste {
+                starts: true,
+                bytes: Vec::new(),
+                ends: true,
+            };
             let never = vec![
                 Action::Choose(Choice::Return(returned)),
+                Action::Drive(Drive::Paste(part)),
                 Action::Look(Look::Toast(notice)),
             ];
             let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
@@ -566,7 +579,7 @@ pub(crate) mod tests {
         assert_eq!(
             json_of(&full()),
             json!({
-                "session": LOCAL, "name": "api", "title": "Build",
+                "session": LOCAL, "machine": null, "name": "api", "title": "Build",
                 "command": "cargo build", "colour": "bright-blue",
                 "note": "look <b>here</b>", "state": "needs_attention",
                 "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
@@ -577,7 +590,7 @@ pub(crate) mod tests {
         assert_eq!(
             json_of(&bare()),
             json!({
-                "session": LOCAL, "name": null, "title": null,
+                "session": LOCAL, "machine": null, "name": null, "title": null,
                 "command": "cargo build", "colour": null, "note": null,
                 "state": "disconnected", "letter": "D", "status": "Disconnected",
                 "changed": 1_797_498_720_123_u64, "order": 6,
@@ -602,6 +615,22 @@ pub(crate) mod tests {
         assert_eq!(reference(&SessionAt::remote(relay, id())), expected);
     }
 
+    /// WUI-05: a row names its machine when that is a relay, whatever the
+    /// relay is called. A session of this machine has none, whatever the
+    /// library calls this one.
+    #[test]
+    fn wui_05_a_row_names_the_relay_it_comes_from_and_no_other_machine() {
+        let mut row = full();
+        row.view.machine = Some(library::LOCAL.to_owned());
+        assert_eq!(json_of(&row)["machine"], Value::Null);
+        let relay = library::PublicKey::from_bytes([7; 32]);
+        row.view.id = SessionAt::remote(relay, id());
+        for name in ["laptop", library::LOCAL] {
+            row.view.machine = Some(name.to_owned());
+            assert_eq!(json_of(&row)["machine"], name);
+        }
+    }
+
     /// The largest row fits a message: a title and a command that go on
     /// are cut, and nothing else is as large.
     #[test]
@@ -613,6 +642,7 @@ pub(crate) mod tests {
         row.detail.command = "\\".repeat(100_000);
         let relay = library::PublicKey::from_bytes([1; 32]);
         row.view.id = SessionAt::remote(relay, id());
+        row.view.machine = Some("\"".repeat(64));
         row.read_only = Some(library::annotations::ReadOnly::Unsupported.to_string());
         let sent = row.row().json;
         assert!(

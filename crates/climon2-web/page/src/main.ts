@@ -25,9 +25,11 @@ import { type Preferences, type Size, hello } from "./messages";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
 import { pairingPage } from "./pairing-page";
+import { Pasting } from "./pasting";
 import { Reports, reported, room } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
+import { Said } from "./said";
 import { opened } from "./screen";
 import { secured } from "./secure";
 import { Settled } from "./settled";
@@ -81,7 +83,9 @@ export function signedIn(wire: Wire, lost: () => void): void {
     },
   });
   const history = new HistoryView(element("terminal"), emulator);
-  const showing = new Showing(send, emulator, () => requests.number());
+  const said = new Said(element("said"));
+  const pasting = new Pasting(send, () => requests.number(), (text) => said.say(text));
+  const showing = new Showing(send, emulator, pasting);
   const rows = new Rows();
   const settled = new Settled<Size | null>((fits) => {
     size = fits;
@@ -121,7 +125,14 @@ export function signedIn(wire: Wire, lost: () => void): void {
         case "show":
           showing.told(message);
           return;
+        case "part_ack":
+          pasting.acknowledged(message);
+          return;
+        case "input_discarded":
+          said.say("Some input was not sent: the session could not take it");
+          return;
         case "result":
+          pasting.answered(message);
           shown?.choices.answered(message);
           shown?.view.answered(message.id);
           break;
@@ -164,6 +175,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     heard.abort();
     settled.stop();
     history.close();
+    said.clear();
     close();
     shown?.view.close();
     discard = () => {};

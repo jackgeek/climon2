@@ -36,6 +36,8 @@ const KNOWN = [
   "selection",
   "show",
   "result",
+  "part_ack",
+  "input_discarded",
   "preferences",
   "browsers",
   "pairing",

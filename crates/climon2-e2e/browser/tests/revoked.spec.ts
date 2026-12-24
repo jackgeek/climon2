@@ -41,7 +41,8 @@ function keptRecords(page: Page): Promise<number> {
 
 /**
  * Has the page of a browser that has signed in list a session with the
- * title `TITLE` and show it, as the web monitor would tell it to.
+ * title `TITLE` and show it, as the web monitor would tell it to, and
+ * searches for it in the large list.
  */
 async function listsASession(page: Page): Promise<void> {
   await feed(page, [
@@ -50,6 +51,10 @@ async function listsASession(page: Page): Promise<void> {
     { type: "selection", session: "1", view: "live", control: "controlling", message: null },
   ]);
   await expect(page.locator("#sessions li")).toHaveText([`${TITLE} Running`]);
+  // It is found by a search too, which the page holds while the list is open.
+  await page.getByRole("button", { name: "Sessions list" }).click();
+  await page.keyboard.type(TITLE);
+  await expect(page.locator("#list-rows li")).toHaveText([`${TITLE} Running`]);
 }
 
 /** Waits until `page` shows the pairing page with the agreed sentence, and nothing else. */
@@ -63,6 +68,8 @@ async function noLongerPaired(page: Page): Promise<void> {
   // Nothing of a session is left in the document, shown or hidden.
   await expect(page.locator("#sessions > *")).toHaveCount(0);
   await expect(page.locator("#terminal > *")).toHaveCount(0);
+  await expect(page.locator("#list-rows > *")).toHaveCount(0);
+  await expect(page.locator("#search")).toHaveValue("");
   expect(await page.content()).not.toContain(TITLE);
 }
 
