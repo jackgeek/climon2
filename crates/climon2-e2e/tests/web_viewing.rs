@@ -105,10 +105,16 @@ impl Viewed<'_> {
 }
 
 /// A web view of `browser` that chose Alpha, drew it and has the focus.
+///
+/// The attention it had asked for is acknowledged by that choice. So the
+/// choice acknowledges nothing that Alpha asks for from then on.
 fn viewed<'a>(package: &'a Package, mut page: Page, alpha: &str) -> Viewed<'a> {
+    report_state(package, "Alpha", "idle");
+    page.lists(alpha, "state", &json!("needs_attention"));
     assert_eq!(page.selects(1, alpha), Value::Null);
     page.shown(1, alpha, SIZE, "SIZE 40 120");
     page.acks();
+    page.lists(alpha, "state", &json!("acknowledged"));
     page.controls();
     says(package, "Alpha", "\x1b[?1004hasked");
     page.until("asked", |page| page.shows("asked"));
@@ -119,7 +125,7 @@ fn viewed<'a>(package: &'a Package, mut page: Page, alpha: &str) -> Viewed<'a> {
         got: told_of_the_focus(package),
         requests: 1,
         said: 0,
-        raised: 0,
+        raised: 1,
     };
     viewed.is_controlled();
     viewed
@@ -325,17 +331,26 @@ fn wsel_02_nothing_but_a_deliberate_act_takes_a_session() {
     let browser = pair(&package, &web, "Phone");
     let mut first = Page::open(&browser, 90, 20);
     let mut second = Page::open(&browser, SIZE.0, SIZE.1);
+    // Each one's choice acknowledges what Alpha asked for by then, and
+    // nothing that it asks for afterwards.
+    let needs = json!("needs_attention");
+    report_state(&package, "Alpha", "idle");
+    first.lists(&alpha, "state", &needs);
     assert_eq!(first.selects(1, &alpha), Value::Null);
     first.shown(1, &alpha, (90, 20), "SIZE 20 90");
     first.acks();
     first.controls();
+    first.lists(&alpha, "state", &json!("acknowledged"));
+    second.lists(&alpha, "state", &json!("acknowledged"));
+    report_state(&package, "Alpha", "done");
+    second.lists(&alpha, "state", &needs);
     assert_eq!(second.selects(1, &alpha), Value::Null);
     second.shown(1, &alpha, SIZE, "SIZE 40 120");
     second.acks();
     second.controls();
     assert_eq!(first.loses(&alpha), VIEWED_ELSEWHERE);
+    second.lists(&alpha, "state", &json!("acknowledged"));
     report_state(&package, "Alpha", "idle");
-    let needs = json!("needs_attention");
 
     let nothing_taken = |first: &mut Page, second: &mut Page, says_now: &str| {
         for but in [

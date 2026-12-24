@@ -216,21 +216,29 @@ test("WSEL-07: each tab of the sheet keeps the session from being viewed, and on
 test("WSEL-02 and WSEL-07: on the take control screen nothing but its button takes the session or acknowledges it @all", async ({ page, context, web, clocks, used }) => {
   const frames = new Frames(page);
   const program = await shown(page, web, clocks, used);
+  // The program asks for attention while a panel covers the session. The other page's choice acknowledges that, and nothing that is asked for afterwards.
+  const viewed = await Viewed.of(page, clocks, program, frames);
+  await page.keyboard.press("Control+g");
+  await viewed.gets(UNFOCUSED);
+  await viewed.raises();
   const other = await context.newPage();
   const theirs = new Frames(other);
   await other.goto(web.address);
   await signedIn(other);
   await choose(other, "Fixture");
-  await shows(other, clocks, "ready");
+  await shows(other, clocks, "asked");
   const screen = page.locator("#take-control");
   const loses = (there: boolean) =>
     drawing(clocks, "the take control screen", async () => (await screen.isVisible()) === there || undefined);
   await loses(true);
-  await program.writes("\x1b]7501;state=idle\x1b\\");
   const states = () => [frames.states[program.session], theirs.states[program.session]];
+  await expect.poll(states).toEqual(["acknowledged", "acknowledged"]);
+  await program.writes("\x1b]7501;state=done\x1b\\");
   await expect.poll(states).toEqual(["needs_attention", "needs_attention"]);
 
   await page.bringToFront();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#list")).toBeHidden();
   const [requests, pictures, typed] = [frames.requests.length, theirs.shows.length, frames.typed.length];
   for (const not of ["visible", "focused"] as const) {
     await finds(page, not);
@@ -254,7 +262,7 @@ test("WSEL-02 and WSEL-07: on the take control screen nothing but its button tak
   await expect(screen).toBeVisible();
   expect(theirs.shows.length).toBe(pictures);
   expect(states()).toEqual(["needs_attention", "needs_attention"]);
-  expect(await program.got()).toBe("");
+  expect(await program.got()).toMatch(/^(\x1b\[[IO])*$/);
 
   // The control: its button does, once the session is drawn.
   await page.bringToFront();
