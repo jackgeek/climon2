@@ -26,7 +26,10 @@ use crate::{
 };
 use climon2_core::protocol::TerminalSize;
 use climon2_link::PublicKey;
+use heir::Lost;
 use std::collections::BTreeMap;
+
+mod heir;
 
 /// Which holder: one view of the consumer's that shows a session.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -62,6 +65,9 @@ pub(crate) struct Holders {
     records: BTreeMap<HolderId, Holder>,
     /// The identity the next holder to join gets: none is used twice.
     next: u64,
+    /// How many times a view took a session from another: the order in
+    /// which views lost their sessions (`heir`).
+    hands: u64,
     /// A holder that never selects anything and hears every ending: what it
     /// heard, one that joins later is to know (#737).
     joining: Holder,
@@ -74,6 +80,7 @@ impl Holders {
         Self {
             records: BTreeMap::from([(HolderId::SOLE, sole)]),
             next: 1,
+            hands: u64::default(),
             joining: Holder::new(Returning::TakeControl, Reacquire::default()),
         }
     }
@@ -124,14 +131,6 @@ impl Holders {
             .collect();
         selecting.sort_by_key(|(_, holder)| !holder.holds(id));
         selecting.into_iter().map(|(holder, _)| *holder).collect()
-    }
-
-    /// The view that held `id` let go of it: no view that lost it to that
-    /// one is said to have had it taken any more ([`Holder::taken`]).
-    pub(crate) fn left(&mut self, id: &SessionAt) {
-        for holder in self.records.values_mut() {
-            holder.left(id);
-        }
     }
 
     /// Every session a holder selected.
@@ -275,13 +274,9 @@ struct Selected {
     /// it holds the session, whose model then keeps the position.
     reads: Option<usize>,
     /// Another view took the session from this one (#1368), and holds it
-    /// still as far as is known.
+    /// still as far as is known (`heir`).
     lost: Option<Lost>,
 }
-
-/// That another view took a session from this one.
-#[derive(Debug, Eq, PartialEq)]
-struct Lost;
 
 /// A paste going to its target.
 struct Pasting {
@@ -343,36 +338,6 @@ impl Holder {
             reads: Some(0),
             lost: None,
         }))
-    }
-
-    /// Another view took the session it held (#1368): it keeps it selected
-    /// and only reads it from now on, from its newest row, and no session
-    /// is taken back for it by itself after a reconnect. Nothing changes
-    /// for a view that holds none.
-    pub(crate) fn lose(&mut self) {
-        let held = self.selected.as_mut();
-        if let Some(held) = held.filter(|held| held.reads.is_none()) {
-            held.reads = Some(0);
-            held.lost = Some(Lost);
-            self.reacquire.moved();
-        }
-    }
-
-    /// Whether another view took the session it selected from it, and
-    /// holds it still as far as is known.
-    pub(crate) fn taken(&self) -> bool {
-        self.selected
-            .as_ref()
-            .is_some_and(|selected| selected.lost.is_some())
-    }
-
-    /// The view that holds `id` let go of it: nothing is known from here
-    /// on of who views it.
-    fn left(&mut self, id: &SessionAt) {
-        let selected = self.selected.as_mut();
-        if let Some(selected) = selected.filter(|selected| selected.id == *id) {
-            selected.lost = None;
-        }
     }
 
     fn turn(&mut self, to: Option<Selected>) -> Option<SessionAt> {
@@ -588,7 +553,7 @@ mod tests {
             .unwrap()
     }
 
-    fn at(last: u8) -> SessionAt {
+    pub(super) fn at(last: u8) -> SessionAt {
         SessionAt::local(id(last))
     }
 
@@ -601,7 +566,7 @@ mod tests {
     }
 
     impl Holders {
-        fn at(&mut self, id: HolderId) -> &mut Holder {
+        pub(super) fn at(&mut self, id: HolderId) -> &mut Holder {
             self.get_mut(id).unwrap()
         }
     }
@@ -611,7 +576,7 @@ mod tests {
     }
 
     /// Two holders, the sole one showing session 1 and the other 2.
-    fn two() -> Holders {
+    pub(super) fn two() -> Holders {
         let mut holders = Holders::new();
         assert_eq!(holders.join(Returning::Retake), OTHER);
         holders.at(HolderId::SOLE).select(Some(at(1)));
@@ -1028,37 +993,6 @@ mod tests {
         holder.select(Some(at(3)));
         holder.select(Some(at(1)));
         assert!(!holder.opened(&at(1)), "it changed");
-    }
-
-    /// #1368: a view that lost the session it held reads it from its newest
-    /// row, and is said to have had it taken until the view that took it
-    /// lets go of that session. A view that reads keeps its place, and one
-    /// that selected nothing is not changed.
-    #[test]
-    fn a_view_that_lost_its_session_reads_it_from_the_newest_row() {
-        let mut holders = two();
-        let holder = holders.at(HolderId::SOLE);
-        holder.select(None);
-        holder.lose();
-        assert_eq!((holder.selected(), holder.taken()), (None, false));
-        holder.select(Some(at(1)));
-        assert_eq!((holder.reads(), holder.taken()), (None, false));
-        holder.lose();
-        assert_eq!((holder.reads(), holder.taken()), (Some(0), true));
-        assert!(!holder.holds(&at(1)));
-        // Where it reads is its own from now on.
-        holder.read_at(&at(1), 7);
-        holder.lose();
-        assert_eq!((holder.reads(), holder.taken()), (Some(7), true));
-        holders.left(&at(2));
-        assert!(holders.at(HolderId::SOLE).taken(), "another session");
-        holders.left(&at(1));
-        let holder = holders.at(HolderId::SOLE);
-        assert_eq!((holder.reads(), holder.taken()), (Some(7), false));
-        // One that only read it had nothing taken.
-        holder.read(at(3));
-        holder.lose();
-        assert_eq!((holder.reads(), holder.taken()), (Some(0), false));
     }
 
     /// LOSS-06 (#737, #1163): the end of a link settles which session was

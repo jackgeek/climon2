@@ -233,6 +233,7 @@ mod reading;
 mod sharing;
 mod showing;
 mod snapshotting;
+mod succession;
 
 use holder::Holders;
 pub use holder::{HolderId, Returning};

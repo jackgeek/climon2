@@ -61,6 +61,7 @@ use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod annotating;
 mod browsers;
+mod lingering;
 mod notifications;
 mod pairing;
 mod passkeys;
@@ -609,6 +610,9 @@ fn wanted(reads: bool, writes: bool) -> Option<Interest> {
 #[derive(Debug, Default)]
 pub(crate) struct Views {
     views: Vec<View>,
+    /// The lines of web views whose connections were lost, for their
+    /// grace.
+    lingering: lingering::Lingering,
 }
 
 impl Views {
@@ -643,8 +647,10 @@ impl Views {
     /// that one is told that it was done.
     /// A browser that one renames is known by its new name to every web
     /// view before that one is told that it was done. Lets go of those
-    /// whose connections are over.
+    /// whose connections are over: the line of one whose connection was
+    /// lost is kept for its grace (`lingering`).
     pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
+        self.lingering.turn(news.now.monotonic);
         let mut ready = ready.iter().copied();
         let mut stay = Vec::with_capacity(self.views.len());
         for index in 0..self.views.len() {
@@ -654,7 +660,12 @@ impl Views {
             stay.push(reached && self.views[index].speaks(news));
         }
         let mut stay = stay.into_iter();
-        self.views.retain(|_| stay.next().unwrap_or_default());
+        let over = self
+            .views
+            .extract_if(.., |_| !stay.next().unwrap_or_default());
+        for view in over {
+            self.lingering.lost(view, news.now.monotonic);
+        }
     }
 
     /// How many web views are connected.
@@ -1630,8 +1641,7 @@ mod tests {
             for asked in self.lines.asked() {
                 use crate::showing::Ask;
                 let answered_later = asked.asks.iter();
-                let answered_later =
-                    answered_later.filter(|ask| matches!(ask, Ask::Request(_) | Ask::Save(_)));
+                let answered_later = answered_later.filter(|ask| matches!(ask, Ask::Request(_)));
                 answered_later.for_each(|_| {
                     self.lines.answer(asked.view, answers());
                     answered = true;

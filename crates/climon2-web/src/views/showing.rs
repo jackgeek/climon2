@@ -36,6 +36,11 @@ impl Shows {
         &self.line
     }
 
+    /// The line alone, of a web view whose connection is over.
+    pub(super) fn into_line(self) -> Line {
+        self.line
+    }
+
     /// Whether something of its session waits that may be sent now.
     pub(super) fn waits(&self) -> bool {
         self.line.waits(self.window.room())
@@ -140,8 +145,9 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, `session_take_control`, `paste` or `annotations_set`, when it waits for one and the answer is there, is
-    /// its `result` from now on.
+    /// `session_select`, `session_take_control`, `paste` or
+    /// `annotations_set`, when it waits for one and the answer is there,
+    /// is its `result` from now on.
     pub(super) fn answered(&mut self) {
         if self.requests.is_awaiting()
             && let Some(answer) = self.shows.line.answer()
@@ -655,8 +661,9 @@ mod tests {
         );
     }
 
-    /// A web view whose connection is over, or whose socket was closed, is
-    /// gone for the library's thread from that turn.
+    /// A web view whose socket was closed is gone for the library's
+    /// thread from that turn. One whose connection is over is away from
+    /// that turn, for its grace (`lingering`).
     #[test]
     fn a_web_view_that_is_closed_or_left_is_gone_for_the_librarys_thread() {
         let mut hall = Hall::new();
@@ -667,7 +674,8 @@ mod tests {
             hall.turn(&[true], AT);
             (hall.views.len() == 0).then_some(())
         });
-        assert!(asked(&hall).gone);
+        let left = asked(&hall);
+        assert!(left.away && !left.gone);
 
         let mut hall = Hall::new();
         let (mut browser, _) = opened(&mut hall);
