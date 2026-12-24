@@ -83,10 +83,9 @@ impl Standing {
     }
 
     /// Whether a session that its user chose may still come to be taken:
-    /// it is not connected yet, so nobody was asked for control of it.
+    /// it is not connected yet, so it has no control state.
     fn waits(&self) -> bool {
-        let unasked = self.view == "empty" || self.control.is_none();
-        self.session.is_some() && self.view != "placeholder" && unasked
+        self.session.is_some() && self.control.is_none()
     }
 }
 
@@ -280,14 +279,14 @@ impl Screen {
         }
     }
 
-    /// What a `show` of `session` in `period` at `size` continues of this
-    /// screen: the `show` its keys count from, when it is this session in
-    /// this control period, at another size or because the web view fell
-    /// behind. Anything else begins anew.
-    fn continued(&self, session: &str, period: Period, size: (u16, u16)) -> Option<u32> {
-        let same = self.session == session && self.period == period;
+    /// What the next `show`, at `size`, continues of this screen: the
+    /// `show` its keys count from, when that is made for another size or
+    /// because the web view fell behind. Anything else begins anew. A
+    /// screen of another session or control period is there no longer when
+    /// a `show` is made ([`Viewer::keeps`]).
+    fn continued(&self, size: (u16, u16)) -> Option<u32> {
         let continues = self.size != size || self.course == Course::Behind;
-        self.keys_from().filter(|_| same && continues)
+        self.keys_from().filter(|_| continues)
     }
 }
 
@@ -534,7 +533,7 @@ impl<H> Viewer<H> {
         let session = standing.session.clone().unwrap_or_default();
         let (columns, rows) = restored.size;
         let before = self.screen.as_ref();
-        let since = before.and_then(|screen| screen.continued(&session, period, restored.size));
+        let since = before.and_then(|screen| screen.continued(restored.size));
         // No run reaches the last number: none is ever used twice.
         self.numbered = self.numbered.saturating_add(1);
         let mut filter = Filter::default();

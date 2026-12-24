@@ -274,13 +274,14 @@ mod tests {
         // A request that it sent before it read the close does nothing.
         let late = json!({ "type": "browser_revoke", "id": 1, "browser": ID_OF_BASE });
         let mut stream = silent.get_ref();
-        let late = framed(vec![Frame::text(late.to_string())]);
+        let typed = Frame::binary(b"late".to_vec());
+        let late = framed(vec![Frame::text(late.to_string()), typed]);
         stream.write_all(&late).unwrap();
         give_up::wait_for("it to arrive", || hall.arrived(2).then_some(()));
         hall.shown = shown(1, &[]);
         let _ = answers.flush();
         give_up::wait_for("the answer to the close", || {
-            hall.turn(&[true; 3], AT + SECOND);
+            hall.turn(&[true; 3], AT + 2 * SECOND);
             (hall.views.len() == 2).then_some(())
         });
         assert_eq!(names(&hall), ["Phone", "Desk"], "nobody else was revoked");
