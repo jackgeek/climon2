@@ -1,0 +1,186 @@
+//! The end of the loop, once a signal stops the web monitor (#1414;
+//! resolution #238, item 4; #1015, item 24). It says first that the web
+//! monitor stops, so that the library's thread begins to leave the
+//! sessions, and closes every web view with 4002. Then it stays only for
+//! the web views to take the close, for [`ANSWER_WITHIN`] on the web
+//! monitor's clock at most, so that no browser holds up the stop. Nobody
+//! is admitted any more, no command is answered, and a further signal is
+//! not looked at: the stop is under way.
+use super::{Hall, TICK};
+use crate::clock::Clock;
+use climon2_platform::waiting;
+use std::{io, iter, time::Duration};
+
+/// How long the web views of a web monitor that stops have, all together,
+/// to answer their close. It is no setting.
+pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+
+/// Ends what the loop does in `hall`, by `clock`. The last use of each
+/// browser that is connected is saved, as when its last web view leaves.
+pub(super) fn stop(hall: &mut Hall<'_>, clock: &mut dyn Clock) -> io::Result<()> {
+    hall.board.lines().stops();
+    let now = clock.now();
+    hall.views.stop(now.monotonic);
+    hall.uses.turn(iter::empty(), now);
+    let until = now.monotonic + ANSWER_WITHIN;
+    while hall.views.len() > 0 && clock.now().monotonic < until {
+        let ready = ready(hall)?;
+        hall.views.stopped(&ready);
+        clock.turn_ended()?;
+    }
+    Ok(())
+}
+
+/// Whether each web view has something to act on, after waiting a tick for
+/// any. Each is read as long as its socket may hold something that was
+/// read from the connection already.
+fn ready(hall: &Hall<'_>) -> io::Result<Vec<bool>> {
+    let mut watches: Vec<_> = hall.views.watches().collect();
+    super::uninterrupted(waiting::wait(&mut watches, TICK))?;
+    let held = hall.views.held();
+    let ready = watches.iter().zip(held);
+    Ok(ready.map(|(watch, held)| watch.ready() | held).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    // WLIFE-02 of the web monitor acceptance documents, at Contract: how
+    // long a stop stays for its web views, on a clock that the test
+    // moves. Each expectation is written from that row, from resolutions
+    // #238 (item 4), #1015 (item 24) and #1132 (item 16).
+    use super::{super::tests::Place, *};
+    use crate::{
+        browsers::{self, Paired},
+        clock::Now,
+        signin::tests::{HERE, paired_at},
+        socket::{
+            Socket,
+            tests::{closing, connected, framed, rest},
+        },
+        visitors::Signed,
+    };
+    use climon2_platform::loopback::Loopback;
+    use std::{io::Write, net::TcpStream};
+    use tungstenite::Message;
+
+    /// When these tests' web monitor is stopped.
+    const THEN: Duration = Duration::from_secs(1_797_498_720);
+
+    fn at(after: Duration) -> Now {
+        Now {
+            monotonic: after,
+            wall: THEN + after,
+        }
+    }
+
+    /// A clock that gives each of `readings` once and then stays at the
+    /// last, and counts the turns that ended.
+    struct Readings {
+        readings: Vec<Duration>,
+        ended: usize,
+    }
+
+    impl Readings {
+        fn of(readings: &[Duration]) -> Self {
+            let readings = readings.iter().rev().copied().collect();
+            Self { readings, ended: 0 }
+        }
+    }
+
+    impl Clock for Readings {
+        fn now(&mut self) -> Now {
+            let last = self.readings[0];
+            let next = self.readings.pop().unwrap_or(last);
+            if self.readings.is_empty() {
+                self.readings.push(next);
+            }
+            at(next)
+        }
+
+        fn turn_ended(&mut self) -> io::Result<()> {
+            self.ended += 1;
+            Ok(())
+        }
+    }
+
+    /// A web view of `paired` that signed in: the browser's end.
+    fn signed_in(hall: &mut Hall<'_>, paired: Paired) -> TcpStream {
+        let (end, stream) = connected();
+        let signed = Signed {
+            stream,
+            socket: Socket::after(Vec::new()),
+            browser: paired,
+            since: Duration::ZERO,
+        };
+        hall.views.admit(vec![signed], at(Duration::ZERO));
+        end
+    }
+
+    /// Runs `test` in a hall of its own, in whose folder `paired` is
+    /// paired.
+    fn in_hall(paired: &Paired, test: impl FnOnce(&mut Hall<'_>, &std::path::Path)) {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let (listeners, mut place) = ([listener], Place::new());
+        let folder = place.folder().to_owned();
+        browsers::add(&folder, &paired.browser, THEN).unwrap();
+        test(&mut Hall::behind(place.doors(&listeners)).unwrap(), &folder);
+    }
+
+    /// WLIFE-02 (PS4, L24): a browser that never answers its close is
+    /// waited for until 2 seconds after the stop and not a millisecond
+    /// longer. It has the close all the same.
+    #[test]
+    fn wlife_02_a_browser_that_never_answers_holds_the_stop_for_2_seconds() {
+        const MILLI: Duration = Duration::from_millis(1);
+        let began = Duration::from_secs(5);
+        let until = began + Duration::from_secs(2);
+        let phone = paired_at(HERE, "Phone");
+        in_hall(&phone, |hall, _| {
+            let silent = signed_in(hall, phone.clone());
+            let mut clock = Readings::of(&[began, began, until - MILLI, until]);
+            assert!(!hall.board.lines().stopping());
+            stop(hall, &mut clock).unwrap();
+            assert!(hall.board.lines().stopping());
+            assert_eq!(clock.ended, 2, "a turn at each time before the bound");
+            assert_eq!(hall.views.len(), 1);
+            hall.views = Default::default();
+            assert_eq!(rest(&silent), closing(4002));
+        });
+    }
+
+    /// WLIFE-02 (L24): once every browser has answered its close the stop
+    /// is over, on a clock that stands still. The last use of a browser
+    /// is saved as when its last web view leaves: the time of the turn
+    /// that last found it connected (D16).
+    #[test]
+    fn wlife_02_a_stop_is_over_once_every_browser_answered() {
+        let phone = paired_at(HERE, "Phone");
+        in_hall(&phone, |hall, folder| {
+            let ends = [(); 2].map(|()| signed_in(hall, phone.clone()));
+            hall.uses.turn(hall.views.paired(), at(Duration::ZERO));
+            hall.uses
+                .turn(hall.views.paired(), at(Duration::from_secs(60)));
+            for mut end in &ends {
+                end.write_all(&framed(vec![Message::Close(None)])).unwrap();
+            }
+            stop(hall, &mut Readings::of(&[Duration::from_secs(90)])).unwrap();
+            assert_eq!(hall.views.len(), 0);
+            for end in &ends {
+                assert_eq!(rest(end), closing(4002));
+            }
+            let used = browsers::read(folder).unwrap()[0].last_used();
+            assert_eq!(used, THEN.as_secs() + 60);
+        });
+    }
+
+    /// A wait that a signal interrupted is no failure, and any other error
+    /// is.
+    #[test]
+    fn only_an_interrupted_wait_is_no_failure() {
+        let waited = |kind: io::ErrorKind| super::super::uninterrupted(Err(kind.into()));
+        assert!(waited(io::ErrorKind::Interrupted).is_ok());
+        let failed = waited(io::ErrorKind::OutOfMemory).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::OutOfMemory);
+        assert!(super::super::uninterrupted(Ok(1)).is_ok());
+    }
+}

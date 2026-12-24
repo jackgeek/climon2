@@ -33,6 +33,8 @@ use std::{
     time::Duration,
 };
 
+mod stopping;
+
 /// How long one wait for a connection or for bytes lasts before the stop
 /// is checked again.
 const TICK: Duration = Duration::from_millis(20);
@@ -110,9 +112,10 @@ impl<'a> Hall<'a> {
 }
 
 /// Serves behind `doors` until `stopped` names the signal that stops the
-/// web monitor, and returns that signal, or until the monitor library's
-/// thread ends by itself, which is a failure. Each turn reads `clock` once,
-/// after its wait, and `records` records what is due then.
+/// web monitor, closes its web views (`stopping`) and returns that signal,
+/// or until the monitor library's thread ends by itself, which is a
+/// failure. Each turn reads `clock` once, after its wait, and `records`
+/// records what is due then.
 pub(crate) fn until_stopped(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
@@ -122,7 +125,7 @@ pub(crate) fn until_stopped(
     let mut hall = Hall::behind(doors)?;
     loop {
         if let Some(signal) = stopped() {
-            return Ok(signal);
+            return stopping::stop(&mut hall, clock).map(|()| signal);
         }
         timed(&mut hall, clock, records)?;
     }
@@ -265,15 +268,19 @@ fn ready(hall: &Hall<'_>) -> io::Result<Vec<bool>> {
     let calling = calling.chain(hall.control.watches());
     let mut watches: Vec<_> = listening.chain(calling).collect();
     let held = held(hall);
-    // An interrupted wait leaves every watch as it was made: not ready.
-    if let Err(error) = waiting::wait(&mut watches, patience(&held))
-        && error.kind() != io::ErrorKind::Interrupted
-    {
-        return Err(error);
-    }
+    uninterrupted(waiting::wait(&mut watches, patience(&held)))?;
     let held = held.into_iter().chain(iter::repeat(false));
     let ready = watches.iter().zip(held);
     Ok(ready.map(|(watch, held)| watch.ready() | held).collect())
+}
+
+/// What `waited` came to, for which an interrupted wait is no failure: it
+/// leaves every watch as it was made, not ready.
+fn uninterrupted(waited: io::Result<usize>) -> io::Result<()> {
+    match waited {
+        Err(error) if error.kind() != io::ErrorKind::Interrupted => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// For each listener, then each visitor, then each web view, in the
@@ -811,7 +818,7 @@ pub(crate) mod tests {
     }
 
     /// The stop is checked before anything else, and a stopped web monitor
-    /// returns its signal.
+    /// returns its signal. With nobody connected it waits for nobody.
     #[test]
     fn a_stop_is_checked_first() {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
@@ -820,7 +827,11 @@ pub(crate) mod tests {
         let doors = place.doors(&listeners);
         let stopped = until_stopped(doors, &mut clock, &mut unread(START), || Some(2));
         assert_eq!(stopped.unwrap(), 2);
-        assert_eq!((clock.read, clock.ended), (0, 0));
+        assert_eq!(
+            (clock.ended, clock.read),
+            (0, 1),
+            "no turn, and the stop's own time"
+        );
     }
 
     /// A monitor that ended by itself ends the web monitor, which would
@@ -852,7 +863,11 @@ pub(crate) mod tests {
             (checks.get() > 3).then_some(15)
         });
         assert_eq!(stopped.unwrap(), 15);
-        assert_eq!((clock.read, clock.ended), (3, 3));
+        assert_eq!(
+            (clock.read - 1, clock.ended),
+            (3, 3),
+            "and the stop reads its own"
+        );
 
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let mut failing = Turns {
