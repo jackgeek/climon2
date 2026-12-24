@@ -215,9 +215,7 @@ impl WebMonitor {
                 state,
                 state_file,
                 home,
-                clock: command.get_env("CLIMON2_WEB_CLOCK").map(|file| WebClock {
-                    file: PathBuf::from(file),
-                }),
+                clock: WebClock::named_in(command),
             }),
             Err(status) => {
                 let refused = Output {
@@ -554,6 +552,17 @@ impl WebClock {
         clock
     }
 
+    /// The clock whose file `command` names, if it names one. The variable
+    /// is known by the end of its name: a hook's whole name in a library
+    /// is taken for a shipped one, which `xtask/tests/test_hooks.rs` would
+    /// then guard no longer.
+    fn named_in(command: &CommandBuilder) -> Option<Self> {
+        let mut set = command.iter_full_env_as_str();
+        let (_, file) = set.find(|(name, _)| name.ends_with("_WEB_CLOCK"))?;
+        let file = PathBuf::from(file);
+        Some(Self { file })
+    }
+
     /// The file, for the hook variable that names it.
     pub fn file(&self) -> &Path {
         &self.file
@@ -801,7 +810,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "0");
         clock.set(86_400_000);
         assert_eq!(fs::read_to_string(&file).unwrap(), "86400000");
-        clock.move_on(1000);
+        let mut command = CommandBuilder::new("web");
+        assert!(WebClock::named_in(&command).is_none());
+        command.env("A_WEB_CLOCK", &file);
+        WebClock::named_in(&command).unwrap().move_on(1000);
         assert_eq!(fs::read_to_string(&file).unwrap(), "86401000");
         clock.set(86_400_000);
         let left: Vec<_> = fs::read_dir(folder.path()).unwrap().collect();

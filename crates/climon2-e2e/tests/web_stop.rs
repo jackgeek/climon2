@@ -93,7 +93,7 @@ fn code(view: &mut Socket) -> u16 {
 
 /// `view` is closed with [`STOPPED`], and answers that as a browser does.
 /// Nothing follows the close.
-fn stopped(view: &mut Socket) {
+fn closed(view: &mut Socket) {
     assert_eq!(code(view), STOPPED);
     let _ = view.send(CLOSE, &STOPPED.to_be_bytes());
     assert_eq!(view.hear(), Heard::Ended);
@@ -195,10 +195,10 @@ impl Controlled {
         }
         stop();
         for page in &mut self.pages {
-            stopped(&mut page.view);
+            closed(&mut page.view);
         }
-        stopped(&mut self.idle.view);
-        stopped(&mut self.signed_in);
+        closed(&mut self.idle.view);
+        closed(&mut self.signed_in);
     }
 
     /// The web monitor has ended. What was typed reached each session.
@@ -305,7 +305,7 @@ struct Clocks {
 impl Clocks {
     /// A web monitor of `package`'s home whose clocks stand still, with
     /// `settings` in its configuration.
-    fn stopped(package: &Package, settings: &str) -> (WebMonitor, Self) {
+    fn still(package: &Package, settings: &str) -> (WebMonitor, Self) {
         let home = package.isolation.home();
         let clocks = Self {
             web: WebClock::stopped(home.join("web-clock")),
@@ -335,7 +335,7 @@ fn wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
-    let (mut web, clocks) = Clocks::stopped(&package, "");
+    let (mut web, clocks) = Clocks::still(&package, "");
     let browser = pair(&package, &web, "Phone");
     let mut silent = controls(&browser, &alpha);
     let mut unread = controls(&browser, &beta);
@@ -377,7 +377,7 @@ fn wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other() {
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let mut attached = attach(&package, &alpha);
-    let (web, _clocks) = Clocks::stopped(&package, "");
+    let (web, _clocks) = Clocks::still(&package, "");
     let browser = pair(&package, &web, "Phone");
     let mut before = controls(&browser, &alpha);
     let mut holder = controls(&browser, &alpha);
@@ -392,7 +392,7 @@ fn wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other() {
     });
     assert_eq!(held(&package, &alpha), (2, true));
     web.signal(Signal::SIGTERM);
-    stopped(&mut before.view);
+    closed(&mut before.view);
     assert_eq!(web.ended().status.code(), Some(143));
     takes_over(&package, &mut attached, "Alpha", "typed");
     assert_eq!(held(&package, &alpha), (1, true));
@@ -450,7 +450,7 @@ fn wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop() {
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
-    let (mut web, _clocks) = Clocks::stopped(&package, PATIENT);
+    let (mut web, _clocks) = Clocks::still(&package, PATIENT);
     let browser = pair(&package, &web, "Phone");
     let mut page = controls(&browser, &alpha);
     let mut typing = controls(&browser, &beta);
@@ -471,8 +471,8 @@ fn wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop() {
     typing.types(1, "typed");
     typing.caught_up();
     web.signal(Signal::SIGTERM);
-    stopped(&mut page.view);
-    stopped(&mut typing.view);
+    closed(&mut page.view);
+    closed(&mut typing.view);
     drop(pasted);
     gets(&package, "Alpha", &format!("\u{1b}[200~{text}\u{1b}[201~"));
     assert!(web.runs());
@@ -501,15 +501,15 @@ fn wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_ses
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
-    let (mut web, clocks) = Clocks::stopped(&package, PATIENT);
+    let (mut web, clocks) = Clocks::still(&package, PATIENT);
     let state = web.state().clone();
     let browser = pair(&package, &web, "Phone");
     let mut first = controls(&browser, &alpha);
     let mut second = controls(&browser, &beta);
     let frozen = Frozen::daemon(&package, &alpha);
     web.signal(Signal::SIGTERM);
-    stopped(&mut first.view);
-    stopped(&mut second.view);
+    closed(&mut first.view);
+    closed(&mut second.view);
     give_up::wait_for("the web monitor to serve nobody", || {
         (!web.state_file().exists()).then_some(())
     });
