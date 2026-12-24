@@ -25,6 +25,11 @@
 //! choice of its own, by the same turn that tells every web view how its
 //! session stands.
 //!
+//! A web view that reads what was kept of a session (`history`) holds
+//! nothing, but lingers as the others do: one that held the session as it
+//! was lost has it back when it is connected again within the 15 seconds.
+//! It is one of the library's readers for that long at most.
+//!
 //! A web view that was closed by the web monitor, for a revoked pairing
 //! or for what the protocol does not allow, has no grace: its line goes
 //! at once, and its holder parts in the same turn.

@@ -40,6 +40,7 @@ use stepped::Stepped;
 use viewers::Viewers;
 
 mod grace;
+mod history;
 mod saving;
 mod shared;
 mod stepped;
