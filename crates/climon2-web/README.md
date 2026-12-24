@@ -2103,6 +2103,30 @@ The licences of the packages, the font and the icons are in
   nor the stand-in saw a socket or any request but for the page's files.
   `page/tests/secure.test.ts` holds that only a browser that says yes runs
   the page.
+- `crates/climon2-e2e/browser/tests/policy.spec.ts` holds the Page layer of
+  WREQ-11 in Chromium, Firefox and WebKit, and of WREQ-12 and WREQ-17 in
+  Chromium. For WREQ-11 a real browser loads the page, pairs, shows a real
+  session and uses the page a part at a time, at `localhost` and at a
+  public address through the transport stand-in. Every request and socket
+  went to that address of the web monitor, and the browser told the page
+  of no violation but the one the test makes last, to show that it would
+  have. The parts are one list, `PARTS`: a ticket that adds a panel adds a
+  part. For WREQ-12 the document comes with a policy without the
+  permission for inline styles: the browser refuses the styles xterm.js
+  writes, and red text is not drawn red. For WREQ-17 the page breaks its
+  policy twice in one way and once in another, with control characters in
+  the address: each is reported on the signed-in socket with the origin
+  alone, the log holds one record for each case and then a count, and the
+  page shows nothing of it. `crates/climon2-e2e/tests/web_policy.rs` holds
+  the Web layer, and `page/tests/violations.test.ts` what the page sends.
+- `crates/climon2-e2e/browser/tests/integrity.spec.ts` holds WREQ-14 in
+  Chromium, Firefox and WebKit. The web monitor is real, and the transport
+  stand-in changes one byte of the script, and in another test of the
+  stylesheet, on its way. The browser refuses the file, the document's own
+  text says that climon2 could not start and what to do, and the page opens
+  no socket, stores nothing and asks for nothing but its files.
+  **What is simulated:** the browser is told to take the stand-in's
+  certificate, which nothing vouches for.
 - Every one of those scenarios ends with the
   [blanket checks](../../docs/for-humans/behaviour/web-monitor/acceptance.md#blanket-checks),
   which the harness makes: two after every Web and Page scenario, and after
@@ -2197,6 +2221,9 @@ scenario say `supplement` there instead of a layer.
 | WREQ-16 Web: a `GET` that a browser marks as fetching a worker's script, at any path but the notification worker's own, at `localhost` and at a listed public address, gets the one worker that removes itself and reloads its pages, never stored, with every fixed header and no wider scope; a request without the mark, with another method, for another address or with a body is answered as ever | `wreq_16_a_request_for_a_foreign_workers_script_gets_a_worker_that_removes_itself` (`climon2-e2e/tests/web_impostor.rs`) |
 | WREQ-16 (supplement, #1366): the same on the request checks themselves, the mark as a browser sends it, and the script | `a_request_for_a_foreign_workers_script_gets_the_worker_that_removes_itself`, `the_worker_removes_itself_and_reloads_its_pages`, `the_web_monitors_own_worker_path_is_the_one_exception`, `only_a_marked_get_is_a_request_for_a_workers_script`, `a_request_for_a_workers_script_passes_the_checks_of_a_file` (`src/request/remover.rs`) |
 | WREQ-18 Contract: two builds of the same files give the same build identifier and the same bytes, and a changed file gives another; only xterm.js 6.0.0 and its fit and unicode11 addons are bundled beside climon2's own code, with their licences in the notices; the source map is built and is not among the served files; the running executable answers with the files of a fresh build | `wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another`, `wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle`, `wreq_18_the_source_map_is_built_and_not_served`, `wreq_18_the_notices_hold_the_licences_of_what_the_page_includes`, `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
+| WREQ-17 Web: two paired browsers' web views report violations with control characters, a path and a query in the blocked address; the log holds one cleaned and cut record with the origin alone for each distinct case of each connection, and the repeated ones leave as one count at 60,000 ms on the test's clock and not at 59,999; no path of the web monitor takes a report, the policy names no address for one, and the terminal says nothing | `wreq_17_a_reported_violation_is_one_cleaned_record_for_each_case_then_a_count` (`climon2-e2e/tests/web_policy.rs`) |
+| WREQ-17 (supplement, #1367): what is kept of a report, the 8 records of a connection, the 16 records of a minute, the count, and a report before `hello` | `wreq_17_a_rule_and_an_origin_are_kept`, `wreq_17_only_the_origin_of_an_address_is_kept`, `wreq_17_a_text_is_cleaned_and_cut`, `wreq_17_any_other_text_is_not_kept`, `wreq_17_a_case_is_listed_once_for_a_connection_and_then_counted`, `wreq_17_a_connection_has_8_records_at_most`, `wreq_17_a_minute_has_16_records_at_most`, `wreq_17_each_case_is_one_cleaned_record_and_then_a_count`, `wreq_17_each_connection_has_its_own_cases`, `wreq_17_a_report_before_hello_is_not_read`, `wreq_17_the_reports_without_a_record_are_one_number_a_minute`, `wreq_17_a_count_that_is_lost_is_told_of` (`climon2-web`) |
+| WREQ-14 (supplement, #1367), the build's half: the document states the SHA-384 hash of the script and of the stylesheet that the build serves, and a document that does not load both fails the build | `wreq_14_the_document_states_the_hash_of_its_script_and_its_stylesheet`, `a_document_without_its_script_or_its_stylesheet_fails_the_build` (`climon2-web/tests/page.rs`) |
 | WREQ-18 Web: no source map is served and no file names one; the page is inside the packaged executable, and page files put on disk where a program might look change no answer | `wreq_18_no_source_map_is_served_and_no_file_names_one`, `wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it` (`climon2-e2e/tests/web_page.rs`) |
 | WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is read whole and one byte over is refused for its size; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |
 | WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |

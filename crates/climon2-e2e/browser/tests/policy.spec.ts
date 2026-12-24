@@ -37,10 +37,15 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
     },
   },
   {
-    name: "the sessions list is opened and closed",
+    name: "the sessions list is opened, searched and closed",
     async use(page) {
       await page.locator("#open-list").click();
       await expect(page.locator("#list")).toBeVisible();
+      // Each row is coloured by the script, which the policy allows.
+      await expect(page.locator("#list-rows li")).toHaveCount(1);
+      await page.locator("#search").fill("fix");
+      await expect(page.locator("#list-rows li")).toHaveCount(1);
+      await page.locator("#search").fill("");
       await page.locator("#close-list").click();
       await expect(page.locator("#list")).toBeHidden();
     },

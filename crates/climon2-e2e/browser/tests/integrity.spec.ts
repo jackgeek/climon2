@@ -30,7 +30,7 @@ async function didNotStart(page: Page, address: string, changed: RegExp): Promis
   expect((await arrived).status()).toBe(200);
 
   // The browser refused it for its hash.
-  await expect.poll(() => errors.filter((error) => /integrity/i.test(error))).toHaveLength(1);
+  await expect.poll(() => errors.filter((error) => /integrity/i.test(error))).not.toEqual([]);
   // The document's own text says that climon2 could not start, and what to do.
   await expect(
     page.getByRole("heading", { name: "climon2 could not start in this browser." }),

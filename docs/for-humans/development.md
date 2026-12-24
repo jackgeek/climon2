@@ -142,6 +142,19 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   `crates/climon2-e2e/browser/plain-transport.ts` then brings the browser to
   one of them over plain HTTP, where a browser gives the page no secure
   context: `tests/secure-context.spec.ts` shows how.
+- `carried()` from `crates/climon2-e2e/browser/transport.ts` gives tests
+  whose web monitor lists the public address of the transport stand-in, and
+  whose browser reaches it there over HTTPS: `transport.address` is where
+  the page is opened, and `pair(page, web, clocks, used, address)` pairs
+  there. `carried(".js")` has the stand-in change one byte of each file
+  whose path ends so. The front's certificate is made for the test and
+  nothing vouches for it, so the browser is told to take it.
+  `tests/policy.spec.ts` and `tests/integrity.spec.ts` show both.
+- The page's content security policy is tested in `tests/policy.spec.ts`.
+  Its scenario WREQ-11 uses the page a part at a time from the list `PARTS`.
+  A change that adds a panel or a control to the page adds a part there, so
+  that the scenario holds for it at `localhost` and through the transport
+  stand-in, in all three browsers.
 - `web.pause()` stops the web monitor as a user stops it, and `web.resume()`
   starts it again in the same home and on the same port. In between,
   `Impostor.start([web.port])` from `crates/climon2-e2e/browser/impostor.ts`

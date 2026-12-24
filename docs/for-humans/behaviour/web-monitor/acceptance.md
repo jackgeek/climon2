@@ -211,7 +211,7 @@ scenarios, at layers they require, and real tests.
 | THR-06 Impostors gain nothing | WSIGN-01, WSIGN-02 | |
 | THR-07 Untrusted content | WTERM-02, WTERM-03, WANN-11, WREQ-13, WLINK-01 | |
 | THR-08 No framing | WREQ-09, WREQ-10 | |
-| THR-09 Single origin | WREQ-09, WREQ-11, and the blanket check | |
+| THR-09 Single origin | WREQ-09, WREQ-11, WREQ-17, and the blanket check | |
 | THR-10 Nothing kept in the browser | WLOSS-05, WLOSS-12, WPREF-01, and the blanket check | Yes |
 | THR-11 Pairings stay put | WSIGN-03, WSIGN-10 | Yes |
 | THR-12 Visibility | WREV-05, WCMD-04 | |

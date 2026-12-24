@@ -28,6 +28,8 @@ export class Transport {
     private readonly process: ChildProcess,
     private readonly lines: AsyncIterator<string>,
     private readonly proxied: Server,
+    /** Each connection that the proxy still carries, at both of its ends. */
+    private readonly carrying: Set<Duplex>,
     /** The public address, as the `web.addresses` setting names it and a browser opens it. */
     readonly address: string,
   ) {}
@@ -50,17 +52,24 @@ export class Transport {
 
     // The proxy: a connection for the public address goes to the front.
     const proxied = createServer((_, answer) => answer.writeHead(502).end());
+    const carrying = new Set<Duplex>();
+    const kept = (end: Duplex) => {
+      carrying.add(end);
+      end.once("close", () => carrying.delete(end));
+    };
     proxied.on("connect", (asked: IncomingMessage, browser: Duplex, head: Buffer) => {
       if (asked.url !== new URL(address).host) {
         browser.destroy();
         return;
       }
+      kept(browser);
       const carried = connect(front, LOOPBACK, () => {
         browser.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         carried.write(head);
         carried.pipe(browser);
         browser.pipe(carried);
       });
+      kept(carried);
       carried.on("error", () => browser.destroy());
       browser.on("error", () => carried.destroy());
     });
@@ -68,7 +77,7 @@ export class Transport {
       proxied.once("error", reject);
       proxied.listen(0, LOOPBACK, resolve);
     });
-    return new Transport(child, printed, proxied, address);
+    return new Transport(child, printed, proxied, carrying, address);
   }
 
   /** What follows `word` on the next line the program prints. */
@@ -96,6 +105,11 @@ export class Transport {
   async stop(): Promise<void> {
     const closed = new Promise((resolve) => this.proxied.close(resolve));
     this.proxied.closeAllConnections();
+    // A browser keeps its way through a proxy open, which the server does
+    // not count among its own connections.
+    for (const end of this.carrying) {
+      end.destroy();
+    }
     await closed;
     if (this.process.exitCode === null && this.process.signalCode === null) {
       const exited = once(this.process, "exit");
