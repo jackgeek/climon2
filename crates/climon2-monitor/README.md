@@ -980,7 +980,9 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   unanswered, so each wait has an answer to end it. A relay's Request refused
   and the full pending ledger are the same refusal. Everything else keeps its
   refusal: Input, Acquire and Acknowledge are shown, and a paste is cut.
-- **Acknowledgement.** Enter on a connected row, prefix+j, and closing or
+- **Acknowledgement.** Enter on a connected row, prefix+j, Take control on
+  the placeholder ([#1371](https://github.com/jackgeek/climon2/issues/1371),
+  resolution #1137), and closing or
   cancelling the large sessions drawer back to the selected session (Escape or a click
   outside) each defer one Acknowledge for that session. It is submitted,
   after the viewing report, once the session is viewed: an action made
@@ -1080,7 +1082,9 @@ consumer takes at once is the consumer's to bound.
 
 ## Toasts and bell (#115)
 
-`toast.rs` is pure; `lib.rs` feeds it what the registry announces.
+`toast.rs` and `src/toast/` are pure; the monitor feeds them what the registry
+announces. For a consumer with several views, see
+[Toasts in several views](#toasts-in-several-views).
 
 - **Eligibility.** Each status needing attention announces its episode ID;
   a final outcome is announced once, and only when the session's Initial
@@ -2086,9 +2090,9 @@ session", is asked for one holder (`act_for`, `selected_for`,
 `authority_for`, `session_for`, `history_for`, `taking_for`, `typing_for`,
 `command_for`); the shorter names ask for `SOLE`. `Consumer::view` gives the
 view that answers for a holder, so presence, focus, size and the highlighted
-row never cross from one session to another. Discovery, toasts and memory
-are the monitor's, once: a session any holder shows or reads is relieved of
-memory as the selected one is.
+row never cross from one session to another. Discovery, the
+[toast queue](#toasts-in-several-views) and memory are the monitor's, once: a
+session any holder shows or reads is relieved of memory as the selected one is.
 
 A session is shown by one holder at most. `Monitor::show`
 (`src/monitor/showing.rs`) decides it for every way of selecting that is not
@@ -2209,16 +2213,62 @@ monitor still counts as the controller. Declined, or with no period remembered, 
 the placeholder with no error. None is asked on a connection without `yield-v1`, which includes every
 remote session whose link does not carry Retake (#1312).
 
+### Toasts in several views
+
+Status: built (#1319) in `src/toast/views.rs` and `src/monitor/toasting.rs`.
+
+One queue serves every view that joined (`Monitor::join`), whether or not it
+has selected a session. Each toast is for a set of them, fixed when it is
+raised, so a view that joins later, a returning one too, is shown nothing old.
+With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
+
+| Toast | The views it is for |
+|---|---|
+| Attention, a final outcome | Every view but one that viewed the session as it happened. Holding or reading it is not viewing it |
+| A clipboard copy | Every view |
+| `Toasting::Notice` | The view that raised it |
+| `Toasting::Announce` | The views it names |
+
+An episode is still a toast once per run, in whichever views. One that no view
+was there to be shown, or that the only view viewed, stays eligible.
+
+What a consumer does for each view:
+
+- **Each frame.** `Monitor::frame` once for all views; it asks each view's
+  `Consumer::fits`. Then `toast_for(holder)` is what that view shows, and when
+  it began, which tells it from every other toast.
+- **Shown in full.** `titled_for(holder, began, now)` once the view has shown
+  its full title, for every view that does. The first starts the hold in all
+  views and brings the one `Event::Bell`.
+- **Dismissed.** `act_for(holder, …Toasting::Dismiss…)`. It is about whichever
+  toast shows now, so a consumer that hears of a dismissal late first compares
+  `toast_for`.
+- **No room any more.** `act_for(holder, …Toasting::Requeue…)`, for a view that
+  is hidden or no longer answers too. The toast goes back to the queue once no
+  view it is for has room. Until some view shows its title a toast has no end,
+  so a view that says nothing holds the queue up.
+
+The next toast to show is the first in the queue that is the next one of some
+view with room for it. A view with no room so delays only its own. The queue
+is full for a toast once each view it is for has three, or an overflow toast,
+ahead of it.
+
+An announcement, of the kind `announcement`, comes before every other toast, takes no place among the three
+and is never left to the overflow toast. The toast it interrupts shows again for
+its full time, with no second bell. When its time is over, or a view dismisses
+it, it waits again for those of its views that have not shown it.
+
 ### Presence
 
 Status: built (#847).
 
 `Consumer::presence()` reports a `Presence` for the selected session, one of
-three; it replaced `Consumer::covered()`:
+four; it replaced `Consumer::covered()`:
 
 | Presence | Means | Viewing | The application | Toasts | History |
 |---|---|---|---|---|---|
 | `Covered` | Something modal hides the canvas | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
+| `Undrawn` | Nothing hides the canvas, and the consumer has not painted it yet ([#1371](https://github.com/jackgeek/climon2/issues/1371)) | Not viewed | Gets focus-out | As when covered | As when covered |
 | `Glanced` | The canvas is painted and input readiness is open, but the user's focus is elsewhere in the monitor | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
 | `Viewed` | The canvas has the user's focus | Viewed when painted, as today | Focus follows the host | As today | Available |
 
@@ -2230,8 +2280,10 @@ what `covered()` did: the session takes no input, a paste it covers
 part-way is cut, a deferred acknowledgement is cancelled, and
 `Monitor::history` offers nothing, so a wheel notch under a modal scrolls
 nothing. Its "Available" means the library keeps the history, not that it
-is offered while covered. Under `Glanced` a deferred acknowledgement waits
-for the session to be viewed instead of being cancelled. `tests/presence.rs`
+is offered while covered. Under `Undrawn` and `Glanced` a deferred
+acknowledgement waits for the session to be viewed instead of being
+cancelled. `Undrawn` is for a consumer that paints later than it is told,
+as a web view does; the TUI never reports it. `tests/presence.rs`
 drives the `Glanced` rules through a relay that plays the session's client.
 
 ### Status state values
@@ -2509,6 +2561,7 @@ library through its own interface.
 | A session goes back between holders (Contract; #1369, resolution #239 items 6 and 7, #915 item 8): a session that its holder lets go of, by a choice, by parting or by reading another, goes to the holder that held it most recently and still has it selected, in order among three; one that selected another session or parted has no claim, and one that never held it is not given it; a return to a session another holder shows takes nothing and shows the placeholder; while another client controls the session nothing is taken; a grant for a session no holder shows is yielded at once; a session that is not connected goes back to nobody; a lapse forgets kept keys and ends a paste, whole or in parts, and nothing for a holder with no session. With real session daemons: `a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period` and `two_holders_show_two_sessions_and_a_return_takes_neither` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/succession.rs`, `src/monitor/holder/heir.rs` |
 | A view opens on the session its user left off at (Contract; #1370, resolutions #239 item 5 and #1137): the holder has it at once from the holder that shows it, with a resize and no Acquire, and the one that lost it shows the placeholder; one that another client controls gets no Acquire and stays there; one nobody holds is asked for with a Retake by its control period, and with no known period not at all | `a_view_that_opens_on_a_session_takes_it_from_the_view_that_holds_it`, `a_view_that_opens_on_a_session_takes_it_from_no_other_client`, `a_view_that_opens_on_a_session_nobody_holds_retakes_it` (`monitor::sharing::tests`) |
 | Several readers of retained history (Contract; #1315): three views of different sizes at positions of their own on a lost and on a finished session, which is asked nothing; rows given up under a reader; an unread session relieved first; a reconnect, a Delete, and readers that come and go. With a real session daemon, whose session keeps the one size its holder gave it: `three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/reading.rs`, `src/monitor/holder.rs` |
+| Toasts in several views (Contract; #1319), two and three views that answer for themselves, on a clock the test moves: who is shown each toast; its time from the first full display in any view, and its one bell; a dismissal in one view is one in all and acknowledges nothing; a view with no room delays nobody; an announcement interrupts, the interrupted toast returns for its full time without a second bell, and no view misses the announcement; nothing is replayed to a view that joins | `toast/views.rs` and `monitor/toasting.rs` unit tests |
 | CTL-02, CTL-04, CTL-09 and CTL-10 (pure supplement; #1310), one terminal: nothing is held from the moment a session is left; a grant before a Yield's answer is not held; control granted while not shown, or taken by another client, is yielded; a Yield waits for room and is otherwise given up; control wanted again goes only once the Yield is answered, whichever way that comes to it, and a waiting Ready, the Yield and that request never displace each other; the end of a connection ends its Yield; a session that ended is not yielded, and one that ends while yielded has no view unless its last screen came; without the family nothing changes | `src/terminal/yielding.rs` |
 | CTL-09 (pure supplement; #1913), one terminal: a last screen is shown once the end is known and brings no control or Ready; none, or one not complete, shows no content; it is taken only without control and before the end; one cut short or over the model's limit is dropped; it supersedes a consumer's copy | `src/terminal/last.rs` |
 | CTL-09 (pure supplement; #1310): the library's declined Retake, a success with its own result tag, is read as a refusal and never as accepted; an Open that selected `yield-v1` says so before it says it opened | `answers_say_how_they_ended_and_carry_a_kills_command_result`, `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`) |

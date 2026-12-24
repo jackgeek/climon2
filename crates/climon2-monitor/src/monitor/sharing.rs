@@ -279,7 +279,9 @@ mod tests {
             assert_eq!(two.act(0, TAKE), []);
             two.frame();
         }
-        assert_eq!(asked(&mut two), [], "it acts once");
+        // It acknowledges the session once it is viewed.
+        let acknowledged = (alpha.clone(), Request::Acknowledge(held));
+        assert_eq!(asked(&mut two), [acknowledged], "it acts once");
         assert_eq!(shows(&two, 0), "content, Controlling");
         assert_eq!(two.monitor.authority_for(two.holders[0]), Some(held));
     }
@@ -316,6 +318,45 @@ mod tests {
         assert_eq!(two.monitor.authority_for(two.holders[1]), None);
         assert_eq!(shows(&two, 0), "content, Controlling");
         assert_eq!(shows(&two, 1), "TakenOver, Not controlling");
+    }
+
+    /// WSEL-07 (H12, #1137) and STA-08: Take control acknowledges the
+    /// session's attention, once its view has drawn it and views it, and
+    /// not again. Where there is no placeholder it is nothing, and so
+    /// acknowledges nothing.
+    #[test]
+    fn take_control_acknowledges_once_the_session_is_viewed() {
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        two.act(0, TAKE);
+        two.frame();
+        let acknowledges = |asked: Vec<(SessionAt, Request)>| {
+            let mut asked = asked.into_iter();
+            asked.any(|(_, request)| matches!(request, Request::Acknowledge(_)))
+        };
+        assert!(!acknowledges(asked(&mut two)), "it was no placeholder");
+        let first = authority(4);
+        two.accepted(&alpha, Request::Focus(first, true));
+        two.accepted(&alpha, Request::Viewing(first, true));
+
+        two.hears(&alpha, Presentation::Revoked(Revocation::Takeover));
+        two.frame();
+        two.act(0, TAKE);
+        two.views.views[0].presence.set(Presence::Undrawn);
+        let held = two.controls(&alpha, 5, "back");
+        two.frame();
+        assert!(!acknowledges(asked(&mut two)), "it is not drawn yet");
+        two.views.views[0].presence.set(Presence::Viewed);
+        two.frame();
+        let asked_now = two.asked();
+        let viewing = (alpha.clone(), Request::Viewing(held, true));
+        let acknowledged = (alpha, Request::Acknowledge(held));
+        assert!(
+            asked_now.ends_with(&[viewing, acknowledged]),
+            "{asked_now:?}"
+        );
+        two.frame();
+        assert!(!acknowledges(asked(&mut two)), "once");
     }
 
     /// A session is taken while control of it is asked for, and while its

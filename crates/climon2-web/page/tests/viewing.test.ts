@@ -1,0 +1,34 @@
+// WSEL-07 of the web monitor acceptance documents, in the page's logic: how
+// much of its session the page says that it shows, and which session its
+// user comes back to. Each expectation is written from resolution #1137.
+import { expect, test } from "bun:test";
+import type { Selection } from "../src/messages";
+import { presence, returned } from "../src/viewing";
+
+test("WSEL-07: a session is viewed with nothing before it, covered by a panel, and glanced at otherwise", () => {
+  const none = { panel: false, sidebar: false, over: false };
+  expect(presence(none)).toBe("viewed");
+  expect(presence({ ...none, sidebar: true })).toBe("glanced");
+  expect(presence({ ...none, over: true })).toBe("glanced");
+  expect(presence({ ...none, sidebar: true, over: true })).toBe("glanced");
+  for (const [sidebar, over] of [[false, false], [true, false], [false, true], [true, true]]) {
+    expect(presence({ panel: true, sidebar, over })).toBe("covered");
+  }
+});
+
+test("WSEL-07: the user comes back to a live session alone", () => {
+  const live: Selection = {
+    type: "selection",
+    session: "b/a",
+    view: "live",
+    control: "controlling",
+    message: null,
+    older_omitted: false,
+  };
+  expect(returned(live)).toBe("b/a");
+  for (const view of ["none", "history", "placeholder", "empty", "too_large"] as const) {
+    expect(returned({ ...live, view })).toBeUndefined();
+  }
+  expect(returned({ ...live, session: null })).toBeUndefined();
+  expect(returned(undefined)).toBeUndefined();
+});

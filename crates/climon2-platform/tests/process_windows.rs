@@ -140,6 +140,16 @@ fn a_gone_process_is_not_the_same_daemon() {
     assert!(!process::stop(pid, start).unwrap());
 }
 
+/// No process can be opened by PID 0: `OpenProcess` documents that it gives
+/// `ERROR_INVALID_PARAMETER` for it, as for a PID that names nobody. The
+/// PID of a child that ended says this less surely, for whoever else holds
+/// a handle to the child keeps its PID.
+#[test]
+fn a_pid_that_can_name_no_process_stops_nobody() {
+    assert_eq!(process::start_time(0).unwrap(), None);
+    assert!(!process::stop(0, 1).unwrap());
+}
+
 /// Someone still holding a handle keeps the process object, and its PID, but
 /// the process has exited, as a Unix zombie has.
 #[test]

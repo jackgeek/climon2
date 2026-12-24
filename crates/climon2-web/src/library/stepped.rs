@@ -9,7 +9,7 @@ use super::{
     View, history,
     library::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
+        Look, Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
     },
     opening, reference,
     saving::Saves,
@@ -162,6 +162,11 @@ impl Sessions for Stepped {
 
     fn take(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
         let events = self.acts(holder, Action::Drive(Drive::TakeControl), views);
+        self.hears(events);
+    }
+
+    fn acknowledge(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, Action::Look(Look::Acknowledge), views);
         self.hears(events);
     }
 
@@ -341,6 +346,7 @@ impl Shape {
 fn presence(presence: Presence) -> library::Presence {
     match presence {
         Presence::Covered => library::Presence::Covered,
+        Presence::Undrawn => library::Presence::Undrawn,
         Presence::Glanced => library::Presence::Glanced,
         Presence::Viewed => library::Presence::Viewed,
     }
@@ -500,7 +506,7 @@ mod tests {
     }
 
     /// Each web view answers the library for its own holder with what it
-    /// reported, covered while it has drawn nothing. For a holder that is
+    /// reported, undrawn while it has drawn nothing. For a holder that is
     /// no web view's nothing is painted, focused or placed, and no toast
     /// has room anywhere.
     #[test]
@@ -518,7 +524,7 @@ mod tests {
         let views = &stood.views;
         assert!(views.view(HolderId::SOLE).is_none());
         let view = views.view(holder).unwrap();
-        assert_eq!(view.presence(), library::Presence::Covered);
+        assert_eq!(view.presence(), library::Presence::Undrawn);
         assert!(view.focused());
         assert_eq!(view.size(), Some(TerminalSize { cols: 80, rows: 24 }));
         let nobody: &dyn Consumer = views;
@@ -531,9 +537,16 @@ mod tests {
             assert!(!consumer.obscures(&toast, None));
             assert!(!consumer.obscures(&toast, Some((80, 24))));
         }
-        let words = [Presence::Covered, Presence::Glanced, Presence::Viewed].map(presence);
+        let words = [
+            Presence::Covered,
+            Presence::Undrawn,
+            Presence::Glanced,
+            Presence::Viewed,
+        ];
+        let words = words.map(presence);
         let library = [
             library::Presence::Covered,
+            library::Presence::Undrawn,
             library::Presence::Glanced,
             library::Presence::Viewed,
         ];

@@ -231,6 +231,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/uncovered.ts",
             "src/versions.ts",
             "src/view.ts",
+            "src/viewing.ts",
             "src/violations.ts",
             "src/web-view.ts",
         ]

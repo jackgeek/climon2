@@ -458,6 +458,9 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
+    // Never asked for: this interface pairs and revokes nobody, so it has
+    // nothing to announce (#1319).
+    | library::Action::Look(Look::Toast(library::Toasting::Announce(..)))
     // Leaving the sessions drawer back to the selected session.
     | library::Action::Look(Look::Acknowledge)
     // Pair, then Enter in its form, in the links dialog.

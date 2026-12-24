@@ -56,6 +56,10 @@ Then a [`selection`](selection.md) that names the session, and a
 - Of several web views and clients that take one session, the last one has
   it. A web view that lost a session takes it again only when its user
   chooses it or presses Take control.
+- The attention that the session asks for is acknowledged once the web view
+  views it ([`session_acknowledge`](session-acknowledge.md#rules)). A panel
+  that the choice was made in does not end that. A `covered`
+  [`report`](report.md) after the choice does.
 - From the request on, the web view draws no session until its next `show`,
   and input made for an earlier `show` reaches no session.
 - Selecting the session that the web view already shows is allowed, and

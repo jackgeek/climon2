@@ -122,7 +122,7 @@ mod tests {
             asked,
             [
                 "join 2",
-                "resize 2: Covered true Some((80, 24))",
+                "resize 2: Undrawn true Some((80, 24))",
                 "reopen 2 0b7c",
                 &format!("restoration 2 {BUDGET}"),
             ]

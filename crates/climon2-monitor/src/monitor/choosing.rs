@@ -37,7 +37,7 @@ impl Monitor {
         }
         self.terminal(&id).afresh();
         if kind == Some(Kind::Connected) {
-            self.dismiss_toast(&id, now, consumer::view(consumer, holder));
+            self.dismiss_toast(holder, &id, now, consumer);
             self.control_chosen(&id, handed, consumer);
             self.defer_acknowledgement(holder);
         }
@@ -191,7 +191,9 @@ impl Monitor {
     /// itself. A view that only reads the session holds it from then on,
     /// taking it from the view that holds it ([`Monitor::take`]): then a
     /// session this monitor controls already is asked for nothing but its
-    /// new view's size, so asking again changes nothing.
+    /// new view's size, so asking again changes nothing. It acknowledges
+    /// the session's attention once viewed, as a choice does (STA-08;
+    /// #1137).
     pub(super) fn take_control(&mut self, holder: HolderId, consumer: &dyn Consumer) {
         let selected = self.selected_for(holder).cloned();
         let Some(id) = selected.filter(|id| self.placeholder_for(holder, id)) else {
@@ -200,6 +202,7 @@ impl Monitor {
         let handed = self.held_elsewhere(holder, &id).is_some();
         if self.take(holder, &id) {
             self.control_chosen(&id, handed, consumer);
+            self.defer_acknowledgement(holder);
         }
     }
 }

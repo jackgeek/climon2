@@ -85,7 +85,7 @@ mod tests {
     /// WSEL-03: a session that a web view's user chose, or took control
     /// of, is what its paired browser showed last, once the web view is
     /// told so. One that was refused is not, nor is a session that another
-    /// request names.
+    /// request names, as `session_acknowledge` does.
     #[test]
     fn wsel_03_what_a_user_chose_is_what_their_browser_showed_last() {
         for (kind, answer, remembered) in [
@@ -93,6 +93,7 @@ mod tests {
             ("session_take_control", Ok(()), "0b7d"),
             ("session_select", Err(Code::Gone), "0b7c"),
             ("session_take_control", Err(Code::Unavailable), "0b7c"),
+            ("session_acknowledge", Ok(()), "0b7c"),
         ] {
             let (mut hall, paired) = hall();
             browsers::shows(hall.home.path(), &paired, "0b7c").unwrap();

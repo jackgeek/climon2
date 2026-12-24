@@ -25,15 +25,23 @@ pub enum Action {
 /// What its consumer asks of the toast queue (#859).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Toasting {
-    /// Dismisses the shown toast.
+    /// Dismisses the shown toast, in every view it is for. It acknowledges
+    /// nothing. An announcement other views have yet to show goes from
+    /// this one, and is shown again in those.
     Dismiss,
     /// A toast of this kind about no session, saying the text: a notice,
     /// the first-run toast or `Bell on`. One the same as a toast queued or
-    /// shown is dropped.
+    /// shown is dropped. It is for the view that asks alone.
     Notice(Kind, String),
     /// A layout change left the shown toast no room or no clear spot: it
-    /// is erased, and shows again in full later without a second bell.
+    /// is erased, and shows again in full later without a second bell. With
+    /// several views it goes once none of them has room.
     Requeue,
+    /// An announcement saying the text, as who was paired or revoked, for
+    /// these views (#1137): it interrupts any other toast, which shows
+    /// again in full later without a second bell, and it is over only once
+    /// each of the views still there has shown it.
+    Announce(Vec<crate::HolderId>, String),
 }
 
 /// Which row is chosen, or removed.

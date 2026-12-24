@@ -30,6 +30,7 @@ import { type Opened, opened } from "./screen";
 import { Settled } from "./settled";
 import { Showing } from "./showing";
 import { type Told, View } from "./view";
+import { presence } from "./viewing";
 import type { Violations } from "./violations";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
@@ -87,7 +88,8 @@ export function webView({ bar, outage, violations }: Around): WebView {
     reported({
       visible: document.visibilityState === "visible",
       focused: document.hasFocus(),
-      presence: shown?.view.presence ?? "covered",
+      // What else comes to lie over the session joins what is said over it.
+      presence: shown ? presence({ ...shown.view.between, over: said.shown }) : "covered",
       size,
       scrolled: told.back,
     });
@@ -109,7 +111,7 @@ export function webView({ bar, outage, violations }: Around): WebView {
   });
   const pane = new HistoryPane(element("terminal"), emulator);
   const history = new HistoryView(element("terminal"), emulator, pane);
-  const said = new Said(element("said"));
+  const said = new Said(element("said"), says);
   const settled = new Settled<Size | null>((fits) => {
     size = fits;
     says();
@@ -162,6 +164,8 @@ export function webView({ bar, outage, violations }: Around): WebView {
       return asked;
     },
     take: (session: string) => (link as Link).requests.make("session_take_control", { session }),
+    // Not while the connection is lost, nor later: it goes nowhere then.
+    acknowledge: (session: string) => void (link as Link).requests.make("session_acknowledge", { session }),
     focus: () => emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {

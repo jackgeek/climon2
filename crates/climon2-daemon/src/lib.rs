@@ -109,6 +109,7 @@ fn resourced(
     let resources = startup::Resources::prepare(options)?;
     let exec_listener = pty::ExecListener::bind(options)?;
     let _stderr = startup::capture_diagnostics(log)?;
+    tracing::debug!("session socket bound");
     start(options, readiness, resources, exec_listener)
 }
 

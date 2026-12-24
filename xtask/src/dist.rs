@@ -1,4 +1,4 @@
-use crate::{quality, release};
+use crate::{licences, quality, release};
 use climon2_core::{VersionName, layout::ExecutableHome};
 use std::{
     collections::BTreeSet,
@@ -23,16 +23,15 @@ struct BuiltPayload {
     platform: Platform,
 }
 
-/// Either Mac builds both slices of the universal binaries.
 const MACOS: Platform = Platform {
     suffix: "macos-universal",
-    targets: &["aarch64-apple-darwin", "x86_64-apple-darwin"],
+    targets: release::MACOS_TARGETS,
     library: "libclimon2_client.dylib",
 };
 
 const LINUX: Platform = Platform {
     suffix: "linux-x86_64-gnu",
-    targets: &["x86_64-unknown-linux-gnu"],
+    targets: release::LINUX_TARGETS,
     library: "libclimon2_client.so",
 };
 
@@ -48,8 +47,9 @@ fn host_platform() -> io::Result<Platform> {
 
 /// Why `listing`, an archive's `tar -t` output, is not `version`'s archive
 /// for `platform`, if it is not: one folder named `climon2-<version>-<suffix>`
-/// holding the installer, the launcher, the license, the README and a version
-/// folder with the programs and the client library, and nothing else.
+/// holding the installer, the launcher, the license, the third-party crates'
+/// licences, the README and a version folder with the programs and the client
+/// library, and nothing else.
 fn check_listing(platform: &Platform, version: &str, listing: &str) -> Result<(), String> {
     let root = format!("climon2-{version}-{}", platform.suffix);
     let first = listing.lines().next().unwrap_or_default();
@@ -61,6 +61,7 @@ fn check_listing(platform: &Platform, version: &str, listing: &str) -> Result<()
         format!("{root}/"),
         format!("{root}/{version}/"),
         format!("{root}/LICENSE"),
+        format!("{root}/{}", licences::FILE),
         format!("{root}/README.md"),
         format!("{root}/{version}/{}", platform.library),
     ]
@@ -87,15 +88,18 @@ fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
     let version = env!("CARGO_PKG_VERSION");
     release::validate_versions(root, version, release::PACKAGES)?;
     let platform = host_platform()?;
+    let licences = licences::text(root, release::PACKAGES, platform.targets)?;
     fs::create_dir_all(root.join("target"))?;
     let scratch = tempfile::Builder::new()
         .prefix("dist-")
         .tempdir_in(root.join("target"))?;
     let build = release::production_directory(root)?;
     for target in platform.targets {
+        let mut messages = String::new();
         for (package, _) in release::PACKAGES {
-            release::build(root, &build, package, Some(target))?;
+            messages += &release::build(root, &build, package, Some(target))?;
         }
+        licences::verify(&licences, &messages, &build.join(target))?;
     }
     let name = format!("climon2-{version}-{}", platform.suffix);
     let payload = scratch.path().join(&name);
@@ -112,6 +116,7 @@ fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
     for file in ["LICENSE", "README.md"] {
         fs::copy(root.join(file), payload.join(file))?;
     }
+    fs::write(payload.join(licences::FILE), licences)?;
     Ok(BuiltPayload {
         scratch,
         directory: payload,
@@ -360,6 +365,7 @@ mod tests {
         "install",
         "c2",
         "LICENSE",
+        "THIRD-PARTY-LICENSES.txt",
         "README.md",
         "1.2.3/climon2-cli",
         "1.2.3/climon2-daemon",
@@ -400,8 +406,19 @@ mod tests {
                  Contents/Info.plist\"] it should not and lacks []"
             )
         );
+        let licences = MACOS_FILES.iter().copied();
+        let without: Vec<_> = licences
+            .filter(|file| *file != "THIRD-PARTY-LICENSES.txt")
+            .collect();
+        assert_eq!(
+            check_listing(&MACOS, "1.2.3", &listing(root, &without)).unwrap_err(),
+            format!(
+                "the archive holds [] it should not and lacks \
+                 [\"{root}/THIRD-PARTY-LICENSES.txt\"]"
+            )
+        );
         let mut so = MACOS_FILES.to_vec();
-        so[10] = "1.2.3/libclimon2_client.so";
+        *so.last_mut().unwrap() = "1.2.3/libclimon2_client.so";
         assert_eq!(
             check_listing(&MACOS, "1.2.3", &listing(root, &so)).unwrap_err(),
             format!(
@@ -415,7 +432,7 @@ mod tests {
     fn the_linux_archive_holds_its_agreed_files_and_a_shared_object() {
         let root = "climon2-1.2.3-linux-x86_64-gnu";
         let mut files = MACOS_FILES.to_vec();
-        files[10] = "1.2.3/libclimon2_client.so";
+        *files.last_mut().unwrap() = "1.2.3/libclimon2_client.so";
         check_listing(&LINUX, "1.2.3", &listing(root, &files)).unwrap();
         assert_eq!(
             check_listing(&LINUX, "1.2.3", &listing(root, MACOS_FILES)).unwrap_err(),

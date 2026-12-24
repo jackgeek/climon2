@@ -23,6 +23,7 @@ mod help;
 mod kept_builds;
 #[cfg(unix)]
 mod library;
+mod licences;
 mod measure;
 mod mutant_runs;
 mod mutation_plan;

@@ -11,6 +11,7 @@
 import type { Page } from "@playwright/test";
 import { DELAYS, ANSWER, after, connected, cut, heard, made, seen, waits, watched } from "../attempts";
 import { FRAME, choose, shows } from "../drawn";
+import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { pair, signedIn } from "../pairing";
 import { shown } from "../shown";
@@ -339,6 +340,47 @@ test("WLOSS-09: a page that loses the network at once does not speak of tunnels"
   await web.resume();
   await context.setOffline(false);
   await connected(page);
+});
+
+test("WSEL-07: a page that connects again acknowledges no attention, also when its user came back from the sessions meanwhile", async ({ page, context, web, clocks, used }) => {
+  const frames = new Frames(page);
+  await watched(page);
+  const program = await shown(page, web, clocks, used);
+  const state = () => frames.states[program.session];
+  // The session asks for attention while the list covers it.
+  await page.locator("#open-list").click();
+  await expect(page.locator("#list")).toBeVisible();
+  await program.writes("\x1b]7501;state=idle\x1b\\");
+  await expect.poll(state).toBe("needs_attention");
+  const { length } = frames.requests;
+
+  await context.setOffline(true);
+  await cut(page);
+  await waits(page);
+  // Each of these is a way back to the session.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#list")).toBeHidden();
+  await page.keyboard.press("Control+s");
+  await page.keyboard.press("Escape");
+  // One that begins in the loss and ends after it: the list is open as the page connects.
+  await page.locator("#open-list").click();
+  delete frames.states[program.session];
+  await context.setOffline(false);
+  await connected(page);
+  await expect(page.locator("#list")).toBeVisible();
+  await expect.poll(state).toBe("needs_attention");
+  await page.keyboard.press("Escape");
+  // The web monitor has read all that the page said by now.
+  const { pongs } = await heard(page);
+  await seen(page);
+  await expect.poll(async () => (await heard(page)).pongs).toBe(pongs + 1);
+  expect(state()).toBe("needs_attention");
+  expect(frames.requests.slice(length)).toEqual([]);
+
+  // The user's own choice does it, as ever.
+  await choose(page, "Fixture");
+  await shows(page, clocks, "ready");
+  await expect.poll(state).toBe("acknowledged");
 });
 
 test("WLOSS-07: the bar's buttons are pressed with the pointer and the keyboard, also over a panel, and hide nothing that closes one", async ({ page, web, clocks, used }, info) => {
