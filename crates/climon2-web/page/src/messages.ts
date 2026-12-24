@@ -2,6 +2,8 @@
 // (docs/for-humans/protocol/web-view/README.md). The web monitor that sends
 // them is of the page's own build, so their fields are as written here.
 
+import type { Entry } from "./fit";
+
 /** One session as the monitor lists it. Every text is plain text. */
 export type Row = {
   /** Its session ID, with its relay's public key and `/` before it if it is a relay's. */
@@ -30,6 +32,9 @@ export type Setup = {
   type: "setup";
   /** The least width of the wide layout, in CSS pixels. */
   wide_from_px: number;
+  /** The status items of the header and of the strip. Null where the user set none. */
+  header_items: Entry[] | null;
+  strip_items: Entry[] | null;
 };
 
 /** The monitor as a whole. */

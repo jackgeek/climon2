@@ -8,9 +8,10 @@
   white-space: nowrap;
 }
 
-/* A status is a pill of text, in the colours that colours.ts gives it. It is
-   shown whole for as long as the name beside it has a letter or two left. */
-#view li .status {
+/* A status is a pill of text, in the colours that colours.ts gives it. In a
+   row it is shown whole for as long as the name beside it has a letter or two
+   left. */
+#view .status {
   box-sizing: border-box;
   min-width: 0;
   padding: 0 8px;

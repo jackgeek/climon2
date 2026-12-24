@@ -6,6 +6,7 @@
 src/history-pane.ts
 src/history.ts
 src/input.ts
+src/items.ts
 src/large-list.ts
 src/main.ts
 src/pairing-page.ts

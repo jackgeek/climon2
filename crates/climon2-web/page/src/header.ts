@@ -1,5 +1,6 @@
 // What the header and the status strip say of the selected session
 // (resolution #1139, item 20; #1137, "What replaces the status drawer and bar").
+import type { Kind } from "./fit";
 import type { Preferences, Row, Selection } from "./messages";
 import { full } from "./rows";
 
@@ -26,8 +27,8 @@ export type Facts = {
   incomplete: string | null;
 };
 
-/** The text of each item of the header, empty for one with nothing to say. */
-export type Header = Record<"label" | "status" | "control" | "mode" | "error", string>;
+/** The text of each status item, empty for one with nothing to say. */
+export type Texts = Record<Kind, string>;
 
 /**
  * The words of the control state of `selection`, none where it has none. A
@@ -56,21 +57,26 @@ function wrong(selection: Selection | undefined): string | null | undefined {
   return INSTEAD.includes(String(selection?.view)) ? null : selection?.message;
 }
 
-/** What the header says now. */
-export function header({ row, selection, back, mode, incomplete }: Facts): Header {
+/**
+ * What the header says now. The links slot has marks from #1408 on, and the
+ * hint of the palette comes with the palette (#1396).
+ */
+export function header({ row, selection, back, mode, incomplete }: Facts): Texts {
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
   return {
     label,
     status,
     control: controlled(selection, back),
-    mode: MODES[mode],
+    key_mode: MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.
     error: wrong(selection) ?? incomplete ?? "",
+    links: "",
+    palette_hint: "",
   };
 }
 
 /** What the strip of the phone layout says now: no control state while all is as it should be. */
-export function strip(facts: Facts): Pick<Header, "label" | "status" | "control"> {
-  const { label, status, control } = header(facts);
-  return { label, status, control: control === CONTROL.controlling ? "" : control };
+export function strip(facts: Facts): Texts {
+  const texts = header(facts);
+  return { ...texts, control: texts.control === CONTROL.controlling ? "" : texts.control };
 }

@@ -81,14 +81,19 @@ function made(host: HTMLElement, session: string, lines: Cell[][], choice: Choic
   return { item, button, cells };
 }
 
+/** Gives the text `pilled` the colours of the status `state`, wherever it is a pill. */
+export function painted(pilled: HTMLElement, state: string): void {
+  const { ink, ground } = pill(state);
+  pilled.style.setProperty("color", ink);
+  pilled.style.setProperty("background", ground);
+}
+
 /** Gives the cells of a drawn row the texts of `lines`, and the status its colours. */
 function filled(cells: HTMLElement[], lines: Cell[][], row: Row): void {
   for (const [at, { kind, text }] of lines.flat().entries()) {
     cells[at].textContent = text;
     if (kind === "status") {
-      const { ink, ground } = pill(row.state);
-      cells[at].style.setProperty("color", ink);
-      cells[at].style.setProperty("background", ground);
+      painted(cells[at], row.state);
     }
   }
 }
