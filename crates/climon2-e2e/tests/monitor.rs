@@ -8514,8 +8514,11 @@ fn inp_06_a_dropped_key_flashes_that_a_session_has_no_content_yet() {
         drawer_row(screen, |row| row.starts_with("Starting"))
     });
     terminal.send("\r").unwrap();
+    // The band slides back in once the drawer has gone, and moves what is
+    // below it down a row.
     moving(Some(&clock), &mut from, &terminal, |screen| {
-        screen.contains(NO_CONTENT) && !support::drawer::any(screen)
+        let band = screen.lines().next().unwrap_or_default();
+        band.contains("Starting") && screen.contains(NO_CONTENT) && !support::drawer::any(screen)
     });
     let screen = terminal.screen();
     let row = screen.lines().position(|line| line.contains(NO_CONTENT));
