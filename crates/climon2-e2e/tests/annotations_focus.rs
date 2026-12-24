@@ -273,7 +273,7 @@ fn clicks_move_the_keys(
         |screen| {
             edits(screen, "beta • Beta", "beta")
                 && !screen.contains("[ noted")
-                && !cursor_in_editor(&terminal)
+                && cursor_in_session(&terminal)
                 && beside(screen, 0).contains("Controlling")
         },
     );
@@ -294,7 +294,7 @@ fn clicks_move_the_keys(
     });
     click_session(&mut terminal);
     until(&terminal, "the keys back in Beta", |_| {
-        !cursor_in_editor(&terminal)
+        cursor_in_session(&terminal)
     });
     terminal.send("\x12").unwrap();
     until(&terminal, "Rename takes the keys", |_| {
@@ -360,7 +360,7 @@ fn ann_08_the_session_is_viewed_while_the_editor_does_not_hold_the_keys() {
     has_status(&terminal, "b", "Needs attention");
     terminal.send("\x06").unwrap();
     until(&terminal, "the editor follows the jump", |screen| {
-        edits(screen, "b • B", "b") && !cursor_in_editor(&terminal)
+        edits(screen, "b • B", "b") && cursor_in_session(&terminal)
     });
     has_status(&terminal, "b", "Acknowledged");
 
@@ -382,7 +382,7 @@ fn ann_08_the_session_is_viewed_while_the_editor_does_not_hold_the_keys() {
         cursor_in_editor(&terminal)
     });
     click_session(&mut terminal);
-    until(&terminal, "the keys back", |_| !cursor_in_editor(&terminal));
+    until(&terminal, "the keys back", |_| cursor_in_session(&terminal));
     exited(terminal);
     finished(&package);
 }
@@ -449,7 +449,7 @@ fn key_04_the_editor_is_modal_only_while_it_holds_the_keys() {
         terminal.send("\x7f").unwrap();
         click_session(&mut terminal);
         until(&terminal, "the keys back", |screen| {
-            edits(screen, "alpha • Alpha", "alpha") && !cursor_in_editor(&terminal)
+            edits(screen, "alpha • Alpha", "alpha") && cursor_in_session(&terminal)
         });
         for (key, shown) in [
             ("\x10", "Type a command"),
@@ -498,7 +498,7 @@ fn ann_04_a_letter_the_keys_move_in_goes_whole_to_the_session() {
     let (first, rest) = "é".as_bytes().split_at(1);
     terminal.send(first).unwrap();
     click_session(&mut terminal);
-    until(&terminal, "the keys back", |_| !cursor_in_editor(&terminal));
+    until(&terminal, "the keys back", |_| cursor_in_session(&terminal));
     terminal.send(rest).unwrap();
     terminal.send("z").unwrap();
     got(&package, "Alpha", "éz".as_bytes());
@@ -692,6 +692,10 @@ fn key_14_the_editor_passes_a_closed_drawer_and_leaves_a_collapsed_one() {
     sized(&package, "Alpha", ROWS - 11, 86);
 
     // Collapsed by a click on its heading's mark, the keys staying in it.
+    // The mark slides with the drawer until that is whole.
+    until(&terminal, "the drawer slid in", |screen| {
+        look::small_drawer(screen) == Some(DRAWER)
+    });
     let mark = terminal.screen().chars().position(|each| each == '≪');
     click(&mut terminal, 0, mark.unwrap());
     sized(&package, "Alpha", ROWS - 11, 116 - COLLAPSED as u16);
