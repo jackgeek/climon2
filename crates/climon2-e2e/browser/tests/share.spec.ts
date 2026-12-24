@@ -64,6 +64,19 @@ test("WSEL-01: a page that loses its session to another shows the take control s
     ["#take-control", "#terminal"].map((part) => page.locator(part).boundingBox()),
   );
   expect(screen).toEqual(terminal);
+  // What the page says at the foot of the session hides none of its words.
+  const edges = await page.evaluate(() => {
+    const said = document.getElementById("said") as HTMLElement;
+    said.textContent = "Some input was not sent: the session could not take it";
+    const edges = ["take-control-says", "take-control-button", "said"].map((part) => {
+      const { top, bottom } = (document.getElementById(part) as HTMLElement).getBoundingClientRect();
+      return [top, bottom];
+    });
+    said.textContent = "";
+    return edges.flat();
+  });
+  expect(edges).toEqual([...edges].sort((one, other) => one - other));
+  expect(edges[5]).toBeGreaterThan(edges[4]);
   expect(await everything(page)).not.toContain("SECRET");
 
   // What the session writes now comes to the other page alone, and what is

@@ -108,6 +108,20 @@ impl Terminal {
         }
     }
 
+    /// The session passes to another view of its consumer (#1368), which
+    /// pasted nothing: the rest of a paste under way is not sent, and a
+    /// bracketed one is owed its end marker. Nothing is said of it, since
+    /// the view that pasted shows the session no more, and what the other
+    /// view types is not refused.
+    pub(crate) fn paste_handed(&mut self) {
+        let going = |pasting: &mut Pasting| !pasting.rest.is_empty();
+        if let Some(pasting) = self.pasting.take_if(going) {
+            if pasting.bracketed {
+                self.cut_paste(pasting.authority);
+            }
+        }
+    }
+
     /// Whether input was refused, or a paste cut short, since the last call.
     pub(crate) fn take_unsent(&mut self) -> bool {
         std::mem::take(&mut self.unsent)

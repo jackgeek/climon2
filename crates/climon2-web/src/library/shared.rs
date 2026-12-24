@@ -236,6 +236,29 @@ mod tests {
         );
     }
 
+    /// WSEL-09 with WTERM-06: when a session could not take some of its
+    /// input, only the web view that shows it is told `input_discarded`.
+    /// One that has the session selected and shows the take control screen
+    /// typed nothing that could be lost, and is told nothing.
+    #[test]
+    fn wsel_09_only_the_web_view_that_shows_a_session_hears_that_input_was_lost() {
+        let (mut shown, second) = held_by_the_second();
+        shown
+            .line
+            .ask(Ask::Request(Request::Select(SESSION.to_owned())));
+        passes(&mut shown, 2, 1, "mine");
+        shown.turn();
+        shown.played.asked();
+        assert_eq!(shown.asks([Ask::Drew(Drew::Whole(1))]), [""; 0]);
+        assert_eq!(told(&second), taken());
+
+        shown.played.heard.push(Heard::Unsent(SESSION.to_owned()));
+        shown.turn();
+        assert_eq!(second.discarded(), None, "it shows the take control screen");
+        assert_eq!(shown.line.discarded(), Some(()));
+        assert_eq!(shown.line.discarded(), None);
+    }
+
     /// WSEL-09: `session_take_control` asks the library to take control
     /// for the session that the web view selected, and is answered without
     /// an error. For any other session, and with none selected, it is not

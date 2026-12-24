@@ -812,14 +812,16 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
-    /// When the library said that a session could not take input, each web
-    /// view that selected that session is told so.
+    /// When the library said that a session could not take input, the web
+    /// view that shows that session is told so: it has a picture of it. One
+    /// that selected the session and lost it to another typed none of it.
     fn unsent(&self, heard: &Heard, exchange: &Exchange) {
         let Heard::Unsent(session) = heard else {
             return;
         };
         for (view, viewer) in &self.views {
-            if viewer.selected.as_ref() == Some(session) {
+            let screen = viewer.screen.as_ref();
+            if screen.is_some_and(|screen| screen.session == *session) {
                 exchange.discards(*view);
             }
         }

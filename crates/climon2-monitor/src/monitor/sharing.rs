@@ -40,8 +40,9 @@ impl Monitor {
     /// `id` passes from the view `from` to the view `to`. `from` keeps it
     /// selected and only reads it from now on, which shows the placeholder
     /// while it is connected: none of its focus, size or input is the
-    /// session's any more. A paste it had under way is cut, and keys of
-    /// its that waited for a restoration are forgotten. The session is not
+    /// session's any more. A paste it had under way is cut, in parts of
+    /// its own or whole, and keys of its that waited for a restoration are
+    /// forgotten. The session is not
     /// yielded, since it is still shown. `to` lets go of the session it
     /// showed before.
     fn hand(&mut self, from: HolderId, to: HolderId, id: &SessionAt) {
@@ -51,6 +52,7 @@ impl Monitor {
         }
         if let Some(terminal) = self.terminals.get_mut(id) {
             terminal.forget_kept();
+            terminal.paste_handed();
         }
         self.let_go(to);
         self.hold(to, id);
@@ -403,6 +405,61 @@ mod tests {
                 Request::Input(held, b"x".to_vec()),
             ]
         );
+    }
+
+    /// A whole paste goes in parts, and the rest of one waits in its
+    /// session's terminal (#1376). When a view of the same size takes the
+    /// session there is no new restoration to end it: the hand-over does.
+    /// The rest reaches no session, the application is given the end of a
+    /// bracketed paste once, and the view that took the session types at
+    /// once. Nobody is told that input was not sent: the view that pasted
+    /// shows the session no more, and the other pasted nothing.
+    #[test]
+    fn the_rest_of_a_whole_paste_is_dropped_when_its_session_is_taken() {
+        for bracketed in [true, false] {
+            let mut two = two(Returning::Retake);
+            let [alpha, _] = two.showing();
+            let held = authority(4);
+            two.views.views[1].size.set(SMALL);
+            if bracketed {
+                two.hears(&alpha, Presentation::Display(b"\x1b[?2004h".to_vec()));
+            }
+            two.frame();
+            two.asked();
+            let whole = Action::Drive(Drive::PasteWhole(vec![b'p'; 65_537]));
+            assert_eq!(two.act(0, whole), []);
+            assert_eq!(asked(&mut two).len(), 1, "its first part");
+
+            let unsent = Event::Unsent(alpha.clone());
+            let mut said = two.chooses(1, &alpha);
+            two.asked();
+            said.extend(two.act(1, typed(b"x")));
+            let sent: Vec<_> = asked(&mut two).into_iter().map(|(_, sent)| sent).collect();
+            let key = Request::Input(held, b"x".to_vec());
+            let end = Request::Paste(held, crate::terminal::Paste::end());
+            match bracketed {
+                true => assert_eq!(sent, [end, key]),
+                false => assert_eq!(sent, [key]),
+            }
+
+            // The part that went is answered: nothing follows it.
+            let part = crate::terminal::Paste {
+                bracketed,
+                starts: true,
+                bytes: Vec::new(),
+                ends: false,
+            };
+            two.accepted(&alpha, Request::Paste(held, part));
+            assert_eq!(asked(&mut two), [], "{bracketed}");
+            said.extend(two.frame());
+            two.asked();
+            said.extend(two.act(1, typed(b"y")));
+            assert_eq!(
+                asked(&mut two),
+                [(alpha.clone(), Request::Input(held, b"y".to_vec()))]
+            );
+            assert!(!said.contains(&unsent), "{bracketed}: {said:?}");
+        }
     }
 
     /// Once the view that took a session lets go of it, nothing is known
