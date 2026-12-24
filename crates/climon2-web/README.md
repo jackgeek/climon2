@@ -1485,7 +1485,7 @@ narrower page has [the phone layout](#the-phone-layout).
 | Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
 | Header | The selected session's label, status and control state, the key mode, what is wrong, a slot for the links ([#1408](https://github.com/jackgeek/climon2/issues/1408)), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
-| Large sessions list | Covers the page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. `Escape` or its Close button goes back. |
+| Large sessions list | A [panel](#panels) at the left edge, 900 pixels wide or 85% of a narrower page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. |
 
 These keys work in the Direct key mode. The key table of
 [#1391](https://github.com/jackgeek/climon2/issues/1391) replaces them
@@ -1504,7 +1504,7 @@ What it promises:
   150 ms before the page reports it, and while the user holds the sidebar's
   edge it reports none. So a drag, a panel or a window that changes size
   gives the session one new size, when it has settled.
-- **No resize for the large list.** It covers the session, which keeps its
+- **No resize for the large list.** It lies over the session, which keeps its
   size underneath.
 - **A way back.** A closed sidebar leaves a button in the header. Hidden
   drawers leave a strip 14 pixels wide at the left edge, which covers no
@@ -1549,8 +1549,8 @@ What it promises:
   session, the open tab, the search and the highlight. The phone layout
   neither uses nor changes what is saved of the wide one, and `Ctrl+O`, which
   hides the drawers there, does nothing here.
-- **A tap outside the sheet closes it and does nothing else.** No key, click
-  or selection reaches the session. The Close button and `Escape` do the same.
+- **The sheet closes as every [panel](#panels) does**: by a tap outside, its
+  Close button or `Escape`.
 - **The on-screen keyboard comes up only when asked for.** On a touch device,
   opening or closing the sheet and choosing a session in it leave the
   keyboard focus on something that takes no text. A tap on the session, on a
@@ -1564,12 +1564,9 @@ What it promises:
   sheet.
 
 What the page decides is in `page/src/`: `layout.ts` which parts show and
-where the keyboard goes, `panels.ts` which panel is open, `swipe.ts` what
-counts as a swipe, and `uncovered.ts` what an on-screen keyboard leaves.
-`sheet.ts` draws the open panel in both layouts, where the large sessions list
-is the same panel, and `strip.ts` the strip. The styles are in `phone.css`,
-and those of the rows in `rows.css`. To add a panel, follow the head of
-`sheet.ts`.
+where the keyboard goes, `swipe.ts` what counts as a swipe, and
+`uncovered.ts` what an on-screen keyboard leaves. `strip.ts` draws the strip.
+The styles are in `phone.css`, and those of the rows in `rows.css`.
 
 What it does not do yet:
 
@@ -1585,6 +1582,54 @@ What it does not do yet:
   no effect ([#1347](https://github.com/jackgeek/climon2/issues/1347)).
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
+
+### Panels
+
+A **panel** is a part of the page that opens over the session. Every panel
+there is now is **modal**: while it is open, nothing else on the page can be
+used ([#1344](https://github.com/jackgeek/climon2/issues/1344)). The **scrim**
+is the dark layer over the rest of the page meanwhile.
+
+| Layout | Where a panel is |
+|---|---|
+| Wide | The sessions list is docked to the left edge. Any other panel is a dialog in the middle of the page. |
+| Phone | A sheet at the bottom of the page. |
+
+What it promises:
+
+- **Every panel closes the same way.** Its one Close button, at its top right,
+  `Escape` and a tap or click outside it each close the panel on top and do
+  nothing else. No click, turn of the wheel or key of it reaches the session,
+  a row or a button.
+- **A key that is held down does one thing.** A keyboard repeats a held key.
+  The repeats of the key that opened or closed a panel go nowhere.
+- **An input method keeps its keys.** An `Escape` that ends a composition
+  does not close the panel.
+- **The keyboard stays in the panel.** `Tab` and `Shift+Tab` reach every
+  control in it and go round either end.
+- **The keyboard goes back to where it was** when the panel closes. If that is
+  gone, it goes to the panel underneath, or to the session. On a touch device
+  it never goes to something that takes text, because that would bring the
+  on-screen keyboard up.
+- **A panel stays open when the layout changes.**
+
+A panel can lie over another, as a confirmation will. The one underneath is
+then under the scrim and cannot be used. No panel opens one yet: the first is
+the confirmation of Delete
+([#1373](https://github.com/jackgeek/climon2/issues/1373)). The first Cancel
+comes with it, since no panel yet has anything to abandon.
+
+In `page/src/`, `panels.ts` holds which panels are open, `modal.ts` what is
+true of every open panel, and `spot.ts` what gets the keyboard back.
+`sheet.ts` draws the panels, and its head says how to add one. The styles are
+in `panels.css`.
+
+What it does not do yet:
+
+- No button of the wide layout opens Commands or Keys. They are there only
+  when they were open as the page became wide
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396),
+  [#1395](https://github.com/jackgeek/climon2/issues/1395)).
 
 ### Session rows and their search
 
@@ -2022,7 +2067,7 @@ The licences of the packages, the font and the icons are in
   ([development](../../docs/for-humans/development.md#the-quality-gate)):
   the page's end of a connection, the order of the rows, that a session's
   text is drawn as text, what each command does to the layouts, which panel is
-  open, what is a swipe, and when a size has settled. `main.ts`, `view.ts`,
+  open and what every open one does, what is a swipe, and when a size has settled. `main.ts`, `view.ts`,
   `large-list.ts`, `sheet.ts` and `strip.ts` only join them to the document. `search.test.ts` holds the sessions half of WUI-06 at
   Contract: it runs the monitor library's
   `key-and-search-cases.json`, to which `page/tests` has a link, through the
@@ -2147,10 +2192,18 @@ The licences of the packages, the font and the icons are in
   typed and a row highlighted. Chromium's DevTools protocol makes the device a
   touch device and puts in the taps and swipes. The on-screen keyboard is the
   test's: it has the visual viewport say what a real one would, so no real
-  phone or keyboard has a part in it. Each panel is opened from the list
-  `PANELS`, which a ticket that adds a panel extends. Key bindings that are
+  phone or keyboard has a part in it. Key bindings that are
   view-only on a touch device, the last part of WUI-01, come with
   [#1395](https://github.com/jackgeek/climon2/issues/1395).
+- `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
+  layer, but for a confirmation over a panel, and WACC-04 for the panels there
+  are, in Chromium, Firefox and WebKit. In both layouts each panel of
+  `browser/panels.ts` is closed in each of the three ways over a real program
+  that has the mouse, and the program gets only what is typed afterwards. A
+  ticket that adds a panel adds it to that list. Until
+  [#1373](https://github.com/jackgeek/climon2/issues/1373) the unit tests
+  `modal.test.ts`, `panels.test.ts` and `layout.test.ts` hold what a
+  confirmation over a panel does, and none of them has a document.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and

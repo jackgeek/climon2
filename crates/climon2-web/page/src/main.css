@@ -1,9 +1,11 @@
 /* The page's one stylesheet: xterm.js's own styles, the terminal's font and
-   the page's layout. The rows of the sessions are in rows.css, and what the
-   phone layout has of its own in phone.css. A font is named by its plain name under /assets/, and
+   the page's layout. The rows of the sessions are in rows.css, how a panel
+   lies over the view in panels.css, and what the phone layout has of its own
+   in phone.css. A font is named by its plain name under /assets/, and
    the build writes the name with its content hash in its place. */
 @import "@xterm/xterm/css/xterm.css";
 @import "./rows.css";
+@import "./panels.css";
 @import "./phone.css";
 
 @font-face {
@@ -138,8 +140,7 @@ body {
   fill: currentcolor;
 }
 
-#sidebar,
-#list {
+#sidebar {
   display: grid;
   grid-template-rows: subgrid;
   background: #1c1f26;
@@ -476,26 +477,6 @@ body {
 #key-row button {
   width: 44px;
   height: 40px;
-}
-
-/* A panel lies over the whole view, which keeps its size under it. The scrim
-   is all of the view that a sheet leaves, and takes every touch there. */
-#scrim {
-  z-index: 2;
-  grid-area: 1 / 1 / -1 / -1;
-  background: rgb(0 0 0 / 50%);
-  touch-action: none;
-}
-
-#list {
-  z-index: 2;
-  grid-area: 1 / 1 / -1 / -1;
-  grid-template-columns: minmax(0, 1fr);
-  position: relative;
-}
-
-#list > :not(.heading) {
-  grid-row: 2 / -1;
 }
 
 #pane-sessions {

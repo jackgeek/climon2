@@ -3,8 +3,8 @@
 // share a sheet are its tabs: one takes the place of the other. A panel of
 // another sheet lies over what is open, and only the one on top is used.
 //
-// What a panel looks like in each layout, and what it covers, is sheet.ts's.
-import type { Place } from "./layout";
+// What a panel looks like in each layout is sheet.ts's, and what is true of
+// every open one modal.ts's.
 
 /** The panels there are. */
 export type Panel = "sessions" | "commands" | "keys";
@@ -12,38 +12,52 @@ export type Panel = "sessions" | "commands" | "keys";
 /** The panels of each sheet, in the order of its tabs. */
 export const SHEETS: readonly (readonly Panel[])[] = [["sessions", "commands", "keys"]];
 
-/** An open sheet: the panel that it shows, where the keyboard was before it, and the sheet it lies over. */
-type Open<Name> = { panel: Name; from: Place; over: Open<Name> | undefined };
+/** An open sheet: the panel that it shows, what had the keyboard before it, and the sheet it lies over. */
+type Open<Name, From> = { panel: Name; from: From; over: Open<Name, From> | undefined };
 
-export class Panels<Name extends string> {
-  private open: Open<Name> | undefined;
+export class Panels<Name extends string, From> {
+  private last: Open<Name, From> | undefined;
 
   constructor(private readonly sheets: readonly (readonly Name[])[]) {}
 
   /** The panel that is on top, if one is open. */
   get top(): Name | undefined {
-    return this.open?.panel;
+    return this.last?.panel;
   }
 
-  /** Opens `panel`, with the keyboard in `from`. If its sheet is open, that shows it now and is on top. */
-  show(panel: Name, from: Place): void {
-    const sheet = this.sheet(panel);
-    let at = this.open;
-    while (at && this.sheet(at.panel) !== sheet) {
+  /** The sheet of the panel that is on top, if one is open. */
+  get sheet(): readonly Name[] | undefined {
+    return this.last && this.sheets[this.at(this.last.panel)];
+  }
+
+  /** The panel that each open sheet shows, from the lowest to the one on top. */
+  get open(): Name[] {
+    const panels: Name[] = [];
+    for (let at = this.last; at; at = at.over) {
+      panels.unshift(at.panel);
+    }
+    return panels;
+  }
+
+  /** Opens `panel`, with the keyboard at `from`. If its sheet is open, that shows it now and is on top. */
+  show(panel: Name, from: From): void {
+    const sheet = this.at(panel);
+    let at = this.last;
+    while (at && this.at(at.panel) !== sheet) {
       at = at.over;
     }
-    this.open = at ? { ...at, panel } : { panel, from, over: this.open };
+    this.last = at ? { ...at, panel } : { panel, from, over: this.last };
   }
 
   /** Closes the top sheet, and returns where the keyboard was before it. */
-  close(): Place | undefined {
-    const closed = this.open;
-    this.open = closed?.over;
+  close(): From | undefined {
+    const closed = this.last;
+    this.last = closed?.over;
     return closed?.from;
   }
 
   /** Which sheet `panel` is on. */
-  private sheet(panel: Name): number {
+  private at(panel: Name): number {
     return this.sheets.findIndex((panels) => panels.includes(panel));
   }
 }

@@ -1,33 +1,55 @@
-// Draws the panel that is open, and hears what every panel has: its tabs and
-// the ways to close it. A panel covers the session and is modal: nothing of
-// the page beside it can be pressed or has the keyboard. In the phone layout
-// it is a sheet at the bottom of the page. In the wide layout it covers the
-// page. The stylesheet makes that difference (phone.css), so a panel that is
-// open stays the same one when the layout changes.
+// Draws the panels that are open, and hears what every panel has: its tabs,
+// the ways to close it and the keys that are the panel's (modal.ts). A panel
+// covers the session and is modal: nothing of the page beside it can be
+// pressed or has the keyboard. In the phone layout it is a sheet at the
+// bottom of the page. In the wide layout the sessions list is docked to the
+// page's left edge, and any other panel is a dialog in its middle. The
+// stylesheets make that difference (panels.css and phone.css), so a panel
+// that is open stays the same one when the layout changes.
 //
 // Which panel is open is decided in layout.ts and panels.ts. To add a panel
 // as a tab, name it in `SHEETS` and here, and give the document its tab
-// `tab-<panel>` and its part `pane-<panel>`. What a panel holds is its own
-// file's, as the sessions list is large-list.ts's.
+// `tab-<panel>` and its part `pane-<panel>`. A panel of another sheet, such
+// as a confirmation, has a dialog of its own in the document, after the
+// others, and is named in `DIALOGS`; its close button and its Cancel call
+// `Around.close`. What a panel holds is its own file's, as the sessions list
+// is large-list.ts's.
+import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
-import { isTaken } from "./typing";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 const TITLES: Record<Panel, string> = { sessions: "Sessions", commands: "Commands", keys: "Keys" };
 
+/** The dialog of the document that each panel is shown in. */
+const DIALOGS: Record<Panel, string> = { sessions: "list", commands: "list", keys: "list" };
+
 const [TABS] = SHEETS;
+
+/** What may have the keyboard, of which some cannot be reached with Tab. */
+const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
 
 /** What a panel asks of the view. */
 export type Around = {
+  /** The sheet that is on top, if one is open. */
+  sheet(): readonly Panel[] | undefined;
   /** The user chose the tab of `panel`. */
   tab(panel: Panel): void;
   /** The user closes the top panel. */
   close(): void;
 };
 
+/** The controls of `dialog` that Tab reaches, in their order. */
+function stops(dialog: HTMLElement): HTMLElement[] {
+  return [...dialog.querySelectorAll<HTMLElement>(CONTROLS)].filter(
+    (one) => one.tabIndex >= 0 && !one.matches(":disabled") && one.getClientRects().length > 0,
+  );
+}
+
 export class Sheet {
-  private readonly sheet = element("list");
+  private readonly held = new Held();
+  /** The dialog on top, if one is open. */
+  private top: HTMLElement | undefined;
 
   constructor(around: Around, signal: AbortSignal) {
     for (const panel of TABS) {
@@ -49,28 +71,50 @@ export class Sheet {
     element("close-list").addEventListener("click", () => around.close(), { signal });
     // A tap outside. What is under the scrim hears nothing of it.
     element("scrim").addEventListener("click", () => around.close(), { signal });
-    this.sheet.addEventListener(
+    // Before anything else of the page hears of the key.
+    document.addEventListener(
       "keydown",
       (event) => {
-        if (event.key === "Escape" && !isTaken(event)) {
-          around.close();
+        if (!this.held.goes(event, around.sheet())) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
         }
       },
-      { signal },
+      { capture: true, signal },
     );
+    // After the panel itself: a part of it may take a key for its own. The
+    // keyboard may be nowhere, as when what had it is gone.
+    document.addEventListener("keydown", (event) => this.key(event, around), { signal });
   }
 
-  /** Shows `panel`, or nothing, with the `tabs` of its sheet or its title alone. */
-  draw(panel: Panel | undefined, tabs: boolean): void {
-    const { sheet } = this;
-    sheet.hidden = !panel;
-    element("scrim").hidden = !panel;
-    // What the page says of what the user just did is said under a panel too.
-    for (const beside of document.querySelectorAll<HTMLElement>(
-      "#view > :not([role=dialog], [role=status], #scrim)",
-    )) {
-      beside.inert = panel !== undefined;
+  /** Does what `event` asks of the panel on top. */
+  private key(event: KeyboardEvent, around: Around): void {
+    const asked = asks(event);
+    if (!this.top || !asked) {
+      return;
     }
+    event.preventDefault();
+    if (asked === "close") {
+      around.close();
+    } else {
+      const at = document.activeElement ?? document.body;
+      (beyond<Element>(stops(this.top), at, asked === "previous") as HTMLElement | undefined)?.focus();
+    }
+  }
+
+  /** Shows the panels that are `open`, the last on top, with the `tabs` of the first sheet or its title alone. */
+  draw(open: readonly Panel[], tabs: boolean): void {
+    const dialogs = open.map((panel) => element(DIALOGS[panel]));
+    this.top = dialogs.at(-1);
+    element("scrim").hidden = !this.top;
+    // What the page says of what the user just did is said under a panel too.
+    layers(
+      document.querySelectorAll<HTMLElement>("#view > :not([role=status], #scrim)"),
+      document.querySelectorAll<HTMLElement>("#view > [role=dialog]"),
+      dialogs,
+    );
+    const panel = open.find((one) => TABS.includes(one));
+    element("list").classList.toggle("docked", panel === "sessions");
     element("list-title").textContent = panel ? TITLES[panel] : "";
     element("list-title").hidden = tabs;
     element("tabs").hidden = !tabs;

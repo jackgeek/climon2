@@ -4,10 +4,18 @@
 import { expect, test } from "bun:test";
 import { Layout, SESSION_LEAST, SIDEBAR_LEAST } from "../src/layout";
 import type { Preferences } from "../src/messages";
+import { type Panel, Panels } from "../src/panels";
+import { Spot } from "../src/spot";
 import { choices, preferences } from "./preferences";
 
 /** A page wide enough for any sidebar here. */
 const WIDE = 4000;
+
+/** Something that has the keyboard: a button, or one that is `gone` by the time a panel closes. */
+function spot(gone = false): Spot {
+  const matches = (selector: string) => selector.includes("button");
+  return new Spot({ matches, getClientRects: () => ({ length: gone ? 0 : 1 }), focus() {} });
+}
 
 /** The layout of a user who chose `chosen`: the wide one, by a mouse, unless said otherwise. */
 function layout(chosen: Partial<Preferences> = {}, wide = true, touch = false) {
@@ -32,20 +40,13 @@ test("until the page says otherwise the layout is the wide one, without a key ro
   expect([shown.header, shown.strip, shown.keyRow, home]).toEqual([true, false, false, "session"]);
 });
 
-test("a sheet that was opened in the phone layout gives the keyboard back to the session in the wide one", () => {
-  const { mine } = layout({}, false);
-  mine.sessions(false);
-  mine.arranged(true, false);
-  expect(mine.close()).toBe("session");
-});
-
 test("Open sessions drawer opens it, moves the keyboard in, and closes it", () => {
   const { mine, shows, asked } = layout({ sidebar: "closed" });
-  expect(mine.sessions(false)).toBe("sidebar");
+  expect(mine.sessions(false, spot())).toBe("sidebar");
   expect(shows()).toEqual(["expanded", false, false]);
-  expect(mine.sessions(false)).toBe("sidebar");
+  expect(mine.sessions(false, spot())).toBe("sidebar");
   expect(shows()).toEqual(["expanded", false, false]);
-  expect(mine.sessions(true)).toBe("session");
+  expect(mine.sessions(true, spot())).toBe("session");
   expect(shows()).toEqual(["closed", false, false]);
   expect(asked()).toEqual([
     ["sidebar", "expanded"],
@@ -56,20 +57,20 @@ test("Open sessions drawer opens it, moves the keyboard in, and closes it", () =
 test("a sidebar that is opened again is as it was before it closed", () => {
   // Closed here, collapsed when the page was opened.
   const here = layout({ sidebar: "collapsed" });
-  here.mine.sessions(true);
-  here.mine.sessions(false);
+  here.mine.sessions(true, spot());
+  here.mine.sessions(false, spot());
   expect(here.shows()).toEqual(["collapsed", false, false]);
   // Collapsed here, and closed here.
   const both = layout();
   both.mine.collapse();
-  both.mine.sessions(true);
-  both.mine.sessions(false);
+  both.mine.sessions(true, spot());
+  both.mine.sessions(false, spot());
   expect(both.shows()).toEqual(["collapsed", false, false]);
   // Collapsed here, and closed in another web view.
   const there = layout();
   there.mine.collapse();
   there.told({ sidebar: "closed" });
-  there.mine.sessions(false);
+  there.mine.sessions(false, spot());
   // The choice to collapse is still under way, so it holds over the other.
   expect(there.shows()).toEqual(["collapsed", false, false]);
   // Collapsed and closed in another web view.
@@ -77,7 +78,7 @@ test("a sidebar that is opened again is as it was before it closed", () => {
   other.told({ sidebar: "collapsed" });
   other.told({ sidebar: "closed" });
   expect(other.shows()).toEqual(["closed", false, false]);
-  other.mine.sessions(false);
+  other.mine.sessions(false, spot());
   expect(other.shows()).toEqual(["collapsed", false, false]);
 });
 
@@ -116,50 +117,61 @@ test("Open sessions drawer brings every hidden drawer back, and the sidebar with
   for (const [before, after] of states) {
     for (const within of [false, true]) {
       const { mine, shows } = layout({ sidebar: before, drawers_hidden: true });
-      expect(mine.sessions(within)).toBe("sidebar");
+      expect(mine.sessions(within, spot())).toBe("sidebar");
       expect(shows()).toEqual([after, false, false]);
     }
   }
 });
 
-test("a panel closes to what was there, and no other command acts under it", () => {
-  for (const within of [false, true]) {
-    const { mine, shows, asked } = layout({ sidebar: "collapsed" });
-    expect(mine.open("sessions", within)).toBe("panel");
-    expect(mine.panel).toBe("sessions");
-    expect(shows()).toEqual(["collapsed", false, true]);
-    expect(mine.sessions(true)).toBeUndefined();
-    expect(mine.sessions(false)).toBeUndefined();
-    expect(mine.drawers()).toBeUndefined();
-    expect(mine.open("sessions", !within)).toBe("panel");
-    expect(shows()).toEqual(["collapsed", false, true]);
-    expect(mine.close()).toBe(within ? "sidebar" : "session");
-    expect(shows()).toEqual(["collapsed", false, false]);
-    expect(mine.close()).toBeUndefined();
-    expect(asked()).toEqual([]);
+test("a panel closes to what had the keyboard, and no other command acts under it", () => {
+  const { mine, shows, asked } = layout({ sidebar: "collapsed" });
+  const before = spot();
+  expect(mine.open("sessions", before)).toBe("panel");
+  expect(mine.panel).toBe("sessions");
+  expect(shows()).toEqual(["collapsed", false, true]);
+  expect(mine.sessions(true, spot())).toBeUndefined();
+  expect(mine.sessions(false, spot())).toBeUndefined();
+  expect(mine.drawers()).toBeUndefined();
+  expect(mine.open("sessions", spot())).toBe("panel");
+  expect(shows()).toEqual(["collapsed", false, true]);
+  expect(mine.close()).toBe(before);
+  expect(shows()).toEqual(["collapsed", false, false]);
+  expect(mine.close()).toBeUndefined();
+  expect(asked()).toEqual([]);
+});
+
+test("the keyboard goes to the session where what had it is gone, and to rest on a touch device", () => {
+  for (const touch of [false, true]) {
+    for (const wide of [false, true]) {
+      const { mine } = layout({}, wide, touch);
+      mine.open("sessions", spot(true));
+      expect(mine.close()).toBe(touch ? "rest" : "session");
+      expect(mine.home).toBe(touch ? "rest" : "session");
+      const before = spot();
+      mine.open("sessions", before);
+      expect(mine.close()).toBe(before);
+    }
   }
 });
 
-test("the keyboard does not go back to a sidebar that is not there any more", () => {
-  const closed = layout();
-  closed.mine.open("sessions", true);
-  closed.told({ sidebar: "closed" });
-  expect(closed.mine.close()).toBe("session");
-  const hidden = layout();
-  hidden.mine.open("sessions", true);
-  hidden.told({ drawers_hidden: true });
-  expect(hidden.mine.close()).toBe("session");
-  const narrow = layout();
-  narrow.mine.open("sessions", true);
-  narrow.mine.arranged(false, false);
-  expect(narrow.mine.close()).toBe("session");
+test("a panel over another gives the keyboard back to that one, in it if what had it is gone", () => {
+  const mine = new Layout(choices().choices, new Panels<Panel, Spot>([["sessions", "commands"], ["keys"]]));
+  const [beside, within] = [spot(), spot()];
+  mine.open("sessions", beside);
+  mine.open("keys", within);
+  expect(mine.panels.open).toEqual(["sessions", "keys"]);
+  expect(mine.close()).toBe(within);
+  mine.open("keys", spot(true));
+  expect(mine.close()).toBe("panel");
+  expect(mine.panel).toBe("sessions");
+  expect(mine.close()).toBe(beside);
 });
 
 test("the panels of one sheet are its tabs", () => {
   const { mine } = layout({}, false);
-  mine.open("sessions", false);
+  mine.open("sessions", spot());
   for (const panel of ["commands", "keys", "sessions"] as const) {
-    expect(mine.open(panel, false)).toBe("panel");
+    expect(mine.open(panel, spot())).toBe("panel");
     expect(mine.panel).toBe(panel);
   }
   mine.close();
@@ -170,7 +182,7 @@ test("a session that is chosen gets the keyboard, but not from a panel on a touc
   for (const touch of [false, true]) {
     const { mine } = layout({}, true, touch);
     expect(mine.chose()).toBe("session");
-    mine.open("sessions", true);
+    mine.open("sessions", spot());
     expect(mine.chose()).toBe(touch ? "rest" : "session");
     expect(mine.panel).toBeUndefined();
   }
@@ -198,7 +210,7 @@ test("each layout has its parts, and touch alone adds the key row", () => {
 
 test("crossing the threshold keeps the panel and chooses nothing", () => {
   const { mine, asked } = layout({ sidebar: "collapsed" });
-  mine.open("sessions", false);
+  mine.open("sessions", spot());
   mine.arranged(false, false);
   expect(mine.panel).toBe("sessions");
   mine.arranged(true, true);
@@ -210,24 +222,12 @@ test("crossing the threshold keeps the panel and chooses nothing", () => {
 test("in the phone layout both sessions commands open the one list, and the drawers stay as they are", () => {
   const { mine, asked } = layout({ sidebar: "closed", drawers_hidden: true }, false);
   expect(mine.drawers()).toBeUndefined();
-  expect(mine.sessions(false)).toBe("panel");
+  expect(mine.sessions(false, spot())).toBe("panel");
   expect(mine.panel).toBe("sessions");
-  expect(mine.sessions(false)).toBeUndefined();
+  expect(mine.sessions(false, spot())).toBeUndefined();
   expect(mine.panel).toBe("sessions");
-  expect(mine.close()).toBe("session");
+  expect(mine.close()).toBeInstanceOf(Spot);
   expect(asked()).toEqual([]);
-});
-
-test("on a touch device a panel closes without the keyboard going to the session", () => {
-  for (const wide of [false, true]) {
-    const { mine } = layout({}, wide, true);
-    mine.open("sessions", false);
-    expect(mine.close()).toBe("rest");
-    mine.open("sessions", true);
-    expect(mine.close()).toBe(wide ? "sidebar" : "rest");
-    expect(mine.home).toBe("rest");
-  }
-  expect(layout().mine.home).toBe("session");
 });
 
 test("the sidebar's width is kept within the page's limits, and what was saved is not", () => {

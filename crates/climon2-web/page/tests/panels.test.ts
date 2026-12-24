@@ -5,7 +5,7 @@ import { Panels, SHEETS, turned } from "../src/panels";
 
 /** Panels of a page whose first sheet has three tabs. */
 function panels() {
-  return new Panels([["a", "b", "c"], ["d"], ["e"]]);
+  return new Panels<string, string>([["a", "b", "c"], ["d"], ["e"]]);
 }
 
 test("the panels of the page are the tabs of one sheet, in their order", () => {
@@ -50,6 +50,20 @@ test("a panel of another sheet lies over the first, and closes to it", () => {
   expect(mine.top).toBe("a");
   mine.close();
   expect(mine.top).toBeUndefined();
+});
+
+test("the open panels are told from the lowest to the top one, and the sheet of the top one", () => {
+  const mine = panels();
+  expect([mine.open, mine.sheet]).toEqual([[], undefined]);
+  mine.show("b", "session");
+  const sheet = mine.sheet;
+  expect([mine.open, sheet]).toEqual([["b"], ["a", "b", "c"]]);
+  mine.show("e", "session");
+  mine.show("d", "session");
+  expect([mine.open, mine.sheet]).toEqual([["b", "e", "d"], ["d"]]);
+  mine.show("c", "session");
+  expect(mine.open).toEqual(["c"]);
+  expect(mine.sheet).toBe(sheet);
 });
 
 test("the arrow keys walk the tabs round, and Home and End go to an end", () => {

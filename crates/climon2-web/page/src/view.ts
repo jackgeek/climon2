@@ -14,6 +14,7 @@ import type { Report, Row, Selection } from "./messages";
 import type { Panel } from "./panels";
 import { lines } from "./rows";
 import { Sheet } from "./sheet";
+import { Spot } from "./spot";
 import { Strip } from "./strip";
 import { TakeControl } from "./take";
 import { tooLarge } from "./too-large";
@@ -59,7 +60,11 @@ export class View {
     this.heard.signal,
   );
   private readonly sheet = new Sheet(
-    { tab: (panel) => this.turns(panel), close: () => this.moved(this.layout.close()) },
+    {
+      sheet: () => this.layout.panels.sheet,
+      tab: (panel) => this.turns(panel),
+      close: () => this.moved(this.layout.close()),
+    },
     this.heard.signal,
   );
   private readonly strip = new Strip((by) => this.swiped(by), this.heard.signal);
@@ -123,6 +128,11 @@ export class View {
     return element("sidebar").contains(document.activeElement);
   }
 
+  /** What has the keyboard now. */
+  private get spot(): Spot {
+    return new Spot((document.activeElement ?? document.body) as HTMLElement);
+  }
+
   /** Draws everything as it is now. */
   draw(): void {
     const { layout } = this;
@@ -147,7 +157,7 @@ export class View {
     // no button for a keyboard that a device has by itself.
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
-    this.sheet.draw(panel, !wide);
+    this.sheet.draw(layout.panels.open, !wide);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
@@ -191,9 +201,11 @@ export class View {
   }
 
   /** The layout changed, and the keyboard goes to `place`, if it moves. */
-  private moved(place?: Place): void {
+  private moved(place?: Place | Spot): void {
     this.draw();
-    if (place === "session") {
+    if (place instanceof Spot) {
+      place.focus();
+    } else if (place === "session") {
       this.page.focus();
     } else if (place === "sidebar") {
       this.enter();
@@ -255,7 +267,7 @@ export class View {
     const { layout, page } = this;
     const { signal } = this.heard;
     const commands = {
-      "sessions.focus": () => this.goes(layout.sessions(this.within())),
+      "sessions.focus": () => this.goes(layout.sessions(this.within(), this.spot)),
       "sessions.large": () => this.opens("sessions"),
       "drawers.toggle": () => this.moved(layout.drawers()),
     };
@@ -300,7 +312,7 @@ export class View {
       layout.collapse();
       return undefined;
     });
-    pressed("show-sessions", () => layout.sessions(false));
+    pressed("show-sessions", () => layout.sessions(false, this.spot));
     // The keyboard that pressed it is the session's once it is shown.
     pressed("take-control-button", () => {
       this.take.press(this.told.selection);
@@ -327,7 +339,7 @@ export class View {
   /** Opens `panel`, unless a panel is open. */
   private opens(panel: Panel): void {
     if (!this.layout.panel) {
-      this.goes(this.layout.open(panel, this.within()));
+      this.goes(this.layout.open(panel, this.spot));
     }
   }
 
@@ -342,7 +354,7 @@ export class View {
 
   /** Another tab of the open sheet. The search and the highlight of the sessions list stay. */
   private turns(panel: Panel): void {
-    this.layout.open(panel, false);
+    this.layout.open(panel, this.spot);
     this.moved();
     this.sheet.keeps(panel);
   }

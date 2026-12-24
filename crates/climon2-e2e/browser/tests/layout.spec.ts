@@ -170,7 +170,9 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   const same = (act: () => Promise<void>) => keepsSize(page, clocks, frames, act);
 
   await same(() => page.keyboard.press("Control+g"));
-  expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
+  // It is the sidebar grown wide. The scrim covers what it leaves of the page.
+  expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 900, height: 720 });
+  expect(await page.locator("#scrim").boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
   expect(frames.presence).toBe("covered");
   await expect(page.getByRole("combobox", { name: "Search sessions" })).toBeFocused();
   // No other command acts under it, and nothing typed reaches the session.
