@@ -234,6 +234,9 @@ pub(crate) struct Screen {
     /// The command palette's hint, in Direct and in Prefixed mode, unless
     /// key hints are off.
     palette_hint: Option<[String; 2]>,
+    /// The annotations editor's Revert cue: the command's name, after its
+    /// key unless key hints are off or it has none.
+    revert_cue: String,
     size: TerminalSize,
     chrome: Chrome,
     /// The drawer beside the session while it is open (#857): the session
@@ -319,6 +322,7 @@ impl Screen {
         let mut screen = Self {
             hints,
             palette_hint: None,
+            revert_cue: String::new(),
             size,
             // The saved preferences give it at once ([`Screen::chrome`]).
             chrome: Chrome::default(),
@@ -400,7 +404,8 @@ impl Screen {
         std::mem::take(&mut self.unplaced)
     }
 
-    /// The palette's hint names the key `keymap` gives, from now on (#853).
+    /// The palette's hint and the Revert cue name the keys `keymap` gives,
+    /// from now on (#853, #1496).
     pub(crate) fn rehint(&mut self, keymap: &Keymap) {
         let hints = self.hints;
         let first = |command, mode| keymap.spelled(command, mode).into_iter().next();
@@ -411,6 +416,11 @@ impl Screen {
             [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
             _ => None,
         };
+        let revert = Command::Consumer(ConsumerCommand::RevertField);
+        // Its key acts only in the editor, so it is the same in both modes.
+        let key = first(revert, KeyMode::Direct).filter(|_| hints);
+        let key = key.map_or_else(String::new, |key| format!("{key}: "));
+        self.revert_cue = format!("{key}{}", revert.name());
     }
 
     /// The next frame is painted whole, as if the host showed nothing: its

@@ -546,7 +546,7 @@ impl Interface {
         self.held_bells(now);
         let freezing = mem::take(&mut self.freezing);
         let titling = self.monitor.titling(now, &self.device);
-        let rows = self.monitor.rows();
+        let rows = self.previewed();
         let relays = self.monitor.relays();
         let slot = self.slot(now, &rows);
         let edited = self.edited(&rows);
@@ -606,6 +606,7 @@ impl Interface {
                     values: &edited.0,
                     message: edited.1.as_deref(),
                     label: edited.2.clone(),
+                    reverts: editor.reverts(&edited.0, monitor.annotatable(editor.id()).is_ok()),
                 }),
             freeze: None,
         };

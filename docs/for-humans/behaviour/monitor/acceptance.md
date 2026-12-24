@@ -280,9 +280,7 @@ default key; the placeholder became the take control screen. It added DRW-12
 and DRW-13 (the collapsed drawer and the out-of-sight cue), KEY-14 and KEY-15
 (areas and the pending-prefix cue), CLP-04 and CLP-05 (text selection and
 Snapshot mode), INP-06 (dropped keys) and STA-10 (the machine chip cannot be
-imitated). It is built, except for what [#1496](https://github.com/jackgeek/climon2/issues/1496) brings: the
-annotations editor's Revert cue, colour preview and silent limits. The parts
-of ANN-01, ANN-03 to ANN-05 and ANN-07 that need them are not executed yet. Windows is proven by
+imitated). It is built. Windows is proven by
 [#1471](https://github.com/jackgeek/climon2/issues/1471) and [#1509](https://github.com/jackgeek/climon2/issues/1509).
 
 Measuring the drawer fades
@@ -438,8 +436,7 @@ and [host reports/bell](../../protocol/README.md#monitor-to-host-status-and-bell
 
 Sources: [chrome](chrome.md), including its
 [colour](chrome.md#colour), [status bar items](chrome.md#choosing-the-items), [what covers what](chrome.md#what-covers-what)
-and [animation](chrome.md#animation) rules. Implemented, except for the colour
-preview ([not built yet](chrome.md#not-built-yet)).
+and [animation](chrome.md#animation) rules. Implemented.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -482,8 +479,7 @@ Sources: [sessions drawer](sessions-drawer.md). Implemented. These replace the [
 
 ## Keys and commands (redesigned interface)
 
-Sources: [keys](keys.md). Implemented, except for
-[what is not built yet](keys.md#not-built-yet). These replace the
+Sources: [keys](keys.md). Implemented. These replace the
 [retired](#retired-and-amended-scenarios) HLP-01 and HLP-02.
 
 | ID | Setup and action | Required observable result | Layers |
@@ -525,8 +521,7 @@ NOT-02 and CFG-01 are [amended](#retired-and-amended-scenarios) to match.
 ## Annotations editor (redesigned interface)
 
 Sources: [annotations editor](annotations.md), as amended by the
-[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574). Implemented,
-except for [what is not built yet](annotations.md#not-built-yet).
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574). Implemented.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -535,7 +530,7 @@ except for [what is not built yet](annotations.md#not-built-yet).
 | ANN-03 | In the picker, press Left and Right past both ends of each row, Up and Down on every colour, on its bright form and on none, and click every swatch, then leave the field or Escape; hold an arrow key while a Set is unanswered; Revert; fail a colour save, then press Escape once; change the colour from another connection while the picker has the focus and while a choice waits. | Seventeen choices in two rows: none and the eight colours from black to white, then the bright form of each under it, with nothing under none. Left and Right wrap within their row; Up and Down each move between a colour and its bright form, and do nothing on none; a click on a swatch chooses it. The mark moves at once, the colour being picked shows on the session's frame, the selected row's frame and name and the band's label, and each choice sends one Set with that colour; leaving the field or Escape sends none, and neither does the stored colour chosen again. While a Set is unanswered no other is sent, then one with the latest choice. Revert sends one Set with the colour from when the picker got the focus. A failed save puts the picker back on the stored colour with an error naming only the field, and one Escape closes the editor. A colour changed elsewhere moves the picker in place with no message and drops a waiting choice. | Library, Monitor, Contract, Fault |
 | ANN-04 | Press every key in the keys table in each field, including Tab from Note and Shift+Tab from Name; Revert by `Ctrl+R` and by a click on the Revert cue; click fields, the session, a drawer row and the editor again; press Escape with and without the keys in the editor; turn the wheel over the note and elsewhere over the editor. | Each key does what the table says; Tab from Note and Shift+Tab from Name go on to the drawer; leaving the name or note saves only it and only when changed; Revert restores the value from focus time; a click in the session or on a drawer row saves the focused field and gives the keys back, the editor staying open with no cursor and following the selected session, and a click on the editor gives it the keys back; Escape closes the editor only while it holds the keys and otherwise reaches the session; while the editor does not hold the keys the session is viewed and acknowledged as usual; the wheel over the note scrolls it a line a notch without moving the cursor or taking the keys, and does nothing elsewhere over the editor. | Monitor |
 | ANN-05 | Type and paste past the name and note limits; paste control characters, CR LF, tabs and multi-byte characters that cross a limit; clear fields; type surrounding spaces. | A key that would pass a limit is ignored with no message; a paste is cleaned per field, then cut to the longest start that fits, on whole UTF-8 characters, with no message; cleared fields are sent as unset; no trimming. | Monitor, Contract |
-| ANN-06 | Make saves of the name and note fail (terminating session, unsupported family, rejection); press Escape once and twice. | The draft and focus stay with an error naming only the field; the first Escape warns, the second discards and closes. | Monitor, Fault |
+| ANN-06 | Make saves of the name and note fail (terminating session, rejection, lost connection); press Escape once and twice. | The draft and focus stay with an error naming only the field; the first Escape warns, the second discards and closes. | Monitor, Fault |
 | ANN-07 | Change the focused name or note and other fields from another monitor, with the cursor inside and past the new value's end; then leave the field, and separately change it again and save; Revert. | The focused field shows the new value at once and drops the draft, with no message; the cursor keeps its place, or moves to the end if the new value is shorter; leaving the field then sends nothing; a later change saves; Revert restores the new value; other fields update in place. | Contract, Monitor |
 | ANN-08 | Open on a session without the family, an ended one and a disconnected one; lose the connection while editing; jump and exit with a draft, with the editor holding the keys and not. | Read-only with the matching reason and no Revert cue; a draft after loss cannot be saved and is discarded on close; jump and exit save first, then close, giving the editor's rows back to the session; acknowledgement waits for ready, unobstructed presentation. | Monitor, Fault |
 | ANN-09 | With key hints on, chrome on and off, and a draft in the name and the note in turn, shrink the host from 5 rows to 4, and from 5 rows to 3, while the editor is open. | The editor closes as Escape closes it, saving the focused field's draft, and the palette hint returns; a `Host too small` notice toast says why, waiting in the queue while the too-small screen shows. | Monitor |

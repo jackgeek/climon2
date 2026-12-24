@@ -12,14 +12,13 @@ mod support;
 
 use climon2_test_term::{AnsiColor, Color, Options, Terminal, give_up};
 use std::{fs, process::Stdio};
-use support::{NO_TIPS, Package, scripted_to, sized, sizes};
+use support::{NO_TIPS, Package, saves::Saves, scripted_to, sized, sizes};
 
 /// Escape, then a focus-in report, so the monitor need not wait for a byte
 /// after it to tell it from the start of a key.
 const ESCAPE: &str = "\x1b\x1b[I";
-/// A name at its limit: a key more shows a message.
-const LONG: &str = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn";
-const LIMIT: &str = "  Names are at most 64 characters";
+/// What the message row starts with once a colour was not saved.
+const FAILED: &str = "  Colour not saved: ";
 const EDITOR: u16 = 4;
 
 /// A package whose monitor starts with `preferences` saved and `config`
@@ -47,8 +46,8 @@ fn prefer(package: &Package, preferences: &str) {
 
 /// A kept session titled `title`, started with `options` of `c2 exec`, held
 /// at Running, that writes its sizes to `$HOME/<title>.sizes` until
-/// `$HOME/finish` exists.
-fn session(package: &Package, title: &str, options: &[&str]) {
+/// `$HOME/finish` exists. Gives its ID.
+fn session(package: &Package, title: &str, options: &[&str]) -> String {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; p=; \
          until [ -e \"$HOME/finish\" ]; do \
@@ -59,6 +58,7 @@ fn session(package: &Package, title: &str, options: &[&str]) {
     let args = [&["exec"], options, &command].concat();
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// `c2 monitor` on a host `rows` by `cols` that answers the colour queries
@@ -138,14 +138,15 @@ fn finished(package: &Package) {
 /// colour's name after the name; with 39 the editor takes the host's whole
 /// width and the drawer ends above it, with the session's frame. A message
 /// takes a row more, the next key gives it back, the note's one row
-/// scrolls to its cursor, Ctrl+R reverts, and closing gives the drawer and
+/// scrolls to its cursor, Ctrl+R reverts with no cue shown, and closing gives the drawer and
 /// the session their rows back. Each change resizes the session once.
 #[test]
 fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
     let package = configured("sessions_drawer = \"small\"\n", "");
     let note = "first words of a note that one row of its field cannot show whole";
     let options = ["--name", "api", "--color", "cyan", "--note", note];
-    session(&package, "narrow", &options);
+    let saves = Saves::of(&package, &session(&package, "narrow", &options));
+    saves.refuse("color", "invalid_argument");
     let mut terminal = monitor(&package, (30, 65), &[], &[]);
     sized(&package, "narrow", 25, 65 - 5 - 4);
     terminal.send("\x12").unwrap();
@@ -174,18 +175,25 @@ fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
     let cols = 44 - 5 - 4;
     sized(&package, "narrow", 25 - EDITOR, cols);
     let before = sizes(&package, "narrow").len();
-    terminal.send(&LONG[3..]).unwrap();
-    terminal.send("n").unwrap();
+    terminal.send("x").unwrap();
+    shows(&terminal, "the name changed, no cue", |screen| {
+        compact(screen, (26, 0), true)
+            && from(screen, 26, 0).starts_with("  Name   [ apix ")
+            && !screen.iter().any(|row| row.contains("Revert field"))
+    });
+    terminal.send("\x12").unwrap();
+    shows(&terminal, "the name reverted", whole);
+    terminal.send("\t\x1b[C").unwrap();
     shows(&terminal, "the message on its own row", |screen| {
         compact(screen, (25, 0), true)
             && from(screen, 24, 5) == "▀".repeat(39)
-            && from(screen, 29, 0).starts_with(LIMIT)
+            && from(screen, 29, 0).starts_with(FAILED)
     });
     sized(&package, "narrow", 25 - EDITOR - 1, cols);
     terminal.send("\x12").unwrap();
-    shows(&terminal, "the name reverted", whole);
+    shows(&terminal, "the message gone", whole);
     sized(&package, "narrow", 25 - EDITOR, cols);
-    terminal.send("\t\t").unwrap();
+    terminal.send("\t").unwrap();
     shows(&terminal, "the note's row", |screen| {
         whole(screen) && from(screen, 29, 0).starts_with("  Note   [ ")
     });
@@ -201,6 +209,7 @@ fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
     let rows = [25 - EDITOR - 1, 25 - EDITOR, 25].map(|rows| format!("{rows} {cols}"));
     assert_eq!(sizes(&package, "narrow")[before..], rows, "once a change");
     exited(terminal);
+    drop(saves);
     finished(&package);
 }
 
@@ -213,7 +222,9 @@ fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
 #[test]
 fn ann_02_a_short_host_shows_every_field() {
     let package = configured("", "");
-    session(&package, "short", &["--name", LONG, "--color", "cyan"]);
+    let options = ["--name", "api", "--color", "cyan"];
+    let saves = Saves::of(&package, &session(&package, "short", &options));
+    saves.refuse("color", "invalid_argument");
     for chrome in [true, false] {
         prefer(&package, &format!("chrome = {chrome}\n"));
         let mut terminal = monitor(&package, (15, 100), &[], &[]);
@@ -223,7 +234,7 @@ fn ann_02_a_short_host_shows_every_field() {
             if chrome { 10 } else { 14 },
             if chrome { 96 } else { 100 },
         );
-        terminal.send("\x12").unwrap();
+        terminal.send("\x15").unwrap();
         // The rows of the host, then without and with a message the rows
         // of the session above the editor with chrome on and off.
         for (rows, framed, bare) in [
@@ -248,13 +259,13 @@ fn ann_02_a_short_host_shows_every_field() {
                 };
                 let what = format!("{rows} rows, chrome {chrome}, message {message}");
                 if message == 1 {
-                    terminal.send("n").unwrap();
+                    terminal.send("\x1b[C").unwrap();
                 }
                 shows(&terminal, &what, |screen| {
                     let last = from(screen, usize::from(rows) - 1, 0);
                     let over = from(screen, top - 1, 0);
                     compact(screen, (top, 0), rows > 5 || message == 0)
-                        && last.starts_with(["  Note   [ ", LIMIT][message])
+                        && last.starts_with(["  Note   [ ", FAILED][message])
                         && if above.is_empty() {
                             !over.contains(['─', '▀'])
                         } else {
@@ -268,9 +279,9 @@ fn ann_02_a_short_host_shows_every_field() {
                 let cols = if framed { 96 } else { 100 };
                 sized(&package, "short", session, cols);
             }
-            terminal.send("\x1b[D\x1b[C").unwrap();
+            terminal.send("\x12").unwrap();
             shows(&terminal, "the message gone", |screen| {
-                !screen.iter().any(|row| row.contains("at most"))
+                !screen.iter().any(|row| row.contains("not saved"))
                     && from(screen, usize::from(rows) - 1, 0).starts_with("  Note")
             });
         }
@@ -280,6 +291,7 @@ fn ann_02_a_short_host_shows_every_field() {
         });
         exited(terminal);
     }
+    drop(saves);
     finished(&package);
 }
 

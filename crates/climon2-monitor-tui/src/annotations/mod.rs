@@ -13,28 +13,26 @@ mod draw;
 mod keys;
 mod layout;
 mod picker;
+mod revert;
+mod scroll;
 mod text;
+mod typing;
 pub(crate) mod wrap;
 
 pub(crate) use draw::{Look, drawn as draw_colour, named as colour_name};
 pub(crate) use keys::Leave;
-pub(crate) use layout::{Layout, Shown};
+pub(crate) use layout::{Layout, Shown, Spot};
 
-use crate::router::{Key, Routed};
+use crate::router::{Key, Pasted, Routed};
 use climon2_monitor::{
     SessionAt,
-    annotations::{Annotations, Change, Color, Fields, NAME_SCALARS, NOTE_BYTES, Name, Note},
+    annotations::{Annotations, Change, Color, Fields, Name, Note},
 };
 use picker::coloured;
 use std::cell::Cell;
 use text::Text;
+use typing::Paste;
 
-/// What a key past the name's limit says (annotations.md, "Limits").
-pub(crate) const NAME_LIMIT: &str = "Names are at most 64 characters";
-/// What a key past the note's limit says.
-pub(crate) const NOTE_LIMIT: &str = "Notes are at most 4096 bytes";
-/// The focused field changed on another monitor.
-pub(crate) const CHANGED: &str = "Changed on another monitor";
 /// The first Escape after a failed save.
 pub(crate) const DISCARD: &str = "Not saved. Esc again discards it";
 /// The connection was lost while a field was being edited.
@@ -140,8 +138,8 @@ pub(crate) enum Press<'a> {
     Delete,
     /// Typed text.
     Typed(&'a [u8]),
-    /// Pasted text.
-    Pasted(&'a [u8]),
+    /// Pasted text, or a part of it.
+    Pasted(&'a Pasted),
 }
 
 /// The keys with a meaning of their own, as the host sends them.
@@ -172,7 +170,7 @@ const CURSOR_KEYS: [(u8, Press<'static>); 6] = [
 pub(crate) fn press(input: &Routed) -> Option<Press<'_>> {
     match input {
         Routed::Key(key) => keyed(key),
-        Routed::Paste(pasted) => Some(Press::Pasted(&pasted.bytes)),
+        Routed::Paste(pasted) => Some(Press::Pasted(pasted)),
         _ => None,
     }
 }
@@ -216,6 +214,16 @@ impl Step {
     }
 }
 
+/// A save asked for and not yet answered.
+#[derive(Debug)]
+struct Saving {
+    part: Part,
+    change: Change,
+    /// Another monitor has changed the field since: its value shows, and
+    /// not this one.
+    overtaken: bool,
+}
+
 /// The annotations editor, open on one session: the one it was opened on
 /// while it holds the keys, otherwise the selected one.
 #[derive(Debug)]
@@ -227,15 +235,15 @@ pub(crate) struct Editor {
     /// keys.
     draft: Option<Draft>,
     /// The values when the focused field was focused, whose own Revert
-    /// field restores; a change from another monitor to the name or note
-    /// being edited replaces them.
+    /// field restores; a change from another monitor to that field replaces
+    /// them.
     revert: Annotations,
     message: Option<String>,
     /// While a failed save's draft is pending, whether Escape has warned
     /// since: it warns before it discards.
     failed: Option<bool>,
-    /// The saves asked for and not yet answered, by field.
-    saving: Vec<(Part, Change)>,
+    /// The saves asked for and not yet answered.
+    saving: Vec<Saving>,
     /// The latest colour chosen while an earlier one's save is unanswered:
     /// it is sent once that is.
     waiting: Option<Option<Color>>,
@@ -247,6 +255,11 @@ pub(crate) struct Editor {
     note_top: Cell<usize>,
     note_rows: Cell<usize>,
     note_width: Cell<usize>,
+    /// The wheel moved the note since the last key: it stays where it is,
+    /// and does not follow the cursor.
+    wheeled: bool,
+    /// The paste under way.
+    paste: Paste,
 }
 
 impl Editor {
@@ -266,6 +279,8 @@ impl Editor {
             note_top: Cell::new(0),
             note_rows: Cell::new(1),
             note_width: Cell::new(usize::MAX),
+            wheeled: false,
+            paste: Paste::default(),
         }
     }
 
@@ -324,20 +339,6 @@ impl Editor {
         Step::saving(left)
     }
 
-    /// Revert field: the focused field's value from when it was focused,
-    /// which for the colour is a choice like any other.
-    pub(crate) fn revert(&mut self, values: &Annotations, writable: bool) -> Step {
-        if self.leaving.is_some() {
-            return Step::default();
-        }
-        self.message = None;
-        self.draft = Some(Draft::of(self.focus, &self.revert));
-        if writable && self.focus == Part::Colour {
-            return Step::saving(self.choose(self.revert.color, values));
-        }
-        Step::default()
-    }
-
     /// The editor closes now for exit, the attention jump or a host too
     /// small: the focused field and a colour still waiting are saved first,
     /// if they can be.
@@ -357,16 +358,21 @@ impl Editor {
         result: Result<(), String>,
         values: &Annotations,
     ) -> Step {
-        let Some(at) = self.saving.iter().position(|(_, each)| each == change) else {
+        let Some(at) = self
+            .saving
+            .iter()
+            .position(|saving| saving.change == *change)
+        else {
             return Step::default();
         };
-        let (part, change) = self.saving.remove(at);
+        let Saving { part, change, .. } = self.saving.remove(at);
         if let Err(why) = result {
             self.unsaved(part, &change, values);
             self.message = Some(format!("{} not saved: {why}", part.label()));
             self.leaving = None;
             return Step::default();
         }
+        self.settled(values);
         let saves = Vec::from_iter(self.turn(part, values));
         let leave = self.left();
         Step { saves, leave }
@@ -385,17 +391,6 @@ impl Editor {
         kept.apply(change);
         self.draft = Some(Draft::of(part, &kept));
         self.failed = Some(false);
-    }
-
-    /// Another monitor changed `fields`, now `values`: the name or note
-    /// being edited keeps its draft, says so, and Revert field restores the
-    /// new value. The picker shows a new colour in place.
-    pub(crate) fn elsewhere(&mut self, fields: Fields, values: &Annotations) {
-        let text = self.focused().filter(|part| *part != Part::Colour);
-        if text.is_some_and(|part| part.among(fields)) {
-            self.message = Some(CHANGED.to_owned());
-            self.revert = values.clone();
-        }
     }
 
     /// Escape: after a failed save, warns once, then discards and closes;
@@ -435,7 +430,8 @@ impl Editor {
         self.focus = part;
         self.revert = self.shown(values);
         self.draft = Some(Draft::of(part, &self.revert));
-        self.note_top.set(0);
+        self.unscroll();
+        self.paste = Paste::default();
     }
 
     /// The focused field's change, when it can be saved and its draft
@@ -444,162 +440,45 @@ impl Editor {
     fn leave(&mut self, values: &Annotations, writable: bool) -> Option<Change> {
         let changed = writable && self.edited(values);
         let change = self.draft.as_ref()?.change().filter(|_| changed)?;
-        self.saving.push((self.focus, change.clone()));
+        self.awaits(self.focus, change.clone());
         self.failed = None;
         Some(change)
     }
 
+    /// The save of `part` as `change` is awaited from now on.
+    fn awaits(&mut self, part: Part, change: Change) {
+        self.saving.push(Saving {
+            part,
+            change,
+            overtaken: false,
+        });
+    }
+
     /// What the fields show without a draft: the values stored, under the
-    /// saves awaited and the colour waiting for its turn.
+    /// saves awaited, but for those another monitor's change has overtaken,
+    /// and the colour waiting for its turn.
     fn shown(&self, values: &Annotations) -> Annotations {
         let mut shown = values.clone();
-        for (_, change) in &self.saving {
-            shown.apply(change);
+        for saving in self.saving.iter().filter(|saving| !saving.overtaken) {
+            shown.apply(&saving.change);
         }
         shown.color = self.waiting.unwrap_or(shown.color);
         shown
     }
 
-    /// Whether the focused field's draft differs from what it would show.
+    /// Whether the user has changed the focused field's draft to other than
+    /// it would show.
     pub(crate) fn edited(&self, values: &Annotations) -> bool {
-        let shown = Draft::of(self.focus, &self.shown(values));
+        let others = [&self.revert, &self.shown(values)].map(|each| Draft::of(self.focus, each));
         let draft = self.draft.as_ref();
-        draft.is_some_and(|draft| !draft.same(&shown))
+        draft.is_some_and(|draft| others.iter().all(|other| !draft.same(other)))
     }
-}
-
-impl Editor {
-    /// A key that edits the focused field, which in the picker chooses.
-    fn edit(&mut self, press: Press<'_>, values: &Annotations) -> Step {
-        match &mut self.draft {
-            Some(Draft::Name(name)) => self.message = named(name, press),
-            Some(Draft::Colour) => return Step::saving(self.cycle(press, values)),
-            Some(Draft::Note(note)) => {
-                let shown = (self.note_rows.get(), self.note_width.get());
-                self.message = noted(note, press, shown);
-            }
-            None => {}
-        }
-        Step::default()
-    }
-}
-
-/// A key in the name: text within the limit, Backspace, Delete and the
-/// cursor keys; returns the limit's message for text past it.
-fn named(name: &mut Text, press: Press<'_>) -> Option<String> {
-    let text = match press {
-        Press::Typed(bytes) => line(bytes, false),
-        Press::Pasted(bytes) => line(bytes, true),
-        press => {
-            moved(name, press);
-            along(name, press, usize::MAX);
-            return None;
-        }
-    };
-    let fits = name.as_str().chars().count() + text.chars().count() <= NAME_SCALARS;
-    within(name, &text, fits, NAME_LIMIT)
-}
-
-/// A key in the note: text within the limit, Enter's line feed,
-/// Backspace, Delete and the cursor keys, as the field shows `page` rows
-/// `width` cells wide; returns the limit's message for text past it.
-fn noted(note: &mut Text, press: Press<'_>, (page, width): (usize, usize)) -> Option<String> {
-    let text = match press {
-        Press::Typed(bytes) => line(bytes, false),
-        Press::Pasted(bytes) => lines(bytes),
-        Press::Enter => "\n".to_owned(),
-        press => {
-            moved(note, press);
-            along(note, press, width);
-            paged(note, press, (page, width));
-            return None;
-        }
-    };
-    let fits = note.as_str().len() + text.len() <= NOTE_BYTES;
-    within(note, &text, fits, NOTE_LIMIT)
-}
-
-/// Inserts `text` when it `fits`; otherwise refuses it whole, saying
-/// `limit`.
-fn within(field: &mut Text, text: &str, fits: bool, limit: &str) -> Option<String> {
-    if !fits {
-        return Some(limit.to_owned());
-    }
-    field.insert(text);
-    None
-}
-
-/// A move of a field's cursor, or a delete at it.
-type Motion = fn(&mut Text);
-
-/// The keys that move a field's cursor or delete at it.
-const MOTIONS: [(Press<'static>, Motion); 4] = [
-    (Press::Back, Text::back),
-    (Press::Delete, Text::delete),
-    (Press::Left, Text::left),
-    (Press::Right, Text::right),
-];
-
-/// What a key of [`MOTIONS`] does to a field's text.
-fn moved(text: &mut Text, press: Press<'_>) {
-    if let Some((_, motion)) = MOTIONS.iter().find(|(each, _)| *each == press) {
-        motion(text);
-    }
-}
-
-/// Home and End go to the start and end of the cursor's row, in a field
-/// `width` cells wide.
-fn along(text: &mut Text, press: Press<'_>, width: usize) {
-    match press {
-        Press::Home => text.home(width),
-        Press::End => text.end(width),
-        _ => {}
-    }
-}
-
-/// Up and Down move a row in the note, `width` cells wide, and the page
-/// keys `page` rows.
-fn paged(text: &mut Text, press: Press<'_>, (page, width): (usize, usize)) {
-    let page = isize::try_from(page).unwrap_or(isize::MAX);
-    let rows = [
-        (Press::Up, 1),
-        (Press::Down, -1),
-        (Press::PageUp, page),
-        (Press::PageDown, -page),
-    ];
-    if let Some((_, rows)) = rows.iter().find(|(each, _)| *each == press) {
-        text.rows(*rows, width);
-    }
-}
-
-/// Typed or pasted text for one line: a pasted line break or tab becomes
-/// a space, and every other control character is dropped.
-fn line(bytes: &[u8], pasted: bool) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    let spaced = |character: char| match character {
-        '\r' | '\n' | '\t' if pasted => Some(' '),
-        character if character.is_control() => None,
-        character => Some(character),
-    };
-    text.replace("\r\n", "\n")
-        .chars()
-        .filter_map(spaced)
-        .collect()
-}
-
-/// Pasted text for the note: CR LF and CR become LF, tabs stay, and every
-/// other control character is dropped.
-fn lines(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    let kept = |character: &char| !character.is_control() || matches!(character, '\n' | '\t');
-    text.chars().filter(kept).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::router::Begin;
 
     pub(super) fn id() -> SessionAt {
         SessionAt::local("00000000-0000-4000-8000-0000000000e1".parse().unwrap())
@@ -626,6 +505,21 @@ mod tests {
         editor.key(press, values, true)
     }
 
+    /// A part of a paste that `begins` and `ends` with it, or not.
+    pub(super) fn paste(bytes: &[u8], begins: bool, ends: bool) -> Pasted {
+        Pasted {
+            begin: [Begin::Continued, Begin::Started][usize::from(begins)],
+            bytes: bytes.to_vec(),
+            ends,
+        }
+    }
+
+    /// Pastes `text` whole.
+    pub(super) fn pasted(editor: &mut Editor, text: &str, values: &Annotations) -> Step {
+        let whole = paste(text.as_bytes(), true, true);
+        editor.key(Press::Pasted(&whole), values, true)
+    }
+
     pub(super) fn draft(editor: &Editor) -> String {
         match &editor.draft {
             Some(Draft::Name(text) | Draft::Note(text)) => text.as_str().to_owned(),
@@ -645,7 +539,6 @@ mod tests {
     /// The keys a host sends, and pastes, as the editor takes them.
     #[test]
     fn ann_04_the_hosts_keys_are_the_editors() {
-        use crate::router::{Begin, Pasted};
         let key = |bytes: &[u8]| Routed::Key(Key::Bytes(bytes.to_vec()));
         assert_eq!(press(&Routed::Key(Key::Escape)), Some(Press::Escape));
         assert_eq!(press(&key(b"\x1b[3~")), Some(Press::Delete));
@@ -655,12 +548,9 @@ mod tests {
         assert_eq!(press(&key(b"ab")), Some(Press::Typed(b"ab")));
         assert_eq!(press(&key(b"\x1b[24~")), None);
         assert_eq!(press(&Routed::Key(Key::Keypad(b'p'))), None);
-        let pasted = Routed::Paste(Pasted {
-            begin: Begin::Started,
-            bytes: b"p".to_vec(),
-            ends: true,
-        });
-        assert_eq!(press(&pasted), Some(Press::Pasted(b"p")));
+        let part = paste(b"p", true, true);
+        let routed = Routed::Paste(part.clone());
+        assert_eq!(press(&routed), Some(Press::Pasted(&part)));
         assert_eq!(press(&Routed::Focus(true)), None);
     }
 
@@ -705,84 +595,6 @@ mod tests {
             key(&mut editor, Press::Tab, &spaced),
             saves(Some(rename(Some(" a "))))
         );
-    }
-
-    /// ANN-04 (pure supplement): in the note Enter starts a new line, Up
-    /// and Down move by line and the page keys by the lines shown, Home
-    /// and End to the line's start and end; Tab saves it.
-    #[test]
-    fn ann_04_the_note_takes_lines() {
-        let stored = Annotations::default();
-        let mut editor = Editor::open(id(), Part::Note, &stored);
-        typed(&mut editor, "one", &stored);
-        key(&mut editor, Press::Enter, &stored);
-        typed(&mut editor, "two", &stored);
-        key(&mut editor, Press::Enter, &stored);
-        typed(&mut editor, "three", &stored);
-        key(&mut editor, Press::Up, &stored);
-        key(&mut editor, Press::Home, &stored);
-        typed(&mut editor, ">", &stored);
-        editor.note_rows.set(5);
-        key(&mut editor, Press::PageUp, &stored);
-        key(&mut editor, Press::End, &stored);
-        typed(&mut editor, "!", &stored);
-        key(&mut editor, Press::PageDown, &stored);
-        key(&mut editor, Press::Down, &stored);
-        key(&mut editor, Press::Delete, &stored);
-        key(&mut editor, Press::Left, &stored);
-        key(&mut editor, Press::Right, &stored);
-        key(&mut editor, Press::Back, &stored);
-        assert_eq!(draft(&editor), "one!\n>two\nthr");
-        let note = Note::new("one!\n>two\nthr".to_owned());
-        let change = Change::new(None, None, Some(note)).unwrap();
-        assert_eq!(key(&mut editor, Press::Tab, &stored), saves(Some(change)));
-        assert_eq!(editor.focus(), Part::Name);
-        // Before any frame a page is one line; Down goes one line too, and
-        // a typed tab is dropped.
-        let stored = values("", None, "a\nb\nc\nd");
-        let mut editor = Editor::open(id(), Part::Note, &stored);
-        key(&mut editor, Press::PageUp, &stored);
-        typed(&mut editor, "1\t", &stored);
-        key(&mut editor, Press::PageUp, &stored);
-        key(&mut editor, Press::PageUp, &stored);
-        key(&mut editor, Press::Down, &stored);
-        typed(&mut editor, "2", &stored);
-        assert_eq!(draft(&editor), "a\nb2\nc1\nd");
-    }
-
-    /// ANN-05 (pure supplement): a key past the name's 64 characters or
-    /// the note's 4096 bytes is ignored, and a paste that would not fit is
-    /// refused whole, each with the limit's message until the next key; a
-    /// pasted name's line breaks and tabs become spaces, a pasted note's CR
-    /// LF and CR become LF and its tabs stay, and other control characters
-    /// are dropped.
-    #[test]
-    fn ann_05_limits_and_paste_normalisation() {
-        let stored = Annotations::default();
-        let mut editor = Editor::open(id(), Part::Name, &stored);
-        editor.key(Press::Pasted(b"a\r\nb\tc\x01d\re"), &stored, true);
-        assert_eq!(draft(&editor), "a b cd e");
-        editor.key(Press::Pasted("x".repeat(57).as_bytes()), &stored, true);
-        assert_eq!(editor.message(), Some(NAME_LIMIT));
-        assert_eq!(draft(&editor), "a b cd e");
-        typed(&mut editor, &"é".repeat(56), &stored);
-        assert_eq!(
-            (draft(&editor).chars().count(), editor.message()),
-            (64, None)
-        );
-        typed(&mut editor, "z", &stored);
-        assert_eq!(editor.message(), Some(NAME_LIMIT));
-        key(&mut editor, Press::Back, &stored);
-        assert_eq!(editor.message(), None);
-        let mut editor = Editor::open(id(), Part::Note, &stored);
-        editor.key(Press::Pasted(b"a\r\nb\rc\td\x1be"), &stored, true);
-        assert_eq!(draft(&editor), "a\nb\nc\tde");
-        editor.key(Press::Pasted("x".repeat(4090).as_bytes()), &stored, true);
-        assert_eq!(editor.message(), Some(NOTE_LIMIT));
-        typed(&mut editor, &"y".repeat(4088), &stored);
-        assert_eq!((draft(&editor).len(), editor.message()), (4096, None));
-        key(&mut editor, Press::Enter, &stored);
-        assert_eq!(editor.message(), Some(NOTE_LIMIT));
     }
 
     /// ANN-04 (pure supplement): Revert field restores the focused field's
@@ -877,34 +689,5 @@ mod tests {
         typed(&mut editor, "z", &stored);
         assert_eq!(editor.finish(&stored, true), [rename(Some("apiz"))]);
         assert_eq!(editor.finish(&stored, false), []);
-    }
-
-    /// ANN-07 (pure supplement): a change from another monitor to the
-    /// focused field keeps its draft and says so, and Revert field then
-    /// restores the new value; a change to another field says nothing.
-    #[test]
-    fn ann_07_a_change_elsewhere_keeps_the_draft() {
-        let stored = values("api", None, "n");
-        let mut editor = Editor::open(id(), Part::Name, &stored);
-        typed(&mut editor, "x", &stored);
-        let changed = values("web", None, "n");
-        let colour = Fields {
-            color: true,
-            ..Fields::default()
-        };
-        editor.elsewhere(colour, &changed);
-        assert_eq!(editor.message(), None);
-        let name = Fields {
-            name: true,
-            ..Fields::default()
-        };
-        editor.elsewhere(name, &changed);
-        assert_eq!(
-            (editor.message(), draft(&editor)),
-            (Some(CHANGED), "apix".to_owned())
-        );
-        editor.revert(&changed, true);
-        assert_eq!(draft(&editor), "web");
-        assert_eq!(Part::Note.label(), "Note");
     }
 }

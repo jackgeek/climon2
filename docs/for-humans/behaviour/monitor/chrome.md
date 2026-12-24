@@ -1,6 +1,6 @@
 # Monitor chrome: the band, frames, dialogs and hiding drawers
 
-**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
+**Agreed specification, implemented**, from
 [Specify chrome, the status drawer and hiding drawers](https://github.com/jackgeek/climon2/issues/609),
 part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaced the earlier permanent top row.
@@ -16,11 +16,6 @@ the three-row status drawer became the one-row [band](#the-band), the
 session gained a [frame](#the-session-frame), dialogs share
 [one look](#dialogs), a remote machine is a [chip](#the-machine-chip), and the
 monitor sets [the host's title](#the-hosts-title).
-
-## Not built yet
-
-- **The colour preview** ([#1496](https://github.com/jackgeek/climon2/issues/1496)): while a colour is picked in the
-  annotations editor, the frames and the label keep the stored colour.
 
 ## Terms
 

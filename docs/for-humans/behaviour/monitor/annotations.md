@@ -1,6 +1,6 @@
 # Monitor annotations editor
 
-**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
+**Agreed specification, implemented**, from
 [Specify the annotations drawer](https://github.com/jackgeek/climon2/issues/613),
 amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
@@ -23,15 +23,6 @@ drawer tint; [keys](keys.md) defines commands, modal elements,
 [areas and Tab](keys.md#areas-and-tab) and what session commands act on;
 [toasts](toasts.md) and the [sessions drawer](sessions-drawer.md) say where
 names and colours show.
-
-## Not built yet
-
-- **What [#1496](https://github.com/jackgeek/climon2/issues/1496) changes.** Today there is no Revert cue and no colour
-  preview outside the picker. A key past a limit shows
-  `Names are at most 64 characters` or `Notes are at most 4096 bytes`. When
-  another monitor changes the focused name or note, the draft stays, the
-  message row says `Changed on another monitor`, and Revert field restores the
-  new value. The wheel does not scroll the note.
 
 ## Terms
 
@@ -108,8 +99,9 @@ showing it spans the host's width.
    `Ctrl+R: Revert field`, or `Revert field` with key hints off, naming the
    key Revert field actually has. The cue shows only once the focused field
    differs from its value when it was focused, and never while the editor is
-   [read-only](#read-only). A click on the cue reverts the field, as
-   `Ctrl+R` does.
+   [read-only](#read-only). It ends above the note's closing bracket, and a
+   label that would reach it is cut two cells short of it. A click on the cue
+   reverts the field, as `Ctrl+R` does.
 2. **Captions.** `Name` and `Note` sit above their fields, and `Colour` above
    the picker. The focused field's caption is bold.
 3. **The left column**, 24 cells wide: the bracketed name field; then the
@@ -299,7 +291,9 @@ be saved keeps the keys.
 left. A click anywhere on the editor while it does not hold the keys gives it
 the keys back, on the field clicked, or else on the field it last had. The
 wheel over the note scrolls it one row a notch, without moving the cursor and
-without taking the keys; elsewhere over the editor the wheel does nothing.
+without taking the keys; elsewhere over the editor the wheel does nothing. A
+cursor scrolled out of view does not show. The next key in the note scrolls
+back to it.
 
 ## Focus
 
@@ -373,7 +367,8 @@ no message. In the name or note, the cursor keeps its place, or moves to the
 end if the new value is shorter. In the picker, the bracket moves to the new
 colour and a choice still waiting is dropped. The new value is what Revert
 field restores, and leaving the field sends nothing unless the user changes
-it again. Fields not being edited update in place.
+it again. The draft of a failed save is dropped the same way, with its error.
+Fields not being edited update in place.
 
 ## Read-only
 
