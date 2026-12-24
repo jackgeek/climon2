@@ -24,7 +24,7 @@ use super::{
     stepped::Stepped,
     viewers::{Sessions, Viewers},
 };
-use crate::showing::{Ask, Exchange, Request};
+use crate::showing::{Ask, Exchange, Listed, Request};
 use std::time::Duration;
 
 /// Whether `ask` takes a session.
@@ -37,7 +37,7 @@ fn takes(ask: &Ask) -> bool {
 
 /// Whether `ask` begins a Delete.
 fn deletes(ask: &Ask) -> bool {
-    matches!(ask, Ask::Request(Request::Delete(_)))
+    matches!(ask, Ask::Request(Request::Listed(Listed::Delete(_))))
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -142,10 +142,10 @@ mod tests {
     }
 
     fn save(session: &str) -> Ask {
-        Ask::Request(Request::Save(Save {
+        Ask::Request(Request::Listed(Listed::Save(Save {
             session: session.to_owned(),
             change: Change::new(Some(None), None, None).unwrap(),
-        }))
+        })))
     }
 
     /// The last that is asked of the library, with `asks` waiting as the
@@ -206,10 +206,10 @@ mod tests {
     /// session it shows, and still goes there.
     #[test]
     fn wsel_11_no_delete_is_begun_once_the_web_monitor_stops() {
-        let delete = Ask::Request(Request::Delete(Delete {
+        let delete = Ask::Request(Request::Listed(Listed::Delete(Delete {
             session: OTHER.to_owned(),
             offer: Offered::Terminate,
-        }));
+        })));
         assert_eq!(
             last([keys(1, "a"), delete, keys(1, "b")]),
             [

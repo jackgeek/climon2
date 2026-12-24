@@ -109,6 +109,14 @@ pub(crate) enum Request {
     TakeControl(String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
+    /// It is about any session that is listed, whether the web view shows it
+    /// or not.
+    Listed(Listed),
+}
+
+/// A request about a session that is listed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Listed {
     /// `annotations_set`: its user saves this. It is answered once its
     /// session's daemon has answered.
     Save(Save),

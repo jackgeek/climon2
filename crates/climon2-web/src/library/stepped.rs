@@ -429,7 +429,7 @@ pub(super) mod tests {
     // protocol's pages for `selection` and `session_select`.
     use super::super::tests::{LOCAL, monitor, uncertain};
     use super::*;
-    use crate::showing::{Ask, Exchange, Line, Request, tests::VIEWED};
+    use crate::showing::{Ask, Exchange, Line, Listed, Request, tests::VIEWED};
     use climon2_test_term::give_up;
     use serde_json::{Value, json};
 
@@ -746,7 +746,7 @@ pub(super) mod tests {
         let save = |session: &str| {
             let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
             let session = session.to_owned();
-            Ask::Request(Request::Save(Save { session, change }))
+            Ask::Request(Request::Listed(Listed::Save(Save { session, change })))
         };
         let not_connected = || {
             Err(Refusal {

@@ -53,8 +53,8 @@ use crate::{
     deleting::Delete,
     filter::Filter,
     showing::{
-        Ask, Asked, Drew, Exchange, Kind, NO_SELECTION, Pasted, Presence, Report, Request, Show,
-        Typed, Viewing,
+        Ask, Asked, Drew, Exchange, Kind, Listed, NO_SELECTION, Pasted, Presence, Report, Request,
+        Show, Typed, Viewing,
     },
 };
 use serde_json::Value;
@@ -799,8 +799,7 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// The web view `view`, the library's `holder`, made `request`, which
-    /// came to this. A save has no answer yet: the session's daemon gives
-    /// it later (`saving`).
+    /// came to this, if it has its answer already.
     fn requested<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -812,13 +811,26 @@ impl<H: Copy + Eq> Viewers<H> {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
             Request::TakeControl(session) => self.takes_control(view, holder, &session, sessions),
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-            Request::Delete(delete) => sessions.delete(holder, delete, self),
-            Request::Save(save) => {
-                sessions.save(holder, save, self);
-                return None;
-            }
+            Request::Listed(listed) => return self.listed(holder, listed, sessions),
         };
         Some(answer)
+    }
+
+    /// The user of the library's `holder` made the request `listed`. A save
+    /// has no answer yet: the session's daemon gives it later (`saving`).
+    fn listed<S: Sessions<Holder = H>>(
+        &self,
+        holder: H,
+        listed: Listed,
+        sessions: &mut S,
+    ) -> Option<Answer> {
+        match listed {
+            Listed::Delete(delete) => Some(sessions.delete(holder, delete, self)),
+            Listed::Save(save) => {
+                sessions.save(holder, save, self);
+                None
+            }
+        }
     }
 
     /// The acknowledgements of the web view `view` came to `drew`.

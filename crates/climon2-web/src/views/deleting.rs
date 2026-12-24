@@ -8,7 +8,7 @@ use super::Open;
 use crate::{
     deleting::Delete,
     hello::Message,
-    showing::{Ask, Request},
+    showing::{Ask, Listed, Request},
 };
 
 impl Open {
@@ -18,7 +18,7 @@ impl Open {
         match message {
             Message::SessionDelete { id, session, offer } => {
                 let delete = Delete { session, offer };
-                Err(self.asks(id, Ask::Request(Request::Delete(delete))))
+                Err(self.asks(id, Ask::Request(Request::Listed(Listed::Delete(delete)))))
             }
             other => Ok(other),
         }
@@ -71,7 +71,10 @@ mod tests {
                 session: "0b7c".to_owned(),
                 offer: offered,
             };
-            assert_eq!(asked.asks, [Ask::Request(Request::Delete(delete))]);
+            assert_eq!(
+                asked.asks,
+                [Ask::Request(Request::Listed(Listed::Delete(delete)))]
+            );
             hall.lines.answer(asked.view, answer);
             hall.turn(&[false], AT);
             let result = json!({ "type": "result", "id": 4, "error": error });

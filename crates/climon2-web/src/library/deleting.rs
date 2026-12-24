@@ -70,14 +70,14 @@ mod tests {
     use super::*;
     use crate::{
         asked::Refusal,
-        showing::{Ask, Line, Request, tests::VIEWED},
+        showing::{Ask, Line, Listed, Request, tests::VIEWED},
     };
 
     fn delete(session: &str, offer: Offered) -> Ask {
-        Ask::Request(Request::Delete(Delete {
+        Ask::Request(Request::Listed(Listed::Delete(Delete {
             session: session.to_owned(),
             offer,
-        }))
+        })))
     }
 
     /// What `line` is answered when it asks for that Delete.
