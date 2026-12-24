@@ -2,8 +2,7 @@
 
 Decisions for the terminal interface (TUI). The monitor has adopted it; the relay's TUI later takes the same style, palette and settings.
 
-These files record what the owner has decided. The monitor has all of it but
-the annotations editor's Revert cue, colour preview and silent limits ([#1496](https://github.com/jackgeek/climon2/issues/1496)), and moving between
+These files record what the owner has decided. The monitor has all of it but moving between
 areas inside the interface ([#1500](https://github.com/jackgeek/climon2/issues/1500)). The
 [monitor specifications](../for-humans/behaviour/monitor/README.md) say what
 ships, and hold where a file here differs. The interface before the redesign is

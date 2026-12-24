@@ -233,9 +233,10 @@ fn exit(mut terminal: Terminal) {
 
 /// STR-09 (Monitor, Pair; AN6, AN8): while the hub monitor edits a remote
 /// session's note, a monitor on the relay's machine saves the note and
-/// then the name. The hub monitor keeps its draft with `Changed on another
-/// monitor` and shows the new name in place; its own save then overwrites
-/// the other note, and the last save wins on both monitors.
+/// then the name. The hub monitor shows the other note at once in place of
+/// its draft, with no message (#1496), and the new name in place; what is
+/// typed after that is saved over the other note, and the last save wins on
+/// both monitors.
 #[test]
 fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
     let (hub, relay) = linked(&["yak"]);
@@ -264,8 +265,15 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
     waits(&local, "the local note saved", |screen| {
         !screen.contains("Colour")
     });
-    waits(&monitor, "the conflict", |screen| {
-        screen.contains("hub note") && screen.contains("Changed on another monitor")
+    waits(&monitor, "the local note in the draft's place", |screen| {
+        screen.contains("[ local note ")
+            && !screen.contains("hub note")
+            && !screen.contains("Revert field")
+    });
+    // Its cursor kept its place, 8 characters in, before `te`.
+    monitor.send(" hub no").unwrap();
+    waits(&monitor, "the hub's second draft", |screen| {
+        screen.contains("[ local no hub note ")
     });
     local.send("\x12").unwrap();
     local.send("local").unwrap();
@@ -277,7 +285,7 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
         row(screen, 0).contains("local • Beta") && !screen.contains("Colour")
     });
     waits(&monitor, "the name in place, the draft kept", |screen| {
-        row(screen, 0).contains("local • Beta") && screen.contains("hub note")
+        row(screen, 0).contains("local • Beta") && screen.contains("local no hub note")
     });
 
     monitor.send(ESCAPE).unwrap();
@@ -286,7 +294,7 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
     });
     local.send("\x12").unwrap();
     waits(&local, "the hub's note won", |screen| {
-        screen.contains("hub note") && !screen.contains("local note")
+        screen.contains("local no hub note")
     });
     local.send(ESCAPE).unwrap();
     monitor.send("\x1dn").unwrap();
@@ -593,7 +601,7 @@ fn lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings() {
         row(screen, 0).contains("Delta")
     });
     // With the name focused, the note updates in place once the session
-    // daemon's record of it arrives; a focused note would keep its draft.
+    // daemon's record of it arrives.
     local.send("\x12").unwrap();
     waits(&local, "the note stored whole", |screen| {
         screen.contains(&shown)

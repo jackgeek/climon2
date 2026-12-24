@@ -36,6 +36,17 @@ const BESIDE_WIDTH: u16 = 40;
 /// The host that shows one field alone.
 const ONE_FIELD_HOST_ROWS: u16 = 4;
 
+/// What of the editor a cell shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Spot {
+    /// The Revert cue.
+    Revert,
+    /// A field, in the picker off its swatches.
+    Field(Part),
+    /// The picker's choice of this index.
+    Swatch(usize),
+}
+
 /// What of the open editor decides the rows it takes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Shown {
@@ -97,6 +108,8 @@ pub(crate) struct Layout {
     pub(crate) edge: bool,
     /// The heading's row, in the full form.
     pub(crate) heading: Option<Rect>,
+    /// The Revert cue's cells at the heading's right, while it shows.
+    pub(crate) cue: Option<Rect>,
     /// Each field where it shows, by [`Part`]: the name and the note with
     /// their brackets, and the picker's two rows.
     fields: [Option<Rect>; 3],
@@ -121,6 +134,7 @@ impl Layout {
             area: area(taken + u16::from(edge)),
             edge,
             heading: placed(within, 0, (0, 1), width).filter(|_| form == Form::Full),
+            cue: None,
             fields: fields(form, within, shown),
             message: placed(within, 0, (last, 1), width).filter(|_| shown.message),
         }
@@ -174,17 +188,29 @@ fn inline(within: Rect, part: Part, y: u16) -> Option<Rect> {
 }
 
 impl Layout {
-    /// The field drawn at host cell `(column, row)`, if any, and for the
-    /// picker the swatch there.
-    pub(crate) fn at(&self, cell: (u16, u16)) -> Option<(Part, Option<usize>)> {
-        let drawn = |part: &Part| {
-            let field = self.field(*part);
-            field.is_some_and(|field| field.contains(cell.into()))
-        };
+    /// This layout with a Revert cue of `cells`, at the right of the heading
+    /// above the note's last bracket; none without a heading.
+    pub(crate) fn cued(self, cells: u16) -> Self {
+        let cue = self.heading.zip(self.field(Part::Note));
+        let cue = cue.map(|(heading, note)| {
+            let cells = cells.min(note.right() - heading.x);
+            Rect::new(note.right() - cells, heading.y, cells, 1)
+        });
+        Self { cue, ..self }
+    }
+
+    /// The Revert cue, the swatch or the field drawn at host cell
+    /// `(column, row)`, if any.
+    pub(crate) fn at(&self, cell: (u16, u16)) -> Option<Spot> {
+        let holds = |area: Option<Rect>| area.is_some_and(|area| area.contains(cell.into()));
+        if holds(self.cue) {
+            return Some(Spot::Revert);
+        }
+        let drawn = |part: &Part| holds(self.field(*part));
         let part = Part::ALL.into_iter().find(drawn)?;
         let picker = self.field(Part::Colour).filter(|_| part == Part::Colour);
         let chosen = picker.and_then(|picker| swatch((cell.0 - picker.x, cell.1 - picker.y)));
-        Some((part, chosen))
+        Some(chosen.map_or(Spot::Field(part), Spot::Swatch))
     }
 
     /// The cells of `part`'s field, which a toast keeps clear of while it
@@ -262,6 +288,27 @@ mod tests {
             let inline = Layout::new(size, 0, true, shown(false, Part::Name));
             assert_eq!((inline.heading, inline.area.height), (None, 4), "{size:?}");
         }
+    }
+
+    /// ANN-02 (pure supplement, #1496): the Revert cue ends the heading above
+    /// the note's last bracket, short of its scroll bar, no wider than the
+    /// heading; the compact form has none.
+    #[test]
+    fn ann_02_the_revert_cue_ends_the_heading() {
+        let on = |size, cells| {
+            let layout = Layout::new(size, 4, true, shown(false, Part::Name));
+            assert_eq!(layout.cue, None);
+            layout.cued(cells).cue
+        };
+        assert_eq!(on((70, 20), 20), rect(49, 14, 20, 1));
+        let layout = Layout::new((70, 20), 4, true, shown(false, Part::Name));
+        let cells = [(48, 14), (49, 14), (68, 14), (69, 14), (49, 13)];
+        let spots = cells.map(|cell| layout.cued(20).at(cell));
+        let cue = Some(Spot::Revert);
+        assert_eq!(spots, [None, cue, cue, None, None]);
+        assert_eq!(layout.at((49, 14)), None);
+        assert_eq!(on((70, 20), 90), rect(6, 14, 63, 1));
+        assert_eq!(on((60, 20), 20), None);
     }
 
     /// ANN-02 (pure supplement, #1493): elsewhere each field has a row of
@@ -364,7 +411,7 @@ mod tests {
     #[test]
     fn ann_04_a_click_finds_its_field_and_swatch() {
         let full = Layout::new((80, 30), 0, true, shown(false, Part::Name));
-        let (name, note) = (Some((Part::Name, None)), Some((Part::Note, None)));
+        let (name, note) = (Some(Spot::Field(Part::Name)), Some(Spot::Field(Part::Note)));
         for (cell, found) in [
             ((1, 26), None),
             ((2, 26), name),
@@ -383,10 +430,10 @@ mod tests {
             let (column, row) =
                 [(choice, 28), (choice.saturating_sub(8), 29)][usize::from(choice > 8)];
             let found = full.at((3 + 2 * column, row));
-            assert_eq!(found, Some((Part::Colour, Some(choice.into()))), "{choice}");
+            assert_eq!(found, Some(Spot::Swatch(choice.into())), "{choice}");
         }
         for cell in [(2, 28), (4, 28), (20, 28), (3, 29)] {
-            assert_eq!(full.at(cell), Some((Part::Colour, None)), "{cell:?}");
+            assert_eq!(full.at(cell), Some(Spot::Field(Part::Colour)), "{cell:?}");
         }
     }
 }

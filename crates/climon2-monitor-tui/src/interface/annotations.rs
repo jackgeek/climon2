@@ -3,7 +3,7 @@
 //! library for, what the library says of them, and a host that shrinks
 //! under it.
 use super::*;
-use crate::annotations::{self, Editor, Leave, Part, Step};
+use crate::annotations::{self, Editor, Leave, Part, Spot, Step};
 use library::annotations::{Annotated, Annotations, ReadOnly};
 
 /// The notice raised when a host too small closes the editor.
@@ -55,8 +55,8 @@ impl Interface {
     }
 
     /// What the open editor makes of `input`, with its session's `values`:
-    /// a click may move the keys, any other mouse report does nothing, and
-    /// keys and pastes edit.
+    /// a click may move the keys, the wheel may scroll the note, any other
+    /// mouse report does nothing, and keys and pastes edit.
     fn editor_step(
         &mut self,
         input: &Routed,
@@ -64,6 +64,7 @@ impl Interface {
         writable: bool,
     ) -> Option<Step> {
         if let Routed::Mouse(mouse) = input {
+            self.editor_wheel(*mouse, values);
             let click = mouse.gesture() == mouse::Gesture::Click;
             return click.then(|| self.editor_click(*mouse, values, writable))?;
         }
@@ -79,6 +80,17 @@ impl Interface {
         };
         let key = keys::decode(key)?;
         self.keymap.local(Scope::AnnotationsEditor, key)
+    }
+
+    /// A wheel notch over the note scrolls it a row, whether or not the
+    /// editor holds the keys; elsewhere it does nothing.
+    fn editor_wheel(&mut self, mouse: Mouse, values: &Annotations) {
+        let at = self.device.screen.on_editor(mouse.host_cell());
+        let over = at == Some(Spot::Field(Part::Note));
+        let rows = mouse.notch().filter(|_| over);
+        if let Some((editor, rows)) = self.device.editor.as_mut().zip(rows) {
+            editor.wheel(rows, values);
+        }
     }
 
     /// A click on the editor is its own ([`Editor::pressed`]); one in the
@@ -121,13 +133,16 @@ impl Interface {
         taken
     }
 
-    /// Revert field: the focused field's value from when it was focused.
+    /// Revert field: the focused field's value from when it was focused. A
+    /// failed save's draft it ends no longer keeps the editor open on a host
+    /// too small.
     pub(super) fn revert_field(&mut self) {
         let step = self.editing().and_then(|(values, writable)| {
             let editor = self.device.editor.as_mut()?;
             Some(editor.revert(&values, writable))
         });
         self.stepped(step.unwrap_or_default());
+        self.shrunk();
     }
 
     /// The keys have left the editor for `leave`.
@@ -214,10 +229,10 @@ impl Interface {
             Annotated::Saved { change, result } => {
                 let step = editor.saved(&change, result, &values);
                 self.stepped(step);
-                self.shrunk();
             }
             Annotated::Elsewhere(fields) => editor.elsewhere(fields, &values),
         }
+        self.shrunk();
     }
 
     /// The host under 5 rows closes the open editor as Escape does, saving
@@ -265,6 +280,22 @@ impl Interface {
                 tint,
             });
         self.device.screen.edits(shown, self.clock.now())
+    }
+
+    /// The rows as a frame shows them: while the open editor's picker has
+    /// the keys, its session in the colour being picked (annotations.md,
+    /// "The colour picker").
+    pub(super) fn previewed(&self) -> Vec<View> {
+        let mut rows = self.monitor.rows();
+        let editor = self.device.editor.as_ref();
+        let edited = editor.and_then(|editor| {
+            let row = rows.iter_mut().find(|row| row.id == *editor.id())?;
+            Some((editor.preview(&row.annotations)?, row))
+        });
+        if let Some((colour, row)) = edited {
+            row.annotations.color = colour;
+        }
+        rows
     }
 
     /// What a frame shows of the open editor's session among `rows`: its
@@ -666,6 +697,139 @@ mod tests {
         assert_eq!(interface.monitor.selected(), Some(&second));
         assert_eq!(interface.device.drawer.highlight(), Some(&second));
         assert_eq!((on(interface), keys(interface)), (second, (None, false)));
+    }
+
+    /// ANN-04 (Monitor supplement, #1496): a notch of the wheel over the
+    /// note scrolls it a row and moves no keys; over the rest of the editor,
+    /// its heading, its name and the note's scroll bar, over the session, or
+    /// sideways, it does nothing.
+    #[test]
+    fn ann_04_the_wheel_scrolls_only_over_the_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let (interface, _) = listing(&home);
+        let mut stopping = Stopping(interface, runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x1dn").unwrap();
+        painted(interface);
+        // Its daemon answers nothing, so nothing can be typed: the lines go
+        // in as they would with one that does.
+        let editor = interface.device.editor.as_mut().unwrap();
+        for _ in 0..5 {
+            editor.key(Press::Enter, &Annotations::default(), true);
+        }
+        painted(interface);
+        let (up, down, sideways) = (64, 65, 66);
+        let top = |interface: &super::Interface| interface.device.editor.as_ref().unwrap().top();
+        assert_eq!(top(interface), 2);
+        // Nor can it be reverted: the heading, over the read-only reason's
+        // row, has no cue.
+        let spots = (0..100).map(|x| interface.device.screen.on_editor((x, 23)));
+        assert_eq!(spots.flatten().next(), None);
+        let (name, bar) = ((35, 25), (99, 27));
+        for (code, cell, rows) in [
+            (up, NOTE, 1),
+            (up, NOTE, 0),
+            (down, HEADING, 0),
+            (down, name, 0),
+            (down, bar, 0),
+            (down, SESSION, 0),
+            (sideways, NOTE, 0),
+            (down, NOTE, 1),
+        ] {
+            report(interface, code, cell);
+            assert_eq!(top(interface), rows, "{code} {cell:?}");
+            assert_eq!(keys(interface), (Some(Part::Note), true));
+        }
+    }
+
+    /// ANN-03 (Monitor supplement, #1496): while the picker has the keys the
+    /// edited session's row, and no other, is in the colour it is on, and
+    /// the frame shows it; with the note focused it is the stored one again.
+    #[test]
+    fn ann_03_the_colour_picked_previews_on_the_sessions_row() {
+        use climon2_monitor::annotations::Color;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let (interface, _) = listing(&home);
+        let mut stopping = Stopping(interface, runtime);
+        let interface = &mut stopping.0;
+        let colours = |interface: &super::Interface| -> Vec<_> {
+            let rows = interface.previewed().into_iter();
+            rows.map(|row| row.annotations.color).collect()
+        };
+        // Whether the frame painted now has anything in yellow, which
+        // nothing else on it is: a swatch is before and after.
+        let yellow = |interface: &mut super::Interface| {
+            interface.device.screen.resize(TerminalSize {
+                cols: 100,
+                rows: 30,
+            });
+            painted(interface);
+            let drawn = interface.device.screen.commit().unwrap_or_default();
+            String::from_utf8_lossy(&drawn).matches("33;").count()
+        };
+        assert_eq!(colours(interface), [None, None]);
+        interface.input(b"\x15").unwrap();
+        let before = yellow(interface);
+        let editor = interface.device.editor.as_mut().unwrap();
+        for _ in 0..4 {
+            editor.key(Press::Right, &Annotations::default(), true);
+        }
+        assert_eq!(colours(interface), [Some(Color::Yellow), None]);
+        assert!(yellow(interface) > before, "the frame shows it");
+        let editor = interface.device.editor.as_mut().unwrap();
+        editor.key(Press::Tab, &Annotations::default(), true);
+        assert_eq!(colours(interface), [None, None]);
+        assert_eq!(yellow(interface), before);
+    }
+
+    /// ANN-07, ANN-10 and ANN-04 (Monitor supplement, #1496): on a 4-row
+    /// host another monitor's change to the name drops a failed save's
+    /// draft, and Revert field one that is pending no longer: the editor
+    /// then closes with its toast, as nothing keeps it open. Revert field
+    /// clears the message.
+    #[test]
+    fn ann_10_a_draft_dropped_on_a_small_host_closes_the_editor() {
+        use climon2_monitor::annotations::Fields;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let id = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let values = Annotations::default();
+        let failed = |interface: &mut super::Interface| {
+            let mut editor = Editor::open(id.clone(), Part::Name, &values);
+            editor.key(Press::Typed(b"api"), &values, true);
+            let change = editor.key(Press::Tab, &values, true).saves.remove(0);
+            editor.saved(&change, Err("lost".to_owned()), &values);
+            interface.device.editor = Some(editor);
+        };
+        failed(interface);
+        let small = TerminalSize { cols: 60, rows: 4 };
+        interface.device.screen.resize(small);
+        let changed = |name, note| {
+            let color = false;
+            Annotated::Elsewhere(Fields { name, color, note })
+        };
+        interface.annotated(&id, changed(false, true));
+        let editor = interface.device.editor.as_ref().expect("still pending");
+        assert_eq!(editor.message(), Some("Name not saved: lost"));
+        interface.annotated(&id, changed(true, false));
+        assert!(interface.device.editor.is_none());
+
+        // Its session cannot be saved to, so Revert field restores nothing.
+        failed(interface);
+        interface.revert_field();
+        let editor = interface.device.editor.as_ref().expect("still pending");
+        assert_eq!(editor.message(), None);
+        let unfailed = Editor::open(id.clone(), Part::Name, &values);
+        interface.device.editor = Some(unfailed);
+        interface.revert_field();
+        assert!(interface.device.editor.is_none());
     }
 
     /// ANN-08, KEY-04 and KEY-14 (Monitor supplement, #1495): without the

@@ -24,8 +24,6 @@ palette, and a cue for keys that go nowhere.
   the keys they do nothing, and they never give it the keys. Plain `Tab` does
   nothing in the drawer, and in the editor it wraps among the editor's own
   three fields.
-- **The `Ctrl+R: Revert field` cue** ([#1496](https://github.com/jackgeek/climon2/issues/1496)). Today `Ctrl+R` reverts the
-  field, with no cue on screen.
 
 ## Terms
 

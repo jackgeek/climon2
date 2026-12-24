@@ -1,7 +1,7 @@
 //! The annotations editor's hold on the keys (#1495; annotations.md,
 //! "Focus"): how a click gives it them, and how they leave it, once every
 //! save is answered.
-use super::{Editor, Part, Step};
+use super::{Editor, Part, Spot, Step};
 use climon2_monitor::{SessionAt, annotations::Annotations};
 
 /// Where the keys go when they leave the editor.
@@ -23,23 +23,25 @@ impl Editor {
 
     /// Without the keys, the editor is on the `selected` session.
     pub(crate) fn follow(&mut self, selected: &SessionAt) {
-        if self.focused().is_none() {
+        if self.focused().is_none() && self.id != *selected {
             self.id = selected.clone();
+            self.unscroll();
         }
     }
 
-    /// A click on the editor, on the field and swatch `at` if any: it
-    /// focuses the field and chooses the swatch. Off the fields it is a click
-    /// on the field that has the keys, or last had them.
+    /// A click on the editor, `at` a spot of it if any: it focuses the
+    /// field, chooses the swatch or, on the Revert cue, is Revert field. Off
+    /// them it is a click on the field that has the keys, or last had them.
     pub(crate) fn pressed(
         &mut self,
-        at: Option<(Part, Option<usize>)>,
+        at: Option<Spot>,
         values: &Annotations,
         writable: bool,
     ) -> Step {
         match at {
-            Some((_, Some(swatch))) => self.swatch(swatch, values, writable),
-            Some((part, None)) => self.clicked(part, values, writable),
+            Some(Spot::Revert) => self.revert(values, writable),
+            Some(Spot::Swatch(swatch)) => self.swatch(swatch, values, writable),
+            Some(Spot::Field(part)) => self.clicked(part, values, writable),
             None => self.clicked(self.focus, values, writable),
         }
     }
@@ -50,6 +52,7 @@ impl Editor {
         let leave = self.leaving.take_if(|_| self.saving.is_empty())?;
         self.draft = None;
         self.failed = None;
+        self.unscroll();
         Some(leave)
     }
 
@@ -117,9 +120,9 @@ mod tests {
         assert_eq!(draft(&editor), "theirs!", "the note has the keys");
 
         for (at, part, saves) in [
-            ((Part::Name, None), Part::Name, None),
-            ((Part::Colour, None), Part::Colour, None),
-            ((Part::Colour, Some(2)), Part::Colour, Some(Color::Red)),
+            (Spot::Field(Part::Name), Part::Name, None),
+            (Spot::Field(Part::Colour), Part::Colour, None),
+            (Spot::Swatch(2), Part::Colour, Some(Color::Red)),
         ] {
             let mut editor = Editor::open(id(), Part::Note, &stored);
             editor.release(Leave::Session, &stored, true);
@@ -128,6 +131,26 @@ mod tests {
             let red = saves.map(|red| Change::new(None, Some(Some(red)), None).unwrap());
             assert_eq!(step, Step::saving(red));
         }
+    }
+
+    /// ANN-04 (pure supplement, #1496): a click on the Revert cue reverts
+    /// the focused field and moves no keys; one that comes once they are to
+    /// leave changes nothing and does not keep them.
+    #[test]
+    fn ann_04_a_click_on_the_cue_reverts_the_field() {
+        let stored = values("api", None, "n");
+        let mut editor = Editor::open(id(), Part::Name, &stored);
+        typed(&mut editor, "x", &stored);
+        let cue = Some(Spot::Revert);
+        assert_eq!(editor.pressed(cue, &stored, true), Step::default());
+        assert_eq!(draft(&editor), "api");
+        assert_eq!(editor.focused(), Some(Part::Name));
+        typed(&mut editor, "x", &stored);
+        editor.release(Leave::Session, &stored, true);
+        assert_eq!(editor.pressed(cue, &stored, true), Step::default());
+        assert_eq!(draft(&editor), "apix");
+        let step = editor.saved(&rename(Some("apix")), Ok(()), &stored);
+        assert_eq!(step.leave, Some(Leave::Session));
     }
 
     /// ANN-04 and ANN-06 (pure supplement, #1495): the keys leave once the
@@ -219,9 +242,12 @@ mod tests {
         let step = editor.release(Leave::Session, &stored, false);
         assert_eq!(after(&editor, &step), (None, Some(Leave::Session)));
         let mut editor = Editor::open(id(), Part::Name, &stored);
-        editor.key(Press::Pasted("x".repeat(65).as_bytes()), &stored, true);
         typed(&mut editor, "x", &stored);
-        editor.key(Press::Pasted("x".repeat(65).as_bytes()), &stored, true);
+        let change = editor
+            .release(Leave::Session, &stored, true)
+            .saves
+            .remove(0);
+        editor.saved(&change, Err("refused".to_owned()), &stored);
         assert!(editor.message().is_some());
         let step = editor.release(Leave::Session, &stored, false);
         assert_eq!((step, editor.message()), (Step::default(), None));

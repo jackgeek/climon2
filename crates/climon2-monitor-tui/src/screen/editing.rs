@@ -2,7 +2,7 @@
 //! screen makes room for under the session, and where a click on it lands.
 //! Pure.
 use super::*;
-use crate::annotations::{self, Editor, Layout, Part, Shown};
+use crate::annotations::{self, Editor, Layout, Shown, Spot};
 use climon2_monitor::annotations::Annotations;
 
 /// The open annotations editor, as one frame shows it.
@@ -14,6 +14,8 @@ pub(crate) struct Editing<'a> {
     pub(crate) message: Option<&'a str>,
     /// The edited session's label.
     pub(crate) label: String,
+    /// Whether the Revert cue shows.
+    pub(crate) reverts: bool,
 }
 
 impl Scene<'_> {
@@ -58,10 +60,10 @@ impl Screen {
         layout.map_or(0, |layout| layout.area.height)
     }
 
-    /// The field, and for the picker the swatch, that the last frame drew
-    /// at host cell `(column, row)`, if the editor was drawn there; none
+    /// The field, the swatch or the Revert cue that the last frame drew at
+    /// host cell `(column, row)`, if the editor was drawn there; none
     /// for a cell outside it.
-    pub(crate) fn on_editor(&self, cell: (u16, u16)) -> Option<(Part, Option<usize>)> {
+    pub(crate) fn on_editor(&self, cell: (u16, u16)) -> Option<Spot> {
         self.edited.as_ref()?.at(cell)
     }
 
@@ -79,8 +81,12 @@ impl Screen {
     /// Draws the open editor in its rows, keeping toasts clear of its
     /// focused field, if one is; returns its cursor.
     pub(super) fn editor(&mut self, scene: &Scene<'_>, buffer: &mut Buffer) -> Option<HostCursor> {
-        self.edited = self.editor_layout().filter(|_| scene.editing.is_some());
-        let (editing, layout) = scene.editing.as_ref().zip(self.edited)?;
+        let editing = scene.editing.as_ref();
+        let cue = editing.filter(|editing| editing.reverts);
+        let cells = cue.map(|_| self.revert_cue.width() as u16);
+        let layout = self.editor_layout().filter(|_| editing.is_some());
+        self.edited = layout.map(|layout| cells.map_or(layout, |cells| layout.cued(cells)));
+        let (editing, layout) = editing.zip(self.edited)?;
         let focused = editing.editor.focused();
         self.clear
             .extend(focused.and_then(|part| layout.field(part)));
@@ -88,6 +94,7 @@ impl Screen {
             values: editing.values,
             label: &editing.label,
             message: editing.message,
+            cue: &self.revert_cue,
             theme: scene.theme,
             tint: self.editor_tint(scene.tint),
             track: scene.colours.track(),
@@ -121,9 +128,12 @@ mod tests {
         tests::{id, keymap, model},
     };
     use super::*;
+    use crate::annotations::Part;
     use crate::{drawer::SessionsDrawer, theme::Colours};
+    use climon2_core::keys::{ControlKey, TakeControlKey};
     use climon2_core::{config::tui::Width, protocol::TerminalSize};
     use climon2_monitor::annotations::Color as Colour;
+    use climon2_monitor::command::{Command, ConsumerCommand, Keymap};
     use std::time::Duration;
 
     const ON: Chrome = Chrome {
@@ -165,6 +175,7 @@ mod tests {
             values,
             message,
             label: "Paint".to_owned(),
+            reverts: false,
         });
         let parts = (&session, &*drawer, &[][..]);
         framed_in(screen, parts, instant(), (&Colours::new(None), editing))
@@ -181,6 +192,53 @@ mod tests {
     /// The session's rows, and whether the session frame shows round them.
     fn session(screen: &Screen) -> (u16, bool) {
         (screen.desire().unwrap().rows, screen.top() == Top::Band)
+    }
+
+    /// ANN-02 and ANN-04 (pure supplement, #1496): the Revert cue is drawn,
+    /// and found by a click, only on a frame that has something to revert;
+    /// it names the command's key as it is bound now, and with key hints
+    /// off, or with no key, only the command.
+    #[test]
+    fn ann_02_the_revert_cue_names_the_commands_key() {
+        let revert = Command::Consumer(ConsumerCommand::RevertField);
+        let values = Annotations::default();
+        let editor = Editor::open(id(), Part::Name, &values);
+        let session = model(80, 40, b"x");
+        let prefix = ControlKey::from_byte(0x1d).unwrap();
+        let take = TakeControlKey::from_name("t").unwrap();
+        let unbound = Keymap::with_saved(prefix, take, &[(revert, vec![])]);
+        for (keys, hints, cue) in [
+            (keymap("t"), true, "Ctrl+R: Revert field"),
+            (keymap("t"), false, "Revert field"),
+            (unbound, true, "Revert field"),
+        ] {
+            let size = TerminalSize { cols: 80, rows: 30 };
+            let mut screen = Screen::new(size, &keymap("t"), hints);
+            screen.rehint(&keys);
+            screen.chrome(ON);
+            screen.edits(shown(false, false), instant());
+            let drawer = SessionsDrawer::new(false, Width::Cells(8));
+            for reverts in [true, false] {
+                let editing = Editing {
+                    editor: &editor,
+                    values: &values,
+                    message: None,
+                    label: "Paint".to_owned(),
+                    reverts,
+                };
+                let parts = (&session, &drawer, &[][..]);
+                let editing = (&Colours::new(None), Some(editing));
+                let frame = framed_in(&mut screen, parts, instant(), editing);
+                let heading = text(&frame.buffer, 24);
+                let shown = ["", cue][usize::from(reverts)];
+                let gap = " ".repeat(79 - 20 - shown.len());
+                assert_eq!(heading, format!("  Annotations  Paint{gap}{shown} "));
+                let first = 79 - cue.len() as u16;
+                let spots = [first - 1, first, 78, 79].map(|x| screen.on_editor((x, 24)));
+                let on = reverts.then_some(Spot::Revert);
+                assert_eq!(spots, [None, on, on, None]);
+            }
+        }
     }
 
     /// ANN-01 and CHR-12 (pure supplement, #1493): opening the editor takes
@@ -257,7 +315,7 @@ mod tests {
         assert_eq!(host.0.on_status((12, 12)), Some(None), "the frame");
         assert_eq!(host.0.on_status((12, 13)), None, "the editor");
         let name = host.0.on_editor((14, 15));
-        assert_eq!(name, Some((Part::Name, None)));
+        assert_eq!(name, Some(Spot::Field(Part::Name)));
         assert!(host.0.clear.contains(&Rect::new(14, 15, 24, 1)));
         frame(&mut host, None, None);
         assert_eq!(host.0.on_editor((14, 15)), None);
@@ -294,7 +352,7 @@ mod tests {
         let drawer = host.0.drawer(&host.1).unwrap().area;
         assert_eq!(drawer, Rect::new(0, 1, 5, 14));
         assert_eq!(host.0.session_area(), Rect::new(7, 3, 35, 10));
-        assert_eq!(host.0.on_editor((9, 15)), Some((Part::Name, None)));
+        assert_eq!(host.0.on_editor((9, 15)), Some(Spot::Field(Part::Name)));
         host.0.resize(TerminalSize { cols: 45, rows: 20 });
         frame(&mut host, Some((&editor, &values)), Some("Why"));
         let drawer = host.0.drawer(&host.1).unwrap().area;
@@ -324,6 +382,7 @@ mod tests {
                 values: &values,
                 message: None,
                 label: "Paint".to_owned(),
+                reverts: false,
             };
             let parts = (&session, &host.1, &[][..]);
             let now = instant() + Duration::from_millis(elapsed);
@@ -390,6 +449,7 @@ mod tests {
                     values: &values,
                     message: None,
                     label: "Paint".to_owned(),
+                    reverts: false,
                 }),
             ),
         );

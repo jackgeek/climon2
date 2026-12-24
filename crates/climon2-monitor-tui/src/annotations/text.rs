@@ -26,6 +26,17 @@ impl Text {
         &self.text
     }
 
+    /// The characters before the cursor.
+    pub(super) fn before(&self) -> usize {
+        self.text[..self.at].chars().count()
+    }
+
+    /// Moves the cursor after the first `characters`, or to the end.
+    pub(super) fn go(&mut self, characters: usize) {
+        let before = self.text.chars().take(characters);
+        self.at = before.map(char::len_utf8).sum();
+    }
+
     /// Inserts `text` at the cursor, which moves past it.
     pub(crate) fn insert(&mut self, text: &str) {
         self.text.insert_str(self.at, text);

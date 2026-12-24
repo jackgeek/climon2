@@ -377,8 +377,6 @@ line and the toast jump hint. `tui.show_key_hints` (formerly
 `monitor.show_key_hints`) controls only these hints, the first-run toast and the tips that name a key;
 with it off, buttons keep their names and the cue reads `Revert field`.
 
-Not built yet: the Revert cue ([#1496](https://github.com/jackgeek/climon2/issues/1496)).
-
 ## First run
 
 Instead of the key introduction opening at start-up, a one-off toast says
