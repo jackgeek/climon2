@@ -372,6 +372,13 @@ test("WSIGN-08 a pairing survives its web view's loss and returns in its browser
   // The lost web view was told nothing of it.
   await expect(dialog(page).locator("#pair-code")).toHaveText(code);
 
+  // Closing the dialog now closes it on this page and cancels nothing: the bar flashes.
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(dialog(page)).toBeHidden();
+  await expect(page.locator("#lost")).toHaveClass(/flash/);
+  await passes(clocks, 4_000);
+  await expect(fresh.locator("#pairing-said")).toHaveText(`Waiting for approval in ${starter}`);
+
   // The network is back, and the web view connects again by itself: it
   // gets the dialog as it stands now, with the check number, and may approve.
   await context.setOffline(false);

@@ -76,7 +76,7 @@ type Link = {
   answers: Answers;
   /** The paired browsers, once it told them, and how a pairing that this browser started stands. */
   browsers: readonly Browser[] | undefined;
-  pairing: Invited | null;
+  pairing: Invited | null | undefined;
 };
 
 /** The web view on the page. */
@@ -167,10 +167,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       pasting,
       showing: new Showing(send, screen, pasting, told.lost),
       rows: new Rows(),
-      news: { rows: undefined, selection: undefined, incomplete: null, pairing: false },
+      // The dialog of a pairing stays as it is until this connection says how the pairing stands.
+      news: { rows: undefined, selection: undefined, incomplete: null, pairing: told.pairing },
       answers: new Answers(),
       browsers: undefined,
-      pairing: null,
+      pairing: undefined,
       // The web monitor says it before anything else.
       setup: {
         type: "setup",
@@ -271,6 +272,14 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     }
   };
 
+  /** Shows how the pairing stands that `link` told of, if it told of one: it may be approved and cancelled again. */
+  const invites = ({ pairing }: Link) => {
+    if (pairing !== undefined) {
+      dialog.loses(false);
+      dialog.tells(pairing);
+    }
+  };
+
   /** `link` has told its state, with `preferences`: it is there, and the view shows it. */
   const arrives = (link: Link, preferences: Preferences) => {
     link.loss.arrives();
@@ -284,11 +293,14 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     outage.over();
     Object.assign(told, link.news);
     selects(link);
-    // A pairing that ended meanwhile shows no longer, and one that goes on shows again.
+    // The web monitor tells the paired browsers and the pairing after the
+    // preferences. Until it has, the list is the last that was told, and
+    // the dialog of a pairing asks for nothing.
     browsers.loses(false);
-    dialog.loses(false);
-    browsers.lists(link.browsers ?? []);
-    dialog.tells(link.pairing);
+    if (link.browsers) {
+      browsers.lists(link.browsers);
+    }
+    invites(link);
     if (shown) {
       renew(preferences, link.setup);
     } else {
@@ -353,7 +365,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         link.pairing = message.pairing;
         news.pairing = message.pairing !== null;
         if (link.loss.there) {
-          dialog.tells(message.pairing);
+          invites(link);
         }
         break;
       case "notice":
