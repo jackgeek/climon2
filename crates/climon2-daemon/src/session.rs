@@ -637,6 +637,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.read_pty(now)?;
         self.observe_status();
         self.end_sync(now);
+        self.redraw()?;
         self.start_restorations(now);
         self.deliver(now);
         self.deliver_copies();
@@ -707,10 +708,20 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let Some(delivery) = self.deliveries.get_mut(&id) else {
             return;
         };
-        match delivery.live(&self.vt, live, queued) {
-            Ok(bytes) => self.commit_live(id, bytes),
-            Err(delivery::Overflow) => self.mark_lost(id),
-        }
+        let bytes = delivery.live(&self.vt, live, queued);
+        self.send_output(id, &bytes);
+    }
+
+    /// A controller that fell behind the command's output and has caught
+    /// up is restored again within its control period (ADR 0027).
+    fn redraw(&mut self) -> io::Result<()> {
+        let caught_up = self.controller.filter(|id| {
+            let delivery = self.deliveries.get(id);
+            delivery.is_some_and(|delivery| delivery.caught_up(self.queued(*id)))
+        });
+        caught_up.map_or(Ok(()), |id| {
+            self.react(|control| control.redraw(ConnectionId(id)))
+        })
     }
 
     fn end_sync(&mut self, now: Instant) {
@@ -769,8 +780,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     fn commit(&mut self, id: u64, out: Out) {
         match out {
-            Out::Prefix(bytes) => self.send_output(id, &bytes),
-            Out::Live(bytes) => self.commit_live(id, bytes),
+            Out::Prefix(bytes) | Out::Live(bytes) => self.send_output(id, &bytes),
             Out::RestoreEnd(authority) => self.restored(id, authority),
         }
     }
@@ -778,14 +788,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn restored(&mut self, id: u64, authority: Authority) {
         self.report_restored(id, authority);
         self.control.restored(ConnectionId(id), authority);
-    }
-
-    /// Committed live bytes beyond the live queue limit lose the attachment.
-    fn commit_live(&mut self, id: u64, bytes: Vec<u8>) {
-        if delivery::within_limit(self.queued(id) + bytes.len()).is_err() {
-            return self.mark_lost(id);
-        }
-        self.send_output(id, &bytes);
     }
 
     /// Queued output; a connection lost earlier in this tick has none and accepts nothing,
@@ -902,14 +904,14 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     /// The command's result, once its output drained and nothing it
     /// produced is still held back from a connection: no restoration is in
-    /// progress, with the live output behind it, and no synchronized update
+    /// progress, with the live output behind it, no connection that fell
+    /// behind is still to be restored, and no synchronized update
     /// holds a derived update or a grant's snapshot. Run after this pass's
     /// restorations started, so a grant still waiting is held by an update.
     /// Each hold ends within its own bounds: a restoration completes or its
     /// stalled reader is lost, and the update's latch expires.
     fn delivered(&self, now: Instant) -> Option<CommandResult> {
-        let held = self.vt.sync_pending(now) || self.deliveries.values().any(Delivery::restoring);
-        if held {
+        if self.vt.sync_pending(now) || self.withheld() {
             return None;
         }
         let drained = self.command.drained(now);
@@ -917,6 +919,16 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             crate::timers::kept("final drain", now);
         }
         drained
+    }
+
+    /// Whether output is still held back from a connection. Once the
+    /// session's termination is committed nothing restores one that fell
+    /// behind.
+    fn withheld(&self) -> bool {
+        let redraws = !self.control.terminating();
+        self.deliveries
+            .values()
+            .any(|delivery| delivery.restoring() || (redraws && delivery.behind()))
     }
 
     fn awaiting(&self) -> bool {
