@@ -154,6 +154,7 @@ mod tests {
         let size = TerminalSize { cols: 81, rows: 25 };
         let cases = [
             (Asked::Acquire, Arguments::TakeControl(3)),
+            (Asked::PullClipboard, Arguments::PullClipboard),
             (Asked::Ready(held()), Arguments::Ready(link_held())),
             (
                 Asked::Acknowledge(held()),
