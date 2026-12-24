@@ -9,8 +9,9 @@ use std::{
 };
 
 /// A stand-in for Cargo: journals each call's working folder, arguments and the overlay it
-/// finds there, notes each test run in its target folder, and fails the subcommand
-/// `MUTATION_RUNNER_FAILURE` names.
+/// finds there, notes each test run in its target folder, and fails what
+/// `MUTATION_RUNNER_FAILURE` names: a subcommand, where `test` is a run of tests, or
+/// `build`, a test build in which a crate does not compile.
 const CARGO: &str = r#"
 import json, os, sys
 from pathlib import Path
@@ -24,7 +25,11 @@ call = {
 }
 with open(os.environ["MUTATION_RUNNER_JOURNAL"], "a") as journal:
     journal.write(json.dumps(call) + "\n")
-if arguments[0] == os.environ.get("MUTATION_RUNNER_FAILURE"):
+called = "build" if "--no-run" in arguments else arguments[0]
+if called == os.environ.get("MUTATION_RUNNER_FAILURE"):
+    if called == "build":
+        print("error: could not compile `alpha` (lib) due to 1 previous error", file=sys.stderr)
+        sys.exit(101)
     sys.exit(1)
 if arguments[0] == "test":
     target = Path(arguments[arguments.index("--target-dir") + 1])
@@ -427,9 +432,11 @@ fn the_copy_leaves_out_the_tests_folders_and_a_run_records_how_it_ended() {
     let source = "crates/alpha/src/lib.rs";
     fs::create_dir_all(root.join(source).parent().unwrap()).unwrap();
     fs::write(root.join(source), "original").unwrap();
-    // A build Cargo made, one it failed, and an overlay the runner cannot make sense of.
+    // Tests that pass, a build that does not compile, tests that fail, and an overlay the
+    // runner cannot make sense of.
     for (failure, broken, end) in [
         (None, false, "passed"),
+        (Some("build"), false, "killed build -p alpha exit 101"),
         (Some("test"), false, "killed test -p alpha exit 1"),
         (None, true, "failed RuntimeError"),
     ] {
