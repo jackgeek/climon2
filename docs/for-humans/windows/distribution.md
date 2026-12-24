@@ -65,6 +65,7 @@ platforms, it holds one folder of the same name, which holds:
 install.exe
 c2.exe
 LICENSE
+THIRD-PARTY-LICENSES.txt
 README.md
 <version>\climon2-cli.exe
 <version>\climon2-daemon.exe
@@ -82,6 +83,11 @@ README.md
   session daemon.
 - `install.ps1`, the download script, is stamped with the version and
   published beside the zip. The release's one `SHA256SUMS` lists both.
+- `THIRD-PARTY-LICENSES.txt` holds the licences of the
+  [third-party crates](../distribution.md#third-party-licences) built into the
+  programs. It is a different file from `THIRD-PARTY-NOTICES.txt`, which covers
+  the ConPTY files alone. Like `LICENSE`, it stays in the archive: the installer
+  does not copy it.
 - Debug symbol files (`.pdb`) are not shipped.
 - There are no test fixtures in the archive.
 

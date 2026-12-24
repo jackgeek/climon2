@@ -80,7 +80,9 @@ impl Monitor {
     /// ([`Consumer::view`]). `returning` says what it does about control
     /// of a session its user did not choose.
     pub fn join(&mut self, returning: Returning) -> HolderId {
-        self.holders.join(returning)
+        let holder = self.holders.join(returning);
+        self.toasts.join(holder);
+        holder
     }
 
     /// `holder` is gone: it lets go of its session at once, and shows
@@ -88,6 +90,7 @@ impl Monitor {
     pub fn part(&mut self, holder: HolderId) {
         self.let_go(holder);
         self.holders.part(holder);
+        self.toasts.part(holder);
     }
 
     /// Every holder there is now, in the order they joined.
@@ -127,6 +130,10 @@ pub(super) mod tests {
         pub(in crate::monitor) presence: Cell<Presence>,
         focused: Cell<bool>,
         size: TerminalSize,
+        /// It has room for a toast.
+        pub(in crate::monitor) room: Cell<bool>,
+        /// A toast shown in it covers its session.
+        pub(in crate::monitor) covers: Cell<bool>,
     }
 
     impl OneView {
@@ -135,6 +142,8 @@ pub(super) mod tests {
                 presence: Cell::new(Presence::Viewed),
                 focused: Cell::new(true),
                 size,
+                room: Cell::new(true),
+                covers: Cell::new(false),
             }
         }
     }
@@ -157,19 +166,19 @@ pub(super) mod tests {
         }
 
         fn fits(&self, _: &Toast) -> bool {
-            true
+            self.room.get()
         }
 
         fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-            false
+            self.covers.get()
         }
     }
 
     /// A consumer with two views, and the sole holder's gone.
-    struct Two {
-        monitor: Monitor,
-        holders: [HolderId; 2],
-        views: Views,
+    pub(in crate::monitor) struct Two {
+        pub(in crate::monitor) monitor: Monitor,
+        pub(in crate::monitor) holders: [HolderId; 2],
+        pub(in crate::monitor) views: Views,
         _home: tempfile::TempDir,
     }
 
@@ -223,10 +232,10 @@ pub(super) mod tests {
     }
 
     pub(in crate::monitor) fn now() -> Instant {
-        crate::clipboard::tests::epoch()
+        climon2_platform::clock::epoch()
     }
 
-    fn two(returning: Returning) -> Two {
+    pub(in crate::monitor) fn two(returning: Returning) -> Two {
         let (home, mut monitor) = monitor();
         monitor.part(HolderId::SOLE);
         let holders = [monitor.join(returning), monitor.join(returning)];
@@ -241,7 +250,7 @@ pub(super) mod tests {
     }
 
     impl Two {
-        fn act(&mut self, view: usize, action: Action) -> Vec<Event> {
+        pub(in crate::monitor) fn act(&mut self, view: usize, action: Action) -> Vec<Event> {
             let holder = self.holders[view];
             self.monitor.act_for(holder, action, now(), &self.views)
         }
@@ -258,7 +267,7 @@ pub(super) mod tests {
             self.monitor.selected_for(self.holders[view])
         }
 
-        fn asked(&mut self) -> Vec<(SessionAt, Request)> {
+        pub(in crate::monitor) fn asked(&mut self) -> Vec<(SessionAt, Request)> {
             asked(&mut self.monitor)
         }
 
@@ -289,14 +298,14 @@ pub(super) mod tests {
             held
         }
 
-        fn frame(&mut self) -> Vec<Event> {
+        pub(in crate::monitor) fn frame(&mut self) -> Vec<Event> {
             self.monitor.frame(now(), &self.views);
             self.monitor.painted(&self.views)
         }
 
         /// The two views show Alpha and Beta, controlled in periods 4
         /// and 9, and everything asked for that was taken in.
-        fn showing(&mut self) -> [SessionAt; 2] {
+        pub(in crate::monitor) fn showing(&mut self) -> [SessionAt; 2] {
             let each = [1, 2].map(|last| discovered(&mut self.monitor, last));
             for (view, at) in each.iter().enumerate() {
                 self.chooses(view, at);
