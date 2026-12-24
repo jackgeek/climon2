@@ -588,6 +588,11 @@ The limits must also fit together:
   `payload.clipboard_kib`, and 8 more. So `clipboard_kib` can be at most
   `total_bytes` minus 8, divided by 2392. A `clipboard_kib` your file leaves
   out falls to what a total you set can hold.
+- For `c2 web`, `memory.total_bytes` must also hold one session and one web
+  view at once: 101867983 bytes by default. That grows with
+  `web.limits.show_bytes`, `resources.release_bytes`, `resources.stack_bytes`
+  and `payload.clipboard_kib`. A total your file leaves out rises to hold
+  them. `c2 config set` refuses a smaller one, also if you never run `c2 web`.
 - `queues.progress_bytes` must be less than `event_bytes`, and
   `progress_records` less than `event_records`. This leaves room for normal
   work.

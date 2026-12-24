@@ -517,6 +517,25 @@ seconds for which its session is kept.
   before. The web monitor remembers that in memory for the latest 64 pages. A
   page that it does not know counts as used longest ago.
 
+### Memory for a web view
+
+A web view also needs room in the web monitor's memory
+(`monitor.limits.memory.total_bytes`). All that the web monitor may ever hold
+for it is reserved at its `hello`, before it is told anything
+([Web views in the total](../../behaviour/monitor/operational-limits.md#web-views-in-the-total)).
+Until then the web monitor reads nothing more from it.
+
+- When there is too little, the sessions' history is shortened first, by the
+  monitor's own order.
+- When that is not enough, a web view whose `opened` is `user` or
+  `notification` displaces one, in the order above and with code 4005. It
+  displaces one at most, and only when that makes enough room.
+- Otherwise the new web view is closed with code 4006. So is one whose
+  `opened` is `itself`, which displaces nobody.
+- A lost web view needs no memory in the 15 seconds for which its session is
+  kept. Its page needs room again when it comes back, so it can be closed with
+  code 4006 then.
+
 ### Selection
 
 `view` is what the web view draws in the session's place:
@@ -642,6 +661,10 @@ close code after an accepted upgrade. The close reason text is always empty.
 - 4005 comes to a web view that gave way to another, and to one that connected
   by itself and found [no place](#how-many-web-views). The page keeps what it
   shows, and connects again only when its user asks.
+- 4006 comes to a web view that there was
+  [no memory](#memory-for-a-web-view) for, before it was told anything. The
+  page does as for 4005. It does not say which setting to raise: the web
+  monitor's terminal does.
 - "Not paired" is the one answer to a key the web monitor does not know, a
   signature that does not check and a pairing that was revoked or expired.
 - A refused `Host` or `Origin` is an HTTP status, which a page cannot read. It

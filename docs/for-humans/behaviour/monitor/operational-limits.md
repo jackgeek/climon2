@@ -7,7 +7,9 @@ monitor reports its effective values
 ([#82](https://github.com/jackgeek/climon2/issues/82)). At startup the monitor
 alone also refuses limits that cannot hold one session's mandatory current
 model and recent page
-([#167](https://github.com/jackgeek/climon2/issues/167)). `exec` passes the
+([#167](https://github.com/jackgeek/climon2/issues/167)), and the web monitor
+limits that cannot hold one web view beside it
+([#1384](https://github.com/jackgeek/climon2/issues/1384)). `exec` passes the
 notification assembly limits to the session daemon, which enforces them
 with the release-constant notification text and record bounds
 ([#98](https://github.com/jackgeek/climon2/issues/98)). `exec` also passes
@@ -152,6 +154,17 @@ default; `memory.client_bytes` the model, page and library share,
 the page. Each total is checked before the budgets it contains, so a refusal
 names the limit to raise, with both byte counts. `exec` does not make this
 check: only the monitor has terminal models.
+
+`c2 web` checks, too, that `memory.total_bytes` holds one session and one web
+view at once ([#1384](https://github.com/jackgeek/climon2/issues/1384)): the
+parser, that session's model, page and library share, its client's stack
+(`resources.stack_bytes`), one release (`resources.release_bytes`), the room
+for one clipboard copy, and what a web view reserves
+([Web views in the total](#web-views-in-the-total)). That is 101,867,983 bytes
+by default. A total that the file leaves out rises to hold them. One that it
+sets lower stops `c2 web` at its start, naming the total. `c2 config` makes
+the same check, and `c2 config set` saves no value that fails it. The terminal
+monitor does not make it, as it has no web views.
 
 The check guarantees admission, not restoration. A restoration is staged in a
 second model beside the current one, whose first history chunk never yields
@@ -356,6 +369,37 @@ far above what memory admits.
 
 Admission reserves nothing for a session's terminal model, so this is what the
 limits admit, not a promise that every model fits beside the reservations.
+
+### Web views in the total
+
+The web monitor (`c2 web`) is held to the same `memory.total_bytes`
+([#1384](https://github.com/jackgeek/climon2/issues/1384)). Each connected web
+view reserves in it, at once and whole, the most that the web monitor ever
+holds for it:
+
+| What is held | Bytes |
+|---|---:|
+| One [`show`](../../protocol/web-view/show.md): `web.limits.show_bytes` | 4,194,304 by default |
+| What its session writes behind that | 1,048,576 |
+| One message each way at its socket, with 4,096 bytes of buffer | 139,264 |
+| One paste, until it is whole | 1,048,576 |
+| 16 messages of its page that wait for the monitor | 1,048,576 |
+| The last of each of four state messages | 262,144 |
+| **Together** | **7,741,440** (7.38 MiB) |
+
+- The room is taken before the web view is told anything, and is free once its
+  connection is over or lost. Nothing is held for a lost web view in the 15
+  seconds for which its session is kept, so it reserves nothing then.
+- When a web view finds too little, history yields first, in the order below,
+  as much as is needed. Then a web view gives way or the new one is refused:
+  the web view protocol says [which](../../protocol/web-view/README.md#memory-for-a-web-view).
+  A session's client never gives way.
+- What web views reserve is not there for sessions. A session that no longer
+  fits waits as resource-blocked. Sessions that are connected first leave
+  less for web views, and nothing is kept free for the first web view.
+- While the web monitor makes a `show`, it holds copies of it for a moment.
+  These are not reserved, and neither are the operating system's socket
+  buffers.
 
 The total is an enforceable tracked-allocation/reservation budget, **not a hard
 whole-process resident-memory guarantee**. Report total process memory separately,

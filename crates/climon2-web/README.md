@@ -52,7 +52,7 @@ A start checks these in order, and the first that fails ends it:
    `climon2_core::web` parses them. Anything else is a usage error
    (status 2), before the climon2 home is touched.
 2. **Configuration.** One read of `config.toml`, which checks every table,
-   and the check that the monitor's limits hold one session
+   and the check that the monitor's limits hold one session and one web view
    (`climon2-config`). A mistake stops the start with the registry's
    message. The file is not read again. The flags are put over what was
    read, and a transport that names no installed plugin stops the start
@@ -561,6 +561,9 @@ The parts:
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
 | `src/serve/stopping.rs` | The end of the loop, once a signal stops the web monitor: how long it stays for its web views. See [Stopping](#stopping). |
 | `src/views/seats.rs` | How many web views there may be, and which one gives way. See [At most 16 web views](#at-most-16-web-views). |
+| `src/views/memory.rs` | What becomes of a web view that the monitor's memory has no room for. See [Memory for web views](#memory-for-web-views). |
+| `src/showing/room.rs` | Whether a web view has room in the monitor's memory, between the loop and the library's thread. |
+| `src/library/reserving.rs` | What the web views reserve in the monitor library's account. |
 | `src/views/stopping.rs` | The close with 4002, and the turns of a web view that is waited for. |
 | `src/showing/stopping.rs` | How the library's thread learns that the web monitor stops. From then on it finds no web view gone or away. |
 | `src/views/window.rs` | The acknowledged window's arithmetic: how much a web view was sent and has not said that it drew. |
@@ -1158,7 +1161,7 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most`; and `limits`, one JSON object with the rest of them (`src/limits.rs`): `close_ms_most`, `message_bytes_most`, `notification_hold_seconds_most`, `notification_send_ms_most`, `paired_browsers_most`, `pairing_away_ms_most`, `passkey_challenge_ms_most`, `passkeys_most`, `paste_bytes_most`, `session_grace_ms`, `stop_ms_most`, `unacknowledged_bytes_most` and `unacknowledged_parts_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `web_view_bytes`, what one web view reserves of the monitor's memory, `hello_ms_most`, `ping_ms` and `silence_ms_most`; and `limits`, one JSON object with the rest of them (`src/limits.rs`): `close_ms_most`, `message_bytes_most`, `notification_hold_seconds_most`, `notification_send_ms_most`, `paired_browsers_most`, `pairing_away_ms_most`, `passkey_challenge_ms_most`, `passkeys_most`, `paste_bytes_most`, `session_grace_ms`, `stop_ms_most`, `unacknowledged_bytes_most` and `unacknowledged_parts_most` |
 | `transport reported an address` | `transport`, the plugin's name; `address`, as the web monitor read it; `reads`: `your devices only`, the provider's name as it is shown, or `not known`; `reach`: `gated`, `open` or `not known`. One for each address, after the start record. No shipped build writes it yet: see [Addresses, transports and flags](#addresses-transports-and-flags) |
 | `transport reported what is no address` | `transport`. At the warning level, and it repeats nothing the plugin sent |
 | `web monitor still running` | `hours` |
@@ -1171,6 +1174,7 @@ times of every climon2 log. So far it holds, at the normal level:
 | `policy violation reported` | `browser`, the browser ID of the paired browser whose web view reported it; `directive`, the rule of the content security policy that was broken; `blocked`, the origin that what the browser refused would have come from. See [What a page reports of its policy](#what-a-page-reports-of-its-policy) |
 | `policy violations counted` | `count`: the reports of the last minute that had no record of their own |
 | `web view displaced`, `web view refused: too many are open` | `browser`, the name of its paired browser, and `id`, its browser ID. See [At most 16 web views](#at-most-16-web-views) |
+| `web view displaced: no memory for another`, `web view refused: no memory for it` | The same. See [Memory for web views](#memory-for-web-views) |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -2536,6 +2540,40 @@ What it does not do yet:
 - The limit by memory
   ([#1384](https://github.com/jackgeek/climon2/issues/1384)).
 
+### Memory for web views
+
+What a web view may hold counts against the monitor's memory,
+`monitor.limits.memory.total_bytes`
+([#1384](https://github.com/jackgeek/climon2/issues/1384)). At its `hello` each
+web view reserves all of it, 7,741,440 bytes by default
+([what that is](../../docs/for-humans/behaviour/monitor/operational-limits.md#web-views-in-the-total)).
+The monitor library keeps the one account (`Monitor::reserve`).
+
+| When the memory is short | What happens |
+|---|---|
+| Sessions have history to spare | It is shortened from its oldest rows. |
+| The user opened the new web view, and one fewer would make enough room | One gives way, in the order of [At most 16 web views](#at-most-16-web-views), with 4005. |
+| Anything else | The new one is closed with 4006 before it is told anything. |
+
+The terminal has one line for each, which names the setting to raise:
+
+```text
+c2 web: web view of "Phone" (9ce2277e) closed: no memory for another. Raise monitor.limits.memory.total_bytes.
+c2 web: web view of "Phone" (9ce2277e) refused: no memory for it. Raise monitor.limits.memory.total_bytes.
+```
+
+The page does not name it. It says `The web monitor has no room for another web
+view`, and makes no attempt to connect by itself.
+
+- `c2 web` does not start with a total that cannot hold one session and one web
+  view at once.
+- Sessions that are connected before a web view may leave no room for it:
+  nothing is kept free for the first one.
+- A web view in the 15 seconds after its loss reserves nothing. Its page needs
+  room again, so it can find none.
+- **Retry now** counts as made by the page itself, so nobody gives way to it
+  ([#1387](https://github.com/jackgeek/climon2/issues/1387)).
+
 ### A page has its session back
 
 A page that connects again by itself has its session back if nobody took it
@@ -3838,6 +3876,9 @@ scenario say `supplement` there instead of a layer.
 | WLIM-06 (supplement, #1381): what the `selection` says of a session that is too large; when it is asked for again: at once for a new size or a replaced screen, after 64 turns when it wrote something, never when it wrote nothing, and at once in a new control period | `wlim_06_a_session_that_was_too_large_is_shown_when_it_fits_again`, `wlim_06_a_session_that_was_too_large_is_asked_for_in_a_new_control_period`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be` (`src/library/viewers.rs`) |
 | WLIM-01 Web, on the test's clock, beside a real session: with 16 web views of two paired browsers open, each one more that the user opens displaces one, those that are not visible first and of either kind the one used longest ago; it is closed with 4005 and the others are still answered; the session of one that held it is at once at the web view that held it before, or given up; a page that connects by itself is closed with 4005 and displaces nobody, and one whose own connection still stands is let in; the terminal has one line for each displaced web view and none for the refused one | `wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago` (`climon2-e2e/tests/web_sixteen.rs`) |
 | WLIM-01 (supplement, #1383), in the crate: the order, also for a tapped notification; that a displaced web view has no grace; that a refused one asks nothing; which connections count; the place of a page that is back; what is a use; how many pages are remembered; the record and the line | `wlim_01_one_opened_by_hand_displaces_the_hidden_first_then_the_longest_unused`, `wlim_01_one_that_connects_by_itself_displaces_nobody_and_is_refused`, `wlim_01_only_a_connected_web_view_counts`, `wlim_01_a_page_that_is_back_takes_its_own_place`, `wlim_01_coming_back_by_itself_is_no_use`, `wlim_01_what_a_user_does_is_a_use_and_what_a_page_reports_is_none`, `when_the_latest_64_pages_were_used_is_remembered` (`src/views/seats.rs`), `wlim_01_a_displaced_web_view_is_one_record_and_one_line` (`src/records.rs`) |
+| WLIM-02 Web, beside real sessions: a second web view has the history of a session that ended shortened from its oldest rows, and nobody gives way; the third, which the user opened, has the web view that is not seen closed with 4005; one that connects by itself is closed with 4006 and told nothing, and nobody gives way; what a web view held is free once it is gone; where sessions leave too little and no web view is there, one that the user opened is closed with 4006 and is let in once they ended; the terminal names the setting to raise in each case; a total one byte short of one session and one web view, at the default and the largest `web.limits.show_bytes`, stops `c2 web` with 125 and names the total, and the exact total starts it and shows a session | `wlim_02_history_yields_first_then_a_web_view_then_the_new_one_is_refused`, `wlim_02_with_nobody_to_give_way_one_opened_by_hand_is_refused`, `wlim_02_limits_that_cannot_hold_a_session_and_a_web_view_stop_the_start` (`climon2-e2e/tests/web_memory.rs`) |
+| WLIM-02 Contract: what each connected web view reserves, byte for byte; that one without room asks nothing, is told nothing and is read no further; who gives way, that one does at most and never one without room; the room of a page that is back; that history yields as much as is needed, and that what is refused changes nothing; that a session's client cannot have what is reserved; the least total | `wlim_02_each_connected_web_view_reserves_all_it_may_hold`, `wlim_02_one_with_no_room_is_told_what_it_lacks` (`src/library/reserving.rs`), `wlim_02_a_web_view_without_room_asks_nothing`, `wlim_02_room_is_held_while_the_connection_lasts` (`src/showing/room.rs`), `wlim_02_one_opened_by_hand_displaces_in_the_order_of_the_seats`, `wlim_02_one_web_view_gives_way_for_another_and_no_more`, `wlim_02_one_with_no_room_is_closed_with_4006_and_nobody_gives_way`, `wlim_02_one_that_waits_for_room_does_not_give_way`, `wlim_02_a_web_view_is_served_once_it_has_room`, `wlim_02_a_page_that_is_back_takes_its_own_room` (`src/views/memory.rs`), `wlim_02_what_is_free_is_reserved_to_the_byte`, `wlim_02_history_yields_what_is_needed_and_no_more`, `wlim_02_past_what_history_gives_a_reservation_is_refused` (`climon2-monitor/src/monitor/reserving.rs`), `what_the_consumer_reserved_is_taken_from_admission` (`climon2-monitor/src/supervisor.rs`), `wlim_02_a_web_monitors_total_holds_one_session_and_one_web_view` (`climon2-config/src/lib.rs`) |
+| WLIM-02 (supplement, #1384): that the monitor library refuses to the byte; the record and the line; that a web view lost before it had room is not kept; that a total the file leaves out rises | `wlim_02_the_monitors_memory_is_what_web_views_reserve` (`src/library/stepped.rs`), `wlim_02_what_memory_turned_away_is_one_record_and_one_line_each` (`src/records.rs`), `one_lost_before_it_had_room_is_not_kept` (`src/views/memory.rs`), `an_unset_total_rises_to_hold_a_web_view` (`climon2-config/src/lib.rs`) |
 | WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
 | WLIM-04 and WLOG-03 (supplement, #1351), on the test's clock, through a transport stand-in that connects to the web monitor before anything has come over TLS: a visitor that never begins TLS, one that stops within its handshake, its headers or its body, and one that opened the socket and does not sign in each hold one of the 64 places for 10 seconds at most and not a millisecond less, while a web view at the public address stays; each refusal at the public address is counted once, by its reason; no record names what a visitor sent, and every address in a record is one the web monitor is served at | `visitors_through_a_transport_are_bound_and_counted_as_at_localhost` (`climon2-e2e/tests/web_visitors.rs`) |

@@ -4,7 +4,7 @@
 //! decided beside the monitor library (`library::resuming`). Until that is
 //! known, for one turn of that thread, the loop tells the page nothing of
 //! its state, so that the first it hears is how its session stands.
-use super::{Ask, Exchange, Line, Viewing};
+use super::{Ask, Exchange, Line, Room, Slot, Viewing};
 use crate::{key::PublicKey, pairing::Browser};
 
 /// A page of a paired browser: the web views with which it connects one
@@ -36,10 +36,11 @@ impl Line {
         self.ask(Ask::Returns(session.to_owned()));
     }
 
-    /// Whether its page is back and it is not known yet how its session
-    /// stands.
+    /// Whether it is told nothing of its state yet: it has no room yet, or
+    /// its page is back and it is not known yet how its session stands.
     pub(crate) fn comes(&self) -> bool {
-        self.exchange.with(self.view, |slot| slot.coming) == Some(true)
+        let comes = |slot: &mut Slot| slot.coming || slot.room != Room::Held;
+        self.exchange.with(self.view, comes) == Some(true)
     }
 }
 

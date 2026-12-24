@@ -9,7 +9,7 @@ use super::{
     View, history,
     library::{
         self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Look, Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
+        Look, Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
     },
     opening, reference,
     saving::Saves,
@@ -125,6 +125,10 @@ pub(super) fn refusal(code: Code) -> Refusal {
 
 impl Sessions for Stepped {
     type Holder = HolderId;
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), usize> {
+        self.monitor.reserve(bytes).map_err(|Short(bytes)| bytes)
+    }
 
     fn join(&mut self) -> HolderId {
         self.monitor.join(Returning::Retake)
@@ -533,6 +537,20 @@ pub(super) mod tests {
             stood.stepped.monitor.selected_for(holder).is_some(),
             "the second stays"
         );
+    }
+
+    /// WLIM-02: what the web views may hold is reserved in the monitor's own
+    /// account, which refuses to the byte what it has no room for.
+    #[test]
+    fn wlim_02_the_monitors_memory_is_what_web_views_reserve() {
+        let Stood { mut stepped, .. } = Stood::new();
+        let all = usize::try_from(i64::MAX).unwrap();
+        let most = all - stepped.reserve(all).unwrap_err();
+        assert_eq!(stepped.reserve(most + 1), Err(1));
+        assert_eq!(stepped.reserve(most), Ok(()));
+        let default = climon2_core::config::Limits::default();
+        let total = usize::try_from(default.memory().total_bytes).unwrap();
+        assert!(most < total && most > total / 2, "{most} of {total}");
     }
 
     /// Each web view answers the library for its own holder with what it

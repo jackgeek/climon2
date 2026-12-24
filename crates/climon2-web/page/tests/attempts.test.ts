@@ -418,7 +418,7 @@ test("a page that was signed out makes no attempt, whatever happens", () => {
   }
 });
 
-test("a page that gave way, or found no place, makes no attempt until its user asks for one", () => {
+test.each([4005, 4006])("a page closed with %d, which gave way or found no place or no room, makes no attempt until its user asks for one", (code) => {
   const closed = [
     (one: ReturnType<typeof page>) => one.connects(),
     (one: ReturnType<typeof page>) => one.passes(100),
@@ -431,8 +431,8 @@ test("a page that gave way, or found no place, makes no attempt until its user a
     one.browser.online = true;
     before(one);
     one.shown();
-    one.fails(4005);
-    expect(one.ended).toEqual([1006, 4005]);
+    one.fails(code);
+    expect(one.ended).toEqual([1006, code]);
     expect(one.shown()).toEqual(["waiting"]);
     expect(jest.getTimerCount()).toBe(0);
     one.attempts.wakes();

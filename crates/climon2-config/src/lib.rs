@@ -1,8 +1,9 @@
 //! The checks of `config.toml` that need more than `climon2-core` (#1056):
 //! the monitor's limits must hold one session's terminal model, a link's
-//! least record and its least first credit. The monitor checks its
-//! snapshot here, and `c2 config` makes the same check here, so the CLI
-//! never depends on the monitor library.
+//! least record and its least first credit, and a web monitor's one web view
+//! beside that session. Each monitor checks its snapshot here, and
+//! `c2 config` makes the same checks here, so the CLI never depends on the
+//! monitor library.
 use climon2_core::{
     config::{
         ConfigError, LINK_CREDIT_LEAST, LINK_RECORD_LEAST, MandatoryAllocation, MonitorConfig,
@@ -15,8 +16,9 @@ use climon2_vt::{Geometry, Mandatory, Model, Parser};
 /// at the largest geometry a session can have and an event queue of the
 /// least first credit an Open stream may give, as a remote session's stream
 /// is credited the session's whole event queue (#862), and its record
-/// ceiling is one a link's Hello may state. Limits the file leaves unset
-/// give way to hold them (#970).
+/// ceiling is one a link's Hello may state. The snapshot of a web monitor
+/// (`WebConfig::admitted`) holds one web view beside that session, too.
+/// Limits the file leaves unset give way to hold them (#970).
 pub fn admissible(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
     let rows = config.settings().limits.history_rows();
     let config = config.hold(largest_mandatory_allocation(rows), LINK_CREDIT_LEAST)?;
@@ -61,6 +63,7 @@ fn largest_mandatory_allocation(history_rows: u32) -> MandatoryAllocation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_core::config::web::WebConfig;
 
     fn configured(setting: &str) -> MonitorConfig {
         let text = format!("monitor.limits.{setting}");
@@ -112,5 +115,60 @@ mod tests {
             "{refused}"
         );
         assert!(admissible(configured("memory.client_bytes = 33554432")).is_ok());
+    }
+
+    /// What the web monitor's read of `text` is, once its limits were
+    /// checked.
+    fn web(text: &str) -> Result<WebConfig, ConfigError> {
+        WebConfig::parse(text.as_bytes()).and_then(|config| config.admitted(admissible))
+    }
+
+    /// WLIM-02 (Contract; resolution #1134, item 6): a web monitor's total
+    /// holds one session at its largest and one web view at once: the
+    /// parser, the current model and recent page, the client library's
+    /// share and its stack, the release, the room for one copy, and the web
+    /// view's own reservation. One byte less is refused, naming the total,
+    /// at the default `web.limits.show_bytes` and at its largest. The
+    /// terminal monitor has no web view, and takes either.
+    #[test]
+    fn wlim_02_a_web_monitors_total_holds_one_session_and_one_web_view() {
+        let session = 2_097_152 + 4_850_887 + 12_115_200 + 3_407_872 + 2_097_152;
+        let shared = 67_108_864 + 2_449_416;
+        let beside = 1_048_576 + 2 * (65_536 + 4096) + 1_048_576 + 20 * 65_536;
+        for (setting, show) in [
+            ("", 4_194_304),
+            ("web.limits.show_bytes = 67108864\n", 67_108_864),
+        ] {
+            let least: u64 = session + shared + beside + show;
+            let total =
+                |total: u64| format!("{setting}monitor.limits.memory.total_bytes = {total}\n");
+            assert!(web(&total(least)).is_ok(), "{least}");
+            let refused = web(&total(least - 1)).unwrap_err().to_string();
+            assert_eq!(
+                refused,
+                format!(
+                    "config.toml is invalid: what a 500x200 session and a web view need \
+                     together ({least}) may not exceed monitor.limits.memory.total_bytes ({})",
+                    least - 1
+                )
+            );
+            let monitor = MonitorConfig::parse(total(least - 1).as_bytes()).unwrap();
+            assert!(admissible(monitor).is_ok());
+        }
+    }
+
+    /// WLIM-02, #970: a total that the file leaves unset rises to hold a web
+    /// view beside what the file sets, and holds the session as before.
+    #[test]
+    fn an_unset_total_rises_to_hold_a_web_view() {
+        let release = "monitor.limits.resources.release_bytes";
+        let config = web(&format!("{release} = 600000000\n")).unwrap();
+        let fitted = config.monitor().settings().limits.fitted();
+        let [total] = &fitted[..] else {
+            panic!("{fitted:?}");
+        };
+        assert_eq!(total.path, "monitor.limits.memory.total_bytes");
+        assert_eq!(total.value, 101_867_983 - 67_108_864 + 600_000_000);
+        assert_eq!(total.fits, release);
     }
 }

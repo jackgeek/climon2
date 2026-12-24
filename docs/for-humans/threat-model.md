@@ -657,7 +657,9 @@ use up ever refuses a paired browser.
   so this bound guards against forgotten tabs, not against an adversary.
 - What a session or a relay writes is untrusted, so what the web monitor holds
   for one web view has a fixed size however much a session writes. A screen
-  too large for that size is not shown in the web view.
+  too large for that size is not shown in the web view. All of it is reserved
+  in the web monitor's memory limit when the web view connects, and a web view
+  that does not fit is refused.
 - A slow browser is never disconnected for being slow, and never slows a
   session or another web view.
 - A web view whose connection is lost keeps its session for 15 seconds, and

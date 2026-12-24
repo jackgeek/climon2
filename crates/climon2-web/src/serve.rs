@@ -228,7 +228,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let displaced = hall.views.displaced();
     displaced
         .iter()
-        .for_each(|displaced| records.displaced(now, displaced));
+        .for_each(|(browser, why)| records.displaced(now, browser, *why));
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
@@ -1003,6 +1003,8 @@ pub(crate) mod tests {
     /// One turn of the loop, as it runs: its own wait, then what is due.
     pub(super) fn turn_of(hall: &mut Hall<'_>) {
         timed(hall, &mut Turns::default(), &mut unread(START)).unwrap();
+        // In place of the library's thread.
+        hall.board.lines().grants(|_| crate::showing::Room::Held);
     }
 
     /// Everything that has arrived on `stream`, which does not wait.
@@ -1554,6 +1556,7 @@ pub(crate) mod tests {
         fn recorded_turn_at(hall: &mut Hall<'_>, now: Now, records: &mut Records) {
             let nothing = vec![false; hall.listeners.len() + hall.views.len()];
             turn(hall, &nothing, now, records).unwrap();
+            hall.board.lines().grants(|_| crate::showing::Room::Held);
         }
 
         /// A web view of `paired` that signed in at `now`: the browser's end.

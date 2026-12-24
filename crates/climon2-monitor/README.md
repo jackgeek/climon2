@@ -1082,6 +1082,19 @@ refused whole (`Refused::NoRoom`), never cut to fit. `snapshot.rs` is
 pure; `monitor/snapshotting.rs` finds the view and the room. How many a
 consumer takes at once is the consumer's to bound.
 
+## What a consumer reserves (#1384)
+
+`Monitor::reserve(bytes)` counts buffers of the consumer's own in
+`memory.total_bytes`: `c2 web` reserves there what its web views may hold. It
+is one number, which takes the place of the one before, and it is taken from
+what sessions' clients, history and snapshots may have. When more is asked for
+than is free, history yields first, by the pressure policy's own order, and
+only as much as is needed. If that is not enough the number stays as it was
+and `Short` says how many bytes are missing. Fewer than before are always
+granted. A consumer that never calls it, as the terminal monitor, reserves
+nothing. `monitor/reserving.rs` decides, and the supervisor's admission reads
+the number.
+
 ## Toasts and bell (#115)
 
 `toast.rs` and `src/toast/` are pure; the monitor feeds them what the registry

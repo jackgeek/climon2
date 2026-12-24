@@ -143,6 +143,12 @@ pub(super) trait Sessions {
     /// One holder of the library's.
     type Holder: Copy + Eq;
 
+    /// The web views may hold `bytes` of the monitor's memory from now on,
+    /// in place of what was reserved for them before. When that is more
+    /// than there is, once history has yielded, what was reserved stays,
+    /// and the error is by how many bytes it falls short.
+    fn reserve(&mut self, bytes: usize) -> Result<(), usize>;
+
     /// A new holder, which selected nothing.
     fn join(&mut self) -> Self::Holder;
 
@@ -712,7 +718,7 @@ impl<H> Viewer<H> {
 #[derive(Debug)]
 pub(super) struct Viewers<H> {
     /// The most bytes of one restoration.
-    budget: usize,
+    pub(super) budget: usize,
     pub(super) views: BTreeMap<Viewing, Viewer<H>>,
     /// The pages whose web views are gone (`resuming`).
     pub(super) gone: Gone<H>,
@@ -728,12 +734,14 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
-    /// One turn of the library's thread: does what the web views asked on
+    /// One turn of the library's thread: finds room for the web views that
+    /// are new (`reserving`), does what the web views asked on
     /// `exchange`, steps the monitor, and leaves there what each web view
     /// is told and draws. A web view that has no picture of its session
     /// any more lets go of it before anyone hears what the sessions said
     /// ([`Self::releases`]).
     pub(super) fn turn<S: Sessions<Holder = H>>(&mut self, sessions: &mut S, exchange: &Exchange) {
+        self.reserves(sessions, exchange);
         for asked in exchange.asked() {
             self.asked(asked, sessions, exchange);
         }
@@ -1110,6 +1118,10 @@ pub(super) mod tests {
     /// The monitor library, as a test plays it.
     #[derive(Default)]
     pub(in crate::library) struct Played {
+        /// What is reserved for the web views, and the most that may be.
+        /// None is no bound.
+        pub(in crate::library) reserved: usize,
+        pub(in crate::library) most: Option<usize>,
         pub(in crate::library) joined: u32,
         /// Everything that was asked of it, in order.
         pub(in crate::library) log: Vec<String>,
@@ -1161,6 +1173,17 @@ pub(super) mod tests {
 
     impl Sessions for Played {
         type Holder = u32;
+
+        fn reserve(&mut self, bytes: usize) -> Result<(), usize> {
+            let most = self.most.unwrap_or(usize::MAX).max(self.reserved);
+            match bytes.saturating_sub(most) {
+                0 => {
+                    self.reserved = bytes;
+                    Ok(())
+                }
+                _ => Err(bytes - self.most.unwrap_or_default()),
+            }
+        }
 
         fn join(&mut self) -> u32 {
             self.joined += 1;

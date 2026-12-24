@@ -43,6 +43,7 @@ mod grace;
 mod history;
 mod leaving;
 mod opening;
+mod reserving;
 mod resuming;
 mod saving;
 mod shared;

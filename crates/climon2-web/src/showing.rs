@@ -28,12 +28,14 @@ use std::{
 
 mod away;
 mod coming;
+mod room;
 mod stopping;
 mod waiting;
 
 pub(crate) use coming::Page;
 #[cfg(test)]
 pub(crate) use coming::tests as coming_tests;
+pub(crate) use room::Room;
 
 /// The `selection` of a web view that shows no session.
 pub(crate) const NO_SELECTION: &str = "{\"type\":\"selection\",\"session\":null,\"view\":\"none\",\
@@ -232,6 +234,8 @@ struct Slot {
     asks: VecDeque<Ask>,
     /// Its connection is over.
     gone: bool,
+    /// Whether it has room in the monitor's memory (`room`).
+    room: Room,
     /// Its connection was lost, and it is kept for a while (`away`).
     away: bool,
     /// Its page is back, and how its session stands is not known yet
@@ -259,6 +263,7 @@ impl Slot {
         Self {
             asks: VecDeque::from([Ask::Report(report)]),
             gone: false,
+            room: Room::Wanted,
             away: false,
             coming: false,
             selection: NO_SELECTION.to_owned(),
@@ -351,8 +356,9 @@ impl Exchange {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The line of a web view that said `hello` and reports `report`.
-    pub(crate) fn line(&self, report: Report) -> Line {
+    /// The line of a web view that said `hello` and reports `report`. It
+    /// wants room.
+    pub(crate) fn opens(&self, report: Report) -> Line {
         let mut slots = self.slots();
         let view = Viewing(slots.next);
         slots.next += 1;
@@ -373,7 +379,7 @@ impl Exchange {
 impl Exchange {
     /// What each web view asked since the last call, in the order they
     /// said `hello`. One whose connection is over is named for the last
-    /// time.
+    /// time. One that has no room yet is not named.
     pub(crate) fn asked(&self) -> Vec<Asked> {
         let mut slots = self.slots();
         let lasts = !slots.stopping;
@@ -383,7 +389,9 @@ impl Exchange {
             gone: slot.gone && lasts,
             away: slot.away && lasts,
         };
-        let asked = slots.slots.iter_mut().map(asked).collect();
+        let served = slots.slots.iter_mut();
+        let served = served.filter(|(_, slot)| slot.room == Room::Held);
+        let asked = served.map(asked).collect();
         slots.slots.retain(|_, slot| !slot.gone);
         asked
     }

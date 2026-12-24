@@ -20,7 +20,10 @@
 //! turn. Past the bound the oldest grace ends early: the session is
 //! yielded, or goes to another web view, sooner than it would.
 use super::{MOST, Member, Stage, View};
-use crate::{browsers::Paired, showing::Line};
+use crate::{
+    browsers::Paired,
+    showing::{Line, Room},
+};
 use std::{collections::VecDeque, time::Duration};
 
 /// How long the line of a web view is kept after its connection was lost.
@@ -46,7 +49,9 @@ impl Lingering {
     /// The connection of `view` is over at `now`. One that said `hello`
     /// and was not closed by the web monitor has its line kept from now
     /// on, and is away. Any other has none: its line went when its socket
-    /// was closed, or its page is back on another connection.
+    /// was closed, or its page is back on another connection. One that had
+    /// no room in the monitor's memory yet has none either: nothing was
+    /// done for it.
     pub(super) fn lost(&mut self, view: View, now: Duration) {
         let View { stage, browser, .. } = view;
         let Stage::Open(open) = stage else {
@@ -54,7 +59,7 @@ impl Lingering {
         };
         let Member { paired, .. } = browser;
         let line = open.shows.into_line();
-        if !line.kept() {
+        if !line.kept() || line.room() != Room::Held {
             return;
         }
         line.lingers();

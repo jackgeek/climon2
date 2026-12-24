@@ -17,7 +17,7 @@ mod support;
 
 use climon2_test_term::{
     browser_pairing::Browser,
-    browser_signin::{CLOSE, Heard},
+    browser_signin::Heard,
     give_up,
     web::{WebClock, WebMonitor},
 };
@@ -27,43 +27,13 @@ use support::{
     Package,
     library::archive,
     remote::{VIEWED_ELSEWHERE, finish, sessions_until, watched},
-    view::{Page, gets},
+    view::{Page, closed, connects, gets},
     web::{pair, stopped_clock},
 };
 
 /// The size of the pages, and what a [`watched`] session shows at it.
 const SIZE: (u16, u16) = (120, 40);
 const AT_SIZE: &str = "SIZE 40 120";
-
-/// The page `number` of `browser`, which connects as `opened` says after it
-/// showed `session`.
-fn connects(browser: &Browser, opened: &str, number: usize, session: Option<&str>) -> Page {
-    let hello = json!({
-        "type": "hello", "opened": opened, "page": format!("{number:032x}"),
-        "session": session, "notification": null,
-        "report": {
-            "visible": true, "focused": true, "presence": "viewed",
-            "size": { "columns": SIZE.0, "rows": SIZE.1 }, "scrolled": false,
-            "highlighted": null,
-        },
-    });
-    Page::with(browser.view_saying(&hello.to_string()))
-}
-
-/// Reads whatever `page` was told before the web monitor closed it, and
-/// gives the code it was closed with. The connection ends after that.
-fn closed(page: &mut Page) -> u16 {
-    loop {
-        let Heard::Frame(frame) = page.view.hear() else {
-            panic!("the connection ended with no close frame");
-        };
-        if frame.kind == CLOSE {
-            let _ = page.view.send(CLOSE, &frame.payload);
-            assert_eq!(page.view.hear(), Heard::Ended, "after the close");
-            return frame.close_code().expect("a code and no reason");
-        }
-    }
-}
 
 /// `page` says that it cannot be seen.
 fn hides(page: &mut Page) {
@@ -98,7 +68,7 @@ impl Views {
             16.. => &self.desk,
             _ => [&self.phone, &self.laptop][number % 2],
         };
-        let mut page = connects(browser, "user", number, None);
+        let mut page = connects(browser, "user", number, None, SIZE);
         page.caught_up();
         self.open.push((number, page));
     }
@@ -185,7 +155,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
     views.displaced(3);
 
     // A page that connects by itself.
-    let mut itself = connects(&views.laptop, "itself", 99, Some(&alpha));
+    let mut itself = connects(&views.laptop, "itself", 99, Some(&alpha), SIZE);
     assert_eq!(closed(&mut itself), 4005);
     views.all_there();
 
@@ -209,7 +179,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
     // 4 connects again by itself while its own connection stands, which
     // ends then. It takes nobody's place, and is as long unused as it was.
     let session = |page: &Page| page.selection["session"].clone();
-    let mut page = connects(&views.phone, "itself", 4, None);
+    let mut page = connects(&views.phone, "itself", 4, None, SIZE);
     page.caught_up();
     assert_eq!(session(&page), Value::Null);
     while views.page(4).view.hear() != Heard::Ended {}

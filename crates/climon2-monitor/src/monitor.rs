@@ -230,6 +230,7 @@ mod linking;
 mod listing;
 mod presenting;
 mod reading;
+mod reserving;
 mod sharing;
 mod showing;
 mod snapshotting;
@@ -238,6 +239,7 @@ mod toasting;
 
 use holder::Holders;
 pub use holder::{HolderId, Returning};
+pub use reserving::Short;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
 /// and the toasts.
@@ -726,20 +728,25 @@ impl Monitor {
     /// pressure order ([`pressure::order`]). No cache ever gives up the
     /// chunk holding its newest page.
     fn relieve(&mut self) {
+        self.relieve_beside(0);
+    }
+
+    /// [`Self::relieve`], with `more` bytes taken of `total_bytes`.
+    fn relieve_beside(&mut self, more: usize) {
         let budgets = pressure::Budgets {
             per_session: within(self.memory.history_bytes_per_session),
             histories: within(self.memory.history_bytes_total),
             total: within(self.memory.total_bytes),
         };
         let caches = self.caches();
-        let unmodelled = self.unmodelled();
+        let unmodelled = self.unmodelled().saturating_add(more);
         pressure::relieve(&mut self.terminals, &caches, unmodelled, budgets);
     }
 
     /// What the monitor tracks of `memory.total_bytes` beside the models:
     /// the one parser, every unapplied report, every admitted reservation
-    /// (#120), the room for one pulled copy (#1273) and the snapshots its
-    /// consumer holds (#1318).
+    /// (#120), the room for one pulled copy (#1273), the snapshots its
+    /// consumer holds (#1318) and what its consumer reserved (#1384).
     fn unmodelled(&self) -> usize {
         let reserved = within(self.supervisor.reserved());
         let backlog = self.supervisor.backlog();
@@ -749,6 +756,7 @@ impl Monitor {
             reserved,
             self.copy_allowance,
             self.snapshots.bytes(),
+            within(self.supervisor.consumers()),
         ]
         .into_iter()
         .sum()
@@ -977,6 +985,7 @@ fn context(
         first: first_identifiers(),
         admission: limits.admission(),
         outside: crate::startup::OUTSIDE.bytes,
+        consumer: Arc::default(),
         links,
         relays,
         clock,

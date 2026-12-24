@@ -76,6 +76,9 @@ From then on it sends one of them again only when it changes.
 - With [16 web views](README.md#how-many-web-views) connected, one whose
   `opened` is `itself` is closed with code 4005, and nothing of its `hello` is
   acted on. Any other displaces one.
+- With no [memory](README.md#memory-for-a-web-view) for the web view it is
+  closed with code 4006 in place of the answers, and nothing of its `hello` is
+  acted on.
 - With no session to go to, the first `selection` stays, whose `session` is
   null, and no error is sent. The page then shows its sessions list.
 

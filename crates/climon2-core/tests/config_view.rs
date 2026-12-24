@@ -806,6 +806,36 @@ fn json_holds_every_field_in_registry_order() {
     );
 }
 
+/// #1384: a total that rises only for what a web view needs is shown as the
+/// web monitor has it. One that the monitor's own check raises already is
+/// shown once.
+#[test]
+fn a_total_raised_for_a_web_view_is_shown_once() {
+    const TOTAL: &str = "monitor.limits.memory.total_bytes";
+    for (set, value, by) in [
+        (
+            "monitor.limits.resources.release_bytes",
+            600_000_000_u64,
+            634_759_119,
+        ),
+        (
+            "monitor.limits.memory.client_bytes",
+            1_000_000_000,
+            1_000_000_000,
+        ),
+    ] {
+        let (object, _) = json_of(Shown::Every, None, Some(&format!("{set} = {value}\n")));
+        let total = setting(&object, TOTAL);
+        assert_eq!(
+            [&total["from"], &total["fitted_to"], &total["value"]],
+            [&json!("fitted"), &json!(set), &json!(by)]
+        );
+        let text = every(&format!("{set} = {value}\n"));
+        let line = format!("# In use: {by}, to fit {set}.");
+        assert_eq!(text.matches(&line).count(), 1, "{text}");
+    }
+}
+
 #[test]
 fn json_matches_the_text_view_of_the_same_file() {
     let (object, _) = json_of(Shown::Every, None, Some(MIXED));
