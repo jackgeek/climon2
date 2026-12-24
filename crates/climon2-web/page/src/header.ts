@@ -43,13 +43,13 @@ function worded(selection: Selection | undefined): string {
   return CONTROL[String(selection?.control)] ?? "";
 }
 
-/** What the web view draws with the web monitor's words in the session's place. */
-const INSTEAD = ["placeholder", "too_large"];
+/** What the web view draws with the web monitor's words in the session's place or over it. */
+const INSTEAD = ["placeholder", "too_large", "history"];
 
 /**
  * What is wrong with the session of `selection`, if something is. What is
  * said in the place of a session is said there: that it is shown elsewhere,
- * with which nothing is wrong, or that it is too large.
+ * with which nothing is wrong, that it is too large, or what its history is of.
  */
 function wrong(selection: Selection | undefined): string | null | undefined {
   return INSTEAD.includes(String(selection?.view)) ? null : selection?.message;

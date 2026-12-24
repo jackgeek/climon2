@@ -26,6 +26,7 @@ import { forget, removed } from "./foreign";
 import { Layout } from "./layout";
 import { Once, scanned } from "./link";
 import { HistoryView } from "./history";
+import { HistoryPane } from "./history-pane";
 import { type Preferences, type Size, hello } from "./messages";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
@@ -92,7 +93,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
       says();
     },
   });
-  const history = new HistoryView(element("terminal"), emulator);
+  const pane = new HistoryPane(element("terminal"), emulator);
+  const history = new HistoryView(element("terminal"), emulator, pane);
   const said = new Said(element("said"));
   const pasting = new Pasting(send, () => requests.number(), (text) => said.say(text));
   const showing = new Showing(send, emulator, pasting);
@@ -131,6 +133,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           told.selection = message;
           emulator.reading.omits(message.older_omitted);
           showing.told(message);
+          pane.told(message);
           break;
         case "show":
           showing.told(message);
@@ -190,6 +193,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     heard.abort();
     settled.stop();
     history.close();
+    pane.close();
     said.clear();
     close();
     shown?.view.close();

@@ -531,6 +531,18 @@ mod tests {
         assert_eq!(said(&shown.line), expected);
     }
 
+    /// Only history is read on: a live session that is chosen again begins
+    /// anew, and what is typed on the picture before is dropped, also while
+    /// there is no new one yet.
+    #[test]
+    fn a_live_session_that_is_chosen_again_begins_anew() {
+        let mut shown = Shown::painted();
+        shown.played.restores.remove(&1);
+        assert_eq!(shown.asks([select(SESSION)])[0], "select 1 0b7c");
+        assert_eq!(shown.asks([keys(1, "a")]), [""; 0]);
+        assert_eq!(shown.presence(), Presence::Covered);
+    }
+
     /// WSEL-08: once the session is connected again nothing of its history
     /// is sent any more. The web view that has it back is sent a `show` of
     /// the live session once this web monitor controls it. One that only

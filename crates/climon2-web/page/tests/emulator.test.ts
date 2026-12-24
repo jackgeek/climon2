@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Emulator, FONT, FONT_SIZE } from "../src/emulator";
+import { KEYS } from "../src/typed";
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -342,4 +343,21 @@ test("what passes the browser filter never has the emulator read a string", () =
       expect([line, at, read.has(parser.currentState)]).toEqual([line, at, false]);
     }
   }
+});
+
+test("a frozen picture keeps the user's place, and takes nothing typed or pasted", () => {
+  const { emulator, terminal, begins, draws, rows, said } = started();
+  begins(10, 2);
+  draws("one\r\ntwo\r\nthree\r\nfour");
+  emulator.freeze(true);
+  emulator.reading.by(-1);
+  said();
+  terminal.input("k");
+  emulator.pastes("text");
+  expect(said()).toEqual([]);
+  expect(rows()).toEqual(["two", "three"]);
+  emulator.freeze(false);
+  terminal.input("k");
+  emulator.pastes("text");
+  expect(said()).toEqual([false, [KEYS, "k"], ["pasted", "text"]]);
 });
