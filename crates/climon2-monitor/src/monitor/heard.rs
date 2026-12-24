@@ -629,7 +629,7 @@ mod tests {
             advertises(&mut monitor);
             says(&mut monitor, 1, yielding());
             opens(&mut monitor, 1);
-            monitor.choose(holder, &remote(1));
+            monitor.choose(holder, &remote(1), now());
             granted(&mut monitor, 1);
             if behind {
                 says(&mut monitor, 1, ClientEvent::FellBehind);
