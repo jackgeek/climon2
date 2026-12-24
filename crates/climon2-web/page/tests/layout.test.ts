@@ -27,6 +27,18 @@ function layout(chosen: Partial<Preferences> = {}, wide = true, touch = false) {
   };
 }
 
+test("until the page says otherwise the layout is the wide one, without a key row", () => {
+  const { shown, home } = new Layout(choices().choices);
+  expect([shown.header, shown.strip, shown.keyRow, home]).toEqual([true, false, false, "session"]);
+});
+
+test("a sheet that was opened in the phone layout gives the keyboard back to the session in the wide one", () => {
+  const { mine } = layout({}, false);
+  mine.sessions(false);
+  mine.arranged(true, false);
+  expect(mine.close()).toBe("session");
+});
+
 test("Open sessions drawer opens it, moves the keyboard in, and closes it", () => {
   const { mine, shows, asked } = layout({ sidebar: "closed" });
   expect(mine.sessions(false)).toBe("sidebar");
@@ -154,10 +166,10 @@ test("the panels of one sheet are its tabs", () => {
   expect(mine.panel).toBeUndefined();
 });
 
-test("a session that is chosen gets the keyboard, but not from a panel on a touch device", () => {
+test("a session that is chosen gets the keyboard, but not on a touch device", () => {
   for (const touch of [false, true]) {
     const { mine } = layout({}, true, touch);
-    expect(mine.chose()).toBe("session");
+    expect(mine.chose()).toBe(touch ? "rest" : "session");
     mine.open("sessions", true);
     expect(mine.chose()).toBe(touch ? "rest" : "session");
     expect(mine.panel).toBeUndefined();
@@ -187,11 +199,9 @@ test("each layout has its parts, and touch alone adds the key row", () => {
 test("crossing the threshold keeps the panel and chooses nothing", () => {
   const { mine, asked } = layout({ sidebar: "collapsed" });
   mine.open("sessions", false);
-  expect(mine.arranged(true, false)).toBe(false);
-  expect(mine.arranged(false, false)).toBe(true);
+  mine.arranged(false, false);
   expect(mine.panel).toBe("sessions");
-  expect(mine.arranged(false, true)).toBe(false);
-  expect(mine.arranged(true, true)).toBe(true);
+  mine.arranged(true, true);
   expect(mine.panel).toBe("sessions");
   expect(mine.sidebar).toBe("collapsed");
   expect(asked()).toEqual([]);

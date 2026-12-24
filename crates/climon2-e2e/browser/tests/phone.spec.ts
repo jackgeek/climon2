@@ -149,6 +149,10 @@ test("WUI-01: a finger as the first pointer adds the key row, whatever the width
   expect(await takesText(page)).toBe(false);
   await page.locator("#close-list").click();
   expect(await takesText(page)).toBe(false);
+  // Nor does the choice of a session in the sidebar.
+  await tapsSession(page, touch);
+  await touch.taps(await middle(page, "#sessions li:first-child button[data-session]"));
+  await expect(page.locator("#key-sessions")).toBeFocused();
   await touch.primary(false);
   expect(await parts(page)).toEqual(["sidebar", "header"]);
 });

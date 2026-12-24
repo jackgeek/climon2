@@ -25,8 +25,12 @@ export class Swipe {
     }
     this.from = undefined;
     const across = x - from.x;
-    if (Math.abs(across) >= Math.max(LEAST, 2 * Math.abs(y - from.y))) {
-      this.goes(across < 0 ? 1 : -1);
+    const least = Math.max(LEAST, 2 * Math.abs(y - from.y));
+    if (-across >= least) {
+      this.goes(1);
+    }
+    if (across >= least) {
+      this.goes(-1);
     }
   }
 

@@ -88,12 +88,10 @@ export class Layout {
     return this.touch ? "rest" : "session";
   }
 
-  /** The page is `wide` or not, on a `touch` device or not. Whether it has another layout now. */
-  arranged(wide: boolean, touch: boolean): boolean {
-    const changed = wide !== this.wide;
+  /** The page is `wide` or not, on a `touch` device or not. */
+  arranged(wide: boolean, touch: boolean): void {
     this.wide = wide;
     this.touch = touch;
-    return changed;
   }
 
   /** The width of the expanded sidebar on a page `room` wide. */
@@ -156,7 +154,8 @@ export class Layout {
 
   /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
   chose(): Place {
-    return this.panels.close() ? this.home : "session";
+    this.panels.close();
+    return this.home;
   }
 
   /** The user drags the sidebar's edge, which is at `width` now. */
