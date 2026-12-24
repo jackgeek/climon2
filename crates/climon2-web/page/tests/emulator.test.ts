@@ -238,7 +238,7 @@ test("nothing a program asks is answered, whatever sequence it asks with", () =>
 });
 
 test("what passes the browser filter never has the emulator read a string", () => {
-  // crates/climon2-web/src/filtered.rs writes the file from what the filter
+  // crates/climon2-web/src/filter.rs writes the file from what the filter
   // passes, and fails when the two differ.
   const passed = readFileSync(`${import.meta.dir}/filtered.txt`, "utf8").trim().split("\n");
   expect(passed.length).toBeGreaterThan(100);
