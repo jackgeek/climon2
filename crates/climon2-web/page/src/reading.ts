@@ -27,6 +27,8 @@ export class Reading {
   private omitted = false;
   /** The program cleared its history since: there is no older one any more. */
   private cleared = false;
+  /** The user is being brought back to the rows they read, and is nowhere until then. */
+  private moving = false;
   /** Nothing of the picture is drawn yet: history may still come. */
   private blank = true;
 
@@ -64,6 +66,24 @@ export class Reading {
     if (this.normal) {
       this.terminal.scrollLines(rows);
     }
+  }
+
+  /**
+   * Does `change`, which gives the rows another height, and leaves the user
+   * on the rows they read. xterm.js holds the place by its distance from the
+   * first row, in pixels, and works it out anew only as it scrolls. So the
+   * user goes to the newest row before, and by the first row back after.
+   */
+  keeps(change: () => void): void {
+    const { viewportY } = this.terminal.buffer.active;
+    this.moving = true;
+    this.terminal.scrollToBottom();
+    change();
+    // Further than any distance that is left of the old height.
+    this.terminal.scrollLines(-Number.MAX_SAFE_INTEGER);
+    this.terminal.scrollToLine(viewportY);
+    this.moving = false;
+    this.says();
   }
 
   /** Shows the newest output again. */
@@ -123,7 +143,7 @@ export class Reading {
   /** Says where the user reads, when that changed. */
   private says(): void {
     const { back, older } = this.place;
-    if (back !== this.told.back || older !== this.told.older) {
+    if (!this.moving && (back !== this.told.back || older !== this.told.older)) {
       this.told = { back, older };
       this.tell(this.told);
     }

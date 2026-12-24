@@ -1533,9 +1533,9 @@ it, and typing over the alternate screen. The commands of
 What it does not do yet:
 
 - A new `show` begins at the newest output. So a user who is scrolled back
-  loses the place when the session takes another size, and when the page falls
-  so far behind the output that the web monitor sends the session anew. The
-  protocol does not say which rows of the new picture are those of the old.
+  loses the place when the session takes another size, for another text size
+  too, and when the page falls so far behind the output that the web monitor
+  sends the session anew. The protocol does not say which rows of the new picture are those of the old.
 - The rows stop when the finger does, and do not glide on.
 - What the page says of older history lies over the end of the last rows. With
   none of the history in the page it stays there until the session has a row
@@ -1564,6 +1564,9 @@ What it promises:
 - **Nothing is typed into it.** Every other key is the browser's, so a
   selection is copied with the browser's own copy. A mouse drag selects,
   whatever the program had asked of the mouse.
+- **Another [text size](#the-size-of-the-text) keeps its cells.** It has as
+  many columns and rows as before. A user at the newest row stays there, and
+  one who reads back keeps the row at the top and the column at the left.
 - **It takes no room.** The banner and the panning change nothing of the size
   that the page reports.
 - **It is the same on a phone.** The banner wraps, the history is above the
@@ -1573,8 +1576,7 @@ What it promises:
 `page/src/retained.ts` decides what the banner says and what a key does, and
 `page/src/history-pane.ts` draws it.
 
-What it does not do yet: the font size
-([#1349](https://github.com/jackgeek/climon2/issues/1349)), the copy panel
+What it does not do yet: the copy panel
 ([#1380](https://github.com/jackgeek/climon2/issues/1380)), and what the page
 says of a session of which nothing was kept
 ([#1374](https://github.com/jackgeek/climon2/issues/1374)).
@@ -1650,7 +1652,7 @@ straight to the session.
 | Part | What it shows and does |
 |---|---|
 | Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds two buttons: the first opens the sheet, and the one at the far right opens [Settings](#settings). |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [size of the text](#the-size-of-the-text) and for [Settings](#settings). |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
 Without a key row the strip has the button that opens the sheet. With one the
@@ -1695,6 +1697,41 @@ What it does not do yet:
   shows it.
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
+
+### The size of the text
+
+Two buttons, Smaller font and Larger font, change the size of the session's
+text by one pixel, from 8 to 40 CSS pixels
+([#1349](https://github.com/jackgeek/climon2/issues/1349)). No other text of the page
+changes.
+
+- **Each layout has its own size**: 13 pixels in the wide layout and 12 in the
+  phone layout, unless changed. The two are
+  [web view preferences](#preferences), so every open web view in the same
+  layout changes at once, and a reload keeps them.
+- **The buttons** are in the toolbar of the wide layout, and in the key row of
+  a touch device before Settings. The key row has only those that the
+  preference `key_row` names. `Tab` reaches both, and `Enter` or the space bar
+  presses them. After a click or a tap the session keeps the keyboard.
+- **At 8 and at 40 pixels** the button that would go further is dimmed and
+  does nothing. It can still have the keyboard, so nobody who presses it is
+  thrown off it.
+- **The session is resized once.** Another size of the text gives the session
+  room for another number of cells. The page reports it when it has settled,
+  as for [any change of the room](#the-wide-layout), so several presses in a
+  row are one change. Only the web view that holds the session resizes it.
+
+`page/src/layout.ts` decides the size. `Reading.keeps` in `page/src/reading.ts`
+keeps the user on their rows, because xterm.js holds the place in pixels of the
+old size until it next scrolls.
+
+What it does not do yet:
+
+- A narrow window without a touch screen has no key row, and so no button for
+  the size. The command for it comes with the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+- The font buttons have a fixed place in the key row. The order that the user
+  gives it comes with [#1393](https://github.com/jackgeek/climon2/issues/1393).
 
 ### The status items
 
@@ -2423,8 +2460,18 @@ The licences of the packages, the font and the icons are in
 - `crates/climon2-e2e/browser/tests/preferences.spec.ts` holds WPREF-01 and
   WPREF-03 at the Page layer in the three browsers, with web views of two
   paired browsers and one paired later. It changes what the page can change so
-  far: `sidebar`, `sidebar_width` and `drawers_hidden`. A ticket that lets the
-  page change another preference adds it to `CHANGES` there.
+  far: `sidebar`, `sidebar_width`, `drawers_hidden` and `font_size_wide`. A
+  ticket that lets the page change another preference adds it to `CHANGES`
+  there.
+- `crates/climon2-e2e/browser/tests/font-size.spec.ts` holds WUI-13 at the
+  Page layer in Chromium, Firefox and WebKit. On real sessions the size is
+  changed by the mouse and by the keyboard, both layouts are reloaded, and
+  every other text and part of the page is compared with what it was. With
+  the page's clock stopped, each change gives the session one new size, and a
+  web view that does not hold the session gives it none. Retained history is
+  read at sizes from 8 to 40 pixels, and at each of those 33 sizes every
+  letter of a row of 200 is held to the place of its cell, within 1.6 pixels. The simulated finger is Chromium's
+  alone.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and

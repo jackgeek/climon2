@@ -13,7 +13,7 @@ import { pair, signedIn } from "../pairing";
 const SAID = 3_000;
 
 /** What the page shows of the preferences. */
-type Shown = { sidebar: "expanded" | "collapsed" | "closed"; width: number; hidden: boolean };
+type Shown = { sidebar: "expanded" | "collapsed" | "closed"; width: number; hidden: boolean; font: number };
 
 function shown(page: Page): Promise<Shown> {
   return page.evaluate(() => {
@@ -24,6 +24,7 @@ function shown(page: Page): Promise<Shown> {
       sidebar: !seen("sidebar") ? "closed" : collapsed ? "collapsed" : "expanded",
       width: Math.round(sidebar.getBoundingClientRect().width),
       hidden: seen("show-drawers"),
+      font: Number.parseFloat(getComputedStyle(document.querySelector("#terminal .xterm-rows") as Element).fontSize),
     };
   });
 }
@@ -39,7 +40,7 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.mouse.move(330, 300);
       await page.mouse.up();
     },
-    then: { sidebar: "expanded", width: 330, hidden: false },
+    then: { sidebar: "expanded", width: 330, hidden: false, font: 13 },
   },
   {
     name: "sidebar_width by a key",
@@ -47,12 +48,12 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.locator("#open-list").focus();
       await page.keyboard.press("+");
     },
-    then: { sidebar: "expanded", width: 346, hidden: false },
+    then: { sidebar: "expanded", width: 346, hidden: false, font: 13 },
   },
   {
     name: "sidebar by its button",
     by: (page) => page.locator("#collapse").click(),
-    then: { sidebar: "collapsed", width: 53, hidden: false },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13 },
   },
   {
     name: "sidebar by a key",
@@ -60,22 +61,35 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.locator("#collapse").focus();
       await page.keyboard.press("Control+s");
     },
-    then: { sidebar: "closed", width: 0, hidden: false },
+    then: { sidebar: "closed", width: 0, hidden: false, font: 13 },
   },
   {
     name: "drawers_hidden by a key",
     by: (page) => page.keyboard.press("Control+o"),
-    then: { sidebar: "closed", width: 0, hidden: true },
+    then: { sidebar: "closed", width: 0, hidden: true, font: 13 },
   },
   {
     name: "drawers_hidden by its button",
     by: (page) => page.locator("#show-drawers").click(),
-    then: { sidebar: "closed", width: 0, hidden: false },
+    then: { sidebar: "closed", width: 0, hidden: false, font: 13 },
   },
   {
     name: "sidebar by the header's button",
     by: (page) => page.locator("#show-sessions").click(),
-    then: { sidebar: "collapsed", width: 53, hidden: false },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13 },
+  },
+  {
+    name: "font_size_wide by its button",
+    by: (page) => page.locator("#larger-font").click(),
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 14 },
+  },
+  {
+    name: "font_size_wide by a key",
+    async by(page) {
+      await page.locator("#larger-font").focus();
+      await page.keyboard.press("Enter");
+    },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 15 },
   },
 ];
 
@@ -97,7 +111,7 @@ test("WPREF-01: a change applies at once in every open web view, and is what a r
   const kept = async (view: Page) => new Set(await stored(view.context(), web));
   const before = [await kept(page), await kept(other)];
   for (const view of views) {
-    expect(await shown(view)).toEqual({ sidebar: "expanded", width: 250, hidden: false });
+    expect(await shown(view)).toEqual({ sidebar: "expanded", width: 250, hidden: false, font: 13 });
   }
   for (const { name, by, then } of CHANGES) {
     await by(page);
@@ -107,7 +121,7 @@ test("WPREF-01: a change applies at once in every open web view, and is what a r
   }
   // The other way too. It was saved, so nobody is told otherwise.
   await other.locator("#collapse").click();
-  const last: Shown = { sidebar: "expanded", width: 346, hidden: false };
+  const last: Shown = { sidebar: "expanded", width: 346, hidden: false, font: 15 };
   for (const view of views) {
     await expect.poll(() => shown(view)).toEqual(last);
     await expect(view.locator("#said")).toBeEmpty();

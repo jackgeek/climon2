@@ -35,12 +35,20 @@ export type Page = {
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
   presents(): void;
+  /** The session's text is `pixels` large now. */
+  sizes(pixels: number): void;
   /** The user holds an edge that changes the session's room, or let go of it. */
   holds(held: boolean): void;
 };
 
 /** A device that is used by a finger first, and has no keyboard of its own (resolution #916). */
 const TOUCH = "(pointer: coarse) and (hover: none)";
+
+/** The buttons that change the size of the session's text, in the toolbar and in the key row, and their name in the preference `key_row`. */
+const FONTS = [
+  { ids: ["smaller-font", "key-smaller-font"], by: -1, name: "web.font_smaller" },
+  { ids: ["larger-font", "key-larger-font"], by: 1, name: "web.font_larger" },
+];
 
 /** What the web monitor told that the view shows. */
 export type Told = {
@@ -196,6 +204,7 @@ export class View {
     // no button for a keyboard that a device has by itself.
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
+    this.fonts();
     this.sheet.draw(panels.open, !wide);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
@@ -222,6 +231,20 @@ export class View {
     const refused = tooLarge(selection);
     element("too-large").hidden = !refused;
     element("too-large-says").textContent = refused?.says ?? "";
+  }
+
+  /** Draws the session's text at the size that this layout has, and the buttons that change it. */
+  private fonts(): void {
+    const { layout } = this;
+    for (const { ids, by, name } of FONTS) {
+      const [, key] = ids.map(element);
+      key.hidden = !this.choices.now.key_row.includes(name);
+      for (const id of ids) {
+        // One that was disabled would lose the keyboard as it is pressed.
+        element(id).setAttribute("aria-disabled", `${!layout.enlarges(by)}`);
+      }
+    }
+    this.page.sizes(layout.fontSize);
   }
 
   private chosen(session: string): void {
@@ -374,6 +397,15 @@ export class View {
     }
     for (const way of ["settings", "key-settings"]) {
       element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
+    }
+    for (const { ids, by } of FONTS) {
+      for (const id of ids) {
+        const presses = () => {
+          layout.enlarge(by);
+          this.draw();
+        };
+        element(id).addEventListener("click", presses, { signal });
+      }
     }
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);

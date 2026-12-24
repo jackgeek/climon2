@@ -88,6 +88,17 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
     },
   },
   {
+    // The terminal writes the size into styles of its own.
+    name: "the session's text is made larger and smaller",
+    async use(page) {
+      const rows = page.locator("#terminal .xterm-rows");
+      await page.locator("#larger-font").click();
+      await expect(rows).toHaveCSS("font-size", "14px");
+      await page.locator("#smaller-font").click();
+      await expect(rows).toHaveCSS("font-size", "13px");
+    },
+  },
+  {
     name: "Settings is opened in both layouts and each of its tabs is visited",
     async use(page) {
       await page.locator("#settings").click();

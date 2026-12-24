@@ -119,11 +119,12 @@ body {
   font: inherit;
 }
 
-#view button:disabled {
+#view button:disabled,
+#view button[aria-disabled="true"] {
   opacity: 0.4;
 }
 
-#view button:enabled:hover {
+#view button:enabled:not([aria-disabled="true"]):hover {
   background: #2a2f3a;
 }
 
@@ -530,9 +531,10 @@ body {
   height: 40px;
 }
 
-/* At the far right (resolution #1139, item 6). */
-#key-row #key-settings {
-  margin-left: auto;
+/* All but the first button are at the far right, with Settings the last
+   (resolution #1139, item 6). */
+#key-row #key-sessions {
+  margin-right: auto;
 }
 
 #pane-sessions {
@@ -603,6 +605,14 @@ body {
    put a run of right-to-left letters in another order. */
 #terminal .xterm-rows span {
   unicode-bidi: bidi-override;
+}
+
+/* xterm.js spaces the letters by what it measures them short of a cell, and
+   measures to 1/32 of a pixel: over 200 columns the text was 3 pixels off
+   its cells. A letter of the page's font is as wide as its cell. Where a
+   character is not, xterm.js gives it a space of its own, which stays. */
+#terminal .xterm-rows {
+  letter-spacing: 0 !important;
 }
 
 /* The pairing page, and what a page says that is out of date or has no

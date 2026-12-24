@@ -9,8 +9,10 @@ import { banner, moved } from "./retained";
 export class HistoryPane {
   private readonly heard = new AbortController();
   private readonly words = document.createElement("p");
-  /** The rows of another history are drawn at another size. */
-  private readonly sized = new ResizeObserver(() => this.newest());
+  /** The columns and rows of the history that is shown, once it is drawn. */
+  private grid = "";
+  /** The rows of another history are drawn at another size, and so are those of this one in another font size. */
+  private readonly sized = new ResizeObserver(() => this.redrawn());
 
   /** `host` is where the terminal of `emulator` is, or will be, open. */
   constructor(
@@ -45,11 +47,41 @@ export class HistoryPane {
     this.host.classList.toggle("retained", retained);
     const screen = this.host.querySelector(".xterm-screen");
     if (begins && screen) {
+      this.grid = "";
       // It says the size at once, and then each new one.
       this.sized.observe(screen);
     } else if (!retained) {
       this.sized.disconnect();
     }
+  }
+
+  /** What the terminal draws has another size. Another history shows its last rows. */
+  private redrawn(): void {
+    const { cols, rows } = this.emulator.terminal;
+    const grid = `${cols} ${rows}`;
+    if (grid !== this.grid) {
+      this.grid = grid;
+      this.newest();
+    }
+  }
+
+  /**
+   * Draws the text `pixels` large. Who is at the newest row stays there, and
+   * who reads back keeps the row at the top and the column at the left.
+   */
+  sizes(pixels: number): void {
+    const { emulator, pane } = this;
+    if (!this.retained || !pane) {
+      emulator.sizes(pixels);
+      return;
+    }
+    const { viewportY, baseY } = emulator.terminal.buffer.active;
+    const last = viewportY === baseY && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
+    const before = this.cell();
+    const [left, top] = [pane.scrollLeft / before.width, pane.scrollTop / before.height];
+    emulator.sizes(pixels);
+    const { width, height } = this.cell();
+    pane.scrollTo({ left: left * width, top: last ? pane.scrollHeight : top * height });
   }
 
   /** Shows the last rows of the picture. */

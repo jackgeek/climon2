@@ -1,7 +1,7 @@
 // The session that the page draws (#1340): a program writes to its
 // terminal, and what the browser shows is compared with cells written here
 // by hand. Nothing is read from xterm.js.
-import { GROUND, TEXT, cells, choose, drawing, drawn, shows, texts } from "../drawn";
+import { GROUND, TEXT, cells, choose, drawing, drawn, letter, shows, texts } from "../drawn";
 import { Frames } from "../frames";
 import { expect, test } from "../harness";
 import { Program } from "../program";
@@ -173,9 +173,8 @@ test("WTERM-01: a window of another size gives the program that size, and is dra
     const now = await drawn(page);
     return now.columns < first.columns && now.rows.length < first.rows.length ? now : undefined;
   });
-  // A cell is 9 pixels wide. The sidebar takes 250, and 14 are the scroll
-  // bar's: 436 / 9 is 48.4.
-  expect(columns).toBe(48);
+  // The sidebar takes 250 pixels of the 700, and 14 are the scroll bar's.
+  expect(columns).toBe(Math.floor(436 / (await letter(page))));
   await program.writes(CLEAR);
   await program.writesSize();
   await program.writes(

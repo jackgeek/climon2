@@ -36,7 +36,7 @@ import { Reports, reported, room } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { Said } from "./said";
-import { opened } from "./screen";
+import { type Opened, opened } from "./screen";
 import { secured, styled } from "./secure";
 import { Settled } from "./settled";
 import { Showing } from "./showing";
@@ -119,7 +119,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
       said.say(text);
     }
   };
-  let close = () => emulator.terminal.dispose();
+  let screen: Opened = { measures() {}, close: () => emulator.terminal.dispose() };
 
   const show = (preferences: Preferences) => {
     const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
@@ -129,10 +129,17 @@ export function signedIn(wire: Wire, lost: () => void): void {
       take: (session: string) => requests.make("session_take_control", { session }),
       focus: () => emulator.terminal.focus(),
       presents: says,
+      sizes(pixels: number) {
+        // Every drawing of the view says it.
+        if (emulator.terminal.options.fontSize !== pixels) {
+          pane.sizes(pixels);
+          screen.measures();
+        }
+      },
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),
     };
     shown = { view: new View(layout, choices, page, told, setup), layout, choices };
-    close = opened(
+    screen = opened(
       element("terminal"),
       emulator,
       (fitted) => settled.changed(room(fitted)),
@@ -220,7 +227,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
     history.close();
     pane.close();
     said.clear();
-    close();
+    screen.close();
     shown?.view.close();
     discard = () => {};
   };
