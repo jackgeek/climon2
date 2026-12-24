@@ -143,7 +143,7 @@ test("#1934: a browser that refuses full screen changes nothing, and nothing is 
   expect(await page.evaluate(() => refused)).toBe(true);
   await says(page, false);
   await expect(page.locator("#said")).toBeEmpty();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

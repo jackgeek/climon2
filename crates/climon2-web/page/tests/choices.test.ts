@@ -42,16 +42,14 @@ test("an answer settles its own choice alone, and one that was not saved holds t
   expect(mine.now).toMatchObject({ sidebar: "collapsed", drawers_hidden: true });
 });
 
-test("WPREF-03: the web view that made a choice is told why it was not saved, once", () => {
+test("WPREF-03: a choice that was not saved holds, and an answer to another request is not its own", () => {
   const { choices: mine, asked } = choices();
   mine.choose("sidebar", "closed");
   mine.choose("drawers_hidden", true);
-  const answered = (id: number, error: typeof NOT_SAVED | null) => mine.answered({ type: "result", id, error });
-  // The answer to another request, such as a paste, is not of a choice.
-  expect(answered(9, NOT_SAVED)).toBeUndefined();
-  expect(answered(1, NOT_SAVED)).toBe("Could not save preferences: Permission denied (os error 13)");
-  expect(answered(1, NOT_SAVED)).toBeUndefined();
-  expect(answered(2, null)).toBeUndefined();
+  mine.answered({ type: "result", id: 9, error: NOT_SAVED });
+  mine.answered({ type: "result", id: 1, error: NOT_SAVED });
+  mine.answered({ type: "result", id: 1, error: NOT_SAVED });
+  mine.answered({ type: "result", id: 2, error: null });
   expect(mine.now).toMatchObject({ sidebar: "closed", drawers_hidden: true });
   expect(asked().length).toBe(2);
 });

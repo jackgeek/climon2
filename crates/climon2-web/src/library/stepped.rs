@@ -8,20 +8,23 @@
 use super::{
     View, history,
     library::{
-        self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Look, Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
+        self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
+        Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
     },
     opening, reference,
     saving::Saves,
+    toasts::Numbered,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
 };
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
-    showing::{Kind, Presence},
+    showing::{How, Kind, Presence},
 };
 use climon2_core::protocol::TerminalSize;
+use climon2_platform::clock;
+use std::time::{Duration, Instant};
 
 /// The monitor, and what it said of its sessions that the web views have
 /// not heard yet.
@@ -30,6 +33,9 @@ pub(super) struct Stepped {
     heard: Vec<Heard>,
     /// The saves of annotations that wait for the monitor's answer.
     pub(super) saves: Saves<HolderId>,
+    /// The time on the web monitor's clock, by which toasts are timed.
+    pub(super) now: Instant,
+    pub(super) toast: Numbered,
 }
 
 impl Stepped {
@@ -38,7 +44,14 @@ impl Stepped {
             monitor,
             heard: Vec::new(),
             saves: Saves::default(),
+            now: clock::epoch(),
+            toast: Numbered::default(),
         }
+    }
+
+    /// The web monitor's clock reads `now`.
+    pub(super) fn reads(&mut self, now: Duration) {
+        self.now = clock::epoch() + now;
     }
 
     /// Keeps what `events` say of a session's bytes, and what they answer
@@ -66,7 +79,7 @@ impl Stepped {
         action: Action,
         views: &Viewers<HolderId>,
     ) -> Vec<Event> {
-        self.monitor.act_for(holder, action, System.now(), views)
+        self.monitor.act_for(holder, action, self.now, views)
     }
 }
 
@@ -254,7 +267,7 @@ impl Sessions for Stepped {
     /// A frame as the web views present it now: no session takes input or
     /// is viewed before the library heard that its picture is drawn.
     fn seen(&mut self, views: &Viewers<HolderId>) {
-        self.monitor.frame(System.now(), views);
+        self.monitor.frame(self.now, views);
         let events = self.monitor.painted(views);
         self.hears(events);
     }
@@ -270,6 +283,22 @@ impl Sessions for Stepped {
         };
         let authority = self.monitor.authority_for(holder);
         Shape::of(&session).stands(reference(session.id), authority)
+    }
+
+    fn toast(&mut self, holder: HolderId) -> Option<u64> {
+        self.shows(holder)
+    }
+
+    fn toast_message(&self, holder: HolderId) -> String {
+        self.says_toast(holder)
+    }
+
+    fn toasted(&mut self, holder: HolderId, how: How, views: &Viewers<HolderId>) {
+        self.does(holder, how, views);
+    }
+
+    fn notice(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
+        self.notes(holder, text, views);
     }
 
     fn restoration(&mut self, holder: HolderId, budget: usize) -> Result<Restored, Unrestored> {
@@ -386,8 +415,8 @@ fn presence(presence: Presence) -> library::Presence {
     }
 }
 
-/// One web view answers for its own holder. It shows no toast yet, so
-/// none has room and none covers its session.
+/// One web view answers for its own holder. Where a toast goes is the web
+/// view's to say: a toast that it shows is in the way of its session.
 impl Consumer for Viewer<HolderId> {
     fn presence(&self) -> library::Presence {
         presence(Viewer::presence(self))
@@ -406,11 +435,11 @@ impl Consumer for Viewer<HolderId> {
     }
 
     fn fits(&self, _: &Toast) -> bool {
-        false
+        self.has_room()
     }
 
     fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-        false
+        self.toast.shown
     }
 }
 
@@ -493,6 +522,13 @@ pub(super) mod tests {
             self.views.turn(&mut self.stepped, &self.exchange);
         }
 
+        /// What the web view of `holder` answers about `toast`: whether it
+        /// has room for it, and whether it is in the way of its session.
+        pub(in crate::library) fn covers(&self, holder: HolderId, toast: &Toast) -> (bool, bool) {
+            let view = self.views.view(holder).unwrap();
+            (view.fits(toast), view.obscures(toast, Some((80, 24))))
+        }
+
         /// What `line` is answered when it chooses `session`.
         fn chooses(&mut self, line: &Line, session: &str) -> Answer {
             line.ask(Ask::Request(Request::Select(session.to_owned())));
@@ -556,7 +592,8 @@ pub(super) mod tests {
     /// Each web view answers the library for its own holder with what it
     /// reported, undrawn while it has drawn nothing. For a holder that is
     /// no web view's nothing is painted, focused or placed, and no toast
-    /// has room anywhere.
+    /// has room. A web view that can be seen has room for one, and has it in
+    /// the way once it shows it (`toasts`).
     #[test]
     fn a_web_view_answers_for_its_own_holder_and_nobody_for_any_other() {
         let mut stood = Stood::new();
@@ -581,10 +618,11 @@ pub(super) mod tests {
         assert_eq!(nobody.size(), None);
         for consumer in [view, nobody] {
             assert_eq!(consumer.highlighted(&[]), None);
-            assert!(!consumer.fits(&toast), "it has no room for a toast");
             assert!(!consumer.obscures(&toast, None));
             assert!(!consumer.obscures(&toast, Some((80, 24))));
         }
+        assert!(view.fits(&toast));
+        assert!(!nobody.fits(&toast), "it has no room for a toast");
         let words = [
             Presence::Covered,
             Presence::Undrawn,

@@ -171,6 +171,31 @@ export class View {
     return this.deletion.answered(result);
   }
 
+  /**
+   * The user goes to `session` from a toast: every panel closes, a
+   * confirmation unanswered, and the session has the keyboard. Only the
+   * dialog of a pairing stays, over the session. One that is not listed any
+   * more has the sessions list open in its place.
+   */
+  visits(session: string): void {
+    const { layout } = this;
+    const there = this.rows.some((row) => row.session === session);
+    if (there) {
+      this.page.choose(session);
+    }
+    // With no panel to close, a touch device keeps its keyboard as it is.
+    let place = layout.touch ? undefined : layout.home;
+    while (layout.panel && layout.panel !== "pair") {
+      place = layout.home;
+      layout.close();
+    }
+    if (there || layout.panel) {
+      this.moved(layout.panel ? undefined : place);
+    } else {
+      this.opens("sessions");
+    }
+  }
+
   /** What of the view is between the user and the session. */
   get between(): Omit<Between, "over"> {
     return { panel: this.layout.panel !== undefined, sidebar: this.within() };

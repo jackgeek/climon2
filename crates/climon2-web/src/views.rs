@@ -75,6 +75,7 @@ mod revoking;
 mod seats;
 mod showing;
 mod stopping;
+mod toasts;
 mod window;
 
 pub(crate) use browsers::Arrived;
@@ -337,6 +338,7 @@ impl Open {
             .and_then(|message| self.pastes(message))
             .and_then(|message| self.annotates(message))
             .and_then(|message| self.deletes(message))
+            .and_then(|message| self.toasts(message))
             .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -365,7 +367,12 @@ impl Open {
     fn settles(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
         match message {
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
-                let chooses = || chooses(&name, value, news.preferences);
+                let line = self.shows.line();
+                let chooses = || {
+                    let chosen = chooses(&name, value, news.preferences);
+                    toasts::unsaved(line, chosen.as_ref());
+                    chosen
+                };
                 Err(self.requests.answers(id, chooses))
             }
             Message::BrowserRename { id, browser, name } => {
@@ -493,7 +500,13 @@ impl Open {
         let setup = || news.setup.message(&browser.paired, offered);
         let pairing = news.site.standing(&browser.place, news.now);
         let selection = self.shows.line().selection();
-        let lists = [&selection, news.preferences.message(), news.browsers];
+        let toast = self.shows.line().toast();
+        let lists = [
+            &selection,
+            news.preferences.message(),
+            news.browsers,
+            &toast,
+        ];
         self.told.next(news.shown, lists, &pairing, setup)
     }
 }
@@ -1509,7 +1522,7 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 9] = [
+        const TO_COME: [Asked; 7] = [
             Asked::Request("attention_jump"),
             Asked::Request("clipboard_pull"),
             Asked::Request("relay_disconnect"),
@@ -1517,8 +1530,6 @@ mod tests {
             Asked::Request("relay_forget"),
             Asked::Request("relay_pair"),
             Asked::Request("relay_reconnect"),
-            Asked::Report("toast_blocked"),
-            Asked::Report("toast_dismissed"),
         ];
 
         /// Whether the web monitor takes a binary message from a web view that

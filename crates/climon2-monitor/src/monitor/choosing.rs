@@ -32,7 +32,7 @@ impl Monitor {
     ) {
         let kind = self.registry.kind(&id);
         let handed = self.held_elsewhere(holder, &id).is_some();
-        if kind.is_none() || !self.choose(holder, &id) {
+        if kind.is_none() || !self.choose(holder, &id, now) {
             return;
         }
         self.terminal(&id).afresh();
@@ -48,10 +48,14 @@ impl Monitor {
     /// Selects `id` for `holder` as its user chose, which its consumer
     /// hears. A session selected before is yielded, one another view holds
     /// is taken from it ([`Monitor::take`]), and nothing is selected
-    /// automatically any more. False when it was refused.
-    pub(super) fn choose(&mut self, holder: HolderId, id: &SessionAt) -> bool {
+    /// automatically any more. With several views, the toast that shows
+    /// goes if it is about `id` (#1137). False when it was refused.
+    pub(super) fn choose(&mut self, holder: HolderId, id: &SessionAt, now: Instant) -> bool {
         let shown = self.take(holder, id);
         if shown {
+            if holder != HolderId::SOLE {
+                self.toasts.chosen(id, now);
+            }
             self.events.push(Event::Selected);
             self.chosen(holder);
         }

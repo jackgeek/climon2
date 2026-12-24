@@ -134,7 +134,7 @@ mod tests {
     fn wlim_02_a_web_monitors_total_holds_one_session_and_one_web_view() {
         let session = 2_097_152 + 4_850_887 + 12_115_200 + 3_407_872 + 2_097_152;
         let shared = 67_108_864 + 2_449_416;
-        let beside = 1_048_576 + 2 * (65_536 + 4096) + 1_048_576 + 20 * 65_536;
+        let beside = 1_048_576 + 2 * (65_536 + 4096) + 1_048_576 + 21 * 65_536;
         for (setting, show) in [
             ("", 4_194_304),
             ("web.limits.show_bytes = 67108864\n", 67_108_864),
@@ -168,7 +168,7 @@ mod tests {
             panic!("{fitted:?}");
         };
         assert_eq!(total.path, "monitor.limits.memory.total_bytes");
-        assert_eq!(total.value, 101_867_983 - 67_108_864 + 600_000_000);
+        assert_eq!(total.value, 101_933_519 - 67_108_864 + 600_000_000);
         assert_eq!(total.fits, release);
     }
 }

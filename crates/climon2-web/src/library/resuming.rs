@@ -6,7 +6,8 @@
 //! - While the web view that the page had before is still there, away for
 //!   its grace (`grace`) or not found lost yet, the new web view gets its
 //!   holder of the library's, when that has the session selected that the
-//!   page names. The library hears of no change of holder, so the session
+//!   page names. The library hears of no change of holder, only that this
+//!   one is there again for toasts, so the session
 //!   changes hands for nobody: no control is asked for, and no other web
 //!   view and no other client sees anything. Everything else of the new
 //!   web view is its own, so it is told its `selection` and sent a `show`
@@ -164,17 +165,18 @@ impl<H: Copy + Eq> Viewers<H> {
             .get(&view)
             .and_then(|viewer| viewer.page.as_ref());
         if let Some(holder) = was.and_then(|page| self.gone.take(page)) {
-            sessions.rejoin(holder);
             self.becomes(view, holder, sessions);
         }
         let viewer = self.views.get(&view);
         viewer.is_none_or(|viewer| sessions.come_back(viewer.holder, session, self))
     }
 
-    /// The web view `view` is the library's `holder` from now on. The
+    /// The web view `view` is the library's `holder` from now on, which is
+    /// there again: the toasts that are raised from now on are for it. The
     /// holder that it joined as selected nothing, and parts.
     fn becomes<S: Sessions<Holder = H>>(&mut self, view: Viewing, holder: H, sessions: &mut S) {
         if let Some(viewer) = self.views.get_mut(&view) {
+            sessions.rejoin(holder);
             sessions.part(std::mem::replace(&mut viewer.holder, holder));
         }
     }
@@ -283,7 +285,11 @@ mod tests {
             let expected = ["join 2", "resize 2: Undrawn true Some((80, 24))"]
                 .into_iter()
                 .chain(lapse)
-                .chain(["part 2", "resize 1: Undrawn true Some((80, 24))"])
+                .chain([
+                    "rejoin 1",
+                    "part 2",
+                    "resize 1: Undrawn true Some((80, 24))",
+                ])
                 .chain([restoration.as_str()]);
             assert_eq!(shown.played.asked(), expected.collect::<Vec<_>>());
             assert!(!line.comes(), "the loop tells it");

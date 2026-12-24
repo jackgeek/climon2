@@ -552,6 +552,8 @@ The parts:
 | `src/pasted.rs` | What a session is typed for a pasted text. |
 | `src/parts.rs` | A text that comes in parts: which part may come next, how much is held, and what is acknowledged. |
 | `src/typed.rs` | The layout of a binary message from a web view: keys or a mouse report, for one `show`. |
+| `src/library/toasts.rs` | The toast of each web view: what the library's one queue has it show, its number, its words and what is left of its time. See [Toasts](#toasts). |
+| `src/showing/toasts.rs`, `src/views/toasts.rs` | What a web view says of its toast, from its connection to the library's thread. |
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
 | `src/setup.rs` | The `setup` message, from the configuration, and whether notifications are offered. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
@@ -1009,6 +1011,8 @@ are one set for every web view. The steps for one change:
 2. The choice holds from then on, whether or not it is saved.
 3. If it changes anything, or was not saved before, the file is replaced
    through `climon2_monitor::saved`, as the TUI's preferences file is.
+   When it cannot be saved, the web view that asked is shown a
+   [toast](#toasts) that says why.
 4. The web view gets the `result`, then every web view the new `preferences`,
    made from the newest state as the other state messages are.
 
@@ -1487,8 +1491,9 @@ What it promises:
   meanwhile is not sent either: nothing is kept for later.
 - The page says each of these in one line over the bottom of the session, for
   3 seconds. It also says there that the web monitor refused a paste, or that
-  the session could not take some of the input. The page's toasts will take
-  the line's place.
+  the session could not take some of the input. This line is no
+  [toast](#toasts): it answers what the user just did, in that web view alone
+  and at once, and waits for nothing.
 - The mouse is reported as the program asked, and not when it did not. A drag
   with Shift selects text, on every platform, and the program is told nothing
   of it.
@@ -1556,10 +1561,10 @@ What a ticket that puts something over the session does:
 
 - **A panel** covers the session by being a panel of `layout.ts`. It needs
   nothing more.
-- **Something small over the cells**, such as a toast
-  ([#1399](https://github.com/jackgeek/climon2/issues/1399)), joins `over` in
-  `web-view.ts` beside `said.shown`, and calls `says` when it comes and when it
-  goes. What the page says of a paste (`said.ts`) does so.
+- **Something small over the cells** joins `over` in `web-view.ts` beside
+  `said.shown` and `toasts.shown`, and calls `says` when it comes and when it
+  goes. What the page says of a paste (`said.ts`) and a [toast](#toasts)
+  (`toasts.ts`) do so.
 - **The lost-connection bar** ([A lost connection](#a-lost-connection)) needs
   nothing. While it shows, no report and no request can go, and the web
   monitor counts a web view that is away as covering its session. If a later
@@ -1773,11 +1778,8 @@ What it promises:
   drawers are hidden are [web view preferences](#preferences). A choice shows
   at once, before the web monitor answers.
 - **A choice that could not be saved holds.** The web view that made it, and
-  no other, says `Could not save preferences:` and why for three seconds,
-  over the bottom of the session
-  ([#1346](https://github.com/jackgeek/climon2/issues/1346)). The toasts of
-  [#1399](https://github.com/jackgeek/climon2/issues/1399) take that line's
-  place.
+  no other, says `Could not save preferences:` and why in a
+  [toast](#toasts).
 
 The sidebar's Collapse button calls `Layout.collapse()` in
 `page/src/layout.ts`. No command of the monitor library does this yet. One
@@ -2076,8 +2078,8 @@ What it does not do yet:
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 - What the page says of what was just done lies over an open panel, at the
   foot of the session's room. On a phone that is in the upper part of a
-  sheet. Toasts take its place
-  ([#1399](https://github.com/jackgeek/climon2/issues/1399)).
+  sheet. A [toast](#toasts) moves clear of the panel's controls, and this
+  line does not.
 
 ### Paired browsers in Settings
 
@@ -2286,8 +2288,7 @@ How a later part of the page joins:
   button, such as a row, asks `Page.choose`, which throws it away and
   flashes the bar.
 - **What it shows of the web monitor's state** is dimmed under
-  `#view.stale` in `lost.css`. A toast is dimmed as what the page said is
-  now ([#1399](https://github.com/jackgeek/climon2/issues/1399)).
+  `#view.stale` in `lost.css`, as a [toast](#toasts) is.
 - **A draft stays.** The composer's text and an unsaved annotation are not
   the connection's, and a loss does not empty them
   ([#1375](https://github.com/jackgeek/climon2/issues/1375),
@@ -2302,6 +2303,76 @@ What it does not do yet:
 - A mouse report is thrown away without a flash.
 - In the phone layout the bar covers the top three rows or so of a live
   session, and about seven once it says more.
+
+### Toasts
+
+A [toast](../../GLOSSARY.md#status-and-attention) is a brief message at the
+top of the page, for three seconds
+([#1399](https://github.com/jackgeek/climon2/issues/1399); resolutions
+[#1137](https://github.com/jackgeek/climon2/issues/1137),
+[#1139](https://github.com/jackgeek/climon2/issues/1139) and
+[#1141](https://github.com/jackgeek/climon2/issues/1141)). The monitor
+library has the one queue and every rule of it
+([Toasts in several views](../climon2-monitor/README.md#toasts-in-several-views)). The web monitor
+tells each web view which toast to show now, and holds no second queue.
+
+What it promises:
+
+- **One toast at a time, the same in every web view.** The queue holds three,
+  the one that shows among them, and then one
+  `More events occurred. Check sessions list`.
+- **Three seconds from when a web view first shows it whole.** The web
+  monitor counts them, on its own clock.
+- **A web view with no room delays nobody.** It says so, and may show what is
+  left of the toast once it has room. If no web view has room, the toast goes
+  back to the queue and shows for its whole time later.
+- **A dismissal removes the toast in every web view.** It acknowledges
+  nothing. A tap also goes to the toast's session, as choosing it in the
+  sessions list does: panels close and a confirmation is cancelled. The dialog
+  of a pairing stays. If the session is gone, the sessions list opens.
+- **Choosing the toast's session clears it** in every web view, wherever it was
+  chosen.
+- **It covers no control.** On a phone it is at the top of the page, and in
+  the wide layout at the top right of the session. Where that would cover a
+  button, a field, a confirmation, the lost-connection bar or what a pointer
+  is pressed on, it goes to the nearest clear place, and with none it waits.
+- **It takes no drag** that began beside it, such as a selection in the
+  session.
+- **It keeps its session from being viewed** while it shows
+  ([When a session is viewed](#when-a-session-is-viewed)).
+- **A screen reader says each toast once.** `Needs attention` interrupts what
+  it is saying, and the others wait. A toast is no `Tab` stop and never takes
+  the keyboard: the sessions list is the keyboard's way to a session that
+  needs attention.
+- **Nothing is shown late.** A web view that connects, or comes back, is told
+  of no toast from before. Once the connection is lost no other toast shows,
+  and the one that shows goes when its time is over by the page's own clock.
+- **The machine is a chip** beside the words, and comes from the relay's name
+  as this web monitor remembers it, never from what a session says.
+
+In `page/src/`, `toasts.ts` decides what is shown and what is answered,
+`placing.ts` where it goes, and `toast-box.ts` finds what it may not cover
+and draws it. The styles are in `toasts.css`.
+
+How a later part joins:
+
+- **A new kind** is a word in `WORDS` of `src/library/toasts.rs`, a colour in
+  `toasts.css`, and an entry in `urgent` of `toasts.ts` if it interrupts.
+- **A confirmation** that must be clear as a whole joins `WHOLE` in
+  `toast-box.ts`. Every button and field is found by itself.
+- **The machine** that the library's toasts come to name replaces `machine`
+  in `src/library/toasts.rs`
+  ([#1408](https://github.com/jackgeek/climon2/issues/1408)), and a tap on a
+  link's toast opens the links dialog from `goes` in `web-view.ts`.
+
+What it does not do yet:
+
+- The attention jump comes with the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+- A toast that lost its place in every web view is said again when it comes
+  back, for it shows for its whole time anew.
+- News that comes while no web view is connected is told in no toast later.
+  The session's status in the sessions list says it.
 
 ### Emptying the page
 
@@ -2343,6 +2414,7 @@ that the web monitor told, and what removes it:
 | The session's picture and its history, and what the terminal read last | The terminal, in `emulator.ts` | The terminal is discarded, with its part of the document, and another is made that holds nothing. It is not reset. |
 | The banner of a history, and the notes over the session | `history-pane.ts`, `history.ts` | They are taken out of the document and made anew. |
 | The line that says what the page just did | `said.ts` | Cleared. |
+| The toast, and one that waits for room | `toasts.ts`, `toast-box.ts` | Dropped when its time is over after the loss, which is long before the ten minutes, and one that waits at the loss. A page that is left drops it at once. |
 | The sidebar, the header, the strip, the large list with its search, the take control screen, the session that is too large, the confirmation of a Delete | `view.ts` and its parts | The view's `close`, which draws them with nothing and closes every panel. |
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
@@ -2386,10 +2458,6 @@ How a later part of the page joins:
   the view and discarded by the view's `close`. Then the ten minutes, a
   browser that is signed out and a page that is left all reach it. A part
   that is made once, outside both, is never emptied.
-- **Toasts** ([#1399](https://github.com/jackgeek/climon2/issues/1399)) are
-  such a part. A toast names a session, so every toast that is shown or
-  waits goes at the ten minutes, with its timers, and none is left in the
-  document. `tests/emptied.spec.ts` gets a part for them.
 - **A draft** ([#1398](https://github.com/jackgeek/climon2/issues/1398),
   [#1407](https://github.com/jackgeek/climon2/issues/1407)) is kept beside
   the page's identifier in `web-view.ts`, outside `made`, so that `empty`
@@ -2537,15 +2605,13 @@ What it does not do yet:
   something.
 - Reconnect as a user's own act, which displaces another web view
   ([#1387](https://github.com/jackgeek/climon2/issues/1387)).
-- The limit by memory
-  ([#1384](https://github.com/jackgeek/climon2/issues/1384)).
 
 ### Memory for web views
 
 What a web view may hold counts against the monitor's memory,
 `monitor.limits.memory.total_bytes`
 ([#1384](https://github.com/jackgeek/climon2/issues/1384)). At its `hello` each
-web view reserves all of it, 7,741,440 bytes by default
+web view reserves all of it, 7,806,976 bytes by default
 ([what that is](../../docs/for-humans/behaviour/monitor/operational-limits.md#web-views-in-the-total)).
 The monitor library keeps the one account (`Monitor::reserve`).
 
@@ -3345,9 +3411,19 @@ The licences of the packages, the font and the icons are in
   sent, a preference included. After it the page connects again by itself. Not
   held yet, because the parts are not built: a tap on a key of the key row
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)), copying an open
-  snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)) and toasts. `page/tests/loss.test.ts`,
+  snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)). `page/tests/loss.test.ts`,
   `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
   page's side without a browser.
+- `crates/climon2-e2e/browser/tests/toasts.spec.ts` holds the Page layer of
+  WTOAST-01 and WTOAST-02 in the three browsers. With a real web monitor, five
+  sessions ask for attention with two web views open: one toast is dismissed,
+  one tapped and one viewed, and the overflow's shows for its three seconds.
+  Pages that a test feeds show a toast in both layouts over the session, over
+  the sessions list and Settings, beside a confirmation, where one leaves no
+  room, under a pressed pointer and under the lost-connection bar. What lies
+  under the toast is read from the browser. No screen reader is run: the test
+  reads the lines that one is told. `page/tests/toasts.test.ts` and
+  `page/tests/placing.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/emptied.spec.ts` holds the Page layer of
   WLOSS-05 in Chromium. With a real web monitor and session, a browser that
   is offline keeps everything a second before the ten minutes and nothing at
@@ -3471,8 +3547,8 @@ The licences of the packages, the font and the icons are in
   the session that ends the sidebar's focus does not reach the program. On the
   take control screen no focus, browsing, panel or typing asks for anything.
   A page that a test feeds asks for nothing when its session is deleted.
-  A real toast comes with
-  [#1399](https://github.com/jackgeek/climon2/issues/1399). A deletion by the
+  A real toast of another session, and one of the session itself, each keep it
+  from being viewed too. A deletion by the
   page is WSEL-11's (`browser/tests/delete.spec.ts`).
   `page/tests/viewing.test.ts` and `page/tests/said.test.ts` hold the same in
   the page's logic.
@@ -3830,8 +3906,8 @@ scenario say `supplement` there instead of a layer.
 | WPREF-01 (supplement, #1345): every preference is changed, is in the message at once and is there after a restart; a new file holds every value but one a setting decides; a web view can choose nothing but a preference's own values | `wpref_01_each_preference_is_changed_and_kept`, `wpref_01_a_new_file_holds_every_value_but_a_settings`, `a_web_view_can_choose_nothing_but_a_preferences_own_values` (`src/preferences.rs`), `wpref_01_changed_preferences_are_told_once` (`src/telling.rs`), `wpref_01_a_changed_preference_is_told_to_every_web_view`, `requests_sent_at_once_are_answered_one_a_turn`, `a_request_the_protocol_does_not_allow_closes_and_changes_nothing` (`src/views.rs`) |
 | WPREF-02 Web: a missing file, one that is not TOML and one without a version give defaults; a wrong field alone takes its default; the first problem is one line and one record without the file's contents; the file is as it was until a choice changes, and then every other byte is kept | `wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-02 (supplement, #1345): the same cases, each kind of mistake in each field, and a key row that is mended without a problem | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`) |
-| WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer is `browser/tests/preferences.spec.ts`, above, until the page's toasts take the place of the line it reads | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
-| WPREF-03 (supplement, #1345): the choice that is held and tried again, its answer, and its one record | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`) |
+| WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, where the web view that chose it says so in a toast, is `browser/tests/preferences.spec.ts`, above | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
+| WPREF-03 (supplement, #1345, #1399): the choice that is held and tried again, its answer, its one record, and the toast in the web view that chose it alone | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`), `wpref_03_a_choice_that_was_not_saved_is_said_in_a_toast` (`src/views/toasts.rs`) |
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WREV-01 (supplement, #1357): a lock that another program goes on holding is waited for with a limit; `c2 web revoke` and `c2 web edit` wait 5 seconds on their clock, once for both locks, change nothing under a lock they do not have, name it and fail; a lock let go in time is had; a turn of the web monitor tries 5 times more and then fails the change, with the file as it was | `a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing`, `the_locks_of_one_command_are_waited_for_5_seconds_in_all`, `a_lock_that_is_let_go_in_time_is_had` (`src/revoke.rs`), `a_lock_that_is_never_let_go_fails_the_command_and_renames_nobody` (`src/edit.rs`), `a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing` (`src/browsers.rs`, `src/passkeys.rs`), the tests of `src/lock.rs` |
@@ -3888,6 +3964,10 @@ scenario say `supplement` there instead of a layer.
 | WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
 | WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The other reasons to withhold, the pairing kind and a subscription that is gone come with their tickets. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
 | WLOG-07 (supplement, #1419): each result and each kind in its record, and the level of a withheld one | `wlog_07_each_send_is_one_record_with_browser_host_kind_session_and_result`, `wlog_07_a_withheld_notification_is_recorded_only_at_the_most_detailed_level` (`src/push/outbox.rs`), `wlog_07_each_kind_has_its_word_in_a_record` (`src/push/text.rs`) |
+| WTOAST-01 Web: three sessions need attention and two more after them, with two web views open; both are shown one toast at a time from one queue of three, and then one `More events occurred. Check sessions list`; a dismissal in one is one in both and acknowledges nothing; a session that is gone to or viewed has its toast cleared. The tap itself is the page's (`browser/tests/toasts.spec.ts`, above); a link toast and the links dialog come with #1408 | `wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both` (`climon2-e2e/tests/web_toasts.rs`) |
+| WTOAST-01 (supplement, #1399): the `toast` message of each kind; a web view has its newest alone and is told it once, and its end once; what a web view did with a toast reaches the library | `wtoast_01_news_names_its_session_and_the_machine_that_is_remembered` (`src/library/toasts.rs`), `wtoast_01_a_web_view_has_its_newest_toast_alone` (`src/showing/toasts.rs`), `wtoast_01_a_toast_is_told_once_and_so_is_its_end` (`src/telling.rs`), `wtoast_01_what_a_web_view_did_with_a_toast_reaches_the_library` (`src/views/toasts.rs`) |
+| WTOAST-02 Web, on the test's clock: a toast is there until three seconds after a web view first shows it in full, and not a millisecond longer; a web view with no room delays nobody; a hidden one is told of none, and once it is seen again of the one that still shows, with the time that has left; one that connects while a toast shows is told of none | `wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delays_nobody` (`climon2-e2e/tests/web_toasts.rs`) |
+| WTOAST-02 (supplement, #1399): the three seconds on the web monitor's clock; a toast that waits for a web view with room; only the toast that shows is heard of; a hidden web view, and one that is back | `wtoast_02_a_web_view_is_told_the_toast_it_is_to_show_while_it_is_seen`, `wtoast_02_the_library_hears_only_of_the_toast_that_shows`, `wtoast_02_a_page_that_is_back_is_there_again_for_toasts`, `wtoast_02_a_toast_has_three_seconds_from_its_first_full_display`, `wtoast_02_a_toast_waits_for_a_web_view_that_has_room`, `wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen` (`src/library/toasts.rs`), `wtoast_02_the_librarys_thread_has_the_web_monitors_time` (`src/showing/toasts.rs`) |
 | WPUSH-01 Web: with two browsers paired and signed in and a session needing attention, the stand-in receives nothing and the home has no notification key and no subscription; the first request for the key makes it, owner-only; turning notifications on sends that browser one test notification, signed with that key, and events follow to it alone; nothing a connection sends before it signed in and nothing another browser's web view sends turns them on; with the setting off `setup` offers nothing, every request is refused and an event sends nothing. On a test build alone | `wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_itself` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-01 (supplement, #1419): the key made on first use; one subscription for each browser, written before it counts; what is no subscription; a browser's own subscription alone; where nothing is offered; the test notification; only a browser that is paired now | `wpush_01_the_key_is_made_when_a_browser_first_asks_for_it`, `wpush_01_turning_on_keeps_one_subscription_for_the_browser_and_tests_it`, `wpush_01_what_is_no_subscription_is_not_kept_and_makes_no_key`, `wpush_01_turning_off_removes_the_browsers_own_subscription_alone` (`src/push/subscribers.rs`), `wpush_01_nothing_is_sent_and_no_key_is_made_until_a_browser_turns_them_on`, `wpush_01_nothing_is_offered_made_or_sent_with_damaged_files`, `wpush_01_with_the_setting_off_nothing_is_read_offered_or_sent` (`src/push.rs`), `wpush_01_the_browser_that_turned_them_on_gets_one_test_notification`, `thr_18_only_a_browser_that_is_paired_now_is_sent_a_notification` (`src/push/outbox.rs`), `wpush_01_the_test_notification_says_that_notifications_are_on` (`src/push/text.rs`), `wpush_01_setup_says_whether_notifications_are_offered` (`src/setup.rs`), `wpush_01_a_browser_turns_its_own_notifications_on_and_gets_one_test`, `wpush_01_where_they_are_not_offered_setup_says_so_and_every_request_is_refused`, `wpush_01_what_is_no_subscription_is_refused_and_nothing_is_kept` (`src/views/notifications.rs`) |
 | WPUSH-02 Web: a named, an unnamed and a remote session need attention and end in success or failure, with a long title and a character that changes the direction of text, for a browser that shows names and one that hides them; the stand-in opens each notification with its subscription's keys alone, all are 2,048 bytes, the text is the label and status, cleaned and cut, or the fixed words, nothing outside the sealed part differs between sessions, and each asks for one hour. On a test build alone | `wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size` (`climon2-e2e/tests/web_notifications.rs`) |

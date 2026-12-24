@@ -166,7 +166,7 @@ for (const browser of ["refuses", "has none"] as const) {
     expect(await page.evaluate(() => requests)).toEqual([...once, ...once]);
     expect((await page.locator("#view").innerText()).replace(/\s*more/, "")).toBe(words);
     await expect(page.locator("#said")).toBeEmpty();
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 }

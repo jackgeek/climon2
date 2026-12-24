@@ -77,6 +77,8 @@ impl Seat {
             | Message::Ping {}
             | Message::Pong {}
             | Message::Ack { .. }
+            | Message::ToastShown { .. }
+            | Message::ToastBlocked { .. }
             | Message::PolicyViolation { .. } => {}
             _ => self.used = Some(now),
         }

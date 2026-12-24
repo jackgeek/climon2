@@ -18,6 +18,7 @@ import { shows } from "../drawn";
 import { expect, test } from "../harness";
 import { remembered, written } from "../memory";
 import { keptRecords, signedIn } from "../pairing";
+import { Program } from "../program";
 import { shown } from "../shown";
 
 // Playwright's recorder of a failed test keeps, in the page itself, what
@@ -106,9 +107,13 @@ test("WLOSS-12: a page that is left closes its socket and keeps nothing, and a c
   const program = await shown(page, web, clocks, used);
   await program.writes(numbered(1, 300));
   await shows(page, clocks, newest);
-  const memory = async () => (browserName === "chromium" ? remembered(page, [newest, oldest]) : "not asked");
+  // Another session asks for attention, and its toast shows.
+  const raises = await Program.start(web, "Quartz", used);
+  await raises.writes("\x1b]7501;state=idle\x1b\\");
+  await expect(page.locator("#toast-rest")).toHaveText("Quartz");
+  const memory = async () => (browserName === "chromium" ? remembered(page, [newest, oldest, "Quartz"]) : "not asked");
   expect(await written(page, [newest, "Fixture"])).toEqual([newest, "Fixture"]);
-  expect(await memory()).toEqual(browserName === "chromium" ? [newest, oldest] : "not asked");
+  expect(await memory()).toEqual(browserName === "chromium" ? [newest, oldest, "Quartz"] : "not asked");
 
   await page.evaluate(() => {
     globalThis.before = true;
@@ -118,7 +123,7 @@ test("WLOSS-12: a page that is left closes its socket and keeps nothing, and a c
   expect(await page.evaluate(() => attempts[0].socket.readyState)).toBeGreaterThanOrEqual(2);
   // Nothing is left of the document, and nothing of the session in the script.
   expect(await page.evaluate(() => document.body.childNodes.length)).toBe(0);
-  expect(await written(page, [newest, "Fixture"])).toEqual([]);
+  expect(await written(page, [newest, "Fixture", "Quartz"])).toEqual([]);
   expect(await memory()).toEqual(browserName === "chromium" ? [] : "not asked");
   // It connects no more.
   await page.clock.runFor(120_000);

@@ -209,6 +209,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let (visiting, calling) = calling.split_at(hall.visitors.len());
     let (viewing, commanding) = calling.split_at(hall.views.len());
     records.notifications(now, &hall.notifications.lines());
+    hall.board.lines().reads(now.monotonic);
     let site = &mut hall.site;
     site.turn(now);
     let mut news = News {

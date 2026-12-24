@@ -146,6 +146,34 @@ export type Pairing = { type: "pairing"; pairing: Invited | null };
 /** A brief message for this web view alone, as plain text. */
 export type Notice = { type: "notice"; text: string };
 
+/** What a toast is about. */
+export type Kind =
+  | "attention"
+  | "failed"
+  | "succeeded"
+  | "copy"
+  | "overflow"
+  | "notice"
+  | "hint"
+  | "announcement";
+
+/** A toast, as every web view is told it. */
+export type Toast = {
+  id: number;
+  kind: Kind;
+  /** The session it is about, to which a tap goes. */
+  session: string | null;
+  /** The name of the session's relay, as the web monitor remembers it. */
+  machine: string | null;
+  text: string;
+  detail: string | null;
+  /** How much of its time is left. */
+  remaining_ms: number;
+};
+
+/** The toast that the web view is to show now, or null for none. */
+export type Toasted = { type: "toast"; toast: Toast | null };
+
 /** What the web monitor sends after `hello`. */
 export type Message =
   | Setup
@@ -160,6 +188,7 @@ export type Message =
   | Browsers
   | Pairing
   | Notice
+  | Toasted
   | { type: "ping" }
   | { type: "pong" };
 

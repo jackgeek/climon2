@@ -213,6 +213,7 @@ mod tests {
             presence: Presence::Viewed,
             focused: true,
             size: Some((120, 40)),
+            visible: true,
         };
         assert_eq!(first.asks[0], Ask::Report(report));
         assert!(matches!(first.asks[1..], [Ask::Page(_)]), "{first:?}");
@@ -549,6 +550,7 @@ mod tests {
             presence: Presence::Glanced,
             focused: false,
             size: Some((80, 24)),
+            visible: true,
         };
         assert_eq!(asked(&hall).asks, [Ask::Report(reported)]);
         assert_ne!(reported, VIEWED);

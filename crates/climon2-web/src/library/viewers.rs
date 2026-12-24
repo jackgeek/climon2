@@ -50,15 +50,15 @@
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
-use super::{history::Of, resuming::Gone};
+use super::{history::Of, resuming::Gone, toasts::Toasting};
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
     filter::Filter,
     showing::{
-        Ask, Asked, Drew, Exchange, Kind, Listed, NO_SELECTION, Page, Pasted, Presence, Report,
-        Request, Show, Typed, Viewing,
+        Ask, Asked, Drew, Exchange, How, Kind, Listed, NO_SELECTION, Page, Pasted, Presence,
+        Report, Request, Show, Typed, Viewing,
     },
 };
 use serde_json::Value;
@@ -258,6 +258,19 @@ pub(super) trait Sessions {
     /// How the session of `holder` stands now.
     fn standing(&self, holder: Self::Holder) -> Standing;
 
+    /// The number of the toast that the web view of `holder` is to show
+    /// (`toasts`). None while there is none for it.
+    fn toast(&mut self, holder: Self::Holder) -> Option<u64>;
+
+    /// The `toast` message of that toast, as it is now.
+    fn toast_message(&self, holder: Self::Holder) -> String;
+
+    /// The web view of `holder` did `how` with that toast.
+    fn toasted(&mut self, holder: Self::Holder, how: How, views: &Viewers<Self::Holder>);
+
+    /// The web view of `holder`, and no other, is to say `text` in a toast.
+    fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
+
     /// A restoration of the session of `holder` in `budget` bytes at
     /// most. What the session takes from now on is [`Heard`] after it.
     fn restoration(&mut self, holder: Self::Holder, budget: usize) -> Result<Restored, Unrestored>;
@@ -414,6 +427,8 @@ pub(super) struct Viewer<H> {
     /// Its connection was lost, and its holder is kept for a while
     /// (`grace`).
     pub(super) away: bool,
+    /// The toast, as it has it (`toasts`).
+    pub(super) toast: Toasting,
 }
 
 impl<H> Viewer<H> {
@@ -424,6 +439,7 @@ impl<H> Viewer<H> {
                 presence: Presence::Covered,
                 focused: false,
                 size: None,
+                visible: false,
             },
             selected: None,
             numbered: 0,
@@ -442,6 +458,7 @@ impl<H> Viewer<H> {
             behind: false,
             told: NO_SELECTION.to_owned(),
             away: false,
+            toast: Toasting::default(),
         }
     }
 
@@ -474,6 +491,7 @@ impl<H> Viewer<H> {
     fn reports(&mut self, report: Report) -> bool {
         let resized = self.report.size != report.size;
         self.report = report;
+        self.toast.reported();
         self.due |= resized;
         resized
     }
@@ -764,6 +782,7 @@ impl<H: Copy + Eq> Viewers<H> {
             self.settles(view, sessions, exchange);
         }
         self.saved(sessions, exchange);
+        self.tells_toasts(sessions, exchange);
         self.came(exchange);
     }
 
@@ -833,7 +852,7 @@ impl<H: Copy + Eq> Viewers<H> {
                     .into_iter()
                     .for_each(|answer| exchange.answer(view, answer));
             }
-            ask @ (Ask::Typed(_) | Ask::Drew(_)) => self.drives(view, holder, ask, sessions),
+            ask => self.drives(view, holder, ask, sessions),
         }
     }
 
@@ -857,7 +876,8 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// The web view `view`, the library's `holder`, did `ask` with the
-    /// screen it shows: its user typed there, or it drew some of it.
+    /// screen it shows: its user typed there, it drew some of it, or a toast
+    /// is over it.
     fn drives<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -869,6 +889,8 @@ impl<H: Copy + Eq> Viewers<H> {
             self.typed(view, holder, typed, sessions);
         } else if let Ask::Drew(drew) = ask {
             self.drew(view, drew, sessions);
+        } else {
+            self.toasts(view, holder, ask, sessions);
         }
     }
 
@@ -1030,6 +1052,9 @@ impl<H: Copy + Eq> Viewers<H> {
         if self.change(view, |viewer| viewer.reports(report)) {
             sessions.resize(holder, self);
         }
+        if !report.visible {
+            sessions.toasted(holder, How::Blocked, self);
+        }
     }
 
     /// The library said `heard`: each web view whose screen follows that
@@ -1106,7 +1131,7 @@ pub(super) mod tests {
     // `show`, `selection` and Terminal bytes, and the owner's decision on
     // #1339 that keys typed over a change of size are kept.
     use super::*;
-    use crate::showing::{Line, Said, tests::VIEWED};
+    use crate::showing::{Line, NO_TOAST, Said, tests::VIEWED};
     use serde_json::json;
 
     pub(in crate::library) const SESSION: &str = "0b7c";
@@ -1145,6 +1170,8 @@ pub(super) mod tests {
         /// Whether the monitor still looks for its sessions: it is not
         /// known yet where a page can go.
         pub(in crate::library) looks: bool,
+        /// The number of the toast that is for each holder.
+        pub(in crate::library) toasts: BTreeMap<u32, u64>,
     }
 
     impl Played {
@@ -1294,6 +1321,23 @@ pub(super) mod tests {
 
         fn standing(&self, holder: u32) -> Standing {
             self.stands.get(&holder).cloned().unwrap_or_default()
+        }
+
+        fn toast(&mut self, holder: u32) -> Option<u64> {
+            self.toasts.get(&holder).copied()
+        }
+
+        fn toast_message(&self, holder: u32) -> String {
+            let toast = self.toasts.get(&holder);
+            toast.map_or(NO_TOAST.to_owned(), |toast| format!("toast {toast}"))
+        }
+
+        fn toasted(&mut self, holder: u32, how: How, _: &Viewers<u32>) {
+            self.log.push(format!("{how:?} {holder}"));
+        }
+
+        fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {
+            self.log.push(format!("notice {holder} {text}"));
         }
 
         fn restoration(&mut self, holder: u32, budget: usize) -> Result<Restored, Unrestored> {

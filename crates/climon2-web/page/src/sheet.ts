@@ -138,9 +138,9 @@ export class Sheet {
     this.top = dialogs.at(-1);
     element("scrim").hidden = !this.top;
     // What the page says of what the user just did is said under a panel
-    // too, and the lost-connection bar lies over every panel.
+    // too, and a toast and the lost-connection bar lie over every panel.
     layers(
-      document.querySelectorAll<HTMLElement>("#view > :not([role=status], #scrim, #lost)"),
+      document.querySelectorAll<HTMLElement>("#view > :not([role=status], [role=alert], #scrim, #toast)"),
       document.querySelectorAll<HTMLElement>("#view > [role=dialog]"),
       dialogs,
     );

@@ -67,6 +67,7 @@ const KNOWN = [
   "browsers",
   "pairing",
   "notice",
+  "toast",
   "ping",
   "pong",
 ];

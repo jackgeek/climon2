@@ -642,7 +642,7 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "visitor_ms_most"), "10000");
         assert_eq!(field(&log, "visitors_summary_ms"), "60000");
         assert_eq!(field(&log, "web_views_most"), "16");
-        assert_eq!(field(&log, "web_view_bytes"), "7741440");
+        assert_eq!(field(&log, "web_view_bytes"), "7806976");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
         assert_eq!(field(&log, "silence_ms_most"), "15000");

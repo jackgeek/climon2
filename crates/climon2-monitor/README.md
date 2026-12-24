@@ -2265,8 +2265,11 @@ With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
 | `Toasting::Notice` | The view that raised it |
 | `Toasting::Announce` | The views it names |
 
-An episode is still a toast once per run, in whichever views. One that no view
-was there to be shown, or that the only view viewed, stays eligible.
+An episode is still a toast once per run, in whichever views. One that the only
+view viewed stays eligible. One that no view was there to be shown is over: a
+view that comes later sees it in its rows, not in a toast (#1399). A view that
+lapsed (`Monitor::lapse`) is not there until `Monitor::rejoin`, and
+`HolderId::SOLE` is no view of a monitor that `selects_nothing`.
 
 What a consumer does for each view:
 
@@ -2279,6 +2282,10 @@ What a consumer does for each view:
 - **Dismissed.** `act_for(holder, …Toasting::Dismiss…)`. It is about whichever
   toast shows now, so a consumer that hears of a dismissal late first compares
   `toast_for`.
+- **Its session chosen.** Nothing: choosing or jumping to the session of the
+  toast that shows clears it in every view, whichever view did that (#1137).
+  A toast that covers the canvas of the session a view goes to is cleared as
+  well, whatever it is about, as in the terminal interface.
 - **No room any more.** `act_for(holder, …Toasting::Requeue…)`, for a view that
   is hidden or no longer answers too. The toast goes back to the queue once no
   view it is for has room. Until some view shows its title a toast has no end,

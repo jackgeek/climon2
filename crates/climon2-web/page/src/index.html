@@ -112,6 +112,12 @@ its panel. -->
 <p id="vacant-says" role="status"></p>
 </section>
 <p id="said" role="status"></p>
+<div id="toast" hidden>
+<button type="button" id="toast-go" tabindex="-1"><span id="toast-line"><bdi id="toast-machine"></bdi> <bdi id="toast-name"></bdi> <span id="toast-dot"></span> <bdi id="toast-rest"></bdi></span> <bdi id="toast-detail"></bdi></button>
+<button type="button" id="toast-dismiss" tabindex="-1" title="Dismiss" aria-label="Dismiss"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z"/></svg></button>
+</div>
+<p id="toast-status" class="unseen" role="status"></p>
+<p id="toast-alert" class="unseen" role="alert"></p>
 <!-- The lost-connection bar. It lies over everything of the web view, also
 over a panel. The script writes its words once, when the connection is lost. -->
 <div id="lost" role="alert" aria-atomic="false" hidden>

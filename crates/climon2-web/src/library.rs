@@ -48,6 +48,7 @@ mod resuming;
 mod saving;
 mod shared;
 mod stepped;
+mod toasts;
 mod viewers;
 
 /// What the client libraries log when `CLIMON2_LOG` sets nothing, as in
@@ -144,7 +145,7 @@ fn inputs(
         look_clock: Arc::new(System),
         schedule_clock: Arc::new(System),
         shutdown_clock: Arc::new(library::Shutdown),
-        toasts: library::toast::Timings::default(),
+        toasts: toasts::TIMINGS,
     }
 }
 
@@ -160,6 +161,7 @@ fn owned(
 ) -> Verdict {
     let mut last = None;
     while !board.lines().stopping() {
+        sessions.reads(board.lines().now());
         views.turn(&mut sessions, board.lines());
         let seen = Seen::of(&sessions.monitor);
         if last.as_ref() != Some(&seen) {

@@ -49,6 +49,8 @@ pub struct Page {
     /// How many `ping` messages it answered.
     pub pings: usize,
     pongs: usize,
+    /// The toast it was told to show last: null for none.
+    pub toast: Value,
     /// How often it was told that its session could not take input.
     pub discarded: usize,
     /// The number of each `part_ack` it was sent.
@@ -110,6 +112,7 @@ impl Page {
             texts: Vec::new(),
             pings: 0,
             pongs: 0,
+            toast: Value::Null,
             discarded: 0,
             acknowledged: Vec::new(),
         }
@@ -175,6 +178,7 @@ impl Page {
                 }
             }
             "pong" => self.pongs += 1,
+            "toast" => self.toast = message["toast"].clone(),
             "input_discarded" => self.discarded += 1,
             "part_ack" => self.acknowledged.push(message["number"].as_u64().unwrap()),
             "result" => self.results.push(message),
@@ -306,6 +310,24 @@ impl Page {
             "type": "session_delete", "id": id, "session": session, "offer": offer,
         });
         self.answered(id, &[delete])
+    }
+
+    /// Reads until it is told to show the toast that says `text`.
+    pub fn is_shown_toast(&mut self, text: &str) {
+        self.until(text, |page| page.toast["text"] == text);
+    }
+
+    /// Reads until it is told to show no toast.
+    pub fn is_shown_no_toast(&mut self) {
+        self.until("the toast to go", |page| page.toast.is_null());
+    }
+
+    /// Says of the toast it was told to show last what `how`, the type of
+    /// a message, says: `toast_shown`, `toast_blocked` or
+    /// `toast_dismissed`.
+    pub fn answers_toast(&mut self, how: &str) {
+        let answer = json!({ "type": how, "toast": self.toast["id"] });
+        self.view.say(&answer.to_string());
     }
 
     /// Reads until `session` is not listed any more.

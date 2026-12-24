@@ -135,7 +135,8 @@
 
 /* A machine is a chip, which no text of a session looks like. */
 #list-rows:not(.compact) .machine:not(:empty),
-#delete-machine {
+#delete-machine,
+#toast-machine {
   max-width: 160px;
   padding: 0 7px;
   border-radius: 0.25rem;

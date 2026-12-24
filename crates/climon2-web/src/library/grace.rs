@@ -44,6 +44,7 @@ const AWAY: Report = Report {
     presence: Presence::Covered,
     focused: false,
     size: None,
+    visible: false,
 };
 
 /// Whether a holder whose session `stands` so holds a session: it
