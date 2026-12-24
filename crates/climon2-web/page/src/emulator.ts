@@ -1,6 +1,6 @@
 // The terminal that draws a session: xterm.js, unmodified, set up so that it
 // draws cells and does nothing else (ADR 0012, ADR 0021). Nothing it knows
-// is read back but what the user typed and whether the user scrolled.
+// is read back but what the user typed and where in its history the user is.
 //
 // The session daemon answers what a program asks its terminal. So this one
 // answers nothing: each question it would answer is dropped as it is read,
@@ -15,6 +15,8 @@
 // copies, shows an image or finds addresses in text.
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
+import { Alternate } from "./alternate";
+import { type Place, Reading } from "./reading";
 import type { Screen } from "./showing";
 import { KEYS, type Kind, POINTER } from "./typed";
 
@@ -59,13 +61,16 @@ const REPORT = /^\x1b\[<\d+;\d+;\d+[Mm]$/;
 export type User = {
   /** The user typed `input`, or the mouse reported it. */
   typed(kind: Kind, input: Uint8Array): void;
-  /** The user scrolled back from the newest output, or is there again. */
-  scrolled(back: boolean): void;
+  /** The user is at another place of the session. */
+  reads(place: Place): void;
 };
 
 export class Emulator implements Screen {
   readonly terminal: Terminal;
-  private back = false;
+  /** Where in the session's history the user is, and what moves them there. */
+  readonly reading: Reading;
+  /** What the wheel and a finger do over the alternate screen. */
+  readonly alternate: Alternate;
 
   constructor(private readonly user: User) {
     this.terminal = new Terminal({
@@ -81,6 +86,8 @@ export class Emulator implements Screen {
     });
     this.terminal.loadAddon(new Unicode11Addon());
     this.terminal.unicode.activeVersion = "11";
+    this.reading = new Reading(this.terminal, HISTORY, (place) => this.user.reads(place));
+    this.alternate = new Alternate(this.terminal);
     this.drawsOnly();
     this.hears();
   }
@@ -95,6 +102,11 @@ export class Emulator implements Screen {
       parser.registerOscHandler(command, dropped);
     }
     parser.registerDcsHandler({ intermediates: "$", final: "q" }, dropped);
+    // A program that resets its terminal begins anew too. xterm.js resets.
+    parser.registerEscHandler({ final: "c" }, () => {
+      this.anew();
+      return false;
+    });
   }
 
   private hears(): void {
@@ -108,17 +120,12 @@ export class Emulator implements Screen {
     this.terminal.onBinary((text) => {
       this.user.typed(POINTER, Uint8Array.from(text, (one) => one.charCodeAt(0)));
     });
-    this.terminal.onScroll(() => this.follows());
   }
 
-  /** Says whether the user is scrolled back, when that changed. */
-  private follows(): void {
-    const { viewportY, baseY } = this.terminal.buffer.active;
-    const back = viewportY < baseY;
-    if (back !== this.back) {
-      this.back = back;
-      this.user.scrolled(back);
-    }
+  /** Nothing that was set or done in the picture before counts any more. */
+  private anew(): void {
+    this.reading.begins();
+    this.alternate.begins();
   }
 
   begin(columns: number, rows: number, begun: () => void): void {
@@ -130,6 +137,7 @@ export class Emulator implements Screen {
       terminal.options.convertEol = false;
       terminal.options.cursorBlink = false;
       terminal.reset();
+      this.anew();
       begun();
     });
   }

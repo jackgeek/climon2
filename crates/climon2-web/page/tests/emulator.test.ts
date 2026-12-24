@@ -18,11 +18,11 @@ afterEach(() => {
 const encoder = new TextEncoder();
 
 function started() {
-  /** What it said, in order: input as its kind and text, and whether it is scrolled back. */
+  /** What it said, in order: input as its kind and text, and each new place of the user. */
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
-    scrolled: (back) => said.push(back),
+    reads: ({ back }) => said.push(back),
   });
   const { terminal } = emulator;
   return {
@@ -192,6 +192,28 @@ test("the user is scrolled back from the first row up to the newest output again
   terminal.scrollLines(-1);
   begins(20, 3);
   expect(said()).toEqual([true, false]);
+});
+
+test("a program that resets its terminal, and a new picture, end what was asked for before", () => {
+  const { emulator, begins, draws, said } = started();
+  begins(20, 3);
+  for (const anew of [() => draws("\x1bc"), () => begins(20, 3)]) {
+    draws("1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1007h\x1b[?1049h");
+    expect(emulator.alternate.leaves()).toBe(true);
+    draws("\x1b[?1049l");
+    emulator.reading.by(-1);
+    draws("\x1b[3J");
+    anew();
+    expect(said()).toEqual([true, false]);
+    draws("1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    emulator.reading.by(-1);
+    draws("\r\n7");
+    expect(said()).toEqual([true]);
+    draws("\x1b[?1049h");
+    expect(emulator.alternate.leaves()).toBe(false);
+    begins(20, 3);
+    said();
+  }
 });
 
 test("history is held up to the most rows a session can have", () => {
