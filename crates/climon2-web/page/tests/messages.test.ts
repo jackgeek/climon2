@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Report, hello } from "../src/messages";
+import { type Report, hello, pageId } from "../src/messages";
 
 test("a hello has every field of the protocol", () => {
   const report: Report = {
@@ -10,18 +10,25 @@ test("a hello has every field of the protocol", () => {
     scrolled: false,
     highlighted: null,
   };
-  const rest = { type: "hello", notification: null, report };
-  expect(JSON.parse(hello(report))).toEqual({ ...rest, opened: "user", session: null });
+  const page = "0123456789abcdef0123456789abcdef";
+  const rest = { type: "hello", page, notification: null, report };
+  expect(JSON.parse(hello(report, page))).toEqual({ ...rest, opened: "user", session: null });
   // A page that has shown a web view connects again by itself, and names
   // the session it showed last.
-  expect(JSON.parse(hello(report, { session: "1" }))).toEqual({
+  expect(JSON.parse(hello(report, page, { session: "1" }))).toEqual({
     ...rest,
     opened: "itself",
     session: "1",
   });
-  expect(JSON.parse(hello(report, { session: null }))).toEqual({
+  expect(JSON.parse(hello(report, page, { session: null }))).toEqual({
     ...rest,
     opened: "itself",
     session: null,
   });
+});
+
+test("a page's identifier is 32 hexadecimal digits, and no two pages have the same", () => {
+  expect(pageId(Uint8Array.from([0, 1, 15, 16, 255, ...Array(11).fill(0)]))).toBe(`00010f10ff${"0".repeat(22)}`);
+  expect(pageId()).toMatch(/^[0-9a-f]{32}$/);
+  expect(pageId()).not.toBe(pageId());
 });

@@ -151,16 +151,22 @@ export type Report = {
   highlighted: string | null;
 };
 
+/** The identifier of a page: 32 hexadecimal digits, made of 16 random `bytes`. */
+export function pageId(bytes = crypto.getRandomValues(new Uint8Array(16))): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
- * The page's first message once it has signed in. A page that the user
- * opened and that has shown no web view yet says so. One that has shown one
- * connects again by itself, and names the session that it showed last, if
- * it showed any: `shown`.
+ * The first message of the page `page` once it has signed in. A page that
+ * the user opened and that has shown no web view yet says so. One that has
+ * shown one connects again by itself, and names the session that it showed
+ * last, if it showed any: `shown`.
  */
-export function hello(report: Report, shown?: { session: string | null }): string {
+export function hello(report: Report, page: string, shown?: { session: string | null }): string {
   return JSON.stringify({
     type: "hello",
     opened: shown ? "itself" : "user",
+    page,
     session: shown?.session ?? null,
     notification: null,
     report,
