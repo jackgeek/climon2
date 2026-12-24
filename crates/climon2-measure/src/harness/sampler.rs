@@ -66,9 +66,9 @@ impl Baseline {
     }
 
     /// What `daemons` hold before any client, once each has held it for
-    /// [`HOLD`]: a daemon reports readiness before its first wait, and on
-    /// Windows that wait opens two handles more, which a baseline read too
-    /// early would take for a client's connection for ever (#2123). An error
+    /// [`HOLD`]: on Windows a daemon opens two handles more within
+    /// milliseconds of reporting readiness, which a baseline read before
+    /// that would take for a client's connection for ever (#2123). An error
     /// if some daemon's count still changes at `bound`.
     pub fn settled(daemons: &[i32], bound: Duration) -> io::Result<Self> {
         let start = Instant::now();
@@ -306,7 +306,7 @@ mod tests {
     }
 
     /// The counts a Windows runner gave (#2123): a daemon that has just
-    /// reported readiness holds 102 handles, and 104 from its first wait on.
+    /// reported readiness holds 102 handles, and 104 a moment later.
     /// Its baseline is the 104, and an idle daemon has no client.
     #[test]
     fn a_baseline_waits_until_a_starting_daemon_holds_all_it_will() {
