@@ -256,8 +256,10 @@ fn licensed(package: &Value, named: &Crate, supplied: &Path) -> io::Result<Licen
     let expression = package["license"].as_str().unwrap_or("see its text");
     if let Some(lacking) = lacking(expression, &texts) {
         return Err(io::Error::other(format!(
-            "{named} ships no full text of its licence, {lacking}: put the text its upstream \
-             repository has in {SUPPLIED}/{}-{}.txt, under a first line `Source: https://…`",
+            "{named} ships no full text of its licence, {lacking}. If it does and the licence is \
+             new here, add its words to FULL_TEXTS in xtask/src/licences.rs. If not, put the text \
+             its upstream repository has in {SUPPLIED}/{}-{}.txt, under a first line \
+             `Source: https://…`",
             named.name, named.version
         )));
     }

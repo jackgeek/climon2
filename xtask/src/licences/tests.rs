@@ -89,8 +89,9 @@ fn made(licence: &str, files: &[(&str, &str)], supplied: Option<&str>) -> Result
 
 fn refused(licence: &str) -> Result<String, String> {
     Err(format!(
-        "sample 1.2.3 ships no full text of its licence, {licence}: put the text its upstream \
-         repository has in pins/crate-licences/sample-1.2.3.txt, under a first line \
+        "sample 1.2.3 ships no full text of its licence, {licence}. If it does and the licence \
+         is new here, add its words to FULL_TEXTS in xtask/src/licences.rs. If not, put the text \
+         its upstream repository has in pins/crate-licences/sample-1.2.3.txt, under a first line \
          `Source: https://…`"
     ))
 }
