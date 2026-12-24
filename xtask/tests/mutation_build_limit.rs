@@ -12,18 +12,25 @@ use std::{
 };
 
 /// A stand-in for Cargo. It journals the worker whose build it is given and its arguments up
-/// to `--locked`, moves the hook clock on by 45 seconds, and fails where the arguments hold
-/// `BUILD_LIMIT_FAIL`.
+/// to `--locked`, moves the hook clock on by 45 seconds in a build and one in a test run, and
+/// fails with `BUILD_LIMIT_SAYS` where the arguments hold `BUILD_LIMIT_FAIL`. As Cargo does,
+/// it refuses a second `--no-run`.
 const CARGO: &str = r#"#!/bin/sh
 worker=$(printf '%s' "$*" | sed -n 's|.*/\(worker-[0-9]*\)/t.*|\1|p')
-printf '%s: %s\n' "$worker" "$*" | sed 's/ --locked.*--no-run/ (build)/; s/ --locked.*//' \
+printf '%s: %s\n' "$worker" "$*" | sed '/ --no-run/{s/ --no-run//;s/ --locked.*/ (build)/;};s/ --locked.*//' \
     >> "$BUILD_LIMIT_JOURNAL"
+case " $* " in *" --no-run "*) took=45000 ;; *) took=1000 ;; esac
 if [ -n "$CLIMON2_MUTATION_CLOCK" ]; then
     read -r before < "$CLIMON2_MUTATION_CLOCK"
-    printf '=%s\n' "$((${before#=} + 45000))" > "$CLIMON2_MUTATION_CLOCK"
+    printf '=%s\n' "$((${before#=} + took))" > "$CLIMON2_MUTATION_CLOCK"
 fi
+case " $* " in *" --no-run "*" --no-run "*)
+    echo "error: the argument '--no-run' cannot be used multiple times"; exit 1 ;;
+esac
 if [ -n "$BUILD_LIMIT_FAIL" ]; then
-    case "$worker: $*" in *"$BUILD_LIMIT_FAIL"*) echo 'no such crate'; exit 101 ;; esac
+    case "$worker: $*" in *"$BUILD_LIMIT_FAIL"*)
+        echo "${BUILD_LIMIT_SAYS:-no such crate}"; exit 101 ;;
+    esac
 fi
 "#;
 
@@ -216,7 +223,7 @@ fn the_limit_and_the_start_of_each_build_and_test_are_recorded() {
             .current_dir(folder)
             .env("CLIMON2_MUTATION_CLOCK", &clock)
             .env("CLIMON2_MUTATION_RECORD", &record)
-            .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", "10")
+            .env("CLIMON2_MUTATION_LIMIT_FACTOR", "20")
             .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", root.join("timeouts"))
             .output()
             .unwrap();
@@ -224,9 +231,10 @@ fn the_limit_and_the_start_of_each_build_and_test_are_recorded() {
     };
     fs::write(root.join("timeouts"), r#"{"suite": 6000.0}"#).unwrap();
 
-    // Its build and its tests take 45 seconds each.
+    // Its build takes 45 seconds and its tests one.
     run(&root);
-    assert_eq!(fs::read_to_string(record.join("limit")).unwrap(), "900.0");
+    let limit = || fs::read_to_string(record.join("limit")).unwrap();
+    assert_eq!(limit(), "920.0");
 
     let overlay = root.join("target/mutation-workers/run-proof/worker-0");
     for workspace in [&root, &overlay] {
@@ -244,7 +252,11 @@ fn the_limit_and_the_start_of_each_build_and_test_are_recorded() {
     let text = fs::read_to_string(file).unwrap();
     let begun: Vec<_> = text
         .lines()
-        .filter(|line| line.starts_with("at ") || line.starts_with("running "))
+        .filter(|line| {
+            ["at ", "given ", "running "]
+                .iter()
+                .any(|start| line.starts_with(start))
+        })
         .collect();
     assert_eq!(
         begun,
@@ -254,13 +266,101 @@ fn the_limit_and_the_start_of_each_build_and_test_are_recorded() {
             "at 0.0",
             "running build --lib",
             "at 45.0",
+            "given 6000.0",
             "running test --lib",
-            "at 90.0",
+            "at 46.0",
             "running build --workspace",
-            "at 135.0",
+            "at 91.0",
+            "given 5999.0",
             "running test --workspace",
         ]
     );
-    // The mutant's own timeouts hold: the limit is the mutator's alone.
-    assert_eq!(fs::read_to_string(record.join("limit")).unwrap(), "900.0");
+    // Only the baseline sets the limit.
+    assert_eq!(limit(), "920.0");
+}
+
+/// Runs a mutant of `crates/own/src/lib.rs` whose tests get 40 seconds in all, with the
+/// test runs `runs`, and `fail` and `says` as what the stand-in Cargo fails and says.
+/// Returns the runner's output, the last line it recorded and Cargo's calls, in order.
+fn judge(runs: &str, fail: &str, says: &str) -> (Output, String, Vec<String>) {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let overlay = root.join("target/mutation-workers/run-proof/worker-0");
+    for workspace in [&root, &overlay] {
+        let package = workspace.join("crates/own");
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("Cargo.toml"), "").unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+    }
+    let (record, clock) = (root.join("record"), root.join("clock"));
+    fs::create_dir(&record).unwrap();
+    fs::write(&clock, "=0\n").unwrap();
+    fs::write(root.join("timeouts"), r#"{"suite": 40.0}"#).unwrap();
+    let output = fixture
+        .python()
+        .arg(script())
+        .current_dir(&overlay)
+        .env("CLIMON2_MUTATION_CLOCK", &clock)
+        .env("CLIMON2_MUTATION_RECORD", &record)
+        .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", root.join("timeouts"))
+        .env(
+            "CLIMON2_MUTATION_RUNS",
+            format!(r#"{{"crates/own/src/lib.rs": {runs}}}"#),
+        )
+        .env("BUILD_LIMIT_FAIL", fail)
+        .env("BUILD_LIMIT_SAYS", says)
+        .output()
+        .unwrap();
+    let file = fs::read_dir(&record)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "run"))
+        .unwrap();
+    let text = fs::read_to_string(file).unwrap();
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    (
+        output,
+        text.lines().last().unwrap().to_owned(),
+        calls
+            .lines()
+            .map(|call| call.trim_start_matches(": ").to_owned())
+            .collect(),
+    )
+}
+
+/// #2174: some of a launcher or installer mutant's runs only build what its tests start.
+#[test]
+fn a_run_that_only_builds_is_built_once_and_runs_no_test() {
+    let (output, end, calls) = judge(r#"[["-p","tool","--no-run"],["-p","own"]]"#, "", "");
+    assert_eq!(end, "passed", "{output:?}");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        calls,
+        ["test -p tool (build)", "test -p own (build)", "test -p own"]
+    );
+}
+
+/// #2174: the tests get 40 seconds, and the builds take 45 each.
+#[test]
+fn a_slow_build_takes_no_time_from_the_tests_after_it() {
+    let (output, end, _) = judge(r#"[["-p","own"],["-p","tool"]]"#, "", "");
+    assert_eq!(end, "passed", "{output:?}");
+}
+
+/// #2174: Cargo fails for a mutant that does not compile, and for much that is not the
+/// mutant's doing, often with the same status.
+#[test]
+fn only_a_build_whose_crate_does_not_compile_kills_the_mutant() {
+    let runs = r#"[["-p","own"]]"#;
+    let compile = "error: could not compile `own` (lib) due to 1 previous error";
+    let (output, end, _) = judge(runs, "-p own", compile);
+    assert_eq!(end, "killed build -p own exit 101", "{output:?}");
+    let refused = "error: package ID specification `own` did not match any packages";
+    let (output, end, _) = judge(runs, "-p own", refused);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        end.starts_with("failed RuntimeError: the build of `-p own` failed with status 101")
+            && end.ends_with(refused),
+        "{end}"
+    );
 }

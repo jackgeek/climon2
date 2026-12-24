@@ -50,8 +50,9 @@ pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
             ("passed", _) => {}
             ("killed", _) => *kills.entry(file_of(mutant)).or_default() += 1,
             // The mutator's own timeout ended the script while the mutant's tests ran, as a
-            // stage's timeout would have: a hung test is a failed one.
-            ("running", what) if what.starts_with("test ") => {
+            // stage's timeout would have: a hung test is a failed one. Where builds had used
+            // up the time the test was given, it may only have been slow (#2174).
+            ("running", what) if what.starts_with("test ") && had_its_time(&text, limit) => {
                 *kills.entry(file_of(mutant)).or_default() += 1;
             }
             ("skipped", _) => skipped += 1,
@@ -86,14 +87,26 @@ pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
     Err(io::Error::other(report))
 }
 
+/// Whether the test that the run `text` was in had all the time it was given when the mutator
+/// ended the run at `limit`; so taken where either was not noted.
+fn had_its_time(text: &str, limit: Option<f64>) -> bool {
+    match (noted(text, "at "), noted(text, "given "), limit) {
+        (Some(began), Some(given), Some(limit)) => began + given <= limit,
+        _ => true,
+    }
+}
+
+/// The number the last line of the run `text` that starts with `name` holds.
+fn noted(text: &str, name: &str) -> Option<f64> {
+    let mut lines = text.lines().rev();
+    lines.find_map(|line| line.strip_prefix(name)?.parse().ok())
+}
+
 /// How long what the run `text` did last had taken when the mutator ended it at `limit`, in
 /// seconds from the run's start: nothing where the run or the baseline did not note it. The
 /// ended script could not say so itself (#2168).
 fn taken(text: &str, limit: Option<f64>) -> String {
-    let began = text
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("at ")?.parse::<f64>().ok());
+    let began = noted(text, "at ");
     let (Some(began), Some(limit)) = (began, limit) else {
         return String::new();
     };
@@ -222,6 +235,20 @@ mod tests {
             ),
             "{error}"
         );
+    }
+
+    /// #2174: a run's limit covers its builds, so a slow one can leave a test too little time.
+    #[test]
+    fn a_test_ended_because_builds_used_up_its_time_is_no_kill() {
+        for (began, proven) in [(100.0, true), (100.1, false)] {
+            let folder = tempfile::tempdir().unwrap();
+            fs::write(folder.path().join("limit"), "400.0").unwrap();
+            let ended =
+                format!("crates/a/src/lib.rs:9\nat {began}\ngiven 300.0\nrunning test --lib\n");
+            fs::write(folder.path().join("1.run"), ended).unwrap();
+            let verdict = verify(folder.path(), "KILLED    crates/a/src/lib.rs:9 1 -> 0\n");
+            assert_eq!(verdict.is_ok(), proven, "{verdict:?}");
+        }
     }
 
     /// A script that never started, or could not write, leaves no file.

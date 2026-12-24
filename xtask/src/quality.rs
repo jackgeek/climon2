@@ -84,6 +84,11 @@ const TICKET_MUTATION_LOAD_ROUNDS: &str = "1";
 /// unloaded run, so that it, not the mutator, kills a hung run with every process the run
 /// started (#401).
 const MUTATION_TIMEOUT_FACTOR: &str = "10";
+/// The mutator's own timeout for a mutant's whole run, its builds included, in unloaded
+/// unmutated runs. `tools/test-mutation.py` ends a hung test after the factor above, which
+/// builds do not count against, so this one must leave them room: a run it ends in a build,
+/// or in a test that builds left too little time, proves nothing (#2174).
+const MUTATOR_LIMIT_FACTOR: &str = "20";
 /// Each earlier test stage's timeout, and the suite's, measured before the load rounds that
 /// rehearse the stages and read by the mutation workers.
 const STAGE_TIMEOUTS: &str = "target/mutation-stage-timeouts.json";
@@ -634,7 +639,7 @@ fn mutation_command(root: &Path) -> io::Result<Command> {
     let mut command = tool(root, "mutator");
     own_targets(&mut command)
         .args(["--test-command", &test_command(&venv_python(root))?])
-        .args(["--timeout-factor", MUTATION_TIMEOUT_FACTOR]);
+        .args(["--timeout-factor", MUTATOR_LIMIT_FACTOR]);
     Ok(command)
 }
 
@@ -1382,7 +1387,8 @@ fn timed<'a>(
 ) -> &'a mut Command {
     mutation
         .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
-        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR);
+        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR)
+        .env("CLIMON2_MUTATION_LIMIT_FACTOR", MUTATOR_LIMIT_FACTOR);
     if baseline_measures(os, scope) {
         mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
     }
@@ -2453,7 +2459,7 @@ esac
         );
         assert_eq!(
             run.option("load", "--timeout-factor"),
-            run.option("mutation", "--timeout-factor")
+            MUTATION_TIMEOUT_FACTOR
         );
     }
 
@@ -2935,7 +2941,12 @@ esac
             assert_eq!(measurements.count(), 1, "{:?}", run.events);
             // `stages TIMEOUT_FACTOR STAGE_TIMEOUTS SOURCE...`
             let measured: Vec<_> = run.events[stages].split(' ').skip(1).collect();
-            assert_eq!(measured[0], run.option("mutation", "--timeout-factor"));
+            assert_eq!(measured[0], MUTATION_TIMEOUT_FACTOR);
+            // The mutator ends a run only after its tests have had their time (#2174).
+            assert_eq!(
+                run.option("mutation", "--timeout-factor"),
+                MUTATOR_LIMIT_FACTOR
+            );
             let file = measured[1];
             assert!(
                 file.ends_with("target/mutation-stage-timeouts.json"),

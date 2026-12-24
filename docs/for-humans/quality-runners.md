@@ -936,8 +936,12 @@ entry builds, as the CLI's tests start the daemon. Before any mutant runs,
 `tools/test-mutation.py` times each stage once, unloaded. On Windows that
 timing is not a run of its own: the mutator runs the unchanged suite once
 itself before it starts any mutant, and that run is the one timed. Each earlier stage
-then gets 10 times its run, and the mutant's whole run gets 10 times one run
-of the suite, which keeps it inside the mutator's own timeout. On Windows each
+then gets 10 times its run, and all of the mutant's tests together get 10
+times one run of the suite. Builds do not count: a slow one once left the tests
+after it no time, and they were ended at once and passed for hung
+([#2174](https://github.com/jackgeek/climon2/issues/2174)). The mutator's own
+timeout covers the builds too, and is 20 times its unmutated run, so that a
+hung test is ended by the script first. On Windows each
 entry of the suite also gets 10 times its own run, and at least a minute, so a
 mutant that makes one crate's tests hang ends after that entry's time, not
 after the whole suite's. A mutant that outlives a timeout counts as killed, as
@@ -971,7 +975,7 @@ Cargo built every crate of the copy again. The gate now names the flags in
 `RUSTFLAGS`, which replaces both lists, so a worker uses what it copied.
 
 A kept build that starts again can take minutes on a busy PC, and the mutator's timeout covers
-a mutant's build as well as its tests. That timeout is 10 times a run in a
+a mutant's build as well as its tests. That timeout was 10 times a run in a
 build that was already made, so on a busy PC a worker's first mutant could
 reach it while still building. One Windows gate lost all 8 of its mutants that
 way ([#2168](https://github.com/jackgeek/climon2/issues/2168)). So on Windows
@@ -1464,8 +1468,10 @@ fails when a file vanishes while it copies.
 So on every platform the gate now asks for proof of each kill. Each mutant's
 run writes a file in `target/mutation-record` that says how it ended, and
 `cargo xtask` compares those files with the mutator's results. A kill needs a
-build or test of that mutant that failed, tests stopped for their
-[memory](#memory), or a test still running at the mutator's time limit. If anything else ended a run, such as a failed copy, the
+build in which one of its crates did not compile, a test that failed, tests
+stopped for their [memory](#memory), or a test still running at the mutator's
+time limit after all the time it was given. A build that fails for another
+reason, such as a command Cargo refuses, kills nothing. If anything else ended a run, such as a failed copy, the
 gate fails and gives the reason:
 
 ```text
