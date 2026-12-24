@@ -6,10 +6,20 @@ import type { Emulator } from "./emulator";
 import { Finger } from "./finger";
 import type { Place } from "./reading";
 
-const element = (id: string) => document.getElementById(id) as HTMLElement;
+/** An element `name` with the ID `id`, by which the stylesheet knows it, and `content`. */
+function made(name: string, id: string, ...content: (string | Node)[]): HTMLElement {
+  const element = document.createElement(name);
+  element.id = id;
+  element.append(...content);
+  return element;
+}
 
 export class HistoryView {
   private readonly heard = new AbortController();
+  private readonly older = made("span", "older", "Older history is not shown");
+  private readonly live = made("button", "live", "↓ Live");
+  /** What lies over the session while the user is scrolled back. */
+  private readonly over = made("div", "history", this.older, this.live);
 
   /** `host` is where the terminal of `emulator` is, or will be, open. */
   constructor(
@@ -17,9 +27,13 @@ export class HistoryView {
     private readonly emulator: Emulator,
   ) {
     const { signal } = this.heard;
-    element("live").addEventListener("click", () => emulator.reading.latest(), { signal });
+    this.live.setAttribute("type", "button");
+    this.over.hidden = true;
+    // Before the terminal, which keeps the Tab key to itself.
+    host.prepend(this.over);
+    this.live.addEventListener("click", () => emulator.reading.latest(), { signal });
     // The wheel turned over what lies on the session is meant for the session.
-    element("history").addEventListener(
+    this.over.addEventListener(
       "wheel",
       (event) => {
         event.preventDefault();
@@ -73,18 +87,18 @@ export class HistoryView {
 
   /** The user is at `place`. */
   shows({ back, older }: Place): void {
-    const over = element("history");
+    const { over } = this;
     // What is about to go cannot keep the keyboard.
     if (!back && over.contains(document.activeElement)) {
       this.emulator.terminal.focus();
     }
     over.hidden = !back;
-    element("older").hidden = !older;
+    this.older.hidden = !older;
   }
 
-  /** Shows nothing, and hears nothing more. */
+  /** Leaves nothing on the page, and hears nothing more. */
   close(): void {
     this.heard.abort();
-    element("history").hidden = true;
+    this.over.remove();
   }
 }
