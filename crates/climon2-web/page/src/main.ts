@@ -116,7 +116,12 @@ export function signedIn(wire: Wire, lost: () => void): void {
       holds: (held: boolean) => (held ? settled.hold() : settled.release()),
     };
     shown = { view: new View(layout, choices, page, told, wideFrom), layout, choices };
-    close = opened(element("terminal"), emulator, (fitted) => settled.changed(room(fitted)));
+    close = opened(
+      element("terminal"),
+      emulator,
+      (fitted) => settled.changed(room(fitted)),
+      () => shown?.view.ready(),
+    );
   };
 
   begin(wire, hello(first), {

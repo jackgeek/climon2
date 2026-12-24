@@ -710,7 +710,8 @@ What it promises:
   With no session remembered, or one that has ended or is not listed, it has
   none and is told no error. The page then shows the sessions list: the
   sidebar, or the list over the session where no sidebar shows, which
-  closes when a session arrives. A page that connected by itself, or from a
+  closes when a session arrives. The session then has the keyboard, but not
+  on a touch device. A page that connected by itself, or from a
   notification, does not go to that session.
 - With no web view at all the web monitor holds no control, keeps hearing
   its sessions and never ends for being idle.

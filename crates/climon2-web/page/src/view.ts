@@ -62,6 +62,8 @@ export class View {
     { tab: (panel) => this.turns(panel), close: () => this.moved(this.layout.close()) },
     this.heard.signal,
   );
+  /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
+  private awaited = false;
   private readonly strip = new Strip((by) => this.swiped(by), this.heard.signal);
 
   constructor(
@@ -81,15 +83,20 @@ export class View {
     if (told.selection?.session === null) {
       this.goes(layout.begins());
     }
+    this.selected();
   }
 
   /** The web monitor told the selection. */
   selected(): void {
     if (this.told.selection?.session) {
-      const place = this.layout.arrived();
-      if (place) {
-        this.moved(place);
-      }
+      this.moved(this.layout.arrived(document.activeElement === document.body));
+    }
+  }
+
+  /** The terminal is on the page: it gets the keyboard now, if that went to the session before. */
+  ready(): void {
+    if (this.awaited) {
+      this.page.focus();
     }
   }
 
@@ -206,6 +213,7 @@ export class View {
   /** The layout changed, and the keyboard goes to `place`, if it moves. */
   private moved(place?: Place): void {
     this.draw();
+    this.awaited = place ? place === "session" : this.awaited;
     if (place === "session") {
       this.page.focus();
     } else if (place === "sidebar") {

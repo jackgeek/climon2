@@ -305,27 +305,38 @@ test("WSEL-03: a page that opens with no session has the sessions list open, unl
 test("WSEL-03: the list that a page opened with goes once a session is shown, and one the user opened stays", () => {
   const { mine } = layout({}, false);
   mine.begins();
-  expect(mine.arrived()).toBe("session");
+  expect(mine.arrived(false)).toBe("session");
   expect(mine.panel).toBeUndefined();
-  expect(mine.arrived()).toBeUndefined();
+  expect(mine.arrived(false)).toBeUndefined();
 
   // The user opened it: after they closed the first one, or on another tab.
   mine.sessions(false);
-  expect(mine.arrived()).toBeUndefined();
+  expect(mine.arrived(false)).toBeUndefined();
   expect(mine.panel).toBe("sessions");
   mine.close();
   mine.begins();
   mine.close();
   mine.sessions(false);
-  expect(mine.arrived()).toBeUndefined();
+  expect(mine.arrived(false)).toBeUndefined();
   mine.close();
   mine.begins();
   mine.chose();
   mine.sessions(false);
-  expect(mine.arrived()).toBeUndefined();
+  expect(mine.arrived(false)).toBeUndefined();
   mine.close();
   mine.begins();
   mine.open("keys", false);
-  expect(mine.arrived()).toBeUndefined();
+  expect(mine.arrived(false)).toBeUndefined();
   expect(mine.panel).toBe("keys");
+});
+
+test("WSEL-03: the first session that a page has gets a keyboard that nothing has, but not on a touch device", () => {
+  const { mine } = layout();
+  expect(mine.arrived(true)).toBe("session");
+  expect(mine.arrived(true)).toBeUndefined();
+  expect(layout().mine.arrived(false)).toBeUndefined();
+  expect(layout({}, true, true).mine.arrived(true)).toBeUndefined();
+  const phone = layout({}, false, true).mine;
+  phone.begins();
+  expect(phone.arrived(true)).toBe("rest");
 });

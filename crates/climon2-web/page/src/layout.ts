@@ -44,6 +44,8 @@ export class Layout {
   private dragged: number | undefined;
   /** Whether the sessions list is open because the page opened with no session, and for nothing the user did. */
   private began = false;
+  /** Whether a session was shown. */
+  private had = false;
 
   constructor(private readonly choices: Choices) {
     this.told();
@@ -155,9 +157,19 @@ export class Layout {
     return place;
   }
 
-  /** A session is shown: the list that the page opened with is not needed. Returns where the keyboard goes. */
-  arrived(): Place | undefined {
-    return this.began ? this.close() : undefined;
+  /**
+   * A session is shown, with the keyboard `free` or not: nothing on the page
+   * has it. The list that the page opened with is not needed any more. The
+   * first session gets a free keyboard, but not on a touch device. Returns
+   * where the keyboard goes.
+   */
+  arrived(free: boolean): Place | undefined {
+    const first = !this.had;
+    this.had = true;
+    if (this.began) {
+      return this.close();
+    }
+    return first && free && !this.touch ? "session" : undefined;
   }
 
   /** Opens `panel`, with the keyboard `within` the sidebar or not. Another tab of an open sheet takes its place. */
