@@ -265,13 +265,7 @@ mod tests {
             Canvas, Control, Placeholder, Recovery, Session, SessionAt, SessionState,
             annotations::Annotations,
         };
-        use climon2_vt::{Geometry, Limits, Model};
-        let geometry = Geometry::for_host(80, 24).unwrap();
-        let limits = Limits {
-            history_rows: 1,
-            bytes: 1 << 20,
-        };
-        let model = Model::new(geometry, limits).unwrap();
+        let model = climon2_test_term::model::blank();
         let id = SessionAt::local(climon2_core::SessionId::from_bytes([1; 16]));
         let annotations = Annotations::default();
         let banner = |state, status: &str, control: Control, canvas: Canvas<'_>| {
