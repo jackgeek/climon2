@@ -325,7 +325,7 @@ pub(crate) mod tests {
         page,
         revoke::tests::{Folder, HELLO, Monitor, SECOND, Stepping, THEN, monitor},
     };
-    use climon2_core::config::web::PluginName;
+    use climon2_core::config::web::{PluginName, Transport};
     use std::{fs, time::Duration};
 
     /// An hour ahead of UTC.
@@ -355,10 +355,12 @@ pub(crate) mod tests {
             pid: 41873,
             ..stand_in()
         };
-        let mut web = WebSettings::default();
-        web.addresses = vec![Origin::parse("https://web.example.com").unwrap()];
         let name = PluginName::parse("tailscale").unwrap();
-        web.transport = climon2_core::config::web::Transport::Plugin(name.clone());
+        let web = WebSettings {
+            addresses: vec![Origin::parse("https://web.example.com").unwrap()],
+            transport: Transport::Plugin(name.clone()),
+            ..WebSettings::default()
+        };
         let taken = [
             (
                 "https://box.example.net",
