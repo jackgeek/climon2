@@ -138,17 +138,27 @@ impl Look {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    /// Ends the session `id` with `c2 kill`, and waits until none is left.
-    fn kill(&self, id: &str) {
-        let launcher = self.package.launcher();
-        let output = climon2_test_term::process_outside_any_session(&mut Command::new(launcher))
-            .args(["kill", id])
-            .env("CLIMON2_HOME", self.home.home())
-            .env("LOCALAPPDATA", self.home.local())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
-        give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
+    /// Ends each session of `ids` with `c2 kill`, and waits until none is
+    /// left.
+    fn kill(&self, ids: &[String]) {
+        for id in ids {
+            let launcher = self.package.launcher();
+            let mut kill = Command::new(launcher);
+            let output = climon2_test_term::process_outside_any_session(&mut kill)
+                .args(["kill", id])
+                .env("CLIMON2_HOME", self.home.home())
+                .env("LOCALAPPDATA", self.home.local())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
+        }
+        self.ended();
+    }
+
+    /// Waits until no session is left.
+    fn ended(&self) {
+        let ended = give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
+        assert!(ended.is_some(), "sessions stayed\n{}", self.home.logs());
     }
 
     /// `c2 m` in an outer `pwsh` under `model`, on a host with `options`.
@@ -231,7 +241,7 @@ impl Look {
         terminal.send("\x1dx").unwrap();
         wait(terminal, &self.home, "OUTER-STATUS=0");
         fs::write(self.work().join("finish"), b"").unwrap();
-        give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
+        self.ended();
     }
 }
 
@@ -545,7 +555,7 @@ fn drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole(model: HostM
     look.read_exactly(&terminal, "Alpha", b"\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I");
     terminal.send("\x1dx").unwrap();
     wait(&mut terminal, &look.home, "OUTER-STATUS=0");
-    look.kill(&id);
+    look.kill(&[id]);
 }
 
 #[test]
@@ -669,7 +679,7 @@ fn clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped(model: Hos
     assert_eq!(stores(&terminal), ["two", "two"]);
     terminal.send("\x1dx").unwrap();
     wait(&mut terminal, &look.home, "OUTER-STATUS=0");
-    look.kill(&id);
+    look.kill(&[id]);
 }
 
 #[test]
@@ -696,17 +706,17 @@ fn clp_04_a_press_reaches_a_program_that_takes_the_mouse(model: HostModel) {
         return;
     };
     let (mut terminal, id, (row, column)) = reading(&look, model, "\x1b[?1000h\x1b[?1006hREADY");
-    // The third cell of the session's first row.
-    let left = MouseButton::Left;
-    terminal.mouse(Mouse::Press(left), row, column + 2).unwrap();
-    terminal
-        .mouse(Mouse::Release(left), row, column + 2)
-        .unwrap();
-    look.read_exactly(&terminal, "Alpha", b"\x1b[<0;3;1M\x1b[<0;3;1m");
+    // Showing the session resized it, and while that restores it mouse
+    // reports are dropped and keys kept (#1919): once the program has the
+    // key, a click is its own. The third cell of the session's first row.
+    terminal.type_text("k").unwrap();
+    look.read_exactly(&terminal, "Alpha", b"k");
+    left_click(&mut terminal, (row, column + 2));
+    look.read_exactly(&terminal, "Alpha", b"k\x1b[<0;3;1M\x1b[<0;3;1m");
     assert_eq!(stores(&terminal), Vec::<String>::new());
     terminal.send("\x1dx").unwrap();
     wait(&mut terminal, &look.home, "OUTER-STATUS=0");
-    look.kill(&id);
+    look.kill(&[id]);
 }
 
 #[test]
@@ -754,7 +764,7 @@ fn clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste(model: HostMo
     assert_eq!(stores(&terminal).len(), 1);
     terminal.send("\x1dx").unwrap();
     wait(&mut terminal, &look.home, "OUTER-STATUS=0");
-    look.kill(&id);
+    look.kill(&[id]);
 }
 
 #[test]
@@ -768,5 +778,105 @@ fn clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste_under_windows
 fn clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste_under_vs_code() {
     if !rerun_outside() {
         clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste(HostModel::VsCode);
+    }
+}
+
+/// What the band says while the small sessions drawer has the keys.
+const DRAWER_KEYS: &str = "Keys go to the sessions drawer";
+
+/// Whether the band names `name` as the selected session.
+fn selected(terminal: &Terminal, name: &str) -> bool {
+    terminal.row(0).contains(&format!(" {name} \u{2022} "))
+}
+
+/// Clicks the left button at host cell (`row`, `column`).
+fn left_click(terminal: &mut Terminal, (row, column): (usize, usize)) {
+    let left = MouseButton::Left;
+    terminal.mouse(Mouse::Press(left), row, column).unwrap();
+    terminal.mouse(Mouse::Release(left), row, column).unwrap();
+}
+
+/// DRW-04 (Monitor, terminal-facing) on Windows: the host's mouse reports
+/// reach the monitor as console input wherever they land. While the small
+/// drawer has the keys a click on the session moves them and reaches no
+/// program, and the next click reaches the program, which takes mouse
+/// reports in its own pseudoconsole, at its own cell; a click on a drawer
+/// row switches sessions; over the sessions list each wheel notch moves
+/// the highlight one row and switches nothing; a click outside the list
+/// closes it.
+fn drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input(model: HostModel) {
+    let Some(look) = Look::new() else {
+        return;
+    };
+    let start = "\x1b]2;text\x07\x1b[?1000h\x1b[?1006hREADY";
+    let ids = ["Alpha", "Beta"].map(|name| look.reader(name, start));
+    let mut terminal = look.monitor(model, Options::default());
+    look.until(&terminal, "controlled, ready session", |terminal| {
+        controlling(terminal) && cell_of(terminal, "READY").is_some()
+    });
+    let names = ["Alpha", "Beta"];
+    let first = usize::from(selected(&terminal, "Beta"));
+    let (shown, other) = (names[first], names[1 - first]);
+
+    terminal.send("\x13").unwrap();
+    look.until(&terminal, "small drawer with the keys", |terminal| {
+        terminal.screen().contains(DRAWER_KEYS) && cell_of(terminal, other).is_some()
+    });
+    let (row, column) = cell_of(&terminal, "READY").unwrap();
+    left_click(&mut terminal, (row, column + 2));
+    look.until(&terminal, "the session to have the keys", |terminal| {
+        !terminal.screen().contains(DRAWER_KEYS)
+    });
+    // The drawer narrowed the session, and while that resize restores it
+    // mouse reports are dropped and keys kept (#1919): once the program
+    // has the key, a click is its own.
+    terminal.type_text("k").unwrap();
+    look.read_exactly(&terminal, shown, b"k");
+    let (row, column) = cell_of(&terminal, "READY").unwrap();
+    left_click(&mut terminal, (row, column + 2));
+    look.read_exactly(&terminal, shown, b"k\x1b[<0;3;1M\x1b[<0;3;1m");
+
+    let listed = cell_of(&terminal, other).unwrap();
+    left_click(&mut terminal, listed);
+    look.until(&terminal, "the click on a row to switch", |terminal| {
+        selected(terminal, other)
+    });
+
+    support::drawer::open(&mut terminal);
+    let large = support::drawer::large(&terminal.screen()).unwrap();
+    assert_eq!(large.rows.len(), 2, "{large:?}");
+    let over = (large.rows[0].at, large.columns.0);
+    let lit = |terminal: &Terminal| climon2_test_term::drawer::highlighted(terminal, &large);
+    let begun = usize::from(lit(&terminal) == [large.rows[1].at]);
+    // From the first row down and back up, or from the second up and
+    // back down.
+    for notch in [1 - begun, begun] {
+        let wheel = [Mouse::WheelUp, Mouse::WheelDown][notch];
+        terminal.mouse(wheel, over.0, over.1).unwrap();
+        look.until(&terminal, "the wheel to move the highlight", |terminal| {
+            lit(terminal) == [large.rows[notch].at]
+        });
+    }
+    assert!(selected(&terminal, other), "{}", terminal.screen());
+    left_click(&mut terminal, (usize::from(ROWS) - 1, 0));
+    support::drawer::wait_closed(&mut terminal);
+    assert!(selected(&terminal, other), "{}", terminal.screen());
+    assert_eq!(look.read(other), "", "no click of these was the program's");
+    terminal.send("\x1dx").unwrap();
+    wait(&mut terminal, &look.home, "OUTER-STATUS=0");
+    look.kill(&ids);
+}
+
+#[test]
+fn drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input_under_windows_terminal() {
+    if !rerun_outside() {
+        drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input_under_vs_code() {
+    if !rerun_outside() {
+        drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input(HostModel::VsCode);
     }
 }
