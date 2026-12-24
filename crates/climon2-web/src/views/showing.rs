@@ -1,6 +1,6 @@
 //! What a web view asks and is told of the session it shows (web view
-//! protocol, `session_select`, `report`, `ack`, `show` and Terminal
-//! bytes). What it asks goes to the thread that owns the monitor library,
+//! protocol, `session_select`, `session_take_control`, `report`, `ack`,
+//! `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
 //! and what that thread answers is said here ([`crate::showing`]).
 //!
 //! Here a message is only held to what the web view can know. It can have
@@ -93,12 +93,15 @@ impl Shows {
 
 impl Open {
     /// Takes `message` when it is about the session the web view shows: a
-    /// `session_select`, whose `result` comes once the library's thread
-    /// has answered, a `report` or an `ack`. Gives whether it was taken,
+    /// `session_select` or a `session_take_control`, whose `result` comes
+    /// once the library's thread has answered, a `report` or an `ack`. Gives whether it was taken,
     /// as an error, and otherwise the message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
         match message {
-            Message::SessionSelect { id, session } => Err(self.selects(id, session)),
+            Message::SessionSelect { id, session } => Err(self.asks(id, Ask::Select(session))),
+            Message::SessionTakeControl { id, session } => {
+                Err(self.asks(id, Ask::TakeControl(session)))
+            }
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
                 Err(true)
@@ -108,19 +111,20 @@ impl Open {
         }
     }
 
-    /// Takes the `session_select` with the number `id` for `session`:
-    /// the library's thread is asked, and its answer is awaited. False
-    /// for a number that does not rise, which asks nothing.
-    fn selects(&mut self, id: u64, session: String) -> bool {
+    /// Takes the request with the number `id` that asks `ask` about a
+    /// session, a `session_select` or a `session_take_control`: the
+    /// library's thread is asked, and its answer is awaited. False for a
+    /// number that does not rise, which asks nothing.
+    fn asks(&mut self, id: u64, ask: Ask) -> bool {
         let taken = self.requests.awaits(id);
         if taken {
-            self.shows.line.ask(Ask::Select(session));
+            self.shows.line.ask(ask);
         }
         taken
     }
 
-    /// The answer of the library's thread to the web view's
-    /// `session_select`, when it waits for one and the answer is there, is
+    /// The answer of the library's thread to the web view's request about
+    /// a session, when it waits for one and the answer is there, is
     /// its `result` from now on.
     pub(super) fn answered(&mut self) {
         if self.requests.is_awaiting()
@@ -526,11 +530,12 @@ mod tests {
     }
 
     /// A `session_select` goes to the library's thread and has its one
-    /// `result` when that thread has answered, whatever the answer is.
+    /// `result` when that thread has answered, whatever the answer is, and
+    /// so does a `session_take_control`.
     /// Until then nothing more is read from the web view, and the others
     /// are served.
     #[test]
-    fn wmsg_03_a_session_select_has_its_result_once_the_librarys_thread_answered() {
+    fn wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered() {
         let mut hall = Hall::new();
         let (mut browser, view) = opened(&mut hall);
         let select =
@@ -570,6 +575,22 @@ mod tests {
         assert_eq!(
             told(&mut browser),
             json!({ "type": "result", "id": 4, "error": error })
+        );
+        // `session_take_control` is asked and answered the same way.
+        asked(&hall);
+        let take = json!({ "type": "session_take_control", "id": 5, "session": "0b7c" });
+        sends(&mut hall, &browser, text(&take));
+        assert_eq!(asked(&hall).asks, [Ask::TakeControl("0b7c".to_owned())]);
+        hall.turn(&[false], AT);
+        assert!(
+            super::super::tests::quiet(browser.get_ref()),
+            "no answer yet"
+        );
+        hall.lines.answer(view, Ok(()));
+        hall.turn(&[false], AT);
+        assert_eq!(
+            told(&mut browser),
+            json!({ "type": "result", "id": 5, "error": null })
         );
         // A number that does not rise is a violation, and asks nothing.
         asked(&hall);
