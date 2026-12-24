@@ -64,7 +64,8 @@ pub enum Returning {
 /// holder at most, which [`Monitor::show`](super::Monitor::show) decides.
 pub(crate) struct Holders {
     records: BTreeMap<HolderId, Holder>,
-    /// The identity the next holder to join gets: none is used twice.
+    /// The identity the next holder to join gets: no other view ever has
+    /// it.
     next: u64,
     /// How many times a view took a session from another: the order in
     /// which views lost their sessions (`heir`).
@@ -90,9 +91,16 @@ impl Holders {
     pub(crate) fn join(&mut self, returning: Returning) -> HolderId {
         let id = HolderId(self.next);
         self.next += 1;
-        let holder = Holder::new(returning, self.joining.reacquire.clone());
-        self.records.insert(id, holder);
+        self.rejoin(id, returning);
         id
+    }
+
+    /// `id` is a holder from now on, which selected nothing yet, unless it
+    /// is one already.
+    pub(crate) fn rejoin(&mut self, id: HolderId, returning: Returning) {
+        let reacquire = &self.joining.reacquire;
+        let joins = || Holder::new(returning, reacquire.clone());
+        self.records.entry(id).or_insert_with(joins);
     }
 
     /// `id` is a holder no more.
@@ -221,6 +229,15 @@ impl Holders {
     pub(crate) fn relinked(&mut self, relay: PublicKey) {
         for holder in self.hearing() {
             holder.relinked(relay);
+        }
+    }
+
+    /// `holder` came back to `id`, which it held last and which is not
+    /// connected: it waits for the session as if it had held it when the
+    /// connection was lost, unless it only reads it now.
+    pub(crate) fn awaits(&mut self, holder: HolderId, id: &SessionAt) {
+        if let Some(holder) = self.get_mut(holder) {
+            holder.lost(id, true);
         }
     }
 

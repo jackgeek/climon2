@@ -269,13 +269,13 @@ impl Monitor {
     /// next client takes it back. The control period of a session shown
     /// until now is remembered for that.
     fn held_at_the_end(&mut self, id: &SessionAt) -> bool {
-        let shown = self.holders.showing(id).is_some();
+        let shown = self.holders.showing(id);
         let terminal = self.terminals.get_mut(id);
         let Some(terminal) = terminal.filter(|terminal| terminal.takes_back()) else {
             return false;
         };
-        if shown {
-            terminal.remember();
+        if let Some(holder) = shown {
+            terminal.remember(holder);
         }
         true
     }

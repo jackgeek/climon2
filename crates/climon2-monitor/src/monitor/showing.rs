@@ -77,7 +77,7 @@ impl Monitor {
     pub(super) fn let_go(&mut self, holder: HolderId) {
         let record = self.holders.get_mut(holder);
         if let Some(id) = record.and_then(|record| record.select(None)) {
-            self.pass_on(&id);
+            self.pass_on(holder, &id);
         }
     }
 
@@ -91,8 +91,17 @@ impl Monitor {
         holder
     }
 
+    /// The view of `holder`, which parted, is there again: it is the same
+    /// holder, as it was when it joined. What it held last is known by its
+    /// identity, so it may come back to that session
+    /// ([`Monitor::come_back`]). Nothing changes for one that is there.
+    pub fn rejoin(&mut self, holder: HolderId, returning: Returning) {
+        self.holders.rejoin(holder, returning);
+        self.toasts.join(holder);
+    }
+
     /// `holder` is gone: it lets go of its session at once, and shows
-    /// nothing again. A session that goes back to another view by that
+    /// nothing unless it is there again ([`Monitor::rejoin`]). A session that goes back to another view by that
     /// ([`Monitor::pass_on`]) has that view's size with the consumer's
     /// next report of sizes (`Drive::Resize`).
     pub fn part(&mut self, holder: HolderId) {

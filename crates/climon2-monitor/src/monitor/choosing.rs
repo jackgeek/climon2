@@ -67,23 +67,46 @@ impl Monitor {
     }
 
     /// `holder` shows `id` again without its user choosing it (ADR 0019,
-    /// #1137): a connected one this monitor held while it was shown is
-    /// retaken by its control period, which the session daemon declines if
-    /// anyone controlled it since. Nothing is acknowledged by it. One that
-    /// another view holds is taken from nobody: `holder` has it selected
-    /// and shows the placeholder ([`Monitor::defer`]). The size of a view
-    /// that the session it showed before goes back to is asked for too.
+    /// #1137). Where it was the last of this monitor's holders to hold
+    /// `id` ([`Terminal::last_held`]), and no other does, it holds it
+    /// again ([`Monitor::resume`]): a connected one is retaken by its control period, which the
+    /// session daemon declines if another client controlled it since, and
+    /// one that is not connected is retaken so as its next client opens.
+    /// Any other is taken from nobody: `holder` has it selected and shows
+    /// the placeholder ([`Monitor::defer`]), also where nobody holds it, so
+    /// that it is in the way of no holder that did. Nothing is acknowledged
+    /// by it, and `holder` keeps a session that it holds already. The size
+    /// of a view that the session it showed before goes back to is asked
+    /// for too.
     pub(super) fn come_back(&mut self, holder: HolderId, id: &SessionAt, consumer: &dyn Consumer) {
         if self.registry.kind(id).is_none() {
             return;
         }
-        if self.held_elsewhere(holder, id).is_some() {
+        let terminal = self.terminals.get(id);
+        let last = terminal.is_some_and(|terminal| terminal.last_held(holder));
+        // One that has parted is refused as it is to be shown the session.
+        let parted = self.holders.get(holder).is_none();
+        if (last || parted) && self.held_elsewhere(holder, id).is_none() {
+            self.resume(holder, id);
+        } else if self.holders.showing(id) != Some(holder) {
             self.defer(holder, id);
-        } else if self.show(holder, id) {
-            self.chosen(holder);
-            self.retake(id);
         }
         self.resize(consumer);
+    }
+
+    /// `holder` shows `id` again, which it was the last to hold, and takes
+    /// it back. Where another holder shows it, which is so only while it is
+    /// not connected, that one keeps it, and `holder` only reads it.
+    fn resume(&mut self, holder: HolderId, id: &SessionAt) {
+        if !self.show(holder, id) {
+            return;
+        }
+        self.chosen(holder);
+        if self.live(id) {
+            self.retake(id);
+        } else {
+            self.holders.awaits(holder, id);
+        }
     }
 
     /// `holder` opens on `id`, where its user left off (#1370; #1137).
@@ -161,17 +184,17 @@ impl Monitor {
         self.gives_up(id, Terminal::leave);
     }
 
-    /// `id` stops being shown: its client yields it, and it may be retaken
-    /// ([`Terminal::hidden`]).
-    pub(super) fn hide(&mut self, id: &SessionAt) {
-        self.gives_up(id, Terminal::hidden);
+    /// The view of `from` stops showing `id`: its client yields it, and it
+    /// may be retaken ([`Terminal::hidden`]).
+    pub(super) fn hide(&mut self, from: HolderId, id: &SessionAt) {
+        self.gives_up(id, |terminal| terminal.hidden(from));
     }
 
     /// Sends the Yield `id`'s terminal owes. A remote session's owes one
     /// as a local one's does, where its client opened with `yield-v1`: a
     /// hub monitor asks for that only on a link that carries Yield, and
     /// declines unsent a Yield no link carries (#1312).
-    fn gives_up(&mut self, id: &SessionAt, owes: fn(&mut Terminal) -> Option<Request>) {
+    fn gives_up(&mut self, id: &SessionAt, owes: impl FnOnce(&mut Terminal) -> Option<Request>) {
         let owed = self.terminals.get_mut(id).and_then(owes);
         self.request(id, owed);
     }
