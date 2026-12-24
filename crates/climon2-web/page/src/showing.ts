@@ -21,6 +21,8 @@ export type Screen = {
   blank(): void;
 };
 
+const NOTHING = new Uint8Array();
+
 /** What one `show` brought. */
 type Picture = {
   number: number;
@@ -80,13 +82,23 @@ export class Showing {
     this.latest = picture;
     this.screen.begin(columns, rows, () => {
       this.seen = picture;
+      this.acknowledge(picture, 0);
     });
+  }
+
+  /** Everything up to the first `bytes` of `picture` is drawn: of the latest `show`, that is said. */
+  private acknowledge(picture: Picture, bytes: number): void {
+    if (picture === this.latest) {
+      this.send(JSON.stringify({ type: "ack", restoration: picture.number, bytes }));
+    }
   }
 
   /**
    * Terminal bytes came: they are the latest `show`'s, and are acknowledged
-   * as soon as they are drawn, unless another `show` came meanwhile. False
-   * before the first `show`, when none may come.
+   * as soon as they are drawn, unless another `show` came meanwhile. Those
+   * of a picture that is over are acknowledged in their turn and not drawn:
+   * the web monitor may send nothing more until they are. False before the
+   * first `show`, when none may come.
    */
   bytes(data: Uint8Array): boolean {
     const { latest } = this;
@@ -94,14 +106,8 @@ export class Showing {
       return false;
     }
     latest.came += data.length;
-    const ack = { type: "ack", restoration: latest.number, bytes: latest.came };
-    if (!latest.over) {
-      this.screen.draw(data, () => {
-        if (latest === this.latest) {
-          this.send(JSON.stringify(ack));
-        }
-      });
-    }
+    const { came } = latest;
+    this.screen.draw(latest.over ? NOTHING : data, () => this.acknowledge(latest, came));
     return true;
   }
 

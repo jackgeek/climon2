@@ -22,6 +22,9 @@ pub mod remote;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;
+/// Only the web monitor's suites that show a session use it (#1382).
+#[allow(dead_code)]
+pub mod view;
 /// The Web layer: only the web monitor's suites use it (#1325).
 #[allow(dead_code)]
 pub mod web;

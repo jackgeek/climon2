@@ -58,6 +58,10 @@ function selection(session: string | null, view: Selection["view"] = "live"): Se
 
 const input = Uint8Array.of(0x61);
 
+function ack(restoration: number, bytes: number) {
+  return { type: "ack", restoration, bytes };
+}
+
 test("a chosen session is asked for with a number that rises", () => {
   const { showing, sent, asked } = view();
   showing.select("a");
@@ -70,7 +74,7 @@ test("a chosen session is asked for with a number that rises", () => {
   expect(asked()).toEqual([]);
 });
 
-test("each part is acknowledged once it is drawn, with all that came before it", () => {
+test("a show is acknowledged once it has begun, and each part once it is drawn, with all before it", () => {
   const { showing, sent, asked, does } = view();
   // Nothing may come, and nothing can be typed on, before the first show.
   expect(showing.bytes(input)).toBe(false);
@@ -81,16 +85,14 @@ test("each part is acknowledged once it is drawn, with all that came before it",
   expect(showing.bytes(new Uint8Array(100))).toBe(true);
   expect(showing.bytes(new Uint8Array(20))).toBe(true);
   expect(asked()).toEqual(["begin 80x24", "draw 100", "draw 20"]);
-  does(1);
   expect(sent()).toEqual([]);
   does(1);
-  expect(sent()).toEqual([{ type: "ack", restoration: 7, bytes: 100 }]);
+  expect(sent()).toEqual([ack(7, 0)]);
+  does(1);
+  expect(sent()).toEqual([ack(7, 100)]);
   showing.bytes(new Uint8Array(3));
   does();
-  expect(sent()).toEqual([
-    { type: "ack", restoration: 7, bytes: 120 },
-    { type: "ack", restoration: 7, bytes: 123 },
-  ]);
+  expect(sent()).toEqual([ack(7, 120), ack(7, 123)]);
 });
 
 test("input names the picture that is seen, not the latest show", () => {
@@ -102,7 +104,7 @@ test("input names the picture that is seen, not the latest show", () => {
   expect(sent()).toEqual([]);
   does();
   showing.typed(KEYS, input);
-  expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
+  expect(sent()).toEqual([ack(1, 0), [0, 0, 0, 1, 0, 0x61]]);
   showing.told(show(2));
   showing.bytes(new Uint8Array(5));
   showing.typed(POINTER, input);
@@ -110,7 +112,7 @@ test("input names the picture that is seen, not the latest show", () => {
   // The new picture has begun, and is not whole: the web monitor decides.
   does(1);
   showing.typed(KEYS, input);
-  expect(sent()).toEqual([[0, 0, 0, 2, 0, 0x61]]);
+  expect(sent()).toEqual([ack(2, 0), [0, 0, 0, 2, 0, 0x61]]);
 });
 
 test("what was drawn of an earlier show is not acknowledged after a later one", () => {
@@ -121,7 +123,7 @@ test("what was drawn of an earlier show is not acknowledged after a later one", 
   showing.told(show(2));
   showing.bytes(new Uint8Array(4));
   does();
-  expect(sent()).toEqual([{ type: "ack", restoration: 2, bytes: 4 }]);
+  expect(sent()).toEqual([ack(2, 0), ack(2, 4)]);
 });
 
 test("a picture that is no longer the live session's is gone, and takes no input", () => {
@@ -137,25 +139,28 @@ test("a picture that is no longer the live session's is gone, and takes no input
     expect(asked()).toEqual([]);
     showing.told(selection("a"));
     showing.told(show(1));
-    does();
+    showing.bytes(new Uint8Array(6));
+    does(1);
     // The same session, in another control state, is still drawn.
     showing.told({ ...selection("a"), control: "restoring" });
-    expect(asked()).toEqual(["begin 80x24"]);
+    expect(asked()).toEqual(["begin 80x24", "draw 6"]);
+    expect(sent()).toEqual([ack(1, 0)]);
     showing.told(other);
     showing.told(other);
     expect(asked()).toEqual(["blank"]);
     showing.typed(KEYS, input);
-    // What was on its way still may come, and is not drawn.
+    // What was on its way still may come. None of it is drawn, and all of
+    // it is acknowledged in its turn: the web monitor may wait for that.
     expect(showing.bytes(new Uint8Array(9))).toBe(true);
-    expect(asked()).toEqual([]);
+    expect(asked()).toEqual(["draw 0"]);
     does();
-    expect(sent()).toEqual([]);
+    expect(sent()).toEqual([ack(1, 6), ack(1, 15)]);
     showing.told(selection("a"));
     showing.told(show(2));
     does();
     showing.typed(KEYS, input);
     expect(asked()).toEqual(["begin 80x24"]);
-    expect(sent()).toEqual([[0, 0, 0, 2, 0, 0x61]]);
+    expect(sent()).toEqual([ack(2, 0), [0, 0, 0, 2, 0, 0x61]]);
   }
 });
 
@@ -166,5 +171,5 @@ test("a show that is over before it began takes no input", () => {
   showing.told(selection("b"));
   does();
   showing.typed(KEYS, input);
-  expect(sent()).toEqual([]);
+  expect(sent()).toEqual([ack(1, 0)]);
 });
