@@ -6,10 +6,16 @@ export class Requests {
 
   constructor(private readonly send: (message: string) => void) {}
 
+  /** The number of a request that is sent elsewhere, from now on. */
+  number(): number {
+    this.last += 1;
+    return this.last;
+  }
+
   /** Sends the request `type` with `fields`, and returns its number. */
   make(type: string, fields: object): number {
-    this.last += 1;
-    this.send(JSON.stringify({ type, id: this.last, ...fields }));
-    return this.last;
+    const id = this.number();
+    this.send(JSON.stringify({ type, id, ...fields }));
+    return id;
   }
 }
