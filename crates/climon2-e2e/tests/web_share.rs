@@ -179,6 +179,9 @@ fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
 
     assert_eq!(got(&package, "Alpha"), "a");
     assert_eq!(got(&package, "Gamma"), "ghi");
+    // Nothing that Gamma wrote after it was lost came later either.
+    let all = String::from_utf8_lossy(&first.bytes);
+    assert!(!all.contains("gamma-later"), "{all}");
 
     let log = web.log();
     for text in ["gamma-later", "SIZE 20 90", "SIZE 40 120", "LOST"] {
@@ -287,9 +290,10 @@ fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
         page.selection["message"] == VIEWED_ELSEWHERE
     });
     assert_eq!(second.loses(&alpha), VIEWED_ELSEWHERE);
-    for restoration in [2, 3] {
-        second.types(restoration, "LOST");
-    }
+    // Whether it was sent a picture between the two is not decided here:
+    // it types at the latest it was sent.
+    let theirs = second.show["restoration"].clone();
+    second.types(u32::try_from(theirs.as_u64().unwrap()).unwrap(), "LOST");
     first.types(4, "e");
     gets(&package, "Alpha", "abcde");
     for page in [&mut first, &mut second] {
@@ -298,7 +302,7 @@ fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
     assert_eq!(first.show["restoration"], 4);
     assert_eq!(first.selection["control"], "controlling");
     assert_eq!(second.selection["view"], "placeholder");
-    let theirs = second.show["restoration"].clone();
+    assert_eq!(second.show["restoration"], theirs);
 
     // A terminal's client takes it meanwhile, and the last takeover wins.
     let mut terminal = attach(&package, &alpha);

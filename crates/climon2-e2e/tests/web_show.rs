@@ -124,10 +124,13 @@ fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
     assert_eq!(other.show, Value::Null);
     assert_eq!(other.selection["session"], Value::Null);
     other.types(1, "never");
-    let Heard::Frame(closed) = other.view.hear() else {
-        panic!("no close");
-    };
-    assert_eq!(closed.close_code(), Some(VIOLATION));
+    // What the web monitor tells a web view at its start may still be on
+    // its way: the close comes after it, and nothing comes after the close.
+    let closed = (0..64).find_map(|_| match other.view.hear() {
+        Heard::Frame(frame) => frame.close_code(),
+        Heard::Ended => panic!("no close"),
+    });
+    assert_eq!(closed, Some(VIOLATION));
     page.types(6, "c");
     gets(&package, "Beta", "bc");
 
