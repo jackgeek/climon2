@@ -47,14 +47,9 @@ pub(super) fn banner(session: &Session<'_>) -> Option<String> {
     }
 }
 
-/// The banner of a session in `state`, whose status reads `status`. While
-/// a retry is under way the state is that of a session that starts, and
-/// the banner goes on saying that it is disconnected.
+/// The banner of a session in `state`, whose status reads `status`.
 fn says(state: SessionState, status: &str, recovery: Option<&Recovery>) -> String {
-    let status = match (state, recovery) {
-        (SessionState::Starting, Some(Recovery::Retrying(_))) => "Disconnected",
-        _ => status,
-    };
+    let status = named(state, status, recovery);
     match recovery {
         Some(Recovery::Gone) => GONE.to_owned(),
         Some(Recovery::Retrying(_)) => format!("{status} · Reconnecting... · {HISTORY}"),
@@ -62,6 +57,16 @@ fn says(state: SessionState, status: &str, recovery: Option<&Recovery>) -> Strin
             format!("{status} · Not reconnecting: {why} · {HISTORY}")
         }
         None => format!("{status} · {HISTORY}"),
+    }
+}
+
+/// The status that a banner names. While a retry is under way the state is
+/// that of a session that starts, and the banner goes on saying that it is
+/// disconnected.
+fn named<'a>(state: SessionState, status: &'a str, recovery: Option<&Recovery>) -> &'a str {
+    match (state, recovery) {
+        (SessionState::Starting, Some(Recovery::Retrying(_))) => "Disconnected",
+        _ => status,
     }
 }
 
