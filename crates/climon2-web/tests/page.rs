@@ -204,6 +204,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/typing.ts",
             "src/versions.ts",
             "src/view.ts",
+            "src/violations.ts",
         ]
     );
     assert_eq!(

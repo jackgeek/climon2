@@ -4,7 +4,8 @@
 // makes no key, and asks the web monitor for nothing more.
 //
 // This is the first thing the script decides, before any other part of the
-// page is made.
+// page is made, once the browser has taken the page's stylesheet: a page
+// whose stylesheet the browser refused does not start at all.
 
 /** What the page is opened with. */
 export type Opening = {
@@ -25,5 +26,25 @@ export function secured({ secure, run, refuse }: Opening): void {
     run();
   } else {
     refuse();
+  }
+}
+
+/** What the page uses of the document's link to its stylesheet. */
+export type Sheet = Pick<HTMLLinkElement, "sheet"> & {
+  addEventListener(type: "load", listener: () => void, options: { once: true }): void;
+};
+
+/**
+ * Calls `start` once the browser has taken the stylesheet that `link`
+ * names: at once when it has, and when it comes otherwise. The document
+ * states the hash of its stylesheet, and a browser refuses bytes that are
+ * not those: then, and for a document with no link, `start` is never
+ * called, and the document goes on saying that climon2 could not start.
+ */
+export function styled(link: Sheet | null, start: () => void): void {
+  if (link?.sheet) {
+    start();
+  } else {
+    link?.addEventListener("load", start, { once: true });
   }
 }

@@ -8,6 +8,11 @@
 // that draws the one they choose and takes what they type. Everything else a
 // web view does arrives with later tickets of spec #1300.
 //
+// From its first line the script keeps what the browser refuses it under the
+// content security policy, and reports it on a connection it has signed in
+// on, and nowhere else (violations.ts). A page whose stylesheet the browser
+// refused does not start: the document goes on saying so.
+//
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
@@ -28,13 +33,18 @@ import { Reports, reported, room } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { opened } from "./screen";
-import { secured } from "./secure";
+import { secured, styled } from "./secure";
 import { Settled } from "./settled";
 import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
 import { type Told, View } from "./view";
+import { Violations } from "./violations";
+
+/** What the browser refused the page under its policy, from the script's first line on. */
+const violations = new Violations();
+document.addEventListener("securitypolicyviolation", (event) => violations.seen(event));
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 /** Discards the web view that is shown, with everything it holds, if one is. */
@@ -137,8 +147,13 @@ export function signedIn(wire: Wire, lost: () => void): void {
       says();
     },
     bytes: (data) => showing.bytes(data),
-    lost,
+    lost() {
+      violations.lost();
+      lost();
+    },
   });
+  // After `hello`, which is the first message of a connection.
+  violations.connected(send);
 
   const heard = new AbortController();
   const { signal } = heard;
@@ -235,7 +250,8 @@ function page(): Page {
   return own;
 }
 
-if (document.getElementById("pairing")) {
+/** Starts the page, whose stylesheet the browser has taken. */
+function open(): void {
   // The script has started, so the document's text that it did not goes.
   element("not-started").remove();
   // Nothing of the page is made before this: a page that refuses has read
@@ -264,4 +280,8 @@ if (document.getElementById("pairing")) {
       element("not-secure").hidden = false;
     },
   });
+}
+
+if (document.getElementById("pairing")) {
+  styled(document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]'), open);
 }
