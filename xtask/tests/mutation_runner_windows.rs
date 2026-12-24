@@ -543,21 +543,17 @@ fn a_workers_first_mutant_builds_only_what_the_mutant_changed() {
     assert!(output.status.success(), "{output:?}");
 
     fs::write(&clock, "=0").unwrap();
-    let record = root.join("record");
-    fs::create_dir(&record).unwrap();
     let timeouts = root.join("timeouts.json");
     fs::write(&timeouts, r#"{"suite": 300.0}"#).unwrap();
     let output = fixture
         .command(&[], &fixture.overlay("one", source))
         .env("CLIMON2_MUTATION_RUNS", runs)
         .env("CLIMON2_MUTATION_CLOCK", &clock)
-        .env("CLIMON2_MUTATION_RECORD", &record)
         .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", &timeouts)
         .env_remove("CLIMON2_TEST_JOBS")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let run = fs::read_dir(&record).unwrap().next().unwrap().unwrap();
-    let text = fs::read_to_string(run.path()).unwrap();
-    assert!(text.contains("at 1.0\nrunning test -p alpha\n"), "{text}");
+    // Its build took one second of the limit, not 400.
+    assert_eq!(fs::read_to_string(&clock).unwrap(), "=1000");
 }

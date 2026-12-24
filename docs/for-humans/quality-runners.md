@@ -960,8 +960,22 @@ several gigabytes and building every crate again, about a minute and a half
 for each file. Before any mutant runs, the gate builds and tests the unchanged
 source in one worker, to tell a broken worker from a killed mutant; that
 check has a kept build of the same kind. A kept build stays for the next
-gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes.
+gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes, or
+when it has passed [its limit](#the-builds-a-gate-keeps).
 Deleting `target/mutation-kept` is always safe.
+
+A kept build that starts again takes minutes, and the mutator's timeout covers
+a mutant's build as well as its tests. That timeout is 10 times a run in a
+build that was already made, so on a busy PC a worker's first mutant could
+reach it while still building. One Windows gate lost all 8 of its mutants that
+way ([#2168](https://github.com/jackgeek/climon2/issues/2168)). So on Windows
+the gate now builds the unchanged source in each worker's kept build before
+the mutator starts, under no timeout, and a mutant's own build makes only what
+that mutant changed. The log says how long each took:
+
+```text
+Made the build of worker-0 warm: 41.0s to copy or clean, 95.3s to build.
+```
 
 When a stage ends, whether it passed, failed or timed out, the script ends
 every process its tests started. That includes a `climon2-daemon` that left
@@ -1362,7 +1376,7 @@ The gate whose command that was had taken 80 minutes over the same 491
 mutants, also with 8 workers
 ([#1878](https://github.com/jackgeek/climon2/issues/1878)). The mutator prints
 its results only when it ends, so the log could not say why. Now each Linux
-gate and slice notes every build and test its workers run. Passed or failed,
+or Windows gate and slice notes every build and test its workers run. Passed or failed,
 it ends its step with a summary by `tools/mutation-timings.py`:
 
 - the mutants killed in each 5 minutes;
@@ -1372,7 +1386,7 @@ it ends its step with a summary by `tools/mutation-timings.py`:
 - the ten slowest builds and tests.
 
 The noted times are kept with the run, in the artifact
-`mutation-timings-linux`, or with a slice's log.
+`mutation-timings-linux` or `mutation-timings-windows`, or with a slice's log.
 
 **Copying the build.** Each worker starts from a copy of the gate's own build
 in `target/mutation-tests`. A copy leaves out the build's `tmp`, where tests
@@ -1454,7 +1468,15 @@ gate fails and gives the reason:
 12 later mutants were not run
 ```
 
-The mutants after the first such failure are not run. The mutator's results
+A run the mutator's timeout ended during a build is no kill either. The report
+then also says how long that build had taken and what the timeout was:
+
+```text
+  crates/climon2-platform/src/process.windows.rs:62: its run was ended while `running build -p climon2-platform`, which began 45 s into the run and had taken about 334 s at the mutator's limit of 379 s for the whole run
+```
+
+After a run that failed by itself, such as in a copy, the later mutants are not
+run. The mutator's results
 are not shown, and its saved ones are deleted, so no later run reuses them.
 
 ## The Mac's test threads
