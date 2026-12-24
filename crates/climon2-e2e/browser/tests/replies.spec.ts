@@ -3,6 +3,7 @@
 // the page's would come twice, and what a session shows must never type.
 // The test hands the page's own script a socket of its own, and on it bytes
 // that the web monitor would never let pass.
+import { PREFERENCES } from "../fed";
 import { expect, test } from "../harness";
 
 declare global {
@@ -18,8 +19,8 @@ test("the terminal answers no question, and what is typed still goes out @all", 
   await page.goto(web.address);
   const script = await page.locator("script[type=module]").getAttribute("src");
   await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
-  await page.evaluate(async (script) => {
-    const { signedIn } = await import(script);
+  await page.evaluate(async ([script, preferences]) => {
+    const { signedIn } = await import(script as string);
     globalThis.sent = [];
     const socket = {
       onmessage: null as ((event: object) => void) | null,
@@ -29,6 +30,7 @@ test("the terminal answers no question, and what is typed still goes out @all", 
     };
     signedIn(socket, () => {});
     const says = (message: object) => socket.onmessage?.({ data: JSON.stringify(message) });
+    says(preferences as object);
     const selected = { control: "controlling", message: null, older_omitted: false };
     says({ type: "selection", session: "1", view: "live", ...selected });
     says({ type: "show", restoration: 1, session: "1", columns: 60, rows: 10 });
@@ -43,7 +45,7 @@ test("the terminal answers no question, and what is typed still goes out @all", 
     ];
     const bytes = new TextEncoder().encode(`${questions.join("")}\x1b[2J\x1b[Hasked`);
     socket.onmessage?.({ data: bytes.buffer });
-  }, script as string);
+  }, [script, PREFERENCES] as const);
   await clocks.advance(100);
   await expect(page.locator("#terminal .xterm-rows")).toContainText("asked");
   const screen = page.locator("#terminal .xterm-screen");
