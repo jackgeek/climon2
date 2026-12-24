@@ -443,28 +443,51 @@ body {
   touch-action: pinch-zoom;
 }
 
-/* What the page says over a session that is scrolled back. It lies over the
-   last rows, beside the scroll bar, so that the session keeps its room. */
+/* What the page says over a session that is scrolled back, or whose older
+   history is not shown and that has none to scroll to. It lies over the last
+   rows, beside the scroll bar, so that the session keeps its room. The words
+   take no click from the session. */
 #history {
   display: flex;
   position: absolute;
   right: 22px;
   bottom: 8px;
   z-index: 1;
-  gap: 12px;
   align-items: center;
   border: 1px solid #5b6270;
   border-radius: 0.25rem;
   background: #1c1f26;
+  pointer-events: none;
 }
 
 #older {
-  padding-left: 12px;
+  padding: 6px 12px;
 }
 
 #view #live {
   padding: 6px 12px;
   font-weight: 600;
+  pointer-events: auto;
+}
+
+/* What is said in place of a session that is too large. It lies over the
+   terminal, which keeps its size under it and shows nothing of the session. */
+#too-large {
+  display: flex;
+  z-index: 1;
+  grid-area: 2 / 2;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+  background: #14161b;
+  text-align: center;
+}
+
+#too-large p {
+  margin: 0;
 }
 
 /* What the page tells the user of what they just did. It lies over the

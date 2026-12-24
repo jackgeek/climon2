@@ -205,6 +205,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/showing.ts",
             "src/signin.ts",
             "src/store.ts",
+            "src/too-large.ts",
             "src/typed.ts",
             "src/typing.ts",
             "src/versions.ts",

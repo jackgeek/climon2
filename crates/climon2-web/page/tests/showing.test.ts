@@ -128,6 +128,7 @@ test("a picture that is no longer the live session's is gone, and takes no input
     selection(null, "none"),
     selection("a", "placeholder"),
     selection("a", "history"),
+    selection("a", "too_large"),
   ];
   for (const other of others) {
     const { showing, sent, asked, does } = view();

@@ -60,3 +60,10 @@ test("what is wrong with the session comes before what is wrong with the list", 
   expect(header({ ...NOTHING, selection: lost, incomplete }).error).toBe("Connection lost");
   expect(header({ ...NOTHING, selection: lost }).error).toBe("Connection lost");
 });
+
+test("WLIM-06: what is said in place of a session that is too large is not said in the header too", () => {
+  const incomplete = "cannot read the sessions";
+  const refused = selection({ view: "too_large", message: "too large" });
+  expect(header({ ...NOTHING, selection: refused })).toMatchObject({ control: "Controlling", error: "" });
+  expect(header({ ...NOTHING, selection: refused, incomplete }).error).toBe(incomplete);
+});

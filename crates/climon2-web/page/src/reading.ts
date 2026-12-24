@@ -9,7 +9,10 @@ import type { Terminal } from "@xterm/xterm";
 export type Place = {
   /** Scrolled back from the newest output. */
   back: boolean;
-  /** At the oldest row there is, which was not the session's first. */
+  /**
+   * At the oldest row there is, which was not the session's first. That is
+   * the newest output too where there is no history to scroll back in.
+   */
   older: boolean;
 };
 
@@ -22,6 +25,10 @@ export class Reading {
   private returns = false;
   /** The web monitor left older history out. */
   private omitted = false;
+  /** The program cleared its history since: there is no older one any more. */
+  private cleared = false;
+  /** Nothing of the picture is drawn yet: history may still come. */
+  private blank = true;
 
   /** `terminal` keeps `most` rows of history. `tell` is told each new place. */
   constructor(
@@ -37,6 +44,19 @@ export class Reading {
   /** A new picture begins, and shows its newest output. */
   begins(): void {
     this.returns = false;
+    this.cleared = false;
+    this.blank = true;
+  }
+
+  /** Something of the picture was drawn. What came of its history came first. */
+  draws(): void {
+    this.blank = false;
+    this.says();
+  }
+
+  /** The program cleared the history of the normal screen. */
+  clears(): void {
+    this.cleared = true;
   }
 
   /** Scrolls `rows` rows on, or back if negative. The alternate screen stays as it is. */
@@ -84,6 +104,7 @@ export class Reading {
    */
   private erases(what: number | number[] | undefined): boolean {
     if (what === 3 && this.normal) {
+      this.clears();
       this.returns = this.behind;
     }
     return false;
@@ -110,12 +131,17 @@ export class Reading {
 
   private get place(): Place {
     const back = this.normal && this.behind && !this.returns;
-    return { back, older: back && this.cut };
+    return { back, older: (back || this.bare) && this.cut };
+  }
+
+  /** Whether the normal screen shows, is drawn and has no history before it. */
+  private get bare(): boolean {
+    return this.normal && !this.blank && this.terminal.buffer.normal.baseY === 0;
   }
 
   /** Whether the oldest row is in sight and older ones were lost. A full history counts as one that lost some. */
   private get cut(): boolean {
     const { viewportY, baseY } = this.terminal.buffer.normal;
-    return viewportY === 0 && (this.omitted || baseY === this.most);
+    return viewportY === 0 && ((this.omitted && !this.cleared) || baseY === this.most);
   }
 }

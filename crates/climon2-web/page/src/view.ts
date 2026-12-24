@@ -11,6 +11,7 @@ import { LargeList, inSight } from "./large-list";
 import { draw, enter } from "./list";
 import type { Report, Row, Selection } from "./messages";
 import { lines } from "./rows";
+import { tooLarge } from "./too-large";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -27,7 +28,7 @@ export type Page = {
 };
 
 /** The parts of the view that the large list covers. */
-const COVERED = ["sidebar", "show-drawers", "header", "terminal"];
+const COVERED = ["sidebar", "show-drawers", "header", "terminal", "too-large"];
 
 /** What the web monitor told that the view shows. */
 export type Told = {
@@ -126,6 +127,9 @@ export class View {
     for (const [item, text] of Object.entries(items)) {
       element(item).textContent = text;
     }
+    const refused = tooLarge(selection);
+    element("too-large").hidden = !refused;
+    element("too-large-says").textContent = refused?.says ?? "";
   }
 
   private chosen(session: string): void {
