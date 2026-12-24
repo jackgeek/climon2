@@ -38,11 +38,9 @@ export type Shown =
   /** The check number as two groups of three, the address the new browser used, and the name it gave itself. */
   | { at: "check"; address: string; number: string; suggested: string };
 
-/** Whether `now` shows the check number that `before` showed: the browser that waits is the same one. */
-function same(before: Invited | null, now: Invited | null): boolean {
-  return (
-    before?.state === "check" && now?.state === "check" && before.check_number === now.check_number
-  );
+/** The check number that `invited` shows, if it shows one. */
+function number(invited: Invited | null): string | undefined {
+  return invited?.state === "check" ? invited.check_number : undefined;
 }
 
 export class Admitting {
@@ -62,7 +60,8 @@ export class Admitting {
     if (invited?.state === "code") {
       this.ends = this.now() + invited.expires_ms;
     }
-    this.began = this.began && same(before, invited);
+    // A press counts on only while the browser that waits is the same one.
+    this.began = this.began && number(before) === number(invited);
   }
 
   /** What the dialog shows now, if a pairing is under way. */
