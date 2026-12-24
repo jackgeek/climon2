@@ -100,12 +100,13 @@ impl Pty {
     }
 
     /// The session loop's wait while a test hook that it finds by looking
-    /// at a file is set: at most `open` for output alone; after hang-up,
-    /// with no terminal to wait on and so no output to end the wait,
-    /// `closed` on the daemon's clock.
+    /// at a file is set: at most `open` for output or for `signals`, which on
+    /// Unix tell of the command's end (#2142); after hang-up, with no
+    /// terminal to wait on and so no output to end the wait, `closed` on the
+    /// daemon's clock.
     #[cfg(feature = "test-hooks")]
-    pub fn wait_readable(&self, open: Duration, closed: Duration) {
-        if self.hosted.wait_readable(open) {
+    pub fn wait_readable(&self, signals: Watch<'_>, open: Duration, closed: Duration) {
+        if self.hosted.wait_readable(vec![signals], open) {
             return;
         }
         crate::timers::look_again(closed);

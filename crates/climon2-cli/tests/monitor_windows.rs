@@ -79,7 +79,7 @@ while (-not (Test-Path "$Dir\finish")) {
     if (Test-Path "$Dir\$Name.flood") { $i++; [Console]::Write("tick $i $('x' * 2000)`r`n") }
     $s = "$([Console]::WindowHeight) $([Console]::WindowWidth)"
     if ($s -ne $p) { [Console]::Write("$e" + "7$e[2;1HSIZE $s$e[K$e" + "8"); $p = $s }
-    $r = $null; if (Test-Path "$Dir\$Name.state") { $r = [IO.File]::ReadAllText("$Dir\$Name.state") }
+    $r = Read-Handed "$Dir\$Name.state"
     if ($r -and $r -ne $w) { [Console]::Write("$e]7501;state=$r$e\"); $w = $r }
     while ([Console]::KeyAvailable) {
         $k = [Console]::ReadKey($true)
@@ -133,7 +133,8 @@ fn setup() -> Option<(Package, Home, PathBuf)> {
     fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
     fs::write(home.home().join("config.toml"), "tui.show_tips = false\n").unwrap();
     fs::create_dir_all(work(&home)).unwrap();
-    fs::write(work(&home).join("watched.ps1"), WATCHED).unwrap();
+    let script = support::handed::reading(WATCHED);
+    fs::write(work(&home).join("watched.ps1"), script).unwrap();
     Some((package, home, pwsh))
 }
 
@@ -328,6 +329,26 @@ fn the_monitor_needs_a_console_and_a_missing_one_names_its_version() {
         "{diagnostic}"
     );
     assert!(diagnostic.contains(" (logs: "), "{diagnostic}");
+}
+
+/// #2156: [`WATCHED`] reads its state file while a handle with delete access,
+/// such as the one that renamed it, is still open on it.
+#[test]
+fn a_watched_session_reads_a_state_file_still_open_with_delete_access() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().to_str().unwrap();
+    let script = support::handed::reading(WATCHED);
+    let Some(mut terminal) = support::handed::run(work.path(), &script, &["Alpha", folder]) else {
+        return;
+    };
+    let _held = support::handed::renamed_and_held(work.path(), "Alpha.state", "blocked");
+    let blocked = HostSignal::Osc7501(b"\x1b]7501;state=blocked\x1b\\".to_vec());
+    let reported = terminal.wait_for_host_signals(|signals| signals.contains(&blocked));
+    if let Err(error) = reported {
+        panic!("{error}\n{}", terminal.screen());
+    }
+    fs::write(work.path().join("finish"), "").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// WINM-13, WINM-14 and WINM-16's exit (Monitor, terminal-facing): with two

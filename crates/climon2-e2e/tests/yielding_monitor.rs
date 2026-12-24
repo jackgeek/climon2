@@ -423,6 +423,7 @@ fn ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once() {
     let mut monitor = local_monitor(&package);
     controls(&package, &mut monitor, "Other", "one");
     let mut client = attach(&package, &promoted);
+    past_restoration(&package, &mut client, "Promoted", "LIVE-attach");
     state_is(&package, &promoted, &controlled());
 
     support::detach(&mut client, &promoted);
@@ -573,6 +574,7 @@ fn ctl_10_a_daemon_without_the_family_keeps_control_in_the_background() {
     state_is(&package, &beta, &controlled());
 
     let mut client = attach(&package, &promoted);
+    past_restoration(&package, &mut client, "Promoted", "LIVE-attach");
     support::detach(&mut client, &promoted);
     state_is(&package, &promoted, &controlled());
 

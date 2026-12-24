@@ -2,7 +2,7 @@
 //! as `climon2-e2e`'s `support/remote.rs` is on Unix: sessions on a
 //! relay's machine that a test watches and steers through files in the
 //! relay home's work folder, and the local clients on that machine.
-use super::{hub::lists, pair::RelayHome, wait};
+use super::{handed, hub::lists, pair::RelayHome, wait};
 use climon2_test_term::{HostSettings, JobShape, Options, Terminal};
 use std::{
     fs,
@@ -24,7 +24,7 @@ pub fn watched(relay: &RelayHome, title: &str) -> String {
 }
 
 /// What a [`watched`] session titled `title` runs.
-fn watching(title: &str) -> String {
+pub fn watching(title: &str) -> String {
     let script = r#"param($Dir)
 $Title = 'TITLE'
 $e = [char]27; $b = [char]7
@@ -37,21 +37,17 @@ $p = ''; $w = ''
 while (-not (Test-Path "$Dir\finish")) {
     $s = "$([Console]::WindowHeight) $([Console]::WindowWidth)"
     if ($s -ne $p) { [Console]::Write("$e[2;1HSIZE $s$e[K"); $p = $s }
-    $state = Join-Path $Dir "$Title.state"
-    $r = if (Test-Path $state) { [IO.File]::ReadAllText($state) } else { '' }
+    $r = Read-Handed "$Dir\$Title.state"
     if ($r -and $r -ne $w) { [Console]::Write("$e]7501;state=$r$e\"); $w = $r }
-    $say = Join-Path $Dir "$Title.say"
-    if (Test-Path $say) {
-        [Console]::Write("$e[3;1H$([IO.File]::ReadAllText($say))$e[K")
-        Remove-Item $say
-    }
+    $say = Read-Handed "$Dir\$Title.say" -Take
+    if ($say) { [Console]::Write("$e[3;1H$say$e[K") }
     while ([Console]::KeyAvailable) {
         [IO.File]::AppendAllText($got, [string][Console]::ReadKey($true).KeyChar)
     }
     Start-Sleep -Milliseconds 50
 }
 "#;
-    script.replace("TITLE", title)
+    handed::reading(script).replace("TITLE", title)
 }
 
 /// As [`watched`], but an ordinary session: started attached in a console
@@ -128,21 +124,23 @@ pub fn controlled_until(relay: &RelayHome, id: &str, wanted: bool) {
 /// `<title>.copy` in the work folder holds, then removes it, until the work
 /// folder holds `finish`. Its id.
 pub fn copying(relay: &RelayHome, title: &str) -> String {
+    relay.kept(&printing(title))
+}
+
+/// What a [`copying`] session titled `title` runs.
+pub fn printing(title: &str) -> String {
     let script = r#"param($Dir)
 $Title = 'TITLE'
 $e = [char]27; $b = [char]7
 [Console]::Write("$e]7501;state=working$e\")
 [Console]::Write("$e]2;$Title$b")
-$copy = Join-Path $Dir "$Title.copy"
 while (-not (Test-Path "$Dir\finish")) {
-    if (Test-Path $copy) {
-        [Console]::Write([IO.File]::ReadAllText($copy))
-        Remove-Item $copy
-    }
+    $copy = Read-Handed "$Dir\$Title.copy" -Take
+    if ($copy) { [Console]::Write($copy) }
     Start-Sleep -Milliseconds 50
 }
 "#;
-    relay.kept(&script.replace("TITLE", title))
+    handed::reading(script).replace("TITLE", title)
 }
 
 /// Writes `text` to `name` in `relay`'s work folder in one rename, once the

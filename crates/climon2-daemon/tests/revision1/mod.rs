@@ -331,6 +331,39 @@ fn exited_unreaped(pid: u32) {
     give_up::wait_for("the command's exit", || reapable(pid).then_some(()));
 }
 
+/// Does `act` at the one moment a signal interrupts no wait of a daemon
+/// whose ticks the hold file `tick-hold` holds: after a turn looked for what
+/// signals say and before its wait begins (#1872, #2142). A SIGINT, which
+/// the daemon ignores, ends its held wait and so starts a turn; ptrace stops
+/// the daemon as it has looked at the tick hold, the last thing before the
+/// next wait. `act` is given what sends the daemon a signal there.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn just_before_a_held_wait(session: &Session, act: impl FnOnce(&dyn Fn(libc::c_int))) {
+    use std::os::unix::ffi::OsStrExt;
+    // To the session loop's thread: a plain kill gives a signal to another
+    // thread while this one is stopped.
+    let signal = |signal: libc::c_int| {
+        let loops = session.pid as libc::pid_t;
+        let sent = unsafe { libc::syscall(libc::SYS_tgkill, loops, loops, signal) };
+        assert_eq!(sent, 0);
+    };
+    let hold = session.directory.path().join("tick-hold");
+    let hold = hold.as_os_str().as_bytes();
+    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
+    signal(libc::SIGINT);
+    loop {
+        let call = tracer.next_entry();
+        if call.number == libc::SYS_statx as u64
+            && tracer.memory(call.arguments[1], hold.len() as u64) == hold
+        {
+            break;
+        }
+    }
+    tracer.finish_syscall();
+    act(&signal);
+    tracer.detach();
+}
+
 /// Whether the command `pid` exited, every thread of it, so that its
 /// parent's next wait reaps it. Linux shows a process as a zombie as soon
 /// as its main thread exited, while its other threads may still be

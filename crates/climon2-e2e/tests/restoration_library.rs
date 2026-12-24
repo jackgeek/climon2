@@ -36,7 +36,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
-use support::{Package, detach};
+use support::{Package, detach, type_until};
 
 /// The program the session runs: each line it reads has it write
 /// [`LINES`] numbered lines in changing colours and renditions, now and then
@@ -46,7 +46,8 @@ use support::{Package, detach};
 const WRITER: &str = r#"stty -echo
 printf 'READY\r\n'
 batch=0
-while read -r _; do
+while read -r word; do
+  if [ "$word" = probe ]; then printf 'TAKES-KEYS\r\n'; continue; fi
   batch=$((batch+1))
   i=0
   while [ $i -lt 150 ]; do
@@ -437,6 +438,7 @@ fn copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints
     command.args(["--noprofile", "--norc", "-c", WRITER]);
     let mut session = Terminal::spawn(command, SIZE.rows, SIZE.cols).unwrap();
     session.wait_for_text("READY").unwrap();
+    type_until(&mut session, "probe\n", "TAKES-KEYS");
     let id = package.metadata().session_id.to_string();
     detach(&mut session, &id);
     drop(session);

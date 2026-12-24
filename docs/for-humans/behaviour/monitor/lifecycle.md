@@ -294,6 +294,13 @@ retakes it after the reconnect can be granted. The relay waits for a
 Yield's answer no longer than `deadlines.operation_ms` of `relay.limits`
 before it leaves anyway.
 
+The relay does the same when it leaves a single session because that
+session's stream fell behind, while the link carries on
+([#2127](https://github.com/jackgeek/climon2/issues/2127)). It yields the
+session first if it controls it for the hub monitor, by the same rules,
+and no other session of the link waits for that. The hub monitor then
+opens the session again by itself, as it does after any recoverable end.
+
 On the hub monitor, every remote session of that relay becomes Disconnected
 and keeps its retained history read-only, under the
 [read-only history tab](#history-and-passive-recovery):
@@ -371,7 +378,25 @@ For a remote session the relay's
 [Stream opened](../../protocol/monitor-link/stream-opened.md) still says
 whether it found the session with a controller, and the monitor does not use
 it to decide. A stream that ended because it fell behind and is opened again
-is a client that opens like any other.
+is a client that opens like any other: the terminal monitor takes control of
+the session if it still shows it, as after a link's end.
+
+A view that takes nothing from anyone also has the session back by itself
+after its stream fell behind, by the rules that hold for it after a link's
+end ([#2139](https://github.com/jackgeek/climon2/issues/2139)):
+
+- only a session the monitor controlled when the stream ended and that the
+  view still shows, with no selection change in between;
+- once, as the session's new client opens;
+- with a Retake for the control period it held, which the session daemon
+  grants only if nobody has controlled the session since the relay yielded
+  it. A monitor that took control in between keeps it, and the view shows
+  the take control screen until its user takes control.
+
+The monitor knows that a stream fell behind only from the reason the relay
+gives for the stream's end. After any other end of a client with no link
+lost, such a view takes nothing back. Nor does it where the link does not
+carry Yield and Retake.
 
 **What a user at another client sees.** If a link keeps dropping, each drop
 leaves the session to the session daemon's succession, which may give
@@ -530,6 +555,10 @@ monitor exit. Never inherit the selected command's exit status.
 A prior uncertain transport loss remains recorded as unconfirmed; it does not
 permanently force exit failure after its connection/registration is gone and
 local cleanup is complete. Do not retroactively describe it as accepted detach.
+This includes a connection that its session daemon ended before the client sent
+any Leave, even when the monitor hears of it only after shutdown has begun
+([#2143](https://github.com/jackgeek/climon2/issues/2143)), but not while a Kill
+of that session is unanswered or its answer was lost.
 A live or possibly active connection closed during this shutdown without a
 confirmed required Leave makes this exit fail.
 

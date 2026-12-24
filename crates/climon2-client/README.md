@@ -392,7 +392,9 @@ instance's snapshot counters at those values, and `wire-ids:<last>` makes
 each new connection's first wire request ID `last` plus one, both to
 reach exhaustion (#99); `hold-open:<path>` holds each Open, before it reads
 the session's metadata, until a file is at `path`, so that a session can end
-while its client is still connecting (#1095). Release builds
+while its client is still connecting (#1095); `hold-receive:<path>` holds
+each connection as it handles a frame, while a file is at `path`, so that
+what its daemon does next stays unread meanwhile (#2143). Release builds
 start no workers: an instance's connection runs on its owner thread, inside
 `run`.
 

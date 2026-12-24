@@ -72,6 +72,7 @@ pub fn ordinary(package: &Package, title: &str) -> String {
         .map(id_of)
         .find(|id| !before.contains(id))
         .expect("the new session is listed");
+    past_restoration(package, &mut terminal, title, "LIVE-ordinary");
     super::detach(&mut terminal, &id);
     id
 }

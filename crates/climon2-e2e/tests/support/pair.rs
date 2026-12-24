@@ -643,6 +643,12 @@ impl StillLinks {
         self.monitor.as_ref()
     }
 
+    /// The relay's clock, which a scenario moves; none against a release
+    /// archive.
+    pub fn relay_clock(&self) -> Option<&StillClock> {
+        self.relay.as_ref()
+    }
+
     /// Holds that a hub monitor of `hub`, whose record of its relay waits
     /// for a new pairing or a reconnect, does not dial it however long it
     /// waits. In a test build the monitors' links' clock moves past any

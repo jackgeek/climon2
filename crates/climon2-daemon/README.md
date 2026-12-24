@@ -877,13 +877,14 @@ releases frames it wrote on several connections into one pass
 nothing: a request stays unanswered through two held passes, then is answered
 once the hold is removed). `CLIMON2_DAEMON_TICK_HOLD=<path>` makes every tick
 of the session loop last an hour while `<path>` exists, so only output from the
-command, or its end, is sure to start the next turn (a signal that comes just
-before the wait does not): the saturation test's 8 MiB then
-arrive only if the loop reads again as soon as output is waiting. With either
-hold hook set the loop waits only on the command's output, up to 2 ms a time
-(or the hour), so it sees the hook's file change, and it is not the wait a
-shipped daemon takes. Once SIGTERM has closed the terminal, ticks are no longer
-held. On a timers clock standing still any wait is cut to 20 ms, so the log
+command, its end or a termination signal starts the next turn, even one that
+comes just before the wait; a client, or room in its connection, does not. The
+saturation test's 8 MiB then arrive only if the loop reads again as soon as
+output is waiting. With either hold hook set the loop waits only on the
+command's output and the daemon's signals, up to 2 ms a time (or the hour), so
+it sees the hook's file change, and it is not the wait a shipped daemon takes.
+Once SIGTERM has closed the terminal, ticks are no longer held. On a timers
+clock standing still any wait is cut to 20 ms, so the log
 names the length the loop asked for, whenever it changes (`looks again after 2
 ms`): the SIGTERM tests read it to see that the hold has ended.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
