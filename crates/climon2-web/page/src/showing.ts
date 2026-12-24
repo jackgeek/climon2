@@ -9,7 +9,7 @@
 // the latest one, and input counts for the picture that is seen.
 import type { Bytes } from "./bytes";
 import type { Selection, Show } from "./messages";
-import { pasting } from "./pasting";
+import type { Pasting } from "./pasting";
 import { type Kind, typed } from "./typed";
 
 /** What draws a session. It does what it is asked in order, each in its own time. */
@@ -44,8 +44,7 @@ export class Showing {
   constructor(
     private readonly send: (message: string | Bytes) => void,
     private readonly screen: Screen,
-    /** The number of the connection's next request. */
-    private readonly number: () => number,
+    private readonly pasting: Pick<Pasting, "types" | "pastes">,
   ) {}
 
   /** Takes `message`. */
@@ -103,10 +102,13 @@ export class Showing {
     return true;
   }
 
-  /** The user made `input` on what the screen shows: it goes nowhere when that is no session. */
+  /**
+   * The user made `input` on what the screen shows. It goes nowhere when
+   * that is no session, or in the middle of a paste.
+   */
   typed(kind: Kind, input: Uint8Array): void {
     const { seen } = this;
-    if (seen && !seen.over) {
+    if (seen && !seen.over && this.pasting.types()) {
       this.send(typed(seen.number, kind, input));
     }
   }
@@ -115,10 +117,7 @@ export class Showing {
   pasted(text: string): void {
     const { seen } = this;
     if (seen && !seen.over) {
-      const { number: restoration, session } = seen;
-      for (const message of pasting({ id: this.number(), session, restoration }, text)) {
-        this.send(message);
-      }
+      this.pasting.pastes({ session: seen.session, restoration: seen.number }, text);
     }
   }
 }
