@@ -6,12 +6,14 @@
 // the Web layer's (web_history.rs).
 import type { Page } from "@playwright/test";
 import { FRAME, choose, drawing, shows } from "../drawn";
-import { tell } from "../fed";
+import { row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { given, input } from "../given";
 import { type Clocks, expect, test } from "../harness";
+import { Touch, middle } from "../phone";
 import { signedIn } from "../pairing";
-import { Fingers, seen, wheel } from "../scrolling";
+import { noticed, resizeWindow } from "../room";
+import { seen, wheel } from "../scrolling";
 import { shown } from "../shown";
 
 test.use({ hasTouch: true });
@@ -43,6 +45,17 @@ function until(page: Page, clocks: Clocks, what: string, wanted: (rows: string[]
 /** Rows `from` to `to`, each with its number, after a line end. */
 function numbered(from: number, to: number): string {
   return Array.from({ length: to - from + 1 }, (_, at) => `\r\nrow ${from + at}.`).join("");
+}
+
+/** One finger goes down over the history that is in sight, stroke by stroke, until its rows in sight are as `wanted` says. */
+async function strokes(page: Page, clocks: Clocks, touch: Touch, wanted: (rows: string[]) => boolean): Promise<void> {
+  // The pane, not the rows: most of those may be out of sight, under what is around it.
+  const { x, y } = await middle(page, "#terminal .xterm");
+  for (let count = 0; !wanted(await inSight(page)); count += 1) {
+    expect(count).toBeLessThan(40);
+    await touch.draws({ x, y: y - 50 }, { x, y: y + 50 });
+    await clocks.advance(FRAME);
+  }
 }
 
 /** What the browser's own copy takes of the row of `page` that reads `text`, once the user dragged over it. */
@@ -227,12 +240,91 @@ test("WSEL-08: one finger scrolls the history of a session and then pans what th
   ]);
   await page.evaluate((output) => gives(output), numbered(1, 32).slice(2));
   await until(page, clocks, "the newest row", (rows) => rows.at(-1) === "row 32.");
-  const fingers = await Fingers.on(page);
-  for (let strokes = 0; (await inSight(page))[0] !== "row 1."; strokes += 1) {
-    expect(strokes).toBeLessThan(20);
-    await fingers.touch(1);
-    await fingers.draw(0, 5);
-    await fingers.lift();
-    await clocks.advance(FRAME);
+  await strokes(page, clocks, await Touch.on(page), (rows) => rows[0] === "row 1.");
+});
+
+test("WSEL-08: on a phone the history is read above the strip, and a sheet over it leaves it where it was", async ({ page, web, clocks }, info) => {
+  await given(page, web, "live");
+  await resizeWindow(page, 390, 844);
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  // The banner is longer than the page is wide.
+  const message = LOST[3];
+  await tell(page, [
+    sessions([row("1", { title: "Fixture", state: "unavailable", letter: "U", status: "Unavailable" })]),
+    { type: "selection", session: "1", view: "history", control: "history", message, older_omitted: false },
+    { type: "show", restoration: 2, session: "1", columns: 120, rows: 50 },
+  ]);
+  // Each row says its columns too, up to the last.
+  const columns = Array.from({ length: 11 }, (_, at) => `${at + 1}0`.padEnd(10, "-")).join("");
+  const rows = Array.from({ length: 200 }, (_, at) => `row ${at + 1}.`.padEnd(10) + columns);
+  await page.evaluate((output) => gives(output), rows.join("\r\n"));
+  await until(page, clocks, "the newest row", (rows) => rows.at(-1)?.startsWith("row 200.") ?? false);
+  await clocks.advance(1000);
+  const sent = () => page.evaluate(() => globalThis.sent.filter((one) => one.includes('"size"')).map((one) => JSON.parse(one).size));
+  const size = (await sent()).at(-1);
+
+  // The banner, the history and the strip are one under the other, and nothing is wider than the page.
+  const box = async (selector: string) => {
+    const { x, y, width, height } = (await page.locator(selector).boundingBox()) as { x: number; y: number; width: number; height: number };
+    return { left: x, right: x + width, top: y, bottom: y + height };
+  };
+  await expect(banner(page)).toHaveText(message);
+  const [words, pane, strip] = [await box("#banner"), await box("#terminal .xterm"), await box("#strip")];
+  expect(words).toMatchObject({ left: 0, right: 390, top: 0 });
+  expect(await banner(page).evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+  expect(pane).toEqual({ left: 0, right: 390, top: words.bottom, bottom: strip.top });
+  await expect(page.locator("#strip-label")).toHaveText("Fixture");
+  await expect(page.locator("#strip-control")).toHaveText("Read-only");
+
+  // One finger goes back in it and across it.
+  const across = () => page.locator("#terminal .xterm").evaluate(({ scrollLeft }) => scrollLeft);
+  await strokes(page, clocks, touch, (rows) => !rows.some((one) => one.startsWith("row 200.")));
+  const { x, y } = await middle(page, "#terminal .xterm");
+  const far = await page.locator("#terminal .xterm").evaluate(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth);
+  expect(far).toBeGreaterThan(300);
+  for (let count = 0; (await across()) < far - 1; count += 1) {
+    expect(count).toBeLessThan(40);
+    await touch.draws({ x: x + 120, y }, { x: x - 120, y });
+    await noticed(page);
   }
+  const place = async () => ({ rows: await inSight(page), across: await across() });
+  const read = await place();
+  await page.screenshot({ path: info.outputPath("phone-history.png") });
+
+  // The sheet lies over the history, and what is typed or tapped meanwhile moves nothing in it.
+  await touch.taps(await middle(page, "#key-sessions"));
+  await expect(page.locator("#list")).toBeVisible();
+  await expect(page.locator("#list-rows button[data-session]")).toHaveAttribute("title", /Unavailable/);
+  expect((await box("#list")).top).toBeGreaterThan(words.bottom);
+  await page.keyboard.press("PageUp");
+  // Nothing of the history is over the sheet, its scroll bar neither.
+  const over = await page.evaluate(() => {
+    const bars = [...document.querySelectorAll("#terminal .scrollbar")].map((bar) => bar.getBoundingClientRect());
+    const sheet = (document.querySelector("#list") as HTMLElement).getBoundingClientRect();
+    const covered = bars.filter(({ width, right, bottom }) => width > 0 && right <= innerWidth && bottom > sheet.top);
+    // The rows of a terminal are a hidden thing to a pointer while a sheet is open, so what is drawn is asked.
+    (document.querySelector("#terminal") as HTMLElement).inert = false;
+    const top = covered.map(({ left, right }) => document.elementFromPoint((left + right) / 2, sheet.bottom - 200));
+    (document.querySelector("#terminal") as HTMLElement).inert = true;
+    return top.map((one) => one?.closest("#list, #terminal")?.id);
+  });
+  expect(over).toEqual(["list"]);
+  await page.screenshot({ path: info.outputPath("phone-history-under-the-sheet.png") });
+  await touch.taps({ x: 100, y: 30 });
+  await expect(page.locator("#list")).toBeHidden();
+  await noticed(page);
+  await clocks.advance(1000);
+  expect(await place()).toEqual(read);
+  // The keyboard's way to the sheet is open from the history too.
+  await touch.taps(await middle(page, "#terminal .xterm"));
+  await expect(page.locator("#terminal textarea")).toBeFocused();
+  expect(await place()).toEqual(read);
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#list")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#list")).toBeHidden();
+  expect(await place()).toEqual(read);
+  expect(await input(page)).toEqual([]);
+  expect((await sent()).at(-1)).toEqual(size);
 });

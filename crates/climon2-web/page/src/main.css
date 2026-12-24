@@ -350,6 +350,8 @@ body {
 #terminal {
   grid-area: 2 / 2;
   position: relative;
+  /* Nothing in it is over what lies over it: its scroll bar has a layer of its own. */
+  isolation: isolate;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
