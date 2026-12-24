@@ -198,8 +198,9 @@ impl Socket {
         if bytes.len() > MESSAGE_MOST {
             return false;
         }
+        // A write is flushed as far as the browser takes it (see `after`).
         let written = self.context.write(&mut stream, Message::binary(bytes));
-        self.wrote(written) && self.flush(stream)
+        self.wrote(written)
     }
 
     /// Closes the socket with `code` and no reason text. False when the
