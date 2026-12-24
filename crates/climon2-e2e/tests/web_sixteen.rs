@@ -78,6 +78,7 @@ struct Views {
     millis: u64,
     phone: Browser,
     laptop: Browser,
+    desk: Browser,
     open: Vec<(usize, Page)>,
 }
 
@@ -88,11 +89,15 @@ impl Views {
         self.web.move_clock(&self.clock, self.millis);
     }
 
-    /// The user opens page `number`, a millisecond later: of the phone for
-    /// an even number and of the laptop for an odd one.
+    /// The user opens page `number`, a millisecond later. The first 16 are
+    /// of the phone and the laptop in turn. The others are of a browser that
+    /// has shown no session, so they go to none.
     fn opens(&mut self, number: usize) {
         self.later();
-        let browser = [&self.phone, &self.laptop][number % 2];
+        let browser = match number {
+            16.. => &self.desk,
+            _ => [&self.phone, &self.laptop][number % 2],
+        };
         let mut page = connects(browser, "user", number, None);
         page.caught_up();
         self.open.push((number, page));
@@ -137,6 +142,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
     let (web, clock) = stopped_clock(&package, "");
     let phone = pair(&package, &web, "Phone");
     let laptop = pair(&package, &web, "Laptop");
+    let desk = pair(&package, &web, "Desk");
     let ids = [phone.browser_id(), laptop.browser_id()];
     let mut views = Views {
         web,
@@ -144,6 +150,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
         millis: 0,
         phone,
         laptop,
+        desk,
         open: Vec::new(),
     };
     for number in 0..16 {
@@ -161,15 +168,16 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
         page.controls();
     }
     assert_eq!(views.page(7).loses(&alpha), VIEWED_ELSEWHERE);
-    for number in [12, 6, 3] {
-        hides(views.page(number));
-    }
     // 3 is used after 12 was, though it is the older one, and before 6 is.
+    // All three are hidden only then: that is no use.
     views.later();
     views.page(3).selects(1, "0000");
     views.later();
     views.page(6).types(1, "a");
     gets(&package, "Alpha", "a");
+    for number in [12, 6, 3] {
+        hides(views.page(number));
+    }
 
     views.opens(16);
     views.displaced(12);
