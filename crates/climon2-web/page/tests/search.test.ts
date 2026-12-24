@@ -96,6 +96,15 @@ test("an edit past the limit is refused whole, and one that fits says so no more
   expect(input.value).toBe("étx");
 });
 
+test("an edit that fits is left as the browser made it, with what is selected", () => {
+  const input = field("api", 0, 3);
+  const query = new Query(input);
+  expect([query.text, query.refused]).toEqual(["", false]);
+  query.changed();
+  expect(query.text).toBe("api");
+  expect(input).toMatchObject({ value: "api", selectionStart: 0, selectionEnd: 3 });
+});
+
 test("a search that is cleared holds nothing", () => {
   const input = field();
   const query = new Query(input, 3);

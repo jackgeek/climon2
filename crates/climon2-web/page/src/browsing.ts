@@ -27,7 +27,7 @@ const ENDS = new Map([
  */
 export function step(press: Press, page: number, toEnds = false): number | undefined {
   const { key, ctrlKey, altKey, metaKey, shiftKey } = press;
-  if (ctrlKey || altKey || metaKey || shiftKey) {
+  if ([ctrlKey, altKey, metaKey, shiftKey].some(Boolean)) {
     return undefined;
   }
   const [rows, pages] = STEPS.get(key) ?? [];
