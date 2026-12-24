@@ -6,6 +6,7 @@
 // and connecting again what comes after (attempts.ts).
 import type { Bytes } from "./bytes";
 import { checked, fits } from "./checked";
+import { VIOLATION } from "./loss";
 import type { Message } from "./messages";
 
 /** How long the web monitor may send nothing before it counts as lost, in ms. */
@@ -13,9 +14,6 @@ export const SILENCE = 15_000;
 
 /** How long the web monitor may take to answer the page's own `ping`, in ms. */
 export const ANSWER = 3_000;
-
-/** The close code for a message the protocol does not allow. */
-export const VIOLATION = 4007;
 
 const PING = JSON.stringify({ type: "ping" });
 const PONG = JSON.stringify({ type: "pong" });

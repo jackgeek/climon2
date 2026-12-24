@@ -15,8 +15,9 @@
 // and nothing is sent on it, whatever was still under way.
 import type { Attempt, Progress } from "./attempts";
 import { type Bytes, unbase64url } from "./bytes";
-import { type Live, VIOLATION, type Wire } from "./connection";
+import type { Live, Wire } from "./connection";
 import { type Credential, signIn } from "./credential";
+import { VIOLATION } from "./loss";
 
 /** The close code of a socket whose page is of another build. */
 export const OUT_OF_DATE = 4000;
@@ -175,8 +176,11 @@ export type Page = {
    * monitor refused the key that the browser kept, and the page says so.
    */
   pair(refused: boolean): void;
-  /** Shows the web view, which `wire` tells of the user's sessions. */
-  view(wire: Wire): Live;
+  /**
+   * Shows the web view, which `wire` tells of the user's sessions. `asked`
+   * says that the user had the page connect, and not the page itself.
+   */
+  view(wire: Wire, asked: boolean): Live;
   /** Has the page connected by `attempt` from now on. */
   connects(attempt: Attempt): void;
   /** The web monitor is of the page's build. */
@@ -185,15 +189,15 @@ export type Page = {
   differ(): void;
 };
 
-/** One attempt to sign in with `credential` on a new socket, which shows what comes of it. */
-function attempt(page: Page, credential: Credential, progress: Progress): () => void {
+/** One attempt to sign in with `credential` on a new socket, which shows what comes of it. The user `asked` for it, or the page makes it by itself. */
+function attempt(page: Page, credential: Credential, progress: Progress, asked: boolean): () => void {
   let live: Live;
   return answer(page.connect(), (nonce) => signIn(credential, nonce, page.address), {
     opened: progress.opened,
     answered(wire) {
       // Only a page of the web monitor's build is sent a challenge.
       page.match();
-      live = page.view(wire);
+      live = page.view(wire, asked);
     },
     accepted: () => progress.connected(live),
     refused() {
@@ -210,7 +214,7 @@ function attempt(page: Page, credential: Credential, progress: Progress): () => 
 
 /** Has the page signed in with `credential`, now and whenever its connection is lost. */
 export function enter(page: Page, credential: Credential): void {
-  page.connects((progress) => attempt(page, credential, progress));
+  page.connects((progress, asked) => attempt(page, credential, progress, asked));
 }
 
 /**

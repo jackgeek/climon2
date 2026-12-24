@@ -9,14 +9,13 @@
 // have died unnoticed is asked for a sign of life, which ends it if it gives
 // none. What an abandoned socket still says is heard by nobody (signin.ts).
 //
-// What is still to come joins here. What the page does for each close code
-// (#1387) is decided where `ended` is given one: a page that is not to try
-// again is `stopped`, and Reconnect is `starts` with the attempt it had. A
-// web view that is closed because there are too many (#1383), or because
-// there is no memory for it (#1384), is there already: it rests until its
-// user asks.
+// What the page does for each close code is in the table of loss.ts. After
+// one that leaves it to the user (`offered`) the page is `closed`: it makes
+// no attempt, whatever happens, until its user presses the bar's button.
+// Reconnect is then the user's act, as opening the page is, and only for
+// that one attempt: each later one the page makes by itself again.
 import type { Live } from "./connection";
-import { DISPLACED, NO_ROOM } from "./loss";
+import { type Offer, RESTARTING, offered } from "./loss";
 import { LOOK, STUCK, type Schedule, UNANSWERED, slept } from "./schedule";
 
 /** What becomes of one attempt. */
@@ -31,8 +30,12 @@ export type Progress = {
   stopped(): void;
 };
 
-/** Makes one attempt, which tells `progress` what becomes of it. Returns what abandons it: it says nothing from then on. */
-export type Attempt = (progress: Progress) => () => void;
+/**
+ * Makes one attempt, which tells `progress` what becomes of it. `asked`
+ * says that the user asked for it with Reconnect. Returns what abandons
+ * it: it says nothing from then on.
+ */
+export type Attempt = (progress: Progress, asked: boolean) => () => void;
 
 /** What the page says of its attempts while it is not connected. */
 export type Trying = {
@@ -40,6 +43,8 @@ export type Trying = {
   now: boolean;
   /** Whether it has failed for so long, with the network up, that the page says more. */
   stuck: boolean;
+  /** What the user may do about it. */
+  offers: Offer;
 };
 
 /** What the attempts ask of the page. */
@@ -48,6 +53,8 @@ export type Around = {
   woke(): void;
   /** Shows how it stands with the attempts. */
   shows(trying: Trying): void;
+  /** The user has the page loaded again. */
+  reloads(): void;
   /** An attempt or a connection ended with `code`, if with any. */
   ended(code: number | undefined): void;
   /** Whether the browser says that the network is up. */
@@ -82,9 +89,10 @@ class Timer {
   }
 }
 
-/** How it stands: at rest, closed until its user asks, waiting for the next attempt, with one under way, or connected. */
+/** How it stands: at rest, closed until its user does what it offers, waiting for the next attempt, with one under way, or connected. */
 type State =
-  | { at: "rest" | "closed" | "waiting" }
+  | { at: "rest" | "waiting" }
+  | { at: "closed"; offers: Offer }
   | { at: "trying"; abandon: () => void }
   | { at: "connected"; abandon: () => void; live: Live };
 
@@ -111,10 +119,15 @@ export class Attempts {
    * it comes, is made at once too.
    */
   starts(attempt: Attempt): void {
-    this.abandons();
     this.attempt = attempt;
+    this.begins(false);
+  }
+
+  /** The page connects from now on, first with an attempt at once, which its user `asked` for or not. */
+  private begins(asked: boolean): void {
+    this.abandons();
     this.schedule.again();
-    this.tries();
+    this.tries(asked);
     this.looks();
   }
 
@@ -164,12 +177,22 @@ export class Attempts {
     this.shows();
   }
 
-  /** The user asks for an attempt, also where the page makes none by itself. One that is under way goes on. */
+  /** The user does what the page offers. An attempt that is under way goes on. */
   retries(): void {
-    if (this.state.at === "waiting") {
+    const { state } = this;
+    if (state.at === "waiting") {
       this.again();
-    } else if (this.state.at === "closed") {
-      this.starts(this.attempt);
+    } else if (state.at === "closed") {
+      this.asked(state.offers);
+    }
+  }
+
+  /** The user of a page that is closed does what it `offers`. */
+  private asked(offers: Offer): void {
+    if (offers === "reload") {
+      this.around.reloads();
+    } else {
+      this.begins(true);
     }
   }
 
@@ -180,7 +203,7 @@ export class Attempts {
 
   private shows(): void {
     if (this.lost) {
-      this.around.shows({ now: this.state.at === "trying", stuck: this.stuck });
+      this.around.shows({ now: this.state.at === "trying", stuck: this.stuck, offers: "retry" });
     }
   }
 
@@ -203,14 +226,15 @@ export class Attempts {
     }
   }
 
-  private tries(): void {
+  private tries(asked = false): void {
     this.answers();
-    const abandon = this.attempt({
+    const progress: Progress = {
       opened: () => this.answers(),
       connected: (live) => this.connected(abandon, live),
       ended: (code) => this.ended(code),
       stopped: () => this.stops(),
-    });
+    };
+    const abandon = this.attempt(progress, asked);
     this.state = { at: "trying", abandon };
     this.shows();
   }
@@ -233,11 +257,16 @@ export class Attempts {
 
   private ended(code: number | undefined): void {
     this.around.ended(code);
-    if (code === DISPLACED || code === NO_ROOM) {
+    const offers = offered(code);
+    if (offers !== "retry") {
       this.stops();
-      this.state = { at: "closed" };
-      this.around.shows({ now: false, stuck: false });
+      this.state = { at: "closed", offers };
+      this.around.shows({ now: false, stuck: false, offers });
       return;
+    }
+    if (code === RESTARTING && this.state.at === "connected") {
+      // It is there again by now, however long the delays had become.
+      this.schedule.again();
     }
     this.fails();
     this.goes();

@@ -134,8 +134,12 @@ type Link = {
 
 /** The web view on the page. */
 export type WebView = {
-  /** Shows what the web monitor tells on `wire`, on which the page has just answered its challenge. */
-  begins(wire: Wire): Live;
+  /**
+   * Shows what the web monitor tells on `wire`, on which the page has just
+   * answered its challenge. A connection that the user `asked` for is their
+   * act, as opening the page is, and says so.
+   */
+  begins(wire: Wire, asked: boolean): Live;
   /**
    * Discards everything that the web view shows and holds of the web
    * monitor's, and leaves the page with nothing of it. The web view is
@@ -575,11 +579,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   );
 
   return {
-    begins(wire) {
+    begins(wire, asked) {
       const first = report();
       const next = linked(wire, first);
       link = next;
-      return begin(wire, hello(first, id, resumes ? { session } : undefined), {
+      return begin(wire, hello(first, id, resumes && !asked ? { session } : undefined), {
         heard: () => next.loss.heard(),
         quiet: () => next.loss.quiet,
         told: (message) => hears(next, message),

@@ -35,7 +35,9 @@ function parts() {
   const view = { hidden: true, classList: names() };
   const [trying, more] = [{ hidden: true }, { hidden: true }];
   const set: string[] = [];
-  const retry = { setAttribute: (name: string, value: string) => void set.push(`${name}=${value}`) };
+  const retry = Object.assign(text("retry"), {
+    setAttribute: (name: string, value: string) => void set.push(`${name}=${value}`),
+  });
   return { bar, view, says: text("says"), at: text("at"), trying, more, retry, set, written };
 }
 
@@ -118,16 +120,34 @@ test("wloss_06, wloss_09: the bar says when an attempt is under way, and more on
   const { trying, more, set, written } = all;
   const drawn = new Bar(all);
   drawn.show(LOST);
+  drawn.tries({ now: false, stuck: false, offers: "retry" });
   written.length = 0;
-  drawn.tries({ now: true, stuck: false });
+  set.length = 0;
+  drawn.tries({ now: true, stuck: false, offers: "retry" });
   expect([trying.hidden, more.hidden]).toEqual([false, true]);
-  drawn.tries({ now: false, stuck: true });
+  drawn.tries({ now: false, stuck: true, offers: "retry" });
   expect([trying.hidden, more.hidden]).toEqual([true, false]);
   // Retry now can be pressed while the page waits for its next attempt.
   expect(set).toEqual(["aria-disabled=true", "aria-disabled=false"]);
   expect(written).toEqual([]);
-  drawn.tries({ now: true, stuck: true });
+  drawn.tries({ now: true, stuck: true, offers: "retry" });
   drawn.clear();
   expect([trying.hidden, more.hidden]).toEqual([true, true]);
   expect(set.at(-1)).toBe("aria-disabled=false");
+});
+
+test("wmsg_07: the bar's button says what the user may do, and is written when that changes", () => {
+  const all = parts();
+  const drawn = new Bar(all);
+  drawn.show(LOST);
+  all.written.length = 0;
+  const waits = { now: false, stuck: false };
+  for (const offers of ["retry", "retry", "reconnect", "reload"] as const) {
+    drawn.tries({ ...waits, offers });
+  }
+  expect(all.written).toEqual(["retry: Retry now", "retry: Reconnect", "retry: Reload"]);
+  expect(all.set.at(-1)).toBe("aria-disabled=false");
+  // The next bar begins with the first again.
+  drawn.clear();
+  expect(all.retry.textContent).toBe("Retry now");
 });

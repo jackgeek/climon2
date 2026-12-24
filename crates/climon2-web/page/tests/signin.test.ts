@@ -232,8 +232,8 @@ function page(kept: () => Promise<Credential | undefined>) {
     pair: (refused) => shown.push(refused ? "pair, refused" : "pair"),
     match: () => shown.push("match"),
     differ: () => shown.push("differ"),
-    view(wire) {
-      shown.push(["view", wire]);
+    view(wire, asked) {
+      shown.push(["view", wire, asked]);
       return LIVE;
     },
     connects(attempt) {
@@ -246,7 +246,7 @@ function page(kept: () => Promise<Credential | undefined>) {
           progress.push("stopped");
           shown.push("stopped");
         },
-      });
+      }, false);
     },
   };
   return { page, sockets, shown, progress, attempts };
@@ -338,7 +338,7 @@ test("a browser signs in with the credential it is given", async () => {
   await settled();
   expect(JSON.parse(sockets[0].noted[0] as string).key).toBe(base64url(credential.publicKey));
   expect(shown.length).toBe(2);
-  expect(shown[1]).toEqual(["view", expect.anything()]);
+  expect(shown[1]).toEqual(["view", expect.anything(), false]);
 });
 
 test("wloss_06: each attempt signs a challenge of its own on a socket of its own, with the same key", async () => {
@@ -348,7 +348,7 @@ test("wloss_06: each attempt signs a challenge of its own on a socket of its own
   sockets[0].closes(1006);
   expect(progress).toEqual([["ended", 1006]]);
   expect(shown).toEqual([]);
-  attempts[0]({ opened() {}, connected() {}, ended() {}, stopped() {} });
+  attempts[0]({ opened() {}, connected() {}, ended() {}, stopped() {} }, true);
   expect(sockets.length).toBe(2);
   const other = bytes("cd".repeat(32));
   sockets[1].hears(JSON.stringify({ type: "challenge", nonce: base64url(other) }));
@@ -356,4 +356,6 @@ test("wloss_06: each attempt signs a challenge of its own on a socket of its own
   await settled();
   expect(await signs(sockets[1].noted[0] as string, credential, other)).toBe(true);
   expect(sockets[0].noted).toEqual([]);
+  // The web view is told that the user asked for this one.
+  expect(shown.at(-1)).toEqual(["view", expect.anything(), true]);
 });

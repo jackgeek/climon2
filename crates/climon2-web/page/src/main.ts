@@ -97,13 +97,18 @@ function discard(): void {
  * page has just answered its challenge. Where a web view is there already,
  * it goes on with this connection in place of the one before (web-view.ts).
  * `forgets` is called when the user has the browser forget its key there.
+ * The user `asked` for the connection, or the page made it by itself.
  */
-export function signedIn(wire: Wire, forgets: (revoke: () => void) => void = () => {}): Live {
+export function signedIn(
+  wire: Wire,
+  forgets: (revoke: () => void) => void = () => {},
+  asked = false,
+): Live {
   element("pairing").hidden = true;
   failing.draws(true);
   try {
     shown ??= webView({ bar, outage, violations, forgets });
-    return shown.begins(wire);
+    return shown.begins(wire, asked);
   } catch (error) {
     // What signs the page in waits for it, and the browser would not tell of it.
     reportError(error);
@@ -142,6 +147,7 @@ function attempts(): Attempts {
     {
       woke: () => outage.looks(),
       shows: (trying) => bar.tries(trying),
+      reloads: () => location.reload(),
       ended: (code) => bar.show(outage.ends(code)),
       online: () => navigator.onLine,
       visible,
@@ -278,7 +284,7 @@ function page(): Page {
     connect: () => new WebSocket(`${location.origin.replace(/^http/, "ws")}/socket?build=${build}`),
     address: location.origin,
     pair: (refused) => pairs(refused ? "revoked" : null, refused),
-    view: (wire) => signedIn(wire, (revoke) => void forgets(revoke)),
+    view: (wire, asked) => signedIn(wire, (revoke) => void forgets(revoke), asked),
     connects: (attempt) => connecting.starts(attempt),
     match: () => versions.match(),
     differ: () => versions.differ(),

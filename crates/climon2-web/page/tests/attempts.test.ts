@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 /** An attempt, as the page made it. */
-type Made = { at: number; progress: Progress; over: boolean };
+type Made = { at: number; progress: Progress; over: boolean; asked: boolean };
 
 /** A page that is to be connected, and what became of it. */
 function page() {
@@ -23,6 +23,7 @@ function page() {
   const browser = { online: true, visible: true };
   const made: Made[] = [];
   const shown: string[] = [];
+  const offered: string[] = [];
   const ended: unknown[] = [];
   const checked = { count: 0 };
   /** What the page did, in order: it heard that it woke, made an attempt, or asked its connection. */
@@ -30,11 +31,13 @@ function page() {
   const attempts = new Attempts(
     {
       woke: () => void did.push("woke"),
-      shows: ({ now, stuck }) => {
-        // The bar says both, so neither may be left out.
+      shows: ({ now, stuck, offers }) => {
+        // The bar says all three, so none may be left out.
         expect([typeof now, typeof stuck]).toEqual(["boolean", "boolean"]);
+        offered.push(offers);
         shown.push(`${now ? "trying" : "waiting"}${stuck ? ", stuck" : ""}`);
       },
+      reloads: () => void did.push("reloads"),
       ended: (code) => void ended.push(code),
       online: () => browser.online,
       visible: () => browser.visible,
@@ -54,6 +57,7 @@ function page() {
   const last = () => made[made.length - 1];
   return {
     attempts,
+    last,
     browser,
     made,
     ended,
@@ -61,6 +65,8 @@ function page() {
     did,
     /** What it showed last. */
     shows: () => shown[shown.length - 1],
+    /** What it offered its user last. */
+    offers: () => offered[offered.length - 1],
     /** What it showed since this was last read. */
     shown: () => shown.splice(0),
     /** When each attempt was made. */
@@ -68,8 +74,8 @@ function page() {
     /** The attempts that are not over: abandoned, or ended. */
     under: () => made.filter(({ over }) => !over).length,
     starts() {
-      attempts.starts((progress) => {
-        const one = { at: time.at, progress, over: false };
+      attempts.starts((progress, asked) => {
+        const one = { at: time.at, progress, over: false, asked };
         made.push(one);
         did.push("attempt");
         return () => {
@@ -418,22 +424,34 @@ test("a page that was signed out makes no attempt, whatever happens", () => {
   }
 });
 
-test.each([4005, 4006])("a page closed with %d, which gave way or found no place or no room, makes no attempt until its user asks for one", (code) => {
-  const closed = [
-    (one: ReturnType<typeof page>) => one.connects(),
-    (one: ReturnType<typeof page>) => one.passes(100),
-  ];
-  for (const before of closed) {
-    const one = page();
-    one.browser.online = false;
-    one.starts();
-    one.fails(1006);
-    one.browser.online = true;
-    before(one);
-    one.shown();
-    one.fails(code);
+/** A page that failed once with 1006, and then, after `before`, is closed with `code`. */
+function closed(code: number, before: (one: ReturnType<typeof page>) => void): ReturnType<typeof page> {
+  const one = page();
+  one.browser.online = false;
+  one.starts();
+  one.fails(1006);
+  one.browser.online = true;
+  before(one);
+  one.shown();
+  one.fails(code);
+  return one;
+}
+
+const BEFORE = [
+  (one: ReturnType<typeof page>) => one.connects(),
+  (one: ReturnType<typeof page>) => one.passes(100),
+];
+
+test.each([
+  [4005, "reconnect"],
+  [4006, "reconnect"],
+  [4007, "reload"],
+])("wmsg_07: a page closed with %d makes no attempt by itself, whatever happens, and offers to %s", (code, offers) => {
+  for (const before of BEFORE) {
+    const one = closed(code, before);
     expect(one.ended).toEqual([1006, code]);
     expect(one.shown()).toEqual(["waiting"]);
+    expect(one.offers()).toBe(offers);
     expect(jest.getTimerCount()).toBe(0);
     one.attempts.wakes();
     one.attempts.up();
@@ -442,12 +460,72 @@ test.each([4005, 4006])("a page closed with %d, which gave way or found no place
     one.passes(120_000);
     expect(one.made.length).toBe(2);
     expect(one.shown()).toEqual([]);
-    // The user asks: it is connected as any page from then on.
+    one.attempts.stops();
+  }
+});
+
+test.each([4005, 4006])("wmsg_07: Reconnect after %d is the user's act, for that one attempt", (code) => {
+  for (const before of BEFORE) {
+    const one = closed(code, before);
     one.attempts.retries();
-    expect(one.made.length).toBe(3);
+    expect(one.made.map(({ asked }) => asked)).toEqual([false, false, true]);
+    expect([one.shows(), one.offers()]).toEqual(["trying", "retry"]);
+    // It is connected as any page from then on: what it does by itself is
+    // no act of its user, and its delays began again.
     one.connects();
     one.fails(1006);
     expect(one.made.length).toBe(4);
+    expect(one.last().asked).toBe(false);
+    one.attempts.stops();
+  }
+  // One that was not accepted is not asked for again in the user's name.
+  const one = closed(code, BEFORE[0]);
+  one.attempts.retries();
+  one.fails(1006);
+  one.passes(1000);
+  expect(one.made.map(({ asked }) => asked)).toEqual([false, false, true, false]);
+  // Nor is Retry now more than it was: the page connects by itself.
+  one.fails(1006);
+  one.attempts.retries();
+  expect(one.last().asked).toBe(false);
+});
+
+test("wmsg_07: after 4007 the user's press loads the page again, and connects nothing", () => {
+  const one = closed(4007, BEFORE[0]);
+  one.did.splice(0);
+  one.attempts.retries();
+  expect(one.did).toEqual(["reloads"]);
+  expect(one.made.length).toBe(2);
+});
+
+test("wmsg_07: a connection that the web monitor closed with 4001 is tried at once, and then on the usual schedule", () => {
+  // Its delays had grown, and it was connected for less than 15 seconds.
+  for (const [code, delays] of [
+    [4001, [0, 1000, 2000]],
+    [4002, [4000, 8000]],
+    [4004, [4000, 8000]],
+    [4999, [4000, 8000]],
+    [undefined, [4000, 8000]],
+  ] as const) {
+    const one = failing();
+    one.passes(1000);
+    one.fails();
+    one.passes(2000);
+    one.connects();
+    one.passes(1);
+    let { length } = one.made;
+    one.fails(code);
+    for (const delay of delays) {
+      if (delay > 0) {
+        one.passes(delay - 1);
+        expect(one.made.length, `${code} before ${delay}`).toBe(length);
+        one.passes(1);
+      }
+      length += 1;
+      expect(one.made.length, `${code} after ${delay}`).toBe(length);
+      // An attempt that is closed with 4001 has the usual delays.
+      one.fails(code);
+    }
     one.attempts.stops();
   }
 });
