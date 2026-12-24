@@ -58,12 +58,20 @@ impl WebConfig {
     }
 
     /// This read with its monitor configuration passed through `admit`,
-    /// the monitor library's check that its limits hold a session.
+    /// the monitor library's check that its limits hold a session, which
+    /// here has a web view beside it.
     pub fn admitted(
         self,
         admit: impl FnOnce(MonitorConfig) -> Result<MonitorConfig, ConfigError>,
     ) -> Result<Self, ConfigError> {
-        let monitor = admit(self.monitor)?;
+        let checked = MonitorConfig {
+            web_view: Some(self.web.limits.web_view_bytes()),
+            ..self.monitor
+        };
+        let monitor = MonitorConfig {
+            web_view: None,
+            ..admit(checked)?
+        };
         Ok(Self { monitor, ..self })
     }
 }
@@ -247,7 +255,36 @@ impl NotificationSettings {
     }
 }
 
+/// The most bytes that wait for a web view behind its restoration
+/// (resolution #1134, item 18).
+const LIVE_BYTES: u64 = 1_048_576;
+/// The most bytes of one message of a web view, either way, and of what its
+/// socket holds beside it.
+const MESSAGE_BYTES: u64 = 65_536;
+const SOCKET_BYTES: u64 = 4096;
+/// The most bytes of one paste, which comes in parts and is kept until it is
+/// whole.
+const PASTE_BYTES: u64 = 1_048_576;
+/// The most messages of a web view that wait for the monitor.
+const ASKS: u64 = 16;
+/// The state messages of which a web view's last is kept: `monitor`,
+/// `selection`, `preferences` and `browsers`.
+const STATES: u64 = 4;
+
 impl WebLimits {
+    /// What one web view reserves of `monitor.limits.memory.total_bytes`
+    /// while it is connected (resolution #1134, item 4): the most that the
+    /// web monitor ever holds for it. That is one `show`, the bytes that
+    /// wait behind it, a message each way at its socket, a paste, the
+    /// messages that wait for the monitor and the state it was last told.
+    pub fn web_view_bytes(&self) -> u64 {
+        u64::from(self.show_bytes)
+            + LIVE_BYTES
+            + 2 * (MESSAGE_BYTES + SOCKET_BYTES)
+            + PASTE_BYTES
+            + (ASKS + STATES) * MESSAGE_BYTES
+    }
+
     fn read(limits: &Section<'_>) -> Result<Self, String> {
         let default = Self::default().show_bytes;
         let show_bytes = integer(limits, "show_bytes", default, SHOW_BYTES)?;
