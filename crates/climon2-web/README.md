@@ -1163,7 +1163,8 @@ Two builds of the same sources give the same files, byte for byte.
 
 The terminal shows the session whose row the user chose in the list, by a
 click or by the keyboard
-([#1340](https://github.com/jackgeek/climon2/issues/1340)).
+([#1340](https://github.com/jackgeek/climon2/issues/1340)). Around it is the
+[wide layout](#the-wide-layout).
 
 What it promises:
 
@@ -1210,11 +1211,69 @@ What it does not do yet:
   and says nothing about it
   ([#1379](https://github.com/jackgeek/climon2/issues/1379)).
 - While the terminal has the keyboard, every key it knows goes to the
-  session, `Tab` too: only the mouse leads back to the list.
+  session, `Tab` too, but for the three keys of
+  [the wide layout](#the-wide-layout).
 - A browser may draw a character wider or narrower than its cells: letters
   that join, such as Arabic, and marks that stand beside a letter. What
   follows it on the row is then drawn beside its cell. The session's own
   cells are not affected.
+
+### The wide layout
+
+The sessions sidebar is on the left, and the header is above the session
+([#1341](https://github.com/jackgeek/climon2/issues/1341)). The page has this
+layout at every width until the narrow one is built
+([#1343](https://github.com/jackgeek/climon2/issues/1343)).
+
+| Part | What it shows and does |
+|---|---|
+| Sidebar, expanded | A row for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
+| Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
+| Header | The selected session's label, status and control state, the key mode, what is wrong, a slot for the links ([#1408](https://github.com/jackgeek/climon2/issues/1408)), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
+| Large sessions list | Covers the page, with each session's name, title and status, and the annotations of the row that has the keyboard. `Escape` or its Close button goes back. |
+
+These keys work in the Direct key mode. The key table of
+[#1391](https://github.com/jackgeek/climon2/issues/1391) replaces them
+(`page/src/keys.ts`), and until then no key runs a command in the Prefixed
+mode.
+
+| Key | Command |
+|---|---|
+| `Ctrl+S` | Open sessions drawer: opens a closed sidebar, moves the keyboard into an open one, and closes the one that has it. It never collapses it. |
+| `Ctrl+G` | Open sessions list. |
+| `Ctrl+O` | Hide all drawers: the sidebar and the header, or both back as they were. |
+
+What it promises:
+
+- **One resize for each movement.** The session's room must keep its size for
+  150 ms before the page reports it, and while the user holds the sidebar's
+  edge it reports none. So a drag, a panel or a window that changes size
+  gives the session one new size, when it has settled.
+- **No resize for the large list.** It covers the session, which keeps its
+  size underneath.
+- **A way back.** A closed sidebar leaves a button in the header. Hidden
+  drawers leave a strip 14 pixels wide at the left edge, which covers no
+  cell of the session.
+- **The header folds once.** The links slot and the toolbar go to a second
+  row together, at one width, and the headings beside the header grow with
+  it. The style sheet alone does this, and no text of a session has a part
+  in it: whatever a label or a status says, the header stays as it is. The
+  links slot must keep to that when it is filled.
+- **The choices are shared.** What the sidebar is, its width and whether the
+  drawers are hidden are [web view preferences](#preferences). A choice shows
+  at once, before the web monitor answers.
+
+The sidebar's Collapse button calls `Layout.collapse()` in
+`page/src/layout.ts`. No command of the monitor library does this yet. One
+that is added later, `sessions.collapse`, is to call the same function.
+
+What it does not do yet:
+
+- A sidebar that was closed comes back as it was, collapsed or expanded. The
+  page alone remembers that, so after a reload it comes back expanded.
+- The key row, which is to stay when the drawers are hidden, does not exist
+  ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
+- A choice that could not be saved holds, and the page does not say so.
 
 ### What the document shows by itself
 
@@ -1554,16 +1613,19 @@ crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
 
 The page's own packages are `@xterm/xterm`, `@xterm/addon-fit` and
-`@xterm/addon-unicode11`, and `page/package.json` lists nothing else. Their licences, and the font's, are
-in `pins/THIRD-PARTY-NOTICES.txt`.
+`@xterm/addon-unicode11`, and `page/package.json` lists nothing else. The
+icons in `page/src/index.html` are shapes copied from Fluent UI System Icons.
+The licences of the packages, the font and the icons are in
+`pins/THIRD-PARTY-NOTICES.txt`.
 
 ## Tests
 
 - The page's logic, every script in `page/src` that `page/drawing.txt` does
   not list, is held to the quality gate by unit tests in `page/tests`
   ([development](../../docs/for-humans/development.md#the-quality-gate)):
-  the page's end of a connection, the order of the rows, and that a session's
-  text is drawn as text. `main.ts` only joins them to the document.
+  the page's end of a connection, the order of the rows, that a session's
+  text is drawn as text, what each command does to the layout, and when a
+  size has settled. `main.ts` and `view.ts` only join them to the document.
 - Rust unit tests sit beside the code. They bind only ports the system picks,
   through the same loopback seam.
 - `tests/web.rs` runs the executable in a test home: its arguments, its
@@ -1661,6 +1723,19 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   typed. Those of a switch reach no session, those of a resize reach it once
   and in order, and nothing of the picture before is left. Reconnecting
   comes with [#1369](https://github.com/jackgeek/climon2/issues/1369).
+- `crates/climon2-e2e/browser/tests/layout.spec.ts` holds the Page layer of
+  WUI-02 and WUI-03 in Chromium, Firefox and WebKit. On real sessions the
+  sidebar is collapsed, expanded, dragged and closed, by the mouse and by
+  the keyboard, the large list is opened and closed, and the drawers are
+  hidden and brought back. With the page's clock stopped, each movement gives
+  no size at 149 ms, one at 150 and none later, and the large list gives
+  none. The circles are compared with colours and letters written by hand.
+  For WUI-03 the window goes from 1200 to 860 pixels and back, a pixel at a
+  time: the header folds at one width, the same in both directions. The key
+  row of WUI-02 comes with
+  [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test
+  fills the links slot itself until
+  [#1408](https://github.com/jackgeek/climon2/issues/1408).
 - `crates/climon2-e2e/browser/tests/widths.spec.ts` holds the Page layer of
   WREQ-19 in Chromium. The page and the monitor library's model, run by the
   test tool `climon2-page-model`, are given one table of characters. The

@@ -1,0 +1,53 @@
+import { expect, test } from "bun:test";
+import { type Facts, header } from "../src/header";
+import type { Selection } from "../src/messages";
+import { row } from "./row";
+
+function selection(rest: Partial<Selection> = {}): Selection {
+  const live = { session: "1", view: "live", control: "controlling" } as const;
+  return { type: "selection", ...live, message: null, older_omitted: false, ...rest };
+}
+
+const NOTHING: Facts = { row: undefined, selection: undefined, mode: "direct", incomplete: null };
+
+test("the header says what is selected, how it stands and how keys work", () => {
+  expect(header(NOTHING)).toEqual({
+    label: "No session selected",
+    status: "",
+    control: "",
+    mode: "Direct",
+    error: "",
+  });
+  const selected = row("1", { name: "api", title: "vim", status: "Failed (exit 3)" });
+  expect(header({ ...NOTHING, row: selected, selection: selection(), mode: "prefixed" })).toEqual({
+    label: "api • vim",
+    status: "Failed (exit 3)",
+    control: "Controlling",
+    mode: "Prefixed",
+    error: "",
+  });
+});
+
+test("each control state has its words, and one that does not apply has none", () => {
+  const words = {
+    controlling: "Controlling",
+    not_controlling: "Not controlling",
+    acquiring: "Acquiring",
+    restoring: "Restoring",
+    history: "Read-only",
+  };
+  for (const [control, said] of Object.entries(words)) {
+    expect(header({ ...NOTHING, selection: selection({ control }) }).control).toBe(said);
+  }
+  for (const control of [null, "later"]) {
+    expect(header({ ...NOTHING, selection: selection({ control }) }).control).toBe("");
+  }
+});
+
+test("what is wrong with the session comes before what is wrong with the list", () => {
+  const incomplete = "cannot read the sessions";
+  const lost = selection({ message: "Connection lost" });
+  expect(header({ ...NOTHING, selection: selection(), incomplete }).error).toBe(incomplete);
+  expect(header({ ...NOTHING, selection: lost, incomplete }).error).toBe("Connection lost");
+  expect(header({ ...NOTHING, selection: lost }).error).toBe("Connection lost");
+});

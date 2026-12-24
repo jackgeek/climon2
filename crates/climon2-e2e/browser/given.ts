@@ -1,8 +1,10 @@
 // A page that is given a session's bytes directly: the page's own script,
 // with a socket of the test's in place of the web monitor's. On it come
 // bytes that the web monitor would never let pass, so that what the page
-// does with them is seen by itself.
+// does with them is seen by itself, and what the page sends is kept. A web
+// view that is fed messages alone is in fed.ts.
 import { type Page, expect } from "@playwright/test";
+import { PREFERENCES } from "./fed";
 import type { WebMonitor } from "./web-monitor";
 
 declare global {
@@ -21,7 +23,7 @@ export async function given(page: Page, web: WebMonitor, output: string): Promis
   await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
   const size = { columns: COLUMNS, rows: ROWS };
   await page.evaluate(
-    async ({ script, output, size }) => {
+    async ({ script, output, size, preferences }) => {
       const { signedIn } = await import(script);
       globalThis.sent = [];
       const socket = {
@@ -32,12 +34,13 @@ export async function given(page: Page, web: WebMonitor, output: string): Promis
       };
       signedIn(socket, () => {});
       const says = (message: object) => socket.onmessage?.({ data: JSON.stringify(message) });
+      says(preferences);
       const selected = { control: "controlling", message: null, older_omitted: false };
       says({ type: "selection", session: "1", view: "live", ...selected });
       says({ type: "show", restoration: 1, session: "1", ...size });
       socket.onmessage?.({ data: new TextEncoder().encode(output).buffer });
     },
-    { script: script as string, output, size },
+    { script: script as string, output, size, preferences: PREFERENCES },
   );
   // The load screen lies over the page until it has faded: the pointer then reaches the terminal.
   await expect(page.locator("#load-screen")).toBeHidden();

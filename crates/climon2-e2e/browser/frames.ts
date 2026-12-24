@@ -17,6 +17,11 @@ export class Frames {
   /** The number of the picture that each binary message of the page named, in order, and its input. */
   readonly typed: [restoration: number, input: string][] = [];
 
+  /** Each size that the page reported and that was another than the last, in order. */
+  readonly sizes: { columns: number; rows: number }[] = [];
+  /** How much of its session the page last said that it shows. */
+  presence: string | undefined;
+
   /** Listens to `page`, which has not connected yet. */
   constructor(page: Page) {
     page.on("websocket", (socket) => {
@@ -24,9 +29,21 @@ export class Frames {
       socket.on("framesent", ({ payload }) => {
         if (typeof payload !== "string") {
           this.typed.push([payload.readUInt32BE(0), payload.toString("utf8", 5)]);
+        } else {
+          this.said(JSON.parse(payload));
         }
       });
     });
+  }
+
+  private said({ type, size, presence }: Record<string, any>): void {
+    if (type === "report") {
+      this.presence = presence;
+      const last = this.sizes[this.sizes.length - 1];
+      if (size && !(last && last.columns === size.columns && last.rows === size.rows)) {
+        this.sizes.push(size);
+      }
+    }
   }
 
   private came(payload: string | Buffer): void {

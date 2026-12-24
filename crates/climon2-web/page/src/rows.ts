@@ -33,6 +33,11 @@ export function label(row: Row): string {
   return row.name ?? row.title ?? row.command;
 }
 
+/** What a session is called in full: `name • title` when it has both. */
+export function full(row: Row): string {
+  return row.name !== null && row.title !== null ? `${row.name} • ${row.title}` : label(row);
+}
+
 /** The rows of one connection. */
 export class Rows {
   private readonly rows = new Map<string, Row>();

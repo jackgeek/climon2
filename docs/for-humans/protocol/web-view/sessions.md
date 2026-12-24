@@ -33,6 +33,7 @@ A row has exactly these fields:
 | `title` | text or null | The latest title its program set. |
 | `command` | text | Its command and arguments. |
 | `state` | text | Its status as one of the words below. |
+| `letter` | text or null | The one letter that stands for its status where there is no room for `status`: a session shown as a circle. The [table of statuses](../../behaviour/web-monitor/acceptance-interface.md#status-colours-and-letters) gives them. Null for `pair_again`, which no session has. |
 | `status` | text | Its status in the monitor's own words, such as `Failed (exit 3)`. |
 | `changed` | whole number | When its status changed, in milliseconds since the Unix epoch. |
 | `order` | whole number from 0 | Its place among the monitor's groups. |
@@ -70,7 +71,7 @@ A row has exactly these fields:
 ```text
 <- {"type":"sessions","rows":[{"session":"0b7c…","name":"api","title":null,
     "command":"cargo watch","colour":"bright-blue","note":null,
-    "state":"running","status":"Running","changed":1797498720123,"order":2,
+    "state":"running","letter":"R","status":"Running","changed":1797498720123,"order":2,
     "history":false,"copy":null,"delete":"terminate","annotate":null}],
     "gone":[],"complete":true}
 <- {"type":"sessions","rows":[],"gone":["0b7c…"],"complete":true}

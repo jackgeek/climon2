@@ -5,6 +5,7 @@ import { GROUND, TEXT, cells, choose, drawing, drawn, shows, texts } from "../dr
 import { Frames } from "../frames";
 import { expect, test } from "../harness";
 import { Program } from "../program";
+import { resizeWindow, settles } from "../room";
 import { CLEAR, draws, filled, shown } from "../shown";
 import { waitFor } from "../web-monitor";
 
@@ -170,8 +171,9 @@ test("WTERM-01: a window of another size gives the program that size, and is dra
     const now = await drawn(page);
     return now.columns < first.columns && now.rows.length < first.rows.length ? now : undefined;
   });
-  // A cell is 9 pixels wide, and 14 are the scroll bar's: 686 / 9 is 76.2.
-  expect(columns).toBe(76);
+  // A cell is 9 pixels wide. The sidebar takes 250, and 14 are the scroll
+  // bar's: 436 / 9 is 48.4.
+  expect(columns).toBe(48);
   await program.writes(CLEAR);
   await program.writesSize();
   await program.writes(
@@ -221,7 +223,8 @@ test("WTERM-04: a switch and a resize each show one new picture, and no input go
   // The same again for another size, over which the keys are kept.
   await second.writes("+");
   await shows(page, clocks, "other+");
-  await page.setViewportSize({ width: 900, height: 500 });
+  await resizeWindow(page, 900, 500);
+  await settles(page, clocks);
   await waitFor("the session to come at another size", async () =>
     frames.shows.length > count + 1 && frames.latest.bytes.includes("other+") ? true : undefined,
   );

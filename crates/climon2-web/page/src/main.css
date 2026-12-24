@@ -85,50 +85,347 @@ body {
   font-weight: 700;
 }
 
-#sessions {
-  box-sizing: border-box;
-  max-height: 50%;
-  margin: 0;
-  padding: 0.5rem;
-  overflow: auto;
+/* The web view: the sidebar and, beside it, the header above the session.
+   The first row is one band: the sidebar's heading, the header and the
+   heading of the large list are one height with one line under them, so the
+   headings grow when the header folds. A panel that is docked to the top
+   takes its rows from this grid too. */
+#view {
+  display: grid;
+  flex: 1;
+  grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr);
+  min-height: 0;
   color: #d8dbe2;
-  font-family: "JetBrains Mono", monospace;
-  list-style: none;
+  font: 14px/1.35 system-ui, sans-serif;
 }
 
-#sessions button {
-  width: 100%;
-  padding: 0.125rem 0.25rem;
+#view[hidden],
+#view [hidden] {
+  display: none;
+}
+
+#view button {
+  flex: none;
+  padding: 0;
   border: 0;
   border-radius: 0.25rem;
   background: none;
   color: inherit;
   font: inherit;
-  text-align: start;
 }
 
-#sessions button[aria-current="true"] {
+#view button:disabled {
+  opacity: 0.4;
+}
+
+#view button:enabled:hover {
   background: #2a2f3a;
 }
 
-#sessions button:focus-visible {
+#view button:focus-visible {
   outline: 2px solid #7aa2f7;
+  outline-offset: -2px;
 }
 
-#sessions[hidden] {
+#view svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  margin: auto;
+  fill: currentcolor;
+}
+
+#sidebar,
+#list {
+  display: grid;
+  grid-template-rows: subgrid;
+  background: #1c1f26;
+}
+
+#sidebar {
+  position: relative;
+  box-sizing: border-box;
+  grid-area: 1 / 1 / -1 / 2;
+  grid-template-columns: minmax(0, 1fr);
+  border-right: 1px solid #3a3f4b;
+}
+
+/* One line of the band: what it holds is in the middle of its 51 pixels. */
+.heading,
+#header .items,
+#header .tools {
+  display: flex;
+  align-items: center;
+  height: 51px;
+}
+
+.heading {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 52px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid #3a3f4b;
+  align-items: start;
+}
+
+.heading .name {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 51px;
+}
+
+.heading button {
+  width: 36px;
+  height: 36px;
+  margin-top: 8px;
+}
+
+#collapse svg:last-child,
+#sidebar.collapsed #collapse svg:first-child,
+#sidebar.collapsed .name,
+#sidebar.collapsed #open-list,
+#sidebar.collapsed #edge {
   display: none;
+}
+
+#sidebar.collapsed #collapse svg:last-child {
+  display: block;
+}
+
+#sidebar.collapsed .heading {
+  padding: 0 8px;
+}
+
+#sessions,
+#list-rows {
+  margin: 0;
+  padding: 0.5rem;
+  overflow: auto;
+  list-style: none;
+}
+
+#sessions button {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.375rem 0.5rem;
+  text-align: start;
+}
+
+#sessions bdi,
+#list-rows bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#sessions bdi:last-child {
+  flex: none;
+}
+
+#sessions button[aria-current="true"],
+#list-rows button[aria-current="true"] {
+  background: #2a2f3a;
+}
+
+/* A session of the collapsed sidebar is one circle in its colour, which
+   holds the letter of its status. */
+#sidebar.collapsed #sessions button {
+  display: block;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 8px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--circle);
+  color: var(--letter);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 28px;
+  text-align: center;
+}
+
+#sidebar.collapsed #sessions button::before {
+  content: attr(data-letter);
+}
+
+#sidebar.collapsed #sessions bdi {
+  display: none;
+}
+
+#sidebar.collapsed #sessions button[aria-current="true"] {
+  box-shadow: 0 0 0 2px #1c1f26, 0 0 0 4px #d8dbe2;
+}
+
+#sidebar.collapsed #sessions button:focus-visible {
+  outline-offset: 4px;
+}
+
+#edge {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  z-index: 1;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+/* The way back from Hide all drawers. It has a column of its own, so that it
+   never covers a cell of the session. */
+#view #show-drawers {
+  grid-area: 1 / 1 / -1 / 2;
+  width: 14px;
+  border-radius: 0;
+  background: #1c1f26;
+}
+
+#show-drawers svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The header folds when its items have less than 480 pixels beside its
+   tools: then the tools, the links slot at their left, are the second row.
+   Nothing that a session says has a part in that, neither its label nor its
+   status. A session takes another size when the header folds, and what it
+   says then could unfold it again. The links slot must not change its width
+   with the session either. */
+#header {
+  display: flex;
+  grid-area: 1 / 2;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  align-items: start;
+  min-width: 0;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid #3a3f4b;
+  background: #1c1f26;
+}
+
+#header .items {
+  flex: 9999 1 480px;
+  gap: 12px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+#header .tools {
+  flex: 1 0 auto;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+#header .items > * {
+  flex: none;
+}
+
+#header .items > :empty {
+  display: none;
+}
+
+#header #label,
+#header #error {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#label {
+  font-weight: 600;
+}
+
+#error {
+  color: #d58b91;
+}
+
+#header button {
+  width: 36px;
+  height: 36px;
+}
+
+#toolbar {
+  display: flex;
 }
 
 /* The terminal is as large as its session, which may be more than there is
    room for until the session has taken a new size. */
 #terminal {
-  flex: 1;
+  grid-area: 2 / 2;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-#terminal[hidden] {
-  display: none;
+/* The large list lies over the whole view, which keeps its size under it. */
+#list {
+  z-index: 2;
+  grid-area: 1 / 1 / -1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+}
+
+#list-rows {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+  align-content: start;
+  margin-bottom: 30vh;
+}
+
+#list-rows li,
+#list-rows button {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: 20px;
+}
+
+#list-rows button {
+  padding: 0.375rem 0.5rem;
+  text-align: start;
+}
+
+#list-rows bdi:first-child {
+  max-width: 240px;
+  font-weight: 600;
+}
+
+#list-rows button:focus {
+  background: #264f78;
+}
+
+#annotations {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  box-sizing: border-box;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  align-content: start;
+  height: 30vh;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  overflow: auto;
+  border-top: 1px solid #3a3f4b;
+  background: #1c1f26;
+}
+
+#annotations dt {
+  color: #9ba1ae;
+}
+
+#annotations dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* Each letter stays in the cell its program wrote it to: the browser would

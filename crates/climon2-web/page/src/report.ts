@@ -28,15 +28,12 @@ export function room(fitted: { cols: number; rows: number } | undefined): Size |
   };
 }
 
-/** What the browser and the terminal say of the page. */
-export type Seen = Pick<Report, "visible" | "focused" | "size" | "scrolled">;
+/** What the browser, the layout and the terminal say of the page. */
+export type Seen = Omit<Report, "highlighted">;
 
-/**
- * The report of a page that is `seen` so. A page with room for a terminal
- * shows its session, and nothing of the page covers it yet.
- */
+/** The report of a page that is `seen` so. One with no room for a terminal shows no session. */
 export function reported(seen: Seen): Report {
-  return { ...seen, presence: seen.size ? "viewed" : "covered", highlighted: null };
+  return { ...seen, presence: seen.size ? seen.presence : "covered", highlighted: null };
 }
 
 /** The reports of one connection, of which `hello` carried the first. */

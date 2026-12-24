@@ -21,5 +21,7 @@ how to write one.
 | `shown.ts` | A paired browser that shows a session, and one clear screen of it at a time. |
 | `given.ts` | A page that is given a session's bytes directly, on a socket of the test's: bytes that the web monitor would never let pass. |
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
+| `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
+| `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |
 | `widths.ts` | The characters that the page and the monitor library's model give another number of cells. |
 | `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |

@@ -4,57 +4,64 @@
 // worker of such a program controls the page it reloads, or stops, and
 // does nothing else (foreign.ts). A browser that is not paired is then
 // shown the pairing page. A paired one signs in and is shown the web view:
-// so far the list of the user's sessions above the terminal that draws the
-// one they choose and takes what they type. Everything else a web view does
-// arrives with later tickets of spec #1300.
+// the wide layout, with the user's sessions in a sidebar and the terminal
+// that draws the one they choose and takes what they type. Everything else a
+// web view does arrives with later tickets of spec #1300.
 //
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
 import type { Bytes } from "./bytes";
+import { Choices } from "./choices";
 import { type Wire, begin } from "./connection";
 import { credential, made } from "./credential";
 import { Emulator } from "./emulator";
 import { forget, removed } from "./foreign";
+import { Layout } from "./layout";
 import { Once, scanned } from "./link";
-import { draw } from "./list";
-import { type Size, hello } from "./messages";
+import { type Preferences, type Size, hello } from "./messages";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
 import { pairingPage } from "./pairing-page";
 import { Reports, reported, room } from "./report";
+import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { opened } from "./screen";
 import { secured } from "./secure";
+import { Settled } from "./settled";
 import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
+import { type Told, View } from "./view";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
-/** Discards the terminal that is open, and what listens for it, if one is. */
+/** Discards the web view that is shown, with everything it holds, if one is. */
 let discard = () => {};
 
 /**
  * Shows the web view, and in it what the web monitor tells of on `wire`, on
  * which the page has just answered its challenge: the list of the user's
- * sessions, and the one the user chooses. `lost` is called once, when the
- * connection is over; what the page shows stays as it was.
+ * sessions, and the one the user chooses. It is shown once the web monitor
+ * has told the user's preferences, so that it never moves on the way.
+ * `lost` is called once, when the connection is over; what the page shows
+ * stays as it was.
  */
 export function signedIn(wire: Wire, lost: () => void): void {
   discard();
-  const list = element("sessions");
-  const host = element("terminal");
   element("pairing").hidden = true;
-  host.hidden = false;
 
   const send = (message: string | Bytes) => wire.send(message);
+  const requests = new Requests(send);
+  const told: Told = { rows: undefined, selection: undefined, incomplete: null };
   let size: Size | null = null;
   let scrolled = false;
+  let shown: { view: View; layout: Layout; choices: Choices } | undefined;
   const report = () =>
     reported({
       visible: document.visibilityState === "visible",
       focused: document.hasFocus(),
+      presence: shown?.view.presence ?? "covered",
       size,
       scrolled,
     });
@@ -71,69 +78,92 @@ export function signedIn(wire: Wire, lost: () => void): void {
   });
   const showing = new Showing(send, emulator);
   const rows = new Rows();
-  let selected: string | null = null;
-  const listed = () =>
-    draw(list, rows.listed(), {
-      selected,
-      choose(session) {
-        showing.select(session);
-        emulator.terminal.focus();
-      },
-    });
+  const settled = new Settled<Size | null>((fits) => {
+    size = fits;
+    says();
+  });
+  let close = () => emulator.terminal.dispose();
+
+  const show = (preferences: Preferences) => {
+    const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
+    const layout = new Layout(choices);
+    const page = {
+      choose: (session: string) => void requests.make("session_select", { session }),
+      focus: () => emulator.terminal.focus(),
+      presents: says,
+      holds: (held: boolean) => (held ? settled.hold() : settled.release()),
+    };
+    shown = { view: new View(layout, choices, page, told), layout, choices };
+    close = opened(element("terminal"), emulator, (fitted) => settled.changed(room(fitted)));
+  };
 
   begin(wire, hello(first), {
     told(message) {
       switch (message.type) {
         case "sessions":
           rows.take(message);
-          listed();
-          list.hidden = false;
+          told.rows = rows.listed();
+          break;
+        case "monitor":
+          told.incomplete = message.discovery_error;
           break;
         case "selection":
-          selected = message.session;
-          listed();
+          told.selection = message;
           showing.told(message);
           break;
         case "show":
-        case "result":
           showing.told(message);
+          return;
+        case "result":
+          shown?.choices.answered(message);
+          break;
+        case "preferences":
+          if (shown) {
+            shown.choices.tells(message);
+            shown.layout.told();
+          } else {
+            show(message);
+          }
+          break;
+        default:
+          return;
       }
+      shown?.view.draw();
+      says();
     },
     bytes: (data) => showing.bytes(data),
     lost,
   });
 
-  const close = opened(host, emulator, (fitted) => {
-    size = room(fitted);
-    says();
-  });
-  document.addEventListener("visibilitychange", says);
-  window.addEventListener("focus", says);
-  window.addEventListener("blur", says);
+  const heard = new AbortController();
+  const { signal } = heard;
+  document.addEventListener("visibilitychange", says, { signal });
+  window.addEventListener("focus", says, { signal });
+  window.addEventListener("blur", says, { signal });
+  // Where the keyboard is in the page. One that leaves a place for another is
+  // told of by the place it comes to: in between it is nowhere.
+  document.addEventListener("focusin", says, { signal });
+  document.addEventListener(
+    "focusout",
+    ({ relatedTarget }) => {
+      if (!relatedTarget) {
+        says();
+      }
+    },
+    { signal },
+  );
   discard = () => {
-    document.removeEventListener("visibilitychange", says);
-    window.removeEventListener("focus", says);
-    window.removeEventListener("blur", says);
+    heard.abort();
+    settled.stop();
     close();
+    shown?.view.close();
     discard = () => {};
   };
 }
 
-/**
- * Discards everything of the user's sessions that the page holds: the list
- * and the terminal, with what it showed and its history.
- */
-function clear(): void {
-  const list = element("sessions");
-  list.hidden = true;
-  draw(list, [], { selected: null, choose() {} });
-  element("terminal").hidden = true;
-  discard();
-}
-
 /** Shows that the page is out of date, and a button that loads it again. */
 function stop(): void {
-  clear();
+  discard();
   element("pairing").hidden = true;
   element("out-of-date").hidden = false;
   element("reload").focus();
@@ -167,7 +197,7 @@ function page(): Page {
     address: location.origin,
     pair(refused) {
       // Nothing of a session stays on a page that is not signed in.
-      clear();
+      discard();
       pairing = new Pairing({
         make: made,
         keep: ({ pair }) => keep(indexedDB, pair),

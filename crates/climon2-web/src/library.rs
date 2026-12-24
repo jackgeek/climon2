@@ -249,6 +249,7 @@ impl Listed {
             "colour": annotations.color.map(|colour| colour.token()),
             "note": annotations.note.as_ref().map(|note| note.as_str()),
             "state": word(view.state),
+            "letter": view.state.letter(),
             "status": view.status,
             "changed": millis(detail.changed),
             "order": detail.order,
@@ -567,7 +568,7 @@ pub(crate) mod tests {
                 "session": LOCAL, "name": "api", "title": "Build",
                 "command": "cargo build", "colour": "bright-blue",
                 "note": "look <b>here</b>", "state": "needs_attention",
-                "status": "Needs attention", "changed": 1_797_498_720_123_u64,
+                "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
                 "order": 0, "history": false, "copy": null,
                 "delete": "terminate", "annotate": null,
             })
@@ -577,7 +578,7 @@ pub(crate) mod tests {
             json!({
                 "session": LOCAL, "name": null, "title": null,
                 "command": "cargo build", "colour": null, "note": null,
-                "state": "disconnected", "status": "Disconnected",
+                "state": "disconnected", "letter": "D", "status": "Disconnected",
                 "changed": 1_797_498_720_123_u64, "order": 6,
                 "history": false, "copy": null, "delete": "pending",
                 "annotate": "Not connected",

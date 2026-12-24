@@ -62,18 +62,6 @@ function ack(restoration: number, bytes: number) {
   return { type: "ack", restoration, bytes };
 }
 
-test("a chosen session is asked for with a number that rises", () => {
-  const { showing, sent, asked } = view();
-  showing.select("a");
-  showing.select("b/a");
-  showing.told({ type: "result", id: 1, error: { code: "gone", text: null } });
-  expect(sent()).toEqual([
-    { type: "session_select", id: 1, session: "a" },
-    { type: "session_select", id: 2, session: "b/a" },
-  ]);
-  expect(asked()).toEqual([]);
-});
-
 test("a show is acknowledged once it has begun, and each part once it is drawn, with all before it", () => {
   const { showing, sent, asked, does } = view();
   // Nothing may come, and nothing can be typed on, before the first show.
