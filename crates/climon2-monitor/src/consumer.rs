@@ -75,7 +75,7 @@ impl Presence {
     /// Whether the canvas is painted: it may take input, and its history
     /// is offered.
     pub(crate) fn painted(self) -> bool {
-        !matches!(self, Self::Covered | Self::Undrawn)
+        self != Self::Covered && self != Self::Undrawn
     }
 
     /// Whether something of the consumer's hides the canvas: that ends an
