@@ -520,6 +520,8 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
     );
     chosen(&mut monitor, "Alpha");
     shows(&mut monitor, &hub_size());
+    // Keys typed before the restoration is ready are discarded.
+    shows(&mut monitor, "Controlling");
     relay.wait_for(&format!(" Linked with {}", host_name()));
 
     cutting.proxy.refuse(true);

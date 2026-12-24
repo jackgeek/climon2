@@ -4071,8 +4071,7 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Taken");
     top_row_is(&mut terminal, &controlling);
-    // The large drawer slides out over the canvas before it shows whole
-    // (#911).
+    // The large drawer fades out over the canvas before it shows whole.
     let uncovered = |screen: &str| screen.lines().nth(1).map(str::trim_end) == Some("CHANGED");
     if terminal.wait_for_screen(uncovered).is_err() {
         panic!("the canvas stayed covered:\n{}", terminal.screen());
@@ -4125,8 +4124,8 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     shows_row(&mut terminal, "║Failed (exit 3) Done");
     terminal.send("\r").unwrap();
     terminal.send(ESCAPE).unwrap();
-    // The drawer slides out over the canvas before the last screen shows
-    // whole again (#911, #1002).
+    // The drawer fades out over the canvas before the last screen shows
+    // whole again (#1002).
     whole_frame_shows(&terminal, "the last screen uncovered", |screen| {
         let row = screen.lines().nth(2).map(str::trim_end);
         !support::drawer::any(screen) && row == Some("FINAL OUTPUT")
@@ -5473,6 +5472,9 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     // moving the highlight (#1063).
     listed_with(&terminal, RUNNING, "Alpha");
     enter_on_found(&mut terminal, "Alpha");
+    // Alpha was yielded while Taken was selected, and its text can show
+    // before control of it is back: keys typed until then are discarded.
+    top_row_is(&mut terminal, &controlled("Alpha", RUNNING));
     first_row_starts(&terminal, "RAW");
     terminal.send("z").unwrap();
     received_by(&package, "Alpha", b"az");
