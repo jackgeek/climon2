@@ -13,7 +13,10 @@
 //!
 //! The terminal says each of the two, and names the setting to raise. The
 //! page does not: whoever is at a browser may not be at the computer.
-use super::{Stage, View, Views, seats::Why};
+use super::{
+    Stage, View, Views,
+    seats::{Seat, Why},
+};
 use crate::{showing::Room, socket::close};
 use std::time::Duration;
 
@@ -28,10 +31,11 @@ impl View {
 
     /// Whether another web view may give way for this one. It may once.
     fn displaces(&mut self) -> bool {
-        match &mut self.stage {
-            Stage::Open(open) => open.seat.as_mut().is_some_and(|seat| seat.displaces()),
-            _ => false,
-        }
+        let seat = match &mut self.stage {
+            Stage::Open(open) => open.seat.as_mut(),
+            _ => None,
+        };
+        seat.is_some_and(Seat::displaces)
     }
 
     fn wants_room(&self) {

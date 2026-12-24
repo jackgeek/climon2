@@ -118,6 +118,7 @@ mod tests {
         let most = (1 << 30) - short;
         assert_eq!(two.monitor.reserve(most + 1), Err(Short(1)));
         assert_eq!(two.monitor.reserve(most), Ok(()));
+        assert_eq!(two.monitor.reserve(most + 1), Err(Short(1)));
         // Fewer are granted however little there is.
         two.monitor.memory.total_bytes = 0;
         assert_eq!(two.monitor.reserve(most - 1), Ok(()));
