@@ -358,7 +358,7 @@ mod tests {
     // protocol's pages for `selection` and `session_select`.
     use super::super::tests::{LOCAL, monitor, uncertain};
     use super::*;
-    use crate::showing::{Ask, Exchange, Line, tests::VIEWED};
+    use crate::showing::{Ask, Exchange, Line, Wants, tests::VIEWED};
     use climon2_test_term::give_up;
     use serde_json::{Value, json};
 
@@ -394,7 +394,7 @@ mod tests {
 
         /// What `line` is answered when it chooses `session`.
         fn chooses(&mut self, line: &Line, session: &str) -> Answer {
-            line.ask(Ask::Select(session.to_owned()));
+            line.ask(Ask::Session(Wants::Shown, session.to_owned()));
             self.turn();
             line.answer().unwrap()
         }

@@ -1182,6 +1182,16 @@ What it promises:
   an answer of the terminal's own. The session's daemon answers a program's
   questions, so the page drops each question unanswered. Whether the
   keyboard focus is on the terminal goes in a `report` alone.
+- The page is a second layer behind the browser filter
+  ([#1378](https://github.com/jackgeek/climon2/issues/1378)). The web
+  monitor sends it text and cell control only. Given anything else all the
+  same, the page draws the text around it and does no more: it opens
+  nothing, copies nothing, changes no title, shows no image, performs no
+  window operation and sends no input. No text a session writes is a link,
+  whether the program marks it as one or it reads as an address. The page
+  does this with xterm.js as it is released: it drops each string that
+  xterm.js has a use for, gives it no addon that copies, shows images or
+  finds addresses, and leaves its window operations off.
 - Each character has the cells that the unicode11 addon gives it. Of the
   tables xterm.js offers, that one is nearest to the monitor library's model
   of a terminal. `crates/climon2-e2e/browser/widths.ts` names each character
@@ -1740,6 +1750,22 @@ The licences of the packages, the font and the icons are in
   has the page's own xterm.js read what the browser filter passes of 1,331
   short runs (`page/tests/filtered.txt`), and holds that it never comes to
   read a string.
+- `crates/climon2-e2e/browser/tests/swallowed.spec.ts` holds the rest of
+  WTERM-02 at the Page layer in the three browsers. The page is given
+  titles, links, an address written as text, clipboard writes, images,
+  window operations and other strings, each as an escape and in its
+  one-byte form. Every cell the browser then shows is compared with the
+  text alone, drawn as plain text. The pointer rests on the text that came
+  as a link and on the address, and clicks each. No window and no dialog
+  opens, the page's address and title stay, the page asks its browser for
+  no window, clipboard or notification, and no input goes out.
+  `page/tests/swallowed.test.ts` holds in the page's own xterm.js that no
+  string xterm.js has a use for is taken up, against a list read from
+  xterm.js itself, so that an upgrade which adds one fails the test. It
+  also holds that no title is told, no link is kept, a link would open
+  nothing, no window operation changes the size or is answered, questions
+  in their one-byte form get no answer, and only the text around 158
+  strings is drawn.
 - `crates/climon2-e2e/browser/tests/revoked.spec.ts` holds the Page layer
   of WREV-01 in Chromium, Firefox and WebKit, as far as the page is built. A
   real browser pairs and lists a session; `c2 web revoke` then revokes it

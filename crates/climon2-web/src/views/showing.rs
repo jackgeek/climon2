@@ -11,7 +11,7 @@
 use super::{Open, window::Window};
 use crate::{
     hello::Message,
-    showing::{Ask, Line, Said, Typed},
+    showing::{Ask, Drew, Line, Said, Typed, Wants},
     typed,
 };
 
@@ -49,7 +49,7 @@ impl Shows {
             return false;
         };
         if acked.whole {
-            self.line.ask(Ask::Painted(restoration));
+            self.line.ask(Ask::Drew(Drew::Whole(restoration)));
         }
         if acked.frees {
             self.line.resumes();
@@ -98,9 +98,11 @@ impl Open {
     /// as an error, and otherwise the message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
         match message {
-            Message::SessionSelect { id, session } => Err(self.asks(id, Ask::Select(session))),
+            Message::SessionSelect { id, session } => {
+                Err(self.asks(id, Ask::Session(Wants::Shown, session)))
+            }
             Message::SessionTakeControl { id, session } => {
-                Err(self.asks(id, Ask::TakeControl(session)))
+                Err(self.asks(id, Ask::Session(Wants::Control, session)))
             }
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
@@ -292,7 +294,7 @@ mod tests {
         sends(&mut hall, &browser, acks(1, 65_541));
         let browser = draws(&mut hall, browser, 5);
         sends(&mut hall, &browser, acks(1, 589_829));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(1)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(1))]);
         assert_eq!(hall.views.len(), 1);
     }
 
@@ -311,17 +313,21 @@ mod tests {
         sends(&mut hall, &browser, acks(1, 0));
         assert_eq!(asked(&hall).asks, [], "it drew nothing yet");
         sends(&mut hall, &browser, acks(1, 1));
-        assert_eq!(asked(&hall).asks, [Ask::CaughtUp]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Again)]);
         sends(&mut hall, &browser, acks(1, 8));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(1)], "it asks once");
+        assert_eq!(
+            asked(&hall).asks,
+            [Ask::Drew(Drew::Whole(1))],
+            "it asks once"
+        );
 
         shown(&mut hall, &mut browser, view, 2, b"again");
         sends(&mut hall, &browser, acks(2, 5));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(2)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(2))]);
         assert!(hall.lines.live(view, &vec![b'l'; 1_048_577]));
         hall.turn(&[false], AT);
         hall.turn(&[false], AT);
-        assert_eq!(asked(&hall).asks, [Ask::CaughtUp]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Again)]);
         assert!(super::super::tests::quiet(browser.get_ref()));
         assert_eq!(hall.views.len(), 1);
     }
@@ -367,7 +373,7 @@ mod tests {
         assert_eq!(asked(&hall).asks, [], "one byte is not drawn yet");
         sends(&mut hall, &browser, ack(7));
         sends(&mut hall, &browser, ack(8));
-        assert_eq!(asked(&hall).asks, [Ask::Painted(1)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(1))]);
         sends(&mut hall, &browser, ack(8));
         sends(&mut hall, &browser, ack(12));
         assert_eq!(asked(&hall).asks, [], "it is said once");
@@ -377,7 +383,7 @@ mod tests {
         shown(&mut hall, &mut browser, view, 2, b"again");
         let ack = text(&json!({ "type": "ack", "restoration": 2, "bytes": 5 }));
         sends(&mut hall, &browser, ack);
-        assert_eq!(asked(&hall).asks, [Ask::Painted(2)]);
+        assert_eq!(asked(&hall).asks, [Ask::Drew(Drew::Whole(2))]);
         // An `ack` for the `show` before says nothing any more.
         let late = text(&json!({ "type": "ack", "restoration": 1, "bytes": 99 }));
         sends(&mut hall, &browser, late);
@@ -541,7 +547,10 @@ mod tests {
         let select =
             |id: u64| text(&json!({ "type": "session_select", "id": id, "session": "0b7c" }));
         sends(&mut hall, &browser, select(3));
-        assert_eq!(asked(&hall).asks, [Ask::Select("0b7c".to_owned())]);
+        assert_eq!(
+            asked(&hall).asks,
+            [Ask::Session(Wants::Shown, "0b7c".to_owned())]
+        );
         // What it sends meanwhile waits, and wakes no wait: the loop does
         // not turn for a message that it does not read yet.
         let ping = framed(vec![text(&json!({ "type": "ping" }))]);
@@ -580,7 +589,10 @@ mod tests {
         asked(&hall);
         let take = json!({ "type": "session_take_control", "id": 5, "session": "0b7c" });
         sends(&mut hall, &browser, text(&take));
-        assert_eq!(asked(&hall).asks, [Ask::TakeControl("0b7c".to_owned())]);
+        assert_eq!(
+            asked(&hall).asks,
+            [Ask::Session(Wants::Control, "0b7c".to_owned())]
+        );
         hall.turn(&[false], AT);
         assert!(
             super::super::tests::quiet(browser.get_ref()),

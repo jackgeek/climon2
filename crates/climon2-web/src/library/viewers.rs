@@ -39,7 +39,10 @@
 use crate::{
     asked::Answer,
     filter::Filter,
-    showing::{Ask, Asked, Exchange, Kind, NO_SELECTION, Presence, Report, Show, Typed, Viewing},
+    showing::{
+        Ask, Asked, Drew, Exchange, Kind, NO_SELECTION, Presence, Report, Show, Typed, Viewing,
+        Wants,
+    },
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -599,50 +602,47 @@ impl<H: Copy + Eq> Viewers<H> {
     ) {
         match ask {
             Ask::Report(report) => self.reported(view, holder, report, sessions),
-            Ask::Select(session) => {
-                let answer = self.selected(view, holder, &session, sessions);
+            Ask::Session(wants, session) => {
+                let answer = match wants {
+                    Wants::Shown => self.selected(view, holder, &session, sessions),
+                    Wants::Control => self.takes_control(view, holder, &session, sessions),
+                };
                 self.releases(sessions, exchange);
                 exchange.answer(view, answer);
             }
-            Ask::TakeControl(session) => {
-                let answer = self.takes_control(view, holder, &session, sessions);
-                self.releases(sessions, exchange);
-                exchange.answer(view, answer);
-            }
-            drawn => self.drew(view, holder, drawn, sessions),
+            Ask::Typed(typed) => self.typed(view, holder, typed, sessions),
+            Ask::Drew(drew) => self.drew(view, drew, sessions),
         }
     }
 
-    /// Does `ask` of the web view `view`, the library's `holder`, when
-    /// it is about what the web view drew: that it drew a restoration
-    /// whole, what was typed on one, and that it draws again after it fell
-    /// behind.
-    fn drew<S: Sessions<Holder = H>>(
-        &mut self,
-        view: Viewing,
-        holder: H,
-        ask: Ask,
-        sessions: &mut S,
-    ) {
-        match ask {
-            Ask::Painted(restoration) => self.painted(view, restoration, sessions),
-            Ask::Typed(Typed {
-                restoration,
-                kind,
-                bytes,
-            }) => {
-                let taken = self.change(view, |viewer| viewer.takes(restoration, kind));
-                let typed = Some((kind, bytes)).filter(|_| taken);
-                typed
-                    .into_iter()
-                    .for_each(|(kind, bytes)| sessions.typed(holder, kind, bytes, self));
-            }
-            Ask::CaughtUp => {
+    /// The acknowledgements of the web view `view` came to `drew`.
+    fn drew<S: Sessions<Holder = H>>(&mut self, view: Viewing, drew: Drew, sessions: &mut S) {
+        match drew {
+            Drew::Whole(restoration) => self.painted(view, restoration, sessions),
+            Drew::Again => {
                 let viewer = self.views.get_mut(&view);
                 viewer.into_iter().for_each(Viewer::caught_up);
             }
-            // Done before this.
-            Ask::Report(_) | Ask::Select(_) | Ask::TakeControl(_) => {}
+        }
+    }
+
+    /// The user of the web view `view`, the library's `holder`, typed
+    /// `typed`, or the mouse reported it: it goes to the session when the
+    /// web view takes it for that.
+    fn typed<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        typed: Typed,
+        sessions: &mut S,
+    ) {
+        let Typed {
+            restoration,
+            kind,
+            bytes,
+        } = typed;
+        if self.change(view, |viewer| viewer.takes(restoration, kind)) {
+            sessions.typed(holder, kind, bytes, self);
         }
     }
 
@@ -1007,7 +1007,7 @@ pub(super) mod tests {
         pub(in crate::library) fn selected() -> Self {
             let mut shown = Self::new();
             assert_eq!(
-                shown.asks([Ask::Select(SESSION.to_owned())]),
+                shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]),
                 ["select 1 0b7c"]
             );
             assert_eq!(shown.line.answer(), Some(Ok(())));
@@ -1024,7 +1024,7 @@ pub(super) mod tests {
         /// The same, and the web view drew the restoration whole.
         pub(in crate::library) fn painted() -> Self {
             let mut shown = Self::selected();
-            assert_eq!(shown.asks([Ask::Painted(1)]), [""; 0]);
+            assert_eq!(shown.asks([Ask::Drew(Drew::Whole(1))]), [""; 0]);
             // The library heard at once that the session is seen.
             assert_eq!(std::mem::take(&mut shown.played.seen), ["[Viewed]"]);
             shown
@@ -1079,7 +1079,7 @@ pub(super) mod tests {
     fn wterm_04_a_show_is_at_exactly_the_reported_size() {
         let mut shown = Shown::new();
         assert_eq!(
-            shown.asks([Ask::Select(SESSION.to_owned())]),
+            shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]),
             ["select 1 0b7c"]
         );
         // Chosen, and not controlled yet: nothing is restored.
@@ -1144,12 +1144,12 @@ pub(super) mod tests {
         assert_eq!(shown.asks([keys(1, "early"), pointer(1, "early")]), [""; 0]);
         // A `show` it was never sent is none it drew.
         assert_eq!(
-            shown.asks([Ask::Painted(2), keys(1, "a"), keys(2, "a")]),
+            shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "a"), keys(2, "a")]),
             [""; 0]
         );
         assert_eq!(shown.presence(), Presence::Covered);
         assert_eq!(shown.played.seen, [""; 0], "nothing became whole");
-        let asked = shown.asks([Ask::Painted(1), keys(1, "ls"), pointer(1, "M")]);
+        let asked = shown.asks([Ask::Drew(Drew::Whole(1)), keys(1, "ls"), pointer(1, "M")]);
         let answered = "Viewed true Some((80, 24))";
         assert_eq!(
             asked,
@@ -1224,13 +1224,18 @@ pub(super) mod tests {
         assert_eq!(shown.played.seen, [""; 0]);
         // The one before is drawn too late to count.
         assert_eq!(
-            shown.asks([Ask::Painted(2), pointer(2, "M"), pointer(3, "M")]),
+            shown.asks([Ask::Drew(Drew::Whole(2)), pointer(2, "M"), pointer(3, "M")]),
             [""; 0]
         );
         assert_eq!(shown.presence(), Presence::Glanced);
 
         // Drawn whole: viewed again, and what was typed before it is old.
-        let asked = shown.asks([Ask::Painted(3), pointer(3, "M"), keys(3, "g"), keys(2, "h")]);
+        let asked = shown.asks([
+            Ask::Drew(Drew::Whole(3)),
+            pointer(3, "M"),
+            keys(3, "g"),
+            keys(2, "h"),
+        ]);
         let answered = "Viewed true Some((90, 20))";
         assert_eq!(
             asked,
@@ -1272,7 +1277,10 @@ pub(super) mod tests {
             shown.asks([keys(1, "a"), keys(2, "b"), pointer(2, "M")]),
             [""; 0]
         );
-        assert_eq!(shown.asks([Ask::Painted(2), keys(1, "a")]), [""; 0]);
+        assert_eq!(
+            shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "a")]),
+            [""; 0]
+        );
         assert_eq!(shown.asks([keys(2, "b")]).len(), 1);
     }
 
@@ -1289,7 +1297,7 @@ pub(super) mod tests {
                 (acquiring.control, acquiring.period) = (Some("acquiring"), None);
                 shown.played.stands.insert(1, acquiring);
                 assert_eq!(
-                    shown.asks([Ask::Select(OTHER.to_owned())]),
+                    shown.asks([Ask::Session(Wants::Shown, OTHER.to_owned())]),
                     ["select 1 0b7d"]
                 );
                 assert_eq!(shown.presence(), Presence::Covered, "from the choice on");
@@ -1310,7 +1318,7 @@ pub(super) mod tests {
             ("falling behind", SESSION, |shown| {
                 shown.resizes((100, 30));
                 shown.stands(SESSION, (1, 1), (100, 30), "fresh");
-                shown.asks([Ask::CaughtUp]);
+                shown.asks([Ask::Drew(Drew::Again)]);
             }),
         ];
         for (why, session, change) in changes {
@@ -1324,7 +1332,7 @@ pub(super) mod tests {
                 shown.asks([keys(1, "old"), pointer(1, "M"), keys(2, "early")]),
                 [""; 0]
             );
-            let asked = shown.asks([Ask::Painted(2), keys(1, "old"), pointer(1, "M")]);
+            let asked = shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "old"), pointer(1, "M")]);
             assert_eq!(asked, [""; 0], "{why}");
             assert_eq!(shown.asks([keys(2, "new")]).len(), 1, "{why}");
         }
@@ -1355,7 +1363,12 @@ pub(super) mod tests {
         shown.turn();
         assert_eq!(shown.presence(), Presence::Covered);
         let told = shown.line.selection();
-        let asked = shown.asks([keys(1, "x"), pointer(1, "M"), Ask::Painted(1), keys(1, "x")]);
+        let asked = shown.asks([
+            keys(1, "x"),
+            pointer(1, "M"),
+            Ask::Drew(Drew::Whole(1)),
+            keys(1, "x"),
+        ]);
         assert_eq!(asked, [""; 0]);
         assert_eq!(shown.presence(), Presence::Covered);
         shown.played.heard.push(bytes(b"more".to_vec()));
@@ -1373,7 +1386,10 @@ pub(super) mod tests {
         shown.turn();
         assert_eq!(shown.said(), [""; 0], "one show");
         assert_eq!(shown.asks([keys(1, "x"), keys(2, "early")]), [""; 0]);
-        assert_eq!(shown.asks([Ask::Painted(2), keys(1, "x")]), [""; 0]);
+        assert_eq!(
+            shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "x")]),
+            [""; 0]
+        );
         assert_eq!(shown.asks([keys(2, "new")]).len(), 1);
         shown.played.heard.push(bytes(b"live".to_vec()));
         shown.turn();
@@ -1419,7 +1435,7 @@ pub(super) mod tests {
     #[test]
     fn wterm_02_everything_a_web_view_draws_passed_the_filter() {
         let mut shown = Shown::new();
-        shown.asks([Ask::Select(SESSION.to_owned())]);
+        shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]);
         // Bytes that come before any `show` are not for the web view.
         shown
             .played
@@ -1475,7 +1491,7 @@ pub(super) mod tests {
     fn wterm_04_a_selection_is_told_as_the_session_stands() {
         let mut shown = Shown::new();
         assert_eq!(shown.line.selection(), NO_SELECTION);
-        shown.asks([Ask::Select(SESSION.to_owned())]);
+        shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]);
         let stands = |view, control: Option<&'static str>, message: Option<&str>| Standing {
             session: Some(SESSION.to_owned()),
             view,
@@ -1559,7 +1575,12 @@ pub(super) mod tests {
             "it is not asked for at every turn"
         );
         shown.played.restores.insert(1, restored(SIZE, b"small"));
-        assert_eq!(shown.asks([Ask::Select(SESSION.to_owned())]).len(), 2);
+        assert_eq!(
+            shown
+                .asks([Ask::Session(Wants::Shown, SESSION.to_owned())])
+                .len(),
+            2
+        );
         assert_eq!(shown.said(), [show(2, SESSION, SIZE), "small".to_owned()]);
         assert_eq!(selection(&shown.line)["view"], "live");
 
@@ -1622,7 +1643,7 @@ pub(super) mod tests {
         let mut shown = Shown::painted();
         shown.played.refuses = Some(Code::Gone);
         assert_eq!(
-            shown.asks([Ask::Select(OTHER.to_owned())]),
+            shown.asks([Ask::Session(Wants::Shown, OTHER.to_owned())]),
             ["select 1 0b7d"]
         );
         let refusal = Refusal {
@@ -1646,7 +1667,7 @@ pub(super) mod tests {
             shown.played.asked(),
             ["join 2", "resize 2: Covered true Some((80, 24))"]
         );
-        second.ask(Ask::Select(OTHER.to_owned()));
+        second.ask(Ask::Session(Wants::Shown, OTHER.to_owned()));
         shown.played.stands.insert(2, controlled(OTHER, (5, 1)));
         shown.played.restores.insert(2, restored(SIZE, b"second"));
         shown.turn();
@@ -1675,7 +1696,7 @@ pub(super) mod tests {
         assert_eq!(shown.asks([keys(1, "mine")]).len(), 1);
         second.ask(keys(1, "early"));
         // What it asked last is done before it parts.
-        second.ask(Ask::Painted(1));
+        second.ask(Ask::Drew(Drew::Whole(1)));
         second.ask(keys(1, "last"));
         drop(second);
         shown.turn();
@@ -1712,7 +1733,7 @@ pub(super) mod tests {
         let mut shown = Shown::new();
         shown.played.stands.insert(1, unheld("empty", None));
         assert_eq!(
-            shown.asks([Ask::Select(SESSION.to_owned())]),
+            shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]),
             ["select 1 0b7c"]
         );
         shown.turn();
@@ -1726,7 +1747,7 @@ pub(super) mod tests {
         // The placeholder at the choice itself: taken in that turn.
         let mut shown = Shown::new();
         shown.played.stands.insert(1, placeholder.clone());
-        let asked = shown.asks([Ask::Select(SESSION.to_owned())]);
+        let asked = shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]);
         assert_eq!(asked, ["select 1 0b7c", "take 1"]);
 
         // What needs nothing more ends the choice: a later placeholder is
@@ -1740,7 +1761,7 @@ pub(super) mod tests {
         ] {
             let mut shown = Shown::new();
             shown.played.stands.insert(1, settled.clone());
-            shown.asks([Ask::Select(SESSION.to_owned())]);
+            shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]);
             shown.played.stands.insert(1, placeholder.clone());
             shown.turn();
             let asked = shown.played.asked();
@@ -1757,7 +1778,7 @@ pub(super) mod tests {
         shown.turn();
         shown.played.refuses = Some(Code::Unavailable);
         assert_eq!(
-            shown.asks([Ask::Select(SESSION.to_owned())]),
+            shown.asks([Ask::Session(Wants::Shown, SESSION.to_owned())]),
             ["select 1 0b7c"]
         );
     }

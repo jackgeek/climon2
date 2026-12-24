@@ -58,7 +58,7 @@ mod tests {
         tests::{BUDGET, OTHER, SESSION, SIZE, Shown, controlled, keys, pointer, restored, show},
     };
     use super::*;
-    use crate::showing::{Ask, LIVE_MOST, Line, Presence, Said, tests::VIEWED};
+    use crate::showing::{Ask, Drew, LIVE_MOST, Line, Presence, Said, Wants, tests::VIEWED};
     use serde_json::{Value, json};
 
     const ELSEWHERE: &str = "This session is being viewed elsewhere.";
@@ -126,12 +126,12 @@ mod tests {
     fn held_by_the_second() -> (Shown, Line) {
         let mut shown = Shown::new();
         let second = shown.exchange.line(VIEWED);
-        second.ask(Ask::Select(SESSION.to_owned()));
+        second.ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
         shown.played.stands.insert(2, controlled(SESSION, (1, 1)));
         shown.played.restores.insert(2, restored(SIZE, b"restored"));
         shown.turn();
         assert_eq!(said(&second), [show(1, SESSION, SIZE), "restored".into()]);
-        second.ask(Ask::Painted(1));
+        second.ask(Ask::Drew(Drew::Whole(1)));
         shown.turn();
         shown.played.asked();
         assert_eq!(second.answer(), Some(Ok(())));
@@ -152,7 +152,7 @@ mod tests {
         shown.turn();
         shown.played.asked();
 
-        second.ask(Ask::Select(SESSION.to_owned()));
+        second.ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
         passes(&mut shown, 1, 2, "all of it");
         shown.played.heard.push(live("after"));
         shown.turn();
@@ -202,7 +202,9 @@ mod tests {
         assert_eq!(shown.played.asked().len(), 1, "it drives its session");
 
         // In one turn: the first web view takes it, and the second types.
-        shown.line.ask(Ask::Select(SESSION.to_owned()));
+        shown
+            .line
+            .ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
         passes(&mut shown, 2, 1, "mine");
         second.ask(keys(1, "late"));
         second.ask(pointer(1, "late"));
@@ -213,7 +215,7 @@ mod tests {
         );
         let seen = shown.played.seen.len();
         second.ask(keys(1, "later"));
-        second.ask(Ask::Painted(1));
+        second.ask(Ask::Drew(Drew::Whole(1)));
         shown.turn();
         assert_eq!(shown.played.asked(), [""; 0]);
         assert_eq!(shown.played.seen.len(), seen, "it has drawn no picture");
@@ -226,7 +228,12 @@ mod tests {
         assert_eq!(presences, [Presence::Covered, Presence::Covered]);
 
         assert_eq!(shown.said(), [show(1, SESSION, SIZE), "mine".into()]);
-        assert_eq!(shown.asks([Ask::Painted(1), keys(1, "now")]).len(), 1);
+        assert_eq!(
+            shown
+                .asks([Ask::Drew(Drew::Whole(1)), keys(1, "now")])
+                .len(),
+            1
+        );
     }
 
     /// WSEL-09: `session_take_control` asks the library to take control
@@ -236,7 +243,7 @@ mod tests {
     #[test]
     fn wsel_09_take_control_is_asked_for_the_selected_session_alone() {
         let mut shown = Shown::new();
-        let takes = |session: &str| [Ask::TakeControl(session.to_owned())];
+        let takes = |session: &str| [Ask::Session(Wants::Control, session.to_owned())];
         assert_eq!(shown.asks(takes(SESSION)), [""; 0]);
         assert_eq!(shown.line.answer(), Some(unavailable()));
         shown.played.stands.insert(1, lost(SESSION));
@@ -260,9 +267,11 @@ mod tests {
     #[test]
     fn wsel_09_two_web_views_take_a_session_from_each_other_in_one_turn() {
         let (mut shown, second) = held_by_the_second();
-        shown.line.ask(Ask::Select(SESSION.to_owned()));
+        shown
+            .line
+            .ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
         passes(&mut shown, 2, 1, "first");
-        second.ask(Ask::TakeControl(SESSION.to_owned()));
+        second.ask(Ask::Session(Wants::Control, SESSION.to_owned()));
         passes(&mut shown, 1, 2, "second");
         second.ask(keys(1, "old"));
         shown.turn();
@@ -307,13 +316,15 @@ mod tests {
             for (holder, session) in [(1, SESSION), (2, SESSION), (3, OTHER)] {
                 shown.played.stands.insert(holder, waiting(session));
             }
-            shown.line.ask(Ask::Select(SESSION.to_owned()));
-            third.ask(Ask::Select(OTHER.to_owned()));
+            shown
+                .line
+                .ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
+            third.ask(Ask::Session(Wants::Shown, OTHER.to_owned()));
             shown.turn();
             if takes {
-                second.ask(Ask::TakeControl(SESSION.to_owned()));
+                second.ask(Ask::Session(Wants::Control, SESSION.to_owned()));
             } else {
-                second.ask(Ask::Select(SESSION.to_owned()));
+                second.ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
             }
             shown.turn();
             shown.played.asked();
@@ -337,7 +348,9 @@ mod tests {
     #[test]
     fn wsel_09_a_choice_that_got_its_session_takes_nothing_back() {
         let mut shown = Shown::new();
-        shown.line.ask(Ask::Select(SESSION.to_owned()));
+        shown
+            .line
+            .ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
         let got = vec![(1, controlled(SESSION, (1, 1)))];
         shown.played.passes.push_back(got);
         shown.played.steps.push((1, lost(SESSION)));
@@ -357,7 +370,9 @@ mod tests {
         let much = Heard::Bytes(SESSION.to_owned(), vec![b'x'; LIVE_MOST + 1]);
         shown.played.heard.push(much);
         shown.turn();
-        shown.line.ask(Ask::Select(SESSION.to_owned()));
+        shown
+            .line
+            .ask(Ask::Session(Wants::Shown, SESSION.to_owned()));
         passes(&mut shown, 2, 1, "mine");
         shown.turn();
         second.resumes();

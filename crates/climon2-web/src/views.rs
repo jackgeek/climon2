@@ -1550,8 +1550,7 @@ mod tests {
             for asked in self.lines.asked() {
                 use crate::showing::Ask;
                 let selects = asked.asks.iter();
-                let selects =
-                    selects.filter(|ask| matches!(ask, Ask::Select(_) | Ask::TakeControl(_)));
+                let selects = selects.filter(|ask| matches!(ask, Ask::Session(..)));
                 selects.for_each(|_| {
                     self.lines.answer(asked.view, answers());
                     answered = true;
