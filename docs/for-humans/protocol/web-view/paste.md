@@ -5,9 +5,8 @@ A web view begins a paste into the session it shows. The text follows in
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1375](https://github.com/jackgeek/climon2/issues/1375)) for a paste of one
-part. A paste of several parts, up to 1 MiB, comes with
-[#1376](https://github.com/jackgeek/climon2/issues/1376).**
+([#1375](https://github.com/jackgeek/climon2/issues/1375),
+[#1376](https://github.com/jackgeek/climon2/issues/1376)).**
 
 ## The web view sends
 
@@ -22,13 +21,14 @@ these fields:
 | `session` | text | The session reference of the session to paste into. |
 | `restoration` | whole number, `u32` | The number of the `show` whose picture the user saw. |
 
-Then the paste's [`part`](part.md) message, with the same `id`. Other
-messages, and other requests, may come between the two.
+Then the paste's text, in one or more [`part`](part.md) messages with the same
+`id`. Other messages, and other requests, may come between them.
 
 ## The web monitor answers
 
-One [`result`](result.md), once the last part has come. It is a text message
-with exactly these fields:
+A [`part_ack`](part-ack.md) for the parts before the last one, and then one
+[`result`](result.md), once the last part has come. The `result` is a text
+message with exactly these fields:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -42,11 +42,22 @@ with exactly these fields:
   [markers of a bracketed paste](../TERMS.md#bracketed-paste) around it when
   the session's program had asked for them, and not otherwise. The page never
   does.
-- What is typed after the paste's last part comes after the paste.
+- The text is 1 MiB at most: 1,048,576 [bytes](../TERMS.md#byte) as
+  [UTF-8](../TERMS.md#unicode-and-utf-8). The page refuses a longer paste
+  before it sends anything, and tells its user the limit.
+- The session is given a long paste as fast as it takes it. Until all of it
+  has gone to the session, other input for that session is discarded, since
+  it would come in the middle of the paste. The web view is told so with
+  [`input_discarded`](input-discarded.md). Another paste is `unavailable`
+  meanwhile. Input that comes after that follows the paste.
+- A paste is cut short when the session is restored again before all of it
+  went, as after a change of size, or when the session refuses a part of it.
+  The rest is discarded, and the web view is told with `input_discarded`. A
+  bracketed paste still gets its end marker.
 - A `result` without an error proves that the web monitor handed the whole
-  paste to the monitor library for the session. It does not prove that the
-  program read it.
-- `unavailable`: the session takes no paste now, and nothing of it reaches any
+  paste to the monitor library for the session. It does not prove that all of
+  it went to the session, or that the program read it.
+- `unavailable`: the session takes no paste now, or an earlier one still goes, and nothing of it reaches any
   session. That is so unless `restoration` is the latest `show`, that one is
   of `session`, the web view has acknowledged the whole of its
   [restoration](../../../../GLOSSARY.md#restoration-and-presentation), and the
