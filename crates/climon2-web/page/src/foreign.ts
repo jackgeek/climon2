@@ -15,13 +15,20 @@
 // removes as above and then does one of two things, and nothing else on
 // that load: no sign-in, no pairing page, no request.
 //
-// - It reloads, when the browser says that the registration of the worker
-//   that controls it was removed. The next load is then under no worker.
-// - It stops, when the browser did not say so, or when the page is here
-//   by such a reload already. The document goes on saying that climon2
-//   could not start and what to do. So there is no loop of reloads, and
-//   the user is not kept out: a reload tries again, and clearing the
-//   site's data ends it.
+// - It reloads, when the browser lists no foreign registration after the
+//   page asked it to remove them. The next load is then under no worker.
+// - It stops, when one is still listed, when the browser does not list
+//   them, or when the page is here by such a reload already. The document
+//   goes on saying that climon2 could not start and what to do. So there
+//   is no loop of reloads, and the user is not kept out: a reload tries
+//   again, and clearing the site's data ends it.
+//
+// What decides is what is left, not what the browser answered to each
+// request: a browser may remove a registration by itself just before the
+// page asks, and then lists none, or answers that there was none to remove.
+// Whoever removed it, the next load is free. The reload is safe either way,
+// because nothing rests on it: only a page that no worker controls starts,
+// and a page that is under a worker after the reload stops.
 //
 // Across that one reload the tab keeps a marker in its session storage, as
 // versions.ts does across its own. The next page deletes it. A tab that
@@ -30,7 +37,8 @@
 //
 // Any worker that controls the page is foreign: the web monitor's own has
 // a scope that holds no page. The rule makes no exception for it, and
-// needs none while that stays so.
+// needs none while that stays so: a page that it controlled would reload
+// once and then stop.
 //
 // What the browser refuses to list or to remove does not keep the rest: the
 // rest is removed. The limit of all this is in the threat model: a browser
@@ -64,7 +72,7 @@ export type Registration = {
 /** The browser's workers: `navigator.serviceWorker`. */
 type Workers = {
   /** The worker that controls the page, where one does. */
-  controller: Worker | null;
+  controller: object | null;
   getRegistrations(): Promise<readonly Registration[]>;
 };
 
@@ -81,14 +89,6 @@ export type Browser = {
   caches: Caches | undefined;
   /** The tab's session storage. */
   storage: Kept;
-};
-
-/** What became of a foreign registration. */
-export type Asked = {
-  /** The script of its active worker, where it has one. */
-  script: string | undefined;
-  /** Whether the browser said that it removed the registration. */
-  gone: boolean;
 };
 
 /**
@@ -108,27 +108,6 @@ export function own(registration: Registration, address: string): boolean {
     registration.scope === `${address}${OWN_SCOPE}` &&
     scripts.every((script) => script === `${address}${OWN_SCRIPT}`)
   );
-}
-
-/**
- * What a page does that `controller` controls, when `asked` is what became
- * of the foreign registrations and `again` is whether the page is here
- * because it reloaded for this already. A page that no worker controls
- * starts. A controlled one reloads only when the browser removed every
- * registration whose worker is the one that controls it, at least one, and
- * it has not reloaded for this yet. Any other stops.
- */
-export function next(
-  controller: Worker | null,
-  asked: readonly Asked[],
-  again: boolean,
-): Next {
-  if (controller === null) {
-    return "start";
-  }
-  const controlling = asked.filter(({ script }) => script === controller.scriptURL);
-  const released = controlling.length > 0 && controlling.every(({ gone }) => gone);
-  return released && !again ? "reload" : "stop";
 }
 
 /**
@@ -173,17 +152,32 @@ export function forget(storage: Kept): void {
 }
 
 /**
- * Unregisters every worker of `workers` but the web monitor's own at
- * `address`, and says what became of each.
+ * The registrations of `workers` that are not the web monitor's own at
+ * `address`. It fails where the browser does not list them.
  */
-export async function unregistered(address: string, workers: Workers): Promise<Asked[]> {
-  const registrations = await workers.getRegistrations().catch(() => []);
-  const foreign = registrations.filter((registration) => !own(registration, address));
-  return Promise.all(
-    foreign.map(async (registration) => ({
-      script: registration.active?.scriptURL,
-      gone: await registration.unregister().catch(() => false),
-    })),
+async function foreign(address: string, workers: Workers): Promise<Registration[]> {
+  const registrations = await workers.getRegistrations();
+  return registrations.filter((registration) => !own(registration, address));
+}
+
+/**
+ * Asks the browser to unregister every worker of `workers` but the web
+ * monitor's own at `address`. It is over when the browser has answered for
+ * each, and what it answered decides nothing.
+ */
+async function unregistered(address: string, workers: Workers): Promise<void> {
+  const found = await foreign(address, workers).catch(() => []);
+  await Promise.allSettled(found.map((registration) => registration.unregister()));
+}
+
+/**
+ * Whether a foreign registration of `workers` is left. A page that the
+ * browser does not tell takes it that one is.
+ */
+function stays(address: string, workers: Workers): Promise<boolean> {
+  return foreign(address, workers).then(
+    (left) => left.length > 0,
+    () => true,
   );
 }
 
@@ -195,14 +189,20 @@ async function emptied(caches: Caches): Promise<void> {
 
 /**
  * Unregisters every worker of `workers` but the web monitor's own at
- * `address`, and says what the page does next. Only a page that a worker
- * controls reads the tab's storage, and only one that reloads writes to it.
+ * `address`, and says what the page does next. A page that no worker
+ * controls starts. A controlled one then looks at what is left: it reloads
+ * when no foreign registration is, and it has not reloaded for this yet,
+ * and stops otherwise. Only a controlled page reads the tab's storage, and
+ * only one that reloads writes to it.
  */
 async function freed(address: string, workers: Workers, storage: Kept): Promise<Next> {
-  const asked = await unregistered(address, workers);
-  const { controller } = workers;
-  const step = next(controller, asked, controller !== null && unmarked(storage));
-  return step === "reload" ? marked(storage) : step;
+  await unregistered(address, workers);
+  if (workers.controller === null) {
+    return "start";
+  }
+  const again = unmarked(storage);
+  const left = await stays(address, workers);
+  return left || again ? "stop" : marked(storage);
 }
 
 /**

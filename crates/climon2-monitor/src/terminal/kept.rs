@@ -72,6 +72,13 @@ impl Terminal {
         }
     }
 
+    /// Whether something the user typed or pasted for this session is still
+    /// to be submitted: keys kept for a restoration, or the rest of a
+    /// paste.
+    pub(crate) fn sending(&self) -> bool {
+        self.kept.is_some() || self.parts_left()
+    }
+
     /// The view that typed for this session shows it no longer, and
     /// another does (#1368): keys that still wait for a restoration are
     /// forgotten, and reach no session.
@@ -172,6 +179,31 @@ mod tests {
         answer(&mut terminal, input(4, b"e"), stale());
         ready(&mut terminal, 5);
         assert_eq!(terminal.typed(b"g"), Some(input(5, b"efg")));
+    }
+
+    /// WLIFE-02 (pure supplement, #1414): something is still to be sent
+    /// from the moment keys are kept until they went, and until the last
+    /// part of a paste went.
+    #[test]
+    fn something_is_still_to_be_sent_until_kept_keys_and_a_paste_went() {
+        let mut terminal = typing();
+        assert!(!terminal.sending());
+        assert!(terminal.typed(b"a").is_some());
+        assert!(!terminal.sending(), "it went at once");
+        restoring(&mut terminal, 4);
+        assert_eq!(terminal.typed(b"b"), None);
+        assert!(terminal.sending());
+        ready(&mut terminal, 4);
+        assert!(terminal.sending());
+        assert_eq!(terminal.kept_input(), Some(input(4, b"b")));
+        assert!(!terminal.sending());
+
+        let whole = vec![b'p'; (64 << 10) + 1];
+        let first = terminal.pastes(authority(2, 4), false, whole).unwrap();
+        assert!(terminal.sending());
+        let part = Presentation::Answered(first, Ok(()));
+        assert!(terminal.present(&mut Parser::new(), part).is_some());
+        assert!(!terminal.sending(), "its last part went");
     }
 
     /// Input that may have arrived, that was refused under the current

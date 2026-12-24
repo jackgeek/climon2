@@ -112,7 +112,8 @@ fn wsign_01_only_a_good_signature_of_its_own_challenge_signs_in() {
     // The pairing survives a restart, and nothing else does: the old
     // connections are gone, and the browser signs in again.
     web.stop(Signal::SIGTERM);
-    assert_eq!(first.hear(), Heard::Ended);
+    // 4002: the web monitor stopped (WLIFE-02).
+    assert_eq!(first.closed().close_code(), Some(4002));
     let web = WebMonitor::start(&package.isolation, &c2(&package, &["web"]))
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
     assert!(browser.sign_in().is_open_and_quiet());

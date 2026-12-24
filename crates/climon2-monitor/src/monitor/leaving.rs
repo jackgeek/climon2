@@ -21,6 +21,16 @@ impl Monitor {
         });
     }
 
+    /// Whether something a consumer typed or pasted is still to be sent:
+    /// keys that wait for a restoration, or the rest of a paste. A step
+    /// and its frame send it once the session takes it. A shutdown sends
+    /// none of it ([`Monitor::shut_down`] settles only what was sent), so a
+    /// consumer that accepted it for someone else steps on until there is
+    /// none, for as long as it chooses (#1414).
+    pub fn sending(&self) -> bool {
+        self.terminals.values().any(Terminal::sending)
+    }
+
     /// One round of a shutdown under way, at `now` on the shutdown's clock
     /// ([`crate::shutdown_now`]): how many sessions it still waits for, or
     /// none once it is over. Its consumer waits a moment its own way, then
