@@ -95,7 +95,7 @@ fn name(line: &str) -> Option<&str> {
 }
 
 /// Whether `line` is a header named `named`, in any case.
-fn is(line: &str, named: &str) -> bool {
+pub(crate) fn is(line: &str, named: &str) -> bool {
     name(line).is_some_and(|name| name.eq_ignore_ascii_case(named))
 }
 

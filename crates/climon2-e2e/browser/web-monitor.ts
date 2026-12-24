@@ -217,7 +217,12 @@ export class WebMonitor {
    */
   get hosts(): string[] {
     const local = ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
-    return [...local, ...this.addresses.map((address) => new URL(address).host)];
+    return [...local, ...this.publicHosts];
+  }
+
+  /** The host of each public address it lists, with its port when the address names one. */
+  get publicHosts(): string[] {
+    return this.addresses.map((address) => new URL(address).host);
   }
 
   /**

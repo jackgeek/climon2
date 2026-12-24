@@ -468,6 +468,14 @@ and recorded in
   needs it.
 - Where the browser supports it, the page's own code cannot turn text into
   markup ([THR-07](#thr-07)).
+- When the browser refuses the page something under the policy, the page
+  tells the web monitor on the connection it has signed in on, and nowhere
+  else: the policy names no address for reports ([THR-09](#thr-09)). The web
+  monitor trusts nothing of such a report. It keeps the name of the rule
+  and the origin that was refused, cleaned and cut, in its log, once for
+  each distinct case of a connection, and counts the rest. No web view
+  shows one. A report cannot fill the log, and nothing of a session, no
+  path and no name is recorded with it.
 - Every response also tells the browser which of its features the page may
   ask for. The page may read and write the clipboard, use passkeys, fill the
   screen and keep the screen awake, each at its own address only: a page of

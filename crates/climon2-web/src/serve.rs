@@ -10,6 +10,7 @@ use crate::{
     listing::Listing,
     page,
     passkeys::Passkeys,
+    policy::Violations,
     preferences::Preferences,
     push::Subscribers,
     records::Records,
@@ -80,6 +81,9 @@ struct Hall<'a> {
     /// told it.
     listing: Listing,
     notifications: &'a mut Subscribers,
+    /// What the web views reported of their content security policy
+    /// since the last whole minute.
+    violations: Violations,
 }
 
 impl<'a> Hall<'a> {
@@ -100,6 +104,7 @@ impl<'a> Hall<'a> {
             uses: Uses::of(doors.folder, doors.life),
             listing: Listing::of(doors.folder, doors.life),
             notifications: doors.notifications,
+            violations: Violations::default(),
         })
     }
 }
@@ -199,6 +204,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         notifications: hall.notifications,
         passkeys: &hall.passkeys,
         browsers: hall.listing.message(),
+        violations: &mut hall.violations,
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
@@ -230,6 +236,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         notifications.read_again();
     });
     records.visitors(now, site.refused());
+    records.violations(now, &mut hall.violations);
     listed(hall, now);
     Ok(())
 }

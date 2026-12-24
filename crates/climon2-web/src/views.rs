@@ -45,6 +45,7 @@ use crate::{
     hello::{self, Message, PreferenceSet},
     pairing::Starter,
     passkeys::Passkeys,
+    policy::{Seen, Violations},
     preferences::{Choice, Preferences},
     push::Subscribers,
     setup::Setup,
@@ -64,6 +65,7 @@ mod notifications;
 mod pairing;
 mod passkeys;
 mod pasting;
+mod policy;
 mod revoking;
 mod showing;
 mod window;
@@ -111,6 +113,9 @@ pub(crate) struct News<'a> {
     /// The newest `browsers` message: the list of paired browsers and
     /// passkeys, with who is connected.
     pub(crate) browsers: &'a str,
+    /// What the web views reported of their content security policy
+    /// since the last whole minute.
+    pub(crate) violations: &'a mut Violations,
 }
 
 /// The paired browser of a web view.
@@ -149,6 +154,8 @@ struct Open {
     shows: showing::Shows,
     /// The paste it began, whose text has not come whole yet.
     paste: Option<pasting::Begun>,
+    /// The cases of a policy violation it reported.
+    violations: Seen,
 }
 
 /// What a web view is said next.
@@ -264,6 +271,7 @@ impl Open {
             passkey: passkeys::Begun::default(),
             shows: showing::Shows::on(line),
             paste: None,
+            violations: Seen::default(),
         }
     }
 
@@ -286,6 +294,7 @@ impl Open {
     ) -> Result<Message, bool> {
         let message = self
             .shows(message)
+            .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
             .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
@@ -1489,6 +1498,8 @@ mod tests {
         /// in place of the thread that owns the monitor library. With
         /// none, a test reads what the web views asked itself.
         pub(super) answers: Option<Result<(), Code>>,
+        /// What the web views reported of their policy.
+        pub(super) violations: Violations,
     }
 
     /// The `web` folder of a test's own home, which only its user can
@@ -1532,6 +1543,7 @@ mod tests {
                 home,
                 lines: Exchange::default(),
                 answers: None,
+                violations: Violations::default(),
                 views: Views::default(),
                 shown: shown(0, &[]),
                 setup: Setup::of(&WebConfig::parse(b"").unwrap()),
@@ -1590,6 +1602,7 @@ mod tests {
                 notifications: &mut self.notifications,
                 passkeys: &self.passkeys,
                 browsers: &self.browsers,
+                violations: &mut self.violations,
             };
             self.views.attend(ready, &mut news);
             self.site.attended(self.views.places(), now);

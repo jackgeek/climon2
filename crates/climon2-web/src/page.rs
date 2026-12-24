@@ -408,12 +408,16 @@ mod tests {
         );
         let document = text("/");
         assert!(document.contains(&format!("<html lang=\"en\" data-build=\"{BUILD}\">")));
+        // Each is named with the hash of its bytes, which `tests/page.rs` holds.
         let script = format!(
-            "<script type=\"module\" src=\"{}\"></script>",
+            "<script type=\"module\" src=\"{}\" integrity=\"sha384-",
             asset(".js").path
         );
         assert!(document.contains(&script), "{document}");
-        let sheet = format!("<link rel=\"stylesheet\" href=\"{}\">", asset(".css").path);
+        let sheet = format!(
+            "<link rel=\"stylesheet\" href=\"{}\" integrity=\"sha384-",
+            asset(".css").path
+        );
         assert!(document.contains(&sheet), "{document}");
         assert!(document.contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\">"));
         let served = |referrer: &'static str| {

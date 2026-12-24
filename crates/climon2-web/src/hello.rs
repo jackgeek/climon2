@@ -1,6 +1,6 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `ack`, `session_select`, `session_take_control`, `paste` with its `part`,
+//! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `paste` with its `part`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -30,6 +30,14 @@ pub(crate) enum Message {
     Ack {
         restoration: u32,
         bytes: u64,
+    },
+    /// The browser refused the page something under its content security
+    /// policy: the rule, and where what it refused would have come from.
+    /// Both are a page's text, of any length that a message has: what is
+    /// kept of them is [`crate::policy`]'s to say.
+    PolicyViolation {
+        directive: String,
+        blocked: String,
     },
     /// A request to select the session with the session reference
     /// `session`, and to take it.
@@ -298,6 +306,7 @@ pub(crate) mod tests {
             "pong",
             "report",
             "ack",
+            "policy_violation",
             "session_select",
             "session_take_control",
             "paste",

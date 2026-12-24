@@ -178,6 +178,12 @@ answers at loopback ports that a test names. And `climon2-page-model`: it
 draws bytes into the monitor library's terminal model, with which the page
 tests compare what the page draws.
 
+`climon2-transport-stand-in` builds `climon2-page-transport` as test
+tooling, never as a release payload. It runs the
+[transport stand-in](../../../GLOSSARY.md#testing) for the page tests: a
+front over HTTPS on this machine, which gives a test's web monitor a public
+address and can change one byte of a file on its way to the browser.
+
 `climon2-test-term` builds `climon2-test-owned` as test tooling on Linux and
 macOS, never as a release payload. It opens one test-owned file descriptor
 before execing the requested terminal root. Forked descendants inherit that

@@ -54,6 +54,7 @@ mod pairing;
 mod parts;
 mod passkeys;
 mod pasted;
+mod policy;
 mod preferences;
 mod push;
 mod question;

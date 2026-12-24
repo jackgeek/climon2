@@ -268,47 +268,49 @@ fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
     assert_eq!(second.show["restoration"], 2);
     assert_eq!(held(&package, &alpha), (1, true));
 
-    // Both ask for it, one after the other, before either has a picture:
-    // the last one has the session, and that is the end.
+    // They take it from each other, one after the other. Each step is
+    // heard before the next: which pictures are sent when the requests
+    // overlap is a matter of timing, and is held in the web monitor's own
+    // tests, with a library they play.
     assert_eq!(first.selects(8, &alpha), Value::Null);
-    assert_eq!(second.takes(3, &alpha), Value::Null);
-    assert_eq!(first.selects(9, &alpha), Value::Null);
     first.shown(4, &alpha, (120, 40), "SIZE 40 120");
+    assert_eq!(second.loses(&alpha), VIEWED_ELSEWHERE);
+    assert_eq!(second.takes(3, &alpha), Value::Null);
+    second.shown(3, &alpha, (90, 20), "SIZE 20 90");
+    second.acks();
+    second.controls();
+    assert_eq!(first.loses(&alpha), VIEWED_ELSEWHERE);
+    assert_eq!(first.selects(9, &alpha), Value::Null);
+    first.shown(5, &alpha, (120, 40), "SIZE 40 120");
     first.acks();
     first.controls();
-    second.until("its words", |page| {
-        page.selection["message"] == VIEWED_ELSEWHERE
-    });
     assert_eq!(second.loses(&alpha), VIEWED_ELSEWHERE);
-    // Whether it was sent a picture between the two is not decided here:
-    // it types at the latest it was sent.
-    let theirs = second.show["restoration"].clone();
-    second.types(u32::try_from(theirs.as_u64().unwrap()).unwrap(), "LOST");
-    first.types(4, "e");
+    second.types(3, "LOST");
+    first.types(5, "e");
     gets(&package, "Alpha", "abcde");
     for page in [&mut first, &mut second] {
         page.caught_up();
     }
-    assert_eq!(first.show["restoration"], 4);
+    assert_eq!(first.show["restoration"], 5);
     assert_eq!(first.selection["control"], "controlling");
     assert_eq!(second.selection["view"], "placeholder");
-    assert_eq!(second.show["restoration"], theirs);
+    assert_eq!(second.show["restoration"], 3);
 
     // A terminal's client takes it meanwhile, and the last takeover wins.
     let mut terminal = attach(&package, &alpha);
     assert_eq!(first.loses(&alpha), VIEWED_ELSEWHERE);
-    first.types(4, "LOST");
+    first.types(5, "LOST");
     assert_eq!(first.takes(10, &alpha), Value::Null);
-    first.shown(5, &alpha, (120, 40), "SIZE 40 120");
+    first.shown(6, &alpha, (120, 40), "SIZE 40 120");
     shows(&mut terminal, VIEWED_ELSEWHERE);
     first.acks();
     first.controls();
-    first.types(5, "f");
+    first.types(6, "f");
     gets(&package, "Alpha", "abcdef");
     terminal.send(TAKE_CONTROL).unwrap();
     controls(&mut terminal, IN_TERMINAL);
     assert_eq!(first.loses(&alpha), VIEWED_ELSEWHERE);
-    first.types(5, "LOST");
+    first.types(6, "LOST");
     terminal.wait_for_input_ready().unwrap();
     terminal.send("g").unwrap();
     gets(&package, "Alpha", "abcdefg");
@@ -316,8 +318,8 @@ fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
         page.caught_up();
         assert_eq!(page.selection["view"], "placeholder");
     }
-    assert_eq!(first.show["restoration"], 5);
-    assert_eq!(second.show["restoration"], theirs);
+    assert_eq!(first.show["restoration"], 6);
+    assert_eq!(second.show["restoration"], 3);
     assert_eq!(got(&package, "Beta"), "");
 
     detach(&mut terminal, &alpha);

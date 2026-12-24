@@ -14,6 +14,8 @@ how to write one.
 | `web-monitor.ts` | Starts and stops `c2 web`, moves its clock and reads its log and its file of paired browsers. |
 | `terminal.ts` | A command of the test's climon2 home in a terminal, such as `c2 web pair`: the terminal of the Rust tests, run by the test tool `climon2-page-terminal`. |
 | `plain-transport.ts` | A transport that supplies no HTTPS: the browser's proxy, which brings it to the web monitor at a public address over plain HTTP, where the page has no secure context. |
+| `transport.ts` | The transport stand-in, run by the test tool `climon2-page-transport`: a public address over HTTPS for the test's web monitor, the browser's proxy to it, and one byte of a file changed on the way when a test asks. `carried()` gives the tests that use it. |
+| `policy.ts` | The page's content security policy: what the browser refused a page, what the page reported of it, and what the web monitor recorded. |
 | `impostor.ts` | The impostor stand-in, run by the test tool `climon2-page-impostor`: a hostile site at an address of its own, or a program at the web monitor's address while that one is stopped. |
 | `pairing.ts` | A pairing as a user makes it, and `pair`, which gives a test a browser that is paired and has signed in. |
 | `program.ts` | A program in a session of the test's climon2 home, which writes what the test gives it and keeps what is typed into it. |
