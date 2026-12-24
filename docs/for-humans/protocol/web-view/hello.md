@@ -73,6 +73,9 @@ From then on it sends one of them again only when it changes.
   `result`. The answers may wait for a moment until the web monitor knows
   how the session stands.
 - When `opened` is `user`, the web monitor does not act on `session`.
+- With [16 web views](README.md#how-many-web-views) connected, one whose
+  `opened` is `itself` is closed with code 4005, and nothing of its `hello` is
+  acted on. Any other displaces one.
 - With no session to go to, the first `selection` stays, whose `session` is
   null, and no error is sent. The page then shows its sessions list.
 

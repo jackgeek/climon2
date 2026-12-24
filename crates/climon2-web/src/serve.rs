@@ -182,7 +182,8 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// of paired browsers is read again, and the web views of every pairing
 /// that is gone from it are closed, and every other takes the name its
 /// browser has there, before that command is answered. A web view that
-/// signed in is recorded. What there is to say of notifications since the
+/// signed in is recorded, and so is one that was displaced by another that
+/// its user opened. What there is to say of notifications since the
 /// last turn began is printed first, so that what is said of them at the
 /// start comes before anything a turn does. At the end the list of paired
 /// browsers and passkeys is made of what the files hold and of who is
@@ -210,6 +211,9 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         violations: &mut hall.violations,
     };
     hall.views.attend(viewing, &mut news);
+    for displaced in hall.views.displaced() {
+        records.displaced(now, &displaced);
+    }
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));

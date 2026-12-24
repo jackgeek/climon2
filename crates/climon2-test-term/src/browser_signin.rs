@@ -20,6 +20,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
     io::{self, Read as _, Write as _},
     net::{SocketAddr, TcpStream},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// The key RFC 6455 opens its example socket with, and the value its
@@ -56,6 +57,8 @@ pub const HELLO_BY_HAND: &str = "{\"type\":\"hello\",\"opened\":\"user\",\
                                  \"notification\":null,\"report\":{\"visible\":true,\
                                  \"focused\":true,\"presence\":\"covered\",\"size\":null,\
                                  \"scrolled\":false,\"highlighted\":null}}";
+/// The identifier of the page in both.
+const PAGE: &str = "00000000000000000000000000000000";
 pub const PONG_MESSAGE: &str = "{\"type\":\"pong\"}";
 /// No message of the protocol is larger, in either direction.
 const MESSAGE_MOST: u64 = 65_536;
@@ -414,6 +417,14 @@ pub enum Answering {
     Empty,
 }
 
+/// `hello` with the identifier of a page that no other has: each page makes
+/// its own.
+fn of_its_own(hello: &str) -> String {
+    static PAGES: AtomicU64 = AtomicU64::new(1);
+    let page = PAGES.fetch_add(1, Ordering::Relaxed);
+    hello.replace(PAGE, &format!("{page:032x}"))
+}
+
 impl Browser {
     /// Opens the socket as its page does.
     ///
@@ -504,16 +515,15 @@ impl Browser {
         socket
     }
 
-    /// Signs in and says `hello`: a web view's socket.
+    /// Signs in and says `hello`: a web view's socket, of a page that is no
+    /// other's.
     ///
     /// # Panics
     ///
     /// As [`Self::sign_in`] does.
     #[must_use]
     pub fn view(&self) -> Socket {
-        let mut socket = self.sign_in();
-        socket.say(HELLO);
-        socket
+        self.view_saying(&of_its_own(HELLO))
     }
 
     /// As [`Self::view`], for a page whose `hello` is this one.
@@ -535,9 +545,7 @@ impl Browser {
     /// As [`Self::sign_in`] does.
     #[must_use]
     pub fn view_by_hand(&self) -> Socket {
-        let mut socket = self.sign_in();
-        socket.say(HELLO_BY_HAND);
-        socket
+        self.view_saying(&of_its_own(HELLO_BY_HAND))
     }
 }
 

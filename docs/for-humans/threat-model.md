@@ -651,7 +651,8 @@ use up ever refuses a paired browser.
   is refused when it is started. Nothing is removed to make room, so a new
   pairing never pushes out one the user relies on.
 - At most 16 web views are connected. A web view the user opens when 16 are
-  connected takes the place of the one used least recently; a page that
+  connected takes the place of one that cannot be seen, or else of one that
+  can, and of either kind of the one used least recently; a page that
   reconnects by itself never takes a place. Every web view is the user's own,
   so this bound guards against forgotten tabs, not against an adversary.
 - What a session or a relay writes is untrusted, so what the web monitor holds

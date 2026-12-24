@@ -414,6 +414,40 @@ test("a page that was signed out makes no attempt, whatever happens", () => {
   }
 });
 
+test("a page that gave way, or found no place, makes no attempt until its user asks for one", () => {
+  const closed = [
+    (one: ReturnType<typeof page>) => one.connects(),
+    (one: ReturnType<typeof page>) => one.passes(100),
+  ];
+  for (const before of closed) {
+    const one = page();
+    one.browser.online = false;
+    one.starts();
+    one.fails(1006);
+    one.browser.online = true;
+    before(one);
+    one.shown();
+    one.fails(4005);
+    expect(one.ended).toEqual([1006, 4005]);
+    expect(one.shown()).toEqual(["waiting"]);
+    expect(jest.getTimerCount()).toBe(0);
+    one.attempts.wakes();
+    one.attempts.up();
+    one.attempts.down();
+    one.sleeps(60_000);
+    one.passes(120_000);
+    expect(one.made.length).toBe(2);
+    expect(one.shown()).toEqual([]);
+    // The user asks: it is connected as any page from then on.
+    one.attempts.retries();
+    expect(one.made.length).toBe(3);
+    one.connects();
+    one.fails(1006);
+    expect(one.made.length).toBe(4);
+    one.attempts.stops();
+  }
+});
+
 test("wloss_06: a page that is lost soon after it was opened tries at once too, and then goes on with its delays", () => {
   const one = page();
   one.starts();
