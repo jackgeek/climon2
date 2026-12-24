@@ -6,6 +6,8 @@ import { drawn, texts } from "./drawn";
 declare global {
   /** How many wheel events the page has heard. */
   var wheels: number;
+  /** How far down the page a finger last was, as the page heard it. */
+  var fingerAt: number;
 }
 
 /** The middle of the terminal, in CSS pixels, and the height of a row. */
@@ -63,6 +65,7 @@ export async function toOldest(page: Page): Promise<void> {
  */
 export class Fingers {
   private constructor(
+    private readonly page: Page,
     private readonly session: CDPSession,
     private readonly x: number,
     private readonly y: number,
@@ -72,12 +75,20 @@ export class Fingers {
 
   static async on(page: Page): Promise<Fingers> {
     const { x, y, row } = await middle(page);
-    return new Fingers(await page.context().newCDPSession(page), x, y, row);
+    await page.evaluate(() => {
+      window.addEventListener("pointermove", ({ clientY }) => {
+        globalThis.fingerAt = clientY;
+      });
+    });
+    return new Fingers(page, await page.context().newCDPSession(page), x, y, row);
   }
 
   /** Puts `count` fingers on the middle of the terminal. */
   async touch(count: number): Promise<void> {
     this.count = count;
+    await this.page.evaluate(() => {
+      globalThis.fingerAt = Number.NaN;
+    });
     await this.send("touchStart", 0);
   }
 
@@ -87,6 +98,12 @@ export class Fingers {
     for (let step = 1; step <= steps; step += 1) {
       // A little past each place, so that no rounding leaves it short of a row.
       await this.send("touchMove", from + ((to - from) * step) / steps, Math.sign(to - from));
+    }
+    if (this.count === 1) {
+      // The browser tells the page of a move with its next frame. Two fingers it keeps to itself.
+      const end = this.y + to * this.row + Math.sign(to - from);
+      const left = () => this.page.evaluate((end) => Math.abs(fingerAt - end), end);
+      await expect.poll(left, { intervals: [1, 5, 20] }).toBeLessThan(1);
     }
   }
 
