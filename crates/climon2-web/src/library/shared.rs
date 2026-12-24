@@ -8,63 +8,52 @@
 //! whichever web view, takes it from the web view that holds it. This
 //! module is the web monitor's part of the take control screen, the
 //! request its button sends, and of a return to the session, which
-//! acknowledges its attention (`climon2_monitor`, `monitor/attending.rs`). What follows from a session passing to
-//! another web view is in [`super::viewers`]: the web view that lost it
-//! lets go of its screen before anything else is judged or handed on, so
-//! it is sent no byte more and nothing it typed reaches a session.
+//! acknowledges its attention (`climon2_monitor`, `monitor/attending.rs`).
+//! What follows from a session passing to another web view is in
+//! [`super::viewers`]: the web view that lost it lets go of its screen
+//! before anything else is judged or handed on, so it is sent no byte more
+//! and nothing it typed reaches a session.
 use super::viewers::{Sessions, Viewers};
 use crate::{
     asked::{Answer, Code, Refusal},
-    showing::Viewing,
+    showing::{Act, Viewing},
 };
 
 impl<H: Copy + Eq> Viewers<H> {
-    /// The user of the web view `view`, the library's `holder`, asked on
-    /// the take control screen for `session`. The library is asked to take control when that is
-    /// the session the web view selected, and it does so only where the
-    /// web view shows the take control screen, so asking again changes
-    /// nothing. For any other session the request was made on a screen
+    /// The user of the web view `view`, the library's `holder`, asked `act`
+    /// of `session`. When that is the session the web view selected, the
+    /// library is asked. For any other the request was made on a screen
     /// that is there no longer: it is not available, and nothing changes.
-    pub(super) fn takes_control<S: Sessions<Holder = H>>(
+    ///
+    /// The library takes control only where the web view shows the take
+    /// control screen, so asking again changes nothing. It acknowledges the
+    /// session's attention, once it is viewed, only where the web view
+    /// shows the session, so nothing comes of that on the take control
+    /// screen.
+    pub(super) fn acts<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
         holder: H,
+        act: Act,
         session: &str,
         sessions: &mut S,
     ) -> Answer {
-        selected(holder, session, sessions)?;
-        sessions.take(holder, self);
-        self.outranks(view, session);
+        let selected = sessions.standing(holder).session;
+        if selected.as_deref() != Some(session) {
+            return Err(Refusal {
+                code: Code::Unavailable,
+                text: None,
+            });
+        }
+        match act {
+            Act::TakeControl => {
+                sessions.take(holder, self);
+                self.outranks(view, session);
+            }
+            Act::Acknowledge => sessions.acknowledge(holder, self),
+        }
         Ok(())
     }
-
-    /// The user of the library's `holder` came back to `session` from
-    /// browsing the sessions: its attention is acknowledged once it is
-    /// viewed. The library does so only for the holder that shows the
-    /// session, so from the take control screen nothing comes of it. For
-    /// any other session than the one the web view selected it is not
-    /// available.
-    pub(super) fn acknowledges<S: Sessions<Holder = H>>(
-        &self,
-        holder: H,
-        session: &str,
-        sessions: &mut S,
-    ) -> Answer {
-        selected(holder, session, sessions)?;
-        sessions.acknowledge(holder, self);
-        Ok(())
-    }
-}
-
-/// Whether `session` is the one that `holder` selected: a request made on
-/// any other is not available.
-fn selected<S: Sessions>(holder: S::Holder, session: &str, sessions: &S) -> Answer {
-    let selected = sessions.standing(holder).session;
-    let its = selected.as_deref() == Some(session);
-    its.then_some(()).ok_or(Refusal {
-        code: Code::Unavailable,
-        text: None,
-    })
 }
 
 #[cfg(test)]
@@ -289,7 +278,12 @@ mod tests {
     #[test]
     fn wsel_09_take_control_is_asked_for_the_selected_session_alone() {
         let mut shown = Shown::new();
-        let takes = |session: &str| [Ask::Request(Request::TakeControl(session.to_owned()))];
+        let takes = |session: &str| {
+            [Ask::Request(Request::OfSelected(
+                Act::TakeControl,
+                session.to_owned(),
+            ))]
+        };
         assert_eq!(shown.asks(takes(SESSION)), [""; 0]);
         assert_eq!(shown.line.answer(), Some(unavailable()));
         shown.played.stands.insert(1, lost(SESSION));
@@ -312,7 +306,12 @@ mod tests {
     /// selected, it is not available and the library is asked nothing.
     #[test]
     fn wsel_07_attention_is_acknowledged_for_the_selected_session_alone() {
-        let back = |session: &str| [Ask::Request(Request::Acknowledge(session.to_owned()))];
+        let back = |session: &str| {
+            [Ask::Request(Request::OfSelected(
+                Act::Acknowledge,
+                session.to_owned(),
+            ))]
+        };
         let mut none = Shown::new();
         assert_eq!(none.asks(back(SESSION)), [""; 0]);
         assert_eq!(none.line.answer(), Some(unavailable()));
@@ -338,7 +337,10 @@ mod tests {
         let before = shown.line.selection();
         assert_eq!(told(&shown.line), taken());
 
-        let takes = [Ask::Request(Request::TakeControl(SESSION.to_owned()))];
+        let takes = [Ask::Request(Request::OfSelected(
+            Act::TakeControl,
+            SESSION.to_owned(),
+        ))];
         assert_eq!(shown.asks(takes), ["take 1"]);
         assert_eq!(shown.line.answer(), Some(Ok(())));
         assert_eq!(shown.line.answer(), None);
@@ -358,7 +360,10 @@ mod tests {
             .line
             .ask(Ask::Request(Request::Select(SESSION.to_owned())));
         passes(&mut shown, 2, 1, "first");
-        second.ask(Ask::Request(Request::TakeControl(SESSION.to_owned())));
+        second.ask(Ask::Request(Request::OfSelected(
+            Act::TakeControl,
+            SESSION.to_owned(),
+        )));
         passes(&mut shown, 1, 2, "second");
         second.ask(keys(1, "old"));
         shown.turn();
@@ -409,7 +414,10 @@ mod tests {
             third.ask(Ask::Request(Request::Select(OTHER.to_owned())));
             shown.turn();
             if takes {
-                second.ask(Ask::Request(Request::TakeControl(SESSION.to_owned())));
+                second.ask(Ask::Request(Request::OfSelected(
+                    Act::TakeControl,
+                    SESSION.to_owned(),
+                )));
             } else {
                 second.ask(Ask::Request(Request::Select(SESSION.to_owned())));
             }

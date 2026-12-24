@@ -22,14 +22,14 @@ use super::{
     stepped::Stepped,
     viewers::{Sessions, Viewers},
 };
-use crate::showing::{Ask, Exchange, Request};
+use crate::showing::{Act, Ask, Exchange, Request};
 use std::time::Duration;
 
 /// Whether `ask` takes a session.
 fn takes(ask: &Ask) -> bool {
     matches!(
         ask,
-        Ask::Opens(_) | Ask::Request(Request::Select(_) | Request::TakeControl(_))
+        Ask::Opens(_) | Ask::Request(Request::Select(_) | Request::OfSelected(Act::TakeControl, _))
     )
 }
 
@@ -182,7 +182,7 @@ mod tests {
     /// session. What it typed before them is.
     #[test]
     fn wlife_02_no_session_is_taken_once_the_web_monitor_stops() {
-        let take = Ask::Request(Request::TakeControl(SESSION.to_owned()));
+        let take = Ask::Request(Request::OfSelected(Act::TakeControl, SESSION.to_owned()));
         for taking in [select(OTHER), take, Ask::Opens(OTHER.to_owned())] {
             assert_eq!(
                 last([keys(1, "a"), taking, keys(1, "b")]),

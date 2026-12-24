@@ -103,16 +103,23 @@ pub(crate) struct Pasted {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// What a web view asks of the session it selected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Act {
+    /// `session_take_control`.
+    TakeControl,
+    /// `session_acknowledge`: its user came back to the session.
+    Acknowledge,
+}
+
 /// A request of a web view that the library's thread answers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Request {
     /// `session_select` for this session reference.
     Select(String),
-    /// `session_take_control` for this session reference.
-    TakeControl(String),
-    /// `session_acknowledge` for this session reference: its user came
-    /// back to it.
-    Acknowledge(String),
+    /// What it asks of the session it selected, by this session reference.
+    /// Of any other session it is not available.
+    OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
     /// `annotations_set`: its user saves this. It is answered once its

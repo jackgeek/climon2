@@ -809,8 +809,7 @@ impl<H: Copy + Eq> Viewers<H> {
     ) -> Option<Answer> {
         let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
-            Request::TakeControl(session) => self.takes_control(view, holder, &session, sessions),
-            Request::Acknowledge(session) => self.acknowledges(holder, &session, sessions),
+            Request::OfSelected(act, session) => self.acts(view, holder, act, &session, sessions),
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
             Request::Save(save) => {
                 sessions.save(holder, save, self);
