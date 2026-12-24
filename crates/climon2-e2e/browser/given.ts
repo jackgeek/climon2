@@ -2,8 +2,8 @@
 // with a socket of the test's in place of the web monitor's. On it come
 // bytes that the web monitor would never let pass, so that what the page
 // does with them is seen by itself, and what the page sends is kept. The test
-// may tell it more messages too (`tell` of fed.ts). A web view that is fed
-// messages alone is in fed.ts.
+// may tell it more messages too (`tell` of fed.ts), and end the socket
+// (`ends`). A web view that is fed messages alone is in fed.ts.
 import { type Page, expect } from "@playwright/test";
 import { PREFERENCES, SETUP } from "./fed";
 import type { WebMonitor } from "./web-monitor";
@@ -31,6 +31,7 @@ export async function given(page: Page, web: WebMonitor, output: string, older =
       globalThis.sent = [];
       const socket = {
         onmessage: null as ((event: object) => void) | null,
+        onclose: null as ((event: object) => void) | null,
         send: (data: string | Uint8Array) =>
           sent.push(typeof data === "string" ? data : `input ${String.fromCharCode(...data.slice(5))}`),
         close: () => sent.push("closed"),
@@ -38,6 +39,7 @@ export async function given(page: Page, web: WebMonitor, output: string, older =
       signedIn(socket, () => {});
       const says = (message: object) => socket.onmessage?.({ data: JSON.stringify(message) });
       globalThis.says = says;
+      globalThis.ends = (code) => socket.onclose?.({ code });
       says(setup);
       says(preferences);
       const selected = { control: "controlling", message: null, older_omitted: older };

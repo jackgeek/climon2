@@ -166,6 +166,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
         own,
         [
             "src/alternate.ts",
+            "src/bar.ts",
             "src/browsing.ts",
             "src/bytes.ts",
             "src/choices.ts",
@@ -189,6 +190,8 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/layout.ts",
             "src/link.ts",
             "src/list.ts",
+            "src/loss.ts",
+            "src/lost.css",
             "src/main.css",
             "src/main.ts",
             "src/messages.ts",

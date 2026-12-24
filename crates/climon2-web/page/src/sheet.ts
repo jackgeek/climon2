@@ -131,9 +131,10 @@ export class Sheet {
     const dialogs = open.map((panel) => element(DIALOGS[panel]));
     this.top = dialogs.at(-1);
     element("scrim").hidden = !this.top;
-    // What the page says of what the user just did is said under a panel too.
+    // What the page says of what the user just did is said under a panel
+    // too, and the lost-connection bar lies over every panel.
     layers(
-      document.querySelectorAll<HTMLElement>("#view > :not([role=status], #scrim)"),
+      document.querySelectorAll<HTMLElement>("#view > :not([role=status], #scrim, #lost)"),
       document.querySelectorAll<HTMLElement>("#view > [role=dialog]"),
       dialogs,
     );

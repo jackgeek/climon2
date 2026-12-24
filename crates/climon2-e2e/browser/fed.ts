@@ -8,6 +8,8 @@ import type { WebMonitor } from "./web-monitor";
 declare global {
   /** Tells the page one more message on the test's socket. */
   var says: (message: object) => void;
+  /** Ends the test's socket as the web monitor does when it closes it with `code`, or as one that ends with none. */
+  var ends: (code?: number) => void;
 }
 
 /** The preferences of a user who chose none, as the web monitor tells them. */
@@ -62,11 +64,13 @@ export async function feed(page: Page, messages: object[]): Promise<void> {
       globalThis.sent = [];
       const socket = {
         onmessage: null as ((event: object) => void) | null,
+        onclose: null as ((event: object) => void) | null,
         send: (message: string) => sent.push(message),
         close() {},
       };
       signedIn(socket, () => {});
       globalThis.says = (message) => socket.onmessage?.({ data: JSON.stringify(message) });
+      globalThis.ends = (code) => socket.onclose?.({ code });
       messages.forEach(says);
     },
     [script, [SETUP, ...messages]] as const,

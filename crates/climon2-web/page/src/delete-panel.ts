@@ -41,8 +41,12 @@ export class DeletePanel {
     return this.deletion.opens(row);
   }
 
-  /** Shows what it asks while the sessions are `rows`, or nothing where it is not `open`. Whether it stays open. */
-  draw(open: boolean, rows: readonly Row[]): boolean {
+  /**
+   * Shows what it asks while the sessions are `rows`, or nothing where it is
+   * not `open`. Whether it stays open. Once the connection is `lost` it can
+   * be read and cancelled, and not confirmed.
+   */
+  draw(open: boolean, rows: readonly Row[], lost: boolean): boolean {
     if (!open) {
       this.deletion.forgets();
     }
@@ -54,7 +58,13 @@ export class DeletePanel {
     if (asked) {
       painted(element("delete-status"), asked.state);
     }
-    element("delete-confirm").textContent = asked?.does ?? "";
+    const confirm = element("delete-confirm") as HTMLButtonElement;
+    confirm.textContent = asked?.does ?? "";
+    if (lost && document.activeElement === confirm) {
+      // A button that is disabled does not keep the keyboard.
+      element("delete-cancel").focus();
+    }
+    confirm.disabled = lost;
     return open && asked !== undefined;
   }
 

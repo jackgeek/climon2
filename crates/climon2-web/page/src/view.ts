@@ -29,8 +29,10 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the view asks of the rest of the page. */
 export type Page = {
-  /** The user chose `session`. */
-  choose(session: string): void;
+  /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
+  thrown(): boolean;
+  /** The user chose `session`. Whether the web monitor is asked for it. */
+  choose(session: string): boolean;
   /** The user asked for control of `session` on its take control screen: the request's number. */
   take(session: string): number;
   /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
@@ -63,6 +65,8 @@ export type Told = {
   back: boolean;
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
+  /** Whether the connection is lost: then this is the last that was told, and nothing is asked. */
+  lost: boolean;
 };
 
 export class View {
@@ -149,13 +153,6 @@ export class View {
     return this.deletion.answered(result);
   }
 
-  /** The connection is lost: a confirmation that is open is over, and nothing of it is done later. */
-  lost(): void {
-    if (this.layout.panels.has("delete")) {
-      this.moved(this.layout.close());
-    }
-  }
-
   /** How much of the session shows, when the page has room for one. */
   get presence(): Report["presence"] {
     if (this.layout.panel) {
@@ -170,7 +167,7 @@ export class View {
     while (this.layout.close()) {
       // Each panel holds something of a session's.
     }
-    this.told = { rows: undefined, selection: undefined, back: false, incomplete: null };
+    this.told = { ...this.told, rows: undefined, selection: undefined, back: false, incomplete: null };
     this.draw();
     settings(undefined);
     element("view").hidden = true;
@@ -227,7 +224,7 @@ export class View {
     element("strip-keyboard").hidden = !shown.keyRow;
     this.fonts();
     const deleting = panels.has("delete");
-    if (this.deletion.draw(deleting, this.rows) !== deleting) {
+    if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
       // Its session is gone, or is being deleted from elsewhere.
       this.moved(layout.close());
       return;
@@ -254,7 +251,7 @@ export class View {
     const screen = this.take.screen(selection);
     element("take-control").hidden = !screen;
     element("take-control-says").textContent = screen?.says ?? "";
-    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed;
+    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed || this.told.lost;
     const refused = tooLarge(selection);
     element("too-large").hidden = !refused;
     element("too-large-says").textContent = refused?.says ?? "";
@@ -274,14 +271,16 @@ export class View {
     this.page.sizes(layout.fontSize);
   }
 
+  /** The user chose `session`. A choice that is thrown away leaves everything as it is. */
   private chosen(session: string): void {
-    this.page.choose(session);
-    this.moved(this.layout.chose());
+    if (this.page.choose(session)) {
+      this.moved(this.layout.chose());
+    }
   }
 
   /** The user asks to delete `session`, in the sidebar or in a panel. The confirmation opens over it. */
   private asksDelete(session: string): void {
-    if (this.deletion.opens(this.rows.find((row) => row.session === session))) {
+    if (!this.page.thrown() && this.deletion.opens(this.rows.find((row) => row.session === session))) {
       this.moved(this.layout.open("delete", this.spot));
     }
   }

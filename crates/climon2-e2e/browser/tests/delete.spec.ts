@@ -232,13 +232,46 @@ test("WSEL-11: each page whose session was deleted comes to its neighbour and ta
   await kept.gets("a");
 });
 
+test("WSEL-11, WLOSS-03: nothing is deleted from a page whose connection is lost @all", async ({ page, web }) => {
+  const bar = page.locator("#lost");
+  const dialog = confirmation(page);
+  const confirm = page.locator("#delete-confirm");
+  for (const has of ["delete-cancel", "delete-confirm"]) {
+    await fed(page, web, beside(beta()));
+    await deletes(page, "beta");
+    await page.locator(`#${has}`).focus();
+    await page.evaluate(() => ends());
+    await expect(bar).toBeVisible();
+    // It can be read and cancelled, and not confirmed. The keyboard stays in it.
+    await expect(dialog).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    await expect(page.locator("#delete-cancel")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#delete-cancel")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    // Another is not opened, from the sidebar or the sessions list: that is thrown away, which the bar says.
+    await sidebarRow(page, "beta").focus();
+    await expect(bar).toHaveClass("");
+    await page.keyboard.press("Delete");
+    await expect(bar).toHaveClass("flash");
+    await expect(dialog).toBeHidden();
+    await page.clock.runFor(600);
+    await page.locator("#open-list").click();
+    await page.keyboard.press("Delete");
+    await expect(bar).toHaveClass("flash");
+    await expect(dialog).toBeHidden();
+    expect(await asked(page, "session_delete")).toEqual([]);
+  }
+});
+
 test("WSEL-11: a confirmation that is open when the connection is lost does nothing later @all", async ({ page, web, clocks, used }) => {
   const program = await Program.start(web, "Fixture", used);
   await pair(page, web, clocks, used);
   await deletes(page, program.session);
   await page.keyboard.press("ArrowRight");
   await web.pause();
-  await expect(confirmation(page)).toBeHidden();
+  await expect(page.locator("#delete-confirm")).toBeDisabled();
   await page.keyboard.press("Enter");
   await web.resume();
   await page.reload();
