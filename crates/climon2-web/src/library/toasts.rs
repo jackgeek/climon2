@@ -1,0 +1,636 @@
+//! The toasts of the web views (#1399; resolutions #1137, "Toasts and the
+//! bell", and #1141). The monitor library has the one queue, its ledger and
+//! the time each toast has (`climon2_monitor`, `toast.rs`). This module
+//! holds no queue and adds no rule about what is a toast: it hands each web
+//! view the toast that the library has for it, and tells the library what
+//! the web view did with it.
+//!
+//! - The text of a toast shows at once, for [`TIMINGS`]' hold from the
+//!   first web view that said it shows it in full, on the web monitor's
+//!   clock. Then every web view is told that there is none.
+//! - A toast has a number, which no other has, so what a web view says of
+//!   one that is over by then is dropped.
+//! - Where there is room is the web view's to say. One that cannot be seen,
+//!   or that said it has no clear spot, has no room until it reports
+//!   itself again, and keeps the toast from no other. Without any that has
+//!   room a toast waits, however long that is.
+//! - A web view that shows a toast has it in the way of its session: the
+//!   session is not viewed meanwhile.
+//! - A web view that is away is no view of the queue's (`grace`): it is
+//!   shown nothing that was raised before it was back.
+//!
+//! The machine a toast names is that of its session's row, as this web
+//! monitor remembers the relay. It is never taken from a toast's text. A
+//! copy's text says in the library's own words where it was made, so its
+//! machine is said there alone. A toast about a relay and no session comes
+//! with #1408, which gives it its machine here ([`machine`]).
+use super::{
+    View,
+    library::{
+        Action, HolderId, Look, Machine, Toasting as Does,
+        toast::{Kind, Timings, Toast},
+    },
+    reference,
+    stepped::Stepped,
+    viewers::{Sessions, Viewer, Viewers},
+};
+use crate::{
+    board::fitted,
+    showing::{Ask, Exchange, How, NO_TOAST, Toasted, Viewing},
+};
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+/// How long a toast shows, without the terminal interface's drawing and
+/// fading.
+pub(super) const TIMINGS: Timings = Timings {
+    border: Duration::ZERO,
+    hold: Duration::from_secs(3),
+    fade: Duration::ZERO,
+};
+
+/// The toast as one web view has it.
+#[derive(Debug, Default)]
+pub(super) struct Toasting {
+    /// The number of the one it was told of last, none once it was told
+    /// that there is none.
+    told: Option<u64>,
+    /// It shows that one in full.
+    pub(super) shown: bool,
+    /// It has no clear spot, and reported nothing of itself since it said
+    /// so.
+    blocked: bool,
+}
+
+impl Toasting {
+    /// Its web view reported itself, so it may have a clear spot again.
+    pub(super) fn reported(&mut self) {
+        self.blocked = false;
+    }
+
+    /// Its web view did `how` with the toast.
+    fn does(&mut self, how: How) {
+        self.shown = how == How::Shown;
+        self.blocked = how == How::Blocked;
+    }
+
+    /// Its web view is to show the toast with the number `toast` now, or
+    /// none. Whether it is still to be told so.
+    fn tells(&mut self, toast: Option<u64>) -> bool {
+        let new = self.told != toast;
+        if new {
+            self.told = toast;
+            self.shown = false;
+        }
+        new
+    }
+}
+
+impl<H> Viewer<H> {
+    /// Whether it can be seen.
+    fn seen(&self) -> bool {
+        self.report.visible && !self.away
+    }
+
+    /// Whether it may show the next toast.
+    pub(super) fn has_room(&self) -> bool {
+        self.seen() && !self.toast.blocked
+    }
+}
+
+impl<H: Copy + Eq> Viewers<H> {
+    /// Does `ask` of the web view `view`, the library's `holder`: what it
+    /// did with a toast, or a notice for it alone.
+    pub(super) fn toasts<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        ask: Ask,
+        sessions: &mut S,
+    ) {
+        if let Ask::Toast(toasted) = ask {
+            self.toasted(view, holder, toasted, sessions);
+        } else if let Ask::Notice(text) = ask {
+            sessions.notice(holder, text, self);
+        }
+    }
+
+    /// The web view `view`, the library's `holder`, did `toasted`. Nothing
+    /// comes of it for a toast that is not the one it is to show now.
+    fn toasted<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        toasted: Toasted,
+        sessions: &mut S,
+    ) {
+        let Toasted { toast, how } = toasted;
+        if sessions.toast(holder) != Some(toast) {
+            return;
+        }
+        let viewer = self.views.get_mut(&view);
+        viewer.into_iter().for_each(|viewer| viewer.toast.does(how));
+        sessions.toasted(holder, how, self);
+    }
+
+    /// Leaves for each web view the toast that it is to show now, when it
+    /// is another than it was told last: none for one that cannot be seen.
+    pub(super) fn tells_toasts<S: Sessions<Holder = H>>(
+        &mut self,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        for (view, viewer) in &mut self.views {
+            let toast = sessions.toast(viewer.holder).filter(|_| viewer.seen());
+            if viewer.toast.tells(toast) {
+                let message = toast.map(|_| sessions.toast_message(viewer.holder));
+                exchange.toast(*view, message.unwrap_or_else(|| NO_TOAST.to_owned()));
+            }
+        }
+    }
+}
+
+/// The number of the toast that shows. The library tells one from another
+/// by when it began and by what it says.
+#[derive(Debug, Default)]
+pub(super) struct Numbered {
+    number: u64,
+    of: Option<(Instant, Toast)>,
+}
+
+impl Numbered {
+    /// The number of `toast`, which began at `began`: the next one unless
+    /// that is the toast that was asked for last.
+    fn of(&mut self, began: Instant, toast: &Toast) -> u64 {
+        let known = self.of.as_ref();
+        if known.is_none_or(|(at, known)| (*at, known) != (began, toast)) {
+            self.number += 1;
+            self.of = Some((began, toast.clone()));
+        }
+        self.number
+    }
+}
+
+impl Stepped {
+    /// The number of the toast that `holder`'s web view is to show.
+    pub(super) fn shows(&mut self, holder: HolderId) -> Option<u64> {
+        let (began, toast) = self.monitor.toast_for(holder)?;
+        Some(self.toast.of(began, toast))
+    }
+
+    /// The `toast` message of the toast that `holder`'s web view is to show.
+    pub(super) fn says_toast(&self, holder: HolderId) -> String {
+        let Some((_, toast)) = self.monitor.toast_for(holder) else {
+            return NO_TOAST.to_owned();
+        };
+        let rows = self.monitor.rows();
+        let row = rows
+            .iter()
+            .find(|row| toast.session.as_ref() == Some(&row.id));
+        message(self.toast.number, toast, row, self.remaining())
+    }
+
+    /// How long the toast that shows still has: all of it while no web view
+    /// said that it shows it.
+    fn remaining(&self) -> Duration {
+        let showing = self.monitor.toasts().showing(self.now);
+        let left = showing.map(|toast| toast.schedule.end.saturating_sub(toast.elapsed));
+        left.unwrap_or_default().min(TIMINGS.hold)
+    }
+
+    /// `holder`'s web view did `how` with the toast that shows. The first
+    /// that shows it in full starts its time, and hears its bell, which
+    /// #1401 brings to the web views.
+    pub(super) fn does(&mut self, holder: HolderId, how: How, views: &Viewers<HolderId>) {
+        let events = match how {
+            How::Shown => {
+                let began = self.monitor.toast_for(holder).map(|(began, _)| began);
+                let now = self.now;
+                let titled = began.map(|began| self.monitor.titled_for(holder, began, now));
+                titled.unwrap_or_default()
+            }
+            How::Blocked => self.acts(holder, toasting(Does::Requeue), views),
+            How::Dismissed => self.acts(holder, toasting(Does::Dismiss), views),
+        };
+        self.hears(events);
+    }
+
+    /// `holder`'s web view, and no other, is to say `text` in a toast.
+    pub(super) fn notes(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, toasting(Does::Notice(Kind::Notice, text)), views);
+        self.hears(events);
+    }
+}
+
+fn toasting(does: Does) -> Action {
+    Action::Look(Look::Toast(does))
+}
+
+/// The protocol's word for each kind of toast.
+fn word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Announcement => "announcement",
+        Kind::Attention => "attention",
+        Kind::Failed => "failed",
+        Kind::Succeeded => "succeeded",
+        Kind::Copy => "copy",
+        Kind::Overflow => "overflow",
+        Kind::Notice => "notice",
+        Kind::Hint => "hint",
+    }
+}
+
+/// Whether a toast of `kind` says what became of its session, so that its
+/// text names the session and its machine is said beside it.
+fn news(kind: Kind) -> bool {
+    matches!(kind, Kind::Attention | Kind::Failed | Kind::Succeeded)
+}
+
+/// The machine to say beside a toast about the session of `row`: the name
+/// that this web monitor remembers its relay by. None for this machine's.
+fn machine(row: &View) -> Option<&str> {
+    let relay = matches!(row.id.machine, Machine::Relay(_));
+    row.machine.as_deref().filter(|_| relay)
+}
+
+/// The `toast` message of `toast` with the number `number`, which has
+/// `remaining` left. `row` is its session's, while that is listed: news of
+/// a session names it as its row does, `name • title`.
+fn message(number: u64, toast: &Toast, row: Option<&View>, remaining: Duration) -> String {
+    let row = row.filter(|_| news(toast.kind));
+    let name = row.and_then(|row| row.annotations.name.as_ref());
+    let text = name.map_or_else(
+        || toast.label.clone(),
+        |name| format!("{} \u{2022} {}", name.as_str(), toast.label),
+    );
+    let message = json!({
+        "type": "toast",
+        "toast": {
+            "id": number,
+            "kind": word(toast.kind),
+            "session": toast.session.as_ref().map(reference),
+            "machine": row.and_then(machine),
+            "text": fitted(&text),
+            "detail": toast.detail.as_deref().map(fitted),
+            "remaining_ms": remaining.as_millis() as u64,
+        },
+    });
+    message.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    // WTOAST-01, WTOAST-02 and WPREF-03 of the web monitor acceptance
+    // documents, in the crate: what each web view is told of the toasts and
+    // what the library hears of them, against a monitor library that the
+    // test plays and against a monitor of a home of the test's own, on a
+    // clock the tests move. That sessions raise them is proved at the Web
+    // layer. Each expectation is written from resolutions #1137 and #1141
+    // and from the web view protocol's `toast`.
+    use super::super::{
+        stepped::tests::Stood,
+        viewers::tests::{SESSION, Shown},
+    };
+    use super::*;
+    use crate::showing::{Line, Presence, Report, Request, coming_tests::page, tests::VIEWED};
+    use climon2_core::wire::Name;
+    use climon2_monitor::{PublicKey, SessionAt, SessionState, annotations::Annotations};
+    use serde_json::Value;
+    use std::time::UNIX_EPOCH;
+
+    /// A web view that cannot be seen.
+    const HIDDEN: Report = Report {
+        presence: Presence::Covered,
+        visible: false,
+        ..VIEWED
+    };
+
+    fn did(toast: u64, how: How) -> Ask {
+        Ask::Toast(Toasted { toast, how })
+    }
+
+    fn says(text: &str) -> Ask {
+        Ask::Notice(text.to_owned())
+    }
+
+    /// WTOAST-02: a web view is told its toast once, and that there is none
+    /// any more. While it cannot be seen it is to show none, and the
+    /// library hears that it has no room.
+    #[test]
+    fn wtoast_02_a_web_view_is_told_the_toast_it_is_to_show_while_it_is_seen() {
+        let mut shown = Shown::new();
+        assert_eq!(shown.line.toast(), "", "there was none yet");
+        shown.played.toasts.insert(1, 7);
+        shown.turn();
+        assert_eq!(shown.line.toast(), "toast 7");
+        assert_eq!(shown.asks([Ask::Report(HIDDEN)]), ["Blocked 1"]);
+        assert_eq!(shown.line.toast(), NO_TOAST);
+        assert_eq!(shown.asks([Ask::Report(VIEWED)]), [""; 0]);
+        assert_eq!(shown.line.toast(), "toast 7");
+        shown.played.toasts.insert(1, 8);
+        shown.turn();
+        assert_eq!(shown.line.toast(), "toast 8");
+        shown.played.toasts.clear();
+        shown.turn();
+        assert_eq!(shown.line.toast(), NO_TOAST);
+        assert_eq!(shown.asks([says("text")]), ["notice 1 text"]);
+    }
+
+    /// WTOAST-01, WTOAST-02: the library hears what a web view did with the
+    /// toast it is to show now, and nothing about any other. A toast that it
+    /// shows is in the way of its session; one it dismissed, one it has no
+    /// clear spot for and the next one are not. After a `toast_blocked` it
+    /// has no room until it reports itself again, or shows the toast.
+    #[test]
+    fn wtoast_02_the_library_hears_only_of_the_toast_that_shows() {
+        let mut shown = Shown::new();
+        let stands = |shown: &Shown| {
+            let viewer = shown.views.views.values().next().unwrap();
+            (viewer.has_room(), viewer.toast.shown)
+        };
+        assert_eq!(shown.asks([did(7, How::Shown)]), [""; 0]);
+        shown.played.toasts.insert(1, 7);
+        shown.turn();
+        assert_eq!(stands(&shown), (true, false));
+        for how in [How::Shown, How::Blocked, How::Dismissed] {
+            assert_eq!(shown.asks([did(6, how)]), [""; 0]);
+            assert_eq!(stands(&shown), (true, false), "{how:?}");
+        }
+        assert_eq!(shown.asks([did(7, How::Shown)]), ["Shown 1"]);
+        assert_eq!(stands(&shown), (true, true));
+        assert_eq!(shown.asks([did(7, How::Blocked)]), ["Blocked 1"]);
+        assert_eq!(stands(&shown), (false, false));
+        shown.turn();
+        assert_eq!(stands(&shown), (false, false));
+        shown.asks([Ask::Report(VIEWED)]);
+        assert_eq!(stands(&shown), (true, false));
+        shown.asks([did(7, How::Blocked), did(7, How::Shown)]);
+        assert_eq!(stands(&shown), (true, true));
+        assert_eq!(shown.asks([did(7, How::Dismissed)]), ["Dismissed 1"]);
+        assert_eq!(stands(&shown), (true, false));
+        shown.asks([did(7, How::Shown)]);
+        shown.played.toasts.insert(1, 8);
+        shown.turn();
+        assert_eq!(stands(&shown), (true, false), "the next is not shown yet");
+    }
+
+    /// WTOAST-02: a web view that is away has no room, and its page is
+    /// there again for toasts once it is back.
+    #[test]
+    fn wtoast_02_a_page_that_is_back_is_there_again_for_toasts() {
+        let mut shown = Shown::selected();
+        shown.asks([Ask::Page(page("a"))]);
+        shown.line.lingers();
+        shown.turn();
+        let viewer = shown.views.views.values().next().unwrap();
+        assert!(!viewer.has_room());
+        shown.played.asked();
+        let back = shown.exchange.line(VIEWED);
+        back.ask(Ask::Page(page("a")));
+        back.returns(SESSION);
+        shown.turn();
+        let asked = shown.played.asked();
+        let at = |what: &str| asked.iter().position(|asked| asked == what);
+        assert!(at("rejoin 1").is_some(), "{asked:?}");
+        assert!(at("rejoin 1") < at("part 2"), "{asked:?}");
+    }
+
+    /// The toast that `line` is told, as JSON.
+    fn toast(line: &Line) -> Value {
+        let message: Value = serde_json::from_str(&line.toast()).unwrap();
+        assert_eq!(message["type"], "toast");
+        message["toast"].clone()
+    }
+
+    impl Stood {
+        /// The web monitor's clock reads `millis`, and a turn passes.
+        fn at(&mut self, millis: u64) {
+            self.stepped.reads(Duration::from_millis(millis));
+            self.turn();
+        }
+
+        /// `line` does `how` with the toast that it is told.
+        fn does(&mut self, line: &Line, how: How) {
+            let id = toast(line)["id"].as_u64().unwrap();
+            line.ask(did(id, how));
+            self.turn();
+        }
+    }
+
+    /// WTOAST-02, WPREF-03: with the monitor library itself, a notice is for
+    /// the web view that it is about alone, and has its three seconds from
+    /// when that one shows it, to the millisecond. The next one follows it,
+    /// with a number of its own, also when it says the same at the same
+    /// time.
+    #[test]
+    fn wtoast_02_a_toast_has_three_seconds_from_its_first_full_display() {
+        let mut stood = Stood::new();
+        let (line, other) = (stood.exchange.line(VIEWED), stood.exchange.line(VIEWED));
+        line.ask(says("first"));
+        line.ask(says("second"));
+        stood.at(1_000);
+        let first = json!({
+            "id": 1, "kind": "notice", "session": null, "machine": null,
+            "text": "first", "detail": null, "remaining_ms": 3_000,
+        });
+        assert_eq!(toast(&line), first);
+        stood.at(60_000);
+        assert_eq!(toast(&line), first, "nobody has shown it yet");
+        assert_eq!(other.toast(), "", "it is not for another web view");
+        stood.does(&line, How::Shown);
+        stood.at(62_999);
+        assert_eq!(toast(&line), first);
+        stood.at(63_000);
+        assert_eq!(toast(&line)["id"], 2);
+        assert_eq!(toast(&line)["text"], "second");
+        stood.does(&line, How::Dismissed);
+        assert_eq!(line.toast(), NO_TOAST);
+    }
+
+    /// WTOAST-02: a web view with no clear spot is offered nothing until it
+    /// reports itself again, and then the toast has its whole time. What is
+    /// left of its time is told to a web view that was hidden.
+    #[test]
+    fn wtoast_02_a_toast_waits_for_a_web_view_that_has_room() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        line.ask(says("first"));
+        stood.at(0);
+        stood.does(&line, How::Blocked);
+        assert_eq!(line.toast(), NO_TOAST);
+        stood.at(60_000);
+        assert_eq!(line.toast(), NO_TOAST);
+        line.ask(Ask::Report(VIEWED));
+        stood.turn();
+        assert_eq!(toast(&line)["remaining_ms"], 3_000);
+        stood.does(&line, How::Shown);
+        let holder = stood.stepped.monitor.holders()[1];
+        stood.stepped.reads(Duration::from_millis(61_250));
+        let told: Value = serde_json::from_str(&stood.stepped.says_toast(holder)).unwrap();
+        assert_eq!(told["toast"]["remaining_ms"], 1_750);
+        stood.at(63_000);
+        assert_eq!(line.toast(), NO_TOAST);
+        assert_eq!(stood.stepped.says_toast(holder), NO_TOAST);
+    }
+
+    /// A toast is told from another by when it began and by what it says.
+    #[test]
+    fn a_toast_keeps_its_number_and_no_other_has_it() {
+        let toast = |label: &str| Toast {
+            kind: Kind::Notice,
+            session: None,
+            label: label.to_owned(),
+            detail: None,
+        };
+        let began = climon2_platform::clock::epoch();
+        let later = began + Duration::from_nanos(1);
+        let mut numbered = Numbered::default();
+        let numbers = [
+            (began, "a"),
+            (began, "a"),
+            (began, "b"),
+            (later, "b"),
+            (later, "b"),
+        ];
+        let numbers = numbers.map(|(at, label)| numbered.of(at, &toast(label)));
+        assert_eq!(numbers, [1, 1, 2, 3, 3]);
+    }
+
+    const ID: &str = "0d5c0000-0000-4000-8000-000000000001";
+
+    fn row(id: SessionAt, machine: &str, name: Option<&str>) -> View {
+        View {
+            id,
+            status: "Needs attention".to_owned(),
+            state: SessionState::NeedsAttention,
+            machine: Some(machine.to_owned()),
+            label: "changed since".to_owned(),
+            since: UNIX_EPOCH,
+            annotations: Annotations {
+                name: name.map(|name| Name::new(name.to_owned()).unwrap()),
+                ..Annotations::default()
+            },
+        }
+    }
+
+    /// The machine and the text of a toast of `kind` about `id`, whose row
+    /// is `row`.
+    fn told(kind: Kind, id: &SessionAt, row: Option<&View>) -> (Value, String) {
+        let toast = Toast {
+            kind,
+            session: Some(id.clone()),
+            label: "laptop: build".to_owned(),
+            detail: Some("too large".to_owned()),
+        };
+        let told = message(3, &toast, row, Duration::from_millis(3_000));
+        let mut told: Value = serde_json::from_str(&told).unwrap();
+        let told = told["toast"].take();
+        assert_eq!(told["session"], reference(id));
+        assert_eq!(told["detail"], "too large");
+        assert_eq!(
+            (&told["id"], &told["kind"]),
+            (&json!(3), &json!(word(kind)))
+        );
+        (
+            told["machine"].clone(),
+            told["text"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    /// WTOAST-01, WLINK-02: news of a session names it as its row does and,
+    /// for a relay's, the machine that this web monitor remembers, never one
+    /// that its text seems to name. Any other toast says its own text alone,
+    /// and so does news of a session that is listed no longer.
+    #[test]
+    fn wtoast_01_news_names_its_session_and_the_machine_that_is_remembered() {
+        let local = SessionAt::local(ID.parse().unwrap());
+        let relayed = SessionAt {
+            machine: Machine::Relay(PublicKey::from_bytes([7; 32])),
+            ..local.clone()
+        };
+        let own = "laptop: build".to_owned();
+        let named = format!("api \u{2022} {own}");
+        for kind in [Kind::Attention, Kind::Failed, Kind::Succeeded] {
+            let far = row(relayed.clone(), "desk", Some("api"));
+            assert_eq!(
+                told(kind, &relayed, Some(&far)),
+                (json!("desk"), named.clone())
+            );
+            let near = row(local.clone(), climon2_monitor::LOCAL, None);
+            assert_eq!(told(kind, &local, Some(&near)), (Value::Null, own.clone()));
+            assert_eq!(told(kind, &relayed, None), (Value::Null, own.clone()));
+        }
+        for kind in [
+            Kind::Announcement,
+            Kind::Copy,
+            Kind::Overflow,
+            Kind::Notice,
+            Kind::Hint,
+        ] {
+            let far = row(relayed.clone(), "desk", Some("api"));
+            assert_eq!(told(kind, &relayed, Some(&far)), (Value::Null, own.clone()));
+        }
+    }
+
+    /// Each kind has the protocol's word for it.
+    #[test]
+    fn each_kind_of_toast_has_its_word() {
+        let kinds = [
+            Kind::Announcement,
+            Kind::Attention,
+            Kind::Failed,
+            Kind::Succeeded,
+            Kind::Copy,
+            Kind::Overflow,
+            Kind::Notice,
+            Kind::Hint,
+        ];
+        let words = [
+            "announcement",
+            "attention",
+            "failed",
+            "succeeded",
+            "copy",
+            "overflow",
+            "notice",
+            "hint",
+        ];
+        assert_eq!(kinds.map(word), words);
+    }
+
+    /// A toast of any text is one message.
+    #[test]
+    fn a_toast_always_fits_a_message() {
+        let long = "\u{1}".repeat(100_000);
+        let toast = Toast {
+            kind: Kind::Copy,
+            session: None,
+            label: long.clone(),
+            detail: Some(long),
+        };
+        let told = message(u64::MAX, &toast, None, TIMINGS.hold);
+        assert!(told.len() <= crate::socket::MESSAGE_MOST, "{}", told.len());
+        assert!(told.contains("…"));
+    }
+
+    /// WTOAST-01, WSEL-07: choosing a session dismisses the toast that is in
+    /// its way, in every web view, and no toast that is not shown there.
+    #[test]
+    fn a_web_view_that_shows_a_toast_has_it_in_the_way() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        line.ask(says("first"));
+        stood.at(0);
+        let holder = stood.stepped.monitor.holders()[1];
+        let covers = |stood: &Stood| {
+            let (_, toast) = stood.stepped.monitor.toast_for(holder).unwrap();
+            stood.covers(holder, toast)
+        };
+        assert_eq!(covers(&stood), (true, false));
+        stood.does(&line, How::Shown);
+        assert_eq!(covers(&stood), (true, true));
+        line.ask(Ask::Request(Request::Select("0000".to_owned())));
+        stood.turn();
+        assert_eq!(covers(&stood), (true, true), "nothing was chosen");
+    }
+}

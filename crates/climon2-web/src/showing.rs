@@ -24,16 +24,19 @@ use crate::{annotating::Save, asked::Answer, deleting::Delete, socket::MESSAGE_M
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 mod away;
 mod coming;
 mod stopping;
+mod toasts;
 mod waiting;
 
 pub(crate) use coming::Page;
 #[cfg(test)]
 pub(crate) use coming::tests as coming_tests;
+pub(crate) use toasts::{How, NO_TOAST, Toasted};
 
 /// The `selection` of a web view that shows no session.
 pub(crate) const NO_SELECTION: &str = "{\"type\":\"selection\",\"session\":null,\"view\":\"none\",\
@@ -68,6 +71,8 @@ pub(crate) struct Report {
     /// The columns and rows it has room for, if it has room for a
     /// terminal.
     pub(crate) size: Option<(u16, u16)>,
+    /// Whether the page can be seen, whatever covers its session.
+    pub(crate) visible: bool,
 }
 
 /// What the bytes of a binary message are.
@@ -163,6 +168,10 @@ pub(crate) enum Ask {
     Typed(Typed),
     /// It acknowledged what it drew, and by that this.
     Drew(Drew),
+    /// It did this with the toast it was told of. It has no answer.
+    Toast(Toasted),
+    /// It alone is to say this in a toast. It has no answer.
+    Notice(String),
 }
 
 /// What the loop says next to a web view of its session.
@@ -239,6 +248,9 @@ struct Slot {
     coming: bool,
     /// The newest `selection` message.
     selection: String,
+    /// The newest `toast` message. Empty while it had none to show: a web
+    /// view begins with none.
+    toast: String,
     /// The answer to its `session_select`, `session_take_control`,
     /// `paste`, `annotations_set` or `session_delete`, until the loop takes it.
     answer: Option<Answer>,
@@ -262,6 +274,7 @@ impl Slot {
             away: false,
             coming: false,
             selection: NO_SELECTION.to_owned(),
+            toast: String::new(),
             answer: None,
             discarded: None,
             show: None,
@@ -316,6 +329,8 @@ struct Slots {
     slots: BTreeMap<Viewing, Slot>,
     /// The web monitor stops (`stopping`).
     stopping: bool,
+    /// What the web monitor's clock read last (`toasts`).
+    now: Duration,
 }
 
 /// Where the loop and the library's thread leave each other what the web
@@ -526,6 +541,7 @@ pub(crate) mod tests {
         presence: Presence::Viewed,
         focused: true,
         size: Some((80, 24)),
+        visible: true,
     };
 
     /// Room for whatever waits.

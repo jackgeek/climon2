@@ -14,6 +14,9 @@
 //! ([`crate::listing`]), is every web view's alike, and is told again
 //! whenever it is another than the last.
 //!
+//! The `toast` message is a web view's own. A web view that is told none
+//! shows none, so the first it is told is of a toast.
+//!
 //! The `pairing` message is the one state that is not every web view's:
 //! a web view is told of the pairing that its own paired browser started
 //! and of no other ([`crate::standing`]).
@@ -54,6 +57,8 @@ pub(crate) struct Told {
     preferences: String,
     /// The last `browsers` message.
     browsers: String,
+    /// The last `toast` message: empty before the first.
+    toast: String,
     /// What the last `pairing` message showed: the mark of a pairing, or
     /// that there was none. None before the first.
     pairing: Option<Option<Mark>>,
@@ -76,14 +81,14 @@ impl Room {
 
 impl Told {
     /// The next message for the web view, given the newest state `shown`,
-    /// its newest `selection` and the newest `preferences` and `browsers`
-    /// messages, how the pairing
+    /// its newest `selection`, the newest `preferences` and `browsers`
+    /// messages and its newest `toast`, how the pairing
     /// of its paired browser stands and what makes the web view's `setup`.
     /// None when it has been told everything.
     pub(crate) fn next(
         &mut self,
         shown: &Arc<Shown>,
-        [selection, preferences, browsers]: [&str; 3],
+        [selection, preferences, browsers, toast]: [&str; 4],
         pairing: &Standing,
         setup: impl FnOnce() -> String,
     ) -> Option<String> {
@@ -96,6 +101,7 @@ impl Told {
             .or_else(|| newer(&mut self.selection, selection))
             .or_else(|| newer(&mut self.preferences, preferences))
             .or_else(|| newer(&mut self.browsers, browsers))
+            .or_else(|| newer(&mut self.toast, toast))
             .or_else(|| self.pairing(pairing))
             .or_else(|| self.notice.take().map(|text| standing::noticed(&text)))
     }
@@ -243,7 +249,7 @@ mod tests {
         preferences: &str,
         pairing: &Standing,
     ) -> Vec<Value> {
-        let lists = [NO_SELECTION, preferences, LISTED];
+        let lists = [NO_SELECTION, preferences, LISTED, ""];
         let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
         let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
         assert!(messages.len() <= TOLD_MOST, "it is told without end");
@@ -291,6 +297,27 @@ mod tests {
         assert_eq!(all(&mut told, &empty), [Value::Null; 0]);
     }
 
+    /// WTOAST-01: a web view that is to show no toast is told of none after
+    /// its `hello`. From its first on it is told each newest one once, and
+    /// that there is none any more.
+    #[test]
+    fn wtoast_01_a_toast_is_told_once_and_so_is_its_end() {
+        let mut told = Told::default();
+        let shown = shown(0, &[]);
+        let mut tells = |toast: &str| {
+            let lists = [NO_SELECTION, PREFERENCES, LISTED, toast];
+            let mut next = || told.next(&shown, lists, &NO_PAIRING, || SETUP.to_owned());
+            let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+            messages
+        };
+        assert!(!tells("").iter().any(|message| message.contains("toast")));
+        let one = "{\"type\":\"toast\",\"toast\":{\"id\":1}}";
+        for toast in [one, crate::showing::NO_TOAST] {
+            assert_eq!(tells(toast), [toast]);
+            assert!(tells(toast).is_empty(), "it is told once");
+        }
+    }
+
     /// WREV-05 (P15, D15): the list of paired browsers is told once, and
     /// again whenever it is another than the one the web view was told
     /// last, after what the monitor shows and before a `notice`.
@@ -300,7 +327,7 @@ mod tests {
         let shown = shown(0, &[]);
         let pairing = &NO_PAIRING;
         let with = |told: &mut Told, shown: &Arc<Shown>, browsers: &str| {
-            let lists = [NO_SELECTION, PREFERENCES, browsers];
+            let lists = [NO_SELECTION, PREFERENCES, browsers, ""];
             let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
             let messages: Vec<String> = (0..=TOLD_MOST).map_while(|_| next()).collect();
             assert!(messages.len() <= TOLD_MOST, "it is told without end");

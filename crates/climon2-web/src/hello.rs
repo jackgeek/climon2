@@ -4,6 +4,7 @@
 //! `annotations_set`, `session_delete`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
+//! `toast_shown`, `toast_blocked`, `toast_dismissed`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
 //! that is not exactly what the protocol says of its fields, is a protocol
 //! violation.
@@ -80,6 +81,20 @@ pub(crate) enum Message {
         offer: Offered,
     },
     PreferenceSet(PreferenceSet),
+    /// The web view shows the toast with the number `toast` in full.
+    ToastShown {
+        toast: u64,
+    },
+    /// The web view has no clear spot for the toast with the number
+    /// `toast`.
+    ToastBlocked {
+        toast: u64,
+    },
+    /// The user of the web view dismissed the toast with the number
+    /// `toast`.
+    ToastDismissed {
+        toast: u64,
+    },
     /// A request to start pairing another browser, for `address`.
     PairingStart {
         id: u64,
@@ -319,6 +334,7 @@ impl Report {
             presence: self.presence.said().min(self.most()),
             focused: self.focused && self.visible,
             size: self.size.as_ref().map(|size| (size.columns, size.rows)),
+            visible: self.visible,
         }
     }
 
