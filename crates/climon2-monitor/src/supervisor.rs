@@ -3732,7 +3732,7 @@ mod tests {
         }
 
         /// Shuts down and waits for what that proved.
-        fn stop(&mut self) -> shutdown::Report {
+        pub(crate) fn stop(&mut self) -> shutdown::Report {
             self.shut_down();
             crate::give_up::wait_for("the supervisor to finish", || self.report())
         }

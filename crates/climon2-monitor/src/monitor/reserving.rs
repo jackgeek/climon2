@@ -49,7 +49,8 @@ mod tests {
     use super::Short;
 
     /// Two sessions that printed 2,500 rows each, three chunks of history:
-    /// Alpha's connection was lost, and Beta is connected.
+    /// Alpha's connection was lost, and Beta is connected. The supervisor's
+    /// thread is over, so that what it reserves changes no more.
     fn printed() -> (Two, [SessionAt; 2]) {
         let mut two = two(Returning::Retake);
         let ids = two.showing();
@@ -59,6 +60,7 @@ mod tests {
         }
         two.monitor
             .report(&ids[0], ClientEvent::Ended, AT, &two.views);
+        two.monitor.supervisor.stop();
         (two, ids)
     }
 
