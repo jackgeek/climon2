@@ -16,6 +16,7 @@ import { type KeyboardLock, fullScreen } from "./full-screen";
 import { cue, fault, type Facts, header, strip } from "./header";
 import { Items } from "./items";
 import { KeyRow } from "./key-row";
+import { KeysPanel } from "./keys-panel";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
 import { draw as drawSlot } from "./links-slot";
@@ -24,6 +25,7 @@ import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages"
 import { PalettePanel } from "./palette-panel";
 import type { Panel } from "./panels";
 import { isMac } from "./pointer";
+import type { Change } from "./rebinding";
 import { slot, trouble } from "./relays";
 import { type Does, type Place as Keyboard, Router } from "./router";
 import type { Mode } from "./routing";
@@ -56,6 +58,8 @@ export type Page = Composing & Copying & {
   acknowledge(session: string): void;
   /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
   remove(session: string, offer: string): number;
+  /** The user changes the keys of the commands: the request's number. */
+  rebinds(this: void, change: Change): number;
   /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
   unpair(): void;
   /** Tells the user `text`, over the session. */
@@ -143,6 +147,14 @@ export class View {
     this.choices.choose("key_row", row);
     this.draw();
   }, this.heard.signal);
+  private readonly keys = new KeysPanel(
+    {
+      changes: (change) => (this.page.thrown() ? undefined : this.page.rebinds(change)),
+      changed: () => this.draw(),
+    },
+    isMac(navigator.platform),
+    this.heard.signal,
+  );
   private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
@@ -150,6 +162,7 @@ export class View {
   /** What the page does for each command that can run (commands.ts), on what it is run on. */
   private readonly commands: Record<string, ((aim: Aim) => void) | undefined> = {
     palette: () => this.opens("commands"),
+    "keys.list": () => this.opens("keys"),
     "sessions.focus": () => this.browses(),
     "sessions.large": () => this.opens("sessions"),
     "sessions.collapse": () => this.collapses(),
@@ -231,6 +244,7 @@ export class View {
   renewed(): void {
     const { layout } = this;
     this.deletion.renews();
+    this.keys.renews();
     // The bar goes, and cannot keep the keyboard.
     if (element("lost").contains(document.activeElement)) {
       this.moved(layout.panel ? "panel" : layout.home);
@@ -318,6 +332,7 @@ export class View {
    */
   answered(result: Result): string | undefined {
     this.take.answered(result.id);
+    this.keys.answered(result);
     this.draw();
     return this.deletion.answered(result);
   }
@@ -403,6 +418,11 @@ export class View {
       this.moved(this.told.pairing ? layout.open("pair", this.spot) : layout.close());
       return;
     }
+    this.keys.draw(panels.open.includes("keys"), this.told.bindings, layout.touch);
+    if (this.keys.asks !== panels.has("rebind")) {
+      this.moved(this.keys.asks ? layout.open("rebind", this.spot) : layout.close());
+      return;
+    }
     element("view").hidden = false;
     element("view").classList.remove("empty");
     element("view").classList.toggle("phone", !wide);
@@ -451,6 +471,7 @@ export class View {
     } else {
       this.list.close();
       this.palette.close();
+      this.keys.close();
     }
     if (panels.open.includes("commands")) {
       this.palette.draw(commands(this.told.bindings));
@@ -551,6 +572,9 @@ export class View {
   private closes(): void {
     if (this.layout.panel === "pair") {
       this.page.unpair();
+    }
+    if (this.layout.panel === "rebind") {
+      this.keys.cancels();
     }
     const browsed = this.layout.panel === "sessions";
     const place = this.layout.close();
@@ -690,7 +714,9 @@ export class View {
     for (const way of ["open-list", "strip-sessions", "key-sessions"]) {
       element(way).addEventListener("click", () => this.opens("sessions"), { signal });
     }
-    element("commands").addEventListener("click", () => this.opens("commands"), { signal });
+    for (const panel of ["commands", "keys"] as const) {
+      element(panel).addEventListener("click", () => this.opens(panel), { signal });
+    }
     for (const row of ["header-items", "strip-items"]) {
       element(row).addEventListener(
         "click",
@@ -702,7 +728,9 @@ export class View {
         { signal },
       );
     }
-    element("pair-cancel").addEventListener("click", () => this.closes(), { signal });
+    for (const cancel of ["pair-cancel", "rebind-cancel"]) {
+      element(cancel).addEventListener("click", () => this.closes(), { signal });
+    }
     for (const way of ["settings", "key-settings"]) {
       element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
     }
@@ -726,6 +754,9 @@ export class View {
   /** A key was pressed, on a keyboard or by the key row. Whether that is used up. A key of the row is the session's wherever the keyboard is, but in the sidebar. */
   private pressed(event: KeyboardEvent): boolean {
     const { keyRow, keyboard } = this;
+    if (this.layout.panel === "keys" && this.keys.captures(event)) {
+      return true;
+    }
     const made = keyRow.made(event);
     if (!made && keyboard === "session" && keyRow.joins(event)) {
       return true;
@@ -819,7 +850,7 @@ export class View {
     if (panel === "sessions" || panel === "keys") {
       this.turns("commands");
       this.sheet.enter("commands", this.layout.touch);
-    } else if (!["commands", "delete", "pair"].includes(panel)) {
+    } else if (!["commands", "delete", "rebind", "pair"].includes(panel)) {
       this.closes();
       this.opens("commands");
     }
@@ -882,6 +913,7 @@ export class View {
       this.draw();
       this.list.open(this.rows, this.told.selection?.session ?? null);
       this.palette.open();
+      this.keys.open();
     }
     this.moved(place);
   }

@@ -86,3 +86,14 @@ export function ranked<Command extends { id: string; name: string }>(
   found.sort((one, other) => other.score - one.score || run(one.command) - run(other.command));
   return found.map(({ command, letters }) => ({ command, letters }));
 }
+
+/** The entries of `ranked`, as they were run in `recent`, with those of a group together. The groups are in the order of `commands`. */
+export function grouped<Command extends { id: string; name: string; group: string }>(
+  query: string,
+  commands: readonly Command[],
+  recent: readonly string[],
+): Ranked<Command>[] {
+  const groups = commands.map(({ group }) => group);
+  const at = ({ command }: Ranked<Command>) => groups.indexOf(command.group);
+  return ranked(query, commands, recent).sort((one, other) => at(one) - at(other));
+}

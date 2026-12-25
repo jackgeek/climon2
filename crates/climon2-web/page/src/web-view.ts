@@ -59,6 +59,7 @@ import { NotificationsPanel } from "./notifications-panel";
 import { MORE } from "./notified";
 import { PasskeysPanel } from "./passkeys-panel";
 import { Pasting } from "./pasting";
+import type { Change } from "./rebinding";
 import { Reports, reported, room, tooSmall } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
@@ -411,6 +412,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     acknowledge: (session: string) => void (link as Link).requests.make("session_acknowledge", { session }),
     remove: (session: string, offer: string) =>
       (link as Link).requests.make("session_delete", { session, offer }),
+    rebinds: ([type, fields]: Change) => (link as Link).requests.make(type, fields),
     unpair() {
       told.pairing = false;
       if (!thrown()) {

@@ -284,6 +284,8 @@ test("WSEL-10: in every state the keyboard reaches the session list and the stat
 const MESSAGES = [
   "ack",
   "acted",
+  "binding_remove",
+  "binding_reset",
   "browser_rename",
   "browser_revoke",
   "browser_mute",

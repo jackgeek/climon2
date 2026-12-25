@@ -1,0 +1,213 @@
+/* The key bindings screen and its confirmation. The search and the buttons
+   stay where they are while the list between them scrolls. */
+#pane-keys:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* It has four columns, for which the other dialogs are too narrow. */
+#view:not(.phone) > #list:has(#pane-keys:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  width: min(820px, 92%);
+}
+
+#keys-search {
+  flex: none;
+  margin: 12px 12px 0;
+  padding: 7px 10px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: inherit;
+}
+
+#keys-search::placeholder {
+  color: #9ba1ae;
+  opacity: 1;
+}
+
+#keys-search:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+/* It has a place of its own, so that the commands stay where they are. */
+#keys-said {
+  flex: none;
+  min-height: 20px;
+  margin: 4px 22px;
+  color: #e5c07b;
+}
+
+#keys-notice {
+  flex: none;
+  margin: 0 22px 4px;
+  overflow-wrap: anywhere;
+}
+
+#keys-notice:empty {
+  display: none;
+}
+
+#keys-heads,
+#keys-rows .bound {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) minmax(0, 3fr) minmax(0, 1.4fr);
+  gap: 4px 16px;
+  align-items: center;
+  padding: 4px 22px;
+}
+
+#keys-heads {
+  flex: none;
+  color: #a9aebb;
+}
+
+#keys-rows {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+
+/* The list gives way to a notice, down to two commands, and then the screen scrolls. */
+#view:not(.phone) #keys-rows {
+  flex: 0 1 400px;
+  min-height: 72px;
+}
+
+#keys-rows:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -2px;
+}
+
+#keys-rows .group {
+  padding: 10px 22px 2px;
+  color: #a9aebb;
+  font-weight: 600;
+}
+
+#keys-rows .bound {
+  min-height: 32px;
+  cursor: pointer;
+}
+
+#keys-rows .bound:hover {
+  background: #262a33;
+}
+
+#keys-rows [aria-selected="true"],
+#keys-rows [aria-selected="true"]:hover {
+  background: #343b4a;
+}
+
+#keys-rows .source {
+  color: #a9aebb;
+}
+
+#keys-rows mark {
+  background: none;
+  color: #e5c07b;
+  font-weight: 700;
+}
+
+/* Two lines, which the most that is said of a command needs. */
+#keys-details {
+  flex: none;
+  min-height: 2.7em;
+  margin: 8px 22px;
+}
+
+#pane-keys .acts {
+  flex: none;
+  padding: 0 22px 12px;
+}
+
+#pane-keys .acts[hidden] {
+  display: none;
+}
+
+#keys-touch,
+#keys-about {
+  flex: none;
+  margin: 0 22px 12px;
+  color: #a9aebb;
+}
+
+#keys-about p {
+  margin: 0;
+}
+
+#rebind-asks {
+  margin: 0;
+  padding: 12px 16px 0;
+  overflow-wrap: anywhere;
+}
+
+/* In the phone layout the search is at the bottom, within reach of the thumb.
+   With an on-screen keyboard some commands stay in sight over it, and the rest
+   of the screen scrolls. A command has a line for each of its columns that
+   says which it is. */
+.phone #pane-keys {
+  flex: 1;
+}
+
+.phone #keys-rows {
+  flex: 1 0 120px;
+  overscroll-behavior: contain;
+}
+
+.phone #keys-heads {
+  display: none;
+}
+
+.phone #keys-rows .bound {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  min-height: 48px;
+  padding: 6px 16px;
+}
+
+.phone #keys-rows .source {
+  grid-area: 1 / 2;
+}
+
+.phone #keys-rows :is(.direct, .prefixed) {
+  grid-column: 1 / -1;
+}
+
+.phone #keys-rows .direct:not(:empty)::before {
+  color: #a9aebb;
+  content: "Direct: ";
+}
+
+.phone #keys-rows .prefixed:not(:empty)::before {
+  color: #a9aebb;
+  content: "Prefixed: ";
+}
+
+.phone #keys-said {
+  order: 1;
+}
+
+/* A phone zooms in on a field whose text is smaller than this. */
+.phone #keys-search {
+  position: sticky;
+  bottom: 12px;
+  order: 2;
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  /* What scrolls under it is not seen beside it. */
+  box-shadow: 0 0 0 12px #1c1f26;
+  font-size: 16px;
+}
+
+.phone #rebind-title {
+  padding-left: 12px;
+}

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Command } from "../src/commands";
 import { Palette } from "../src/palette";
+import { ranked } from "../src/ranking";
 
 const COMMANDS = ["Next", "Quit", "Text"].map(
   (name): Command => ({ id: name.toLowerCase(), name, session: null, scope: "everywhere", keys: [] }),
@@ -64,4 +65,22 @@ test("it lists nothing before it is told a command", () => {
   expect([list.listed, list.highlighted]).toEqual([[], undefined]);
   list.search("");
   expect(list.listed).toEqual([]);
+});
+
+test("the highlight goes to a command that is listed, and stays for another", () => {
+  const list = palette();
+  list.point("text");
+  expect(list.highlighted?.id).toBe("text");
+  for (const id of ["none", undefined]) {
+    list.point(id);
+    expect(list.highlighted?.id).toBe("text");
+  }
+  list.point("next");
+  expect(list.highlighted?.id).toBe("next");
+});
+
+test("another order of the entries can be given", () => {
+  const list = new Palette(["quit"], (query, commands, recent) => ranked(query, [...commands].reverse(), recent));
+  list.told(COMMANDS);
+  expect(listed(list)).toEqual(["quit", "text", "next"]);
 });

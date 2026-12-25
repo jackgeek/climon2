@@ -104,10 +104,10 @@ test("WUI-01: the other tabs stay open across the threshold too, and the session
   await resizeWindow(page, WIDE_FROM - 1, 600);
   await page.keyboard.press("Control+s");
   await page.keyboard.type("al");
-  // The tab that had the keyboard is gone in the wide layout. What a panel gives it to has it then, and keeps it.
+  // The tab that had the keyboard is gone in the wide layout. The panel's search has it then, and keeps it.
   for (const [{ name, shows }, focused] of [
     [PANELS[1], "#palette-search"],
-    [PANELS[2], "#close-list"],
+    [PANELS[2], "#keys-search"],
   ] as const) {
     await page.getByRole("tab", { name }).click();
     await resizeWindow(page, WIDE_FROM, 600);

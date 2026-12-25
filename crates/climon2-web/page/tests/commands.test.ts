@@ -4,7 +4,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { type Aim, type Command, type Now, commands, hint, spelled, unable } from "../src/commands";
-import type { Bindings } from "../src/messages";
 
 type Named = Pick<Command, "id" | "name" | "session">;
 const file: { commands: Named[] } = JSON.parse(readFileSync(`${import.meta.dir}/key-and-search-cases.json`, "utf8"));
@@ -43,7 +42,7 @@ test("the commands of later tickets say that they are not there yet, and no othe
   const later = ALL.filter(({ id }) => why(id) !== undefined);
   expect(later.map(({ id }) => id)).toEqual([
     ...["attention.jump", "clipboard.copy", "selection.copy", "session.snapshot", "session.annotations"],
-    ...["session.rename", "session.colour", "session.note", "session.revert_field", "bell.toggle", "keys.list"],
+    ...["session.rename", "session.colour", "session.note", "session.revert_field", "bell.toggle"],
     ...["links.open", "links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
     "web.screen_reader",
   ]);
@@ -115,7 +114,7 @@ test("a key is named as it is pressed in the mode", () => {
 });
 
 test("the hint names the first key of the palette, if it has one", () => {
-  const told = (...commands: Command[]): Bindings => ({ type: "bindings", prefix: "Ctrl+5", take_control: "T", commands, notice: null });
+  const told = (...commands: Command[]) => ({ prefix: "Ctrl+5", commands });
   const exit = bound("exit", ["X"]);
   expect(hint(told(exit, bound("palette", ["Ctrl+P", "P"])), "direct")).toBe("Ctrl+P: Commands");
   expect(hint(told(bound("palette", ["Ctrl+P"])), "prefixed")).toBe("Ctrl+5 then Ctrl+P: Commands");

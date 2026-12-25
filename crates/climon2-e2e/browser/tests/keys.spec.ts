@@ -116,6 +116,11 @@ function does(page: Page, press: (id: string) => Promise<void>): Record<string, 
       await page.keyboard.press("Escape");
       await keyboard(page, "#terminal");
     },
+    "keys.list": async () => {
+      await expect(page.getByRole("combobox", { name: "Search commands" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await keyboard(page, "#terminal");
+    },
     "sessions.next": () => chosen("2"),
     "sessions.previous": () => chosen("0"),
     "drawers.toggle": async () => {

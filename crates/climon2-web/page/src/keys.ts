@@ -191,6 +191,17 @@ export function named(press: Key, mac: boolean): string | undefined {
 }
 
 /**
+ * What the key of `press` is called where one that the library has no name
+ * for is to be called something too: its modifiers and the browser's name,
+ * as in `Ctrl+Shift+Home`. The library then says why it is no command's.
+ */
+export function spoken(press: Press & Key, mac: boolean): string {
+  const { key } = press;
+  const raw = LETTER.test(key) ? key.toUpperCase() : (NAMED[key] ?? key);
+  return named(press, mac) ?? [...modifiers(press), raw === " " ? "Space" : raw].join("+");
+}
+
+/**
  * What a terminal sends for the key of `press`, named `name`, where no
  * terminal reads the key itself. Nothing for a key that has no bytes of its
  * own, such as `Ctrl+Shift+T`.

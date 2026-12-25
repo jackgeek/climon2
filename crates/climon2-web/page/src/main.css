@@ -11,6 +11,7 @@
 @import "./rows.css";
 @import "./panels.css";
 @import "./palette.css";
+@import "./keys-panel.css";
 @import "./phone.css";
 @import "./key-row.css";
 @import "./row-editor.css";
@@ -650,16 +651,6 @@ body {
 
 #said:empty {
   display: none;
-}
-
-/* What stands for a panel that is still to come. */
-.later {
-  padding: 16px;
-  color: #a9aebb;
-}
-
-.later p {
-  margin: 0;
 }
 
 #pane-sessions {

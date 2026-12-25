@@ -26,7 +26,7 @@ export type Around = {
 };
 
 /** `name` with the letters at the places `letters` marked. */
-function marked(name: string, letters: readonly number[]): Node[] {
+export function marked(name: string, letters: readonly number[]): Node[] {
   return [...name].map((letter, at) => {
     if (!letters.includes(at)) {
       return document.createTextNode(letter);

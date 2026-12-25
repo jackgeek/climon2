@@ -17,7 +17,8 @@
 // calls `Around.close`, and `FIRST` names what gets the keyboard as it opens.
 // What a panel holds is its own file's, as the sessions list is
 // large-list.ts's, the palette palette-panel.ts's, the composer
-// compose-panel.ts's, the copy panel copy-panel.ts's, the confirmation of a
+// compose-panel.ts's, the key bindings and their confirmation
+// keys-panel.ts's, the copy panel copy-panel.ts's, the confirmation of a
 // Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
@@ -40,6 +41,7 @@ const DIALOGS: Record<Panel, string> = {
   compose: "compose-panel",
   copy: "copy-panel",
   delete: "delete-panel",
+  rebind: "rebind-panel",
   pair: "pair-panel",
 };
 
@@ -54,6 +56,7 @@ const FIRST: Partial<Record<Panel, string>> = {
   compose: "compose-text",
   copy: "copy-text",
   delete: "delete-cancel",
+  rebind: "rebind-cancel",
   pair: "pair-cancel",
 };
 
@@ -61,6 +64,7 @@ const FIRST: Partial<Record<Panel, string>> = {
 const SEARCHED: Partial<Record<Panel, { field: string; rows: string }>> = {
   sessions: { field: "search", rows: "list-rows" },
   commands: { field: "palette-search", rows: "palette-rows" },
+  keys: { field: "keys-search", rows: "keys-rows" },
 };
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
