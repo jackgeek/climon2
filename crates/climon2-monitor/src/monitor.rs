@@ -441,8 +441,7 @@ impl Monitor {
         match choice {
             Choice::Jump => self.jump(holder, now, consumer),
             Choice::Delete(id) => self.delete(&id),
-            Choice::Copy => self.copy(holder, now, consumer),
-            Choice::Select(_) | Choice::Return(_) | Choice::Reopen(_) => {}
+            _ => self.copy(holder, now, consumer),
         }
     }
 
