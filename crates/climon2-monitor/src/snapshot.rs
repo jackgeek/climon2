@@ -68,11 +68,12 @@ impl Snapshot {
     /// A snapshot of `lines` that no monitor took, for a consumer's tests.
     #[cfg(feature = "test-hooks")]
     pub fn holding(lines: Vec<Line>, left_out: bool) -> Self {
+        let bytes = lines.iter().map(Line::bytes).sum();
         Self {
             lines,
             left_out,
-            bytes: 0,
-            held: Held::default(),
+            bytes,
+            held: Held(Arc::new(bytes.into())),
         }
     }
 
