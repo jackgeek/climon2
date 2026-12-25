@@ -586,7 +586,7 @@ that opens from the bottom.
 ### Whether it runs
 
 `c2 web status`, or `c2 w s`, says whether the web monitor of the climon2
-home runs, where, and how full it is:
+home runs, where, how notifications stand, and how full it is:
 
 ```console
 $ c2 web status
@@ -596,6 +596,7 @@ port: 7280
   https://web.example.com
       treat as readable by a third party · not known who can reach it
 transport: none
+notifications: on in 1 browser
 2 of 16 web views · 1 of 32 paired browsers
 ```
 
@@ -605,6 +606,35 @@ neither for an address that you listed yourself; see
 [Addresses and transports](#addresses-and-transports). The last line counts
 the web views that are open and the [paired browsers](#pairing-a-browser),
 each against the most there can be. The time is the computer's local time.
+
+The line `notifications:` says in how many paired browsers notifications are
+on, or `not offered` with the reason, such as the setting
+`web.notifications.enabled` being off. The web monitor sends notifications
+only to the push services of Apple, Google, Microsoft and Mozilla and to the
+hosts that you list by their exact names in
+`web.notifications.extra_push_hosts`. When a browser's push service is at
+any other host, that browser cannot turn notifications on, and the browser
+is told only that it did not work. The status names the host:
+
+```console
+notifications: on in 1 browser
+  browser 5f2c91ab: not working, its push host push.example.net is not known
+  browser 0d3e77c4: not turned on, its push host push.example.org is not known
+  To allow a push host, add it to web.notifications.extra_push_hosts and start c2 web again.
+```
+
+- `not turned on` names a host that was refused when the browser tried.
+  Nothing was stored and nothing was sent there. The web monitor remembers
+  the last 8 such hosts until it stops.
+- `not working` names a browser that turned notifications on while its host
+  was listed. The host is listed no more, so the browser is sent nothing.
+  Its subscription is kept, and works again once you list the host and
+  start `c2 web` again.
+
+Only list a host that you know to be the push service of a browser you use:
+the web monitor will send notifications to it. An address that is not an
+`https` address of a host name with no port can never be allowed, and only
+the output of `c2 web` says that one was refused.
 
 With no web monitor running it prints `not running`. A script can go by the
 exit status alone:
@@ -634,6 +664,14 @@ lines:
     {"address": "http://localhost:7280", "reach": null, "reads": null, "transport": null},
     {"address": "https://web.example.com", "reach": null, "reads": null, "transport": null}
   ],
+  "notifications": {
+    "not_working": [],
+    "offered": true,
+    "on": 1,
+    "refused": [],
+    "setting": "web.notifications.extra_push_hosts",
+    "why": null
+  },
   "paired_browsers": 1,
   "paired_browsers_most": 32,
   "pid": 41873,
@@ -648,11 +686,11 @@ lines:
 
 `since` is in seconds since the Unix epoch. A null says that something is
 not known: `paired_browsers` is null when the list of them cannot be read.
+`not_working` and `refused` hold a browser ID and a host name for each line
+shown above.
 
 The command only asks. It starts, stops and changes nothing, and it reads no
-setting, so it answers with a `config.toml` that has a mistake too. It does
-not say yet whether notifications are on
-([#1420](https://github.com/jackgeek/climon2/issues/1420)).
+setting, so it answers with a `config.toml` that has a mistake too.
 
 ### Addresses and transports
 

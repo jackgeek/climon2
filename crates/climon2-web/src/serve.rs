@@ -383,7 +383,10 @@ fn announced(hall: &mut Hall<'_>, now: Now, records: &mut Records) {
 fn told_status(hall: &mut Hall<'_>, now: Now) {
     if hall.control.asks(Asked::Status) {
         let paired = browsers::count(hall.folder, hall.life, now.wall).ok();
-        let status = hall.facts.message(hall.views.seated(), paired);
+        let notifications = hall.notifications.working();
+        let status = hall
+            .facts
+            .message(hall.views.seated(), paired, notifications);
         hall.control.answer(Asked::Status, &status);
     }
 }
@@ -1565,16 +1568,17 @@ pub(crate) mod tests {
             let lines = BufReader::new(command).lines();
             lines.map(Result::unwrap).last().unwrap()
         };
-        assert_eq!(told(START), facts.message(0, Some(0)));
+        let none = || Subscribers::none("not in this test").working();
+        assert_eq!(told(START), facts.message(0, Some(0), none()));
         browsers::add(&folder, &browser(BASE_POINT, "Phone"), START.wall).unwrap();
-        assert_eq!(told(START), facts.message(0, Some(1)));
+        assert_eq!(told(START), facts.message(0, Some(1), none()));
         let later = Now {
             wall: Duration::from_secs(30 * 24 * 60 * 60),
             ..START
         };
-        assert_eq!(told(later), facts.message(0, Some(0)));
+        assert_eq!(told(later), facts.message(0, Some(0), none()));
         std::fs::write(folder.join("browsers.json"), "{").unwrap();
-        assert_eq!(told(START), facts.message(0, None));
+        assert_eq!(told(START), facts.message(0, None, none()));
     }
 
     pub(super) const START: Now = Now {

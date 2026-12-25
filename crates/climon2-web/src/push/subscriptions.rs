@@ -167,6 +167,14 @@ pub(crate) mod tests {
         })
     }
 
+    /// The subscription of [`paired`]'s browser at `address`, which is
+    /// sent to `endpoint`.
+    pub(crate) fn subscription_at(address: &str, endpoint: &str) -> Subscription {
+        let mut entry = entry(address);
+        entry["endpoint"] = json!(endpoint);
+        subscription(&entry).expect("a subscription")
+    }
+
     pub(crate) fn file(entries: &[Value]) -> Vec<u8> {
         json!({ "version": 1, "subscriptions": entries })
             .to_string()
@@ -226,7 +234,7 @@ pub(crate) mod tests {
         let (_folder, store) = store();
         let mut hidden = entry("https://c2.example.org");
         hidden["hide_names"] = json!(true);
-        hidden["endpoint"] = json!("https://push.example.net:8443/push/two?a=b");
+        hidden["endpoint"] = json!("https://push.example.net/push/two?a=b");
         let entries = [entry(HERE), hidden];
         store.store(FILE, &file(&entries)).unwrap();
         let held = read(&store).unwrap();

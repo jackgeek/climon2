@@ -75,7 +75,7 @@ export const REFUSED =
 /** The browser made no subscription. */
 const UNSUBSCRIBED = "This browser could not subscribe to notifications.";
 /** The web monitor does not send to the browser's push service. Which host that is, the serving machine says. */
-const HOST = "Notifications cannot be sent to this browser's push service. See the output of c2 web on the serving machine.";
+const HOST = "Notifications cannot be turned on in this browser. Run c2 web status on the serving machine to see why.";
 /** What the page says of a refusal that came with no words. */
 const FAILED = "The web monitor could not do that.";
 

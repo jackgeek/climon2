@@ -638,7 +638,7 @@ the monitor library, a relay or the serving machine.
 | `not_saved` | It applies now but could not be saved; `text` says why. | Bindings, preferences |
 | `no_room` | The web monitor has no memory for it. | `snapshot_take` |
 | `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `pairing_approve`, `passkey_begin`, `passkey_add` |
-| `push_host` | This browser's push service is not allowed. The serving machine names it. | `notifications_on` |
+| `push_host` | Notifications cannot be turned on in this browser. The web view is told no reason; `c2 web status` on the serving machine names the host. | `notifications_on` |
 | `no_copy` | The session has no copy. | `clipboard_pull` |
 | `ended` | The copy went with the session. | `clipboard_pull` |
 | `unreachable` | The session or its link cannot be reached. | `clipboard_pull` |
