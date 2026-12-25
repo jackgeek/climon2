@@ -120,8 +120,7 @@ GitHub's `ubuntu-24.04`, `macos-15` and `windows-2025` machines on 2026-12-25
 | macOS | Nothing | None |
 | Windows | Parts of Microsoft's static C runtime | Two notices, in the file |
 
-This section says what the licences say. It is not legal advice, and
-[some questions](#questions-for-the-owner) are open.
+This section says what the licences say. It is not legal advice.
 
 **Linux.**
 
@@ -210,35 +209,6 @@ and an entry in `index.json`. Then correct the compiler there and this section.
 No check sees a new version of GCC, Xcode or Visual Studio on GitHub's machines,
 because those change without a commit here. Read the maps again before a release
 if one has a new major version.
-
-##### Questions for the owner
-
-These need a decision or a lawyer. No text in the archive settles them.
-
-1. **Do climon2's terms protect Microsoft's code enough?** The terms of
-   [Visual Studio 2026](https://visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/)
-   (1 October 2025) and of the Windows SDK (`sdk_license.rtf` in the SDK) let you
-   distribute their "Distributable Code" if you "require distributors and
-   external end users to agree to terms that protect" it at least as much as
-   theirs do. climon2 comes under the MIT licence, and the installer asks the user to
-   agree to nothing. Both also ask you to indemnify Microsoft, and the SDK's to
-   "display your valid copyright notice on your programs".
-2. **Are `libcmt.lib` and `libvcruntime.lib` Distributable Code?** The
-   [SDK's list](https://learn.microsoft.com/en-us/legal/windows-sdk/redist) names
-   the folder of `libucrt.lib`, for files "built as part of your program".
-   [Visual Studio's list](https://aka.ms/vs/18/redistribution) names the runtime's
-   DLLs and not these two, though Microsoft
-   [documents](https://learn.microsoft.com/en-us/cpp/c-runtime-library/crt-library-features)
-   linking them into programs.
-3. **Whose Visual Studio licence covers the release build?** Both lists are for
-   someone with "a validly licensed copy". The release is built with the Visual
-   Studio Enterprise on GitHub's machine.
-4. **Does the LGPL ask anything of a program that only loads glibc?** Section 5
-   of the [LGPL 2.1](https://sourceware.org/git/?p=glibc.git;a=blob;f=COPYING.LIB;hb=refs/tags/glibc-2.39)
-   says a work that uses the library is, "in isolation", outside the licence, but
-   that linking the two makes an executable that is covered "because it contains
-   portions of the Library". The maps show none beyond the start-up objects
-   above.
 
 ## Installation
 
