@@ -1,4 +1,5 @@
-//! The web monitor's run: its log, its start and how it stops.
+//! The web monitor's run: its log, its start and how it stops, or restarts
+//! in place for an upgrade (`restart`).
 use crate::{
     Error,
     clock::{self, Clock, Now},
@@ -9,8 +10,9 @@ use crate::{
     pair,
     push::{self, Subscribers},
     records::Records,
-    revoke, revoke_all,
-    serve::{self, Doors},
+    remembered::Remembered,
+    restart, revoke, revoke_all,
+    serve::{self, Doors, Ended},
     start::{self, Given, Serving},
     status,
     terminal::Lines,
@@ -23,11 +25,13 @@ use climon2_core::{
 };
 use climon2_platform::{
     descriptor_limit, home,
+    home_lock::Held,
     loopback::{self, Loopback},
     presentation, process,
     terminal::{self, Signals},
+    upgrade::{Restart, Watch},
 };
-use std::{ffi::OsString, io, path::Path};
+use std::{ffi::OsString, io, net::TcpListener, path::Path, time::Duration};
 
 /// Runs a web monitor in the foreground until it is stopped. Arguments
 /// exclude argv[0]: the CLI passes on what `c2 web` was given. Returns the
@@ -95,22 +99,26 @@ fn logged(home: &Path, work: impl FnOnce(Log) -> io::Result<u32>) -> io::Result<
     tracing::dispatcher::with_default(&dispatch, || work(log))
 }
 
-/// Starts, says so, and serves until a signal stops it. The signals are
-/// caught before anything is written to the home, so a web monitor that is
-/// stopped at any moment after that removes its state file. Where it was
-/// started from is checked first: without that it could reach no session.
-/// `replaced` is what the flags put in place of a setting for this run.
+/// Starts, says so, and serves until a signal stops it, or until a new
+/// version is installed, which it restarts into in place and never
+/// returns from (`restart`). The signals are caught before anything is
+/// written to the home, so a web monitor that is stopped at any moment
+/// after that removes its state file. Where it was started from is
+/// checked first: without that it could reach no session. `replaced` is
+/// what the flags put in place of a setting for this run.
 fn web(home: &Path, replaced: &Replaced, log: Log) -> io::Result<u32> {
     let signals = Signals::client()?;
     let mut clock = clock::web_clock();
     let started = clock.now();
     let mut records = Records::since(started, log, printed()?);
+    let environment: Vec<_> = std::env::vars_os().collect();
     let signal = library::executables()
         .and_then(|executables| {
             let begun = Begun {
                 started,
                 signals,
                 replaced,
+                environment: &environment,
             };
             begun.serve(home, executables, clock.as_mut(), &mut records)
         })
@@ -119,17 +127,24 @@ fn web(home: &Path, replaced: &Replaced, log: Log) -> io::Result<u32> {
     Ok(128 + signal)
 }
 
-/// A run that has begun: when it did, the signals that stop it, and what
-/// the flags put in place of a setting.
+/// A run that has begun: when it did, the signals that stop it, what the
+/// flags put in place of a setting, and the environment it was started
+/// in, which says what a web monitor that restarted in place hands it.
 struct Begun<'a> {
     started: Now,
     signals: Signals,
     replaced: &'a Replaced,
+    environment: &'a [(OsString, OsString)],
 }
+
+/// What a web monitor that restarts in place still holds: its listeners
+/// and its home's lock.
+type Sockets = (Vec<TcpListener>, Held);
 
 impl Begun<'_> {
     /// Starts the web monitor of the home `home`, says so, and serves until
-    /// a signal stops it, which it returns.
+    /// a signal stops it, which it returns. A new version that is
+    /// installed is restarted into at once: nothing holds that back.
     fn serve(
         &self,
         home: &Path,
@@ -141,19 +156,49 @@ impl Begun<'_> {
         // No transport plugin can be installed yet: the transport plugin
         // specification brings them (#895).
         let plugins = transport::installed();
+        let (handed, recalled) = restart::handed(self.environment);
         let given = Given {
             replaced: self.replaced,
             plugins: plugins.as_ref(),
+            handed,
         };
         let serving = start::start(home, &listen, self.started.wall, &given)?;
         records.started(self.started, &serving)?;
-        served(serving, monitor(home, executables), |doors| {
+        let mut watch = Watch::watching(Some(&executables), Duration::ZERO);
+        let serve = |doors: Doors<'_>| {
             // What the start says of notifications is said before the
             // first turn, so that a stop cannot come before it.
             records.notifications(self.started, &doors.notifications.lines());
             let stopped = || self.signals.termination_signal();
-            serve::until_stopped(doors, clock, records, stopped)
+            let due = |now: Now| watch.due(now.monotonic, false);
+            serve::until_ended(doors, clock, records, stopped, due)
+        };
+        let monitor = monitor(home, executables, recalled);
+        served(serving, monitor, serve, |restart, sockets, remembered| {
+            self.restarts(&restart, sockets, &remembered)
         })
+    }
+
+    /// Restarts in place into the version `restart` names, handing
+    /// `sockets` over and passing `remembered`, and returns only the
+    /// reason when that fails. A signal that came meanwhile stops the web
+    /// monitor instead: its number.
+    fn restarts(
+        &self,
+        restart: &Restart,
+        sockets: Sockets,
+        remembered: &Remembered,
+    ) -> io::Result<u32> {
+        if let Some(signal) = self.signals.termination_signal() {
+            tracing::info!(signal, "web monitor stopped during its upgrade restart");
+            return Ok(signal);
+        }
+        Err(restart::restarted(
+            restart,
+            self.replaced,
+            sockets,
+            remembered,
+        ))
     }
 }
 
@@ -162,10 +207,12 @@ impl Begun<'_> {
 const CONNECTIONS: usize = 2 * visitors::MOST + control::MOST;
 
 /// What starts the monitor library's thread for the home `home`, once the
-/// web monitor holds its lock.
+/// web monitor holds its lock. `recalled` is what the web monitor that
+/// this one took the place of remembered, if one did.
 fn monitor(
     home: &Path,
     executables: ExecutableHome,
+    recalled: Remembered,
 ) -> impl FnOnce(&Serving) -> io::Result<(Library, Subscribers)> {
     let home = HomeLayout::at(home);
     move |serving| {
@@ -177,7 +224,7 @@ fn monitor(
         let hosts = push::Hosts::with(&notifications.extra_push_hosts);
         let (notifier, subscribers) = push::start(&home.web(), notifications.enabled, hosts)?;
         let board = serving.board().clone();
-        let library = Library::start(home, executables, config, board, notifier)?;
+        let library = Library::start(home, executables, config, (board, recalled), notifier)?;
         Ok((library, subscribers))
     }
 }
@@ -185,13 +232,30 @@ fn monitor(
 /// Serves with `serve` beside the monitor that `monitor` starts, and then
 /// stops that monitor, however serving ended. The signal that stopped the
 /// web monitor, unless its sessions could not all be left.
+///
+/// A web monitor that ended to restart in place gives its place up
+/// instead: its monitor gives every session up and is stopped, and
+/// `restart` is given the listeners, the lock and what the monitor
+/// remembers. `restart` returns only when the web monitor does not
+/// restart after all, and then this run ends as any other does.
 fn served(
     mut serving: Serving,
     monitor: impl FnOnce(&Serving) -> io::Result<(Library, Subscribers)>,
-    serve: impl FnOnce(Doors<'_>) -> io::Result<u32>,
+    serve: impl FnOnce(Doors<'_>) -> io::Result<Ended>,
+    restart: impl FnOnce(Restart, Sockets, Remembered) -> io::Result<u32>,
 ) -> io::Result<u32> {
     let (library, mut subscribers) = monitor(&serving)?;
-    let served = serve(serving.doors(&mut subscribers));
+    let served = match serve(serving.doors(&mut subscribers)) {
+        Ok(Ended::Restarting(into)) => {
+            let sockets = serving.restarts();
+            let (verdict, remembered) = library.restart();
+            // The lock goes with the sockets, before the verdict is
+            // looked at.
+            return judged(restart(into, sockets, remembered), verdict, fail_stop);
+        }
+        Ok(Ended::Stopped(signal)) => Ok(signal),
+        Err(error) => Err(error),
+    };
     let lock = serving.closes();
     let verdict = library.stop();
     // The lock goes first: a fail-stop runs nothing after it.
@@ -262,6 +326,59 @@ mod tests {
         assert_eq!(said(Ok(2), left()), (Err("not left".to_owned()), false));
         let both = "no turn; still runs".to_owned();
         assert_eq!(said(failed(), runs()), (Err(both), true));
+    }
+
+    /// A monitor on the home at `home`, as a run starts it.
+    fn library(home: &Path) -> impl FnOnce(&Serving) -> io::Result<(Library, Subscribers)> {
+        let executables = home.join("executables");
+        std::fs::create_dir_all(&executables).unwrap();
+        let recalled = Remembered::of(vec![("not-listed".to_owned(), 3)]);
+        monitor(home, ExecutableHome::new(&executables).unwrap(), recalled)
+    }
+
+    /// WLIFE-03 (PS9): a web monitor that ends to restart in place gives
+    /// its listeners up still bound and its lock still held, with its
+    /// state file gone, and ends with what the restart came to when it
+    /// did not restart after all. One that a signal stopped restarts
+    /// nothing, and lets the lock go.
+    #[test]
+    fn wlife_03_a_web_monitor_that_restarts_gives_up_its_sockets_and_its_lock() {
+        let home = start::tests::home();
+        let root = std::fs::canonicalize(home.path()).unwrap();
+        let into = || Restart {
+            into: "1.2.3".parse().unwrap(),
+            launcher: "c2".into(),
+        };
+        let serving = start::tests::plain(&root);
+        let address = serving.listeners()[0].local_addr().unwrap();
+        let state = root.join("web/state.json");
+        let ended = served(
+            serving,
+            library(&root),
+            |_| Ok(Ended::Restarting(into())),
+            |restart, (listeners, lock), remembered| {
+                assert_eq!(restart, into());
+                assert_eq!(listeners[0].local_addr().unwrap(), address);
+                std::net::TcpStream::connect(address).expect("the port is open");
+                assert!(!state.exists(), "the state file is gone");
+                let second = start::tests::refused(&root);
+                assert!(second.contains("already running"), "{second}");
+                assert_eq!(remembered, Remembered::default(), "nothing was controlled");
+                drop(lock);
+                Ok(15)
+            },
+        );
+        assert_eq!(ended.unwrap(), 15);
+
+        let serving = start::tests::plain(&root);
+        let never = |_, _, _| panic!("a web monitor that is stopped does not restart");
+        let ended = served(serving, library(&root), |_| Ok(Ended::Stopped(2)), never);
+        assert_eq!(ended.unwrap(), 2);
+        let serving = start::tests::plain(&root);
+        let failed = |_: Doors<'_>| Err(io::Error::other("no turn"));
+        let ended = served(serving, library(&root), failed, never);
+        assert_eq!(ended.unwrap_err().to_string(), "no turn");
+        drop(start::tests::plain(&root));
     }
 
     /// Where climon2 does not serve yet, the run is refused before

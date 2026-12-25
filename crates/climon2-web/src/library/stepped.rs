@@ -41,6 +41,10 @@ pub(super) struct Stepped {
     /// What the relays were at the step before, by which link toasts are
     /// raised.
     pub(super) watch: Watch,
+    /// The control periods that the web monitor before this one
+    /// remembered, each with its session's reference, until that session
+    /// is listed (`restarting`).
+    pub(super) recalled: Vec<(String, u64)>,
 }
 
 impl Stepped {
@@ -52,6 +56,7 @@ impl Stepped {
             now: clock::epoch(),
             toast: Numbered::default(),
             watch: Watch::default(),
+            recalled: Vec::new(),
         }
     }
 
@@ -260,10 +265,13 @@ impl Sessions for Stepped {
     }
 
     /// One step, and the frame after it. A save of a session that is
-    /// listed no longer is over.
+    /// listed no longer is over. A session that is listed by now is
+    /// recalled as the web monitor before this one remembered it
+    /// (`restarting`), before any web view comes to it.
     fn step(&mut self, views: &Viewers<HolderId>) {
         let events = self.monitor.step(&System, views);
         self.hears(events);
+        self.recalls();
         self.links(views);
         let monitor = &self.monitor;
         let listed = || monitor.rows().into_iter().map(|row| row.id).collect();

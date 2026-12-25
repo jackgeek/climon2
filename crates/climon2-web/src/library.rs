@@ -13,6 +13,7 @@ use crate::{
     board::{Board, REASON_MOST, Row, Shown, fitted, within},
     deleting::Offered,
     push::{Notifier, Sighting, Standing},
+    remembered::Remembered,
     showing::Exchange,
 };
 use climon2_core::{
@@ -46,6 +47,7 @@ mod leaving;
 mod links;
 mod opening;
 mod reserving;
+mod restarting;
 mod resuming;
 mod saving;
 mod shared;
@@ -76,18 +78,20 @@ pub(crate) fn descriptors(limits: &Limits, connections: usize) -> u64 {
 pub(crate) struct Library {
     /// Where it finds that the web monitor stops.
     lines: Exchange,
-    thread: JoinHandle<Verdict>,
+    thread: JoinHandle<(Verdict, Remembered)>,
 }
 
 impl Library {
     /// Starts a monitor of the home `home` on a thread of its own, which
     /// puts what it shows on `board`. Client libraries come from
-    /// `executables`, and `config` was read at the start.
+    /// `executables`, and `config` was read at the start. `recalled` is
+    /// what the web monitor remembered that this one took the place of
+    /// (`restarting`): nothing, unless it restarted in place.
     pub(crate) fn start(
         home: HomeLayout,
         executables: ExecutableHome,
         config: &WebConfig,
-        board: Board,
+        (board, recalled): (Board, Remembered),
         notifier: Notifier,
     ) -> io::Result<Self> {
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
@@ -103,7 +107,9 @@ impl Library {
         let views = Viewers::new(config.web().limits.show_bytes as usize);
         let owned = move || {
             let left = Left(board);
-            let step = || owned(Stepped::new(monitor), views, &left.0, notifier, operation);
+            let mut sessions = Stepped::new(monitor);
+            sessions.recalled = recalled.periods();
+            let step = || owned(sessions, views, &left.0, notifier, operation);
             tracing::dispatcher::with_default(&dispatch, step)
         };
         let thread = thread::Builder::new().name("monitor".into()).spawn(owned)?;
@@ -115,8 +121,27 @@ impl Library {
     /// monitor's one deadline. What that proved.
     pub(crate) fn stop(self) -> Verdict {
         self.lines.stops();
-        let joined = self.thread.join();
-        joined.unwrap_or_else(|_| Verdict::FailStop("the monitor's thread failed".to_owned()))
+        self.joined().0
+    }
+
+    /// Stops the monitor of a web monitor that restarts in place, unless
+    /// the loop said so already: every session is given up, and then
+    /// every client leaves its session (`restarting`). What that proved,
+    /// and what the monitor remembers for the web monitor that takes the
+    /// place of this one.
+    pub(crate) fn restart(self) -> (Verdict, Remembered) {
+        self.lines.restarts();
+        self.joined()
+    }
+
+    /// What the thread came to, once it has ended. One that failed proved
+    /// nothing, and remembers nothing.
+    fn joined(self) -> (Verdict, Remembered) {
+        let failed = |_| {
+            let failed = Verdict::FailStop("the monitor's thread failed".to_owned());
+            (failed, Remembered::default())
+        };
+        self.thread.join().unwrap_or_else(failed)
     }
 }
 
@@ -153,14 +178,16 @@ fn inputs(
 
 /// Steps the monitor of `sessions` for `views` until the web monitor
 /// stops, hands over what was given for the sessions (`leaving`) for as
-/// long as one `operation` may take, and shuts the monitor down.
+/// long as one `operation` may take, and shuts the monitor down. A web
+/// monitor that restarts in place gives every session up before that
+/// (`restarting`), and says what its monitor remembers then.
 fn owned(
     mut sessions: Stepped,
     mut views: Viewers<library::HolderId>,
     board: &Board,
     mut notifier: Notifier,
     operation: Duration,
-) -> Verdict {
+) -> (Verdict, Remembered) {
     let mut last = None;
     while !board.lines().stopping() {
         sessions.reads(board.lines().now());
@@ -174,13 +201,17 @@ fn owned(
         System.pause(TICK);
     }
     leaving::hands_over(&mut sessions, &mut views, board.lines(), operation);
+    let mut remembered = Remembered::default();
+    if board.lines().restarting() {
+        remembered = restarting::gives_up(&mut sessions, &views, operation);
+    }
     let mut monitor = sessions.monitor;
     monitor.shut_down();
     while monitor.waiting(library::shutdown_now()).is_some() {
         System.pause(TICK);
         monitor.waited();
     }
-    monitor.left()
+    (monitor.left(), remembered)
 }
 
 /// What one row of the monitor says.
@@ -844,6 +875,14 @@ pub(crate) mod tests {
 
     /// A library on a home of its own, its board, and that home.
     fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+        recalling(prepare, Remembered::default())
+    }
+
+    /// [`started`], told what the web monitor before it remembered.
+    fn recalling(
+        prepare: impl FnOnce(&Path),
+        recalled: Remembered,
+    ) -> (tempfile::TempDir, Board, Library) {
         let (folder, layout, executables) = home(prepare);
         let board = Board::default();
         let config = WebConfig::parse(b"").unwrap();
@@ -851,10 +890,45 @@ pub(crate) mod tests {
             layout,
             executables,
             &config,
-            board.clone(),
+            (board.clone(), recalled),
             Notifier::silent(),
         );
         (folder, board, library.unwrap())
+    }
+
+    /// Waits until the one session of `board`'s monitor is listed.
+    fn listed(board: &Board) {
+        give_up::wait_for("the session to be listed", || {
+            let newest = board.newest();
+            let started = newest.monitor.contains("\"starting\":null");
+            (started && !newest.rows.is_empty()).then_some(())
+        });
+    }
+
+    /// WLIFE-03 (Y9, PS13): a library that is told what the web monitor
+    /// before it remembered tells its monitor, and one that restarts in
+    /// place says what its monitor remembers as it leaves. One that only
+    /// stops gives nothing up, and one whose thread failed remembers
+    /// nothing.
+    #[test]
+    fn wlife_03_a_library_that_restarts_says_what_its_monitor_remembers() {
+        let remembered = || Remembered::of(vec![(LOCAL.to_owned(), 4)]);
+        let (_folder, board, library) = recalling(uncertain, remembered());
+        listed(&board);
+        assert_eq!(library.restart(), (Verdict::Clean, remembered()));
+        assert!(board.lines().restarting() && board.is_left());
+
+        let (_folder, board, library) = recalling(uncertain, remembered());
+        listed(&board);
+        assert_eq!(library.stop(), Verdict::Clean);
+        assert!(!board.lines().restarting());
+
+        let library = Library {
+            lines: Exchange::default(),
+            thread: thread::spawn(|| panic!("the test's own")),
+        };
+        let failed = Verdict::FailStop("the monitor's thread failed".to_owned());
+        assert_eq!(library.restart(), (failed, Remembered::default()));
     }
 
     /// ADR 0011: a thread of its own steps the monitor and puts each new
