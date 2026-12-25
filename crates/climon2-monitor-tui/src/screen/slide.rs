@@ -46,11 +46,6 @@ impl Extent {
         }
     }
 
-    /// Where it is heading.
-    pub(crate) fn to(&self) -> u16 {
-        self.to
-    }
-
     /// The extent the session's size leaves room for.
     pub(crate) fn sized(&self) -> u16 {
         self.sized
@@ -321,10 +316,7 @@ mod tests {
         extent.slide(12, start, SLIDE);
         let frames = [0, 50, 75, 149, 150, 400].map(|at| extent.shown(ms(start, at)));
         assert_eq!(frames, [0, 4, 6, 11, 12, 12]);
-        assert_eq!(
-            (extent.to(), extent.sized(), extent.full(start)),
-            (12, 0, 12)
-        );
+        assert_eq!((extent.to, extent.sized(), extent.full(start)), (12, 0, 12));
         assert!(extent.sliding(ms(start, 149)));
         assert!(!extent.settle(ms(start, 149)));
         assert_eq!(extent.sized(), 0);

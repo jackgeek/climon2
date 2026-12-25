@@ -421,3 +421,40 @@ fn a_refresh_leaves_the_socket_and_its_directory_as_they_were() {
     fs::remove_file(&path).unwrap();
     freshness.refresh(Duration::from_secs(14_400)).unwrap();
 }
+
+/// #2224: Windows discards what a peer had not read yet when the stream
+/// that wrote it is closed with the peer's bytes unread, so a stream may be
+/// closed only once its peer ended. Until then the peer reads all that was
+/// written and then the end, and what it sends is discarded.
+#[test]
+fn a_stream_may_be_closed_only_once_its_peer_ended() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("s");
+    let listener = runtime::bind(&path).unwrap();
+    let connected = || {
+        let peer = runtime::SocketStream::connect(&path).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        stream.write_all(&[7; 100]).unwrap();
+        (stream, peer)
+    };
+    let closable = |stream: &mut runtime::SocketStream| {
+        climon2_test_term::give_up::wait_for("the peer's end", || stream.may_close().then_some(()));
+    };
+
+    let (mut stream, mut peer) = connected();
+    assert!(!stream.may_close(), "a silent peer");
+    peer.write_all(&[1; 10_000]).unwrap();
+    assert!(!stream.may_close(), "a peer that sends");
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).unwrap();
+    assert_eq!(received, [7; 100]);
+    assert!(!stream.may_close(), "a peer that read the end");
+    drop(peer);
+    closable(&mut stream);
+
+    // A peer that goes with bytes unread resets the connection.
+    let (mut stream, peer) = connected();
+    drop(peer);
+    closable(&mut stream);
+}
