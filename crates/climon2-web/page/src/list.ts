@@ -8,6 +8,7 @@
 //
 // A row that is drawn already is changed in place, so that a click or the
 // keyboard focus on it outlives the news about it.
+import { heir } from "./browsing";
 import { circle, edge, pill } from "./colours";
 import type { Row } from "./messages";
 import { type Cell, full } from "./rows";
@@ -24,6 +25,8 @@ export type Choice = {
   lines(row: Row): Cell[][];
   /** What gets the keyboard when the row that has it is gone. */
   refuge: HTMLElement;
+  /** The sessions that the user deleted and that are gone. The row at the place of one gets the keyboard, if that had it. */
+  deleted?: ReadonlySet<string>;
   /** Whether each new row has the button `⋯` beside it. */
   more?: boolean;
 };
@@ -128,12 +131,13 @@ export function optionId(session: string): string {
 /** Makes the list `host` show `rows` and nothing else. */
 export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
   const { selected, highlighted, lines, refuge } = choice;
-  const before = lists.get(host);
+  const before = lists.get(host) ?? new Map<string, Drawn>();
+  const left = held(host, before);
   const drawn = new Map<string, Drawn>();
   for (const row of rows) {
     const { session } = row;
     const texts = lines(row);
-    const shown = before?.get(session) ?? made(host, session, texts, choice);
+    const shown = before.get(session) ?? made(host, session, texts, choice);
     filled(shown.cells, texts, row);
     circled(shown.button, row);
     shown.button.setAttribute("aria-current", `${session === selected}`);
@@ -144,6 +148,15 @@ export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
   }
   lists.set(host, drawn);
   placed(host, [...drawn.values()].map(({ item }) => item), refuge);
+  if (left !== undefined && choice.deleted?.has(left)) {
+    enter(host, heir([...before.keys()], [...drawn.keys()], left));
+  }
+}
+
+/** The session of the row of `host` that has the keyboard, if one of the `drawn` ones has it. */
+function held(host: HTMLElement, drawn: Map<string, Drawn>): string | undefined {
+  const { activeElement } = host.ownerDocument;
+  return [...drawn].find(([, { button }]) => button === activeElement)?.[0];
 }
 
 /** Gives the keyboard to the row of `session` in the list `host`, if it has one. */

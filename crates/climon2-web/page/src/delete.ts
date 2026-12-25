@@ -66,8 +66,10 @@ function offers(row: Row | undefined): row is Row {
 export class Deletion {
   /** The row that the open confirmation is for, as it was when that opened. */
   private row: Row | undefined;
-  /** The requests that the web monitor has not answered. */
-  private readonly waiting = new Set<number>();
+  /** The session of each request that the web monitor has not answered. */
+  private readonly waiting = new Map<number, string>();
+  /** The sessions that the user deleted and that are listed still, as far as is known. */
+  private readonly confirmed = new Set<string>();
 
   /** `send` asks the web monitor for a Delete of a session, as what was offered, and returns the request's number. */
   constructor(private readonly send: (session: string, offer: string) => number) {}
@@ -97,8 +99,21 @@ export class Deletion {
     const { row } = this;
     this.forgets();
     if (row) {
-      this.waiting.add(this.send(row.session, row.delete));
+      this.waiting.set(this.send(row.session, row.delete), row.session);
+      this.confirmed.add(row.session);
     }
+  }
+
+  /** The sessions that the user deleted and that are gone, now that the sessions are `rows`. Each is told once. */
+  done(rows: readonly Row[]): ReadonlySet<string> {
+    const gone = new Set(this.confirmed);
+    for (const { session } of rows) {
+      gone.delete(session);
+    }
+    for (const session of gone) {
+      this.confirmed.delete(session);
+    }
+    return gone;
   }
 
   /** The confirmation is closed. */
@@ -113,7 +128,12 @@ export class Deletion {
 
   /** The web monitor answered a request. What the user is told, if that was a Delete that it refused. */
   answered({ id, error }: Result): string | undefined {
-    const refused = this.waiting.delete(id) && error;
-    return refused ? (REFUSED[refused.code] ?? "The session was not deleted") : undefined;
+    const session = this.waiting.get(id);
+    this.waiting.delete(id);
+    if (session === undefined || !error) {
+      return undefined;
+    }
+    this.confirmed.delete(session);
+    return REFUSED[error.code] ?? "The session was not deleted";
   }
 }

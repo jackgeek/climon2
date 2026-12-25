@@ -38,6 +38,9 @@ const sidebarRow = (page: Page, session: string) => page.locator(`#sessions butt
 const news = (...rows: object[]) => ({ type: "sessions", rows, gone: [], complete: true });
 const gone = (...names: string[]) => ({ type: "sessions", rows: [], gone: names, complete: true });
 
+/** The highlighted row of the sessions list. */
+const highlighted = (page: Page) => page.locator('#list-rows [aria-selected="true"]');
+
 /** Opens the confirmation of a Delete of `session` on its row of the sidebar. */
 async function deletes(page: Page, session: string): Promise<void> {
   await sidebarRow(page, session).focus();
@@ -93,20 +96,67 @@ for (const layout of LAYOUTS) {
     await expect(search).toBeFocused();
     const once = { type: "session_delete", session: "beta", offer: "terminate" };
     expect(await asked(page, "session_delete")).toEqual([expect.objectContaining(once)]);
-    // It goes from the list. No other row is highlighted in its place, so another Delete asks for nothing.
+    // It goes from the list, and the row before the last one is highlighted in its place. Another Delete is for that one.
     await search.fill("");
     await page.keyboard.press("ArrowDown");
     await tell(page, [news(beta(PENDING))]);
     await tell(page, [gone("beta")]);
     await expect(page.locator("#list-rows li")).toHaveCount(1);
-    await expect(page.locator('#list-rows [aria-selected="true"]')).toHaveCount(0);
+    await expect(highlighted(page)).toHaveAttribute("title", /^alpha\n/);
     await page.keyboard.press("Delete");
-    await expect(confirmation(page)).toBeHidden();
+    await expect(confirmation(page).locator("#delete-label")).toHaveText("alpha");
+    await page.keyboard.press("Escape");
     expect(await asked(page, "session_delete")).toHaveLength(1);
     // Nothing of it chose a session.
     expect(await asked(page, "session_select")).toEqual([]);
   });
 }
+
+/** Rows after `alpha`, in this order. */
+const after = (...names: string[]) => names.map((title, at) => row(title, { title, order: at + 1 }));
+
+for (const layout of LAYOUTS) {
+  test(`#2211: after a Delete the sessions list highlights the neighbour, and after another user's none: ${layout.name} @all`, async ({ page, web }) => {
+    await fed(page, web, beside(...after("beta", "gamma", "delta")));
+    await confirms(page, "beta", layout);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.locator("#search").fill("");
+    await expect(highlighted(page)).toHaveAttribute("title", /^beta\n/);
+    await tell(page, [news(beta(PENDING))]);
+    await expect(highlighted(page)).toHaveAttribute("title", /^beta\n/);
+    // The row that is at its place now.
+    await tell(page, [gone("beta")]);
+    await expect(highlighted(page)).toHaveAttribute("title", /^gamma\n/);
+    await expect(page.getByRole("combobox", { name: "Search sessions" })).toHaveAttribute("aria-activedescendant", "row-gamma");
+    // One that this user did not delete leaves none highlighted.
+    await tell(page, [news(row("gamma", { title: "gamma", order: 2, ...PENDING }))]);
+    await tell(page, [gone("gamma")]);
+    await expect(page.locator("#list-rows li")).toHaveCount(2);
+    await expect(highlighted(page)).toHaveCount(0);
+    expect(await asked(page, "session_select")).toEqual([]);
+  });
+}
+
+test("#2211: after a Delete in the sidebar the keyboard is on the neighbour, by which the next is deleted @all", async ({ page, web }) => {
+  await fed(page, web, beside(...after("beta", "gamma", "delta")));
+  for (const [session, neighbour] of [
+    ["beta", "gamma"],
+    // The last of the list has only one before it.
+    ["delta", "gamma"],
+  ]) {
+    await deletes(page, session);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect(sidebarRow(page, session)).toBeFocused();
+    await tell(page, [gone(session)]);
+    await expect(sidebarRow(page, neighbour)).toBeFocused();
+  }
+  // One that goes by itself leaves the keyboard in the sidebar, on no row.
+  await tell(page, [gone("gamma")]);
+  await expect(page.locator("#sessions")).toBeFocused();
+  expect(await asked(page, "session_select")).toEqual([]);
+});
 
 test("WSEL-11: what is asked for is what the confirmation offered, whatever its session became @all", async ({ page, web }) => {
   await fed(page, web, beside(beta()));

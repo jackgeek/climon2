@@ -300,14 +300,16 @@ export class View {
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
+    const deleted = this.deletion.done(this.rows);
     draw(element("sessions"), this.rows, {
       selected,
+      deleted,
       choose: (session) => this.chosen(session),
       lines,
       refuge: element("sessions"),
     });
     if (panels.has("sessions")) {
-      this.list.told(this.rows, selected, unlisted(this.told));
+      this.list.told(this.rows, selected, unlisted(this.told), deleted);
     } else {
       this.list.close();
     }

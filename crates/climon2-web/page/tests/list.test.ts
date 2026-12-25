@@ -198,6 +198,27 @@ test("news about a row changes it in place, so a click and the focus outlive it"
   expect(page.activeElement).toBeNull();
 });
 
+test("#2211: the keyboard goes from the row of a session that the user deleted to the row at its place", () => {
+  const { page, host, shows, refuge } = list();
+  const deleted = new Set(["2", "3"]);
+  shows([row("1"), row("2"), row("3")]);
+  host.buttons()[1].focus();
+  shows([row("1"), row("4"), row("3")], null, { deleted });
+  expect(page.activeElement).toBe(host.buttons()[1]);
+  // It stays on a row that is there, and what another user deleted leaves it to no row.
+  shows([row("4"), row("3")], null, { deleted });
+  expect(page.activeElement).toBe(host.buttons()[0]);
+  shows([row("3")], null, { deleted });
+  expect(page.activeElement).toBe(refuge);
+  // The keyboard is not brought to a list that has it not, nor to one without rows.
+  shows([row("1")], null, { deleted });
+  expect(page.activeElement).toBe(refuge);
+  shows([row("1"), row("2")]);
+  host.buttons()[1].focus();
+  shows([], null, { deleted });
+  expect(page.activeElement).toBe(refuge);
+});
+
 test("a row is a circle too: its colour, its letter, and what it stands for in full", () => {
   const { host, shows } = list();
   const named = { name: "api", title: "vim", colour: "bright-black" };

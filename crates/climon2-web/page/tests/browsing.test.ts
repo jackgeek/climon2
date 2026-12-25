@@ -3,7 +3,7 @@
 // moves, and while the list changes under them (sessions-drawer.md, "Search"
 // and "Live updates").
 import { expect, test } from "bun:test";
-import { Browsing, beside, step, stepped } from "../src/browsing";
+import { Browsing, beside, heir, step, stepped } from "../src/browsing";
 import { row } from "./row";
 
 /** Rows in the monitor's order, each titled as its session is named. */
@@ -82,6 +82,35 @@ test("no neighbour takes the place of a highlighted row that is gone, until the 
   browsing.search("c");
   browsing.open(rows("a", "c"), null);
   expect(browsing.listed).toHaveLength(2);
+});
+
+test("#2211: a row that the user deleted leaves its place to the row that is there now, else to the one before it", () => {
+  expect(heir(["a", "b", "c"], ["a", "c"], "b")).toBe("c");
+  expect(heir(["a", "b", "c"], ["b", "c"], "a")).toBe("b");
+  expect(heir(["a", "b", "c"], ["a", "b"], "c")).toBe("b");
+  // The place counts, whatever else changed.
+  expect(heir(["a", "b", "c"], ["c", "x", "a"], "b")).toBe("x");
+  expect(heir(["a"], [], "a")).toBeNull();
+});
+
+test("#2211: the neighbour of a session that the user deleted is highlighted, of those that the search finds", () => {
+  const deleted = (browsing: Browsing, session: string, ...left: string[]) => {
+    browsing.told(rows(...left), new Set([session]));
+    return browsing.highlighted;
+  };
+  expect(deleted(opened("b", "a", "b", "c"), "b", "a", "c")).toBe("c");
+  expect(deleted(opened("c", "a", "b", "c"), "c", "a", "b")).toBe("b");
+  // The highlight is on another row, and stays there.
+  expect(deleted(opened("a", "a", "b", "c"), "b", "a", "c")).toBe("a");
+  // Another session than the one that was deleted went.
+  expect(deleted(opened("b", "a", "b", "c"), "x", "a", "c")).toBeNull();
+  const browsing = opened("ba", "ba", "foo", "bb");
+  browsing.search("b");
+  expect(deleted(browsing, "ba", "foo", "bb")).toBe("bb");
+  // With none left the list is as one that opens with none.
+  expect(deleted(browsing, "bb", "foo")).toBeNull();
+  browsing.told(rows("foo", "bz"));
+  expect(browsing.highlighted).toBe("bz");
 });
 
 test("a highlighted row that the search finds no more is gone too", () => {

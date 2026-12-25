@@ -85,11 +85,14 @@ export class LargeList {
     this.shows(true);
   }
 
-  /** The sessions are `rows` now, of which `selected` is selected, and `lacks` says what they lack. */
-  told(rows: Row[], selected: string | null, lacks: string): void {
+  /**
+   * The sessions are `rows` now, of which `selected` is selected, and `lacks`
+   * says what they lack. The user deleted those of `deleted`, which are gone.
+   */
+  told(rows: Row[], selected: string | null, lacks: string, deleted: ReadonlySet<string>): void {
     this.selected = selected;
     this.lacks = lacks;
-    this.browsing.told(rows);
+    this.browsing.told(rows, deleted);
     this.shows();
   }
 
