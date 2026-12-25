@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Facts, header, strip } from "../src/header";
+import { type Facts, fault, header, strip } from "../src/header";
 import type { Selection } from "../src/messages";
 import { row } from "./row";
 
@@ -164,4 +164,17 @@ test("the strip has the mark of the relays whose links are down, and the header'
   expect(header({ ...NOTHING, relays }).links).toBe("");
   expect(strip({ ...NOTHING, relays: relays.slice(1) }).links).toBe("");
   expect(strip({ ...NOTHING, relays: relays.slice(1), unfollowed: true }).links).toBe("○ 0");
+});
+
+test("#2211: what is wrong with a session is told of its own row", () => {
+  const lost: Selection = { ...selection(), session: "1", message: "Connection lost" };
+  expect(fault(row("1"), lost)).toBe("Connection lost");
+  expect(fault(row("2"), lost)).toBeNull();
+  expect(fault(row("1"), undefined)).toBeNull();
+  expect(fault(row("1"), { ...lost, message: null })).toBeNull();
+  // What stands in the session's place says it there.
+  expect(fault(row("1"), { ...lost, view: "history" })).toBeNull();
+  const failed = { delete_error: "Termination refused" };
+  expect(fault(row("1", failed), lost)).toBe("Termination refused");
+  expect(fault(row("2", failed), lost)).toBe("Termination refused");
 });

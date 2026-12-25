@@ -55,7 +55,7 @@ function worded(selection: Selection | undefined): string {
 const INSTEAD = ["placeholder", "too_large", "history", "empty"];
 
 /** What is wrong with the selected session, if something is: first that a Delete of it failed. */
-function wrong({ row, selection }: Facts): string | null | undefined {
+function wrong({ row, selection }: Pick<Facts, "row" | "selection">): string | null | undefined {
   return row?.delete_error ?? told(selection);
 }
 
@@ -67,6 +67,12 @@ function wrong({ row, selection }: Facts): string | null | undefined {
  */
 function told(selection: Selection | undefined): string | null | undefined {
   return INSTEAD.includes(String(selection?.view)) ? null : selection?.message;
+}
+
+/** What is wrong with the session of `row`, as far as the web view knows: of one that is not selected, that a Delete of it failed. */
+export function fault(row: Row, selection: Selection | undefined): string | null {
+  const selected = row.session === selection?.session ? selection : undefined;
+  return wrong({ row, selection: selected }) ?? null;
 }
 
 /** What is wrong with the list, if something is. With no session selected it is said in the place of one (vacant.ts). */

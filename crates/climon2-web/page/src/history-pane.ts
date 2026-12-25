@@ -101,7 +101,7 @@ export class HistoryPane {
   }
 
   /** Shows the last rows of the picture. */
-  private newest(): void {
+  newest(): void {
     const { pane } = this;
     pane?.scrollTo({ top: pane.scrollHeight });
   }

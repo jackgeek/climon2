@@ -6,7 +6,7 @@
 // The web monitor sends one at a time. One that nobody wants any more, for
 // its panel was closed, still comes to its end: its parts are acknowledged
 // and not kept, and the next is asked for after it.
-import type { Part, Result, TextRow } from "./messages";
+import type { Copied, Part, Result, TextRow } from "./messages";
 
 /** A snapshot, or the code of why there is none. */
 export type Taken = { rows: TextRow[]; older: boolean } | { refused: string };
@@ -57,7 +57,8 @@ export class Snapshots {
   }
 
   /** A request was answered. */
-  answered({ id, error, older_omitted }: Result): void {
+  answered(result: Result): void {
+    const { id, error } = result;
     if (this.run?.id !== id) {
       return;
     }
@@ -67,7 +68,7 @@ export class Snapshots {
       this.takes(next);
     } else if (run.rows) {
       const { rows } = run;
-      this.done(error ? { refused: error.code } : { rows, older: older_omitted === true });
+      this.done(error ? { refused: error.code } : { rows, older: (result as Copied).older_omitted });
     }
   }
 }

@@ -33,6 +33,20 @@ test("nothing is told any more once it is cleared", () => {
   expect(line.textContent).toBe("another's");
 });
 
+test("#2211: a line that is true no longer is taken back, and no other", () => {
+  const line = { textContent: "" };
+  let changed = 0;
+  const said = new Said(line, () => (changed += 1));
+  said.say("one");
+  said.unsay(["two", "three"]);
+  expect([line.textContent, changed]).toEqual(["one", 1]);
+  said.unsay(["two", "one"]);
+  expect([line.textContent, changed]).toEqual(["", 2]);
+  // Its time is over with it.
+  jest.advanceTimersByTime(3000);
+  expect(changed).toBe(2);
+});
+
 test("WSEL-07: it says when it comes over the session and when it goes", () => {
   const line = { textContent: "" };
   const told: boolean[] = [];

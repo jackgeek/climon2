@@ -127,8 +127,8 @@ class Viewed {
     expect(this.frames.requests.slice(before)).toEqual(sent);
   }
 
-  /** The sidebar has the keyboard, and the command that opened it closes it, which acknowledges. */
-  async closesTheSidebar(): Promise<void> {
+  /** The sidebar has the keyboard, and the command that opened it shrinks it, which acknowledges. */
+  async shrinksTheSidebar(): Promise<void> {
     const { page, clocks, frames } = this;
     await page.keyboard.press("Control+s");
     await this.gets(UNFOCUSED);
@@ -136,7 +136,7 @@ class Viewed {
     await this.dismisses();
     const [requests, pictures] = [frames.requests.length, frames.shows.length];
     await page.keyboard.press("Control+s");
-    await expect(page.locator("#sidebar")).toBeHidden();
+    await expect(page.locator("#sidebar")).toHaveClass(/collapsed/);
     await settles(page, clocks);
     await expect.poll(() => frames.shows.length).toBe(pictures + 1);
     await this.stands("acknowledged");
@@ -192,8 +192,8 @@ test("WSEL-07: a panel, the sidebar, a hidden tab, scrolling back and a notice e
     await program.writes("\x1b[?1000h\x1b[?1006h");
     await viewed.without(browses, () => page.mouse.click(900, 400), true);
     await program.writes("\x1b[?1000l\x1b[?1006l");
-    // Closing the sidebar gives the session another size, which is drawn before it is viewed.
-    await viewed.closesTheSidebar();
+    // Shrinking the sidebar gives the session another size, which is drawn before it is viewed.
+    await viewed.shrinksTheSidebar();
   });
   for (const not of ["visible", "focused"] as const) {
     await test.step(`not ${not}`, async () => {

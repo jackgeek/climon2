@@ -68,6 +68,11 @@ export class DeletePanel {
     return open && asked !== undefined;
   }
 
+  /** The sessions that the user deleted and that are gone, now that the sessions are `rows`. Each is told once. */
+  done(rows: readonly Row[] | undefined): ReadonlySet<string> {
+    return this.deletion.done(rows);
+  }
+
   /** Another connection is there: no Delete that the one before was asked for is answered any more. */
   renews(): void {
     this.deletion.renews();

@@ -4,7 +4,7 @@
 // view protocol's page of `selection`.
 import { expect, test } from "bun:test";
 import type { Selection } from "../src/messages";
-import { banner, moved } from "../src/retained";
+import { banner, latest, moved } from "../src/retained";
 
 function selection(view: Selection["view"], message: string | null): Selection {
   return { type: "selection", session: "a", view, control: null, message, older_omitted: false };
@@ -18,6 +18,13 @@ test("the banner has the web monitor's words, over history alone", () => {
     expect(banner(selection(view, words))).toBe("");
   }
   expect(banner(undefined)).toBe("");
+});
+
+test("#2211: the way to the newest row says Live over a live session, and End over what was kept", () => {
+  expect(latest(selection("history", null))).toBe("↓ End");
+  for (const view of ["live", "placeholder", "too_large", "empty", "none"] as const) {
+    expect(latest(selection(view, null))).toBe("↓ Live");
+  }
 });
 
 /** What the key `key` does where 10 rows of 250 show, with `held` keys held. */

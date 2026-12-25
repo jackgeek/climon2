@@ -69,6 +69,10 @@ export function slot(relays: Relay[], selected: string | null, notice: boolean):
   return { marks, notice, says: worded(marks, notice) };
 }
 
+/** What says that `down` links are down. Nothing when none is. */
+const broken = (down: number): string[] =>
+  down === 0 ? [] : [`${down} relay ${down === 1 ? "link" : "links"} down`];
+
 /**
  * The one mark of the phone's strip, and what it says in words: how many of
  * `relays` have their link down. There is none while every link is up and
@@ -76,12 +80,6 @@ export function slot(relays: Relay[], selected: string | null, notice: boolean):
  */
 export function trouble(relays: Relay[], notice: boolean): { text: string; says: string } | null {
   const down = relays.filter((relay) => relay.down).length;
-  if (down === 0 && !notice) {
-    return null;
-  }
-  const says = [
-    ...(down > 0 ? [`${down} relay ${down === 1 ? "link" : "links"} down`] : []),
-    ...(notice ? ["Relay changes not followed"] : []),
-  ];
-  return { text: `○ ${down}`, says: says.join(". ") };
+  const says = [...broken(down), ...(notice ? ["Relay changes not followed"] : [])];
+  return says.length === 0 ? null : { text: `○ ${down}`, says: says.join(". ") };
 }

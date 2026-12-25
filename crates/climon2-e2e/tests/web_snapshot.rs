@@ -332,7 +332,7 @@ fn wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows() {
 fn wterm_08_a_snapshot_is_refused_when_there_is_no_room() {
     const ROWS: usize = 9000;
     // As WLIM-02's own test has it (`web_memory.rs`).
-    const LEAST: u64 = 101_933_519;
+    const LEAST: u64 = 101_999_055;
     let package = Package::new();
     let alpha = printing(&package, "Alpha", 1);
     let web = unhurried(

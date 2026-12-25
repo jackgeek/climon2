@@ -2,7 +2,7 @@
 // page's logic: the snapshots of one connection. Each expectation is written
 // from the web view protocol's Parts and its page of `snapshot_take`.
 import { expect, test } from "bun:test";
-import type { Part, Result } from "../src/messages";
+import type { Copied, Part, Result } from "../src/messages";
 import { Requests } from "../src/requests";
 import { Snapshots, type Taken } from "../src/snapshot";
 
@@ -24,7 +24,7 @@ const part = (id: number, number: number, last: boolean): Part => ({
   rows: [row(`${id}.${number}`), row("")],
   last,
 });
-const done = (id: number, older_omitted = false): Result => ({ type: "result", id, error: null, older_omitted });
+const done = (id: number, older_omitted = false): Copied => ({ type: "result", id, error: null, older_omitted });
 const take = (id: number, session: string) => ({ type: "snapshot_take", id, session });
 const ack = (id: number, number: number) => ({ type: "part_ack", id, number });
 

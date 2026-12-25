@@ -80,3 +80,14 @@ test("in the large list a row is one line of four columns", () => {
   ]);
   expect(shown({})).toEqual([[["name", ""], ["title", "bash"], ["machine", ""], ["status", "Idle"]]]);
 });
+
+test("#2211: what is wrong with a session takes the place of its title, on the second of the two lines", () => {
+  const session = row("1", { name: "api", title: "vim", status: "Idle", machine: "laptop" });
+  const [first, second] = lines(session, "Connection lost");
+  expect(first).toEqual(lines(session)[0]);
+  expect(second).toEqual([
+    { kind: "error", text: "Connection lost" },
+    { kind: "machine", text: "laptop" },
+  ]);
+  expect(lines(session, null)).toEqual(lines(session));
+});

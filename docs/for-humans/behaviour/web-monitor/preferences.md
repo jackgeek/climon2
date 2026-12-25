@@ -47,7 +47,7 @@ is the one list of these fields. The table below is generated from it.
 |---|---|---|---|
 | `version` | A whole number, at least 1 | The file counts as missing | A write, which raises it to 1, this release's version, and never lowers it |
 | `key_mode` | `"direct"` or `"prefixed"` | The setting `tui.keys.mode` | The key mode commands |
-| `sidebar` | `"expanded"` or `"collapsed"` or `"closed"` | `"expanded"` | Expanding, collapsing and closing the sidebar |
+| `sidebar` | `"expanded"` or `"collapsed"` or `"closed"` | `"expanded"` | Expanding and collapsing the sidebar |
 | `sidebar_width` | A whole number, 1 to 65535 | 250 | Dragging the sidebar's edge |
 | `annotations_height` | A whole number, 1 to 65535 | 240 | Dragging the annotations drawer's top edge |
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" |
@@ -64,7 +64,9 @@ is the one list of these fields. The table below is generated from it.
 <!-- End of the generated table. -->
 
 - `sidebar` is the list of sessions beside the session in the wide layout.
-  Collapsed, it shows one circle for each session.
+  Collapsed, it shows one circle for each session. Closed, it does not show
+  until the user opens it. The page does not choose `"closed"` any more, and
+  keeps one that was saved.
 - `sidebar_width` and `annotations_height` are in CSS pixels. The page keeps
   each within its layout's limits whenever it draws, so a value that fits one
   window is not lost in a smaller one.

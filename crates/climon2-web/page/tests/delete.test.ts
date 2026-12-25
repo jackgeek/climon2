@@ -98,6 +98,34 @@ test("the user is told why a session was not deleted, once, and of no other requ
   expect(deletion.answered(result(4, "unavailable"))).toBe("The session was not deleted");
 });
 
+test("#2211: a session that the user deleted is told of once, when the rows have it no more", () => {
+  const { deletion } = made();
+  const confirmed = (session: string) => {
+    deletion.opens(row(session));
+    deletion.confirms();
+  };
+  const done = (...left: string[]) => [...deletion.done(left.map((session) => row(session)))];
+  expect(done()).toEqual([]);
+  confirmed("1");
+  confirmed("2");
+  confirmed("3");
+  // It is listed for as long as it is not known to be gone, whatever was answered.
+  deletion.answered(result(1));
+  expect(done("1", "2", "3")).toEqual([]);
+  expect(done("2", "3")).toEqual(["1"]);
+  expect(done("2", "3")).toEqual([]);
+  // One that was refused is not deleted by this user, however it goes.
+  deletion.answered(result(2, "conflict"));
+  expect(done("3")).toEqual([]);
+  // One that was only asked about is not either.
+  deletion.opens(row("4"));
+  expect(done("3", "4")).toEqual([]);
+  // The next connection may be the first to say that it is gone, once it has told any session.
+  deletion.renews();
+  expect([...deletion.done(undefined)]).toEqual([]);
+  expect(done()).toEqual(["3"]);
+});
+
 test("Left and Right go to Cancel and to the other button", () => {
   const key = { keyCode: 0, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
   expect(aimed({ ...key, key: "ArrowLeft" })).toBe("delete-cancel");

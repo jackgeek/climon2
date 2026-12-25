@@ -187,9 +187,13 @@
   border-radius: 0;
 }
 
-/* Words that are longer than the room beside the button take two lines. */
+/* Words that are longer than the room beside the button take two lines. The
+   letters of some fonts are higher than a line: the padding, which takes no
+   room, keeps them from being cut. */
 .phone #lost-says {
   grid-column-end: 4;
+  margin-block: -3px;
+  padding-block: 3px;
   font-size: 13px;
   line-height: 15px;
   white-space: normal;

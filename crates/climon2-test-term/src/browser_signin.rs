@@ -50,6 +50,19 @@ pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"itself\",\
                          \"notification\":null,\"report\":{\"visible\":true,\"focused\":true,\
                          \"presence\":\"covered\",\"size\":null,\"scrolled\":false,\
                          \"highlighted\":null}}";
+
+/// The types of what a web view is told after its `hello`, in this order,
+/// from the web view protocol's page `hello.md`.
+pub const GREETING: [&str; 8] = [
+    "setup",
+    "monitor",
+    "sessions",
+    "relays",
+    "selection",
+    "preferences",
+    "browsers",
+    "pairing",
+];
 /// The `hello` of a page that the user opened, or reloaded by hand. It goes
 /// to the session its paired browser showed last.
 pub const HELLO_BY_HAND: &str = "{\"type\":\"hello\",\"opened\":\"user\",\
