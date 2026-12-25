@@ -25,6 +25,7 @@ function browser(rest: Partial<Browser> = {}): Browser {
     views: 0,
     since: null,
     notifications: false,
+    notifications_working: false,
     notifications_ended: false,
     hide_names: false,
     ...rest,
@@ -81,8 +82,26 @@ test("WREV-05: a card says the name, the browser ID, the pairing date, the last 
     connection: "Not connected",
     paired: "2030-01-01 09:05",
     used: "2030-01-02 18:30",
+    notifications: "Off",
+    notified: false,
     address: "http://localhost:7280",
   });
+});
+
+test("WCMD-04: a card says whether its browser's notifications are on, off or not working, and only one that has them can be turned off", () => {
+  const says = (rest: Partial<Browser>) => {
+    const [{ notifications, notified }] = cards([browser(rest)], OWN);
+    return [notifications, notified];
+  };
+  expect(says({ notifications: true, notifications_working: true })).toEqual(["On", true]);
+  // Its push host is not sent to: they are on in the browser, and nothing arrives.
+  expect(says({ notifications: true, notifications_working: false })).toEqual(["Not working", true]);
+  expect(says({ notifications: false, notifications_working: false })).toEqual(["Off", false]);
+  // What says that they work while they are off is off all the same.
+  expect(says({ notifications: false, notifications_working: true })).toEqual(["Off", false]);
+  // Its push service ended its subscription: they are off until it makes another.
+  expect(says({ notifications: false, notifications_ended: true })).toEqual(["Off", false]);
+  expect(says({ notifications: true, notifications_working: true, hide_names: true })).toEqual(["On", true]);
 });
 
 test("WREV-05: a connected browser says how many web views it has and since when, and is in use now", () => {

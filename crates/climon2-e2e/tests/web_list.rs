@@ -1,7 +1,7 @@
 //! #1356 (spec #1300): the list of paired browsers and renaming one, at
 //! the Web layer: the packaged web monitor, the packaged `c2 web list` and
 //! `c2 web edit` and browser stand-ins, with no browser. The scenarios are
-//! WCMD-04, without its notifications and its revoking, WREV-05 and
+//! WCMD-04, without its revoking and its muting (`web_following.rs`), WREV-05 and
 //! WREV-06 of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is
 //! written here from those rows, from resolutions #236 (item 15), #1132
@@ -11,7 +11,9 @@
 //! to pass.
 //!
 //! What the page shows of the list is the Page layer's, with the Settings
-//! panel. Whether a browser has notifications on is not listed yet.
+//! panel. Nobody turns notifications on here, so they are off in every
+//! list: what the lists say of a browser that has them on is held in
+//! `web_following.rs`.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -131,17 +133,12 @@ fn entry(browser: &Browser, [name, address]: [&str; 2], file: &Value, live: (u64
         "last_used": file.get("used").unwrap_or(&file["paired"]),
         "views": live.0,
         "since": live.1,
+        // Nobody turned notifications on here.
+        "notifications": false,
+        "notifications_working": false,
+        "notifications_ended": false,
+        "hide_names": false,
     })
-}
-
-/// `entry` as a web view is told it: with what the web monitor holds of
-/// the browser's notifications, which nobody turned on here. The command
-/// socket's list does not say it (#1423).
-fn in_view(mut entry: Value) -> Value {
-    entry["notifications"] = json!(false);
-    entry["notifications_ended"] = json!(false);
-    entry["hide_names"] = json!(false);
-    entry
 }
 
 /// The rows of the table that `c2 web list` printed under the header
@@ -167,7 +164,15 @@ fn file_entry_date(entry: &Value) -> u64 {
     entry["paired"].as_u64().expect("a pairing date")
 }
 
-const BROWSERS: [&str; 6] = ["BROWSER", "ID", "STATE", "LAST USED", "PAIRED", "ADDRESS"];
+const BROWSERS: [&str; 7] = [
+    "BROWSER",
+    "ID",
+    "STATE",
+    "LAST USED",
+    "PAIRED",
+    "NOTIFICATIONS",
+    "ADDRESS",
+];
 const PASSKEYS: [&str; 4] = ["PASSKEY", "ID", "ADDED", "LAST USED"];
 
 /// Whether `cell` is a day, as `2026-12-22`.
@@ -208,7 +213,8 @@ fn wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped() {
             "{list}"
         );
         assert!(is_day(&row[3]) && is_day(&row[4]), "{list}");
-        assert_eq!(row[5], quoted, "{list}");
+        assert_eq!(row[5], "off", "{list}");
+        assert_eq!(row[6], quoted, "{list}");
     }
     assert_eq!(rows.len(), 2, "{list}");
     assert!(list.ends_with("\nNo passkey was added.\n"), "{list}");
@@ -385,7 +391,7 @@ fn wrev_05_a_web_view_and_the_command_list_the_same_browsers_live() {
     ];
     let alone = json!({
         "type": "browsers",
-        "browsers": rows.clone().map(in_view),
+        "browsers": rows.clone(),
         "passkeys": [],
     });
     assert_eq!(first, alone);

@@ -1,7 +1,8 @@
 // The list of paired browsers in Settings (WREV-05, WREV-06; resolution
 // #1132, items 4 and 15 to 20; web view protocol, `browsers`): what a card
-// says of each browser, which one is this browser, and what the user is
-// told of an answer to what they asked there. The list is the web
+// says of each browser, which one is this browser, how its notifications
+// stand (resolution #927, item 23), and what the user is told of an answer
+// to what they asked there. The list is the web
 // monitor's, told whole at every change, and says who is connected now and
 // nothing of the past, nor which session a browser shows.
 //
@@ -61,8 +62,20 @@ export type Card = {
   paired: string;
   /** When it was last used. A connected one is in use now. */
   used: string;
+  /** How its notifications stand: on, off, or on and not sent. */
+  notifications: string;
+  /** Whether it has notifications that can be turned off. */
+  notified: boolean;
   address: string;
 };
+
+/** How the notifications of a browser stand, in a word or two. */
+function notifications(browser: Browser): string {
+  if (!browser.notifications) {
+    return "Off";
+  }
+  return browser.notifications_working ? "On" : "Not working";
+}
 
 /** How many web views a browser has, and since when the earliest is connected. */
 function connection({ views, since }: Browser): string {
@@ -89,6 +102,8 @@ export function cards(
       connection: connection(browser),
       paired: when(browser.paired),
       used: views > 0 ? "Now" : when(browser.last_used),
+      notifications: notifications(browser),
+      notified: browser.notifications,
       address,
     };
   });

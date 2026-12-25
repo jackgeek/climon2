@@ -62,8 +62,14 @@ notification through its push service: the
   read. A notification is sent only to a browser that is paired at that
   moment, at the [address](README.md#shared-terms) it was paired at.
 - Only a web view can send this message, and only for itself. Any web view
-  and the serving machine will be able to turn another browser's
+  ([`browser_mute`](browser-mute.md)) and the serving machine
+  (`c2 web edit --notifications off`) can turn another browser's
   notifications off; none can turn them on.
+- The subscription lasts as long as the pairing. When the pairing is
+  revoked, forgotten or ends because it was not used for its days, the web
+  monitor deletes the subscription.
+- A browser that was paired at an address the web monitor is not served at
+  now is sent nothing, and nothing is kept to send it later.
 - **Which hosts are sent to.** A subscription is taken only when the host
   of `endpoint` is a known push host or one the user of the serving machine
   listed by its exact name in `web.notifications.extra_push_hosts`

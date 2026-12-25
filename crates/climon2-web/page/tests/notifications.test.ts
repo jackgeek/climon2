@@ -23,6 +23,7 @@ function browser(rest: Partial<Browser> = {}): Browser {
     views: 1,
     since: 1,
     notifications: false,
+    notifications_working: false,
     notifications_ended: false,
     hide_names: false,
     ...rest,

@@ -40,8 +40,12 @@
 //! the [`queue`] of them all. What became of an event after it was told is
 //! followed ([`past`]), so that one that was dealt with is not tried again.
 //!
-//! **What is not here yet.** What follows a pairing's end comes with its own
-//! ticket.
+//! The notifications follow the pairing (`subscribers/pairing.rs`,
+//! [`commanded`]): the subscription of a pairing that ended is deleted, a
+//! browser whose address is not served is sent nothing, a pairing is told
+//! to the other browsers, and a browser is warned once before its pairing
+//! ends. Any web view and the serving machine turn a browser's
+//! notifications off, and only the browser itself turns them on.
 mod commanded;
 mod composer;
 mod holding;

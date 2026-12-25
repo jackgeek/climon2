@@ -183,6 +183,11 @@ export type Browser = {
   /** Whether its notifications are on. */
   notifications: boolean;
   /**
+   * Whether they are on and are sent: false while its push host is not
+   * among those the serving machine sends to, and while they are off.
+   */
+  notifications_working: boolean;
+  /**
    * Whether they were on and its push service ended the browser's
    * subscription: the browser is to make another. Then they are off.
    */
