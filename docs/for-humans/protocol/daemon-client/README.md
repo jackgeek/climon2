@@ -683,6 +683,12 @@ revision-1 connections, as daemon policy rather than wire values
   gets a gap-free prefix of its records, then the end of the stream.
 - A connection with queued output that accepts none of it for five seconds
   is lost the same way.
+- A connection the daemon is closing, after a
+  [Fatal error](event-fatal-error.md), a rejected first role, an accepted
+  Leave or a Kill's answer, may stay open on Windows until the client closes
+  its end, for at most five seconds after the daemon last wrote to it. It
+  counts toward the 64 until then, and what the client sends is discarded
+  ([#2229](https://github.com/jackgeek/climon2/issues/2229)).
 - A controller that does not confirm [Ready](request-ready.md) within 30
   seconds, plus one second per 4 MiB of its restoration, is lost, an
   unexpected departure.
