@@ -165,12 +165,17 @@ into the collapsed drawer, with the highlight on the selected session.
 With [animations](chrome.md#animation) on, the small drawer slides in from
 the left while the session's text slides right with it. The session is
 resized once, when the drawer stops. Closing resizes the session to full
-width first, then the drawer slides out. Collapsing the drawer and restoring
-it are immediate.
+width first, then the drawer slides out. Collapsing the drawer narrows it to
+its blocks and restoring it widens it back, its left edge still (owner decision
+of 2026-12-25 on [#1455](https://github.com/jackgeek/climon2/issues/1455)):
+collapsing resizes the session first, and restoring once the drawer stops. A
+new width, set with `+`, `-` or a drag, is immediate.
 
 The large drawer never moves (owner decision of 2026-12-24 on
 [#1455](https://github.com/jackgeek/climon2/issues/1455)). It opens in its
-place and its text fades in; closing fades its text out, and then it is gone.
+place at once, as the command palette does; closing fades its text out, and
+then it is gone. `tui.animation_ms.drawer_text_fade_in`, 0 by default, makes
+its text fade in as well.
 When the terminal did not report its colours nothing fades: the drawer is
 simply there, or gone. Keys pressed during a slide or a fade act on its end
 state at once.

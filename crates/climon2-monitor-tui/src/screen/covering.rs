@@ -2,7 +2,8 @@
 //! docs/tui/drawers.md, "Animation"). The small drawer slides in and out
 //! beside the session ([`super::slide`]). The large drawer, a dialog over
 //! the session and any small drawer, never moves: it opens in its place, its
-//! text fading in, and closing fades its text out before it goes. Without
+//! text fading in where the settings say so (by default it is there at once),
+//! and closing fades its text out before it goes. Without
 //! the colour replies nothing fades, and it is simply there or gone. Neither
 //! resizes the session.
 //!
@@ -87,7 +88,9 @@ impl Screen {
         buffer: &mut Buffer,
         (top, left): (u16, u16),
     ) -> Option<HostCursor> {
-        let sliding = self.drawer_slide.sliding(scene.now) && !scene.drawer.is_large();
+        let moving = Some(scene.now).filter(|now| self.drawer_slide.sliding(*now));
+        let sliding = moving.filter(|_| !scene.drawer.is_large());
+        let under = moving.map_or(self.left(), |now| self.drawer_slide.full(now));
         let place = self.drawer_place(scene.drawer, sliding, top);
         let look = crate::drawer::Look {
             rows: scene.rows,
@@ -105,7 +108,7 @@ impl Screen {
             drawer: scene.drawer,
             colours: scene.colours,
             under: self
-                .small_place((self.left(), scene.drawer.shape(self.size)), top)
+                .small_place((under, scene.drawer.drawn_shape(self.size, under)), top)
                 .map(|place| (place, left)),
         };
         let faded = self.list_faded(scene);
@@ -113,7 +116,7 @@ impl Screen {
             return self.large_drawer(&drawing, (place, faded), buffer);
         }
         if let Some(place) = place {
-            small_drawer(&drawing, (place, sliding.then_some(left)), buffer);
+            small_drawer(&drawing, (place, sliding.map(|_| left)), buffer);
         }
         if let Some(share) = faded {
             self.leaving(&drawing, share, buffer);
@@ -412,6 +415,43 @@ pub(super) mod tests {
         for (at, small) in [(75, "──────▄"), (150, "────────────▄")]
         {
             let row = shot(&mut screen, &drawer, (start, at), &colours).row(1);
+            assert!(row.starts_with(small), "{at}: {row}");
+        }
+    }
+
+    /// DRW-11 (pure supplement, #1455): while the small drawer collapses,
+    /// its rows keep their three lines, cut to the width it shows, until
+    /// the blocks replace them, with chrome on and off; the
+    /// large drawer opened meanwhile leaves it narrowing under it.
+    #[test]
+    fn drw_11_the_rows_show_as_the_drawer_collapses_also_under_the_large_one() {
+        for on in [true, false] {
+            let start = instant();
+            let colours = replied();
+            let (mut screen, mut drawer) = (screen(), drawer(true));
+            screen.chrome(Chrome { on, hidden: false });
+            screen.sessions(drawer.committed());
+            let titled = |shot: &Shot| shot.frame.buffer[(1, 4)].symbol() == "a";
+            let rest = shot(&mut screen, &drawer, (start, 0), &colours);
+            assert!(titled(&rest), "{on}");
+            drawer.fold();
+            screen.sessions_at(drawer.committed(), start);
+            for at in (0..150).step_by(5) {
+                let narrowing = shot(&mut screen, &drawer, (start, at), &colours);
+                assert!(titled(&narrowing), "{on} {at}");
+            }
+            let blocks = shot(&mut screen, &drawer, (start, 150), &colours);
+            assert!(!titled(&blocks), "{on}");
+        }
+        let start = instant();
+        let (mut screen, mut drawer) = (screen(), drawer(true));
+        screen.sessions(drawer.committed());
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), start);
+        drawer.enlarge(&rows(), None);
+        for (at, small) in [(0, "────────────▄"), (75, "─────────▄"), (150, "─────▄")]
+        {
+            let row = shot(&mut screen, &drawer, (start, at), &replied()).row(1);
             assert!(row.starts_with(small), "{at}: {row}");
         }
     }

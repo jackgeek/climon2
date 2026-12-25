@@ -983,8 +983,8 @@ mod tests {
     }
 
     /// DRW-11 (pure supplement, #911): the drawer's text fades out and in
-    /// for `drawer_text_fade_out` and `drawer_text_fade_in`, 100 ms each by
-    /// default, and for no time with animations off.
+    /// for `drawer_text_fade_out` and `drawer_text_fade_in`, by default
+    /// 100 ms out and none in, as every dialog opens, and for no time with animations off.
     #[test]
     fn the_drawers_text_fades_for_the_settings_unless_animations_are_off() {
         let fades = |config: &[u8]| {
@@ -992,7 +992,7 @@ mod tests {
             let (out, into) = super::text_fades(config.tui());
             (out.as_millis(), into.as_millis())
         };
-        assert_eq!(fades(b""), (100, 100));
+        assert_eq!(fades(b""), (100, 0));
         let set = b"[tui.animation_ms]\ndrawer_text_fade_out = 40\ndrawer_text_fade_in = 70\n";
         assert_eq!(fades(set), (40, 70));
         assert_eq!(fades(STILL), (0, 0));

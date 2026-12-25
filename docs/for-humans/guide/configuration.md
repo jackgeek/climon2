@@ -303,7 +303,7 @@ Linux and macOS print; Windows prints one of its own.
 # Milliseconds a drawer's text takes to fade out; 0 is immediate. 0 to 5000.
 # drawer_text_fade_out = 100
 # Milliseconds a drawer's text takes to fade in; 0 is immediate. 0 to 5000.
-# drawer_text_fade_in = 100
+# drawer_text_fade_in = 0
 # Milliseconds a toast's border takes to draw; 0 is immediate. 0 to 5000.
 # toast_border = 400
 # Milliseconds a toast stays before it fades; a tip always stays 8 seconds. 0 to 5000.

@@ -357,7 +357,7 @@ impl Screen {
             // No change can be under way yet.
             overran: bool::default(),
         };
-        screen.retarget(None);
+        screen.retarget(None, false);
         screen.rehint(keymap);
         screen
     }
@@ -445,7 +445,7 @@ impl Screen {
     /// the host's screen may no longer hold the frame last painted.
     pub(crate) fn resize(&mut self, size: TerminalSize) {
         self.size = size;
-        self.retarget(None);
+        self.retarget(None, false);
         self.covering.rest();
         self.repaint();
     }
@@ -461,7 +461,7 @@ impl Screen {
     /// `now`, if given (#860).
     fn rechrome(&mut self, chrome: Chrome, now: Option<Instant>) {
         self.chrome = chrome;
-        self.retarget(now);
+        self.retarget(now, false);
         self.repaint();
         self.coherent = None;
     }
@@ -474,11 +474,14 @@ impl Screen {
     }
 
     /// [`Screen::sessions`], the drawer sliding from `now`, if given, as it
-    /// opens or closes (#860).
+    /// opens, closes, collapses or is restored (#860).
     fn resessioned(&mut self, beside: Option<crate::drawer::Beside>, now: Option<Instant>) {
         if beside != self.sessions {
-            self.sessions = beside;
-            self.retarget(now);
+            let before = std::mem::replace(&mut self.sessions, beside);
+            let folds = beside
+                .zip(before)
+                .is_some_and(|(beside, before)| beside.folds(before));
+            self.retarget(now, folds);
             self.repaint();
             self.coherent = None;
         }

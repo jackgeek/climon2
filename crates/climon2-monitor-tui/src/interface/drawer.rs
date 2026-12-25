@@ -641,7 +641,8 @@ pub(super) mod tests {
     /// DRW-11 and DRW-12 (Monitor supplement, #1479): with animations on,
     /// the large drawer opened from hidden closes to collapsed with the
     /// keys at once, and the session keeps its 96 columns until the drawer
-    /// stops, then has 91; over the small drawer it has them at once.
+    /// stops, then has 91; restored, it keeps them until the drawer stops
+    /// too, and over the small drawer it has them at once.
     #[test]
     fn drw_12_with_animations_the_session_is_resized_once_the_drawer_stops() {
         let directory = tempfile::tempdir().unwrap();
@@ -660,6 +661,8 @@ pub(super) mod tests {
         interface.settle(later);
         assert_eq!(state(interface), drawer(91));
         interface.input(TOGGLE).unwrap();
+        assert_eq!(state(interface), drawer(91));
+        interface.settle(later + std::time::Duration::from_secs(3600));
         assert_eq!(state(interface), drawer(66));
         interface.input(b"/").unwrap();
         interface.input(TOGGLE).unwrap();
