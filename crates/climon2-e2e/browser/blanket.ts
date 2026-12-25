@@ -230,6 +230,21 @@ function checked(args: string[]): Promise<string | undefined> {
 }
 
 /**
+ * What of `used`, and of the secrets that the home of `web` holds, is in
+ * that home where it may not be, or in one of `held`: each a place, in
+ * words, and the file that is all of it. Nothing, when all is well.
+ */
+export async function leaked(
+  web: WebMonitor,
+  used: Used,
+  held: readonly (readonly [place: string, file: string])[],
+): Promise<string | undefined> {
+  const listed = join(web.folder, "blanket-used.json");
+  await writeFile(listed, used.listed());
+  return checked(["search", web.home, listed, ...held.flat()]);
+}
+
+/**
  * The blanket checks at a scenario's end: stops `web`, and returns each
  * thing that is where it may not be, in words. Nothing, when all is well.
  * `sites` are the hosts of the hostile sites that the scenario sent its
@@ -254,21 +269,14 @@ export async function found(
   await web.stop();
 
   const files = {
-    used: join(web.folder, "blanket-used.json"),
     printed: join(web.folder, "blanket-printed"),
     storage: join(web.folder, "blanket-storage"),
   };
-  await writeFile(files.used, used.listed());
   await writeFile(files.printed, web.printed());
   await writeFile(files.storage, storage.join("\n"));
-  const searched = await checked([
-    "search",
-    web.home,
-    files.used,
-    "the web monitor's terminal output",
-    files.printed,
-    "the browser's storage",
-    files.storage,
+  const searched = await leaked(web, used, [
+    ["the web monitor's terminal output", files.printed],
+    ["the browser's storage", files.storage],
   ]);
   return [...faults, contacts, searched].filter((fault) => fault !== undefined);
 }

@@ -122,7 +122,7 @@ fn connected(reply: Reply) -> Result<Option<Vec<Value>>, Error> {
         Reply::NoneRuns => Ok(None),
         Reply::Said(answer) => rows(&answer).map(Some),
         Reply::Silent => Err(failure(UNANSWERED)),
-        Reply::Other(version) => Err(other(&version)),
+        Reply::Other(version) => Err(other(&version, "who is connected")),
     }
 }
 
@@ -134,12 +134,13 @@ fn rows(answer: &Value) -> Result<Vec<Value>, Error> {
 }
 
 /// The refusal of a web monitor of another build, which says it is
-/// `version`: that text is shown cleaned, cut and in quotes.
-fn other(version: &str) -> Error {
+/// `version`: that text is shown cleaned, cut and in quotes. `unknown` is
+/// what the command wanted to know.
+pub(crate) fn other(version: &str, unknown: &str) -> Error {
     let theirs = Supplied::new(version);
     failure(format!(
         "the web monitor that runs is version {theirs} of climon2, and this command is version \
-         \"{}\", so who is connected is not known. Stop that web monitor and start it again",
+         \"{}\", so {unknown} is not known. Stop that web monitor and start it again",
         env!("CARGO_PKG_VERSION")
     ))
 }
@@ -232,7 +233,7 @@ fn day(wall: u64, offset: fn(u64) -> i64) -> String {
 }
 
 /// The local day and minute of `wall`, as `2026-12-22 14:03`.
-fn minute(wall: u64, offset: fn(u64) -> i64) -> String {
+pub(crate) fn minute(wall: u64, offset: fn(u64) -> i64) -> String {
     let seconds = local(wall, offset) % 86_400;
     let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
     format!("{} {hours:02}:{minutes:02}", day(wall, offset))
@@ -528,7 +529,11 @@ PASSKEY  ID        ADDED       LAST USED
     /// quotes.
     #[test]
     fn the_version_of_another_web_monitor_is_shown_cleaned_and_in_quotes() {
-        let said = other(&format!("0.\"4\u{1b}[2J\n{}", "9".repeat(80))).to_string();
+        let said = other(
+            &format!("0.\"4\u{1b}[2J\n{}", "9".repeat(80)),
+            "who is connected",
+        )
+        .to_string();
         let shown = format!("version \"0.\\\"4[2J{}\" of climon2", "9".repeat(57));
         assert!(said.contains(&shown), "{said}");
     }

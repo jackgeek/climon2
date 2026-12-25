@@ -30,11 +30,15 @@ impl Monitor {
         terminal.and_then(Terminal::view).or_else(retained)
     }
 
+    /// Everything the monitor tracks of `memory.total_bytes`.
+    pub(super) fn tracked(&self) -> usize {
+        let models = self.terminals.values().map(Terminal::footprint);
+        models.fold(self.unmodelled(), usize::saturating_add)
+    }
+
     /// What is left of `memory.total_bytes` beside everything the monitor
     /// tracks.
     fn room(&self) -> usize {
-        let models = self.terminals.values().map(Terminal::footprint);
-        let used = models.fold(self.unmodelled(), usize::saturating_add);
-        within(self.memory.total_bytes).saturating_sub(used)
+        within(self.memory.total_bytes).saturating_sub(self.tracked())
     }
 }

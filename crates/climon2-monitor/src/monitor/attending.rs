@@ -97,7 +97,7 @@ impl Monitor {
             self.notice.show(now);
             return;
         };
-        if !self.choose(holder, &id) {
+        if !self.choose(holder, &id, now) {
             return;
         }
         self.notice.clear();

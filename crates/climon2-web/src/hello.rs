@@ -1,18 +1,23 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `paste` with its `part`,
-//! `annotations_set`,
+//! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
+//! `snapshot_take` and `clipboard_pull` with their `part_ack`,
+//! `annotations_set`, `session_delete`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
+//! `toast_shown`, `toast_blocked`, `toast_dismissed`, `notification_tap`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
 //! that is not exactly what the protocol says of its fields, is a protocol
 //! violation.
 //!
 //! Of what a `hello` says, its report is acted on
-//! ([`crate::showing`]). Why the page connected and the session it
-//! showed last are read and checked here, and acted on by the tickets
-//! that bring a web view back to its session.
-use crate::{annotating::AnnotationsSet, showing};
+//! ([`crate::showing`]), and so are why the page connected, which page it
+//! is and the session it says it showed last (`views::remembering`), and
+//! the number of the notification whose tap opened it. That number is
+//! read here as a number and nothing more: it proves nothing, and which
+//! session it stands for is known to the web monitor alone
+//! (`push::Subscribers::tapped`).
+use crate::{annotating::AnnotationsSet, deleting::Offered, showing};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -26,6 +31,8 @@ pub(crate) enum Message {
     Pong {},
     /// How the web view presents its session from now on.
     Report(Report),
+    /// The user did something in the web view that sends nothing else.
+    Acted {},
     /// The web view has drawn `bytes` bytes since the `show` with the
     /// restoration number `restoration`.
     Ack {
@@ -52,6 +59,13 @@ pub(crate) enum Message {
         id: u64,
         session: String,
     },
+    /// A request to acknowledge the attention of the session with the
+    /// session reference `session`, to which its user came back, once it is
+    /// viewed.
+    SessionAcknowledge {
+        id: u64,
+        session: String,
+    },
     /// A request to paste into the session `session`, as the `show` with
     /// the number `restoration` drew it. Its text follows in a [`Part`].
     Paste {
@@ -60,9 +74,53 @@ pub(crate) enum Message {
         restoration: u32,
     },
     Part(Part),
+    /// A request for the screen and history of the session with the
+    /// session reference `session`, as plain text in parts.
+    SnapshotTake {
+        id: u64,
+        session: String,
+    },
+    /// A request for the clipboard copy of the session with the session
+    /// reference `session`, as text in parts.
+    ClipboardPull {
+        id: u64,
+        session: String,
+    },
+    /// The web view took the part `number` of what the request `id` gives,
+    /// and every one before it.
+    PartAck {
+        id: u64,
+        number: u32,
+    },
     /// A request to save one field of a session's annotations.
     AnnotationsSet(AnnotationsSet),
+    /// A request to delete the session with the session reference
+    /// `session`, as `offer`, which its confirmation showed.
+    SessionDelete {
+        id: u64,
+        session: String,
+        offer: Offered,
+    },
     PreferenceSet(PreferenceSet),
+    /// The web view shows the toast with the number `toast` in full.
+    ToastShown {
+        toast: u64,
+    },
+    /// The web view has no clear spot for the toast with the number
+    /// `toast`.
+    ToastBlocked {
+        toast: u64,
+    },
+    /// The user of the web view dismissed the toast with the number
+    /// `toast`.
+    ToastDismissed {
+        toast: u64,
+    },
+    /// The user of the web view tapped the notification that carried the
+    /// number `notification`, while its page was open.
+    NotificationTap {
+        notification: u64,
+    },
     /// A request to start pairing another browser, for `address`.
     PairingStart {
         id: u64,
@@ -162,6 +220,8 @@ pub(crate) struct PreferenceSet {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Hello {
     opened: Opened,
+    /// Which page it is.
+    page: PageId,
     /// The session it showed last. A field that may be null must still be
     /// there, here and below.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -175,6 +235,57 @@ impl Hello {
     /// What the web view reports of itself as it starts.
     pub(crate) fn report(&self) -> showing::Report {
         self.report.shown()
+    }
+
+    /// Whether the user opened the page, or reloaded it by hand.
+    pub(crate) fn by_user(&self) -> bool {
+        self.opened == Opened::User
+    }
+
+    /// Whether the page connected again by itself, and no user opened it.
+    pub(crate) fn by_itself(&self) -> bool {
+        self.opened == Opened::Itself
+    }
+
+    /// Whether the page can be seen as it starts.
+    pub(crate) fn visible(&self) -> bool {
+        self.report.visible()
+    }
+
+    /// The identifier that the page made for itself.
+    pub(crate) fn page(&self) -> &str {
+        &self.page.0
+    }
+
+    /// The number of the notification whose tap opened the page, when
+    /// the page says that one did. A number that comes with any other
+    /// reason to connect is not acted on.
+    pub(crate) fn tapped(&self) -> Option<u64> {
+        self.notification
+            .filter(|_| self.opened == Opened::Notification)
+    }
+
+    /// The session that the page showed last, when it connected again by
+    /// itself.
+    pub(crate) fn returns_to(&self) -> Option<&str> {
+        self.session.as_deref().filter(|_| self.by_itself())
+    }
+}
+
+/// The identifier of a page: 32 hexadecimal digits in lower case, which
+/// the page makes at random for each web view that it shows. No other page
+/// is told it.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
+struct PageId(String);
+
+impl TryFrom<String> for PageId {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        let is = text.len() == 32 && text.bytes().all(digit);
+        is.then_some(Self(text)).ok_or("no identifier of a page")
     }
 }
 
@@ -243,6 +354,11 @@ impl TryFrom<Room> for Size {
 }
 
 impl Report {
+    /// Whether the page can be seen, whatever covers its session.
+    pub(crate) fn visible(&self) -> bool {
+        self.visible
+    }
+
     /// It as the monitor library is told of it. A page that cannot be
     /// seen covers its session whatever else it says, and has no focus.
     /// One that is scrolled back shows older output, so its session is
@@ -252,6 +368,7 @@ impl Report {
             presence: self.presence.said().min(self.most()),
             focused: self.focused && self.visible,
             size: self.size.as_ref().map(|size| (size.columns, size.rows)),
+            visible: self.visible,
         }
     }
 
@@ -286,7 +403,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// The `hello` of the protocol's example.
-    pub(crate) const HELLO: &str = r#"{"type":"hello","opened":"user","session":null,"notification":null,"report":{"visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}"#;
+    pub(crate) const HELLO: &str = r#"{"type":"hello","opened":"user","page":"00112233445566778899aabbccddeeff","session":null,"notification":null,"report":{"visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}"#;
 
     /// Whether `kind` is the type of a message that is read so far,
     /// whatever fields it must have.
@@ -308,19 +425,25 @@ pub(crate) mod tests {
             "ping",
             "pong",
             "report",
+            "acted",
             "ack",
             "policy_violation",
             "session_select",
             "session_take_control",
             "paste",
             "part",
+            "snapshot_take",
+            "clipboard_pull",
+            "part_ack",
             "annotations_set",
+            "session_delete",
             "preference_set",
             "pairing_start",
             "pairing_approve",
             "pairing_cancel",
             "browser_rename",
             "browser_revoke",
+            "session_acknowledge",
             "notifications_key",
             "notifications_on",
             "notifications_off",
@@ -328,13 +451,26 @@ pub(crate) mod tests {
             "passkey_begin",
             "passkey_add",
             "passkey_revoke",
+            "toast_shown",
+            "toast_blocked",
+            "toast_dismissed",
+            "notification_tap",
         ];
         for kind in read {
             assert!(knows(kind), "{kind}");
         }
-        for kind in ["sign_in", "session_acknowledge", "show", "result", ""] {
+        for kind in ["sign_in", "attention_jump", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
+        // WSEL-10 (supplement): there is no other, so none that stops the
+        // web monitor. A message of an unknown type names those there are.
+        let unknown = serde_json::from_str::<Message>(r#"{"type":"stop"}"#).unwrap_err();
+        let unknown = unknown.to_string();
+        let mut known: Vec<_> = unknown.split('`').skip(3).step_by(2).collect();
+        let mut read = read.to_vec();
+        known.sort_unstable();
+        read.sort_unstable();
+        assert_eq!(known, read, "{unknown}");
     }
 
     /// The protocol's own example of a `hello` is read as it says, and so
@@ -350,8 +486,10 @@ pub(crate) mod tests {
             highlighted: highlighted.map(str::to_owned),
         };
         let size = |columns, rows| Size { columns, rows };
+        let page = || PageId("00112233445566778899aabbccddeeff".to_owned());
         let user = Hello {
             opened: Opened::User,
+            page: page(),
             session: None,
             notification: None,
             report: report(Presence::Viewed, Some(size(120, 40)), None),
@@ -366,6 +504,7 @@ pub(crate) mod tests {
             .replace("\"highlighted\":null", "\"highlighted\":\"1c\"");
         let notified = Hello {
             opened: Opened::Notification,
+            page: page(),
             session: Some("0b7c".to_owned()),
             notification: Some(7),
             report: report(Presence::Covered, None, Some("1c")),
@@ -373,6 +512,76 @@ pub(crate) mod tests {
         assert_eq!(read(&other), Some(Message::Hello(notified)));
         let itself = HELLO.replace("\"user\"", "\"itself\"");
         assert!(read(&itself.replace("viewed", "glanced")).is_some());
+    }
+
+    /// Only a page that connected again by itself comes back to a session:
+    /// the one it names, if it names one. Each says which page it is.
+    #[test]
+    fn wloss_10_only_a_page_that_connects_by_itself_comes_back_to_its_session() {
+        for (opened, session, back) in [
+            ("itself", "\"0b7c\"", Some("0b7c")),
+            ("itself", "null", None),
+            ("user", "\"0b7c\"", None),
+            ("notification", "\"0b7c\"", None),
+        ] {
+            let hello = HELLO
+                .replace("\"user\"", &format!("\"{opened}\""))
+                .replace("\"session\":null", &format!("\"session\":{session}"));
+            let Some(Message::Hello(hello)) = read(&hello) else {
+                panic!("{hello}");
+            };
+            assert_eq!(hello.returns_to(), back, "{opened} {session}");
+            assert_eq!(hello.page(), "00112233445566778899aabbccddeeff");
+        }
+    }
+
+    /// A `notification_tap` has the notification's number and nothing
+    /// else: a whole number from 0.
+    #[test]
+    fn a_notification_tap_is_read_as_the_protocol_says() {
+        let tap =
+            |number: &str| format!(r#"{{"type":"notification_tap","notification":{number}}}"#);
+        let read = |text: &str| serde_json::from_str::<Message>(text).ok();
+        for number in [0, 7, 9_007_199_254_740_991] {
+            let tapped = Message::NotificationTap {
+                notification: number,
+            };
+            assert_eq!(read(&tap(&number.to_string())), Some(tapped));
+        }
+        for number in ["null", "-1", "1.5", "\"7\"", "[7]", "true"] {
+            assert_eq!(read(&tap(number)), None, "{number}");
+        }
+        assert_eq!(read(r#"{"type":"notification_tap"}"#), None);
+        let more = r#"{"type":"notification_tap","notification":7,"session":"0b7c"}"#;
+        assert_eq!(read(more), None);
+    }
+
+    /// The number of a notification is acted on only when the page says
+    /// that a tap on one opened it.
+    #[test]
+    fn a_notifications_number_counts_only_for_a_page_that_a_tap_opened() {
+        for (opened, number, tapped) in [
+            ("notification", "7", Some(7)),
+            ("notification", "0", Some(0)),
+            (
+                "notification",
+                "9007199254740991",
+                Some(9_007_199_254_740_991),
+            ),
+            ("notification", "null", None),
+            ("user", "7", None),
+            ("itself", "7", None),
+            ("user", "null", None),
+        ] {
+            let hello = HELLO.replace("\"user\"", &format!("\"{opened}\"")).replace(
+                "\"notification\":null",
+                &format!("\"notification\":{number}"),
+            );
+            let Some(Message::Hello(hello)) = read(&hello) else {
+                panic!("no hello: {hello}");
+            };
+            assert_eq!(hello.tapped(), tapped, "{opened} {number}");
+        }
     }
 
     /// `ping` and `pong` have no field but their type.
@@ -781,8 +990,8 @@ pub(crate) mod tests {
     }
 
     /// An `ack` names a restoration and a count of bytes, and a
-    /// `session_select` and a `session_take_control` have a number and a
-    /// session reference, each once and nothing else.
+    /// `session_select`, a `session_take_control` and a
+    /// `session_acknowledge` have a number and a session reference, each once and nothing else.
     #[test]
     fn an_ack_and_a_session_select_are_read_as_the_protocol_says() {
         let ack = r#"{"type":"ack","restoration":4294967295,"bytes":18211}"#;
@@ -803,6 +1012,12 @@ pub(crate) mod tests {
             session: "0b7c".to_owned(),
         };
         assert_eq!(read(take), Some(taken));
+        let back = r#"{"type":"session_acknowledge","id":9,"session":"0b7c"}"#;
+        let acknowledged = Message::SessionAcknowledge {
+            id: 9,
+            session: "0b7c".to_owned(),
+        };
+        assert_eq!(read(back), Some(acknowledged));
         for (whole, part, wrong) in [
             (take, "\"id\":8,", ""),
             (take, ",\"session\":\"0b7c\"", ""),
@@ -810,6 +1025,10 @@ pub(crate) mod tests {
             (take, "\"id\":8", "\"id\":-8"),
             (take, "}", ",\"session\":\"0b7c\"}"),
             (take, "}", ",\"restoration\":1}"),
+            (back, "\"id\":9,", ""),
+            (back, ",\"session\":\"0b7c\"", ""),
+            (back, "\"0b7c\"", "null"),
+            (back, "}", ",\"restoration\":1}"),
             (ack, "\"restoration\":4294967295,", ""),
             (ack, ",\"bytes\":18211", ""),
             (ack, "4294967295", "4294967296"),
@@ -829,6 +1048,38 @@ pub(crate) mod tests {
         ] {
             assert!(whole.contains(part), "{part}");
             assert_eq!(read(&whole.replacen(part, wrong, 1)), None, "{wrong}");
+        }
+    }
+
+    /// WSEL-11: a `session_delete` has a number, a session reference and
+    /// one of the two offers, each once and nothing else. Without an offer,
+    /// or with a word that is none, it asks for nothing.
+    #[test]
+    fn wsel_11_a_delete_names_one_of_the_two_offers() {
+        let delete = r#"{"type":"session_delete","id":7,"session":"0b7c","offer":"terminate"}"#;
+        for (word, offer) in [
+            ("terminate", Offered::Terminate),
+            ("remove", Offered::Remove),
+        ] {
+            let deleted = Message::SessionDelete {
+                id: 7,
+                session: "0b7c".to_owned(),
+                offer,
+            };
+            assert_eq!(read(&delete.replace("terminate", word)), Some(deleted));
+        }
+        for (part, wrong) in [
+            (",\"offer\":\"terminate\"", ""),
+            ("\"terminate\"", "\"pending\""),
+            ("\"terminate\"", "\"Terminate and remove\""),
+            ("\"terminate\"", "null"),
+            ("\"id\":7,", ""),
+            ("\"0b7c\"", "null"),
+            ("}", ",\"offer\":\"remove\"}"),
+            ("}", ",\"again\":true}"),
+        ] {
+            assert!(delete.contains(part), "{part}");
+            assert_eq!(read(&delete.replacen(part, wrong, 1)), None, "{wrong}");
         }
     }
 
@@ -859,6 +1110,24 @@ pub(crate) mod tests {
             ("\"columns\":120", "\"columns\":501"),
             ("\"notification\":null", "\"notification\":-1"),
             ("\"session\":null", "\"session\":1"),
+            ("\"page\":\"00112233445566778899aabbccddeeff\",", ""),
+            ("\"00112233445566778899aabbccddeeff\"", "null"),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899aabbccddeef",
+            ),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899aabbccddeeff0",
+            ),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899AABBCCDDEEFF",
+            ),
+            (
+                "00112233445566778899aabbccddeeff",
+                "00112233445566778899aabbccddeefg",
+            ),
         ] {
             assert!(HELLO.contains(part), "{part}");
             let changed = HELLO.replacen(part, wrong, 1);

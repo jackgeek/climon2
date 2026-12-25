@@ -40,15 +40,7 @@ fn installed_relay_and_r_run_the_versions_relay() {
         .join("climon2-relay");
     for command in ["c2 relay --listen 127.0.0.1:0", "c2 r --listen 127.0.0.1:0"] {
         let mut terminal = outer(&package, Path::new("/bin/bash"), command, ROWS, COLS);
-        // The key bar on the last row is drawn last.
-        terminal
-            .wait_for_screen(|screen| {
-                let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-                rows.first() == Some(&" Listening")
-                    && rows.last() == Some(&" p Pair  f Forget  s Stop")
-            })
-            .unwrap();
-        let address = support::pair::listen_address(&terminal.row(1));
+        let address = support::pair::listening(&mut terminal);
         // On loopback a connection is taken or refused at once.
         TcpStream::connect(address).expect("the relay listens");
         assert_eq!(relays(&package), [installed.to_str().unwrap()], "{command}");
