@@ -220,7 +220,7 @@ struct Stop {
     /// The caller asked to leave, or the command's final result is known:
     /// whatever ends the stream then calls for no retry.
     concluded: bool,
-    /// The first failure, and the retry it calls for.
+    /// The first failure, and the retry it calls for by itself.
     failure: Option<Failed>,
     departure: Departure,
     /// The connection is closed.
@@ -240,9 +240,16 @@ impl Default for Stop {
 }
 
 impl Stop {
-    /// Whether a failure can still call for a retry.
-    fn settled(&self) -> bool {
-        self.shutdown || self.concluded
+    /// The retry the first failure calls for: none once shutdown was
+    /// requested, the caller asked to leave or the command's final result is
+    /// known, whether that came before the failure or after it, as a Kill's
+    /// outcome may (#2191).
+    fn retry(&self) -> Retry {
+        let settled = self.shutdown || self.concluded;
+        self.failure
+            .as_ref()
+            .filter(|_| !settled)
+            .map_or(Retry::None, |failed| failed.retry)
     }
 
     fn running(&self) -> bool {
@@ -487,7 +494,7 @@ fn evidence(generation: u64, stop: &Stop) -> Evidence {
     let terminal = native::Terminal {
         generation,
         client_outcome,
-        retry: failure.map_or(Retry::None, |failed| failed.retry).native(),
+        retry: stop.retry().native(),
         leave: stop.departure.leave(),
         attachment_detached: u8::from(stop.departure.detached()),
         connection_closed: u8::from(true),
@@ -570,20 +577,13 @@ impl Shared {
         })
     }
 
-    /// The first failure ends the stream, unless it has already ended. A
-    /// failure once shutdown was requested, the caller asked to leave or the
-    /// command's final result is known calls for no retry.
+    /// The first failure ends the stream, unless it has already ended.
     pub(super) fn fail(&self, failed: Failed) {
         let mut state = self.lock();
         if state.stop.failure.is_none() && self.terminal.get().is_none() {
             tracing::warn!(code = failed.fault.code(), "client instance failed");
-            let retry = if state.stop.settled() {
-                Retry::None
-            } else {
-                failed.retry
-            };
             self.diagnose(&mut state, failed.fault.clone());
-            state.stop.failure = Some(Failed::new(failed.fault, retry));
+            state.stop.failure = Some(failed);
             self.changed.notify_all();
             self.waker.raise();
         }

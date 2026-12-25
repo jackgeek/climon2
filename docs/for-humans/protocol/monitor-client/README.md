@@ -957,7 +957,8 @@ this section.
   Leave the caller asked for is sent, answered or lost, and once the
   command's final result is known, from a known-final rejection, the
   Initial metadata's command result, a Command final or a Kill's
-  termination result; otherwise permanent for the
+  termination result, also when that comes after the failure that ended
+  the stream; otherwise permanent for the
   library's `unsupported_revision`, `unsupported_capability`,
   `invalid_configuration`, `release_mismatch` and `unsupported_limit`
   refusals and the daemon's `unsupported_revision` and
