@@ -27,7 +27,10 @@ use super::{
     text::{self, Kind},
     token::{Key, Random},
 };
-use crate::browsers;
+use crate::{
+    browsers::{self, Paired},
+    pairing::Whose,
+};
 use climon2_platform::key_storage::KeyStore;
 use std::{io, sync::mpsc::Receiver, time::Duration};
 
@@ -100,6 +103,15 @@ pub(super) struct Outbox {
     pub(super) tags: Tags,
     /// The hosts a notification may be sent to.
     pub(super) hosts: Hosts,
+}
+
+/// Why `to` is not told of an event now, with `paired` as the paired
+/// browsers and `but` as those whose web views say it, if so.
+fn passed_over(to: &Subscription, paired: &[Paired], but: &[Whose]) -> Option<&'static str> {
+    if !to.of(paired) {
+        return Some(NOT_PAIRED);
+    }
+    but.contains(&to.whose()).then_some(SAID_THERE)
 }
 
 impl Outbox {
@@ -185,9 +197,7 @@ impl Outbox {
         };
         let session = Some(event.session.as_str());
         for to in self.subscriptions.clone() {
-            let reason = (!to.of(&paired)).then_some(NOT_PAIRED);
-            let reason = reason.or(but.contains(&to.whose()).then_some(SAID_THERE));
-            match reason {
+            match passed_over(&to, &paired, but) {
                 None => self.send(&to, event.kind, session, &event.label),
                 Some(reason) => withheld(&to, event.kind, session, reason),
             }
