@@ -31,6 +31,7 @@ how to write one.
 | `shown.ts` | A paired browser that shows a session, and one clear screen of it at a time. |
 | `given.ts` | A page that is given a session's bytes directly, on a socket of the test's: bytes that the web monitor would never let pass. |
 | `scrolling.ts` | The wheel and the fingers of a user who reads back in a session's history, and what the browser's own copy takes of a row. |
+| `annotations.ts` | The annotations drawer: its parts, its edge, and what a page asked to be saved. |
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
 | `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
 | `memory.ts` | What a page still holds: all the text of its document, hidden or not, and in Chromium what the memory of its script holds after a garbage collection. |

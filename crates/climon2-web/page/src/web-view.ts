@@ -31,6 +31,7 @@
 // it is the view's (view.ts) and discarded by its `close`. Then both ways
 // reach it. What a connection holds is its `Link`, which goes with it.
 import { Acts, hears as hearsActs } from "./acted";
+import type { Typed } from "./annotation-text";
 import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
@@ -411,6 +412,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     acknowledge: (session: string) => void (link as Link).requests.make("session_acknowledge", { session }),
     remove: (session: string, offer: string) =>
       (link as Link).requests.make("session_delete", { session, offer }),
+    annotate: (session: string, field: Typed, value: string | null) =>
+      (link as Link).requests.make("annotations_set", { session, [field]: value }),
     unpair() {
       told.pairing = false;
       if (!thrown()) {

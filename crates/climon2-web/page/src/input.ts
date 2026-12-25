@@ -10,6 +10,8 @@ import { Typing } from "./typing";
 export function heard(host: HTMLElement, emulator: Emulator): () => void {
   const { terminal } = emulator;
   const field = terminal.textarea as HTMLTextAreaElement;
+  // What xterm.js leaves out of what a field asks of the browser.
+  field.setAttribute("autocomplete", "off");
   const typing = new Typing(field, (text) => emulator.makes(text), isMac(navigator.platform), () => emulator.awaits);
   const sent = terminal.onKey(() => typing.took());
   const over = new AbortController();

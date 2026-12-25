@@ -114,6 +114,23 @@ little room for one. -->
 <section id="vacant" hidden>
 <p id="vacant-says" role="status"></p>
 </section>
+<!-- The annotations drawer of the wide layout. Its colour is #1405's. -->
+<section id="annotations-drawer" aria-labelledby="annotations-title annotations-label" hidden>
+<div id="annotations-edge" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the annotations"></div>
+<div class="title">
+<h2 id="annotations-title">Annotations</h2>
+<bdi id="annotations-machine" class="machine"></bdi>
+<bdi id="annotations-label"></bdi>
+<button type="button" id="close-annotations" title="Close" aria-label="Close annotations"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z"/></svg></button>
+</div>
+<div id="annotations-fields">
+<div class="caption"><label for="annotations-name">Name</label><button type="button" id="revert-name" class="revert" tabindex="-1" hidden>Revert</button></div>
+<input id="annotations-name" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<div class="caption"><label for="annotations-note">Note</label><button type="button" id="revert-note" class="revert" tabindex="-1" hidden>Revert</button></div>
+<textarea id="annotations-note" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+</div>
+<p id="annotations-says" role="status"></p>
+</section>
 <p id="said" role="status"></p>
 <div id="toast" hidden>
 <button type="button" id="toast-go" tabindex="-1"><span id="toast-line"><bdi id="toast-machine"></bdi> <bdi id="toast-name"></bdi> <span id="toast-dot"></span> <bdi id="toast-rest"></bdi></span> <bdi id="toast-detail"></bdi></button>
@@ -255,7 +272,7 @@ done to this browser beside its facts, and a line for each passkey. -->
 <ul id="passkeys" aria-label="Passkeys"></ul>
 <div id="passkey-adding" class="acts">
 <label for="passkey-name">Name</label>
-<input id="passkey-name" type="text" autocomplete="off" spellcheck="false">
+<input id="passkey-name" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <button type="button" id="passkey-add">Add a passkey</button>
 <p id="passkey-waits" role="status"></p>
 </div>

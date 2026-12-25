@@ -68,8 +68,8 @@ const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
 
 /** What a panel asks of the view. */
 export type Around = {
-  /** The sheet that is on top, if one is open. */
-  sheet(): readonly Panel[] | undefined;
+  /** What the keys are for: the sheet that is on top, or the part of the page beside the session that has them. */
+  held(): unknown;
   /** The user chose the tab of `panel`. */
   tab(panel: Panel): void;
   /** The user closes the top panel. */
@@ -107,7 +107,7 @@ export class Sheet {
     document.addEventListener(
       "keydown",
       (event) => {
-        if (!this.held.goes(event, around.sheet())) {
+        if (!this.held.goes(event, around.held())) {
           event.preventDefault();
           event.stopImmediatePropagation();
         }

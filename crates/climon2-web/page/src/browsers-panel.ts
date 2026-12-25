@@ -74,6 +74,8 @@ class Renaming {
     field.type = "text";
     field.maxLength = NAME_MOST;
     field.autocomplete = "off";
+    field.setAttribute("autocorrect", "off");
+    field.setAttribute("autocapitalize", "off");
     field.spellcheck = false;
     field.setAttribute("aria-label", "New name");
     field.addEventListener("input", () => this.draw());

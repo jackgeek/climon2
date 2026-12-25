@@ -16,16 +16,18 @@ export type Between = {
   panel: boolean;
   /** The keyboard is in the sidebar. */
   sidebar: boolean;
+  /** The keyboard is in the annotations drawer. */
+  annotations: boolean;
   /** Something small lies over the session's cells, such as what the page says of a paste. */
   over: boolean;
 };
 
 /** How much of the session shows with `between` before it, when the page has room for one. */
-export function presence({ panel, sidebar, over }: Between): Report["presence"] {
+export function presence({ panel, sidebar, annotations, over }: Between): Report["presence"] {
   if (panel) {
     return "covered";
   }
-  return sidebar || over ? "glanced" : "viewed";
+  return sidebar || annotations || over ? "glanced" : "viewed";
 }
 
 /**

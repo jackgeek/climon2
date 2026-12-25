@@ -102,7 +102,17 @@ function does(page: Page, press: (id: string) => Promise<void>): Record<string, 
     await press("focus.previous");
     await keyboard(page, "#terminal");
   };
+  /** The annotations drawer opens on the selected session, with the keyboard in `field`. */
+  const annotates = (field: string) => async () => {
+    await expect(page.locator(field)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#annotations-drawer")).toBeHidden();
+    await keyboard(page, "#terminal");
+  };
   return {
+    "session.annotations": annotates("#annotations-name"),
+    "session.rename": annotates("#annotations-name"),
+    "session.note": annotates("#annotations-note"),
     "sessions.focus": crossed,
     "focus.next": crossed,
     "focus.previous": crossed,
