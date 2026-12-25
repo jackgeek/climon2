@@ -988,7 +988,12 @@ What the relay does within these limits:
 
 - **Client instances.** Each client instance the relay creates for a session
   stream takes its startup limits from `relay.limits`, with the library's
-  share as its `client_bytes`.
+  share as its `client_bytes`. Its `transfer.chunk_bytes` is lowered where
+  the hub monitor accepts less: a chunk with its framing fits the hub
+  monitor's `payload.wire_frame_bytes` and its `queues.event_bytes`, so
+  output is split to cross the link and none is left out
+  ([#2203](https://github.com/jackgeek/climon2/issues/2203)). With the
+  default limits at both ends nothing is lowered.
 - **Admission.** Before a stream's client is made, the relay reserves what it
   needs as the monitor's admission does: a release's configured
   `resources.release_bytes` and `resources.descriptors_per_load` before it

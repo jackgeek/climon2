@@ -199,45 +199,82 @@ pub fn still_relay(hub: &Package, config: &str) -> (RelayHome, Option<StillClock
     (relay, Some(clock))
 }
 
+/// What the hub monitor of a flooding stream does while the stream falls
+/// behind. Either way it grants no credit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// It reads what comes, so only a wait for credit lasts.
+    Reads,
+    /// It reads nothing, so a wait for room on the link lasts too.
+    Stalls,
+}
+
 /// The readings, past the relay clock's origin, the relay last said it
-/// kept the stream of `flood` at and that its events have waited since,
-/// in its `log`.
-pub fn last_kept(log: &str, flood: &str) -> Option<(u64, u64)> {
+/// kept the stream of `flood` at and that its events have waited since, in
+/// its `log`: of the waits that last with such a `reader`.
+fn last_kept(log: &str, flood: &str, reader: Reader) -> Option<(u64, u64)> {
     let named = format!(" session={flood} ");
     let line = log.lines().rfind(|line| {
-        line.contains("test hook: session stream kept at ") && line.contains(&named)
+        line.contains("test hook: session stream kept at ")
+            && line.contains(&named)
+            && (reader == Reader::Stalls || line.contains(" waiting for credit "))
     })?;
     let (_, said) = line.split_once("session stream kept at ")?;
-    let (at, said) = said.split_once(" ms, waiting since ")?;
+    let (at, said) = said.split_once(" ms, waiting for ")?;
+    let (_, said) = said.split_once(" since ")?;
     let (since, _) = said.split_once(" ms")?;
     Some((at.parse().unwrap(), since.parse().unwrap()))
 }
 
+/// How long the stream is to have waited next, once the relay kept it
+/// `waited` milliseconds into its wait: twice as long, up to the
+/// millisecond before [`BEHIND_MS`], and from there that millisecond. A
+/// wait that ends early, as bytes or credit already on their way arrive,
+/// so moves the clock little.
+fn next_wait(waited: u64) -> u64 {
+    match waited {
+        0 => 1,
+        waited if waited < BEHIND_MS - 1 => (2 * waited).min(BEHIND_MS - 1),
+        _ => BEHIND_MS,
+    }
+}
+
 /// LIM-11 on the relay's still `clock`: once the events of the stream of
-/// `flood` wait, from some reading on, the clock moves to the millisecond
+/// `flood` wait, from some reading on, in a wait that lasts with such a
+/// `reader`, the clock moves by steps ([`next_wait`]) to the millisecond
 /// before they have waited [`BEHIND_MS`], where the relay keeps the
-/// stream, then to that millisecond, where it falls behind. A wait the
-/// relay began afresh is followed to its own end: each time it keeps the
-/// stream, its log says at what reading and since what reading the
-/// events wait. However slow the machine, the stream falls behind at that
-/// millisecond of waiting, not before and not later.
-pub fn falls_behind(package: &Package, clock: &StillClock, flood: &str) {
-    falls_behind_again(package, clock, flood, 1);
+/// stream, then to that millisecond, where it falls behind: not before and
+/// not later, however slow the machine.
+///
+/// The clock stands during any other wait. A flood on
+/// its way to a hub monitor that reads waits for room again and again, each
+/// wait begun afresh; moved on for each of those, the clock would pass the
+/// 15 seconds of silence that lose the link before the credit is spent
+/// (#2180). What the sockets still take from a reader that stalls, or
+/// credit granted before the flood and still on its way, can end a wait
+/// that would last; the next is followed to its own end, and the steps keep
+/// what each ended wait costs small.
+pub fn falls_behind(package: &Package, clock: &StillClock, flood: &str, reader: Reader) {
+    falls_behind_again(package, clock, (flood, 1), reader);
 }
 
 /// [`falls_behind`] for the `nth` stream of `flood` that falls behind on
 /// one relay: until the relay's log has said so `nth` times.
-pub fn falls_behind_again(package: &Package, clock: &StillClock, flood: &str, nth: usize) {
+pub fn falls_behind_again(
+    package: &Package,
+    clock: &StillClock,
+    (flood, nth): (&str, usize),
+    reader: Reader,
+) {
     let fell = format!("session stream fell behind session={flood} ");
     let mut set = 0;
-    give_up::wait_for("the stream to fall behind", || {
+    let fallen = give_up::poll_for(|| {
         let log = logged(package, "relay-");
         if log.matches(&fell).count() >= nth {
             return Some(());
         }
-        let (at, since) = last_kept(&log, flood)?;
-        let short = since + BEHIND_MS - 1;
-        let next = [short, short + 1][usize::from(at == short)];
+        let (at, since) = last_kept(&log, flood, reader)?;
+        let next = since + next_wait(at - since);
         if next != set {
             clock.set(next);
             set = next;
@@ -245,7 +282,11 @@ pub fn falls_behind_again(package: &Package, clock: &StillClock, flood: &str, nt
         None
     });
     let log = logged(package, "relay-");
-    let (at, since) = last_kept(&log, flood).unwrap();
+    assert!(
+        fallen.is_some(),
+        "no stream fell behind, the clock at {set} ms: {log}"
+    );
+    let (at, since) = last_kept(&log, flood, reader).unwrap();
     assert_eq!(
         at,
         since + BEHIND_MS - 1,

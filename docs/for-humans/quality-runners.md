@@ -42,8 +42,11 @@ push would:
 gh workflow run quality.yml --ref BRANCH -f changed_paths=true
 ```
 
-The coordinator's merge loop does this for each pull request it marks ready
-([`tools/agents/README.md`](../../tools/agents/README.md)). A draft pull
+The coordinator's merge loop does this for each ready pull request it serves
+that has no run that selected a gate
+([`tools/agents/README.md`](../../tools/agents/README.md)). It leaves out the
+ticket branches of [the TUI look feature](#the-tui-look-features-branches),
+which select no gate on a push by design. A draft pull
 request also runs none of the hosted checks until it is marked ready.
 
 For each run, a GitHub-hosted job selects the machines before asking for

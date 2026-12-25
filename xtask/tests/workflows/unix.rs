@@ -11,7 +11,8 @@ fn repo_file(path: &str) -> String {
 
 /// macOS takes ShellCheck from its pinned official release archive, checked
 /// against the pinned SHA-256, never from Homebrew: Homebrew has no Intel
-/// bottle and built GHC from source there (#1128). Linux keeps apt.
+/// bottle and built GHC from source there (#1128). Linux uses the
+/// runner image's.
 #[test]
 fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
     for (file, jobs) in [
@@ -29,9 +30,9 @@ fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
             assert!(
                 lines[..step]
                     .iter()
-                    .any(|line| line.contains("tools/apt-install.sh clang libclang-dev shellcheck"))
+                    .any(|line| line.contains("tools/apt-install.sh clang shellcheck"))
                     == (*name != "quality"),
-                "{file} {name}: Linux keeps apt"
+                "{file} {name}: Linux uses the image's"
             );
         }
     }
@@ -70,6 +71,26 @@ fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
         verify < extract,
         "the hash is checked before the archive is opened"
     );
+}
+
+/// The tests of the coordinator's scripts run on the Linux leg, all of them,
+/// with no token that could reach GitHub (#2205).
+#[test]
+fn linux_runs_every_test_of_the_merge_loops_scripts() {
+    let check = workflow("check.yml");
+    let lines = job(&check, "macos");
+    let step = lines
+        .iter()
+        .position(|line| line.trim() == "- name: Test the merge loop's scripts")
+        .expect("the step");
+    assert_eq!(
+        lines[step + 1..step + 3],
+        [
+            "        if: runner.os == 'Linux'",
+            "        run: for test in tools/agents/tests/*-test.sh; do bash \"$test\" || exit 1; done",
+        ]
+    );
+    assert!(!lines.iter().any(|line| line.contains("GH_TOKEN")));
 }
 
 #[test]
