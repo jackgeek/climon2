@@ -2479,6 +2479,10 @@ the terminal interface and the planned web monitor use.
   changed entry stays, `version` never goes down, a file that counts as
   missing is kept as a backup (#975), and one that cannot be read is never
   replaced (#1259).
+  A consumer may remove either key of a command (`Bindings::unbind`), ask
+  whether its keys can be changed at all (`Bindings::unchangeable`) and which
+  saved entries are ignored (`Bindings::ignored`), as a web view's key
+  bindings screen does (#1395).
 - **Pure resolver.** Given the key mode, whether a prefix is pending, and a
   key, the resolver answers one of: run a command, send to the session, or
   await the next key. It keeps no state; the consumer keeps the router's
@@ -2946,6 +2950,7 @@ library through its own interface.
 | SET-08 (Monitor supplement, #975): the saved key bindings file's first problem is one notice toast; Reset and Reset all remove an ignored entry from the screen | `set08_the_saved_key_bindings_files_problem_is_one_toast` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_an_ignored_entry_can_be_reset` (`../climon2-monitor-tui/src/bindings.rs`) |
 | KEY-13 (Contract, #975): the keyboard documentation lists exactly the registered commands, with their IDs, names and default keys | `key_13_the_keyboard_documentation_lists_every_command` (`tests/keys.rs`) |
 | WKEY-03 (Library supplement, #1320): a key named in the file's text is refused, asks first or binds with its notes exactly as a key a host sent | `wkey_03_a_named_key_is_checked_as_a_sent_key_is` (`tests/bindings.rs`) |
+| WKEY-03, WKEY-04 (Library supplement, #1395): either key of a command is removed by its name, and a key it does not have needs nothing; a command says whether its keys can be changed; the commands with ignored entries are told until they are changed | `wkey_03_a_named_key_of_a_command_is_removed`, `wkey_03_a_command_says_whether_its_keys_can_be_changed`, `wkey_04_the_commands_with_ignored_entries_are_told` (`tests/bindings.rs`) |
 | WKEY-06 (Library supplement, #1320): whether a command can run, and why not, for the session a consumer names, one no longer listed counting as none; every command listed in the palette's order with its answer | `wkey_06_a_command_is_available_for_the_session_a_consumer_names`, `wkey_06_the_library_lists_every_command_with_why_it_cannot_run` (`tests/keys.rs`) |
 | KEY-09, SET-03 (Library, pure, #853): a captured key is refused with its reason (the prefix, a kept key, `Ctrl+Alt`, `Alt+Shift+O`, take control, outside the vocabulary), an Alt key and a legacy host's Ctrl key are noted, and `Shift` with a letter is a prefix command; a decoded key is checked as its name would be | `key_09_captured_keys_are_refused_with_their_reasons_or_noted` (`tests/bindings.rs`); `a_decoded_key_is_checked_as_its_name_would_be` (`../climon2-core/src/keys/key.rs`) |
 | KEY-09, SET-08 (supplement): a key no other command holds leaves the file's other entries byte for byte; a file with no `bindings` changes no key and is no mistake | `key_09_a_free_key_leaves_the_other_entries_as_written`, `set08_a_file_without_bindings_changes_no_key` (`tests/bindings.rs`) |
