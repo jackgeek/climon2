@@ -93,6 +93,8 @@ pub(crate) struct Connection {
     /// Output was written since the last [`Connection::stalled`].
     progressed: bool,
     close_when_empty: bool,
+    /// The session is over ([`Connection::may_close`]).
+    over: bool,
 }
 
 impl Connection {
@@ -109,6 +111,7 @@ impl Connection {
             last_progress: now,
             progressed: false,
             close_when_empty: false,
+            over: false,
         })
     }
 
@@ -140,6 +143,14 @@ impl Connection {
 
     pub fn close_after_flush(&mut self) {
         self.close_when_empty = true;
+    }
+
+    /// Whether the connection can be closed with nothing it wrote lost
+    /// ([`SocketStream::may_close`]), once everything queued was written and
+    /// the session is over. It serves no request from the first call on.
+    pub fn may_close(&mut self) -> bool {
+        self.over = true;
+        self.stream.may_close()
     }
 
     /// Queues the hello reply.
@@ -233,9 +244,9 @@ impl Connection {
         Ok(())
     }
 
-    /// False once the connection failed or is closing.
+    /// False once the connection failed, is closing, or its session is over.
     pub fn receiving(&self) -> bool {
-        !self.close_when_empty
+        !self.close_when_empty && !self.over
     }
 
     /// Work the session loop looks at every tick: output queued, a hello
@@ -501,6 +512,33 @@ mod tests {
         let oversized = wire::Frame::new(0x41, vec![b' '; 1_048_576]);
         assert!(connection.queue_wire(&oversized).is_err());
         assert_eq!(connection.queued_bytes(), 4 + 1_048_576 + SLOT);
+    }
+
+    /// #2224: once its session is over, a connection serves no request, and
+    /// is closed only when that loses nothing it wrote: a peer whose
+    /// requests nobody will read, sent before that and after it, still
+    /// reads all it was sent.
+    #[test]
+    fn a_connection_whose_session_is_over_closes_with_nothing_lost() {
+        use std::io::Write;
+        let (mut connection, mut peer) = connection();
+        connection.queue_bytes(vec![7; 100]).unwrap();
+        connection.flush().unwrap();
+        peer.write_all(&[1; 10]).unwrap();
+        let closable = connection.may_close();
+        assert!(!connection.receiving());
+        let waiting = (!closable).then_some(connection);
+        // Refused where the connection is closed by now.
+        let _ = peer.write(&[2; 10]);
+        let mut received = [0; 100];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(received, [7; 100]);
+        drop(peer);
+        if let Some(mut connection) = waiting {
+            climon2_test_term::give_up::wait_for("the peer's end", || {
+                connection.may_close().then_some(())
+            });
+        }
     }
 
     /// Whether the session loop's wait would end at once for `connection`,

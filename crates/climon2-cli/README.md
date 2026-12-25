@@ -155,7 +155,9 @@ metadata file and managed folder carries the private descriptor. The Windows
 Test job runs it; the Windows gate leaves it out of each mutant's run.
 `tests/idle_windows.rs` (#1926, #1921) counts the turns of a session's daemon
 on clocks that stand still: one for each step of the clock, while its command
-prints nothing and after its command left the console. It needs the daemon's
+prints nothing and after its command left the console. On the same clocks, a
+client that writes after the session's end still reads the command's result
+(#2224). It needs the daemon's
 test hooks, so the Windows test hooks job runs it.
 `tests/fullscreen_windows.rs` (#328) runs the pinned vim and Microsoft Edit
 (`climon2-test-term`'s `App`) under both host models: from a session's `pwsh`
