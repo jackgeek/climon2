@@ -10,8 +10,8 @@
 //!
 //! The time a notification is held is the web monitor's clock, which the
 //! test moves: nothing here waits for time to pass. That nothing was sent is
-//! shown by what is sent next: the web monitor sends in one order, so what
-//! had been sent before would have been received before.
+//! shown by what is sent next: what one browser is sent comes one after the
+//! other, so what had been sent to it before would have been received before.
 //!
 //! A release archive sends to real push services alone and has no clock that
 //! a test moves, so these scenarios do not run against one.
@@ -32,88 +32,24 @@ use std::fs;
 use support::{
     Package, detach,
     library::archive,
+    looks::{View, hidden},
     push::{LISTED, steer, steered, told_of, turn_on},
-    view::{Page, settled},
     web::pair,
 };
 
-const SIZE: (u16, u16) = (80, 24);
 /// More than this may not pass at once: a web view that says nothing for 15
 /// seconds counts as lost.
 const STEP: u64 = 5_000;
 
-/// The report of a page that cannot be seen, beside what it always says.
-fn hidden() -> Value {
-    json!({ "visible": false, "focused": false })
-}
-
-/// A web view and the number of its last request.
-struct View {
-    page: Page,
-    ids: u64,
-}
-
-impl View {
-    /// A web view of `browser` that reports itself as usual but for `but`,
-    /// once the web monitor's library knows it.
-    fn open(browser: &Browser, but: &Value) -> Self {
-        let mut page = Page::open(browser, SIZE.0, SIZE.1);
-        page.presents(SIZE.0, SIZE.1, but);
-        let mut view = Self { page, ids: 0 };
-        view.settles();
-        view
-    }
-
-    fn settles(&mut self) {
-        settled(&mut self.page, &mut self.ids);
-    }
-
-    fn presents(&mut self, but: &Value) {
-        self.page.presents(SIZE.0, SIZE.1, but);
-        self.settles();
-    }
-
-    /// Makes the request that `request` gives for its number.
-    fn asks(&mut self, request: impl FnOnce(u64) -> Value) {
-        self.ids += 1;
-        let request = request(self.ids);
-        self.page.view.say(&request.to_string());
-        assert_eq!(self.page.result(self.ids), Value::Null);
-    }
-
-    /// The session reference of the session that shows `title`, once its
-    /// state is `state`. What the web monitor made of that change for
-    /// notifications is made by then.
-    fn sees(&mut self, title: &str, state: &str) -> String {
-        let row = |page: &Page| {
-            let mut rows = page.listed.iter();
-            let found = rows.find(|(_, row)| row["title"] == title && row["state"] == state);
-            found.map(|(session, _)| session.clone())
-        };
-        self.page.until(title, |page| row(page).is_some());
-        row(&self.page).unwrap()
-    }
-
-    /// Dismisses the toast of `kind` that says `title`, once it shows.
-    fn dismisses(&mut self, title: &str, kind: &str) {
-        self.page.until("the toast", |page| {
-            page.toast["text"] == title && page.toast["kind"] == kind
-        });
-        self.page.answers_toast("toast_dismissed");
-        self.settles();
-    }
-}
-
-/// A web monitor with three paired browsers. The `desk` and the `phone` have
-/// notifications on. The phone has no web view. The tablet's cannot be seen,
-/// and it turns its notifications on and off to show what was sent by then.
+/// A web monitor with two paired browsers, the `desk` and the `phone`, which
+/// have notifications on. The web view of the phone cannot be seen. Each turns
+/// its notifications on again to show what was sent to it by then.
 struct Scene {
     desk: View,
-    tablet: View,
+    phone: View,
     desk_browser: Browser,
     at_desk: Subscription,
     at_phone: Subscription,
-    at_tablet: Subscription,
     web: WebMonitor,
     clock: WebClock,
     /// What the clock reads.
@@ -136,14 +72,8 @@ impl Scene {
         }
         let service = PushService::start();
         let (web, clock) = told_of(&hub, &service, &format!("{LISTED}\n{rest}"));
-        let [desk_browser, phone, tablet] =
-            ["desk", "phone", "tablet"].map(|name| pair(&hub, &web, name));
+        let [desk_browser, phone] = ["desk", "phone"].map(|name| pair(&hub, &web, name));
         let mut desk = View::open(&desk_browser, &hidden());
-        let (at_desk, at_phone) = (Subscription::new("desk"), Subscription::new("phone"));
-        desk.asks(|id| turn_on(id, &at_desk));
-        let mut of_the_phone = View::open(&phone, &hidden());
-        of_the_phone.asks(|id| turn_on(id, &at_phone));
-        drop(of_the_phone);
         for title in titles {
             desk.sees(title, "running");
         }
@@ -155,53 +85,50 @@ impl Scene {
             now: 0,
             desk_browser,
             desk,
-            at_desk,
-            at_phone,
-            tablet: View::open(&tablet, &hidden()),
-            at_tablet: Subscription::new("tablet"),
+            at_desk: Subscription::new("desk"),
+            at_phone: Subscription::new("phone"),
+            phone: View::open(&phone, &hidden()),
             received: 0,
         };
-        let on = ("climon2", "Notifications are on");
-        scene.is_sent("desk", on);
-        scene.is_sent("phone", on);
+        scene.nothing_more_is_sent();
         scene
     }
 
-    /// The next request is a notification for `browser` that says `title`
-    /// and `body`.
-    fn is_sent(&mut self, browser: &str, (title, body): (&str, &str)) {
-        self.received += 1;
+    /// The next requests are a notification for each browser of `names`, in
+    /// any order, that says `title` and `body`.
+    fn is_sent(&mut self, names: &[&str], (title, body): (&str, &str)) {
+        let from = self.received;
+        self.received += names.len();
         let received = self.service.awaited(self.received);
-        let request = &received[self.received - 1];
-        let to = [&self.at_desk, &self.at_phone, &self.at_tablet];
-        let names = ["desk", "phone", "tablet"];
-        let opened: Vec<_> = names
-            .into_iter()
-            .zip(to)
-            .filter_map(|(name, to)| to.open(&request.body).ok().map(|opened| (name, opened)))
-            .collect();
-        assert_eq!(opened.len(), 1);
-        let said: Value = serde_json::from_slice(&opened[0].1.clear).unwrap();
-        let said = &said["notification"];
-        let sent = (opened[0].0, said["title"].as_str(), said["body"].as_str());
-        assert_eq!(sent, (browser, Some(title), Some(body)));
+        let to = [("desk", &self.at_desk), ("phone", &self.at_phone)];
+        let opened = received[from..self.received].iter().map(|request| {
+            let mut opened = to
+                .iter()
+                .filter_map(|(name, to)| Some((*name, to.open(&request.body).ok()?.clear)));
+            let (name, clear) = opened.next().expect("one of the two opens it");
+            assert!(opened.next().is_none());
+            let said: Value = serde_json::from_slice(&clear).unwrap();
+            let said = &said["notification"];
+            let sent = (said["title"].as_str(), said["body"].as_str());
+            assert_eq!(sent, (Some(title), Some(body)), "to {name}");
+            name
+        });
+        let mut opened: Vec<_> = opened.collect();
+        opened.sort_unstable();
+        assert_eq!(opened, names);
     }
 
-    /// Everything that was sent by now is what was looked at: what the
-    /// tablet has sent to it now is received next.
+    /// Everything that was sent by now is what was looked at: what each
+    /// browser has sent to it now is received next.
     fn nothing_more_is_sent(&mut self) {
-        self.desk.settles();
-        self.proves_nothing_more();
-    }
-
-    /// As [`Self::nothing_more_is_sent`], without the desk's web view.
-    fn proves_nothing_more(&mut self) {
-        self.tablet.settles();
-        let to = &self.at_tablet;
-        self.tablet.asks(|id| turn_on(id, to));
-        self.is_sent("tablet", ("climon2", "Notifications are on"));
-        self.tablet
-            .asks(|id| json!({ "type": "notifications_off", "id": id }));
+        for (view, at) in [
+            (&mut self.desk, &self.at_desk),
+            (&mut self.phone, &self.at_phone),
+        ] {
+            view.settles();
+            view.asks(|id| turn_on(id, at));
+        }
+        self.is_sent(&["desk", "phone"], ("climon2", "Notifications are on"));
     }
 
     /// `millis` pass on the web monitor's clock, and its library has done
@@ -212,7 +139,7 @@ impl Scene {
             self.now = until.min(self.now + STEP);
             self.web.move_clock(&self.clock, self.now);
             self.desk.settles();
-            self.tablet.settles();
+            self.phone.settles();
         }
     }
 
@@ -232,6 +159,7 @@ impl Scene {
         self.web.check_contacts();
         fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
         assert_eq!(self.web.stop(Signal::SIGTERM).status.code(), Some(143));
+        assert_eq!(self.service.received().len(), self.received);
     }
 }
 
@@ -262,14 +190,13 @@ fn wpush_04_a_notification_is_sent_only_when_nobody_is_looking() {
 
     // None in front.
     scene.raises(amber);
-    scene.is_sent("desk", (amber, attention));
-    scene.is_sent("phone", (amber, attention));
+    scene.is_sent(&["desk", "phone"], (amber, attention));
 
     // The desk's can be seen, and another window has the focus.
     scene.desk.presents(&json!({ "focused": false }));
     scene.desk.dismisses(amber, "attention");
     scene.raises(beryl);
-    scene.is_sent("phone", (beryl, attention));
+    scene.is_sent(&["phone"], (beryl, attention));
     scene.nothing_more_is_sent();
     scene.desk.dismisses(beryl, "attention");
 
@@ -280,7 +207,7 @@ fn wpush_04_a_notification_is_sent_only_when_nobody_is_looking() {
     scene.passes(14_999);
     scene.nothing_more_is_sent();
     scene.passes(1);
-    scene.is_sent("phone", (coral, attention));
+    scene.is_sent(&["phone"], (coral, attention));
     scene.nothing_more_is_sent();
     scene.desk.dismisses(coral, "attention");
 
@@ -318,8 +245,7 @@ fn wpush_04_a_notification_is_sent_only_when_nobody_is_looking() {
     scene.nothing_more_is_sent();
     let again = View::open(&scene.desk_browser, &hidden());
     drop(std::mem::replace(&mut scene.desk, again));
-    scene.is_sent("desk", (dune, attention));
-    scene.is_sent("phone", (dune, attention));
+    scene.is_sent(&["desk", "phone"], (dune, attention));
     scene.nothing_more_is_sent();
     scene.passes(15_000);
     scene.nothing_more_is_sent();
@@ -345,7 +271,7 @@ fn wpush_04_a_notification_is_held_for_as_long_as_the_setting_says() {
             scene.nothing_more_is_sent();
             scene.passes(1);
         }
-        scene.is_sent("phone", (title, "Needs attention"));
+        scene.is_sent(&["phone"], (title, "Needs attention"));
         scene.nothing_more_is_sent();
         scene.ends();
     }

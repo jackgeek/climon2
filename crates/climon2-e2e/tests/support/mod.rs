@@ -25,6 +25,11 @@ pub mod frozen;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
+/// Only the web monitor's suites that move its clock with a web view that
+/// is looked at, or is not, use it (#1421, #1422).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod looks;
 /// Only the Pair-layer suites use these (#501).
 #[allow(dead_code)]
 pub mod pair;
