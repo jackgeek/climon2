@@ -1738,7 +1738,8 @@ What it promises:
 - Whatever the user types with is sent once: a key, the repeats of a held
   key, a dead key with its letter, an emoji, and the text of an
   [input method](https://www.w3.org/TR/uievents/#input-method-editor) when it
-  is chosen. Text still being composed is shown at the cursor and not sent.
+  is chosen. Text still being composed is shown at the cursor and not sent,
+  but for a key that [the key row](#the-key-row) waits for.
 - When the browser or an on-screen keyboard changes what it typed last, the
   session is typed one `DEL`, the Backspace key's byte, for each character
   that goes, and then the new text. A key that does more than type a
@@ -2117,7 +2118,8 @@ What it promises:
 - **A letter is the character that the user typed.** So a key keeps its name
   on every keyboard layout.
 - **Text that is being composed is no key.** An input method has its keys to
-  itself.
+  itself. On a touch device the character after a prefix, or after a modifier
+  of [the key row](#the-key-row), is one all the same.
 
 What it does not do:
 
@@ -2154,7 +2156,7 @@ straight to the session.
 | Part | What it shows and does |
 |---|---|
 | Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [composer](#the-composer), the [copy panel](#the-copy-panel), the [size of the text](#the-size-of-the-text), for [full screen](#full-screen) and for [Settings](#settings). |
+| [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
 Without a key row the strip has the button that opens the sheet. With one the
@@ -2196,12 +2198,61 @@ What it does not do yet:
 - Commands ([#1396](https://github.com/jackgeek/climon2/issues/1396)) and Keys
   ([#1395](https://github.com/jackgeek/climon2/issues/1395)) each hold one
   line that says they are not there yet.
-- The key row has no keys
-  ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
 - Each row's `⋯` is disabled, and a tap on the strip's label does nothing
   ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
+
+### The key row
+
+The **key row** is one row of keys and buttons under the session of a touch
+device ([#1393](https://github.com/jackgeek/climon2/issues/1393)). The
+preference [`key_row`](../../docs/for-humans/behaviour/web-monitor/preferences.md#the-key-row)
+names them, in their order, and a change shows at once in every open web view.
+Where the row is wider than the page it goes sideways under a finger.
+
+| Taps on `Ctrl`, `Alt` or `Shift` | The modifier is | Its key has |
+|---|---|---|
+| One | **Armed**: down for the next key | A ring, and the name `Ctrl, armed` |
+| Two | **Locked**: down for every key after it | A filled ground with a bar, and the name `Ctrl, locked` |
+| Three | Released | Neither |
+
+What it promises:
+
+- **A key of the row is a pressed key.** It goes through the same
+  [routing](#keys): it can be a command's, follow a prefix, and is read by the
+  terminal in the modes that the program set. It goes to the session, or to
+  the sidebar while that has the keyboard.
+- **A modifier joins the next key wherever that comes from**: the row, an
+  on-screen keyboard or a keyboard. An on-screen keyboard that composes whole
+  words has its first character taken as the key at once.
+- **A tap moves no keyboard.** The session keeps the keyboard focus if it has
+  it, so an on-screen keyboard stays up, and one that is down stays down.
+- **The prefix key takes no modifier.** What is armed waits for the key after
+  the prefix.
+- **An armed modifier is dropped when a waiting prefix is**: when the session,
+  what covers it or control changes. A locked one stays, and both go with the
+  row, as when the device gets a mouse.
+- **Several characters at once are no key**, such as a swiped word. They are
+  typed as they are, and what was armed is released.
+- **`Ctrl` takes a capital as its letter**, because an on-screen keyboard may
+  begin with one by itself. `Ctrl+Shift` needs the row's `Shift`.
+- **While the connection is lost** a key goes nowhere, and the
+  lost-connection bar flashes.
+
+What it does not do:
+
+- A key that is held does not repeat.
+- `Ctrl` or `Alt` with a character that no US keyboard has sends nothing.
+- `Ctrl+Alt` and a key sends nothing in a browser on Windows, where the two
+  are AltGr.
+- That a modifier was released by the next key is not said to a screen reader.
+- An on-screen keyboard that ignores that its text was taken while it was
+  composed may send that character again. No real one is tested.
+
+In `page/src/`, `modifiers.ts` has the states, `chords.ts` makes the presses,
+and `key-row.ts` draws the row. Its editor in Settings is
+[#1394](https://github.com/jackgeek/climon2/issues/1394)'s.
 
 ### The size of the text
 
@@ -2235,8 +2286,6 @@ What it does not do yet:
 - A narrow window without a touch screen has no key row, and so no button for
   the size. The command for it comes with the palette
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
-- The font buttons have a fixed place in the key row. The order that the user
-  gives it comes with [#1393](https://github.com/jackgeek/climon2/issues/1393).
 
 ### Full screen
 
@@ -2274,9 +2323,7 @@ reader is told whether it is pressed, and its icon shows what a press does.
 What it does not do yet:
 
 - `key_row` has no name for the button, so the key row always has it, whatever
-  that [preference](#preferences) holds. The key row's order and editor are
-  [#1393](https://github.com/jackgeek/climon2/issues/1393)'s and
-  [#1394](https://github.com/jackgeek/climon2/issues/1394)'s.
+  that [preference](#preferences) holds, just before Settings.
 - A narrow window without a touch screen has no key row, and so no button. The
   browser's own full screen, often `F11`, is there on most such devices.
 
@@ -4283,6 +4330,15 @@ The licences of the packages, the font and the icons are in
   Contract layer is `page/tests/routing.test.ts`: every case of
   `climon2-monitor/key-and-search-cases.json`, which the library generates,
   goes through the page's routing.
+- `crates/climon2-e2e/browser/tests/key-row.spec.ts` holds the Page layer of
+  WKEY-05 in Chromium, Firefox and WebKit, and of WLOSS-03 for a tap on the
+  row. It reads what each key sends, alone and with each modifier, from the
+  row, from text and from presses, and that commands, both key modes and the
+  prefix hold for it. Firefox and WebKit simulate no touch device, so a
+  stand-in says that they are one, and the mouse clicks. In Chromium a
+  simulated finger types into a real session with the keyboard up and down,
+  and its own support for input methods composes. No real on-screen keyboard
+  has a part in it.
 - `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
   layer, with a confirmation over a panel, and WACC-04 for the panels there
   are, in Chromium, Firefox and WebKit. In both layouts each panel of
@@ -4439,10 +4495,10 @@ The licences of the packages, the font and the icons are in
   says, that its words are written once, how long it flashes, that the
   session keeps its room and its rows and is scrolled and copied, that the
   bar lies over the sessions list and over Settings, and that nothing is
-  sent, a preference included. After it the page connects again by itself. Not
-  held yet, because the parts are not built: a tap on a key of the key row
-  ([#1393](https://github.com/jackgeek/climon2/issues/1393)), copying an open
-  snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)). `page/tests/loss.test.ts`,
+  sent, a preference included. After it the page connects again by itself. A tap
+  on a key of the key row is `key-row.spec.ts`'s. Not held yet, because the
+  part is not built: copying an open snapshot
+  ([#1409](https://github.com/jackgeek/climon2/issues/1409)). `page/tests/loss.test.ts`,
   `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
   page's side without a browser.
 - `crates/climon2-e2e/browser/tests/links.spec.ts` holds the Page layer of

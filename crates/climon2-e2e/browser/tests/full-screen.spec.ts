@@ -7,7 +7,7 @@ import { Frames } from "../frames";
 import { browserLeaves, enters, full, leaves } from "../full-screen";
 import { given, input } from "../given";
 import { expect, test } from "../harness";
-import { Touch, middle } from "../phone";
+import { Touch, inRow } from "../phone";
 import { long, resizesOnce } from "../resizing";
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
@@ -103,10 +103,11 @@ test("#1934: on a phone the key row has the button, for a finger", async ({ page
   const touch = await Touch.on(page);
   await touch.primary(true);
   await long(page, clocks);
-  // As large as every other button of the row, and wholly on the page.
+  // As large as every other button of the row, and wholly on the page once the row has gone there.
+  await inRow(page.locator("#key-settings"));
   expect(await button(page, "#key-row").boundingBox()).toMatchObject({ width: 44, height: 40 });
   await expect(button(page, "#key-row")).toBeInViewport({ ratio: 1 });
-  const taps = async () => touch.taps(await middle(page, "#key-full-screen"));
+  const taps = async () => touch.taps(await inRow(page.locator("#key-full-screen")));
   await taps();
   await expect.poll(() => full(page)).toBe(true);
   await says(page, true, "#key-row");

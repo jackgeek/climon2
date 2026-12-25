@@ -9,9 +9,8 @@
 // the part of the page that has the keyboard.
 //
 // To run a command from elsewhere than the keyboard, nothing here is needed.
-// A key that is no key press, as one of the key row (#1393), joins `press`
-// with an event of its own making, so that a prefix and the key modes hold
-// for it too.
+// A key of the key row (key-row.ts) comes to `press` with an event of the
+// page's making, so that a prefix and the key modes hold for it too.
 import { bytes, character, counts, named, sent } from "./keys";
 import type { Bindings } from "./messages";
 import { Keymap, type Mode, type Resolved, Routing } from "./routing";
@@ -46,23 +45,32 @@ export class Router {
   private target: string | undefined;
   /** Whether the key that is held down was used up. */
   private used = false;
+  /** Whether the page made the key itself, and no keyboard: then no browser pastes by it, and its Alt is Alt on a Mac too. */
+  private made: boolean | undefined;
 
   constructor(
     mode: Mode,
-    private readonly mac: boolean,
+    private readonly apple: boolean,
   ) {
     this.routing = new Routing(this.keymap, mode);
   }
 
-  /** The keys go by `bindings` and `mode` from now on, and are for `target`. A prefix that waited for another one is dropped. */
-  at(bindings: Bindings | undefined, mode: Mode, target: string): void {
+  /** Whether Option gives other characters, and Ctrl+V does not paste. */
+  private get mac(): boolean {
+    return this.apple && !this.made;
+  }
+
+  /** The keys go by `bindings` and `mode` from now on, and are for `target`. A prefix that waited for another one is dropped. Whether it is another one. */
+  at(bindings: Bindings | undefined, mode: Mode, target: string): boolean {
     this.keymap = new Keymap(bindings ?? NOTHING);
     this.routing.rebind(this.keymap);
     this.routing.switch(mode);
-    if (target !== this.target) {
+    const other = target !== this.target;
+    if (other) {
       this.target = target;
       this.routing.retarget();
     }
+    return other;
   }
 
   /** Whether a prefix waits for the key after it. */
@@ -91,9 +99,11 @@ export class Router {
   /**
    * `press` was made with the keyboard at `place`, while the take control
    * screen is `asking` or not. A key that is held down does nothing more,
-   * unless it is typed.
+   * unless it is typed. The page `made` the press itself, for the key row,
+   * or a keyboard did.
    */
-  press(press: Key & Pick<KeyboardEvent, "repeat">, place: Place, asking: boolean): Does {
+  press(press: Key & Pick<KeyboardEvent, "repeat">, place: Place, asking: boolean, made = false): Does {
+    this.made = made;
     if (!counts(press)) {
       return ON;
     }
@@ -123,7 +133,7 @@ export class Router {
   }
 
   /** Whether the next key is decided already: it follows a prefix, or goes to the session. */
-  private get sentOn(): boolean {
+  get sentOn(): boolean {
     return this.routing.pending || this.routing.sending;
   }
 
@@ -140,7 +150,7 @@ export class Router {
   /** Whether `press`, named `key`, is left to the browser, which pastes by it. A prefix waits for what is pasted. */
   private browsers(press: Key, key: string | undefined): boolean {
     const { routing, keymap } = this;
-    return this.pastes(press) && !routing.sending && key !== keymap.prefix && !keymap.command("everywhere", key);
+    return !this.made && this.pastes(press) && !routing.sending && key !== keymap.prefix && !keymap.command("everywhere", key);
   }
 
   /** What becomes of `press`, which runs nothing. It was `sentOn` by what came before it, or not. */

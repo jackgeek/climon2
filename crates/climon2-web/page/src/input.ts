@@ -10,7 +10,7 @@ import { Typing } from "./typing";
 export function heard(host: HTMLElement, emulator: Emulator): () => void {
   const { terminal } = emulator;
   const field = terminal.textarea as HTMLTextAreaElement;
-  const typing = new Typing(field, (text) => emulator.makes(text), isMac(navigator.platform));
+  const typing = new Typing(field, (text) => emulator.makes(text), isMac(navigator.platform), () => emulator.awaits);
   const sent = terminal.onKey(() => typing.took());
   const over = new AbortController();
   const first = { capture: true, signal: over.signal };
@@ -52,7 +52,14 @@ export function heard(host: HTMLElement, emulator: Emulator): () => void {
     composed.textContent = "";
     composed.classList.toggle("active", composing);
   };
-  own("input", () => typing.changed());
+  own("input", () => {
+    typing.changed();
+    if (!typing.composing) {
+      // A key was awaited, and what was composed for it is sent.
+      composed.textContent = "";
+      composed.classList.remove("active");
+    }
+  });
   own("compositionstart", () => composes(true));
   own("compositionupdate", (event) => {
     composed.textContent = (event as CompositionEvent).data;
