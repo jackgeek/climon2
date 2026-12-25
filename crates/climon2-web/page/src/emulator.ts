@@ -62,6 +62,8 @@ export type User = {
   typed(kind: Kind, input: Uint8Array): void;
   /** The user made `text` with no key press. Whether it is for the session. */
   made(text: string): boolean;
+  /** Whether the next character that the user makes is a key, and no part of a word. */
+  awaits(): boolean;
   /** The user pasted `text`, which has at least one character. */
   pasted(text: string): void;
   /** The user is at another place of the session. */
@@ -142,6 +144,24 @@ export class Emulator implements Screen {
     const { terminal } = this;
     (terminal.textarea as HTMLTextAreaElement).value = "";
     terminal.input(keys);
+  }
+
+  /** Whether the next character that the user makes is a key. */
+  get awaits(): boolean {
+    return this.user.awaits();
+  }
+
+  /**
+   * Has the document and then the terminal hear `press`, which the page made.
+   * Its Alt is Alt on a Mac too, where xterm.js has Option give characters.
+   * Whether nothing took it.
+   */
+  presses(press: KeyboardEvent): boolean {
+    const { options, textarea } = this.terminal;
+    options.macOptionIsMeta = true;
+    const free = (textarea as HTMLTextAreaElement).dispatchEvent(press);
+    options.macOptionIsMeta = false;
+    return free;
   }
 
   /**

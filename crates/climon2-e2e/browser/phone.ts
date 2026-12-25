@@ -4,7 +4,7 @@
 // on-screen keyboard leaves. No real phone and no real keyboard has a part
 // in it: a test with it holds what the page makes of what a browser says of
 // them.
-import { type CDPSession, type Page, expect } from "@playwright/test";
+import { type CDPSession, type Locator, type Page, expect } from "@playwright/test";
 import { noticed } from "./room";
 
 /** The window of a phone, in CSS pixels. */
@@ -24,6 +24,13 @@ export async function middle(page: Page, selector: string): Promise<Point> {
   if (!box) {
     throw new Error(`${selector} is not to be seen`);
   }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** The middle of `button` of the key row, which goes sideways until all of it is in sight. */
+export async function inRow(button: Locator): Promise<Point> {
+  await button.evaluate((one) => one.scrollIntoView({ inline: "nearest" }));
+  const box = (await button.boundingBox()) as { x: number; y: number; width: number; height: number };
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 

@@ -256,6 +256,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     const emulator = new Emulator({
       typed: (kind, input) => link?.showing.typed(kind, input),
       made: (text) => shown?.view.typed(text) ?? true,
+      awaits: () => shown?.view.awaits ?? false,
       pasted: (text) => link?.showing.pasted(text),
       reads(place) {
         told.back = place.back;
@@ -415,6 +416,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     says: (text: string) => parts.said.say(text),
     unsays: (texts: string[]) => parts.said.unsay(texts),
     types: (keys: string) => parts.emulator.types(keys),
+    presses: (press: KeyboardEvent) => parts.emulator.presses(press),
     focus: () => parts.emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {

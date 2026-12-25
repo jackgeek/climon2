@@ -1,7 +1,7 @@
 /* The page's one stylesheet: xterm.js's own styles, the terminal's font and
    the page's layout. The rows of the sessions are in rows.css, how a panel
    lies over the view in panels.css, what the phone layout has of its own
-   in phone.css, a toast in toasts.css, and the lost-connection bar in
+   in phone.css, the key row in key-row.css, a toast in toasts.css, and the lost-connection bar in
    lost.css. A font is named by
    its plain name under /assets/, and the build writes the name with its
    content hash in its place. */
@@ -9,6 +9,7 @@
 @import "./rows.css";
 @import "./panels.css";
 @import "./phone.css";
+@import "./key-row.css";
 @import "./toasts.css";
 @import "./lost.css";
 
@@ -644,28 +645,6 @@ body {
 
 .later p {
   margin: 0;
-}
-
-/* The key row lies under the session in both layouts, and shortens it. */
-#key-row {
-  display: flex;
-  grid-area: 4 / 2;
-  gap: 6px;
-  padding: 6px;
-  overflow-x: auto;
-  border-top: 1px solid #3a3f4b;
-  background: #1c1f26;
-}
-
-#key-row button {
-  width: 44px;
-  height: 40px;
-}
-
-/* All but the first button are at the far right, with Settings the last
-   (resolution #1139, item 6). */
-#key-row #key-sessions {
-  margin-right: auto;
 }
 
 #pane-sessions {

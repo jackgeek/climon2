@@ -12,6 +12,7 @@ src/history-pane.ts
 src/history.ts
 src/input.ts
 src/items.ts
+src/key-row.ts
 src/large-list.ts
 src/links-slot.ts
 src/main.ts
