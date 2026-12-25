@@ -367,6 +367,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       }
     },
     says: (text: string) => parts.said.say(text),
+    unsays: (texts: string[]) => parts.said.unsay(texts),
     focus: () => parts.emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {

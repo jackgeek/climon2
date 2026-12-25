@@ -24,14 +24,21 @@ export type Around = {
   touch(): boolean;
   /** Tells the user `text`. */
   says(text: string): void;
+  /** Tells the user none of `texts` any more. */
+  unsays(texts: string[]): void;
 };
 
-/** How the user leaves full screen, with Escape `locked` or not. The button leaves it anywhere. */
+/** How the user leaves full screen: by the button, which works anywhere, and by Escape where the page has it and where it has not. */
+const BUTTON = "Press the Full screen button again to leave full screen";
+const HOLD = "Hold Escape to leave full screen";
+const PRESS = "Press Escape to leave full screen";
+
+/** How the user leaves full screen, with Escape `locked` or not. */
 function wayOut(locked: boolean, touch: boolean): string {
   if (touch) {
-    return "Press the Full screen button again to leave full screen";
+    return BUTTON;
   }
-  return `${locked ? "Hold" : "Press"} Escape to leave full screen`;
+  return locked ? HOLD : PRESS;
 }
 
 /** Asks `keyboard` for Escape, and returns whether the page has it. */
@@ -73,11 +80,15 @@ async function entered({ document, keyboard, touch, says }: Around, signal: Abor
 
 /** Has each of the buttons do so until `signal`. */
 export function fullScreen(around: Around, signal: AbortSignal): void {
-  const { document, keyboard, buttons } = around;
+  const { document, keyboard, buttons, unsays } = around;
   const unlocks = () => keyboard?.unlock();
+  const left = () => {
+    unlocks();
+    unsays([BUTTON, HOLD, PRESS]);
+  };
   const changes = () => {
     draw(around);
-    void (full(document) ? entered(around, signal) : unlocks());
+    void (full(document) ? entered(around, signal) : left());
   };
   for (const button of buttons) {
     button.addEventListener("click", () => press(document), { signal });

@@ -1928,7 +1928,7 @@ reader is told whether it is pressed, and its icon shows what a press does.
   once it is known whether the browser gave the lock: `Hold Escape to leave
   full screen` or `Press Escape to leave full screen`. A touch device may have
   no `Escape`, so there it says `Press the Full screen button again to leave
-  full screen`.
+  full screen`. The line goes as the page leaves full screen.
 - **The browser's own way out always works**, and the button follows. Holding
   `Escape` is the browser's, and no page can take it.
 - **Everything is in it**: panels, the lost-connection bar and what the page

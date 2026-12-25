@@ -56,6 +56,7 @@ function drawn(browser = new Browser(), keyboard?: Keyboard, touch = false) {
   const buttons = [new Button(), new Button()];
   const heard = new AbortController();
   const said: string[] = [];
+  const unsaid: string[] = [];
   fullScreen(
     {
       document: browser as unknown as Document,
@@ -63,11 +64,12 @@ function drawn(browser = new Browser(), keyboard?: Keyboard, touch = false) {
       buttons: buttons as unknown as HTMLElement[],
       touch: () => touch,
       says: (text) => said.push(text),
+      unsays: (texts) => unsaid.push(...texts),
     },
     heard.signal,
   );
   const states = () => buttons.map(({ hidden, pressed }) => [hidden, pressed]);
-  return { browser, buttons, heard, states, said };
+  return { browser, buttons, heard, states, said, unsaid };
 }
 
 /** Everything that was settled has been heard. */
@@ -207,4 +209,16 @@ test("#2211: a view that is drawn in full screen has the lock without a word, an
   other.heard.abort();
   await heardAll();
   expect(other.said).toEqual([]);
+});
+
+test("#2211: how to leave is not said any more once the page has left", () => {
+  const { browser, unsaid } = drawn();
+  browser.now(browser.documentElement);
+  expect(unsaid).toEqual([]);
+  browser.now(null);
+  expect(unsaid).toEqual([
+    "Press the Full screen button again to leave full screen",
+    "Hold Escape to leave full screen",
+    "Press Escape to leave full screen",
+  ]);
 });

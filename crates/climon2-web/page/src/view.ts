@@ -49,7 +49,9 @@ export type Page = Composing & {
   /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
   unpair(): void;
   /** Tells the user `text`, over the session. */
-  says(text: string): void;
+  says(this: void, text: string): void;
+  /** Tells the user none of `texts` any more. */
+  unsays(this: void, texts: string[]): void;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -576,8 +578,7 @@ export class View {
     }
     const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };
     const buttons = ["full-screen", "key-full-screen"].map(element);
-    const says = (text: string) => page.says(text);
-    fullScreen({ document, keyboard, buttons, touch: () => layout.touch, says }, signal);
+    fullScreen({ document, keyboard, buttons, touch: () => layout.touch, says: page.says, unsays: page.unsays }, signal);
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);
   }

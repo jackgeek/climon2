@@ -176,6 +176,7 @@ test("#2211: where the browser has a keyboard lock Escape is the session's in fu
     await leaves(page, () => page.keyboard.press("Escape"), WIDE);
     expect(await input(page)).toEqual([]);
   }
+  await expect(said).toBeEmpty();
   // It is the session's again, as before.
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await input(page)).at(-1)).toBe("input \x1b");
