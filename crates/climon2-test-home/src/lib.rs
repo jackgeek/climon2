@@ -22,24 +22,31 @@ use tempfile::TempDir;
 /// directory again.
 pub struct TempHome {
     /// The home's canonical path, which names its runtime directory even
-    /// once a test has removed the home.
-    climon2_home: PathBuf,
+    /// once a test has removed the home; and the path the test gave, where
+    /// that is another, since a test that starts the library with it has the
+    /// runtime directory named by it. The system's temporary folder is not
+    /// canonical on macOS or Windows.
+    climon2_homes: Vec<PathBuf>,
     directory: TempDir,
 }
 
 impl TempHome {
-    /// `climon2_home` need not exist yet, but must be in `directory`: this
+    /// `climon2_home`, absolute, need not exist yet, but must be in `directory`: this
     /// never removes the runtime directory of a home that is not the test's.
     pub fn new(directory: TempDir, climon2_home: impl AsRef<Path>) -> Self {
-        let climon2_home = canonical(climon2_home.as_ref());
+        let given = climon2_home.as_ref().to_owned();
+        let mut climon2_homes = vec![canonical(&given)];
         assert!(
-            climon2_home.starts_with(canonical(directory.path())),
+            climon2_homes[0].starts_with(canonical(directory.path())),
             "{} is not in the test's own directory {}",
-            climon2_home.display(),
+            given.display(),
             directory.path().display()
         );
+        if given != climon2_homes[0] {
+            climon2_homes.push(given);
+        }
         Self {
-            climon2_home,
+            climon2_homes,
             directory,
         }
     }
@@ -70,16 +77,21 @@ impl Drop for TempHome {
     /// already failing.
     fn drop(&mut self) {
         for root in roots() {
-            let runtime = runtime_directory_in(&root, &self.climon2_home);
-            match fs::remove_dir_all(&runtime) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) if !thread::panicking() => {
-                    panic!("remove runtime directory {}: {error}", runtime.display())
-                }
-                Err(_) => {}
+            for home in &self.climon2_homes {
+                remove(&runtime_directory_in(&root, home));
             }
         }
+    }
+}
+
+fn remove(runtime: &Path) {
+    match fs::remove_dir_all(runtime) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) if !thread::panicking() => {
+            panic!("remove runtime directory {}: {error}", runtime.display())
+        }
+        Err(_) => {}
     }
 }
 
@@ -93,8 +105,8 @@ fn canonical(path: &Path) -> PathBuf {
     }
 }
 
-/// The runtime directory the product names in `root` for the home whose
-/// canonical path is `climon2_home`.
+/// The runtime directory the product names in `root` for the home it was
+/// told is at `climon2_home`, its canonical path unless a test gave another.
 pub fn runtime_directory_in(root: &Path, climon2_home: &Path) -> PathBuf {
     RuntimeLayout::new(root, uid(), climon2_home)
         .expect("runtime layout")
@@ -154,6 +166,34 @@ mod tests {
         drop(home);
         assert!(!runtime.exists(), "{} survived", runtime.display());
         assert!(!directory.exists());
+    }
+
+    /// A test that starts the library with the home's path as it is, not made
+    /// canonical, has the runtime directory named by that path.
+    #[test]
+    fn a_runtime_directory_named_by_the_path_as_given_goes_too() {
+        let home = temp_home();
+        let runtime = RuntimeDirectory::prepare(home.path()).unwrap();
+        drop(home);
+        assert!(!runtime.path().exists());
+    }
+
+    /// The same where the path goes through a symbolic link, as macOS's
+    /// temporary folder does.
+    #[test]
+    #[cfg(unix)]
+    fn a_home_reached_through_a_link_leaves_nothing_by_either_path() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join("real")).unwrap();
+        let link = directory.path().join("link");
+        std::os::unix::fs::symlink("real", &link).unwrap();
+        let home = TempHome::new(directory, &link);
+        let as_given = RuntimeDirectory::prepare(&link).unwrap();
+        let canonical = prepared(&link);
+        assert_ne!(as_given.path(), canonical);
+        drop(home);
+        assert!(!as_given.path().exists());
+        assert!(!canonical.exists());
     }
 
     /// Another home's directory, such as one in use, stays.
