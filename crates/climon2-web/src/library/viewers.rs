@@ -866,6 +866,12 @@ impl<H: Copy + Eq> Viewers<H> {
                     .into_iter()
                     .for_each(|answer| exchange.answer(view, answer));
             }
+            Ask::Taps(session) => {
+                // A choice that nobody waits for an answer to: a session
+                // that is not listed is not gone to.
+                drop(self.selected(view, holder, &session, sessions));
+                self.releases(sessions, exchange);
+            }
             ask => self.drives(view, holder, ask, sessions),
         }
     }

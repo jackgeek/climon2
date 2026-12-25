@@ -32,6 +32,7 @@ fn takes(ask: &Ask) -> bool {
     matches!(
         ask,
         Ask::Opens(_)
+            | Ask::Taps(_)
             | Ask::Returns(_)
             | Ask::Request(Request::Select(_) | Request::OfSelected(Act::TakeControl, _))
     )
@@ -188,14 +189,16 @@ mod tests {
     }
 
     /// WLIFE-02 (PS7): a web monitor that stops takes no session: a choice,
-    /// a Take control and the opening of a page on a session that it had
+    /// a Take control, the opening of a page on a session and the tap on
+    /// a notification of one that it had
     /// not come to are not done, nor is
     /// what the web view asked after them, which was made for that
     /// session. What it typed before them is.
     #[test]
     fn wlife_02_no_session_is_taken_once_the_web_monitor_stops() {
         let take = Ask::Request(Request::OfSelected(Act::TakeControl, SESSION.to_owned()));
-        for taking in [select(OTHER), take, Ask::Opens(OTHER.to_owned())] {
+        let (opens, taps) = (Ask::Opens(OTHER.to_owned()), Ask::Taps(OTHER.to_owned()));
+        for taking in [select(OTHER), take, opens, taps] {
             assert_eq!(
                 last([keys(1, "a"), taking, keys(1, "b")]),
                 ["Keys 1 a: Viewed true Some((80, 24))"]
