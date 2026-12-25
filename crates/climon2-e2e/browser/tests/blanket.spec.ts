@@ -71,11 +71,18 @@ for (const [name, store] of STORES) {
 }
 
 const stored = planted("a pairing code the run used is in the browser's storage");
-stored("a secret stored by a page that then left fails the scenario", async ({ page, web, used }) => {
+stored("a secret stored by a page that then left fails the scenario @all", async ({ page, web, used }) => {
   used.pairingCode("W3RT 9PLK");
   await page.goto(web.address);
   await page.evaluate(() => localStorage.setItem("code", "w3rt-9plk"));
   await page.goto("about:blank");
+});
+
+stored("a secret stored by a page that was then closed fails the scenario @all", async ({ page, web, used }) => {
+  used.pairingCode("W3RT 9PLK");
+  await page.goto(web.address);
+  await page.evaluate(() => localStorage.setItem("code", "w3rt-9plk"));
+  await page.close();
 });
 
 test("the storage is read with no page of the harness's own where the scenario's can read it @all", async ({ page, context, web }) => {
