@@ -2,6 +2,8 @@
 // test's, on which the test sends what the web monitor would. It is for what
 // real sessions cannot be brought to, such as every status, and for text
 // that must be there at a moment the test chooses.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { WebMonitor } from "./web-monitor";
 
@@ -44,6 +46,21 @@ export const SETUP = {
   notifications: true,
 };
 
+/** The default keys, as the monitor library generates them for its case file, and as the web monitor tells them. */
+export const BINDINGS = (() => {
+  type Bound = { keymap: string; id: string; scope: string; keys: string[] };
+  const file = join(__dirname, "../../climon2-monitor/key-and-search-cases.json");
+  const { bindings }: { bindings: Bound[] } = JSON.parse(readFileSync(file, "utf8"));
+  const commands = bindings
+    .filter(({ keymap }) => keymap === "default")
+    .map(({ id, scope, keys }) => ({
+      id,
+      scope,
+      keys: keys.map((key) => ({ key, source: "default", warnings: [] })),
+    }));
+  return { type: "bindings", prefix: "Ctrl+5", take_control: "T", commands, notice: null };
+})();
+
 /** A row of `sessions` for `session`, with `rest` in place of what a plain one has. */
 export function row(session: string, rest: object = {}): object {
   const annotations = { name: null, colour: null, note: null, annotate: null };
@@ -57,7 +74,7 @@ export function sessions(rows: object[]): object {
   return { type: "sessions", rows, gone: [], complete: true };
 }
 
-/** Has `page`, which is loaded, show a web view that is told `SETUP` and then `messages`. What the page sends is kept (`asked`). */
+/** Has `page`, which is loaded, show a web view that is told `SETUP`, `BINDINGS` and then `messages`. What the page sends is kept (`asked`). */
 export async function feed(page: Page, messages: object[]): Promise<void> {
   const script = await page.locator("script[type=module]").getAttribute("src");
   await page.evaluate(
@@ -80,7 +97,7 @@ export async function feed(page: Page, messages: object[]): Promise<void> {
       globalThis.ends = (code) => socket.onclose?.({ code });
       messages.forEach(says);
     },
-    [script, [SETUP, ...messages]] as const,
+    [script, [SETUP, BINDINGS, ...messages]] as const,
   );
 }
 
