@@ -33,6 +33,9 @@ export type Does = {
 const ON: Does = { used: false };
 const USED: Does = { used: true };
 
+/** What a key does that runs nothing. */
+type Unrun = Exclude<Resolved, object>;
+
 /** No key is anybody's before the web monitor has told the table. */
 const NOTHING = { prefix: "", commands: [] };
 
@@ -108,27 +111,47 @@ export class Router {
   }
 
   private does(press: Key, place: Place, asking: boolean): Does {
-    const { routing, keymap, mac } = this;
-    const key = named(press, mac);
-    const sentOn = routing.pending || routing.sending;
-    const own = asking && !sentOn ? keymap.command("placeholder", key) : undefined;
-    if (own !== undefined) {
-      return { used: true, run: own };
+    const key = named(press, this.mac);
+    const run = this.asked(key, asking);
+    if (run !== undefined) {
+      return { used: true, run };
     }
-    const paste = !mac && pastes(press);
-    if (paste && !routing.sending && key !== keymap.prefix && !keymap.command("everywhere", key)) {
-      // The browser pastes by it. A prefix waits for what is pasted.
+    if (this.browsers(press, key)) {
       return ON;
     }
-    const resolved = routing.press(key);
-    if (resolved === "wait") {
-      return USED;
-    }
+    const { sentOn } = this;
+    const resolved = this.routing.press(key);
     if (typeof resolved === "object") {
       return { used: true, ...resolved };
     }
+    return resolved === "wait" ? USED : this.goes(resolved, press, place, sentOn);
+  }
+
+  /** Whether the next key is decided already: it follows a prefix, or goes to the session. */
+  private get sentOn(): boolean {
+    return this.routing.pending || this.routing.sending;
+  }
+
+  /** The command that `key` has on the take control screen, while that is `asking`. */
+  private asked(key: string | undefined, asking: boolean): string | undefined {
+    return asking && !this.sentOn ? this.keymap.command("placeholder", key) : undefined;
+  }
+
+  /** Whether the browser pastes by `press`. */
+  private pastes(press: Key): boolean {
+    return !this.mac && pastes(press);
+  }
+
+  /** Whether `press`, named `key`, is left to the browser, which pastes by it. A prefix waits for what is pasted. */
+  private browsers(press: Key, key: string | undefined): boolean {
+    const { routing, keymap } = this;
+    return this.pastes(press) && !routing.sending && key !== keymap.prefix && !keymap.command("everywhere", key);
+  }
+
+  /** What becomes of `press`, which runs nothing. It was `sentOn` by what came before it, or not. */
+  private goes(resolved: Unrun, press: Key, place: Place, sentOn: boolean): Does {
     if (place === "session") {
-      return this.typed(resolved, key, paste);
+      return this.typed(resolved, press);
     }
     if (!sentOn) {
       return ON;
@@ -136,15 +159,16 @@ export class Router {
     // A key that was sent on goes to the session from the sidebar too. One
     // that no command has goes nowhere from there (#1957 says so).
     const goes = resolved === "send" && place === "sidebar";
-    return goes ? { used: true, types: sent(press, key) } : USED;
+    return goes ? { used: true, types: sent(press, named(press, this.mac)) } : USED;
   }
 
   /** A key for the session that has the keyboard. xterm.js reads the key itself, but for a prefix and the key by which the browser pastes. */
-  private typed(resolved: Exclude<Resolved, object>, key: string | undefined, paste: boolean): Does {
+  private typed(resolved: Unrun, press: Key): Does {
     if (resolved === "send_prefixed") {
       return { used: false, types: this.prefix };
     }
-    return key === this.keymap.prefix || paste ? { used: true, types: sent({ key: "" }, key) } : ON;
+    const key = named(press, this.mac);
+    return key === this.keymap.prefix || this.pastes(press) ? { used: true, types: sent({ key: "" }, key) } : ON;
   }
 
   /**
@@ -153,11 +177,10 @@ export class Router {
    * more are no command's.
    */
   text(text: string): Does {
-    const { routing } = this;
-    if (!routing.pending && !routing.sending) {
+    if (!this.sentOn) {
       return ON;
     }
-    const resolved = routing.press(character(text));
+    const resolved = this.routing.press(character(text));
     if (typeof resolved === "object") {
       return { used: true, ...resolved };
     }

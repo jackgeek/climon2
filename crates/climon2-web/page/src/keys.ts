@@ -7,8 +7,9 @@ import { type Key, isTaken } from "./typing";
 /** A key press, as the browser describes it. */
 export type Press = Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey">;
 
-/** The library's names of the keys that have one of their own. `Tab` is apart: it takes other modifiers. */
+/** The library's names of the keys that have one of their own. */
 const NAMED: Record<string, string | undefined> = {
+  Tab: "Tab",
   ArrowUp: "Up",
   ArrowDown: "Down",
   ArrowLeft: "Left",
@@ -74,6 +75,9 @@ const SEQUENCES: Record<string, [number, string] | undefined> = {
   PageDown: [6, "~"],
 };
 
+/** The number of each modifier that a named key takes. */
+const MODIFIED: Record<string, number | undefined> = { Alt: 3, Ctrl: 5 };
+
 /** What a terminal sends for the other keys, by their names in the browser. */
 const PLAIN: Record<string, string | undefined> = { Enter: "\r", Escape: "\x1b", Backspace: "\x7f", " ": " " };
 
@@ -107,26 +111,54 @@ function letter({ key, keyCode }: Key): string | undefined {
   return key.length === 1 && key > "\x7f" && /^[A-Z]$/.test(place) ? place : undefined;
 }
 
-/** The name of the key of `press`, which has a character and is held with `Ctrl` or `Alt`. */
-function held(press: Key): string | undefined {
-  const { key, keyCode, ctrlKey, shiftKey } = press;
-  const own = letter(press);
-  const modifier = ctrlKey ? "Ctrl" : "Alt";
-  if (own) {
-    return `${modifier}+${shiftKey ? "Shift+" : ""}${own}`;
-  }
-  const other = ctrlKey ? (CONTROL[key] ?? (shiftKey ? undefined : PLACES[keyCode])) : undefined;
+/** The modifiers of `press`, in the library's order. */
+function modifiers({ ctrlKey, altKey, shiftKey }: Key): string[] {
+  const held: [boolean, string][] = [
+    [ctrlKey, "Ctrl"],
+    [altKey, "Alt"],
+    [shiftKey, "Shift"],
+  ];
+  return held.filter(([down]) => down).map(([, name]) => name);
+}
+
+/** The name of `Ctrl` and the key of `press`, which has no letter. */
+function control({ key, keyCode, shiftKey }: Key): string | undefined {
+  const other = CONTROL[key] ?? (shiftKey ? undefined : PLACES[keyCode]);
   return other && `Ctrl+${other}`;
 }
 
-/** The name of the key of `press`, which has a name of its own. */
-function own({ key, ctrlKey, altKey, shiftKey }: Key): string | undefined {
-  const modifiers = [ctrlKey && "Ctrl", altKey && "Alt", shiftKey && "Shift"].filter(Boolean);
-  if (key === "Tab") {
-    return ctrlKey || altKey ? undefined : [...modifiers, key].join("+");
+/** The name of the key of `press`, which has a character and is held with `Ctrl` or `Alt`. */
+function held(press: Key): string | undefined {
+  const own = letter(press);
+  if (own) {
+    return [...modifiers(press), own].join("+");
   }
-  const name = NAMED[key];
-  return name && modifiers.length < 2 && !shiftKey ? [...modifiers, name].join("+") : undefined;
+  return press.ctrlKey ? control(press) : undefined;
+}
+
+/** The name of the key of `press`, which has a name of its own. It takes one modifier at most, and `Tab` takes others than the rest. */
+function own(press: Key): string | undefined {
+  const name = NAMED[press.key];
+  const held = modifiers(press).join("+");
+  const taken = name === "Tab" ? ["", "Shift"] : ["", "Ctrl", "Alt"];
+  if (!name || !taken.includes(held)) {
+    return undefined;
+  }
+  return held ? `${held}+${name}` : name;
+}
+
+/** Whether the modifiers of `press` choose its character: AltGr, or Option on a `mac`. */
+function composes({ ctrlKey, altKey }: Key, mac: boolean): boolean {
+  return altKey && (ctrlKey || mac);
+}
+
+/** The name of the key of `press`, which has a character. */
+function printed(press: Key, mac: boolean): string | undefined {
+  const { key, ctrlKey, altKey } = press;
+  if (composes(press, mac)) {
+    return LETTER.test(key) ? undefined : character(key);
+  }
+  return ctrlKey || altKey ? held(press) : character(key);
 }
 
 /**
@@ -136,14 +168,7 @@ function own({ key, ctrlKey, altKey, shiftKey }: Key): string | undefined {
  * `Ctrl` and `Alt` together.
  */
 export function named(press: Key, mac: boolean): string | undefined {
-  const { key, ctrlKey, altKey } = press;
-  if ([...key].length > 1) {
-    return own(press);
-  }
-  if (altKey && (ctrlKey || mac)) {
-    return LETTER.test(key) ? undefined : character(key);
-  }
-  return ctrlKey || altKey ? held(press) : character(key);
+  return [...press.key].length > 1 ? own(press) : printed(press, mac);
 }
 
 /**
@@ -152,9 +177,11 @@ export function named(press: Key, mac: boolean): string | undefined {
  * own, such as `Ctrl+Shift+T`.
  */
 export function sent({ key: raw }: Pick<Press, "key">, name: string | undefined): string {
-  if (name === undefined) {
-    return PLAIN[raw] ?? "";
-  }
+  return name === undefined ? (PLAIN[raw] ?? "") : bytes(name);
+}
+
+/** What a terminal sends for the key that the library calls `name`. */
+function bytes(name: string): string {
   if (name.length === 1) {
     return name.toLowerCase();
   }
@@ -165,13 +192,15 @@ export function sent({ key: raw }: Pick<Press, "key">, name: string | undefined)
 
 /** What a terminal sends for the character `key` with the modifiers `held`. */
 function written(held: string[], key: string): string {
+  if (held.includes("Ctrl")) {
+    return held.length > 1 ? "" : controlled(key);
+  }
   const cased = held.includes("Shift") ? key : key.toLowerCase();
-  if (!held.includes("Ctrl")) {
-    return held.includes("Alt") ? `\x1b${cased}` : cased;
-  }
-  if (held.length > 1) {
-    return "";
-  }
+  return held.includes("Alt") ? `\x1b${cased}` : cased;
+}
+
+/** The byte of `Ctrl` and the character `key`. */
+function controlled(key: string): string {
   return LETTER.test(key) ? String.fromCharCode(key.charCodeAt(0) & 0x1f) : (BYTES[key] ?? "");
 }
 
@@ -181,8 +210,5 @@ function sequence([held]: string[], key: string): string {
     return held ? "\x1b[Z" : "\t";
   }
   const [number, last] = SEQUENCES[key] as [number, string];
-  if (!held) {
-    return last === "~" ? `\x1b[${number}~` : `\x1b[${last}`;
-  }
-  return `\x1b[${number};${held === "Alt" ? 3 : 5}${last}`;
+  return held ? `\x1b[${number};${MODIFIED[held]}${last}` : `\x1b[${last === "~" ? number : ""}${last}`;
 }

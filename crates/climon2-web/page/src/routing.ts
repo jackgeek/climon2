@@ -48,13 +48,23 @@ export class Keymap {
       return pending ? "send" : "wait";
     }
     const run = this.command("everywhere", key);
-    if (run === undefined) {
-      return pending ? "send_prefixed" : "send";
-    }
-    // It runs by its key alone or by that after the prefix, never by both.
-    const alone = mode === "direct" && /^(Ctrl|Alt)\+/.test(key as string);
-    return alone === pending ? "send" : { run };
+    return run === undefined ? unbound(pending) : runs(run, alone(mode, key as string) !== pending);
   }
+}
+
+/** What a key that no command has does, with a prefix `pending` before it or not. */
+function unbound(pending: boolean): Resolved {
+  return pending ? "send_prefixed" : "send";
+}
+
+/** What a key of the command `run` does: it runs by its key alone or by that after the prefix, never by both. */
+function runs(run: string, now: boolean): Resolved {
+  return now ? { run } : "send";
+}
+
+/** Whether a command's `key` runs it by itself in `mode`. */
+function alone(mode: Mode, key: string): boolean {
+  return mode === "direct" && /^(Ctrl|Alt)\+/.test(key);
 }
 
 /** Where routing stands between two keys. */
