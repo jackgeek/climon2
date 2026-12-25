@@ -54,7 +54,8 @@ notification through its push service: the
   prove that the test notification arrived, or that the push service took
   it: what became of a send is recorded on the serving machine alone.
 - **One subscription for each paired browser.** A new one takes the place
-  of the one the browser had, and keeps that one's choice of
+  of the one the browser had, also of one that its push service
+  [ended](browsers.md), and keeps that one's choice of
   [`notifications_hide_names`](notifications-hide-names.md). A browser
   that subscribes for the first time shows session names.
 - Subscriptions are kept in a file only the user of the serving machine can

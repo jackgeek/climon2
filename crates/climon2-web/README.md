@@ -1187,8 +1187,9 @@ is built (`src/push.rs` and `src/push/`):
   session's final outcome, each once. An outcome is told only of a session
   that the web monitor saw before it ended. Every subscribed browser that
   is paired at that moment is told, unless somebody is looking
-  ([Who is told, and when](#who-is-told-and-when)). Limits and retries come
-  with their own tickets.
+  ([Who is told, and when](#who-is-told-and-when)), and as far as
+  [How many, and what is tried again](#how-many-and-what-is-tried-again) lets
+  it.
 - **What it says.** The title is the session's label as a toast has it
   (`laptop: web • npm run dev`), without control characters and without
   the characters that change the direction of text, cut to 100 characters.
@@ -1211,15 +1212,18 @@ is built (`src/push.rs` and `src/push/`):
   ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)). It never carries a
   `Topic` header. The token says which push service it is for, that it
   ends 12 hours later, and `https://github.com/jackgeek/climon2` as the
-  contact. A request that fails or is refused is not tried again.
-- **The record.** Each send is one record (`src/push/outbox.rs`): the
-  browser ID, the push host, the kind (`attention`, `outcome` or `test`),
-  the session reference and the result (`accepted`, `refused`,
-  `unreachable`, or `not made` when the request could not be made). It
+  contact.
+- **The record.** Each send is one record (`src/push/outcome.rs`): the
+  browser ID, the push host, the kind (`attention`, `outcome`, `more` or
+  `test`), the session reference, the result (`accepted`; `gone`, when the
+  subscription is there no more; `asked to wait`; `refused`; `unreachable`;
+  `too slow`, when no answer came in time; or `not made`, when the request
+  could not be made) and `again_ms`, when it is tried again. It
   holds nothing else: not the rest of the subscription's address, no key
   and nothing a session says. A notification that is withheld is recorded
   at the most detailed level alone, with the reason: `not paired`,
-  `web view open` or `push host not known` for one browser, and
+  `web view open`, `push host not known`, `told already`,
+  `too many in a minute` or, for one that waited, `over` for one browser, and
   `toast dismissed`, `session viewed` or `out of date` for every browser.
   Turning notifications on and off are a record each.
 - **The notification key** signs the token. A climon2 home has one, in
@@ -1235,7 +1239,9 @@ is built (`src/push.rs` and `src/push/`):
   address it was paired at: that is looked up again for each
   notification. Removing the subscription of a browser whose pairing
   ended comes with
-  [#1423](https://github.com/jackgeek/climon2/issues/1423). A file that is
+  [#1423](https://github.com/jackgeek/climon2/issues/1423). Of a
+  subscription that its push service ended, the file keeps only which browser
+  had it and whether it hid names. A file that is
   not whole and valid is an error in the log, and then nothing is offered
   or sent, and the file is left as it is.
 - **Which hosts** (`src/push/hosts.rs`). A subscription is taken only at a
@@ -1307,6 +1313,55 @@ milliseconds, so what is due is sent with nothing else going on. What is
 held when the web monitor stops is not sent. The test notification is never
 held.
 
+### How many, and what is tried again
+
+([#1422](https://github.com/jackgeek/climon2/issues/1422); resolution
+[#1134](https://github.com/jackgeek/climon2/issues/1134), items 33 to 36.) All
+times are on the web monitor's clock.
+
+- **A burst** (`src/push/lane.rs`). One paired browser is sent at most five
+  events in any 60 seconds. The next one brings `More events occurred. Open
+  climon2` in its place, at most once in 60 seconds, and what comes after it
+  is not sent. A tap on that one opens the sessions list. The count starts
+  again when a web view of that browser is in front. An event counts from when
+  it was last handed to the push service. One that the push service did not
+  take does not count.
+- **A repeat.** A browser whose last notification of a session said that it
+  needs attention is not told so again until the session was viewed, in any
+  web view, or in a terminal while it needed attention. So a session that
+  loses its link and comes back is told once. Its outcome is always told, as
+  far as the five a minute go.
+- **The test notification** is held back by neither. The notifications of a
+  new pairing and of an expiry, which will not be either, come with
+  [#1423](https://github.com/jackgeek/climon2/issues/1423).
+- **At once** (`src/push/queue.rs`). At most four sends are under way, and one
+  for each browser. Each has a thread that ends with it, and 10 seconds: then
+  its connection is closed. A push service that does not answer holds up its
+  own browser alone, unless four of them do so at once.
+- **Another try.** A send that does not reach the push service, or that it
+  asks to wait with (status 429 or 503), is tried again 5 seconds after it
+  failed, and 30 seconds after the second failure. It is not when the event
+  was dealt with since: viewed, its toast dismissed, no longer needed, or out
+  of the list (`src/push/past.rs`). Nor is it when something newer of the
+  session waits. One that was refused, and one that got no answer in its 10
+  seconds, is not tried again.
+- **What waits** is at most seven for one browser: five events, the one that
+  says more occurred, and the test notification. With 32 paired browsers that
+  is 224 in all.
+- **Gone.** When the push service says that a subscription is gone (status 404
+  or 410) it is deleted, and nothing more is sent to it. The web views are
+  told that it ended, and a page of that browser makes another as soon as it
+  is open, without a press, where the browser says that its user allows
+  notifications.
+
+What is not promised: a web monitor that stops, or restarts in place for an
+upgrade, forgets what waits, what it counted and what it told, so attention
+that was told may be told once more after it. Whether a push service that gave
+no answer delivers the notification is not known. A push service that says
+how long to wait (`Retry-After`) is tried after 5 and 30 seconds all the same.
+Nor is it known whether a session was viewed in a terminal once it no longer
+needs attention.
+
 A push service learns that this web monitor sent something, to which
 device, when and from which IP address, and the public half of the
 notification key, which is the same for all of the user's subscribed
@@ -1335,7 +1390,7 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `web_view_bytes`, what one web view reserves of the monitor's memory, `hello_ms_most`, `ping_ms` and `silence_ms_most`; and `limits`, one JSON object with the rest of them (`src/limits.rs`): `close_ms_most`, `message_bytes_most`, `notification_hold_seconds_most`, `notification_send_ms_most`, `paired_browsers_most`, `pairing_away_ms_most`, `passkey_challenge_ms_most`, `passkeys_most`, `paste_bytes_most`, `session_grace_ms`, `stop_ms_most`, `unacknowledged_bytes_most` and `unacknowledged_parts_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `web_view_bytes`, what one web view reserves of the monitor's memory, `hello_ms_most`, `ping_ms` and `silence_ms_most`; and `limits`, one JSON object with the rest of them (`src/limits.rs`): `close_ms_most`, `message_bytes_most`, `notification_hold_seconds_most`, `notification_send_ms_most`, `notification_tried_again_ms`, `notifications_a_minute_most`, `notifications_at_once_most`, `notifications_waiting_most`, `paired_browsers_most`, `pairing_away_ms_most`, `passkey_challenge_ms_most`, `passkeys_most`, `paste_bytes_most`, `session_grace_ms`, `stop_ms_most`, `unacknowledged_bytes_most` and `unacknowledged_parts_most` |
 | `transport reported an address` | `transport`, the plugin's name; `address`, as the web monitor read it; `reads`: `your devices only`, the provider's name as it is shown, or `not known`; `reach`: `gated`, `open` or `not known`. One for each address, after the start record. No shipped build writes it yet: see [Addresses, transports and flags](#addresses-transports-and-flags) |
 | `transport reported what is no address` | `transport`. At the warning level, and it repeats nothing the plugin sent |
 | `web monitor still running` | `hours` |
@@ -2679,6 +2734,13 @@ tells it, and moves only once the web monitor has answered. While a change
 is under way, and while the connection is lost, a switch keeps the
 keyboard and takes no press.
 
+When the browser's push service ended its subscription, the page makes
+another by itself as soon as it has a connection, and hands it to the web
+monitor, which sends its test notification. It does so only while the browser
+says that its user allows notifications. Nobody pressed anything, so the page
+never asks for the permission then, and says nothing when it fails: the switch
+shows that notifications are off. It tries once on each connection.
+
 One message takes the switches' place or follows them:
 
 | When | What the tab says |
@@ -2721,7 +2783,9 @@ of its address at once and says it in its `hello`; a page that was open
 says it in `notification_tap`. The web monitor then shows that session, as
 when the user chooses it in the sessions list. A number that stands for no
 session, and one whose session is no longer listed, change nothing: the
-page shows its sessions list and is not told which it was. The web monitor
+page shows its sessions list and is not told which it was. An open page
+stays where it is, unless the notification was the one that says that more
+occurred, whose number is 0: then it opens its sessions list. The web monitor
 acts on a number only on a connection that has signed in: a browser that
 is paired no longer gets the pairing page. A page that has to pair first
 says the number to nobody, and a page without a connection throws the tap
@@ -2748,7 +2812,13 @@ What it does not do, and what is not proven:
   the other starts can remove the worker that the first just registered.
   The switch then shows on while the browser has no subscription: turning
   it off and on again repairs it.
-- A subscription that the push service ended is not made again by the page.
+- With two pages of one browser open when its subscription ends, both make
+  another, and the one that the web monitor keeps may be the one that the
+  other page ended. The next notification then finds it gone, and it is made
+  again.
+- No test has a browser of its own make a subscription again at a real push
+  service. That a browser subscribes without a press while its user allows
+  notifications is what the Push API's specification says.
 - Whether a paired browser has notifications on is not shown in the tab
   Paired browsers yet, nor by `c2 web list`
   ([#1423](https://github.com/jackgeek/climon2/issues/1423)).
@@ -4022,8 +4092,9 @@ The licences of the packages, the font and the icons are in
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02,
   WPUSH-03, WPUSH-09 and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in, and a release archive sends to real push services
-  alone. So does `crates/climon2-e2e/tests/web_looking.rs` (WPUSH-04), on
-  the test's clock.
+  alone. So do `crates/climon2-e2e/tests/web_looking.rs` (WPUSH-04) and
+  `crates/climon2-e2e/tests/web_sending.rs` (WPUSH-05 and WPUSH-06), on the
+  test's clock.
 - `tests/notifications.rs` runs the executable in a home that holds a
   subscription: its log says what carries notifications, the push service
   stand-in it is told of or, told of none or of an address that is not
@@ -4866,7 +4937,7 @@ scenario say `supplement` there instead of a layer.
 | WLIM-08 (supplement, #1413): the limits that are recorded together, each with its value | `wlim_08_the_limits_the_release_fixes_are_named_with_their_values` (`src/limits.rs`) |
 | WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
-| WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The other reasons to withhold, the pairing kind and a subscription that is gone come with their tickets. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
+| WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The pairing kind comes with its ticket. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
 | WLOG-07 (supplement, #1419): each result and each kind in its record, and the level of a withheld one | `wlog_07_each_send_is_one_record_with_browser_host_kind_session_and_result`, `wlog_07_a_withheld_notification_is_recorded_only_at_the_most_detailed_level` (`src/push/outbox.rs`), `wlog_07_each_kind_has_its_word_in_a_record` (`src/push/text.rs`) |
 | WLINK-01, WLINK-02 (supplement, #1408), with the packaged programs: beside a packaged relay with a real session, two web views are told the relay by its key and the name the hub remembers; the relay is killed, and each is told that its link is down, lists its session as `Link lost` and is shown one `link` toast that names the relay apart from its text; the one that showed the session shows its history, read-only, under the banner of a lost link; the relay is back, the link is up, and no second toast is raised. What a page draws of it is the page's (`browser/tests/links.spec.ts`, above) | `wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast` (`climon2-e2e/tests/web_links.rs`) |
 | WLINK-01, WLINK-02 (supplement, #1408), in the crate: the `relays` message, which always fits a message, and that it is told when it is another; which links are down; the toast of a link that goes down and of a relay that forgot this home, once for all web views and none with no web view; the `toast` message of a link; a damaged pairing store | `wlink_02_web_views_are_told_each_relay_and_whether_its_link_is_down`, `the_relays_always_fit_a_message`, `lnk_08_a_link_going_down_raises_a_toast`, `wlink_02_a_relay_that_forgot_this_home_is_one_toast_in_every_web_view`, `a_link_toast_names_its_relay_within_the_limit_and_needs_a_web_view`, `a_damaged_pairing_store_is_told_as_changes_not_followed` (`src/library/links.rs`), `wlink_01_the_relays_are_told_whenever_they_are_others` (`src/telling.rs`), `wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link` (`src/library/toasts.rs`) |
@@ -4890,6 +4961,10 @@ scenario say `supplement` there instead of a layer.
 | WPUSH-03 (supplement, #1420, #1418): the rule itself, each known host and each name that resembles one; the refusal, its record and its line; the check at every send; what the start says; what the connection refuses | `wpush_03_each_known_push_host_is_allowed_and_named_by_its_company`, `wpush_03_a_name_that_only_resembles_a_known_push_host_is_refused`, `wpush_03_a_listed_host_is_allowed_by_its_exact_name_alone`, `wpush_03_the_companies_and_each_listed_host_are_named` (`src/push/hosts.rs`), `wpush_03_a_subscription_is_taken_only_at_a_known_or_listed_host` (`src/push/subscribers.rs`), `wpush_03_a_subscription_whose_host_is_no_longer_known_is_kept_and_sent_nothing` (`src/push/outbox.rs`), `wpush_03_the_start_says_where_notifications_go_and_which_do_not_work` (`src/push.rs`), `wpush_03_a_turn_prints_what_there_is_to_say_of_notifications_once` (`src/serve.rs`); a redirect and an address that is not public, at the connection: `wpush_03_a_redirect_is_not_followed`, `wpush_03_a_name_that_leads_to_a_loopback_address_is_not_contacted`, `wpush_03_only_a_public_address_is_one_a_push_service_can_be_at` (`src/push/https.rs`) |
 | WPUSH-04 Web, on the test's clock: with no web view in front every browser is told at once; a browser whose own web view can be seen is told nothing, and the others at once while it is not focused; while it is focused they are told after `web.notifications.hold_seconds`, 15 by itself, 40 and 0, and not a millisecond sooner; an event whose toast is dismissed, whose session is viewed in the web view, or which is viewed in a terminal is told to nobody; once the connection of the one in front is lost, what is held is told at once. On a test build alone | `wpush_04_a_notification_is_sent_only_when_nobody_is_looking`, `wpush_04_a_notification_is_held_for_as_long_as_the_setting_says` (`climon2-e2e/tests/web_looking.rs`) |
 | WPUSH-04 (supplement, #1421): the rule itself; who looks, from the reports; what a web view did with a toast; the record | `wpush_04_with_nobody_in_front_all_is_told_at_once_but_where_it_is_seen`, `wpush_04_an_event_is_held_while_a_web_view_is_in_front_and_no_longer_than_the_hold`, `wpush_04_an_event_that_was_dealt_with_is_told_to_nobody`, `wpush_04_an_outcome_is_viewed_also_where_nothing_was_kept_of_its_session`, `wpush_04_a_browser_that_showed_the_toast_is_not_told_again`, `wpush_04_what_is_out_of_date_is_told_to_nobody`, `wpush_04_what_is_told_to_nobody_is_recorded_at_the_most_detailed_level` (`src/push/holding.rs`), `wpush_04_who_looks_is_what_each_web_view_reports_while_it_is_connected`, `wpush_04_a_session_is_viewed_where_its_user_sees_it_with_nothing_before_it`, `wpush_04_how_a_session_with_nothing_kept_stands_is_viewed_in_its_place`, `wpush_04_what_a_web_view_did_with_a_sessions_toast_is_known_for_one_turn`, `wpush_04_only_a_toast_of_attention_or_an_outcome_is_news` (`src/library/looking.rs`), `wpush_04_an_event_is_sent_when_nobody_looks_or_its_time_is_up` (`src/push.rs`), `wpush_04_a_browser_whose_web_view_says_it_is_sent_nothing` (`src/push/outbox.rs`) |
+| WPUSH-05 Web, on the test's clock, but for the pairing and the expiry warning, which come with [#1423](https://github.com/jackgeek/climon2/issues/1423): of the events of a minute a browser is sent five, then one that says more occurred and whose number stands for no session, then none until the first is a minute old, to the millisecond; the test notification and a browser that is paired meanwhile are held back by none of it; a web view in front starts the count again; a session of another machine whose link is lost and comes back is not told of again until it was viewed; its outcome is. On a test build alone | `wpush_05_five_notifications_a_minute_then_one_that_says_more_occurred`, `wpush_05_attention_is_not_repeated_until_the_session_was_viewed` (`climon2-e2e/tests/web_sending.rs`) |
+| WPUSH-05 (supplement, #1422): the count, the repeat and the bound of what waits; what the one that says more occurred says; who is told of what is over | `wpush_05_five_events_a_minute_then_one_that_says_more_then_none`, `wpush_05_what_waits_is_bounded`, `wpush_05_the_test_notification_is_never_held_back`, `wpush_05_a_web_view_in_front_starts_the_count_again`, `wpush_05_attention_is_not_repeated_until_the_session_was_viewed` (`src/push/lane.rs`), `wpush_05_each_browser_has_a_count_of_its_own` (`src/push/queue.rs`), `wpush_05_the_one_that_says_more_occurred_stands_for_no_session` (`src/push/outbox.rs`), `wpush_05_no_number_that_is_drawn_is_the_one_that_says_more_occurred` (`src/push/composer.rs`), `wpush_05_the_one_that_says_more_occurred_names_no_session` (`src/push/text.rs`), `wpush_05_attention_that_was_seen_is_no_news` (`src/push/news.rs`) |
+| WPUSH-06 Web, on the test's clock: a send that cannot reach the push service, or that it asks to wait with, is tried again after 5 and 30 seconds, not a millisecond sooner, and no more; not once its session was viewed; one with no answer is given up after 10 seconds, and one that is refused is over; a subscription that is gone is deleted from the file, its browser is told, and is notified again once it subscribes again; with ten sends waiting at most four are under way, and one that hangs holds up no other browser. On a test build alone | `wpush_06_a_send_is_tried_again_only_when_the_push_service_is_out_of_reach_or_asks_to_wait`, `wpush_06_at_most_four_sends_run_at_once_and_one_that_hangs_holds_up_no_other_browser` (`climon2-e2e/tests/web_sending.rs`) |
+| WPUSH-06 (supplement, #1422): each answer and what follows it; what ends a retry; the time of a send; the subscription that is gone; the page makes another | `wpush_06_what_a_push_service_answers_says_what_follows` (`src/push/outcome.rs`), `wpush_06_two_retries_after_5_and_30_seconds_in_two_cases_alone`, `wpush_06_what_is_over_or_replaced_is_not_tried_again`, `wpush_06_a_send_has_10_seconds` (`src/push/lane.rs`), `wpush_06_four_sends_at_once_and_one_for_each_browser`, `wpush_06_the_sends_that_had_their_time_are_named_once` (`src/push/queue.rs`), `wpush_06_attention_is_over_when_it_is_no_longer_needed`, `wpush_06_an_outcome_is_over_when_it_was_seen_or_its_session_is_gone`, `wpush_06_what_was_viewed_or_dismissed_in_a_web_view_is_over` (`src/push/past.rs`), `wpush_06_a_send_that_hangs_is_given_up_after_its_time`, `wpush_06_what_is_tried_again_is_judged_again`, `wpush_06_a_subscription_that_is_gone_is_used_no_more` (`src/push/outbox.rs`), `wpush_06_a_request_that_is_given_up_ends` (`src/push/https.rs`), `wpush_06_a_subscription_that_is_gone_is_deleted_and_its_browser_told` (`src/push/subscribers.rs`), `wpush_06_a_turn_deletes_a_subscription_that_is_gone` (`src/serve.rs`) |
 | WPUSH-09 Web: a paired browser turns notifications on at the push service stand-in, and every web view is told so; a session needs attention, and the number of the notification that the stand-in received takes a page that the tap opened, and a page that was open, to that session, whatever the browser showed last; a made-up number, a number in a `hello` whose `opened` is `user`, and the number of a session that was deleted go nowhere. Against a release archive it does not run | `wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-09 (supplement, #1424): a number stands for the one session it was drawn for; a tap chooses as a choice in the sessions list does, has no answer and goes nowhere for a session that is gone or not listed; what an open page says of a tap, and what is no such message | `wpush_09_a_number_stands_for_the_one_session_it_was_drawn_for` (`src/push/tags.rs`), `wpush_09_a_tapped_number_is_the_session_it_was_drawn_for_and_no_other` (`src/push/subscribers.rs`), `wpush_09_a_tap_chooses_its_session_as_a_choice_does_and_has_no_answer`, `wpush_09_a_tap_for_a_session_that_is_gone_goes_nowhere`, `wpush_09_a_tap_goes_to_a_listed_session_and_to_none_that_is_not_listed` (`src/library/opening.rs`), `wpush_09_a_tapped_page_goes_to_its_notifications_session_and_a_made_up_one_nowhere`, `wpush_09_an_open_page_goes_to_the_session_of_a_notification_its_user_tapped` (`src/views/remembering.rs`) |
 | WPUSH-10 (supplement, #1424): the worker is built into a small file of its own that holds nothing of the page's script, and is served at its one path, never stored | `wpush_10_the_notification_worker_is_a_small_file_of_its_own_that_keeps_nothing` (`tests/page.rs`) |
