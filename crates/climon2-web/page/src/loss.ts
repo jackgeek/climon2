@@ -112,9 +112,8 @@ export class Outage {
    * is emptied first.
    */
   ends(code: number | undefined, heard?: number): Lost {
-    const { lost } = this;
-    const says = REASONS.get(code)?.says ?? lost?.says ?? UNCERTAIN;
-    this.lost = { says, heard: lost ? lost.heard : heard };
+    const before = this.lost ?? { says: UNCERTAIN, heard };
+    this.lost = { ...before, says: REASONS.get(code)?.says ?? before.says };
     this.looks();
     return this.lost;
   }
