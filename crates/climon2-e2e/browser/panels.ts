@@ -16,6 +16,8 @@ export type Panel = {
   shows: string;
   /** Its controls after its tab, in the order in which Tab reaches them, if it has any. */
   controls?: string[];
+  /** Whether its controls are there only in a browser that has passkeys, which Playwright's WebKit has not. */
+  passkeys?: boolean;
 };
 
 /** The panels there are. A ticket that adds a panel or fills one changes this list. */
@@ -25,12 +27,13 @@ export const PANELS: readonly Panel[] = [
   { name: "Commands", dialog: "#list", tab: "tab-commands", shows: "text=Commands cannot be run from this page yet." },
   { name: "Keys", dialog: "#list", tab: "tab-keys", shows: "text=The key bindings are not shown on this page yet." },
   ...[
-    { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-forget"] },
-    // Each of the three that hold one line is filled by the ticket named beside its part in the document.
+    { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget"] },
+    // Each of the two that hold one line is filled by the ticket named beside its part in the document.
     { name: "Notifications", tab: "tab-notifications", shows: "#notifications-later" },
     { name: "Key row", tab: "tab-key-row", shows: "text=The key row cannot be changed on this page yet." },
     { name: "Paired browsers", tab: "tab-paired-browsers", shows: "#pair-browser", controls: ["pair-browser"] },
-    { name: "Passkeys", tab: "tab-passkeys", shows: "text=Passkeys cannot be added on this page yet." },
+    // A new passkey's button is off until it has a name.
+    { name: "Passkeys", tab: "tab-passkeys", shows: "#passkeys-summary", controls: ["passkey-name"], passkeys: true },
   ].map((panel) => ({ ...panel, title: "Settings", dialog: "#settings-panel" })),
 ];
 

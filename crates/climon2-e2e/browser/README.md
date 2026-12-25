@@ -21,6 +21,7 @@ how to write one.
 | `impostor.ts` | The impostor stand-in, run by the test tool `climon2-page-impostor`: a hostile site at an address of its own, or a program at the web monitor's address while that one is stopped. |
 | `pairing.ts` | A pairing as a user makes it, `pair`, which gives a test a browser that is paired and has signed in, and `another`, which gives it a second browser. |
 | `paired.ts` | The paired browsers in Settings, and a pairing that a web view starts there. |
+| `passkey-device.ts` | A passkey device for a test: Chromium's own simulated one, and a stand-in of the test's for all three browsers. No test touches a real one. |
 | `composing.ts` | The composer: its parts, its words and the way to it. |
 | `program.ts` | A program in a session of the test's climon2 home, which writes what the test gives it and keeps what is typed into it. |
 | `input-method.ts` | The browser events that an input method, a dead key, an on-screen keyboard and a paste bring, where a test cannot have the real one. |

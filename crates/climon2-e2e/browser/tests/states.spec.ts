@@ -289,6 +289,7 @@ const MESSAGES = [
   "pairing_approve",
   "pairing_cancel",
   "pairing_start",
+  "passkey_begin",
   "preference_set",
   "report",
   "session_acknowledge",

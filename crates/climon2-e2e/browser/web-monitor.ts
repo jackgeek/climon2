@@ -313,6 +313,12 @@ export class WebMonitor {
     return file === undefined ? [] : JSON.parse(file).browsers;
   }
 
+  /** What its file of passkeys holds: each passkey as the file has it. None before the first is begun. */
+  async passkeys(): Promise<Record<string, unknown>[]> {
+    const file = await contents(join(this.home, "web", "passkeys.json"));
+    return file === undefined ? [] : JSON.parse(file).passkeys;
+  }
+
   /** Its process. */
   get pid(): number {
     return this.process.pid as number;
