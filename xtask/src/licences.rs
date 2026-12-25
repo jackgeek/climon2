@@ -19,6 +19,10 @@
 //! other than that one fails the check: `tools/std-licences.py` collects the
 //! texts of the new one.
 //!
+//! What the platform's linker and C runtime put into the programs is neither.
+//! What of it asks for a text is under `pins/runtime-licences` (#2214), read
+//! from linker maps and bound to the same compiler; the file ends with it.
+//!
 //! The file depends on `Cargo.lock` and the repository alone: no path, date or
 //! host shows in it.
 use crate::{quality, release};
@@ -37,6 +41,8 @@ const SUPPLIED: &str = "pins/crate-licences";
 /// Where the standard library's texts are, one folder for each crate, and the
 /// index that names the crates and the compiler they belong to.
 const STANDARD: &str = "pins/std-licences";
+/// The same for the code of others in the C runtime the linker adds.
+const RUNTIME: &str = "pins/runtime-licences";
 /// Words that only the full text of each licence holds, on one line. A crate
 /// of a licence not listed here fails the check until its words are added.
 const FULL_TEXTS: &[(&str, &str)] = &[
@@ -96,11 +102,14 @@ struct Licensed {
     texts: Vec<(String, String)>,
 }
 
-/// The standard library that a compiler links into its programs.
+/// What a compiler and its linker put into programs beside the crates.
 struct Standard {
     /// What `rustc --version` says of the compiler.
     compiler: String,
+    /// The standard library's crates.
     crates: BTreeMap<Crate, Licensed>,
+    /// The code of others in the C runtime.
+    runtime: BTreeMap<Crate, Licensed>,
 }
 
 /// The text of [`FILE`] for the archive that holds `packages` built for
@@ -143,43 +152,62 @@ fn every(
     }
 }
 
-/// The standard library `compiler` ships for `targets`, from the texts checked
-/// in for it.
+/// What `compiler` and its linker add for `targets`, from the texts checked in
+/// for it.
 fn standard(root: &Path, compiler: &str, targets: &[&str]) -> io::Result<Standard> {
-    let index = index(root, compiler)?;
+    let library = index(
+        root,
+        STANDARD,
+        compiler,
+        "Collect its texts with `python3 tools/std-licences.py`",
+    )?;
+    let runtime = index(
+        root,
+        RUNTIME,
+        compiler,
+        "Read the linker maps again, as docs/for-humans/distribution.md says, then correct that \
+         folder and its index.json",
+    )?;
     let mut packages = Vec::new();
     for target in targets {
-        packages.extend(built_for(&index, target)?);
+        packages.extend(built_for(&library, target)?);
     }
-    let crates = every(
-        packages
-            .into_iter()
-            .map(|package| checked_in(root, package)),
-    )?;
+    let added =
+        entries(&runtime).filter(|package| targets.iter().any(|target| is_for(package, target)));
     Ok(Standard {
         compiler: compiler.to_owned(),
-        crates,
+        crates: every(
+            packages
+                .into_iter()
+                .map(|package| checked_in(root, STANDARD, package)),
+        )?,
+        runtime: every(added.map(|package| checked_in(root, RUNTIME, package)))?,
     })
 }
 
-/// The index of the checked-in texts, which must be those of `compiler`.
-fn index(root: &Path, compiler: &str) -> io::Result<Value> {
-    let index = fs::read_to_string(root.join(STANDARD).join("index.json"))?;
+/// The index of the texts checked in under `folder`, which must be those of
+/// `compiler`; if they are not, `remedy` says what to do.
+fn index(root: &Path, folder: &str, compiler: &str, remedy: &str) -> io::Result<Value> {
+    let index = fs::read_to_string(root.join(folder).join("index.json"))?;
     let index: Value = serde_json::from_str(&index)?;
     let pinned = index["rustc"].as_str().unwrap_or_default();
     if pinned == compiler {
         return Ok(index);
     }
     Err(io::Error::other(format!(
-        "{STANDARD} holds the standard library's licence texts of {pinned}, but the compiler is \
-         {compiler}. Collect its texts with `python3 tools/std-licences.py`"
+        "{folder} holds the licence texts for {pinned}, but the compiler is {compiler}. {remedy}"
     )))
 }
 
-/// The crate that `package`, an entry of the index, names, with its texts.
-fn checked_in(root: &Path, package: &Value) -> io::Result<(Crate, Licensed)> {
+fn entries(index: &Value) -> impl Iterator<Item = &Value> {
+    index["crates"].as_array().into_iter().flatten()
+}
+
+/// The crate that `package`, an entry of the index of `folder`, names, with its
+/// texts.
+fn checked_in(root: &Path, folder: &str, package: &Value) -> io::Result<(Crate, Licensed)> {
     let named = named(package);
-    let texts = format!("{STANDARD}/{}-{}/Cargo.toml", named.name, named.version);
+    let texts = format!("{folder}/{}-{}/Cargo.toml", named.name, named.version);
     let mut package = package.clone();
     package["manifest_path"] = root.join(texts).to_string_lossy().into();
     let licensed = licensed(&package, &named, &root.join(SUPPLIED))?;
@@ -188,8 +216,9 @@ fn checked_in(root: &Path, package: &Value) -> io::Result<(Crate, Licensed)> {
 
 /// The crates of `index` that the standard library for `target` is built from.
 fn built_for<'a>(index: &'a Value, target: &str) -> io::Result<Vec<&'a Value>> {
-    let crates = index["crates"].as_array().into_iter().flatten();
-    let built: Vec<_> = crates.filter(|package| is_for(package, target)).collect();
+    let built: Vec<_> = entries(index)
+        .filter(|package| is_for(package, target))
+        .collect();
     if built.is_empty() {
         return Err(io::Error::other(format!(
             "{STANDARD} holds no texts for {target}: add it to TARGETS in tools/std-licences.py \
@@ -213,7 +242,8 @@ fn compiler(root: &Path) -> io::Result<String> {
 
 /// Fails unless `text` covers what was built for `target` in `build`: it must
 /// name every third-party crate among `messages`, the build's own reports, and
-/// hold the texts of the standard library the compiler links in.
+/// hold the texts of the standard library the compiler links in and of what the
+/// linker adds.
 pub(crate) fn verify(
     root: &Path,
     text: &str,
@@ -226,6 +256,7 @@ pub(crate) fn verify(
     let missing: Vec<_> = standard
         .crates
         .iter()
+        .chain(&standard.runtime)
         .filter(|(named, licensed)| !holds(text, named, licensed))
         .map(|(named, _)| named.to_string())
         .collect();
@@ -233,8 +264,8 @@ pub(crate) fn verify(
         Ok(())
     } else {
         Err(io::Error::other(format!(
-            "{FILE} lacks the texts of {}, which the standard library of {} puts into programs \
-             for {target}",
+            "{FILE} lacks the texts of {}, which {} and its linker put into programs for \
+             {target}",
             missing.join(", "),
             standard.compiler
         )))
@@ -506,11 +537,13 @@ impl<'a> Texts<'a> {
 }
 
 /// The file: every crate with the numbers of its texts, then the standard
-/// library's in the same way, then each different text once.
+/// library's and the C runtime's in the same way, then each different text
+/// once.
 fn render(crates: &BTreeMap<Crate, Licensed>, standard: &Standard) -> String {
     let mut texts = Texts::default();
     let crates = list(crates, &mut texts);
     let library = list(&standard.crates, &mut texts);
+    let runtime = runtime(&standard.runtime, &mut texts);
     format!(
         "The programs in this archive are built from climon2, whose licence is in LICENSE,\n\
          and from the third-party crates below, published on https://crates.io. Under each\n\
@@ -521,8 +554,23 @@ fn render(crates: &BTreeMap<Crate, Licensed>, standard: &Standard) -> String {
          The programs also hold the Rust standard library, `std` below, as it comes with\n\
          {},\n\
          and the crates that library is itself built from.\n\
-         {library}{}",
+         {library}{runtime}{}",
         "", standard.compiler, texts.written
+    )
+}
+
+/// The section on the C runtime, empty if it holds no code of others.
+fn runtime<'a>(crates: &'a BTreeMap<Crate, Licensed>, texts: &mut Texts<'a>) -> String {
+    if crates.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n{:=<79}\n\
+         The programs also hold parts of Microsoft's C runtime. These parts of it are the\n\
+         work of others, as found in the versions named.\n\
+         {}",
+        "",
+        list(crates, texts)
     )
 }
 
