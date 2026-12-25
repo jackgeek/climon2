@@ -4180,7 +4180,10 @@ Two things need no script
 
 - **The load screen.** Every load shows the logo centred on black. It holds
   for a second from when the browser first draws it, fades over 0.6 seconds
-  and is gone, whether or not the script has started.
+  and is gone, whether or not the script has started. It never takes a
+  click, which goes to the page under it: WebKit can leave the fade unended,
+  and the load screen would lie there unseen and take every click
+  ([#2287](https://github.com/jackgeek/climon2/issues/2287)).
 - **The text for a script that did not start.** Under the load screen the
   document says `climon2 could not start in this browser.` and to clear the
   site's data and reload the page. The script removes the text when the
@@ -5300,7 +5303,8 @@ The licences of the packages, the font and the icons are in
   arrives; with the script missing, the text stays. The fade is the
   stylesheet's and not the script's, so the tests hold it still and set its
   time themselves. Chromium's own reader of the manifest finds the agreed
-  name, display and icons.
+  name, display and icons. That the load screen takes no click while it is
+  there is held in the three browsers.
 - `crates/climon2-e2e/browser/tests/out-of-date.spec.ts` holds WMSG-04 in
   Chromium. The web monitor and its refusals are real; the document, or one
   request, is made to state another build on its way. A paired browser's page
