@@ -27,8 +27,9 @@ subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
 on the serving machine, `c2 web list`, and the list that a web view is told
 are implemented
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), and the page
-draws the browsers of it, though not yet the passkeys
-([#1360](https://github.com/jackgeek/climon2/issues/1360)). Of
+draws the browsers of it
+([#1360](https://github.com/jackgeek/climon2/issues/1360)) and the passkeys
+([#1363](https://github.com/jackgeek/climon2/issues/1363)). Of
 [THR-10](#thr-10), the page empties itself after ten minutes without a
 connection and when its user leaves it
 ([#1389](https://github.com/jackgeek/climon2/issues/1389)). Nothing else
@@ -338,6 +339,30 @@ and recorded in
 - **Stated limit:** a passkey admits whoever holds it and can make its
   device verify them, for as long as it is listed. Revoking a browser that
   a passkey paired does not remove the passkey; remove it as well.
+- The page asks a device for a passkey only when its user chose to add one
+  or to pair with one, always for the host name of the address the page was
+  loaded from, and always with the device asked to verify its user
+  ([#1363](https://github.com/jackgeek/climon2/issues/1363)). It hands on
+  what the browser returned unchanged and keeps none of it. The web monitor
+  judges all of it, as above: the page decides nothing about a passkey.
+- A passkey is for one address. A device makes it for a host name, and the
+  web monitor accepts it only at the address it was added at, port
+  included. A passkey added at `localhost` pairs no browser at a public
+  address, one added at a public address pairs none at `localhost` or at
+  another public address, and each address needs a passkey of its own. What
+  a device signs names the address of the page that asked for it, so a
+  signature made for a page at any other address pairs nobody.
+- **Stated limit:** a passkey ends with its address. When a public address
+  changes, as a transport's may, the passkeys added there pair nobody any
+  more, and stay listed until they are removed.
+- **Stated limit:** the page cannot remove a passkey from the device that
+  holds it. A passkey that was removed, or that the web monitor refused
+  when it was added, may still be offered by the device. It pairs nobody.
+- **Stated limit:** passkeys are tried with Chromium's simulated device
+  alone. In Firefox and WebKit a stand-in for the browser's passkey support
+  shows what the page and the web monitor do, and nothing shows what those
+  browsers' own passkey support does. Safari, for which passkeys are meant
+  first, was not tried.
 - At most 32 browsers are paired. The limit is judged when a pairing is
   started and again, with the file of paired browsers held, when a browser
   is saved, so pairings that run together do not exceed it. Nothing is
