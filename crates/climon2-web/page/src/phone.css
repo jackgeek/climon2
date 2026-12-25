@@ -78,6 +78,7 @@
 
 .phone #settings-title,
 .phone #compose-title,
+.phone #copy-title,
 .phone #delete-title,
 .phone #pair-title {
   padding-left: 12px;
@@ -96,6 +97,20 @@
 
 #view.phone #compose-panel .buttons button {
   padding: 0 8px;
+}
+
+/* A phone zooms in on a text field whose text is smaller than this. */
+.phone #copy-text {
+  font-size: 16px;
+}
+
+#view.phone #copy-panel .buttons {
+  gap: 4px 16px;
+  padding: 8px 12px 12px;
+}
+
+#view.phone #copy-panel label {
+  min-height: 44px;
 }
 
 .phone #settings-panel .body {

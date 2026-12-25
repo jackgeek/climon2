@@ -27,7 +27,7 @@ use support::{
     web::{pair, unhurried},
 };
 
-/// A web view's size, in which a [`row`] wraps once.
+/// A web view's size.
 const SIZE: (u16, u16) = (100, 24);
 
 /// The most bytes of one message of the protocol, and the most parts that
@@ -35,10 +35,24 @@ const SIZE: (u16, u16) = (100, 24);
 const MESSAGE_MOST: usize = 65_536;
 const UNACKNOWLEDGED_MOST: usize = 8;
 
-/// What each row of [`printing`] says after its number: more columns than
-/// [`SIZE`] has, with a space in every third, so that some rows wrap after
-/// one, characters that a message writes as two bytes, and one of three.
-const WORDS: &str = "日 \"quoted\" \\ on on on on on on on on on on on on on on on on on on on on on on on on on on on on on on on.";
+/// The monitor keeps the whole history of a [`printing`] session.
+const ALL_KEPT: &str = "monitor.limits.history.max_rows = 40000\n\
+    monitor.limits.memory.history_bytes_per_session = 60000000\n\
+    monitor.limits.memory.history_bytes_total = 60000000\n";
+
+/// What each row of [`printing`] says after its number: characters of two
+/// columns and three bytes, and those that a message writes as two bytes.
+/// No row wraps. The daemon does not tell a web monitor which rows of the
+/// screen it had as it connected do, and the history tells of its own.
+const WORDS: &str = "\"\\日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日.";
+
+/// What a session says once it is shown: a line of three rows. The first
+/// ends in a blank, which is still there in the line.
+fn meanwhile() -> String {
+    let first = format!("said meanwhile {}", "on ".repeat(28));
+    assert_eq!(first.len(), usize::from(SIZE.0) - 1);
+    format!("{first}\u{65e5}\u{65e5}{} the end", "x".repeat(110))
+}
 
 /// The row `number` that the session `title` prints.
 fn row(title: &str, number: usize) -> String {
@@ -49,7 +63,7 @@ fn row(title: &str, number: usize) -> String {
 /// text that [`says`] gives it as a row of its own, until [`ends`] says so.
 fn printing(package: &Package, title: &str, rows: usize) -> String {
     session_text(title);
-    session_text("on on on");
+    session_text(WORDS);
     let home = package.isolation.home();
     let all: Vec<String> = (1..=rows)
         .map(|number| row(title, number) + "\r\n")
@@ -141,7 +155,7 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
     const ROWS: usize = 9000;
     let package = Package::new();
     let alpha = printing(&package, "Alpha", ROWS);
-    let web = unhurried(&package, "[monitor.limits.history]\nmax_rows = 40000\n");
+    let web = unhurried(&package, ALL_KEPT);
     let browser = pair(&package, &web, "Phone");
     let mut page = Page::open(&browser, SIZE.0, SIZE.1);
     assert_eq!(page.selects(1, &alpha), Value::Null);
@@ -152,7 +166,7 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
         page.parts.len() == UNACKNOWLEDGED_MOST
     });
     page.caught_up();
-    says(&package, "Alpha", "said meanwhile");
+    says(&package, "Alpha", &meanwhile());
     page.until("what Alpha says", |page| page.shows("said meanwhile"));
     page.acks();
     assert_eq!(page.selects(3, "0000")["code"], "gone");
@@ -199,7 +213,7 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
     assert_eq!(result["error"], Value::Null);
     let last = said(&snapshot);
     assert_eq!(last.len(), ROWS + 1);
-    assert_eq!(last.last(), Some(&"said meanwhile"));
+    assert_eq!(last.last(), Some(&&*meanwhile()));
 
     // The connection is lost between two parts.
     page.asks_snapshot(6, &alpha);
@@ -228,7 +242,7 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
 
     let log = web.log();
     assert!(
-        !log.contains("on on on") && !log.contains("said meanwhile"),
+        !log.contains(WORDS) && !log.contains("said meanwhile"),
         "{log}"
     );
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
@@ -246,7 +260,7 @@ fn wterm_08_a_snapshot_is_cut_from_its_oldest_rows_at_the_limit() {
     let alpha = printing(&package, "Alpha", ROWS);
     let web = unhurried(
         &package,
-        &format!("web.limits.show_bytes = {MOST}\n[monitor.limits.history]\nmax_rows = 40000\n"),
+        &format!("web.limits.show_bytes = {MOST}\n{ALL_KEPT}"),
     );
     let browser = pair(&package, &web, "Phone");
     let mut page = Page::open(&browser, SIZE.0, SIZE.1);
@@ -259,11 +273,10 @@ fn wterm_08_a_snapshot_is_cut_from_its_oldest_rows_at_the_limit() {
     let text: usize = snapshot.iter().map(String::len).sum();
     assert!(text <= MOST, "{text}");
     assert!(text > MOST / 2, "no more is left out than must be: {text}");
-    // The oldest row may be cut where it wraps. Every row after it is there.
     let kept = said(&snapshot);
-    let first = ROWS + 2 - kept.len();
+    let first = ROWS + 1 - kept.len();
     let rows: Vec<String> = (first..=ROWS).map(|number| row("Alpha", number)).collect();
-    assert_eq!(kept[1..], rows);
+    assert_eq!(kept, rows);
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     ends(&package, "Alpha");
     package.assert_clean();
@@ -278,7 +291,7 @@ fn wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows() {
     let package = Package::new();
     let alpha = printing(&package, "Alpha", ROWS);
     let beta = printing(&package, "Beta", 1);
-    let web = unhurried(&package, "[monitor.limits.history]\nmax_rows = 40000\n");
+    let web = unhurried(&package, ALL_KEPT);
     let browser = pair(&package, &web, "Phone");
     let mut page = Page::open(&browser, SIZE.0, SIZE.1);
     page.asks_snapshot(1, &alpha);
@@ -321,20 +334,27 @@ fn wterm_08_a_snapshot_is_refused_when_there_is_no_room() {
     // As WLIM-02's own test has it (`web_memory.rs`).
     const LEAST: u64 = 101_933_519;
     let package = Package::new();
-    let alpha = printing(&package, "Alpha", ROWS);
+    let alpha = printing(&package, "Alpha", 1);
     let web = unhurried(
         &package,
-        &format!("monitor.limits.memory.total_bytes = {LEAST}\n"),
+        &format!("monitor.limits.memory.total_bytes = {LEAST}\n{ALL_KEPT}"),
     );
     let browser = pair(&package, &web, "Phone");
     let mut page = Page::open(&browser, SIZE.0, SIZE.1);
     assert_eq!(page.selects(1, &alpha), Value::Null);
+    page.draws("Alpha-1 ");
+    // Its history grows until there is no room, and then loses its oldest
+    // rows as others come.
+    let rows: Vec<String> = (2..=ROWS).map(|number| row("Alpha", number)).collect();
+    says(&package, "Alpha", &rows.join("\r\n"));
     page.draws(&format!("Alpha-{ROWS} "));
     for id in [2, 3] {
         page.asks_snapshot(id, &alpha);
+        let answered = |page: &Page| page.is_answered(id) || !page.parts.is_empty();
+        page.until("an answer", answered);
+        assert_eq!(page.parts, [Value::Null; 0]);
         assert_eq!(page.result(id), refused("no_room"));
     }
-    assert_eq!(page.parts, [Value::Null; 0]);
     says(&package, "Alpha", "it goes on");
     page.draws("it goes on");
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));

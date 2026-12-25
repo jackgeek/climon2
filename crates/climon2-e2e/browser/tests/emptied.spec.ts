@@ -17,6 +17,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { connected, cut, lastHeard, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
 import { composer, composes, field, press } from "../composing";
+import { box, opensCopy, snaps } from "../copying";
 import { FRAME, shows } from "../drawn";
 import { row, sessions, tell } from "../fed";
 import { given } from "../given";
@@ -222,6 +223,16 @@ const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<voi
       ]);
       await page.locator("#open-list").click();
       await page.locator("#search").fill("searched garnet");
+    },
+  },
+  {
+    name: "a snapshot in the copy panel, as lines and as cells",
+    texts: ["snapshot of Opal"],
+    async plant(page) {
+      await opensCopy(page);
+      await snaps(page, ["snapshot of Opal", "and more"]);
+      await box(page, "Rectangle selection").check();
+      await expect(page.locator("#copy-rows")).toContainText("snapshot of Opal");
     },
   },
   {

@@ -62,6 +62,7 @@ const KNOWN = [
   "show",
   "result",
   "part_ack",
+  "part",
   "input_discarded",
   "preferences",
   "browsers",

@@ -1,17 +1,18 @@
 # part_ack
 
-The web monitor has taken parts of a [`paste`](paste.md), so the web view may
-send more. See the [shared rules](README.md), the
+The side that takes a run of [`part`](part.md) messages has taken some, so the
+other may send more: the web monitor for a [`paste`](paste.md), and the web
+view for a snapshot ([`snapshot_take`](snapshot-take.md)). See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1376](https://github.com/jackgeek/climon2/issues/1376)) for a paste. The
-one that a page sends, for a clipboard copy or a snapshot, comes with the
-tickets of those.**
+([#1376](https://github.com/jackgeek/climon2/issues/1376)) for a paste, and
+([#1380](https://github.com/jackgeek/climon2/issues/1380)) for a snapshot. The
+one for a clipboard copy comes with its ticket.**
 
 ## The web monitor sends
 
-After it took a [`part`](part.md) that is not the last of its paste. It is one
+After it took a `part` that is not the last of its paste. It is one
 text message that holds a [JSON](../TERMS.md#json) object with exactly these
 fields:
 
@@ -25,6 +26,12 @@ fields:
 
 Nothing. It may send more parts, as long as at most 8 are unacknowledged.
 
+## The web view sends
+
+After it took a `part` that is not the last of its snapshot: the same message
+with the same fields. `id` is that of the `snapshot_take`. The web monitor
+answers nothing, and may send more parts.
+
 ## Rules
 
 - It stands for the part `number` and for every part before it. The web
@@ -35,6 +42,10 @@ Nothing. It may send more parts, as long as at most 8 are unacknowledged.
   of the paste reached the session: nothing does before the last part.
 - When the connection is lost, the parts that were taken are gone with it. The
   page does not send the rest on another connection.
+- A `part_ack` of a web view that names another request than its latest
+  snapshot, a part that was not sent, the last part, or a `number` that is not
+  above the one before it closes the socket with code 4007. One that was on
+  its way when the snapshot ended is taken and changes nothing.
 
 ## Example
 

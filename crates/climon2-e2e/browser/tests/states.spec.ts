@@ -295,6 +295,7 @@ const MESSAGES = [
   "session_delete",
   "session_select",
   "session_take_control",
+  "snapshot_take",
   "toast_blocked",
   "toast_dismissed",
   "toast_shown",

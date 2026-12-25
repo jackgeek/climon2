@@ -111,7 +111,19 @@ export type Result = {
   type: "result";
   id: number;
   error: { code: string; text: string | null } | null;
+  /** Of a `snapshot_take` that was done: whether older history was left out. */
+  older_omitted?: boolean;
 };
+
+/** One row of a session's screen or history, as plain text. */
+export type TextRow = {
+  text: string;
+  /** Whether its text goes on in the next row. */
+  wrapped: boolean;
+};
+
+/** A part of the snapshot that the request `id` asked for. */
+export type Part = { type: "part"; id: number; number: number; rows: TextRow[]; last: boolean };
 
 /** The part `number` of the request `id` came, and every one before it. */
 export type PartAck = { type: "part_ack"; id: number; number: number };
@@ -183,6 +195,7 @@ export type Message =
   | Show
   | Result
   | PartAck
+  | Part
   | { type: "input_discarded" }
   | Preferences
   | Browsers

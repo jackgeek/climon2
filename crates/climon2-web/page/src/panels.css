@@ -316,6 +316,118 @@
   margin-inline-end: auto;
 }
 
+/* The copy panel: its text takes what the rest leaves, as lines or as cells.
+   A touch of the cells scrolls them, and the browser selects nothing there. */
+#view:not(.phone) > #copy-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 92%);
+  height: 76%;
+}
+
+#copy-text,
+#copy-grid {
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 0;
+  margin: 12px 12px 4px;
+  padding: 7px 10px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: 14px/20px "JetBrains Mono", monospace;
+  resize: none;
+}
+
+:is(#copy-text, #copy-grid)[hidden] {
+  display: none;
+}
+
+:is(#copy-text, #copy-grid):focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+#copy-grid {
+  overflow: auto;
+  overscroll-behavior: contain;
+  cursor: crosshair;
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#copy-cells {
+  position: relative;
+  min-width: 1ch;
+}
+
+#copy-rows,
+#copy-mark {
+  position: absolute;
+  left: 0;
+}
+
+#copy-rows > div {
+  height: 20px;
+  white-space: pre;
+}
+
+#copy-rows span {
+  display: inline-block;
+  width: 1ch;
+  height: 20px;
+  overflow: visible;
+  vertical-align: top;
+}
+
+#copy-rows .wide {
+  width: 2ch;
+}
+
+#copy-mark {
+  outline: 1px solid #61afef;
+  background: #61afef4d;
+  pointer-events: none;
+}
+
+#copy-older,
+#copy-says {
+  flex: none;
+  margin: 12px 12px 0;
+  color: #a9aebb;
+}
+
+#copy-says {
+  margin-top: 4px;
+  color: #e5c07b;
+}
+
+#copy-says:empty {
+  display: none;
+}
+
+#copy-panel .buttons {
+  flex: none;
+  align-items: center;
+}
+
+#copy-panel label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+/* What is marked is said beside the boxes, and the buttons are at the right. */
+#copy-marked {
+  flex: 1;
+  margin: 0;
+  color: #a9aebb;
+}
+
 /* A confirmation: what it is about, and its buttons with Cancel first. What
    a session calls itself has three lines at most, so that the buttons are
    always in sight. */
