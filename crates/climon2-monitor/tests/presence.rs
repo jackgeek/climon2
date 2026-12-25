@@ -125,7 +125,7 @@ fn paste(bytes: &[u8]) -> Action {
 
 /// A monitor that remembers one relay playing `id(1)`'s client with
 /// application focus, and the consumer stepping it, viewing it.
-fn playing() -> (tempfile::TempDir, Monitor, Presenting, Served) {
+fn playing() -> (climon2_test_home::TempHome, Monitor, Presenting, Served) {
     let (directory, root) = home();
     let relay = TestRelay::answering(Streams::Focusing);
     let (stored, own) = record(&relay, "buildbox");

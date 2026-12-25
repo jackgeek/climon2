@@ -19,7 +19,7 @@ const ROW: usize = std::mem::size_of::<Line>();
 /// A monitor in a home of its own, configured with `config`, that remembers
 /// one relay playing `command`'s session, and that session.
 struct Playing {
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     monitor: Monitor,
     relay: TestRelay,
     /// The link while it is up.

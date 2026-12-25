@@ -32,6 +32,7 @@ use climon2_platform::{
     link_socket::{self, LinkListener, LinkStream},
     randomness,
 };
+use climon2_test_home::{TempHome, temp_home};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -942,8 +943,8 @@ impl Consumer for Fake {
     }
 }
 
-pub fn home() -> (tempfile::TempDir, PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+pub fn home() -> (TempHome, PathBuf) {
+    let directory = temp_home();
     let root = fs::canonicalize(directory.path()).unwrap();
     (directory, root)
 }

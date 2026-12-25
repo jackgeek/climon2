@@ -54,7 +54,7 @@ impl Consumer for Presenting {
 /// played client holds its answers.
 struct Held {
     /// The monitor's home, which must outlive it.
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     monitor: Monitor,
     consumer: Presenting,
     clock: Manual,
