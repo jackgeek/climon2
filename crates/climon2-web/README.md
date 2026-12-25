@@ -1366,15 +1366,28 @@ reported address itself: only an `https` origin is served, for that run
 only, held in memory beside the listed ones. A provider's name is cut to
 its first 40 characters that are a space or visible ASCII.
 
+**An address that is withdrawn.** Each turn of the loop asks the running
+transport (`Carrier`) which of its addresses it withdrew. Such an address is
+served no more from that turn on (`src/serve/withdrawing.rs`): a request
+that names it gets the 421 of any address that is not served, no pairing is
+started for it, and each web view whose browser is paired there is closed
+with 4004 (`src/views/withdrawing.rs`). Its session goes back at once. An
+address that the settings list stays, whatever a transport says of it.
+`localhost` is never withdrawn. The state file, `c2 web status` and the
+choices of `c2 web pair` go on naming a withdrawn address until the web
+monitor ends: what a later report changes there comes with the transport
+plugin specification.
+
 This release has no plugin machinery: the shipped web monitor is built with
-`NoPlugins`, which finds none, and there is no hook, variable or file that
-gives it another. Only this crate's own tests drive the seam, with a
-stand-in that is compiled into tests alone. So a `web.transport` or a
+`NoPlugins`, which finds none, and no hook, variable or file gives it
+another. Only tests drive the seam: this crate's own with a stand-in that is
+compiled into tests alone, and end-to-end tests with the transport hook of a
+[test build](#tests). So a `web.transport` or a
 `--transport` other than `none` stops `c2 web` at start, with the climon2
 error code and a message that names the setting. The
 [transport plugin specification](https://github.com/jackgeek/climon2/issues/895)
 drives the seam later: its own tickets bring the plugins, a report that
-arrives or changes after the start, and the states of a plugin.
+arrives after the start, and the states of a plugin.
 
 ## The page
 
@@ -2276,7 +2289,7 @@ What the user sees:
 
 | Part | While the connection is lost |
 |---|---|
-| The bar | `Connection lost. Reconnecting...`, or the reason that the web monitor gave as it closed the socket: `The web monitor is restarting`, `The web monitor was stopped` or `This address is no longer served`. Then `last update` and the time of day at which the page was last sent anything, `Trying…` during an attempt, and the button **Retry now**. |
+| The bar | `Connection lost. Reconnecting...`, or the reason that the web monitor gave as it closed the socket: `The web monitor is restarting`, `The web monitor was stopped` or `This address is no longer served`. [What each close code does](#what-each-close-code-does) has the words after which the page rests. Then `last update` and the time of day at which the page was last sent anything, `Trying…` during an attempt, and the button **Retry now**. |
 | The session | It keeps its size and its place, and is read-only. The wheel, a finger and the scroll bar move through it, and so do the keys that move through [a history](#reading-a-session-that-ended-or-is-not-connected). A selection is copied as the browser copies. |
 | The sidebar | Hatched. |
 | The header, the strip, the rows of the large list and what the page said | Dimmed. The time is in the bar and nowhere else. |
@@ -2603,10 +2616,6 @@ the view that is already there.
 
 What it does not do yet:
 
-- Every close code but the two of [Signing in](#signing-in) is followed by
-  attempts, those that will stop them included. What the page does for each,
-  Reconnect and the words for a web view that was displaced or broke the
-  protocol, is [#1387](https://github.com/jackgeek/climon2/issues/1387).
 - A page that never was connected says as it connects that its user opened it,
   however long that took.
 - The bar hides more of the page than it leaves unusable. In the wide layout
@@ -2617,6 +2626,49 @@ What it does not do yet:
   which ends with it.
 - A web monitor that was started again with other settings has the page make
   its view anew. An open panel closes then.
+
+### What each close code does
+
+The web monitor says why it closed a connection by the
+[close code](../../docs/for-humans/protocol/web-view/README.md#close-codes)
+alone ([#1387](https://github.com/jackgeek/climon2/issues/1387)):
+
+| Code | What the user sees | What the page does |
+|---|---|---|
+| 4000 | The page loads again, or the bar for a page that is [out of date](#a-page-that-is-out-of-date) | It reloads itself, once |
+| 4001 | `The web monitor is restarting`, **Retry now** | It tries at once, and its waits start again |
+| 4002 | `The web monitor was stopped`, **Retry now** | It tries as after any loss |
+| 4003 | The pairing page | It stops, and discards what it holds |
+| 4004 | `This address is no longer served`, **Retry now** | It tries as after any loss |
+| 4005 | `Closed because too many web views were open`, **Reconnect** | It rests until its user presses the button |
+| 4006 | `The web monitor has no room for another web view`, **Reconnect** | The same |
+| 4007 | `Connection closed because of an error`, **Reload** | It rests until its user presses the button |
+| Any other, or none | `Connection lost. Reconnecting...`, **Retry now** | It tries as after any loss |
+
+- A page that rests makes no attempt, whatever happens: not when it is seen
+  again, and not when the network is back. The view stays as it was, stale and
+  to be read, until it is emptied after ten minutes.
+- **Reconnect is the user's act**, as opening the page is. The page says so in
+  its [`hello`](../../docs/for-humans/protocol/web-view/hello.md), so the web
+  view that was used longest ago gives way to it, and the page shows the
+  session that its paired browser showed last. Only that one attempt is the
+  user's. What the page does by itself afterwards displaces nobody.
+- **Retry now** is no such act: the page connects by itself, only sooner.
+- An attempt that fails and gives no reason leaves the last reason in the bar.
+- 4007 is for a message that the protocol does not allow, whichever side
+  found it. The page checks each message whole before it uses any of it: its
+  length, its type, every field and each value's range (`page/src/checked.ts`).
+  The page and its web monitor are of one build, so such a message is a fault
+  of climon2, and trying again would only repeat it.
+- With the web monitor stopped a page that is loaded anew is the browser's own
+  error page: climon2 has no part in it.
+
+What the page does not see: a field that is given twice in one message. The
+browser's own reader takes the last one.
+
+In `page/src/`, the table is `REASONS` in `loss.ts`, and `attempts.ts` acts
+on it. A new field or value of a message is added to `checked.ts` with it: the
+compiler asks for each field that `messages.ts` names.
 
 ### At most 16 web views
 
@@ -2643,9 +2695,8 @@ c2 web: web view of "Phone" (9ce2277e) closed: more than 16 were open
 
 A page that is refused has a record in the log and no line. In both cases the
 page says `Closed because too many web views were open`, keeps what it shows
-and makes no attempt to connect by itself. **Retry now** makes one. That one
-still counts as made by the page itself, so it is refused again while 16 are
-open. Loading the page again lets it in.
+and makes no attempt to connect by itself. **Reconnect** makes one, as the
+user's act, so it is let in and another web view gives way.
 
 **The 15 seconds after a loss.** A web view whose connection was lost is not
 connected, so it does not count among the 16. The web monitor keeps the
@@ -2658,8 +2709,6 @@ What it does not do yet:
 - The page never sends `acted`. A user who only scrolls or reads in a web view
   has not used it since they last typed, clicked in a session or changed
   something.
-- Reconnect as a user's own act, which displaces another web view
-  ([#1387](https://github.com/jackgeek/climon2/issues/1387)).
 
 ### Memory for web views
 
@@ -2684,7 +2733,8 @@ c2 web: web view of "Phone" (9ce2277e) refused: no memory for it. Raise monitor.
 ```
 
 The page does not name it. It says `The web monitor has no room for another web
-view`, and makes no attempt to connect by itself.
+view`, and makes no attempt to connect by itself. **Reconnect** makes one, as
+the user's act, so one web view gives way to it if that makes enough room.
 
 - `c2 web` does not start with a total that cannot hold one session and one web
   view at once.
@@ -2692,8 +2742,6 @@ view`, and makes no attempt to connect by itself.
   nothing is kept free for the first one.
 - A web view in the 15 seconds after its loss reserves nothing. Its page needs
   room again, so it can find none.
-- **Retry now** counts as made by the page itself, so nobody gives way to it
-  ([#1387](https://github.com/jackgeek/climon2/issues/1387)).
 
 ### A page has its session back
 
@@ -3343,6 +3391,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_slow.rs` (WLIM-07),
   `crates/climon2-e2e/tests/web_large.rs` (WLIM-06),
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
+  `crates/climon2-e2e/tests/web_close_codes.rs` (WMSG-07 and WLOSS-13),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04, WLIM-08 and WLOG-03),
   `crates/climon2-e2e/tests/web_status.rs` (WCMD-01 and WCMD-02),
@@ -3545,6 +3594,18 @@ The licences of the packages, the font and the icons are in
   that is longer than the page is cut and leaves the label in sight.
   `page/tests/relays.test.ts`, `page/tests/header.test.ts` and
   `page/tests/toasts.test.ts` hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/close-codes.spec.ts` holds the Page layer
+  of WMSG-07, WMSG-02 and WLOSS-13. With a real web monitor, the test closes
+  the page's socket with each code, with one that nobody knows and with none,
+  and reads what the bar says and offers, when the page tries again, and that
+  a page that rests makes no attempt for two minutes of its clock. Reconnect
+  lets a page in beside 16 others, and one of them gives way. A page is told
+  each kind of message that the protocol does not allow. A public address is
+  withdrawn by the transport of a test build, and the web monitor is stopped
+  and started. The codes 4000 and 4003 are `out-of-date.spec.ts`'s and
+  `revoked.spec.ts`'s. `page/tests/attempts.test.ts`,
+  `page/tests/loss.test.ts` and `page/tests/checked.test.ts` hold the same
+  without a browser, `checked.test.ts` for each field of each message.
 - `crates/climon2-e2e/browser/tests/toasts.spec.ts` holds the Page layer of
   WTOAST-01 and WTOAST-02 in the three browsers. With a real web monitor, five
   sessions ask for attention with two web views open: one toast is dismissed,
@@ -3912,6 +3973,15 @@ the effect, never for time to pass. A release build reads no such file:
 only in code a test build compiles, and that a packaged test that sets it
 says what it does against a release archive.
 
+A test build has one transport too, which the file that
+`CLIMON2_WEB_TRANSPORT` names sets, when that variable is set
+(`src/transport/hooked.rs`). It is installed under every name, so the test
+chooses one with `web.transport` as a user does. It reports each address the
+file lists, one on a line, when the web monitor starts, and withdraws each
+that the file lists no longer. It carries nothing: the test's own proxy
+does. A test puts a changed file in its place whole. The same check holds
+for this variable.
+
 A command of `c2 web` reads the same clock, so a test moves the 5 seconds a
 command waits for the web monitor. A test build's command also states the
 build that `CLIMON2_WEB_COMMAND_BUILD` names, when that variable is set, in
@@ -3990,7 +4060,7 @@ scenario say `supplement` there instead of a layer.
 | #1337: starting the web monitor, and a web view that connects, take control of no session: the terminal in control of the only one still is | `starting_the_web_monitor_takes_control_from_no_terminal` (`climon2-e2e/tests/web_views.rs`) |
 | WMSG-01 Web, the silence and the close, on the test's clock: a signed-in connection with no `hello` is there at 9,999 ms and ended at 10,000; after signing in, another first message and a second `hello` each close with 4007. A `hello` instead of `sign_in` gets 4003, as WSIGN-01 has it | `wmsg_01_a_silence_before_hello_ends_at_10_seconds_and_a_message_out_of_turn_closes` (`climon2-e2e/tests/web_views.rs`) |
 | WMSG-06 Web: a browser that offers compression gets a socket with no extension | `wmsg_06_no_compression_is_negotiated` (`climon2-e2e/tests/web_views.rs`) |
-| WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before. The page's own check of what it is sent is not built yet | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_bytes_are_sent_as_one_binary_message_of_65_536_bytes_at_most` (`src/socket.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
+| WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_bytes_are_sent_as_one_binary_message_of_65_536_bytes_at_most` (`src/socket.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
 | WMSG-02 Web, the web monitor's side: the same request at 65,536 bytes is done; each violation closes its socket with 4007, sets nothing, writes no file and leaves a web view of the same browser and one of another untold and open. Every message the stand-in is sent is within the limit | `wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect` (`climon2-e2e/tests/web_messages.rs`) |
 | WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Its Web layer comes with the requests | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
 | WTERM-02 Web: a session writes titles, links, clipboard writes, images, private strings, window operations and questions, in their escaped and their one-byte forms, before it is shown and while it is; the stand-in holds every byte it is sent, in the restoration and after it, to its own list of what may pass: well-formed text, no one-byte control in either form, no operating-system command and no other string, and none of the text those carried; the text around them is drawn. That the page's terminal answers nothing is held already (#1340); the rest of its Page layer comes with #1378 | `wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser` (`climon2-e2e/tests/web_show.rs`) |
@@ -4026,6 +4096,9 @@ scenario say `supplement` there instead of a layer.
 | WTERM-06 Web, its second half (its Page layer is `browser/tests/pasting.spec.ts`, above): input for a session that takes none is taken from the web view all the same; what there was room for reaches the session in order, and the rest is said to be discarded and never comes; nothing is typed into the middle of a paste | `wterm_06_input_that_a_session_cannot_take_is_discarded_and_said`, `wterm_06_nothing_is_typed_into_the_middle_of_a_paste` (`climon2-e2e/tests/web_pasting.rs`) |
 | WMSG-05, WTERM-06 (supplement, #1376), in the crate: a run is held to its order, its limit and 8 unacknowledged parts, and is given whole with its last one; keys that wait together are one request; which web view is told of discarded input, and once; a paste that the monitor library cannot send is refused | `wmsg_05_a_run_is_given_whole_with_its_last_part`, `wmsg_05_a_run_holds_no_more_than_its_limit`, `wmsg_05_a_part_out_of_its_order_or_with_nothing_is_not_taken`, `wmsg_05_no_more_than_eight_parts_are_unacknowledged` (`src/parts.rs`), `wmsg_05_a_paste_in_parts_is_asked_whole_after_the_last`, `wmsg_05_a_lost_run_is_never_resumed`, `wterm_06_discarded_input_is_said_once` (`src/views/pasting.rs`), `wterm_06_input_that_waits_together_is_one`, `wterm_06_input_joined_is_one_message_at_most` (`src/showing/waiting.rs`), `wterm_06_the_web_view_of_the_session_hears_that_input_was_lost` (`src/library/viewers.rs`), `wterm_06_a_paste_that_the_library_cannot_send_is_refused` (`src/library/stepped.rs`); the page's side: `page/tests/parts.test.ts`, `page/tests/pasting.test.ts`, `page/tests/said.test.ts` |
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
+| WMSG-07 Web: a page of another build gets 4000, a browser that did not prove itself 4003, a 17th web view by itself and one that gave way 4005, a message the protocol does not allow 4007, and every web view 4002 as the web monitor stops; none names a reason beside its code. 4004 is in the next row and 4006 in WLIM-02's. 4001 is not sent before the upgrade of a running web monitor ([#1415](https://github.com/jackgeek/climon2/issues/1415)) | `wmsg_07_each_reason_to_close_a_web_view_has_its_own_code` (`climon2-e2e/tests/web_close_codes.rs`) |
+| WLOSS-13 Web, with the transport of a test build: the web view at an address that the transport withdraws is closed with 4004, its session is given up with no time passing, and requests there get the 421; an address that the settings list too, and `localhost`, are served as before; stopped, the web monitor closes the others with 4002 and nobody is let in; started again it lets each browser in with its pairing | `wloss_13_a_page_is_told_that_its_address_is_withdrawn_and_is_let_in_again_after_a_restart` (`climon2-e2e/tests/web_close_codes.rs`) |
+| WLOSS-13 (supplement, #1387), in the crate: an address the transport withdraws is served no more from that turn on, one the settings list stays, and the web views at it are closed with 4004 once, also one that was signing in | `wloss_13_a_withdrawn_address_is_told_once_by_its_served_name` (`src/transport.rs`), `wloss_13_a_withdrawn_address_is_served_no_more` (`src/request/host.rs`), `wloss_13_the_web_views_at_a_withdrawn_address_are_closed_with_4004` (`src/views/withdrawing.rs`), `wloss_13_a_withdrawn_address_is_served_no_more_and_its_web_views_are_told` (`src/serve/withdrawing.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
 | WLOSS-01 Web, on the test's clock: `ping` messages every 5 seconds and none of the WebSocket's own; a web view that answers stays; one silent for 14.999 seconds is there and one silent for 15 is not. Its Page layer comes with the page's sign-in | `wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before` (`climon2-e2e/tests/web_views.rs`) |
 | WLOSS-03 Web, on the test's clock: a web view sends a paste whole and keys behind it, and its connection is lost before the session has taken the paste; what the web monitor had not given the session by then is never given to it, not when the session takes input again while the lost web view still holds it, not at the end of that web view's 15 seconds, and not when a web view of the same browser then shows the session; what the new web view types arrives next, once; no text of it is in the log. Its Page layer is `browser/tests/loss.spec.ts`, above | `wloss_03_what_a_lost_web_view_sent_is_not_given_to_its_session_later` (`climon2-e2e/tests/web_loss.rs`) |

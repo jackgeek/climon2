@@ -56,8 +56,9 @@ A row has exactly these fields:
 The messages page of the shared rules lists more for this message: rows that
 are sent one by one with `gone` and `complete`, a row's `state`, `version`,
 `address`, `last_linked`, `fingerprint`, `paired`, `reason`, `next` and
-`commands`, and `pairing`. None of these is sent yet. A web view must accept
-a message with or without them.
+`commands`, and `pairing`. None of these is sent yet, and a web view takes no
+message that has one. The web monitor and its page are of one build, so a
+field comes to both at once.
 
 ## Example
 

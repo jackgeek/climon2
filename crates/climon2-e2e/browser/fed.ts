@@ -39,6 +39,8 @@ export const SETUP = {
   wide_from_px: 700,
   header_items: null,
   strip_items: null,
+  show_key_hints: true,
+  limits: { clipboard_bytes: 1_048_576 },
   notifications: true,
 };
 
@@ -66,7 +68,12 @@ export async function feed(page: Page, messages: object[]): Promise<void> {
         onmessage: null as ((event: object) => void) | null,
         onclose: null as ((event: object) => void) | null,
         send: (message: string) => sent.push(message),
-        close() {},
+        close(code?: number) {
+          // The page takes only whole messages of the protocol.
+          if (code === 4007) {
+            throw new Error("the test told the page what the protocol does not allow");
+          }
+        },
       };
       signedIn(socket, () => {});
       globalThis.says = (message) => socket.onmessage?.({ data: JSON.stringify(message) });

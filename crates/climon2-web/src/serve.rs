@@ -18,6 +18,7 @@ use crate::{
     setup::Setup,
     site::Site,
     status::Facts,
+    transport::Carrier,
     uses::Uses,
     views::{News, Revoking, Views},
     visitors::{Desk, MOST, Visitors},
@@ -35,6 +36,7 @@ use std::{
 };
 
 mod stopping;
+mod withdrawing;
 
 pub(crate) use stopping::ANSWER_WITHIN;
 
@@ -50,8 +52,12 @@ pub(crate) struct Doors<'a> {
     pub(crate) control: &'a mut Control,
     /// The home's `web` folder.
     pub(crate) folder: &'a Path,
-    /// The public addresses its settings list.
+    /// The public addresses it is served at when it starts.
     pub(crate) addresses: &'a [Origin],
+    /// Those of them that its settings list, which no transport withdraws.
+    pub(crate) listed: &'a [Origin],
+    /// The transport, which may withdraw an address it reported.
+    pub(crate) carrier: &'a mut Carrier,
     /// How long a pairing lasts without use, as its settings say.
     pub(crate) life: Life,
     /// Where the newest state of the monitor is put.
@@ -77,6 +83,9 @@ struct Hall<'a> {
     life: Life,
     /// Where the web monitor runs, for the command that asks.
     facts: &'a Facts,
+    /// The public addresses its settings list.
+    listed: &'a [Origin],
+    carrier: &'a mut Carrier,
     visitors: Visitors,
     /// The connections that signed in.
     views: Views,
@@ -109,6 +118,8 @@ impl<'a> Hall<'a> {
             folder: doors.folder,
             life: doors.life,
             facts: doors.facts,
+            listed: doors.listed,
+            carrier: doors.carrier,
             visitors: Visitors::of(addresses.clone()),
             views: Views::default(),
             site: Site::new(doors.folder, addresses, randomness::fill, doors.life),
@@ -197,7 +208,9 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// that is gone from it are closed, and every other takes the name its
 /// browser has there, before that command is answered. A web view that
 /// signed in is recorded, and so is one that was displaced by another that
-/// its user opened. What there is to say of notifications since the
+/// its user opened. An address that the transport withdrew is served no
+/// more, before any request of the turn is read, and its web views are
+/// closed, one that signed in during the turn among them. What there is to say of notifications since the
 /// last turn began is printed first, so that what is said of them at the
 /// start comes before anything a turn does. At the end the list of paired
 /// browsers and passkeys is made of what the files hold and of who is
@@ -210,6 +223,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let (viewing, commanding) = calling.split_at(hall.views.len());
     records.notifications(now, &hall.notifications.lines());
     hall.board.lines().reads(now.monotonic);
+    hall.withdraws();
     let site = &mut hall.site;
     site.turn(now);
     let mut news = News {
@@ -237,6 +251,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     arrived
         .iter()
         .for_each(|arrived| records.connected(now, arrived));
+    hall.views.withdrawn(site.addresses(), now.monotonic);
     site.attended(hall.views.places(), now);
     hall.uses.turn(hall.views.paired(), now);
     for ended in hall.uses.expired(now) {
@@ -407,9 +422,12 @@ pub(crate) mod tests {
         preferences: Preferences,
         notifications: Subscribers,
         facts: Facts,
-        /// The public addresses its web monitor lists: none, unless a
-        /// test names some.
-        addresses: Vec<Origin>,
+        /// The public addresses its web monitor is served at: none,
+        /// unless a test names some.
+        pub(super) addresses: Vec<Origin>,
+        /// Those that its settings list, of which no transport has a say.
+        pub(super) listed: Vec<Origin>,
+        pub(super) carrier: Carrier,
         /// How long a pairing lasts without use: 30 days, unless a test
         /// sets another life.
         pub(crate) life: Life,
@@ -429,6 +447,8 @@ pub(crate) mod tests {
                 setup: Setup::of(&config),
                 facts: crate::status::tests::plain(),
                 addresses: Vec::new(),
+                listed: Vec::new(),
+                carrier: Carrier::default(),
                 life: Life::days(30),
             }
         }
@@ -444,6 +464,8 @@ pub(crate) mod tests {
                 control: &mut self.control,
                 folder: self.folder.path(),
                 addresses: &self.addresses,
+                listed: &self.listed,
+                carrier: &mut self.carrier,
                 life: self.life,
                 board: &self.board,
                 setup: &self.setup,
@@ -1036,24 +1058,34 @@ pub(crate) mod tests {
         use crate::{
             browsers,
             signin::tests::{answer, paired_at},
-            socket::tests::upgrade,
         };
-        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
-        let host = format!("localhost:{}", listener.local_addr().unwrap().port());
-        let here = format!("http://{host}");
-        let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let here = format!("http://localhost:{port}");
         let (listeners, mut place) = ([listener], Place::new());
         let mine = paired_at(&here, "Mine").browser;
         browsers::add(place.folder.path(), &mine, Duration::from_secs(5)).unwrap();
         let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
-        let request = upgrade(&host, page::BUILD);
+        let (stream, nonce) = challenged_at(&mut hall, &here);
+        test(&mut hall, &stream, answer(&nonce, &here));
+    }
+
+    /// A browser that came to `hall` at `address` and has read its
+    /// challenge: its end of the connection, which does not wait, and the
+    /// challenge's nonce.
+    pub(super) fn challenged_at(hall: &mut Hall<'_>, address: &str) -> (TcpStream, Vec<u8>) {
+        use crate::socket::tests::upgrade;
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        let server = hall.listeners[0].local_addr().unwrap();
+        let mut stream = TcpStream::connect(server).unwrap();
+        let (_, host) = address.split_once("://").unwrap();
+        let request = upgrade(host, page::BUILD).replace(&format!("http://{host}"), address);
         stream.write_all(request.as_bytes()).unwrap();
         stream.set_nonblocking(true).unwrap();
         // The answer that upgrades, then the challenge: one text frame.
         let mut sent = Vec::new();
         let challenge = give_up::wait_for("the challenge", || {
-            turn_of(&mut hall);
+            turn_of(hall);
             sent.extend(taken(&stream));
             let head = sent.windows(4).position(|end| end == b"\r\n\r\n")? + 4;
             let frame = sent.get(head + 2..)?;
@@ -1061,8 +1093,7 @@ pub(crate) mod tests {
             Some(serde_json::from_slice::<serde_json::Value>(text).unwrap())
         });
         let nonce = challenge["nonce"].as_str().expect("a nonce");
-        let nonce = URL_SAFE_NO_PAD.decode(nonce).unwrap();
-        test(&mut hall, &stream, answer(&nonce, &here));
+        (stream, URL_SAFE_NO_PAD.decode(nonce).unwrap())
     }
 
     /// WREV-01 (P16, C5): a command that asks for the file of paired

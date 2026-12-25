@@ -14,8 +14,7 @@ use crate::{
     start::{self, Given, Serving},
     status,
     terminal::Lines,
-    transport::NoPlugins,
-    visitors,
+    transport, visitors,
 };
 use climon2_core::{
     cli::Usage,
@@ -141,9 +140,10 @@ impl Begun<'_> {
         let listen = |family: Loopback, port| family.listen(port);
         // No transport plugin can be installed yet: the transport plugin
         // specification brings them (#895).
+        let plugins = transport::installed();
         let given = Given {
             replaced: self.replaced,
-            plugins: &NoPlugins,
+            plugins: plugins.as_ref(),
         };
         let serving = start::start(home, &listen, self.started.wall, &given)?;
         records.started(self.started, &serving)?;

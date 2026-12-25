@@ -67,24 +67,13 @@ afterEach(() => {
 test("a state message is told, a ping is answered and a pong is not", () => {
   const wire = begun();
   const told = [
-    "setup",
-    "monitor",
-    "sessions",
-    "relays",
-    "selection",
-    "show",
-    "result",
-    "part_ack",
-    "input_discarded",
-    "preferences",
-    "browsers",
-    "pairing",
-    "notice",
-    "toast",
+    { type: "monitor", starting: null, discovery_error: null, attention: 0 },
+    { type: "show", restoration: 1, session: "0b7c", columns: 80, rows: 24 },
+    { type: "input_discarded" },
   ];
-  for (const type of told) {
-    wire.hears(JSON.stringify({ type }));
-    expect(wire.since()).toEqual([{ type }]);
+  for (const message of told) {
+    wire.hears(JSON.stringify(message));
+    expect(wire.since()).toEqual([message]);
   }
   wire.hears(PING);
   expect(wire.since()).toEqual(['{"type":"pong"}']);
@@ -126,11 +115,13 @@ test("a socket that closes is lost at once and once", () => {
   expect(wire.since()).toEqual([]);
 });
 
-test("what is no message of the protocol closes with 4007", () => {
-  for (const data of ["", "{}", '{"type":"other"}', "null"]) {
-    const wire = begun();
+test("wmsg_02: what is no message of the protocol closes with 4007, and nothing of it is told", () => {
+  // The one that is too long is a message by all else.
+  const long = JSON.stringify({ type: "notice", text: "a".repeat(65_536) });
+  for (const data of ["", "{}", '{"type":"other"}', "null", '{"type":"monitor"}', long, new ArrayBuffer(65_537)]) {
+    const wire = begun(true);
     wire.hears(data);
-    expect(wire.since()).toEqual(["lost", ["closed", 4007]]);
+    expect(wire.since()).toEqual([["lost", 4007], ["closed", 4007]]);
     jest.advanceTimersByTime(60_000);
     expect(wire.since()).toEqual([]);
   }
@@ -147,7 +138,7 @@ test("a binary message is given as bytes, and closes with 4007 when none may com
 
   const early = begun();
   early.hears(new ArrayBuffer(1));
-  expect(early.since()).toEqual([Uint8Array.of(0), "lost", ["closed", 4007]]);
+  expect(early.since()).toEqual([Uint8Array.of(0), ["lost", 4007], ["closed", 4007]]);
 });
 
 test("wloss_02: everything that comes is said to have come, a ping and terminal bytes too, and nothing after the end", () => {
@@ -155,7 +146,7 @@ test("wloss_02: everything that comes is said to have come, a ping and terminal 
   expect(heard.count).toBe(0);
   wire.hears(PING);
   wire.hears('{"type":"pong"}');
-  wire.hears('{"type":"monitor"}');
+  wire.hears('{"type":"input_discarded"}');
   wire.hears(new ArrayBuffer(1));
   expect(heard.count).toBe(4);
   wire.onclose?.({});

@@ -72,6 +72,8 @@ From then on it sends one of them again only when it changes.
   stands. A [`show`](show.md) follows when this web view has it. There is no
   `result`. The answers may wait for a moment until the web monitor knows
   how the session stands.
+- `opened` is `user` also when the user pressed Reconnect. `session` is then
+  null, though the page has shown one.
 - When `opened` is `user`, the web monitor does not act on `session`.
 - With [16 web views](README.md#how-many-web-views) connected, one whose
   `opened` is `itself` is closed with code 4005, and nothing of its `hello` is

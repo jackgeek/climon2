@@ -30,7 +30,7 @@ async function listsASession(page: Page): Promise<void> {
   await feed(page, [
     PREFERENCES,
     sessions([row("1", { title: TITLE, status: "Running" })]),
-    { type: "selection", session: "1", view: "live", control: "controlling", message: null },
+    { type: "selection", session: "1", view: "live", control: "controlling", message: null, older_omitted: false },
   ]);
   await expect(page.locator("#sessions li")).toHaveText([`${TITLE} Running`]);
   // It is found by a search too, which the page holds while the list is open.

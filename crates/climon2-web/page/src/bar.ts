@@ -10,10 +10,13 @@
 // reader leave out. What the bar says is decided in loss.ts, and how it
 // stands with the attempts in attempts.ts.
 import type { Trying } from "./attempts";
-import { type Lost, clock } from "./loss";
+import { type Lost, type Offer, clock } from "./loss";
 
 /** How long a flash lasts, in ms. */
 export const FLASH = 600;
+
+/** What the bar's button says for each thing that it does. */
+const OFFERS: Record<Offer, string> = { retry: "Retry now", reconnect: "Reconnect", reload: "Reload" };
 
 /** A part of the document that is shown or not. */
 type Shown = Pick<HTMLElement, "hidden">;
@@ -33,8 +36,8 @@ export type Parts = {
   at: Words;
   /** Says that an attempt is under way. */
   trying: Shown;
-  /** The button with which the user asks for an attempt. */
-  retry: Pick<HTMLElement, "setAttribute">;
+  /** The button with which the user does what the page offers. */
+  retry: Words & Pick<HTMLElement, "setAttribute">;
   /** What is said of an outage that goes on. */
   more: Shown;
   /** The web view, which the bar lies over. */
@@ -64,8 +67,9 @@ export class Bar {
   }
 
   /** Says how it stands with the attempts to connect. */
-  tries({ now, stuck }: Trying): void {
+  tries({ now, stuck, offers }: Trying): void {
     const { trying, retry, more } = this.parts;
+    write(retry, OFFERS[offers]);
     trying.hidden = !now;
     // One that was disabled would lose the keyboard as it is pressed.
     retry.setAttribute("aria-disabled", `${now}`);
@@ -89,6 +93,6 @@ export class Bar {
     view.classList.remove("stale");
     write(says, "");
     write(at, "");
-    this.tries({ now: false, stuck: false });
+    this.tries({ now: false, stuck: false, offers: "retry" });
   }
 }

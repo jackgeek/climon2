@@ -3,7 +3,9 @@
 //! a transport plugin is found, started and heard.
 //!
 //! This release has no plugin machinery, so the web monitor finds none
-//! installed ([`NoPlugins`]) and only tests drive the seam. The transport
+//! installed ([`NoPlugins`]) and only tests drive the seam: this crate's
+//! own, and end-to-end tests through a file that only a test build reads
+//! (`transport/hooked.rs`). The transport
 //! plugin specification
 //! ([#895](https://github.com/jackgeek/climon2/issues/895)) drives it
 //! later. Until then a `web.transport` other than `none` stops the start.
@@ -12,10 +14,14 @@
 //! (#654, items 5, 8 and 22): the web monitor reads each address itself,
 //! and a fact it is not told gets the worst sentence of its kind
 //! ([`crate::described`]). An address that passes is served for this run
-//! only. Nothing here is written to `config.toml`.
+//! only, and no longer than until the plugin says that it withdrew it
+//! ([`Carrier::withdrawn`]). Nothing here is written to `config.toml`.
 use climon2_core::config::web::{Origin, PluginName, Transport};
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::{fmt::Debug, io};
+
+#[cfg(feature = "test-hooks")]
+mod hooked;
 
 /// The transport plugins that are installed.
 pub(crate) trait Plugins {
@@ -25,11 +31,26 @@ pub(crate) trait Plugins {
 }
 
 /// One installed transport plugin.
-pub(crate) trait Plugin {
+pub(crate) trait Plugin: Debug + Send {
     /// Starts the transport that carries to the web monitor's loopback
     /// port `port`, which is all it is told of the web monitor, and gives
     /// what it reports.
     fn start(&mut self, port: u16) -> Vec<Report>;
+
+    /// The addresses it reported and has withdrawn since this was last
+    /// asked, each as it reported it. Asked in every turn of the loop, so
+    /// it never waits.
+    fn withdrawn(&mut self) -> Vec<String>;
+}
+
+/// The transport plugins that are installed: none, or with `test-hooks`
+/// the one that `CLIMON2_WEB_TRANSPORT` makes.
+pub(crate) fn installed() -> Box<dyn Plugins> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(path) = std::env::var_os("CLIMON2_WEB_TRANSPORT") {
+        return Box::new(hooked::Hooked::new(path.into()));
+    }
+    Box::new(NoPlugins)
 }
 
 /// What this release finds installed: nothing.
@@ -152,8 +173,8 @@ impl Reader {
 
 impl Chosen {
     /// Starts the transport for the loopback port `port`, and takes what
-    /// it reports.
-    pub(crate) fn start(mut self, port: u16) -> Vec<Reported> {
+    /// it reports. It carries from then on.
+    pub(crate) fn start(mut self, port: u16) -> (Vec<Reported>, Carrier) {
         let reports = self.plugin.start(port);
         let taken = |report: Report| Reported {
             transport: self.name.clone(),
@@ -161,7 +182,24 @@ impl Chosen {
             reads: report.reads.and_then(Reader::of),
             reach: report.reach,
         };
-        reports.into_iter().map(taken).collect()
+        let reported = reports.into_iter().map(taken).collect();
+        (reported, Carrier(Some(self.plugin)))
+    }
+}
+
+/// The transport that carries to the web monitor while it runs, if any.
+#[derive(Debug, Default)]
+pub(crate) struct Carrier(Option<Box<dyn Plugin>>);
+
+impl Carrier {
+    /// The addresses that it withdrew since this was last asked. None of
+    /// them was ever served that is not an `https` origin.
+    pub(crate) fn withdrawn(&mut self) -> Vec<Origin> {
+        let plugin = self.0.iter_mut();
+        let withdrawn = plugin.flat_map(|plugin| plugin.withdrawn());
+        withdrawn
+            .filter_map(|address| Origin::parse(&address))
+            .collect()
     }
 }
 
@@ -173,15 +211,17 @@ pub(crate) fn served(reported: &[Reported]) -> impl Iterator<Item = &Origin> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::sync::{Arc, Mutex};
 
     /// A plugin stand-in: installed under one name, it reports what the
     /// test gave it and notes each port it was started for.
-    #[derive(Clone)]
+    #[derive(Clone, Debug)]
     pub(crate) struct StandIn {
         pub(crate) name: &'static str,
         pub(crate) reports: Vec<Report>,
-        pub(crate) started: Rc<RefCell<Vec<u16>>>,
+        pub(crate) started: Arc<Mutex<Vec<u16>>>,
+        /// What it withdraws and was not asked for yet.
+        pub(crate) withdraws: Arc<Mutex<Vec<String>>>,
     }
 
     impl StandIn {
@@ -189,7 +229,8 @@ pub(crate) mod tests {
             Self {
                 name,
                 reports,
-                started: Rc::default(),
+                started: Arc::default(),
+                withdraws: Arc::default(),
             }
         }
     }
@@ -202,9 +243,21 @@ pub(crate) mod tests {
 
     impl Plugin for StandIn {
         fn start(&mut self, port: u16) -> Vec<Report> {
-            self.started.borrow_mut().push(port);
+            self.started.lock().unwrap().push(port);
             self.reports.clone()
         }
+
+        fn withdrawn(&mut self) -> Vec<String> {
+            std::mem::take(&mut *self.withdraws.lock().unwrap())
+        }
+    }
+
+    /// The transport `name` that runs, and withdraws what is put in the
+    /// list given with it.
+    pub(crate) fn carrying(name: &'static str) -> (Carrier, Arc<Mutex<Vec<String>>>) {
+        let plugin = StandIn::named(name, Vec::new());
+        let withdraws = Arc::clone(&plugin.withdraws);
+        (Carrier(Some(Box::new(plugin))), withdraws)
     }
 
     pub(crate) fn report(address: &str, reads: Option<Reads>, reach: Option<Reach>) -> Report {
@@ -231,7 +284,7 @@ pub(crate) mod tests {
         let installed = StandIn::named("tailscale", Vec::new());
         assert!(chosen(&Transport::None, &installed).unwrap().is_none());
         assert!(chosen(&Transport::None, &NoPlugins).unwrap().is_none());
-        assert!(installed.started.borrow().is_empty());
+        assert!(installed.started.lock().unwrap().is_empty());
         let said = |name: &str| {
             format!(
                 "no transport plugin named \"{name}\" is installed (the web.transport setting, \
@@ -266,9 +319,12 @@ pub(crate) mod tests {
         ];
         let installed = StandIn::named("mytunnel", reports);
         let found = chosen(&transport("mytunnel"), &installed).unwrap().unwrap();
-        assert!(installed.started.borrow().is_empty(), "not started yet");
-        let reported = found.start(7399);
-        assert_eq!(*installed.started.borrow(), [7399]);
+        assert!(
+            installed.started.lock().unwrap().is_empty(),
+            "not started yet"
+        );
+        let (reported, _) = found.start(7399);
+        assert_eq!(*installed.started.lock().unwrap(), [7399]);
         let name = PluginName::parse("mytunnel").unwrap();
         let taken = |address: &str, reads, reach| Reported {
             transport: name.clone(),
@@ -329,13 +385,51 @@ pub(crate) mod tests {
         reports.push(report("https://Good.Example:443", None, None));
         let installed = StandIn::named("mytunnel", reports);
         let found = chosen(&transport("mytunnel"), &installed).unwrap().unwrap();
-        let reported = found.start(7280);
+        let (reported, _) = found.start(7280);
         assert_eq!(reported.len(), refused.len() + 1);
         for one in &reported[..refused.len()] {
             assert_eq!(one.address, None);
         }
         let all: Vec<String> = served(&reported).map(ToString::to_string).collect();
         assert_eq!(all, ["https://good.example"]);
+    }
+
+    /// This release has no plugin installed, under whatever name.
+    #[test]
+    fn nothing_is_installed() {
+        for name in ["mytunnel", "tailscale", "stand-in"] {
+            let name = PluginName::parse(name).unwrap();
+            assert!(installed().installed(&name).is_none(), "{name:?}");
+        }
+    }
+
+    /// WLOSS-13 (L3): an address that the plugin withdraws is known by the
+    /// name it was served at, once. What was no address was never served,
+    /// and is not withdrawn. With no transport nothing ever is.
+    #[test]
+    fn wloss_13_a_withdrawn_address_is_told_once_by_its_served_name() {
+        let installed = StandIn::named("mytunnel", Vec::new());
+        let found = chosen(&transport("mytunnel"), &installed).unwrap().unwrap();
+        let (_, mut carrier) = found.start(7280);
+        let mut told = || {
+            let withdrawn = carrier.withdrawn().into_iter();
+            let withdrawn = withdrawn.map(|address| address.to_string());
+            withdrawn.collect::<Vec<_>>()
+        };
+        assert_eq!(told(), [""; 0]);
+        let withdrawn = [
+            "https://Good.Example:443",
+            "box.example",
+            "https://b.example",
+        ];
+        installed
+            .withdraws
+            .lock()
+            .unwrap()
+            .extend(withdrawn.map(str::to_owned));
+        assert_eq!(told(), ["https://good.example", "https://b.example"]);
+        assert_eq!(told(), [""; 0]);
+        assert_eq!(Carrier::default().withdrawn(), []);
     }
 
     /// D35: a provider's name is shown as given, cut to 40 characters

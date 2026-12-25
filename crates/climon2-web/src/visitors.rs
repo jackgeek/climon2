@@ -34,6 +34,7 @@ use crate::{
     signin::Challenge,
     socket::Socket,
 };
+use climon2_core::config::web::Origin;
 use climon2_platform::waiting::{Interest, Watch};
 use head::{Head, head};
 pub(crate) use signing::Signed;
@@ -434,6 +435,12 @@ impl Visitors {
             visitors: VecDeque::new(),
             addresses,
         }
+    }
+
+    /// The public address `address` is not served any more: a request that
+    /// names it is refused from now on.
+    pub(crate) fn withdraws(&mut self, address: &Origin) {
+        self.addresses.withdraws(address);
     }
 
     /// Takes a connection that was accepted at `now`, on the monotonic

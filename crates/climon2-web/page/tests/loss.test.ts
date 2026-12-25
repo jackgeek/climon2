@@ -6,7 +6,7 @@
 // 6, 8 and 19) and from the close codes of the web view protocol. The clock
 // is the test's, and the timers are Bun's fake ones.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { KEPT, Loss, type Lost, Outage, clock, typed } from "../src/loss";
+import { KEPT, Loss, type Lost, Outage, clock, offered, typed } from "../src/loss";
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => {
@@ -27,11 +27,19 @@ test("wloss_02: the bar has the agreed words, and the web monitor's reason when 
   expect(says(4004)).toBe("This address is no longer served");
   expect(says(4005)).toBe("Closed because too many web views were open");
   expect(says(4006)).toBe("The web monitor has no room for another web view");
-  // A socket that ended with no code, with the browser's own, or with one
-  // whose wording is another ticket's.
-  for (const code of [undefined, 1000, 1005, 1006, 4000, 4003, 4007, 4008]) {
+  expect(says(4007)).toBe("Connection closed because of an error");
+  // A socket that ended with no code, with the browser's own, with one that
+  // no bar is shown for, or with one that the page does not know.
+  for (const code of [undefined, 1000, 1005, 1006, 1011, 4000, 4003, 4008, 4999]) {
     expect(says(code)).toBe("Connection lost. Reconnecting...");
   }
+});
+
+test("wmsg_07: the page tries again but after 4005, 4006 and 4007, which leave it to its user", () => {
+  for (const code of [undefined, 1000, 1005, 1006, 1011, 4001, 4002, 4004, 4008, 4999]) {
+    expect(offered(code), `${code}`).toBe("retry");
+  }
+  expect([4005, 4006, 4007].map(offered)).toEqual(["reconnect", "reconnect", "reload"]);
 });
 
 test("wloss_06: the last reason and the time of the loss stay while attempts fail, and go when a connection is there", () => {

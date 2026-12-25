@@ -16,26 +16,44 @@
 // clock, so a page that slept counts the time it slept. `Outage` says when
 // they are over, once: what is emptied then is web-view.ts's.
 //
-// What is still to come joins here. What the page does for each close code
-// (#1387) adds its words to `REASONS`.
+// `REASONS` is the protocol's table of close codes, for every one after
+// which the bar shows: its words, and what the user is offered. The other
+// two never come here: signin.ts has the page reload after 4000, and shows
+// the pairing page after 4003.
 
-/** The close code of a web view that gave way to another, or found no place. The page does not try again by itself. */
-export const DISPLACED = 4005;
+/** The close code of a web monitor that restarts for an upgrade, and is there again at once. */
+export const RESTARTING = 4001;
 
-/** The close code of a web view that there was no memory for. The page does not try again by itself. */
-export const NO_ROOM = 4006;
+/** The close code for a message that the protocol does not allow, whichever side found it. */
+export const VIOLATION = 4007;
+
+/**
+ * What the bar's button does: it has the page try now what it would try
+ * later, connects a page that does not try by itself, or loads it again.
+ */
+export type Offer = "retry" | "reconnect" | "reload";
 
 /** What the bar says of a loss for which the web monitor gave no reason. */
 const UNCERTAIN = "Connection lost. Reconnecting...";
 
-/** What the bar says for each close code by which the web monitor gave a reason. */
-const REASONS = new Map([
-  [4001, "The web monitor is restarting"],
-  [4002, "The web monitor was stopped"],
-  [4004, "This address is no longer served"],
-  [DISPLACED, "Closed because too many web views were open"],
-  [NO_ROOM, "The web monitor has no room for another web view"],
+/** What the bar says and offers for each close code that gives a reason. */
+const REASONS = new Map<number | undefined, { says: string; offers: Offer }>([
+  [RESTARTING, { says: "The web monitor is restarting", offers: "retry" }],
+  [4002, { says: "The web monitor was stopped", offers: "retry" }],
+  [4004, { says: "This address is no longer served", offers: "retry" }],
+  [4005, { says: "Closed because too many web views were open", offers: "reconnect" }],
+  [4006, { says: "The web monitor has no room for another web view", offers: "reconnect" }],
+  [VIOLATION, { says: "Connection closed because of an error", offers: "reload" }],
 ]);
+
+/**
+ * What the page offers its user once a connection or an attempt was closed
+ * with `code`, if with any. It tries again by itself only where that is to
+ * retry: after an unknown code and none too.
+ */
+export function offered(code: number | undefined): Offer {
+  return REASONS.get(code)?.offers ?? "retry";
+}
 
 /** The time of day of `at`, as the bar writes it. */
 export function clock(at: Date): string {
@@ -95,7 +113,7 @@ export class Outage {
    */
   ends(code: number | undefined, heard?: number): Lost {
     const { lost } = this;
-    const says = REASONS.get(code as number) ?? lost?.says ?? UNCERTAIN;
+    const says = REASONS.get(code)?.says ?? lost?.says ?? UNCERTAIN;
     this.lost = { says, heard: lost ? lost.heard : heard };
     this.looks();
     return this.lost;

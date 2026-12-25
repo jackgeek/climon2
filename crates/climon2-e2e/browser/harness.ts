@@ -61,6 +61,11 @@ interface Fixtures {
    * whole path. None, unless a file's `test.use` says otherwise.
    */
   settings: string[];
+  /**
+   * The public addresses that the web monitor's transport reports. None,
+   * unless a file's `test.extend` says otherwise.
+   */
+  reported: string[];
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -108,8 +113,9 @@ function scenarios(judge: (faults: string[]) => void) {
     ],
     addresses: [[], { option: true }],
     settings: [[], { option: true }],
-    web: async ({ addresses, settings }, use) => {
-      const web = await WebMonitor.start(addresses, settings);
+    reported: [[], { option: true }],
+    web: async ({ addresses, settings, reported }, use) => {
+      const web = await WebMonitor.start(addresses, settings, reported);
       await use(web);
       await web.stop();
       await web.remove();

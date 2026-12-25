@@ -173,6 +173,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/browsers-panel.ts",
             "src/browsing.ts",
             "src/bytes.ts",
+            "src/checked.ts",
             "src/choices.ts",
             "src/code.ts",
             "src/colours.ts",

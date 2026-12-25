@@ -307,7 +307,7 @@ test("WSEL-10: no button of the page stops the web monitor, in name or in what i
   for (const size of [WIDE, PHONE]) {
     for (const state of [STATES[2], STATES[7], STATES[12]]) {
       await page.setViewportSize(size);
-      await fed(page, web, [PREFERENCES, ...state.told, { type: "browsers", browsers: [BROWSER] }]);
+      await fed(page, web, [PREFERENCES, ...state.told, { type: "browsers", browsers: [BROWSER], passkeys: [] }]);
       await expect(page.locator("#load-screen")).toBeHidden();
       const count = await page.locator("#view button").count();
       page.on("request", (request) => http.push(`${request.method()} ${new URL(request.url()).pathname}`));
