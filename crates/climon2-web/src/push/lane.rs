@@ -400,8 +400,10 @@ pub(super) mod tests {
         for (sent, session) in ["a", "b", "c", "d", "e"].into_iter().enumerate() {
             lane.told(&about(session, Failed), at(sent as u64 * 1000));
         }
-        assert_eq!(lane.takes(about("f", Failed), at(10_000)), MANY);
+        assert_eq!(lane.takes(about("f", Failed), at(5_000)), MANY);
         let more = Message::alone(More);
+        let (said, again) = lane.sends(at(5_000), Unreachable);
+        assert_eq!((said, again), (more.clone(), Some(AGAIN[0])));
         assert_eq!(lane.sends(at(10_000), Accepted), (more.clone(), None));
         assert_eq!(lane.takes(about("g", Attention), at(59_999)), MANY);
         assert!(lane.is_idle(at(59_999)));
