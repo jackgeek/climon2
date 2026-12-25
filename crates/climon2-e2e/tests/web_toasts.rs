@@ -104,7 +104,9 @@ fn wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_
     second.is_shown_toast(MORE);
     assert_eq!(first.toast["kind"], "overflow");
     assert_eq!(first.toast["session"], Value::Null);
+    first.answers_toast("toast_shown");
     second.answers_toast("toast_shown");
+    settled(&mut first, &mut ids);
     settled(&mut second, &mut others);
     web.move_clock(&clock, SHOWN);
     first.is_shown_no_toast();
@@ -158,12 +160,15 @@ fn wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delay
     seen.is_shown_toast("Amber");
     crowded.is_shown_toast("Amber");
     crowded.answers_toast("toast_blocked");
+    seen.answers_toast("toast_blocked");
+    seen.is_shown_no_toast();
     settled(&mut hidden, &mut its);
     assert_eq!(hidden.toast, Value::Null);
     // Its time has not begun: nobody showed it in full.
     web.move_clock(&clock, 5_000);
-    settled(&mut seen, &mut ids);
-    assert_eq!(seen.toast["text"], "Amber");
+    seen.reports(SIZE.0, SIZE.1);
+    seen.is_shown_toast("Amber");
+    assert_eq!(seen.toast["remaining_ms"], SHOWN);
     seen.answers_toast("toast_shown");
     settled(&mut seen, &mut ids);
     // Another that shows it later does not add to it.

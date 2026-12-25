@@ -130,10 +130,11 @@ impl Toasting {
         new
     }
 
-    /// Whether its web view is, at `now`, `offered` a toast that it has
-    /// not said it shows: the time it is counts.
+    /// Whether its web view is, at `now`, `offered` a toast of which it
+    /// has said neither that it shows it nor that it has no spot for it:
+    /// the time it is counts.
     fn owing(&mut self, offered: bool, now: Duration) {
-        if offered && !self.shown {
+        if offered && !(self.shown || self.blocked || self.silent) {
             self.owes.get_or_insert(now);
         } else {
             self.waited = self.unanswered(now);
@@ -240,7 +241,7 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// Leaves for each web view the toast that it is to show now, when it
-    /// is another than it was told last: none for one that has no room.
+    /// is another than it was told last: none for one that cannot be seen.
     /// One that is silent is left with the toast it has yet to answer.
     pub(super) fn tells_toasts<S: Sessions<Holder = H>>(
         &mut self,
@@ -249,7 +250,7 @@ impl<H: Copy + Eq> Viewers<H> {
     ) {
         let now = sessions.now();
         for (view, viewer) in &mut self.views {
-            let toast = sessions.toast(viewer.holder).filter(|_| viewer.has_room());
+            let toast = sessions.toast(viewer.holder).filter(|_| viewer.visible());
             if !viewer.toast.silent && viewer.toast.tells(toast) {
                 let message = toast.map(|_| sessions.toast_message(viewer.holder));
                 exchange.toast(*view, message.unwrap_or_else(|| NO_TOAST.to_owned()));
@@ -888,7 +889,6 @@ mod tests {
         // No spot after 2 seconds: that time is not given back.
         shown.line.ask(did(9, How::Blocked));
         assert_eq!(at(&mut shown, 122_001), ["Blocked 1"]);
-        assert_eq!(shown.line.toast(), NO_TOAST);
         assert_eq!(at(&mut shown, 180_000), [""; 0], "no spot, no count");
         shown.line.ask(Ask::Report(VIEWED));
         assert_eq!(at(&mut shown, 180_001), [""; 0]);
