@@ -119,6 +119,16 @@ the small sessions drawer has the focus they stay available and act on the
 selected session, not the highlighted row, so the prefix twice, or the prefix
 and a bound key in Direct mode, still reach the session on screen.
 
+## Next and previous session
+
+Next session and Previous session select the session after or before the
+selected one, in the order of the sessions list. At either end they go round:
+after the last session comes the first, and before the first the last. With no
+session selected, Next session selects the first and Previous session the
+last. With only one session, and that one selected, they do nothing. This is
+the owner's decision of 2026-12-25, for the web monitor too. The highlight in
+the sessions list and the small drawer does not go round.
+
 ## Key modes
 
 Prefix `1` (Direct) and prefix `2` (Prefixed), or their palette commands,
