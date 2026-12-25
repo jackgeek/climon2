@@ -127,7 +127,9 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    `trace.zip`, a recording of what the browser did, goes to
    `target/page-tests/browser`. Open it at
    [trace.playwright.dev](https://trace.playwright.dev), which reads the file
-   in your browser and uploads nothing.
+   in your browser and uploads nothing. Beside it, `web-monitor.txt` has
+   what the test's web monitor had printed and
+   [the connections at its port](#a-request-that-gets-no-answer).
 
 A test also fails when its browser crashes, though neither the page nor the
 test need be at fault. The failure then has a second error that says so, below
@@ -150,6 +152,32 @@ find. On a system that keeps core dumps with systemd,
 a page, find the process in `coredumpctl list` by the time of the failure.
 [Issue #2106](https://github.com/jackgeek/climon2/issues/2106) describes a
 crash of Firefox: compare a new one with it.
+
+### A request that gets no answer
+
+When a page test ends at its limit because a request got no answer,
+`web-monitor.txt` shows which side was waiting. It has one line for each end of
+each connection at the web monitor's port:
+
+```text
+127.0.0.1:33189 from 0.0.0.0:0 LISTEN, unread 1, unsent 0, held by climon2-web (process 4711)
+127.0.0.1:33189 from 127.0.0.1:50122 ESTABLISHED, unread 512, unsent 0, held by no program
+```
+
+| What the lines show | What it means |
+|---|---|
+| An `ESTABLISHED` end at the port that no program holds | The web monitor has not accepted the connection. |
+| That end held by `climon2-web`, with bytes unread | The web monitor accepted the connection and has not read the request. |
+| That end held by `climon2-web`, with nothing unread | The web monitor read all that came. The request is not whole, or its answer is missing. |
+| The browser's end, with bytes unread | The browser has not read the answer. |
+| No end but the listeners | The browser has no connection. |
+
+The file holds no secret and no session text. What the web monitor printed
+goes through the [blanket check](behaviour/web-monitor/acceptance.md#blanket-checks)
+first, and is left out when that finds anything. The connections are
+addresses, states, byte counts and program names.
+
+### System libraries for WebKit
 
 WebKit needs system libraries that your machine may lack, and Playwright then
 names them. The step `Install Linux packages` in
