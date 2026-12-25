@@ -511,6 +511,19 @@ impl Page {
     }
 }
 
+/// The web monitor's library has attended to every web view twice more, and
+/// `page` has read all that it was told until then: asking for a session
+/// that is not listed is answered by the library, after all that it did
+/// before.
+pub fn settled(page: &mut Page, ids: &mut u64) {
+    let gone = json!({ "code": "gone", "text": null });
+    for _ in 0..2 {
+        *ids += 1;
+        assert_eq!(page.selects(*ids, "0000"), gone);
+    }
+    page.caught_up();
+}
+
 /// One part of the paste `id`.
 fn part(id: u64, number: u64, text: &str, last: bool) -> Value {
     json!({ "type": "part", "id": id, "number": number, "text": text, "last": last })

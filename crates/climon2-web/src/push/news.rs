@@ -15,8 +15,12 @@ use std::collections::BTreeMap;
 pub(crate) enum Standing {
     /// It needs attention.
     NeedsAttention,
-    /// It has not ended and needs no attention.
+    /// It has not ended and needs no attention: nobody has to deal with it
+    /// any more, if somebody had to.
     Unremarkable,
+    /// It has not ended, and its daemon does not say now whether it needs
+    /// attention: it is not connected, for one.
+    Unreached,
     /// It ended and succeeded.
     Succeeded,
     /// It ended and failed.
@@ -73,7 +77,7 @@ impl Watch {
 fn news(earlier: Option<Standing>, now: Standing) -> Option<Kind> {
     let running = matches!(
         earlier,
-        Some(Standing::NeedsAttention | Standing::Unremarkable)
+        Some(Standing::NeedsAttention | Standing::Unremarkable | Standing::Unreached)
     );
     match now {
         Standing::NeedsAttention if earlier != Some(now) => Some(Kind::Attention),
@@ -86,7 +90,7 @@ fn news(earlier: Option<Standing>, now: Standing) -> Option<Kind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Standing::{Failed, NeedsAttention, Succeeded, Unremarkable};
+    use Standing::{Failed, NeedsAttention, Succeeded, Unreached, Unremarkable};
 
     fn sighting(session: &str, standing: Standing) -> Sighting {
         Sighting {
@@ -163,6 +167,7 @@ mod tests {
                 ("b", NeedsAttention),
                 ("c", NeedsAttention),
                 ("d", Unremarkable),
+                ("e", Unreached),
             ],
         );
         let ended = [
@@ -170,6 +175,7 @@ mod tests {
             ("b", Failed),
             ("c", Succeeded),
             ("d", Failed),
+            ("e", Failed),
         ];
         assert_eq!(
             saw(&mut watch, &ended),
@@ -177,7 +183,8 @@ mod tests {
                 told("a", Kind::Succeeded),
                 told("b", Kind::Failed),
                 told("c", Kind::Succeeded),
-                told("d", Kind::Failed)
+                told("d", Kind::Failed),
+                told("e", Kind::Failed)
             ]
         );
         assert_eq!(saw(&mut watch, &ended), []);

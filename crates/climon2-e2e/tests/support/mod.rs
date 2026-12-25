@@ -31,6 +31,10 @@ pub mod pair;
 /// Only the passive-connection suites use it (#93).
 #[allow(dead_code)]
 pub mod passive;
+/// Only the web monitor's suites that receive notifications use it (#1421).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod push;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;

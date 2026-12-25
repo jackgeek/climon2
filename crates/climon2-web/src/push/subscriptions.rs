@@ -11,7 +11,7 @@
 //! not a whole, valid file is damage: an error, never read as empty and
 //! never repaired.
 use super::{post::Endpoint, sealed::Receiver};
-use crate::{browsers::Paired, json, key::PublicKey};
+use crate::{browsers::Paired, json, key::PublicKey, pairing::Whose};
 use climon2_platform::key_storage::KeyStore;
 use serde_json::{Value, json};
 use std::io;
@@ -42,6 +42,11 @@ impl Subscription {
     /// was paired at `address`.
     pub(crate) fn is_of(&self, browser: &PublicKey, address: &str) -> bool {
         (&self.browser, self.address.as_str()) == (browser, address)
+    }
+
+    /// The browser it is of.
+    pub(crate) fn whose(&self) -> Whose {
+        Whose::of(self.browser, &self.address)
     }
 
     /// Whether its browser is among `paired`, at the address it was

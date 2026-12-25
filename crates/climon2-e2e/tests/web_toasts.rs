@@ -22,7 +22,7 @@ use support::{
     Package,
     library::archive,
     remote::{finish, report_state, watched},
-    view::Page,
+    view::{Page, settled},
     web::{pair, stopped_clock},
 };
 
@@ -31,19 +31,6 @@ const MORE: &str = "More events occurred. Check sessions list";
 /// How long a toast shows, in milliseconds of the web monitor's clock.
 const SHOWN: u64 = 3_000;
 const SIZE: (u16, u16) = (120, 40);
-
-/// The web monitor's library has attended to every web view twice more, and
-/// `page` has read all that it was told until then: asking for a session
-/// that is not listed is answered by the library, after all that it did
-/// before.
-fn settled(page: &mut Page, ids: &mut u64) {
-    let gone = json!({ "code": "gone", "text": null });
-    for _ in 0..2 {
-        *ids += 1;
-        assert_eq!(page.selects(*ids, "0000"), gone);
-    }
-    page.caught_up();
-}
 
 /// The session titled `title` asks for attention, and `page` hears of it.
 fn raises(package: &Package, page: &mut Page, title: &str, session: &str) {

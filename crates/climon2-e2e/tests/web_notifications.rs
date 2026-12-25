@@ -24,60 +24,26 @@ use climon2_transport_stand_in::{Headers, Transport};
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{
-    ffi::OsString,
     fs::{self, OpenOptions},
     io::Write as _,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::Stdio,
 };
 use support::{
     Package,
     library::archive,
-    remote::{T0, linked},
+    push::{LISTED, steer, steered, told, told_of, turn_on},
+    remote::linked,
     scripted,
-    view::Page,
+    view::{Page, settled},
     web::{c2, config, listing, next, pair, pair_at, paired, stopped_clock},
 };
 
 /// The bytes of every notification's body.
 const SIZE: usize = 2048;
-/// The setting that lists the host of the stand-in's subscriptions, which
-/// is no known push host: a name reserved for examples.
-const LISTED: &str = "web.notifications.extra_push_hosts = [\"push.example.net\"]";
 /// What RFC 8291 puts around the clear text of a body of one record: a
 /// header of 86 bytes, the delimiter and a tag of 16.
 const AROUND: usize = 86 + 1 + 16;
-
-/// A kept session on `package`'s machine that shows `title` and does what
-/// is written to `$HOME/<file>.do`: `succeed` and `fail` end it with that
-/// outcome, and anything else is a state it reports. It has no time limit
-/// of its own, and ends when `$HOME/finish` exists.
-fn steered(package: &Package, file: &str, title: &str, options: &[&str]) {
-    let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; w=; \
-         until [ -e \"$HOME/finish\" ]; do r=$(cat \"$HOME/{file}.do\" 2>/dev/null); \
-         if [ \"$r\" != \"$w\" ]; then w=$r; case \"$r\" in succeed) exit 0;; fail) exit 3;; \
-         *) printf '\\033]7501;state=%s\\033\\\\' \"$r\";; esac; fi; sleep 0.05; done"
-    );
-    // Its daemon reads a clock that nothing advances, as every kept
-    // session of these suites does: only what it reports changes its status.
-    let clock = package.isolation.home().join("clock");
-    fs::write(&clock, T0.to_string()).unwrap();
-    let command = ["--detached", "/bin/bash", "-c", &script];
-    let args = [&["exec"], options, &command].concat();
-    let hooks = [("CLIMON2_DAEMON_CLOCK", clock.as_path())];
-    let output = support::scripted_with(package, "c2", &args, Stdio::piped(), &hooks);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-}
-
-/// Has the [`steered`] session `file` on `package`'s machine do `what`.
-fn steer(package: &Package, file: &str, what: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{file}.do.new"));
-    fs::write(&staged, what).unwrap();
-    fs::rename(staged, home.join(format!("{file}.do"))).unwrap();
-}
 
 /// The `web` folder of the package's home.
 fn web_folder(package: &Package) -> PathBuf {
@@ -370,29 +336,16 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
     drop(relay);
 }
 
-/// `c2 web` in the package's home on a free port, on a clock that stands
-/// still, told of the push service stand-in by `variables`, with `rest`
-/// as the rest of its `config.toml`.
-fn told(package: &Package, variables: [(&str, OsString); 2], rest: &str) -> WebMonitor {
-    let clock = WebClock::stopped(package.isolation.home().join("web-clock-told"));
-    let mut command = c2(package, &["web"]);
-    command.env("CLIMON2_WEB_CLOCK", clock.file());
-    for (variable, value) in variables {
-        command.env(variable, value);
-    }
-    WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
-        .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"))
-}
-
-/// As [`told`], of the stand-in `service`.
-fn told_of(package: &Package, service: &PushService, rest: &str) -> WebMonitor {
-    told(package, service.variables(), rest)
-}
-
-/// A web view of `browser` that said `hello`, and its `setup`.
+/// A web view of `browser` that said `hello`, and its `setup`. Its page
+/// cannot be seen, so its browser is notified as one with no web view is.
 fn view_of(browser: &Browser) -> (Socket, Value) {
     let mut view = browser.sign_in();
-    view.say(HELLO);
+    let hidden = HELLO.replace(
+        "\"visible\":true,\"focused\":true",
+        "\"visible\":false,\"focused\":false",
+    );
+    assert_ne!(hidden, HELLO);
+    view.say(&hidden);
     let setup = next(&mut view);
     assert_eq!(setup["type"], "setup");
     (view, setup)
@@ -452,14 +405,6 @@ fn done(id: u64) -> Value {
     json!({ "type": "result", "id": id, "error": null })
 }
 
-/// The request `id` that turns notifications on with `subscription`.
-fn turn_on(id: u64, subscription: &Subscription) -> Value {
-    json!({
-        "type": "notifications_on", "id": id, "endpoint": subscription.endpoint(),
-        "key": subscription.p256dh(), "secret": subscription.auth(),
-    })
-}
-
 /// The subscriptions the home's file holds. None while there is no file.
 fn subscriptions(package: &Package) -> Option<Value> {
     let text = fs::read(web_folder(package).join("subscriptions.json")).ok()?;
@@ -516,7 +461,7 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     steered(&hub, "one", "Build-quokka-41", &[]);
     steered(&hub, "two", "Deploy-walrus-33", &[]);
     let service = PushService::start();
-    let web = told_of(&hub, &service, LISTED);
+    let web = told_of(&hub, &service, LISTED).0;
     let phone = pair(&hub, &web, "phone");
     let tablet = pair(&hub, &web, "tablet");
     let (mut phone_view, setup) = view_of(&phone);
@@ -589,7 +534,7 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     web.stop(Signal::SIGTERM);
 
     // The serving machine's setting is off.
-    let web = told_of(&hub, &service, "web.notifications.enabled = false");
+    let web = told_of(&hub, &service, "web.notifications.enabled = false").0;
     let phone = pair(&hub, &web, "phone");
     let (mut view, setup) = view_of(&phone);
     assert_eq!(setup["notifications"], false, "not offered");
@@ -653,7 +598,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     steered(&hub, "one", "Build-quokka-41", &[]);
     steered(&hub, "two", "Deploy-walrus-33", &[]);
     let service = PushService::start();
-    let web = told_of(&hub, &service, LISTED);
+    let web = told_of(&hub, &service, LISTED).0;
     let phone = pair(&hub, &web, "phone");
     let tablet = pair(&hub, &web, "tablet");
     let (at_phone, at_tablet) = (Subscription::new("phone"), Subscription::new("tablet"));
@@ -753,7 +698,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     fs::write(&kept, certificate).unwrap();
     drop(service);
     let variables = [variables[0].clone(), (variables[1].0, kept.into())];
-    let web = told(&hub, variables, LISTED);
+    let web = told(&hub, variables, LISTED).0;
     // The session still needs attention, which this web monitor tells
     // of when it first sees it.
     let records = sends(&web, 1);
@@ -893,7 +838,7 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     let service = PushService::start();
     let both =
         "web.notifications.extra_push_hosts = [\"push.example.net\", \"listed.example.org\"]";
-    let web = told_of(&hub, &service, both);
+    let web = told_of(&hub, &service, both).0;
     let port = web.port();
     let phone = pair(&hub, &web, "phone");
     let (mut view, setup) = view_of(&phone);
@@ -1076,6 +1021,13 @@ fn selections(page: &Page, from: usize) -> Vec<Value> {
     told.map(|message| message["session"].clone()).collect()
 }
 
+/// The page `page` can no longer be seen, and the web monitor's library
+/// knows it. `ids` is the number of the page's last request.
+fn hides(page: &mut Page, ids: &mut u64) {
+    page.presents(80, 24, &json!({ "visible": false, "focused": false }));
+    settled(page, ids);
+}
+
 /// Has `page` say that its user tapped the notification that carried
 /// `number`.
 fn taps(page: &mut Page, number: u64) {
@@ -1113,7 +1065,7 @@ fn wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere() 
     steered(&hub, "one", titles[0], &[]);
     steered(&hub, "two", titles[1], &[]);
     let service = PushService::start();
-    let web = told_of(&hub, &service, LISTED);
+    let web = told_of(&hub, &service, LISTED).0;
     let phone = pair(&hub, &web, "phone");
 
     // The browser turns its notifications on and shows the second session.
@@ -1151,7 +1103,9 @@ fn wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere() 
         page.selection["session"] == two
     });
 
-    // The first session needs attention: its notification carries a number.
+    // The first session needs attention while the page cannot be seen: its
+    // notification carries a number.
+    hides(&mut page, &mut 3);
     steer(&hub, "one", "blocked");
     let received = service.awaited(2);
     let notification = read(&received[1], &at_phone)["notification"].clone();
@@ -1241,6 +1195,7 @@ fn wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere() 
 
     // The first session ends and is removed. Its outcome is told under
     // the same number, which asks a device to replace the older one.
+    hides(&mut by_hand, &mut 0);
     steer(&hub, "one", "succeed");
     let received = service.awaited(3);
     let outcome = read(&received[2], &at_phone)["notification"].clone();
@@ -1248,7 +1203,7 @@ fn wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere() 
     assert_eq!(outcome["tag"], tag.as_str());
     assert_eq!(outcome["navigate"], navigate.as_str());
     by_hand.lists(&one, "delete", &json!("remove"));
-    assert_eq!(by_hand.deletes(1, &one, "remove"), Value::Null);
+    assert_eq!(by_hand.deletes(3, &one, "remove"), Value::Null);
     by_hand.unlists(&one);
     drop(by_hand);
     // A tap on its notification gives the sessions list.

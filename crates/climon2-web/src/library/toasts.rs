@@ -90,7 +90,7 @@ impl Toasting {
 
 impl<H> Viewer<H> {
     /// Whether its page can be seen, whatever covers its session.
-    fn visible(&self) -> bool {
+    pub(super) fn visible(&self) -> bool {
         self.report.visible && !self.away
     }
 
@@ -132,6 +132,7 @@ impl<H: Copy + Eq> Viewers<H> {
         }
         let viewer = self.views.get_mut(&view);
         viewer.into_iter().for_each(|viewer| viewer.toast.does(how));
+        self.answers(view, how, sessions.toast_said(holder));
         sessions.toasted(holder, how, self);
     }
 
@@ -462,6 +463,11 @@ mod tests {
             "text": "first", "detail": null, "remaining_ms": 3_000,
         });
         assert_eq!(toast(&line), first);
+        let said = [1, 2].map(|at| {
+            let holder = stood.stepped.monitor.holders()[at];
+            stood.stepped.toast_said(holder).map(|toast| toast.label)
+        });
+        assert_eq!(said, [Some("first".to_owned()), None]);
         stood.at(60_000);
         assert_eq!(toast(&line), first, "nobody has shown it yet");
         assert_eq!(other.toast(), "", "it is not for another web view");

@@ -111,6 +111,31 @@ pub(crate) struct Browser {
     pub(crate) address: String,
 }
 
+impl Browser {
+    /// Which paired browser it is, whatever it is called.
+    pub(crate) fn whose(&self) -> Whose {
+        Whose::of(self.key, &self.address)
+    }
+}
+
+/// Which paired browser something belongs to. One key that is paired at two
+/// addresses is two paired browsers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Whose {
+    key: PublicKey,
+    address: String,
+}
+
+impl Whose {
+    /// The browser with the key `key` that was paired at `address`.
+    pub(crate) fn of(key: PublicKey, address: &str) -> Self {
+        Self {
+            key,
+            address: address.to_owned(),
+        }
+    }
+}
+
 /// Something that happened to a pairing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Happened {

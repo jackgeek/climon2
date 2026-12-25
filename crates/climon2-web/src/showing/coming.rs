@@ -5,15 +5,15 @@
 //! known, for one turn of that thread, the loop tells the page nothing of
 //! its state, so that the first it hears is how its session stands.
 use super::{Ask, Exchange, Line, Room, Slot, Viewing};
-use crate::{key::PublicKey, pairing::Browser};
+use crate::pairing::{Browser, Whose};
 
 /// A page of a paired browser: the web views with which it connects one
 /// after another are the same page. Another tab of that browser is another
 /// page, and so is this one once its user loads it again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Page {
-    /// The key of the paired browser, which signed in with it.
-    browser: PublicKey,
+    /// The paired browser, which signed in as it.
+    whose: Whose,
     /// The identifier that the page made for itself.
     id: String,
 }
@@ -22,9 +22,14 @@ impl Page {
     /// The page of `browser` with the identifier `id`.
     pub(crate) fn of(browser: &Browser, id: &str) -> Self {
         Self {
-            browser: browser.key,
+            whose: browser.whose(),
             id: id.to_owned(),
         }
+    }
+
+    /// The paired browser whose page it is.
+    pub(crate) fn whose(&self) -> &Whose {
+        &self.whose
     }
 }
 
