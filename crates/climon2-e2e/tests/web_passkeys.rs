@@ -242,16 +242,13 @@ fn wlim_03_a_33rd_passkey_is_refused_when_it_is_begun() {
         let name = format!("Key {count}");
         let added = answered(&mut view, &made.request(2 * count + 1, &name));
         assert_eq!(added, done(2 * count + 1), "passkey {count}");
-        if count == 0 {
-            // The first is announced, and stays unanswered: the others
-            // wait behind it.
-            let added = format!(
-                "Passkey added: \"Key 0\" ({}) for {here}, in \"Phone\" ({})",
-                made.passkey_id(),
-                phone.browser_id()
-            );
-            announced(&mut view, &added);
-        }
+        // Each is announced.
+        let added = format!(
+            "Passkey added: \"{name}\" ({}) for {here}, in \"Phone\" ({})",
+            made.passkey_id(),
+            phone.browser_id()
+        );
+        announced(&mut view, &added);
         credentials.push(made.credential);
     }
     let all = kept(&package);
@@ -337,22 +334,27 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
             answered(&mut view, &made.request(id + 1, name)),
             done(id + 1)
         );
-        if id == 0 {
-            // The first is announced there, and stays unanswered:
-            // whatever else is announced waits behind it.
-            let added = format!(
-                "Passkey added: \"First\" ({}) for {here}, in \"Phone\" ({})",
-                made.passkey_id(),
-                phone.browser_id()
-            );
-            announced(&mut view, &added);
-        }
+        // Each is announced there.
+        let added = format!(
+            "Passkey added: \"{name}\" ({}) for {here}, in \"Phone\" ({})",
+            made.passkey_id(),
+            phone.browser_id()
+        );
+        announced(&mut view, &added);
         made
     });
 
     // From a web view of another paired browser.
     let mut other = opened(&laptop);
     assert_eq!(removed(&mut other, 1, &first), done(1));
+    let gone = format!(
+        "Passkey removed: \"First\" ({}), in \"Laptop\" ({})",
+        first.passkey_id(),
+        laptop.browser_id()
+    );
+    for told in [&mut other, &mut view] {
+        announced(told, &gone);
+    }
     assert_eq!(names(&package), ["Second", "Third"]);
     let (_, _, exclude) = begun(&mut view, 6);
     assert_eq!(
@@ -364,6 +366,13 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
     // From the serving machine, with the web monitor running.
     assert_removed(&revoke(&package, &second.passkey_id()), "Second", &second);
     assert_eq!(names(&package), ["Third"]);
+    let gone = format!(
+        "Passkey removed: \"Second\" ({}), on this machine",
+        second.passkey_id()
+    );
+    for told in [&mut other, &mut view] {
+        announced(told, &gone);
+    }
     let (_, _, exclude) = begun(&mut view, 7);
     assert_eq!(exclude, std::slice::from_ref(&third.credential));
     assert_eq!(removed(&mut view, 8, &second), refused(8, "gone"));
@@ -375,6 +384,13 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
                   no passkey has that passkey ID\n";
     assert_eq!(refusal(&revoke(&package, "Third")), nobody);
     let namesake = pair(&package, &web, &third.passkey_id());
+    let named = format!("\"{}\" ({})", third.passkey_id(), namesake.browser_id());
+    for told in [&mut other, &mut view] {
+        announced(
+            told,
+            &format!("Paired {named} at {here}, with a pairing code"),
+        );
+    }
     let both = format!(
         "climon2: error: \"{id}\" is the passkey ID of the passkey \"Third\", and names a paired \
          browser as well (browser ID {}). Nothing was revoked. A browser is also named by its \
@@ -389,6 +405,9 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
     let revoked = revoke(&package, &namesake.browser_id());
     assert_eq!(revoked.status.code(), Some(0), "{revoked:?}");
     assert_eq!(paired(&package).len(), 2);
+    for told in [&mut other, &mut view] {
+        announced(told, &format!("Revoked {named} at {here}, on this machine"));
+    }
 
     // One record of the web monitor for the passkey a web view removed,
     // and one for the passkey the command removed while it ran.

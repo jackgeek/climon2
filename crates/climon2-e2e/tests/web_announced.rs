@@ -179,7 +179,8 @@ fn records<'a>(log: &'a str, text: &str) -> Vec<&'a str> {
 /// web view is told the pairing's announcement ahead of the queue, in
 /// place of the toast that shows: it names the browser by its name and
 /// its browser ID, the address and the method. A web view that dismisses
-/// it takes it from no other that has yet to show it. Once it was shown
+/// it takes it from no other that has yet to show it, however long that
+/// one is hidden. Once it was shown
 /// for its three seconds the toast it interrupted is back for all of its
 /// own. The terminal prints one line and the log has one record, which
 /// say the same. A web view that connects later is shown nothing of it.
@@ -221,19 +222,24 @@ fn wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue() {
     settled(&mut second, &mut others);
     assert_ne!(first.toast["text"], text.as_str());
     assert_eq!(second.toast, announcement, "it is not gone from the other");
-    // However long the other takes, it is not over before it was shown.
+    // However long the other cannot be seen, it is shown it when it is
+    // seen again, and it is not over before that.
+    second.presents(SIZE.0, SIZE.1, &json!({ "visible": false }));
+    settled(&mut second, &mut others);
     let mut now = 1_000;
     for _ in 0..3 {
         now += SHOWN;
         web.move_clock(&clock, now);
         settled(&mut first, &mut ids);
         settled(&mut second, &mut others);
-        assert_eq!(second.toast, announcement);
+        assert_eq!(second.toast, Value::Null, "a hidden page shows none");
     }
+    second.reports(SIZE.0, SIZE.1);
+    let seen = announced(&mut second, &text);
     show(&mut [(&mut second, &mut others)]);
     web.move_clock(&clock, now + SHOWN - 1);
     settled(&mut second, &mut others);
-    assert_eq!(second.toast, announcement, "a millisecond before");
+    assert_eq!(second.toast, seen, "a millisecond before");
     web.move_clock(&clock, now + SHOWN);
     is_back(&mut [&mut first, &mut second], &interrupted);
 
@@ -349,9 +355,17 @@ fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_return
     web.move_clock(&clock, now);
     is_back(&mut [&mut first, &mut second], &interrupted);
 
-    // A pairing that was never used ends when its day is over.
+    // A pairing that was never used ends when its day is over. Neither
+    // web view has a clear spot for a toast that day, and each says so:
+    // one that said nothing of its toast for a day would be passed over.
     let interrupted = first.toast.clone();
+    for (page, ids) in [(&mut first, &mut ids), (&mut second, &mut others)] {
+        page.answers_toast("toast_blocked");
+        settled(page, ids);
+    }
     leap(&web, &clock, DAY, &mut [&mut first, &mut second]);
+    first.reports(SIZE.0, SIZE.1);
+    second.reports(SIZE.0, SIZE.1);
     let expired = format!(
         "Pairing expired: {} at {here} was not used",
         named("Unused", &unused)
@@ -470,5 +484,87 @@ fn wtoast_03_what_the_serving_machine_revokes_is_announced_as_done_there() {
     ] {
         assert_eq!(said(&printed, &line).len(), 1, "{line}: {printed:?}");
     }
+    package.isolation.assert_clean();
+}
+
+/// WTOAST-03, evidence for THR-05, on the test's clock: of two web views
+/// one is told of each toast and says nothing. A browser is paired, one is
+/// revoked and another is paired. The web view that answers is shown the
+/// second announcement the moment the first is over there, three seconds
+/// after it showed it, with nothing else going on, and the third the
+/// moment the second is over. The silent one is told of no other toast
+/// meanwhile, and a request of its own is no answer. When it does say that
+/// it shows its toast it is shown each one once more or for the first time.
+#[test]
+fn wtoast_03_a_web_view_that_says_nothing_delays_no_announcement_for_another() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let (mut web, clock) = stopped_clock(&package, "");
+    let phone = pair(&package, &web, "Phone");
+    let laptop = pair(&package, &web, "Laptop");
+    let here = phone.origin();
+    let mut first = Page::open(&phone, SIZE.0, SIZE.1);
+    let mut silent = Page::open(&laptop, SIZE.0, SIZE.1);
+    let (mut ids, mut others) = (0, 0);
+    settled(&mut first, &mut ids);
+    settled(&mut silent, &mut others);
+
+    let tablet = pair(&package, &web, "Tablet");
+    let paired = format!(
+        "Paired {} at {here}, with a pairing code",
+        named("Tablet", &tablet)
+    );
+    let told = announced(&mut silent, &paired);
+    assert_eq!(announced(&mut first, &paired), told);
+    show(&mut [(&mut first, &mut ids)]);
+    revoke(&package, "Tablet");
+    let revoked = format!(
+        "Revoked {} at {here}, on this machine",
+        named("Tablet", &tablet)
+    );
+    web.move_clock(&clock, SHOWN - 1);
+    settled(&mut first, &mut ids);
+    assert_eq!(first.toast, told, "one at a time");
+    // Nobody says anything now: the clock alone brings the next one.
+    web.move_clock(&clock, SHOWN);
+    announced(&mut first, &revoked);
+    show(&mut [(&mut first, &mut ids)]);
+    let watch = pair(&package, &web, "Watch");
+    let again = format!(
+        "Paired {} at {here}, with a pairing code",
+        named("Watch", &watch)
+    );
+    web.move_clock(&clock, 2 * SHOWN - 1);
+    settled(&mut first, &mut ids);
+    assert_eq!(first.toast["text"], revoked.as_str());
+    web.move_clock(&clock, 2 * SHOWN);
+    announced(&mut first, &again);
+    show(&mut [(&mut first, &mut ids)]);
+    web.move_clock(&clock, 3 * SHOWN);
+    first.is_shown_no_toast();
+    // A request of the silent one is no answer to a toast.
+    settled(&mut silent, &mut others);
+    assert_eq!(silent.toast, told, "it is told of no other meanwhile");
+
+    // It answers, and is shown what it has yet to see: the two that it
+    // was never told of, and the one that was over before it answered.
+    let (mut seen, mut numbers) = (Vec::new(), vec![told["id"].clone()]);
+    for round in 4..7 {
+        show(&mut [(&mut silent, &mut others)]);
+        silent.until("the next announcement", |page| {
+            page.toast["kind"] == "announcement" && !numbers.contains(&page.toast["id"])
+        });
+        numbers.push(silent.toast["id"].clone());
+        seen.push(silent.toast["text"].as_str().expect("its words").to_owned());
+        show(&mut [(&mut silent, &mut others)]);
+        web.move_clock(&clock, round * SHOWN);
+    }
+    seen.sort();
+    assert_eq!(seen, [paired, again, revoked], "each one, once");
+    settled(&mut first, &mut ids);
+    assert_eq!(first.toast, Value::Null, "the other is shown none again");
+    web.stop(Signal::SIGTERM);
     package.isolation.assert_clean();
 }

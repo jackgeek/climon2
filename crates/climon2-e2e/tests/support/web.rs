@@ -10,7 +10,7 @@ use climon2_test_term::{
     web::{WebClock, WebMonitor},
 };
 use portable_pty::CommandBuilder;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, process::Output};
 
 /// `c2 <args>` of the package's executable home, for its test home.
@@ -134,17 +134,21 @@ pub fn next(view: &mut Socket) -> Value {
 }
 
 /// Holds that the next message of `view` has it show the announcement
-/// that says `text`: who can get in changed (WTOAST-03). A web view that
-/// does not answer it is told of no other toast after it.
+/// that says `text`: who can get in changed (WTOAST-03). The web view
+/// dismisses it, and is then told that there is no toast: no other
+/// announcement waits for it.
 ///
 /// # Panics
 ///
-/// When the next message is anything else.
+/// When either message is anything else.
 pub fn announced(view: &mut Socket, text: &str) {
     let told = next(view);
     let toast = &told["toast"];
     let about = [&told["type"], &toast["kind"], &toast["text"]];
     assert_eq!(about, ["toast", "announcement", text], "{told}");
+    let dismissed = json!({ "type": "toast_dismissed", "toast": toast["id"] });
+    view.say(&dismissed.to_string());
+    assert_eq!(next(view), json!({ "type": "toast", "toast": null }));
 }
 
 /// Whether the web monitor holds `view`'s socket and had nothing to tell it

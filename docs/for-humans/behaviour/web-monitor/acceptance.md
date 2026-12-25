@@ -341,7 +341,9 @@ meet.
   added passkey is announced (WSIGN-10) passes through the browser's own
   passkey support in Chromium alone, as every passkey does. No web view
   rings a bell yet, so WTOAST-03 shows the interrupted toast coming back,
-  and not that it stays silent.
+  and not that it stays silent. A web view that answers for no toast
+  is shown at the Web layer with a browser stand-in: no page of climon2
+  stays silent, so no Page scenario has one.
 - **Windows.** No scenario delivers a sign-out or a shutdown to the web
   monitor: a test cannot. It handles both as a closed console, which
   `WLIFE-02-W` does deliver. Only the Windows set of the Page layer runs

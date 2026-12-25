@@ -166,6 +166,13 @@ fn wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more() {
     ask(&mut other, 1, &tablet.browser_id());
     let result = json!({ "type": "result", "id": 1, "error": null });
     assert_eq!(next(&mut other), result);
+    let gone = format!(
+        "Revoked \"Tablet\" ({}) at {}, in \"Laptop\" ({})",
+        tablet.browser_id(),
+        tablet.origin(),
+        laptop.browser_id()
+    );
+    announced(&mut other, &gone);
     for view in &mut views {
         assert_closed(view, "a web view, revoked by another browser");
     }

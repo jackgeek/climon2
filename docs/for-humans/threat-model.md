@@ -33,7 +33,10 @@ draws the browsers of it
 [THR-05](#thr-05), the announcement on the serving machine's terminal and
 in every connected web view is implemented, for a pairing, a revocation, an
 expiry, and a passkey that is added or removed
-([#1400](https://github.com/jackgeek/climon2/issues/1400)). It has stated
+([#1400](https://github.com/jackgeek/climon2/issues/1400)). No connected
+web view keeps an announcement from another, whatever it sends or leaves
+unsent: one that does not answer for a toast is passed over after three
+seconds, once. It has stated
 limits: a web view that connects afterwards is shown nothing of it, a
 change that is made while no web monitor runs is announced nowhere, and an
 entry that reaches the web monitor's files by other means than the web

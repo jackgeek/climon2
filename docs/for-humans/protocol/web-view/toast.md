@@ -49,9 +49,26 @@ none any more. A web view begins with none, so none is said after
 
 [`toast_shown`](toast-shown.md) once the toast is fully drawn and visible,
 [`toast_blocked`](toast-blocked.md) when it has no room or no clear spot for
-it, and [`toast_dismissed`](toast-dismissed.md) when its user dismissed it. A
-web view that shows it and says nothing leaves the toast without an end, for
-itself and for every other.
+it, and [`toast_dismissed`](toast-dismissed.md) when its user dismissed it.
+
+A web view has three seconds in all, on the web monitor's clock, in which
+toasts that it was sent may go without any of these answers. The time in
+which it is not `visible`, and is sent null, does not count. After that it
+is treated as a web view with no room:
+
+- No toast waits for it, the one it was sent or any later one. Every other
+  web view is sent each toast when it would have been sent it with that web
+  view gone.
+- It is sent no other `toast` message, and keeps the one it has not
+  answered.
+- Only one of the three answers, for the toast it was sent last, gives it
+  room and its three seconds again. A [`report`](report.md), a request or
+  any other message does not. It is then sent the toast that is for it now,
+  and each `announcement` that it has yet to show, in no promised order.
+
+Three seconds is the time a toast shows. So a web view that says nothing
+keeps the next toast from the others no longer than one that shows the
+toast does.
 
 ## Rules
 

@@ -292,6 +292,10 @@ impl Sessions for Stepped {
         Shape::of(&session).stands(reference(session.id), authority)
     }
 
+    fn now(&self) -> Duration {
+        self.now.duration_since(clock::epoch())
+    }
+
     fn toast(&mut self, holder: HolderId) -> Option<u64> {
         self.shows(holder)
     }

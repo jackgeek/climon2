@@ -64,7 +64,7 @@ use crate::{
     snapshot::Snapshot,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// A control period of a session.
 pub(super) type Period = (u64, u64);
@@ -260,6 +260,9 @@ pub(super) trait Sessions {
 
     /// How the session of `holder` stands now.
     fn standing(&self, holder: Self::Holder) -> Standing;
+
+    /// What the web monitor's clock reads, as the library was last told.
+    fn now(&self) -> Duration;
 
     /// The number of the toast that the web view of `holder` is to show
     /// (`toasts`). None while there is none for it.
@@ -787,6 +790,7 @@ impl<H: Copy + Eq> Viewers<H> {
             self.asked(asked, sessions, exchange);
         }
         self.announces(sessions, exchange);
+        self.gives_up(sessions);
         sessions.step(self);
         self.come_back(sessions, exchange);
         let views = self
@@ -1210,6 +1214,8 @@ pub(super) mod tests {
         pub(in crate::library) looks: bool,
         /// The number of the toast that is for each holder.
         pub(in crate::library) toasts: BTreeMap<u32, u64>,
+        /// What the web monitor's clock reads.
+        pub(in crate::library) now: Duration,
         /// The snapshot that any holder is given. None is refused for want
         /// of room.
         pub(in crate::library) snapshot: Option<Snapshot>,
@@ -1373,6 +1379,10 @@ pub(super) mod tests {
 
         fn standing(&self, holder: u32) -> Standing {
             self.stands.get(&holder).cloned().unwrap_or_default()
+        }
+
+        fn now(&self) -> Duration {
+            self.now
         }
 
         fn toast(&mut self, holder: u32) -> Option<u64> {

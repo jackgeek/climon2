@@ -159,16 +159,13 @@ fn wsign_04_a_paired_web_view_pairs_another_browser() {
 
         assert_eq!(approve(&mut view, id + 1, approved), done(id + 1));
         assert_eq!(next(&mut view), none());
-        if id == 1 {
-            // The pairing is announced (WSIGN-09). It stays unanswered
-            // here, so the second pairing's waits behind it.
-            let paired = format!(
-                "Paired \"{name}\" ({}) at {}, with a pairing code",
-                phone.browser_id(),
-                phone.origin()
-            );
-            announced(&mut view, &paired);
-        }
+        // The pairing is announced (WSIGN-09).
+        let paired = format!(
+            "Paired \"{name}\" ({}) at {}, with a pairing code",
+            phone.browser_id(),
+            phone.origin()
+        );
+        announced(&mut view, &paired);
         assert!(quiet(&mut view));
         assert_eq!(phone.status(), "paired");
         assert_eq!(names(&package).last().map(String::as_str), Some(name));
