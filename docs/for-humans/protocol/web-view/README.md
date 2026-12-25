@@ -68,6 +68,8 @@ Use the [overview](../README.md), the
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
 | [relays.md](relays.md) | `relays`: the relays, and whether the link to each is down. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
+| [bindings.md](bindings.md) | `bindings`: the commands and their keys. |
+| [availability.md](availability.md) | `availability`: the commands that cannot run now, and why. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
 | [session-acknowledge.md](session-acknowledge.md) | `session_acknowledge`: a web view says that its user came back to its session. |
 | [session-take-control.md](session-take-control.md) | `session_take_control`: a web view takes control from its take control screen. |
@@ -335,8 +337,8 @@ the web monitor keeps only the newest of each.
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
 | [`relays`](relays.md) | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. So far it holds the whole list in `rows`, with `relay`, `name` and `down` for each, and `notice`. |
 | [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, state, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
-| `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
-| `availability` | `commands` | For the selected session, each command that cannot run now and why. |
+| [`bindings`](bindings.md) | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, where its keys act (`scope`), keys, each key's source and warnings. `notice` names a problem with the saved file. |
+| [`availability`](availability.md) | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
 | [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
