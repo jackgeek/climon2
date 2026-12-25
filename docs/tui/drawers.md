@@ -312,8 +312,9 @@ tab frame.
 One command, in the command palette and with a key binding, hides every
 drawer, the band included. The session then gets the whole host, with no
 status bar; toasts still appear, and notices the band would have shown
-appear as toasts. Running it again, or any command that opens a drawer,
-restores each drawer to its previous state. It is unavailable while the large
+appear as toasts. Running it again, or any command that gives the small
+drawer or the annotations editor the keys, restores each drawer to its previous
+state; the sessions list opens over the whole host and leaves them hidden. It is unavailable while the large
 sessions drawer or the annotations editor is open. The hidden state is saved and survives restarts, with a notice
 toast at start-up saying how to bring the drawers back; see the
 [chrome specification](../for-humans/behaviour/monitor/chrome.md#hiding-every-drawer).

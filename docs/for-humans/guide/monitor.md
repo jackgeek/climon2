@@ -220,7 +220,8 @@ each session takes one line.
 
 `Ctrl+G` opens every session in one large box, with a search, columns for the
 name, title, machine and status, and the highlighted session's note
-underneath. Opening it never resizes the session. Type to search, Up and Down
+underneath. Opening it never resizes the session, and drawers you hid with
+`Ctrl+O` stay hidden. Type to search, Up and Down
 to move, Enter to switch, Del to delete, and Escape or a click outside to
 close. A click on a row switches to it.
 

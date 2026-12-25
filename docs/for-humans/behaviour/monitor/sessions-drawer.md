@@ -61,6 +61,8 @@ session as it was. Opened from hidden, it covers the full-width session
 without narrowing it: the drawer is modal, so the session cannot be seen
 while it is open. Closing the large drawer returns it to the state it was
 opened from, small, collapsed or hidden, again without resizing the session.
+Opened while [every drawer is hidden](chrome.md#hiding-every-drawer), it brings
+none of them back.
 
 The drawer's state is saved in the
 [preferences file](saved-files.md#the-preferences-file),

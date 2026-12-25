@@ -604,8 +604,11 @@ While the sessions list is open, or the annotations editor holds the keys, the
 command is unavailable, and the command palette says why. An annotations editor
 that is open without the keys stays open, under the session.
 
-Running it again, or any command that opens a drawer, brings every hidden
-drawer back as it was.
+Running it again brings every hidden drawer back as it was, and so does any
+command that gives the small drawer or the annotations editor the keys.
+Opening the sessions list does not: it is a dialog, and the drawers stay hidden
+under it and once it closes (owner decision of 2026-12-25 on
+[#1455](https://github.com/jackgeek/climon2/issues/1455)).
 
 The hidden state is saved in `<climon2 home>/monitor-preferences.toml` with
 each drawer's state from before it, and survives restarts. A monitor that

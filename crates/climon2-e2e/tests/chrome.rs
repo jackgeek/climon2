@@ -304,8 +304,9 @@ fn chr_03_toggle_chrome_shows_the_status_bar_and_is_kept() {
 
 /// CHR-04 (Monitor, #855): Hide all drawers (Ctrl+O) gives the session
 /// the whole host and is saved, so a restart starts hidden; Ctrl+O again
-/// brings the drawer back, and so does opening the sessions list while
-/// hidden.
+/// brings the drawer back. The sessions list opened while hidden brings
+/// nothing back: the session's own first row shows over it and once it
+/// closes, and the session is never resized (owner decision of 2026-12-25).
 #[test]
 fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     let package = Package::new();
@@ -327,13 +328,25 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
     terminal.send("\x0f").unwrap();
     sized(&package, &terminal, (ROWS, COLS));
+    top_row_is(&terminal, "size 30 120");
+    let path = package.isolation.home().join("sizes");
+    let sizes = || fs::read_to_string(&path).unwrap();
+    let before = sizes();
     terminal.send("\x07").unwrap();
-    give_up::wait_for("the sessions list over the drawer", || {
+    give_up::wait_for("the sessions list over the session", || {
         let screen = terminal.screen();
         let large = support::drawer::large(&screen).is_some();
-        (large && screen.starts_with(" Alpha")).then_some(())
+        (large && screen.starts_with("size 30 120")).then_some(())
     });
     terminal.send("\x1b\x1b[I").unwrap();
+    give_up::wait_for("the session alone", || {
+        let screen = terminal.screen();
+        let any = support::drawer::any(&screen);
+        (!any && screen.starts_with("size 30 120")).then_some(())
+    });
+    assert_eq!(sizes(), before, "never resized");
+    assert!(preferences(&package).contains("drawers_hidden = true"));
+    terminal.send("\x0f").unwrap();
     rows_are(&terminal, &band());
     exited(terminal);
     assert!(preferences(&package).contains("drawers_hidden = false"));
