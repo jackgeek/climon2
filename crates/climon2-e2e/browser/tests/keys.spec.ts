@@ -90,7 +90,7 @@ async function cuts(page: Page, text: string): Promise<void> {
   await page.locator("#terminal textarea").focus();
 }
 
-/** What each built command does, and then the way back. Every other command does nothing yet, and its key is its own all the same. */
+/** What each built command does, and then the way back. Every other command with a key cannot run here, and its key is its own all the same. */
 function does(page: Page, press: (id: string) => Promise<void>): Record<string, () => Promise<void>> {
   const chosen = async (session: string) => {
     const [last] = (await requests(page, "session_select")).slice(-1);
@@ -108,6 +108,11 @@ function does(page: Page, press: (id: string) => Promise<void>): Record<string, 
     "focus.previous": crossed,
     "sessions.large": async () => {
       await expect(page.locator("#close-list")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await keyboard(page, "#terminal");
+    },
+    palette: async () => {
+      await expect(page.getByRole("combobox", { name: "Type a command" })).toBeFocused();
       await page.keyboard.press("Escape");
       await keyboard(page, "#terminal");
     },

@@ -2130,20 +2130,63 @@ What it does not do:
 - While the keyboard is in the sidebar, in a panel or in a text field, a key
   that no command has is that part's. In the Prefixed mode this includes the
   `Ctrl` key of a command without the prefix.
-- No command runs while a panel is open.
+- No command runs by its key while a panel is open, but the palette over the
+  Keys tab of the phone's sheet.
 - A prefix and then a key that no command has does nothing in the sidebar.
   That it says so comes with
   [#1957](https://github.com/jackgeek/climon2/issues/1957).
-- These commands have their keys and do nothing yet: the palette
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)), the key bindings
-  screen ([#1395](https://github.com/jackgeek/climon2/issues/1395)), Jump to
-  attention ([#1397](https://github.com/jackgeek/climon2/issues/1397)), the
-  annotations, the links dialog, the copies and the bell.
+- The commands of features that are still to come have their keys and do
+  nothing. [The command palette](#the-command-palette) says so of each.
 - `Exit the monitor` and `Toggle chrome` never run in a web view.
 
 In `page/src/`, `keys.ts` names a key press and says what a terminal sends for
 it. `routing.ts` has the library's rules, `router.ts` brings each press and
 each paste to them, and `view.ts` runs the commands (`commands`).
+
+### The command palette
+
+The **command palette** lists every command, finds one by its name and runs it
+([#1396](https://github.com/jackgeek/climon2/issues/1396)). It opens with its
+key, `Ctrl+P` unless the user bound another, with the Commands button of the
+toolbar, with [the palette hint](#the-status-items) and as the Commands tab of
+the phone's sheet. In the wide layout it is a dialog in the middle of the
+page.
+
+It holds the commands of the monitor library in the order of its table, and
+then the web view's own: Compose, Select and copy, Smaller font, Larger font
+and Toggle screen reader mode. Those have no key, and no other monitor has
+them.
+
+What it promises:
+
+- **It ranks as the terminal monitor does.** With a query it lists the
+  commands whose names match, the closest first, with the matched letters
+  marked. With none, the commands that were run from the palette come first,
+  the latest before the others. The page forgets those when it is loaded
+  again, and never sends or saves them.
+- **A command acts on its own session, or not at all.** A command about a
+  session is for the one that was the target when the palette opened: the
+  highlighted row while a list of sessions had the keyboard, and otherwise the
+  selected session. If that session goes, the command cannot run. It never
+  goes to another one. Send prefix and Send next key are for the selected
+  session alone.
+- **Every command is listed, and one that cannot run says why.** The reason
+  stands where its keys would. Enter or a click on it does nothing, and the
+  palette stays open. `Exit the monitor` and `Toggle chrome` never run in a
+  web view. `Take control` says `Only on the take control screen` while a live
+  session is shown.
+- **The palette closes before a command runs.** The keyboard is back where it
+  was, and the command finds the page as its key would have.
+- **A paste is text.** It is put into the field as one line and runs nothing.
+
+What it does not do yet: the commands of features that are still to come say
+`Not in the web view yet`. `LATER` in `commands.ts` lists them with the ticket
+that builds each. That ticket takes its commands from the list and gives them
+something to do in `view.ts`.
+
+In `page/src/`, `ranking.ts` has the library's order, `commands.ts` says what
+can run, on what and by which keys, and `palette.ts` holds what is listed and
+highlighted. `palette-panel.ts` draws it, with the styles in `palette.css`.
 
 ### The phone layout
 
@@ -2193,9 +2236,8 @@ The styles are in `phone.css`, and those of the rows in `rows.css`.
 
 What it does not do yet:
 
-- Commands ([#1396](https://github.com/jackgeek/climon2/issues/1396)) and Keys
-  ([#1395](https://github.com/jackgeek/climon2/issues/1395)) each hold one
-  line that says they are not there yet.
+- Keys ([#1395](https://github.com/jackgeek/climon2/issues/1395)) holds one
+  line that says it is not there yet.
 - The key row has no keys
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
 - Each row's `⋯` is disabled, and a tap on the strip's label does nothing
@@ -2307,15 +2349,16 @@ is outside the lists too, and so is [the cue of a pending prefix](#keys).
 
 `header.ts` decides what each item says, `fit.ts` which have room and how much,
 and `items.ts` draws them. The status is a pill in the colours of the
-[rows](#session-rows-and-their-search), from `colours.ts`.
+[rows](#session-rows-and-their-search), from `colours.ts`. `palette_hint`
+names the first key of [the command palette](#the-command-palette), such as
+`Ctrl+P: Commands`, and a click on it opens the palette. It is blank when the
+palette has no key, and with `tui.show_key_hints = false`.
 
 What it does not do yet:
 
 - In the header [the links slot](#remote-sessions-and-links) stays beside the
   toolbar, with which it folds, so the list decides only whether it shows and
   not its place or width. On the strip `links` is an item like the others.
-- `palette_hint` has nothing to show until there is a palette for it to open
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 
 ### Panels
 
@@ -2363,10 +2406,9 @@ in `panels.css`.
 
 What it does not do yet:
 
-- No button of the wide layout opens Commands or Keys. They are there only
-  when they were open as the page became wide
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396),
-  [#1395](https://github.com/jackgeek/climon2/issues/1395)).
+- No button of the wide layout opens Keys. It is there only when it was open
+  as the page became wide
+  ([#1395](https://github.com/jackgeek/climon2/issues/1395)).
 
 ### Deleting a session
 
@@ -4124,12 +4166,13 @@ The licences of the packages, the font and the icons are in
   text is drawn as text, what each command does to the layouts, which panel is
   open and what every open one does, what is a swipe, and when a size has
   settled. `main.ts`, `web-view.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
-  `delete-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
+  `delete-panel.ts`, `palette-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
   which status items are cut and dropped, for WUI-07. `search.test.ts` holds
   the sessions half of WUI-06 at
   Contract: it runs the monitor library's
   `key-and-search-cases.json`, to which `page/tests` has a link, through the
-  page's search.
+  page's search. `ranking.test.ts` holds the palette's half with the same
+  file.
 - Rust unit tests sit beside the code. They bind only ports the system picks,
   through the same loopback seam.
 - `tests/web.rs` runs the executable in a test home: its arguments, its
@@ -4283,6 +4326,13 @@ The licences of the packages, the font and the icons are in
   Contract layer is `page/tests/routing.test.ts`: every case of
   `climon2-monitor/key-and-search-cases.json`, which the library generates,
   goes through the page's routing.
+- `crates/climon2-e2e/browser/tests/palette.spec.ts` holds WKEY-06 and the
+  palette's half of WUI-06 at the Page layer, in Chromium, Firefox and WebKit.
+  It types the library's cases and compares the entries, their order and the
+  marked letters. It runs commands with another row highlighted, with another
+  session selected meanwhile and with the target gone, and holds that the
+  entries that cannot run do nothing. With real sessions it takes one back and
+  deletes it. What a finger does, and the phone's list, are Chromium's alone.
 - `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
   layer, with a confirmation over a panel, and WACC-04 for the panels there
   are, in Chromium, Firefox and WebKit. In both layouts each panel of
@@ -4380,8 +4430,7 @@ The licences of the packages, the font and the icons are in
   written by hand, at three widths of the sidebar. The search is typed the
   library's cases, and pasted text of several lines and of too many bytes. On
   real sessions one is searched for and switched to by the keyboard alone.
-  The palette's half of WUI-06 comes with
-  [#1396](https://github.com/jackgeek/climon2/issues/1396).
+  The palette's half of WUI-06 is `palette.spec.ts`'s.
 - `crates/climon2-e2e/browser/tests/scroll-back.spec.ts` holds WTERM-07, at
   the Page layer in Chromium. A real session writes numbered rows while the
   browser's wheel, scroll bar, keyboard and fingers read back in them, and the
@@ -4977,7 +5026,7 @@ scenario say `supplement` there instead of a layer.
 | WMSG-06 Web: a browser that offers compression gets a socket with no extension | `wmsg_06_no_compression_is_negotiated` (`climon2-e2e/tests/web_views.rs`) |
 | WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_bytes_are_sent_as_one_binary_message_of_65_536_bytes_at_most` (`src/socket.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
 | WMSG-02 Web, the web monitor's side: the same request at 65,536 bytes is done; each violation closes its socket with 4007, sets nothing, writes no file and leaves a web view of the same browser and one of another untold and open. Every message the stand-in is sent is within the limit | `wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect` (`climon2-e2e/tests/web_messages.rs`) |
-| WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Its Web layer comes with the requests | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
+| WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Two tickets empty the list: #1397 of Jump to attention, and #1409 of the five requests about relays | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
 | WTERM-02 Web: a session writes titles, links, clipboard writes, images, private strings, window operations and questions, in their escaped and their one-byte forms, before it is shown and while it is; the stand-in holds every byte it is sent, in the restoration and after it, to its own list of what may pass: well-formed text, no one-byte control in either form, no operating-system command and no other string, and none of the text those carried; the text around them is drawn. That the page's terminal answers nothing is held already (#1340); the rest of its Page layer comes with #1378 | `wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-02 (supplement, #1339), in the crate: the filter over every kind of string, every one-byte control in both forms, malformed and cut-off characters, an escape with controls before the byte that finishes it, and any cut of the stream into parts; a restoration and the bytes after it are one stream | `wterm_02_text_and_cell_control_pass_unchanged`, `wterm_02_no_one_byte_control_passes`, `wterm_02_no_operating_system_command_or_other_string_passes`, `wterm_02_an_escape_in_a_string_begins_something_new`, `wterm_02_a_control_does_not_finish_an_escape`, `wterm_02_bytes_that_are_no_text_do_not_pass`, `wterm_02_what_passes_does_not_depend_on_how_the_bytes_are_cut`, `wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control`, `wterm_02_the_pages_tests_have_what_the_filter_passes` (`src/filter.rs`), `wterm_02_everything_a_web_view_draws_passed_the_filter` (`src/library/viewers.rs`) |
 | WSEL-01 Web, beside a terminal's `c2 attach` and a monitor in a terminal: one `session_select` takes a session that nobody controls, one that the terminal controls and one that the monitor controls, and each of those two then shows that the session is viewed elsewhere; one `session_select` takes a session that another web view shows, at the new web view's size; the web view that lost it is told the take control screen and its words, is sent no byte more of the session, and what it types reaches no session; Take control takes a session back from the monitor and from the terminal; no text of a session is in the log. That no control period starts between web views is held with real session daemons on the monitor library (`a_choice_takes_a_session_from_another_holder_in_the_same_control_period`, `climon2-e2e/tests/holders_library.rs`). Its Page layer is `browser/tests/share.spec.ts`, above | `wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held` (`climon2-e2e/tests/web_share.rs`) |
@@ -5007,6 +5056,7 @@ scenario say `supplement` there instead of a layer.
 | WANN-05 (supplement, #1403), in the crate, against a monitor library the test plays: each save has one answer for the web view that asked, in the order asked when two ask the same; another monitor's change answers nothing; a web view waits for one answer and a gone one for none; a save of a session that is listed no longer is gone; a reason that goes on is cut; an answer is left for the web view of its holder alone; a save for a session that is not connected or not listed, whatever the web view selected | `a_save_has_one_answer_for_the_web_view_that_asked`, `wann_05_the_same_save_from_two_web_views_has_an_answer_each`, `a_web_view_waits_for_one_answer_and_a_gone_one_for_none`, `a_save_of_a_session_that_is_listed_no_longer_is_gone`, `a_reason_that_goes_on_is_cut`, `an_answer_is_left_for_the_web_view_of_its_holder` (`src/library/saving.rs`), `a_save_is_answered_once_whatever_its_web_view_shows` (`src/library/stepped.rs`) |
 | WANN-11 (supplement, #1403), in the crate: a row's colour is one of the sixteen names, each for its own colour, and a colour a browser sends is one of them exactly as written | `wann_11_a_rows_colour_is_one_of_the_sixteen_names` (`src/library.rs`), `a_colour_is_one_of_the_sixteen_known_names` (`src/annotating.rs`) |
 | WANN-11 Web, with a session daemon stand-in, evidence for THR-07: a name, a note and a colour outside a limit, each alone and all together, reach the browser as not set; the session is still listed with its command; a colour reaches the browser only as one of the sixteen names; nothing of a value outside a limit is in any message; values at their limits pass as they are | `wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set` (`climon2-e2e/tests/web_annotations.rs`) |
+| WMSG-03 Web, for the actions of the library: beside real sessions, each request that asks for one gets exactly one `result` when it is done, and one with the code of the protocol's page when its session is not listed; reports get none. The errors that need a session in a state of its own are in the files of those requests | `wmsg_03_each_action_that_is_asked_for_has_one_result` (`climon2-e2e/tests/web_actions.rs`) |
 | WMSG-05 Web, for a paste (a snapshot and a clipboard copy are below), and WTERM-06 Web, its first half: 1 MiB comes in parts, each acknowledged, with session output, a ping and another request between them; the session is typed nothing before the last part, then all of it in one pair of brackets, then what is typed next; a run whose connection is lost is typed nowhere; one byte over the limit closes the socket and is typed nowhere | `wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole` (`climon2-e2e/tests/web_pasting.rs`) |
 | WTERM-06 Web, its second half (its Page layer is `browser/tests/pasting.spec.ts`, above): input for a session that takes none is taken from the web view all the same; what there was room for reaches the session in order, and the rest is said to be discarded and never comes; nothing is typed into the middle of a paste | `wterm_06_input_that_a_session_cannot_take_is_discarded_and_said`, `wterm_06_nothing_is_typed_into_the_middle_of_a_paste` (`climon2-e2e/tests/web_pasting.rs`) |
 | WMSG-05, WTERM-06 (supplement, #1376), in the crate: a run is held to its order, its limit and 8 unacknowledged parts, and is given whole with its last one; keys that wait together are one request; which web view is told of discarded input, and once; a paste that the monitor library cannot send is refused | `wmsg_05_a_run_is_given_whole_with_its_last_part`, `wmsg_05_a_run_holds_no_more_than_its_limit`, `wmsg_05_a_part_out_of_its_order_or_with_nothing_is_not_taken`, `wmsg_05_no_more_than_eight_parts_are_unacknowledged` (`src/parts.rs`), `wmsg_05_a_paste_in_parts_is_asked_whole_after_the_last`, `wmsg_05_a_lost_run_is_never_resumed`, `wterm_06_discarded_input_is_said_once` (`src/views/pasting.rs`), `wterm_06_input_that_waits_together_is_one`, `wterm_06_input_joined_is_one_message_at_most` (`src/showing/waiting.rs`), `wterm_06_the_web_view_of_the_session_hears_that_input_was_lost` (`src/library/viewers.rs`), `wterm_06_a_paste_that_the_library_cannot_send_is_refused` (`src/library/stepped.rs`); the page's side: `page/tests/parts.test.ts`, `page/tests/pasting.test.ts`, `page/tests/said.test.ts` |
@@ -5038,8 +5088,8 @@ scenario say `supplement` there instead of a layer.
 | WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, where the web view that chose it says so in a toast, is `browser/tests/preferences.spec.ts`, above | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345, #1399): the choice that is held and tried again, its answer, its one record, and the toast in the web view that chose it alone | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`), `wpref_03_a_choice_that_was_not_saved_is_said_in_a_toast` (`src/views/toasts.rs`) |
 | WKEY-04 Web, the damaged entry: with one in `keybindings.toml` the web monitor starts, says the first problem once on its terminal, records once that there is one, and tells its web views; the command of the entry keeps its default, the other entries hold, and a default key that the user gave to another command is no longer the first one's. What the key bindings screen shows, and a file that cannot be written, come with #1395 | `wkey_04_a_damaged_entry_is_said_and_refuses_no_start` (`climon2-e2e/tests/web_keys.rs`) |
-| #1391, for the Page layer of the palette and the keys: what a web view is told of what can run. With no session selected no command about one can run; with two web views on one session, the one that lost it can take control and the one that holds it cannot; Exit the monitor and Toggle chrome never can. The palette comes with #1396 | `each_web_view_is_told_what_can_run_there` (`climon2-e2e/tests/web_keys.rs`) |
-| WKEY-02, WKEY-04 and WKEY-06 (supplement, #1391), in the crate: every command of the library in its order, with where its keys act, each key, where that comes from and what may be wrong with it, but nothing that a browser does better than a terminal; the prefix and the take-control key of the settings; a damaged entry, a file that is none and an entry of 100,000 characters are each said in at most 300; a problem is one line on the terminal and one record that quotes nothing; each command that cannot run with why; both messages come before the preferences, and again only when they are others | `wkey_02_the_default_keys_are_the_librarys_table`, `wkey_02_the_users_keys_are_told_with_where_they_come_from`, `wkey_04_a_damaged_file_is_said_and_never_refused`, `wkey_06_what_cannot_run_is_told_with_why` (`src/library/keys.rs`), `wkey_04_a_damaged_key_bindings_file_is_one_record_and_one_line` (`src/records.rs`), `wkey_02_the_keys_and_what_can_run_are_told_before_the_preferences` (`src/telling.rs`) |
+| #1391, for the Page layer of the palette and the keys: what a web view is told of what can run. With no session selected no command about one can run; with two web views on one session, the one that lost it can take control and the one that holds it cannot; Exit the monitor and Toggle chrome never can. Each command comes with its name and the session that it acts on (#1396) | `each_web_view_is_told_what_can_run_there`, `a_web_view_is_told_the_commands_by_their_names` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-02, WKEY-04 and WKEY-06 (supplement, #1391), in the crate: every command of the library in its order, with its name, the session it acts on, where its keys act, each key, where that comes from and what may be wrong with it, but nothing that a browser does better than a terminal; the prefix and the take-control key of the settings; a damaged entry, a file that is none and an entry of 100,000 characters are each said in at most 300; a problem is one line on the terminal and one record that quotes nothing; each command that cannot run with why; both messages come before the preferences, and again only when they are others | `wkey_02_the_default_keys_are_the_librarys_table`, `wkey_02_the_users_keys_are_told_with_where_they_come_from`, `wkey_04_a_damaged_file_is_said_and_never_refused`, `wkey_06_what_cannot_run_is_told_with_why` (`src/library/keys.rs`), `wkey_04_a_damaged_key_bindings_file_is_one_record_and_one_line` (`src/records.rs`), `wkey_02_the_keys_and_what_can_run_are_told_before_the_preferences` (`src/telling.rs`) |
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WREV-01 (supplement, #1357): a lock that another program goes on holding is waited for with a limit; `c2 web revoke` and `c2 web edit` wait 5 seconds on their clock, once for both locks, change nothing under a lock they do not have, name it and fail; a lock let go in time is had; a turn of the web monitor tries 5 times more and then fails the change, with the file as it was | `a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing`, `the_locks_of_one_command_are_waited_for_5_seconds_in_all`, `a_lock_that_is_let_go_in_time_is_had` (`src/revoke.rs`), `a_lock_that_is_never_let_go_fails_the_command_and_renames_nobody` (`src/edit.rs`), `a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing` (`src/browsers.rs`, `src/passkeys.rs`), the tests of `src/lock.rs` |
