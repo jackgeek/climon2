@@ -418,6 +418,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       parts.emulator.reading.omits(selection.older_omitted);
       showing.told(selection);
       parts.pane.told(selection);
+      parts.history.told(selection);
     }
   };
 

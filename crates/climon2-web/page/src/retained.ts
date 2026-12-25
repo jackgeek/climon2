@@ -9,6 +9,11 @@ export function banner(selection: Selection | undefined): string {
   return selection?.view === "history" ? (selection.message ?? "") : "";
 }
 
+/** What the button to the newest row of `selection` says. Nothing of a history that was kept is live. */
+export function latest({ view }: Selection): string {
+  return view === "history" ? "↓ End" : "↓ Live";
+}
+
 /** How far the user moves: rows down and columns right, less than none for up and left. */
 export type Move = { rows: number; columns: number };
 

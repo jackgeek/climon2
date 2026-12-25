@@ -6,7 +6,9 @@
 import type { Emulator } from "./emulator";
 import { Finger } from "./finger";
 import type { HistoryPane } from "./history-pane";
+import type { Selection } from "./messages";
 import type { Place } from "./reading";
+import { latest } from "./retained";
 
 /** An element `name` with the ID `id`, by which the stylesheet knows it, and `content`. */
 function made(name: string, id: string, ...content: (string | Node)[]): HTMLElement {
@@ -19,7 +21,7 @@ function made(name: string, id: string, ...content: (string | Node)[]): HTMLElem
 export class HistoryView {
   private readonly heard = new AbortController();
   private readonly older = made("span", "older", "Older history is not shown");
-  private readonly live = made("button", "live", "↓ Live");
+  private readonly live = made("button", "live");
   /** What lies over the session while there is one of them to show. */
   private readonly over = made("div", "history", this.older, this.live);
 
@@ -86,6 +88,11 @@ export class HistoryView {
     const lifts = ({ pointerId }: PointerEvent) => finger.lifts(pointerId);
     document.addEventListener("pointerup", lifts, { signal });
     document.addEventListener("pointercancel", lifts, { signal });
+  }
+
+  /** The web monitor told `selection`. */
+  told(selection: Selection): void {
+    this.live.textContent = latest(selection);
   }
 
   /** The user is at `place`. */
