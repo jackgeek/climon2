@@ -54,14 +54,17 @@ pub(super) struct Puller {
 
 /// Why the library handed no copy over, as the protocol says it.
 pub(super) fn code(why: Uncopied) -> Code {
-    match why {
-        Uncopied::NoCopy => Code::NoCopy,
-        Uncopied::Went => Code::Ended,
-        Uncopied::Unreachable => Code::Unreachable,
-        Uncopied::Lost => Code::NotArrived,
-        Uncopied::TooLarge => Code::TooLarge,
-    }
+    let known = CODES.iter().find(|(known, _)| *known == why);
+    known.map_or(Code::NotArrived, |(_, code)| *code)
 }
+
+/// The code of each ending that is not [`Uncopied::Lost`].
+const CODES: [(Uncopied, Code); 4] = [
+    (Uncopied::NoCopy, Code::NoCopy),
+    (Uncopied::Went, Code::Ended),
+    (Uncopied::Unreachable, Code::Unreachable),
+    (Uncopied::TooLarge, Code::TooLarge),
+];
 
 /// The session among `rows` that a web view's copy command is for: the one
 /// with the session reference `pulling`. None while it asks for no copy,
@@ -149,12 +152,12 @@ mod tests {
     use super::*;
     use crate::{
         copy::tests::copy,
-        showing::{Ask, Line, Request, tests::VIEWED},
+        showing::{Ask, Line, Listed, Request, tests::VIEWED},
     };
 
     fn pull(id: u64, session: &str) -> Ask {
         let session = session.to_owned();
-        Ask::Request(Request::Pull { id, session })
+        Ask::Request(Request::Listed(Listed::Pull { id, session }))
     }
 
     fn refused(code: Code) -> Refusal {

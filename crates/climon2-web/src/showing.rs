@@ -140,10 +140,6 @@ pub(crate) enum Request {
     OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
-    /// `clipboard_pull`: the clipboard copy of the session with this
-    /// session reference, whether the web view shows it or not. What it
-    /// came to is there later ([`Line::pulled`]), under its number.
-    Pull { id: u64, session: String },
     /// It is about any session that is listed, whether the web view shows it
     /// or not.
     Listed(Listed),
@@ -157,6 +153,10 @@ pub(crate) enum Listed {
     Save(Save),
     /// `session_delete`: its user confirmed this.
     Delete(Delete),
+    /// `clipboard_pull`: the clipboard copy of the session with this
+    /// session reference. What it came to is there later
+    /// ([`Line::pulled`]), under its number.
+    Pull { id: u64, session: String },
 }
 
 /// What a web view asks of the library's thread.

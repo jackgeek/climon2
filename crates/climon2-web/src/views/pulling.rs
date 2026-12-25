@@ -18,7 +18,7 @@ use crate::{
     copy::{self, Text},
     hello::Message,
     parts::Going,
-    showing::{Ask, Pulled, Request},
+    showing::{Ask, Line, Listed, Pulled, Request},
 };
 
 /// How far the answer to a `clipboard_pull` has come.
@@ -116,7 +116,7 @@ impl Open {
                 let came = earlier.left().map(|()| Vec::new());
                 self.requests.replaced(earlier.id, came);
             }
-            let pull = Request::Pull { id, session };
+            let pull = Request::Listed(Listed::Pull { id, session });
             self.shows.line().ask(Ask::Request(pull));
         }
         taken
@@ -130,16 +130,19 @@ impl Open {
         match run.stage {
             Stage::Over => None,
             Stage::Sent => Some(run.ends(Ok(()))),
-            Stage::Awaited => {
-                let line = self.shows.line();
-                let part = sends(run, line.pulled(run.id)?);
-                if run.stage == Stage::Sent {
-                    line.pulled_whole();
-                }
-                part
-            }
+            Stage::Awaited => awaited(run, self.shows.line()),
         }
     }
+}
+
+/// The next message of `run`, when what its fetch came to is there on
+/// `line`. The copy is let go of once its last part is made.
+fn awaited(run: &mut Run, line: &Line) -> Option<String> {
+    let part = sends(run, line.pulled(run.id)?);
+    if run.stage == Stage::Sent {
+        line.pulled_whole();
+    }
+    part
 }
 
 /// The next message of `run`, whose fetch came to `pulled`.
@@ -185,7 +188,7 @@ mod tests {
     fn asked(hall: &mut Hall, id: u64, session: &str) -> Viewing {
         let asked = hall.lines.asked().pop().expect("a web view");
         let session = session.to_owned();
-        let pull = Ask::Request(Request::Pull { id, session });
+        let pull = Ask::Request(Request::Listed(Listed::Pull { id, session }));
         assert_eq!(asked.asks.last(), Some(&pull));
         asked.view
     }

@@ -42,15 +42,18 @@ pub enum Uncopied {
 impl Uncopied {
     /// The notice of a run that ended so, when nothing more is to say.
     pub(crate) fn text(self) -> &'static str {
-        match self {
-            Self::NoCopy => NO_COPY,
-            Self::Went => WENT,
-            Self::Unreachable => UNREACHABLE,
-            Self::Lost => LOST,
-            Self::TooLarge => OVERRAN,
-        }
+        let known = SAID.iter().find(|(known, _)| *known == self);
+        known.map_or(LOST, |(_, text)| text)
     }
 }
+
+/// The notice of each ending that is not [`Uncopied::Lost`].
+const SAID: [(Uncopied, &str); 4] = [
+    (Uncopied::NoCopy, NO_COPY),
+    (Uncopied::Went, WENT),
+    (Uncopied::Unreachable, UNREACHABLE),
+    (Uncopied::TooLarge, OVERRAN),
+];
 
 /// How one run of the copy command ended.
 #[derive(Clone, Debug, Eq, PartialEq)]

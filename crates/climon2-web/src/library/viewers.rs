@@ -975,24 +975,29 @@ impl<H: Copy + Eq> Viewers<H> {
                 self.acts(view, holder, act, &session, sessions, exchange)
             }
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-            Request::Pull { id, session } => {
-                self.pulls((view, holder), (id, session), sessions, exchange);
-                return None;
+            Request::Listed(listed) => {
+                return self.listed((view, holder), listed, sessions, exchange);
             }
-            Request::Listed(listed) => return self.listed(holder, listed, sessions),
         };
         Some(answer)
     }
 
-    /// The user of the library's `holder` made the request `listed`. A save
-    /// has no answer yet: the session's daemon gives it later (`saving`).
+    /// The user of the web view `view`, the library's `holder`, made the
+    /// request `listed`. A save has no answer yet: the session's daemon
+    /// gives it later (`saving`). Nor has a `clipboard_pull`, whose copy or
+    /// whose ending comes later (`pulling`).
     fn listed<S: Sessions<Holder = H>>(
-        &self,
-        holder: H,
+        &mut self,
+        (view, holder): (Viewing, H),
         listed: Listed,
         sessions: &mut S,
+        exchange: &Exchange,
     ) -> Option<Answer> {
         match listed {
+            Listed::Pull { id, session } => {
+                self.pulls((view, holder), (id, session), sessions, exchange);
+                None
+            }
             Listed::Delete(delete) => Some(sessions.delete(holder, delete, self)),
             Listed::Save(save) => {
                 sessions.save(holder, save, self);
