@@ -58,6 +58,8 @@ export type Page = Composing & Copying & {
   says(this: void, text: string): void;
   /** Tells the user none of `texts` any more. */
   unsays(this: void, texts: string[]): void;
+  /** Has a screen reader say `text`, which is not shown. */
+  announces(text: string): void;
   /** Sends the session `keys`, as if they were typed. */
   types(keys: string): void;
   /** Has the document and then the session's terminal hear `press`, which the page made. Whether nothing took it. */
@@ -127,7 +129,11 @@ export class View {
   private slotted = false;
   private readonly strip: Strip;
   private readonly keyRow = new KeyRow(
-    { presses: (press) => this.presses(press), types: (text) => this.types(text) },
+    {
+      presses: (press) => this.presses(press),
+      types: (text) => this.types(text),
+      announces: (text) => this.page.announces(text),
+    },
     this.heard.signal,
   );
   private readonly rowEditor = new RowEditor((row) => {

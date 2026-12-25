@@ -3,7 +3,8 @@
 // the web monitor acceptance documents). One tap arms a modifier for the
 // next key, a second locks it for every key after that, and a third releases
 // it. The next key may come from the row, from an on-screen keyboard as text,
-// or from a keyboard as a press.
+// or from a keyboard as a press. The user is told of each release that is not
+// a tap of theirs (resolution #1141, item 41).
 import { type Chord, joined, written } from "./chords";
 import { counts } from "./keys";
 import type { Key } from "./typing";
@@ -16,10 +17,16 @@ export type Held = "armed" | "locked";
 /** What a tap makes of a modifier that is held so, or not at all. */
 const TAPPED: Record<Held | "released", Held | "released"> = { released: "armed", armed: "locked", locked: "released" };
 
+/** Writes several names as one: "Ctrl, Alt and Shift". */
+const NAMES = new Intl.ListFormat("en-GB");
+
 export class Modifiers {
   private held: Partial<Record<Modifier, Held | "released">> = {};
   /** Whether the key that a keyboard holds down took what was armed. */
   private joining: boolean | undefined;
+
+  /** `says` tells the user what was released, but for what they released by a tap. */
+  constructor(private readonly says: (text: string) => void) {}
 
   /** How `modifier` is down, if it is. */
   state(modifier: Modifier): Held | undefined {
@@ -46,16 +53,24 @@ export class Modifiers {
 
   /** Releases what is armed. */
   drops(): void {
-    for (const modifier of MODIFIERS) {
-      if (this.state(modifier) === "armed") {
-        this.held[modifier] = "released";
-      }
+    const armed = MODIFIERS.filter((modifier) => this.state(modifier) === "armed");
+    for (const modifier of armed) {
+      this.held[modifier] = "released";
     }
+    this.tells(armed);
   }
 
   /** Releases all. */
   clears(): void {
+    const { down } = this;
     this.held = {};
+    this.tells(down);
+  }
+
+  private tells(released: Modifier[]): void {
+    if (released.length > 0) {
+      this.says(`${NAMES.format(released)} released`);
+    }
   }
 
   /**

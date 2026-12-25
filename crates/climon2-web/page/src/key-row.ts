@@ -51,10 +51,17 @@ export type Around = {
   presses(press: KeyboardEvent): void;
   /** Types `text` into the session, as an on-screen keyboard does. */
   types(text: string): void;
+  /** Has a screen reader say `text`, which nobody sees. */
+  announces(text: string): void;
 };
 
 export class KeyRow {
-  private readonly modifiers = new Modifiers();
+  private readonly modifiers = new Modifiers((text) => {
+    // A web view that is closed says nothing more.
+    if (!this.signal.aborted) {
+      this.around.announces(text);
+    }
+  });
   private readonly keys = new Map<string, HTMLButtonElement>();
   /** The names that are drawn. */
   private drawn = "";

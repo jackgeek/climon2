@@ -19,6 +19,8 @@ import type { WebMonitor } from "../web-monitor";
 declare global {
   /** The events by which the browser said that a finger is on a key no more. */
   var left: string[];
+  /** Each message that the page wrote for a screen reader. */
+  var announced: string[];
 }
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
@@ -324,6 +326,7 @@ test("#1393: a modifier is down no more once the row is gone", async ({ page, we
   await touch.primary(true);
   await clicks(page, "Ctrl", "Ctrl, armed");
   await touch.primary(false);
+  await expect(page.locator("#toast-status")).toHaveText("Ctrl released");
   await page.getByRole("textbox", { name: TERMINAL }).focus();
   await page.keyboard.press("a");
   await sends(page, "a");
@@ -518,4 +521,67 @@ test("#2256: a finger that holds a key repeats it, and one that swipes the row o
     expect(await input(page)).toEqual([]);
   }
   await expect(page.getByRole("textbox", { name: TERMINAL })).toBeFocused();
+});
+
+test("#2257: a screen reader is told what the next key or a change released, and of no tap @all", async ({ page, web, clocks }) => {
+  await device(page);
+  await opened(page, web, clocks);
+  await page.evaluate(() => {
+    globalThis.announced = [];
+    const line = document.getElementById("toast-status") as HTMLElement;
+    const says = () => globalThis.announced.push(line.textContent ?? "");
+    new MutationObserver(says).observe(line, { childList: true, characterData: true, subtree: true });
+  });
+  /** Holds that exactly `texts` were announced since the last look. */
+  const hears = async (...texts: string[]) => {
+    expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(texts);
+    await expect(page.getByRole("textbox", { name: TERMINAL })).toBeFocused();
+    await expect(page.locator("#said")).toBeHidden();
+  };
+  await expect(page.locator("#toast-status")).toHaveRole("status");
+
+  await clicks(page, "Ctrl", "Left", "Left");
+  await sends(page, "\x1b[1;5D\x1b[D");
+  await hears("Ctrl released");
+  // The same words once more are news.
+  await clicks(page, "Ctrl");
+  await does(page, text("c"));
+  await sends(page, "\x03");
+  await hears("Ctrl released");
+  await clicks(page, "Alt");
+  await page.keyboard.press("w");
+  await sends(page, "\x1bw");
+  await hears("Alt released");
+  await clicks(page, "Shift", "Alt", "Ctrl", "Left");
+  await sends(page, "\x1b[1;8D");
+  await hears("Ctrl, Alt and Shift released");
+  // Held, it lets go once, after the last repeat.
+  await clicks(page, "Ctrl");
+  await holds(page, key(page, "Left"));
+  await clocks.advance(500);
+  await sends(page, "\x1b[1;5D".repeat(3));
+  await hears();
+  await page.mouse.up();
+  await hears("Ctrl released");
+
+  // A tap, and a key with only a locked one.
+  await clicks(page, "Ctrl", "Ctrl, armed", "Left");
+  await does(page, text("c"));
+  await page.keyboard.press("c");
+  await sends(page, "\x1b[1;5D\x03\x03");
+  await clicks(page, "Ctrl, locked", "Left");
+  await sends(page, "\x1b[D");
+  await hears();
+
+  // Dropped with what it was for.
+  const selected = { type: "selection", session: "2", view: "live", message: null, older_omitted: false };
+  await clicks(page, "Alt", "Alt, armed", "Ctrl");
+  await tell(page, [{ ...selected, control: "controlling" }]);
+  await hears("Ctrl released");
+  await clicks(page, "Shift");
+  await tell(page, [{ ...selected, view: "placeholder", control: "not_controlling", message: "Elsewhere" }]);
+  expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(["Shift released"]);
+  await clicks(page, "Ctrl");
+  await page.locator("#key-settings").click();
+  expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(["Ctrl released"]);
 });

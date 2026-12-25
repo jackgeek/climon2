@@ -18,14 +18,19 @@ const chord = (key: string, keyCode: number, about: object = {}) => ({
 
 /** Modifiers on which the user tapped `taps`, one after the other. */
 function tapped(...taps: ("Ctrl" | "Alt" | "Shift")[]): Modifiers {
-  const modifiers = new Modifiers();
+  return telling([], ...taps);
+}
+
+/** The same, whose user is told what `said` then holds. */
+function telling(said: string[], ...taps: ("Ctrl" | "Alt" | "Shift")[]): Modifiers {
+  const modifiers = new Modifiers((text) => said.push(text));
   taps.forEach((tap) => modifiers.tap(tap));
   return modifiers;
 }
 
 test("one tap arms a modifier, two lock it and three release it, each by itself", () => {
   for (const modifier of MODIFIERS) {
-    const modifiers = new Modifiers();
+    const modifiers = tapped();
     const states = [0, 1, 2, 3].map(() => {
       modifiers.tap(modifier);
       return MODIFIERS.map((one) => modifiers.state(one));
@@ -56,7 +61,7 @@ test("what is armed is dropped alone, and all is cleared", () => {
 });
 
 test("a key of a keyboard goes on as it is while nothing is down", () => {
-  const modifiers = new Modifiers();
+  const modifiers = tapped();
   expect(modifiers.joins(press("c", 67))).toBeUndefined();
   expect(modifiers.joins(press("c", 67, { repeat: true }))).toBeUndefined();
 });
@@ -92,4 +97,41 @@ test("a key with a Ctrl or an Alt of its own, and one that is none by itself, le
     expect(modifiers.joins(press("c", 67, about))).toBeUndefined();
   }
   expect(modifiers.state("Shift")).toBe("armed");
+});
+
+test("#2257: the user is told once what the next key released, and what was dropped", () => {
+  const said: string[] = [];
+  const modifiers = telling(said, "Shift", "Ctrl", "Alt");
+  modifiers.takes();
+  expect(said).toEqual(["Ctrl, Alt and Shift released"]);
+  modifiers.takes();
+  modifiers.drops();
+  modifiers.clears();
+  expect(said).toHaveLength(1);
+  modifiers.tap("Alt");
+  modifiers.tap("Ctrl");
+  modifiers.drops();
+  modifiers.tap("Ctrl");
+  modifiers.joins(press("c", 67));
+  modifiers.joins(press("c", 67, { repeat: true }));
+  expect(said.slice(1)).toEqual(["Ctrl and Alt released", "Ctrl released"]);
+});
+
+test("#2257: a locked modifier is told of only when the row takes it away", () => {
+  const said: string[] = [];
+  const modifiers = telling(said, "Alt", "Alt", "Ctrl");
+  modifiers.takes();
+  expect(said).toEqual(["Ctrl released"]);
+  modifiers.takes();
+  modifiers.drops();
+  expect(said).toHaveLength(1);
+  modifiers.tap("Shift");
+  modifiers.clears();
+  expect(said.slice(1)).toEqual(["Alt and Shift released"]);
+});
+
+test("#2257: a tap that arms, locks or releases a modifier tells nothing", () => {
+  const said: string[] = [];
+  telling(said, "Ctrl", "Ctrl", "Ctrl", "Alt");
+  expect(said).toEqual([]);
 });

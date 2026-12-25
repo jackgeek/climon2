@@ -11,7 +11,8 @@
 //
 // It has no Tab stop. The keyboard's ways to a session that needs attention
 // are the sessions list and, once there is one, the attention jump. A screen
-// reader is told each toast by a line of its own that nobody sees.
+// reader is told each toast by a line that nobody sees. The polite one of
+// them also says what the key row released (key-row.ts).
 import type { Row, Toast } from "./messages";
 import { type Box, GAP, spot } from "./placing";
 import { type Draws, texts, tint, urgent } from "./toasts";
@@ -124,7 +125,16 @@ export class ToastBox implements Draws {
 
   says({ kind, machine, text, detail }: Toast): void {
     const said = [machine, text, detail].filter(Boolean).join(" ");
-    element(urgent(kind) ? "toast-alert" : "toast-status").textContent = said;
+    if (urgent(kind)) {
+      element("toast-alert").textContent = said;
+    } else {
+      this.announces(said);
+    }
+  }
+
+  /** Has a screen reader say `text` once it has said what it is saying: a toast's words, or what nobody is shown. */
+  announces(text: string): void {
+    element("toast-status").textContent = text;
   }
 
   quiet(): void {
@@ -138,6 +148,7 @@ export class ToastBox implements Draws {
     this.sizes.disconnect();
     clearTimeout(this.later);
     this.presses(undefined);
+    this.quiet();
   }
 
   private fills(toast: Toast): void {
