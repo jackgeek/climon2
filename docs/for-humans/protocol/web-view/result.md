@@ -8,6 +8,7 @@ the [technical terms](../TERMS.md).
 **Status: implemented
 ([#1338](https://github.com/jackgeek/climon2/issues/1338)) for every request
 that is implemented. So far those are
+[`attention_jump`](attention-jump.md),
 [`paste`](paste.md),
 [`snapshot_take`](snapshot-take.md),
 [`clipboard_pull`](clipboard-pull.md),

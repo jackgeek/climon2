@@ -222,7 +222,7 @@ const SWITCHES: { name: string; goes: (page: Page) => Promise<unknown>; at: (pag
   { name: "Next in the field", goes: (page) => page.keyboard.press("Alt+ArrowDown"), at: (page) => field(page, "Note"), stays: true },
   { name: "a click on a row", goes: (page) => inSidebar(page, "beta").click(), at: terminal, stays: true },
   {
-    // The attention jump (#1397) goes the same way.
+    // The attention jump goes the same way (attention.spec.ts).
     name: "a jump by a toast",
     async goes(page) {
       const about = { kind: "attention", state: null, session: "beta", machine: null, text: "beta", detail: null, remaining_ms: 3000 };
