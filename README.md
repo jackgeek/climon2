@@ -1,97 +1,53 @@
-<div align="center">
-
-<img src="assets/climon2.png" alt="climon2: two interlocked carabiners above the name" width="280" />
+<p align="center">
+  <img src="assets/climon2.png" alt="climon2 logo: two linked carabiners" width="240">
+</p>
 
 # climon2
 
-**Run all your terminal sessions from one terminal, and know the moment one of them needs you.**
-
-<!-- readme-gen:start:badges -->
-[![Checks](https://img.shields.io/github/actions/workflow/status/jackgeek/climon2/check.yml?branch=main&style=flat&label=checks&logo=githubactions&logoColor=white)](https://github.com/jackgeek/climon2/actions/workflows/check.yml)
-[![License](https://img.shields.io/github/license/jackgeek/climon2?style=flat)](LICENSE)
-![Rust 1.96](https://img.shields.io/badge/rust-1.96-orange?style=flat&logo=rust&logoColor=white)
-![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows%2011-blue?style=flat)
-![Last commit](https://img.shields.io/github/last-commit/jackgeek/climon2?style=flat)
-<!-- readme-gen:end:badges -->
-
-<!-- readme-gen:start:tech-stack -->
-<img src="https://skillicons.dev/icons?i=rust,linux,apple,windows&theme=dark" alt="Rust, on Linux, macOS and Windows" />
-<!-- readme-gen:end:tech-stack -->
-
-</div>
+Run all your terminal sessions from one terminal, and know the moment one of
+them needs you.
 
 You have a build running, tests in another tab, a dev server, and a couple of
 AI coding agents working away. You keep flicking between windows to see
-whether anything has finished or is waiting for an answer. **climon2 does that
-watching for you.**
+whether anything has finished or is waiting for an answer. climon2 does that
+watching for you.
 
 Each command runs in a climon2 **session**. The **monitor** is one terminal
-that tracks every session.
+that tracks every session:
 
-<img src="https://capsule-render.vercel.app/api?type=rect&color=gradient&customColorList=0,1&height=1" width="100%" />
-
-## Highlights
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### 🔀 Switch from one place
-Open the session list, type a few letters to find a session, and press Enter.
-You are now typing into it, as if it were a normal terminal.
-
-</td>
-<td width="50%" valign="top">
-
-### 🔔 Know when a session needs you
-climon2 watches each session's output. When a busy session goes quiet, such as
-a build that finished or an agent waiting for an answer, a notice pops up, the
-bell rings, and the session moves to the top of the list.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### ⚡ Jump straight to it
-One key takes you to the session that most recently started needing attention.
-
-</td>
-<td width="50%" valign="top">
-
-### 🌙 Leave sessions running
-Sessions keep going when you switch away, or when you close the monitor. Open
-it again later and pick up where you left off.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### 🌐 Other machines too
-Pair once with a one-time PIN, and a build server's sessions show in the same
-list, with the machine's name beside each.
-
-</td>
-<td width="50%" valign="top">
-
-### 💻 macOS, Linux and Windows
-macOS 15 or newer, x86_64 Linux and x86_64 Windows 11.
-
-</td>
-</tr>
-</table>
+- **Switch between sessions from one place.** Open the sessions list, type a
+  few letters to find a session, and press Enter. You are now typing into it,
+  as if it were a normal terminal.
+- **Find out when a session needs you.** climon2 watches each session's
+  output. When a busy session goes quiet, such as a build that finished or an
+  agent waiting for an answer, it needs your attention. A notice pops up in the
+  corner, the bell rings, and the session moves to the top of the list.
+- **Jump straight to it.** One command takes you to the session that most
+  recently started needing attention.
+- **Leave sessions running.** Sessions keep going when you switch away, or
+  when you close the monitor. Open it again later and pick up where you left
+  off.
 
 ## Quick start
 
-Install climon2 (macOS 15+ or x86_64 Linux) and add it to your PATH. On
-x86_64 Windows 11, see [Windows](docs/for-humans/guide/install.md#windows)
-instead.
+climon2 is not released yet, so for now you build it from source. It runs on
+macOS 15 or newer, x86_64 Linux with glibc 2.39 or newer, and x86_64
+Windows 11 (build 26100 or newer).
+
+You need [rustup](https://rustup.rs), which fetches the right Rust version by
+itself, a C compiler and libclang. On macOS, first add
+[both Rust targets](docs/for-humans/development.md#what-you-need).
 
 ```sh
-curl -fsSL https://github.com/jackgeek/climon2/releases/latest/download/install.sh | /bin/bash
+git clone https://github.com/jackgeek/climon2.git
+cd climon2
+cargo xtask install
 export PATH="$HOME/.local/share/climon2:$PATH"
 ```
+
+The `export` line lasts until you close the terminal; put it in your shell's
+start-up file to keep it. On Windows, add the folder the installer names to
+your `PATH` instead.
 
 Start a few sessions in the background. `--detached` starts a session without
 showing it:
@@ -108,25 +64,28 @@ Open the monitor:
 c2 monitor
 ```
 
-<img src="https://capsule-render.vercel.app/api?type=rect&color=gradient&customColorList=0,1&height=1" width="100%" />
-
 ## Monitor keys
 
-Every monitor key starts with the **escape prefix**, Ctrl+]. Press Ctrl+],
-let go, then press the key:
+Some commands have a key of their own. The rest follow the **escape prefix**,
+Ctrl+]: press Ctrl+], let go, then press the next key. The monitor's screen
+calls it Ctrl+5, which most terminals send as the same key.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+] then `s` | Open the session list |
+| Ctrl+P | Open the command palette, which lists every command and its keys |
+| Ctrl+G | Open the sessions list |
+| Ctrl+S | Show the sessions beside the one you are viewing |
+| Alt+Down, Alt+Up | Go to the next or previous session |
 | Ctrl+] then `j` | Jump to the session that needs attention |
-| Ctrl+] then `l` | Open the links dialog |
-| Ctrl+] then `c` | Send the session's last copy to your clipboard |
-| Ctrl+] then `?` | Show the keys |
+| Ctrl+Y | Send the session's last copy to your clipboard |
+| Ctrl+] then `l` | Open the links dialog, for [other machines](#sessions-on-other-machines) |
+| Ctrl+] then `?` | Show the keys, and change them |
 | Ctrl+] then `x` | Exit the monitor; sessions keep running |
 
-In the session list, type to search (by status, machine and title), use the arrow keys to move, Enter to
-switch, Esc to cancel, and Del to end a session. Everything else you type goes
-to the session you are viewing.
+In the sessions list, type to search by status, machine, name or title, use the
+arrow keys to move, Enter to switch, Esc to cancel, and Del to end a session.
+Everything else you type goes to the session you are viewing. To send that
+session a key the monitor uses, such as Ctrl+P, press Ctrl+] first.
 
 ## Sessions on other machines
 
@@ -144,10 +103,10 @@ choose addresses the other machine can reach with `c2 relay --listen
 <ip>:<port>`, once per address, such as `c2 r -l 0.0.0.0:7222 -l [::]:7222`
 for IPv4 and IPv6. Later relays listen there again until you choose
 otherwise. On Windows the relay warns you when a firewall may block an
-address. Each remote session shows in the session list with its machine's
+address. Each remote session shows in the sessions list with its machine's
 name in its own column, and you control it as you do a local one. A copy a
-remote session makes is offered through Ctrl+] then `c`, and its toast names
-the machine.
+remote session makes is announced with the machine's name, and Ctrl+Y sends it
+to your clipboard.
 
 Ctrl+] then `l` opens the **links dialog**, where you pair, disconnect,
 reconnect, rename and forget relays; the `c2 monitor` verbs `pair`, `list`,
@@ -155,8 +114,10 @@ reconnect, rename and forget relays; the `c2 monitor` verbs `pair`, `list`,
 do the same from a shell. A session whose link is lost shows why in place of
 its status, and the monitor redials. The links protect your sessions from
 anyone on the network but not from traffic analysis, nor from an administrator
-of either machine, and the `links/` folder in the climon2 home holds the keys,
-so copying a home clones them. [Sessions on other machines](docs/for-humans/guide/links.md)
+of either machine. The code that encrypts them has had no formal audit. The
+keys are in the `links/` folder of the **climon2 home**, the folder where
+climon2 keeps its data (`~/.climon2` by default), so copying a home clones
+them. [Sessions on other machines](docs/for-humans/guide/links.md)
 has the details.
 
 ## Without the monitor
@@ -186,85 +147,6 @@ Every option has a one-letter short form, such as `-k` for `--keep`. Run
 Press Ctrl+] then `d` to step away from a session (detach); it keeps running.
 An ID can be shortened to its first few characters.
 
-<img src="https://capsule-render.vercel.app/api?type=rect&color=gradient&customColorList=0,1&height=1" width="100%" />
-
-## How it fits together
-
-<!-- readme-gen:start:architecture -->
-This diagram shows the programs that run when you use climon2, and leaves out
-installing and the libraries they share. An arrow runs from the program that
-starts or connects to another, to that other.
-
-```mermaid
-flowchart LR
-    you(["⌨️ Your terminal"])
-    c2["🚀 c2"]
-    monitor["🖥️ Monitor"]
-    daemon["⚙️ Session daemon"]
-    command(["📦 Your command"])
-    relay["🌐 Relay"]
-    remote["⚙️ Session daemon"]
-
-    you --> c2
-    c2 -->|"exec"| daemon
-    c2 -->|"monitor"| monitor
-    daemon --> command
-    monitor --> daemon
-    monitor -->|"link"| relay
-    subgraph other["Another machine"]
-        relay --> remote
-    end
-```
-
-| Program | Purpose |
-| --- | --- |
-| Your terminal | Where you type `c2`. |
-| `c2` | The command you type. It starts sessions and opens the monitor. |
-| Session daemon | A background program that owns one session's terminal and keeps its command running. There is one for each session. |
-| Your command | What you asked a session to run, such as `make test`. |
-| Monitor | Shows one session at a time and switches between all of them. |
-| Relay | Offers another machine's sessions to your monitor over a paired link. |
-<!-- readme-gen:end:architecture -->
-
-[Executables and dynamic libraries](docs/for-humans/architecture/runtime-artifacts.md)
-has the full picture, and
-[workspace crates](docs/for-humans/architecture/crate-relationships.md) shows
-how the code is divided.
-
-## Project structure
-
-<!-- readme-gen:start:tree -->
-```
-📦 climon2
-├── 📂 crates/             # 22 Rust crates: the programs, their libraries and test tooling
-├── 📂 xtask/              # cargo xtask: tests, checks and the quality gates
-├── 📂 docs/
-│   ├── 📂 for-humans/     # user guide, protocols, behaviour and architecture
-│   └── 📂 adr/            # architecture decision records
-├── 📂 tools/              # scripts that CI and the quality gates use
-├── 📂 .github/workflows/  # checks, quality gates and releases
-├── 📄 install.sh          # installer for macOS and Linux
-├── 📄 install.ps1         # installer for Windows
-└── 📄 GLOSSARY.md         # what every climon2 term means
-```
-<!-- readme-gen:end:tree -->
-
-## Project health
-
-<!-- readme-gen:start:health -->
-| Category | Status | Score | What it rests on |
-|:---------|:------:|------:|:-----------------|
-| Tests | ████████████████████ | 100% | About 5,400 Rust tests, run in CI on Linux, macOS and Windows |
-| CI/CD | ████████████████████ | 100% | 11 workflows: checks on every push, and a release on each version tag |
-| Type safety | ████████████████████ | 100% | Rust, with Clippy warnings treated as errors |
-| Documentation | ████████████████████ | 100% | User guide, protocol and behaviour specifications, and 24 decision records |
-| Coverage | ████████████████████ | 100% | Coverage feeds a CRAP limit on every shipped function, beside a mutation gate |
-
-> **Overall: 100%** by this generator's checklist, which asks only whether each practice is present.
-<!-- readme-gen:end:health -->
-
-<img src="https://capsule-render.vercel.app/api?type=rect&color=gradient&customColorList=0,1&height=1" width="100%" />
-
 ## Learn more
 
 - The [user guide](docs/for-humans/guide/README.md) covers installing,
@@ -274,21 +156,6 @@ how the code is divided.
 - The [documentation index](docs/for-humans/README.md) lists everything else,
   including the protocols and the design.
 
-## Contributing
-
-[Development and releases](docs/for-humans/development.md) explains how to
-build, test and check a change.
-
 ## License
 
 climon2 is open source software under the [MIT License](LICENSE).
-
-<!-- readme-gen:start:footer -->
-<div align="center">
-
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=0,1&height=100&section=footer" width="100%" />
-
-**Built by [contributors](https://github.com/jackgeek/climon2/graphs/contributors)**
-
-</div>
-<!-- readme-gen:end:footer -->
