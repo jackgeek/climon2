@@ -583,9 +583,8 @@ with this drawer, and its own specification is amended to match
 ([#1300](https://github.com/jackgeek/climon2/issues/1300)). Its collapsed
 sidebar shows each session's status letter in the session's circle, with the
 full label as the circle's hover title and accessible name; its Collapse
-button runs `sessions.collapse`, and the collapse is saved. One point is still to
-reconcile there: the third `Ctrl+S` press closes its wide sidebar, where here
-it collapses the drawer.
+button runs `sessions.collapse`, and the collapse is saved. `Ctrl+S` collapses
+its sidebar where it collapses this drawer, and only `Ctrl+O` hides either.
 
 ## What changes from the selector
 

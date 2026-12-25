@@ -195,6 +195,19 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   await once(() => page.keyboard.press("Control+s"));
   expect(await holdsKeyboard(page, "#sidebar")).toBe(true);
   await expect(page.locator("#sidebar")).not.toHaveClass(/collapsed/);
+  // Hidden with the keyboard in the sidebar, the session gets it, and the
+  // sessions list brings nothing back, as in the terminal monitor.
+  await once(() => page.keyboard.press("Control+o"));
+  await page.keyboard.type("f");
+  await program.gets("abdef");
+  await same(() => page.keyboard.press("Control+g"));
+  await expect(list).toBeVisible();
+  await expect(page.locator("#header")).toBeHidden();
+  await same(() => page.keyboard.press("Escape"));
+  await expect(page.locator("#sidebar")).toBeHidden();
+  await expect(page.locator("#header")).toBeHidden();
+  await page.keyboard.type("g");
+  await program.gets("abdefg");
   await other.gets("c");
 });
 
