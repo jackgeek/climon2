@@ -450,7 +450,8 @@ fn a_key_refused_beside_what_a_return_from_the_drawer_sends_is_shown() {
                queue_full: the request does not fit";
     assert_eq!(held.error().as_deref(), Some(why));
     held.typed(b"y");
-    held.next("Input y");
+    let next = held.next("Input y");
+    held.accept(&next);
     held.leave();
 }
 
