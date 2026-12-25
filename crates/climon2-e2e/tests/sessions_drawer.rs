@@ -518,8 +518,16 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
         drawer(screen) && listed(screen)
     });
     let [upper, lower] = <[String; 2]>::try_from(titles(&screen)).unwrap();
-    terminal.send("\x1b\x1b[I\x1b[1;3A").unwrap();
-    shows(&terminal, "Alt+Up", |screen| labelled(screen, &upper));
+    // From the upper row already, Alt+Up would go round to the lower one.
+    let up = if labelled(&screen, &upper) {
+        ""
+    } else {
+        "\x1b[1;3A"
+    };
+    terminal.send(format!("\x1b\x1b[I{up}")).unwrap();
+    shows(&terminal, "the upper session", |screen| {
+        labelled(screen, &upper)
+    });
     terminal.send("\x1b[1;3B").unwrap();
     shows(&terminal, "Alt+Down", |screen| labelled(screen, &lower));
     terminal.send("\x1b[1;3A").unwrap();
