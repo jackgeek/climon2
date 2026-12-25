@@ -6,11 +6,14 @@ import { type Page, expect } from "@playwright/test";
 
 declare global {
   /** Each socket that the page opened, from the first of this document. */
-  var attempts: { at: number; socket: WebSocket; pings: number; pongs: number; answers: number; heard: number }[];
+  var attempts: { at: number; socket: WebSocket; pings: number; pongs: number; answers: number; heard: number | undefined }[];
 }
 
 /** How long the browser waits before an attempt, in ms, when the page's random number is in its middle. */
 export const DELAYS = [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000];
+
+/** How long a connection lasts, in ms, for the first attempt after it to be made at once. */
+export const STEADY = 15_000;
 
 /** How long the web monitor may leave the page's `ping` with no `pong`, in ms. */
 export const ANSWER = 3_000;
@@ -26,7 +29,7 @@ export async function watched(page: Page): Promise<void> {
 
       constructor(address: string | URL) {
         super(address);
-        this.kept = { at: Date.now(), socket: this, pings: 0, pongs: 0, answers: 0, heard: Date.now() };
+        this.kept = { at: Date.now(), socket: this, pings: 0, pongs: 0, answers: 0, heard: undefined };
         attempts.push(this.kept);
         if (!navigator.onLine) {
           // Playwright's WebKit opens sockets while its context is offline.
@@ -82,9 +85,9 @@ export async function after(page: Page, delay: number): Promise<void> {
   expect(await made(page)).toEqual([...before, now + delay]);
 }
 
-/** When something last came on the latest socket of `page`, in ms of its clock. */
+/** When something last came to `page`, in ms of its clock. Nothing came on a socket of an attempt that failed. */
 export function lastHeard(page: Page): Promise<number> {
-  return page.evaluate(() => attempts[attempts.length - 1].heard);
+  return page.evaluate(() => Math.max(...attempts.flatMap(({ heard }) => heard ?? [])));
 }
 
 /** The connection of `page` ends, while its web monitor goes on. */

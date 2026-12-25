@@ -14,7 +14,7 @@
 // yet (#1407). A toast is no part of the list below: once the connection is
 // lost it goes when its three seconds are over, and has a test of its own.
 import type { BrowserContext, Page } from "@playwright/test";
-import { connected, cut, lastHeard, waits, watched } from "../attempts";
+import { STEADY, connected, cut, lastHeard, made, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
 import { composer, composes, field, press } from "../composing";
 import { box, opensCopy, snaps } from "../copying";
@@ -130,6 +130,13 @@ test("WLOSS-05: ten minutes after it was last told something a page holds nothin
     memory: await remembered(page, [newest, oldest, other]),
   });
 
+  // After a connection that lasted, the first new attempt is made at once. It
+  // fails, and the ten minutes count from what came before it.
+  for (let lasted = 0; lasted < STEADY; lasted += 1000) {
+    await clocks.advance(1000);
+  }
+  await page.clock.runFor(500);
+  expect(await made(page)).toHaveLength(1);
   const heard = await loses(page, context);
   await passesUntil(page, clocks, heard + KEPT - 1000);
   // A second before the bound everything is there, stale under the bar. A
