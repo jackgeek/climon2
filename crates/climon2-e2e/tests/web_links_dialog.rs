@@ -62,11 +62,11 @@ fn refused(id: u64, code: &str, text: &str) -> Value {
 
 /// Reads until `page` is told of exactly `count` relays, and gives the rows.
 fn rows(page: &mut Page, count: usize) -> Vec<Value> {
-    let told = |page: &Page| page.relays["rows"].as_array().cloned().unwrap_or_default();
+    let relays = |page: &Page| page.relays["rows"].as_array().cloned().unwrap_or_default();
     page.until("the relays", |page| {
-        page.relays["type"] == "relays" && told(page).len() == count
+        page.relays["type"] == "relays" && relays(page).len() == count
     });
-    told(page)
+    relays(page)
 }
 
 /// Reads until the one relay that `page` is told of has `value` as its
