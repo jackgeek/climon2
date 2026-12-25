@@ -54,10 +54,13 @@ export function vacant(known: Known): string[] {
   if (small) {
     return ["Terminal too small"];
   }
-  if (selection?.view === "empty") {
+  if (!selection) {
+    return [];
+  }
+  if (selection.view === "empty") {
     return said("No terminal content is available.", selection.message);
   }
-  return selection?.view === "none" ? unselected(known) : [];
+  return selection.view === "none" ? unselected(known) : [];
 }
 
 /** What the sessions list says of the sessions that it does not have, empty when it has them all. */

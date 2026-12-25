@@ -231,7 +231,8 @@ export function fits(data: string | ArrayBuffer): boolean {
 export function checked(data: string): Message | null {
   try {
     const message = JSON.parse(data);
-    return MESSAGES.get(message.type)?.(message) ? message : null;
+    // A type that nothing checks throws, as what is no JSON does.
+    return (MESSAGES.get(message.type) as Check)(message) ? message : null;
   } catch {
     return null;
   }
