@@ -322,7 +322,10 @@ test("WSEL-10: no button of the page stops the web monitor, in name or in what i
           // A row's button has its session's own texts.
           button.closest("li") ? "" : (button.getAttribute("aria-label") ?? (button.textContent as string)),
         ]);
-        names.add(name);
+        // The way to the end of a kept history (#2211) ends nothing. It is pressed as every other is.
+        if (id !== "live" || name !== "↓ End") {
+          names.add(name);
+        }
         if (!["lost-reload", "browser-forget"].includes(id)) {
           await button.evaluate((button) => (button as HTMLButtonElement).click());
         }

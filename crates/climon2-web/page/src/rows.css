@@ -55,7 +55,12 @@
   font-size: 12px;
 }
 
-.compact .title {
+.compact .error {
+  color: #d58b91;
+  font-size: 12px;
+}
+
+.compact :is(.title, .error) {
   flex: 1;
   min-width: 0;
 }
@@ -93,7 +98,7 @@
   background: #1d4f86;
 }
 
-.compact button:is(:focus, [aria-selected="true"]) :is(.title, .machine) {
+.compact button:is(:focus, [aria-selected="true"]) :is(.title, .machine, .error) {
   color: inherit;
 }
 

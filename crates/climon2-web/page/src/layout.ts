@@ -42,8 +42,6 @@ export class Layout {
   wide = true;
   /** Whether the device is touch-primary: it is used by a finger first. */
   touch = false;
-  /** What the sidebar is, or was before it was closed. */
-  private unclosed: Exclude<Sidebar, "closed"> = "expanded";
   /** The width to which the user has dragged the sidebar, until they let go. */
   private dragged: number | undefined;
   /** Whether the panel opened last is the sessions list that the page opened with, and none that the user opened. */
@@ -55,14 +53,7 @@ export class Layout {
     private readonly choices: Choices,
     /** The panels that are open over the session. */
     readonly panels = new Panels<Panel, Spot>(ALL),
-  ) {
-    this.told();
-  }
-
-  /** The web monitor told the preferences. */
-  told(): void {
-    this.remember(this.choices.now.sidebar);
-  }
+  ) {}
 
   /** Whether the header and the sidebar are hidden. */
   get hidden(): boolean {
@@ -136,10 +127,11 @@ export class Layout {
 
   /**
    * Open sessions drawer (`sessions.focus`), with the keyboard `within` the
-   * sidebar or not: opens a closed or hidden one, moves the keyboard into
-   * one that is open, and closes the one that has it. The phone layout has
-   * no drawer, and opens the sessions list, with the keyboard at `from`.
-   * Returns where the keyboard goes.
+   * sidebar or not. The expanded sidebar that has the keyboard collapses,
+   * and the keyboard goes to the session. In every other state the sidebar
+   * shows, expanded and with the keyboard in it: only Hide all drawers hides
+   * it. The phone layout has no drawer, and opens the sessions list, with
+   * the keyboard at `from`. Returns where the keyboard goes.
    * Under a panel it does nothing, as every command here but `open`.
    */
   sessions(within: boolean, from: Spot): Place | undefined {
@@ -150,12 +142,12 @@ export class Layout {
   }
 
   private drawer(within: boolean): Place {
-    if (!this.hidden && within) {
-      this.set("closed");
+    if (!this.hidden && within && this.sidebar === "expanded") {
+      this.set("collapsed");
       return "session";
     }
     this.choices.choose("drawers_hidden", false);
-    this.set(this.unclosed);
+    this.set("expanded");
     return "sidebar";
   }
 
@@ -225,9 +217,14 @@ export class Layout {
     return this.panel ? "panel" : this.home;
   }
 
-  /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
+  /**
+   * The user chose a session, in a panel, which closes, or beside the
+   * session. Returns where the keyboard goes: on a touch device the
+   * on-screen one is down until the user asks for it.
+   */
   chose(): Place {
-    return this.panels.close() ? this.home : "session";
+    this.panels.close();
+    return this.home;
   }
 
   /** The user drags the sidebar's edge, which is at `width` now. */
@@ -253,14 +250,8 @@ export class Layout {
     }
   }
 
-  private set(sidebar: Sidebar): void {
+  /** Nothing here chooses `closed`. One that an earlier page or the user's file left so stays closed until it is opened. */
+  private set(sidebar: Exclude<Sidebar, "closed">): void {
     this.choices.choose("sidebar", sidebar);
-    this.remember(sidebar);
-  }
-
-  private remember(sidebar: Sidebar): void {
-    if (sidebar !== "closed") {
-      this.unclosed = sidebar;
-    }
   }
 }

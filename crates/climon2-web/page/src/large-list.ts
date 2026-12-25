@@ -20,6 +20,8 @@ export type Around = {
   choose(session: string): void;
   /** The user asks to delete `session`. */
   remove(session: string): void;
+  /** What is wrong with the session of `row`, if something is. */
+  wrong(row: Row): string | null;
 };
 
 /** How many rows of the list `host` are in sight at once, one at least. */
@@ -85,11 +87,14 @@ export class LargeList {
     this.shows(true);
   }
 
-  /** The sessions are `rows` now, of which `selected` is selected, and `lacks` says what they lack. */
-  told(rows: Row[], selected: string | null, lacks: string): void {
+  /**
+   * The sessions are `rows` now, of which `selected` is selected, and `lacks`
+   * says what they lack. The user deleted those of `deleted`, which are gone.
+   */
+  told(rows: Row[], selected: string | null, lacks: string, deleted: ReadonlySet<string>): void {
     this.selected = selected;
     this.lacks = lacks;
-    this.browsing.told(rows);
+    this.browsing.told(rows, deleted);
     this.shows();
   }
 
@@ -141,7 +146,8 @@ export class LargeList {
       selected,
       highlighted: browsing.highlighted,
       choose: (session) => this.around.choose(session),
-      lines: compact ? lines : columns,
+      // In the wide layout the header says what is wrong.
+      lines: compact ? (row) => lines(row, this.around.wrong(row)) : columns,
       refuge: field,
       more: compact,
     });

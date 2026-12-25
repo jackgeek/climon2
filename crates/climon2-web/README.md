@@ -1545,7 +1545,8 @@ What it does not do yet:
 - A browser may draw a character wider or narrower than its cells: letters
   that join, such as Arabic, and marks that stand beside a letter. What
   follows it on the row is then drawn beside its cell. The session's own
-  cells are not affected.
+  cells are not affected. This is accepted as a limit
+  ([#2108](https://github.com/jackgeek/climon2/issues/2108)).
 
 ### When a session is viewed
 
@@ -1627,7 +1628,7 @@ with a live session on it stays on until the user locks it or leaves the page.
 The wheel, or one finger drawn over the session, scrolls back in its
 history, and `Shift+PageUp` and `Shift+PageDown` do by a page
 ([#1377](https://github.com/jackgeek/climon2/issues/1377)). While the user is
-scrolled back a `↓ Live` button lies over the last rows of the session, and
+scrolled back in a live session a `↓ Live` button lies over the last rows of the session, and
 the header's control state reads `History`.
 
 What it promises:
@@ -1731,7 +1732,8 @@ monitor is reconnecting, such as
 `Disconnected · Reconnecting... · read-only history`, and the header's control
 state reads `Read-only`
 ([#1372](https://github.com/jackgeek/climon2/issues/1372)). The words are the
-web monitor's.
+web monitor's. The button to the newest row says `↓ End` here and not
+`↓ Live`, because nothing of a kept history is live.
 
 What it promises:
 
@@ -1784,9 +1786,20 @@ mode.
 
 | Key | Command |
 |---|---|
-| `Ctrl+S` | Open sessions drawer: opens a closed sidebar, moves the keyboard into an open one, and closes the one that has it. It never collapses it. |
+| `Ctrl+S` | Open sessions drawer: shows the expanded sidebar with the keyboard in it, or collapses it if it has the keyboard already. It never closes it. |
 | `Ctrl+G` | Open sessions list. |
-| `Ctrl+O` | Hide all drawers: the sidebar and the header, or both back as they were. |
+| `Ctrl+O` | Hide all drawers: the sidebar and the header, or both back as they were. Only this hides the sidebar. |
+
+What `Ctrl+S` does in each state of the sidebar
+([#2211](https://github.com/jackgeek/climon2/issues/2211)):
+
+| The sidebar | After `Ctrl+S` |
+|---|---|
+| Expanded, with the keyboard elsewhere | Expanded, with the keyboard in it. |
+| Expanded, with the keyboard in it | Collapsed, and the session has the keyboard. |
+| Collapsed, wherever the keyboard is | Expanded, with the keyboard in it. |
+| Closed by an earlier version of the page or in the preferences file | Expanded, with the keyboard in it. |
+| Hidden with all drawers, whatever it was | The drawers are back and the sidebar is expanded, with the keyboard in it. |
 
 What it promises:
 
@@ -1796,7 +1809,8 @@ What it promises:
   gives the session one new size, when it has settled.
 - **No resize for the large list.** It lies over the session, which keeps its
   size underneath.
-- **A way back.** A closed sidebar leaves a button in the header. Hidden
+- **A way back.** A sidebar that is closed leaves a button in the header,
+  which expands it. Hidden
   drawers leave a strip 14 pixels wide at the left edge, which covers no
   cell of the session.
 - **The header folds once.** The links slot and the toolbar go to a second
@@ -1817,10 +1831,9 @@ The sidebar's Collapse button calls `Layout.collapse()` in
 `page/src/layout.ts`. No command of the monitor library does this yet. One
 that is added later, `sessions.collapse`, is to call the same function.
 
-What it does not do yet:
-
-- A sidebar that was closed comes back as it was, collapsed or expanded. The
-  page alone remembers that, so after a reload it comes back expanded.
+Nothing in the page closes the sidebar any more. The preference `sidebar` may
+still be `closed`: the value stays valid, and the page shows no sidebar until
+the user opens it.
 
 ### The phone layout
 
@@ -1846,12 +1859,18 @@ What it promises:
 - **The sheet closes as every [panel](#panels) does**: by a tap outside, its
   Close button or `Escape`.
 - **The on-screen keyboard comes up only when asked for.** On a touch device,
-  opening or closing the sheet and choosing a session in it leave the
-  keyboard focus on something that takes no text. A tap on the session, on a
-  field, on a row of the wide layout's sidebar or on the strip's keyboard
-  button brings the keyboard up. On any other device
+  opening or closing the sheet and choosing a session leave the keyboard
+  focus on something that takes no text, also in the sidebar of the wide
+  layout, as on a tablet. A tap on the session, on a field or on the strip's
+  keyboard button brings the keyboard up. On any other device
   the search has the keyboard at once, and the session has it again when the
   sheet closes.
+- **A row says what is wrong with its session.** In the sessions list what is
+  wrong, such as a Delete that failed, stands in the place of the title on the
+  row's second line, so every row keeps its height. Of a session that is not
+  selected the page knows only that a Delete failed. The strip shows no error,
+  unless `web.strip.items` has `error`. The rows of the wide layout do not say
+  it, because its header does.
 - **The session has the room that is really there.** The page reads from the
   browser's visual viewport how much the on-screen keyboard covers. The
   session gets one new size when the movement has settled, and none for a
@@ -1871,9 +1890,6 @@ What it does not do yet:
   ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
 - Each row's `⋯` is disabled, and a tap on the strip's label does nothing
   ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
-- With its default items the strip does not show what is wrong with a session,
-  as the header of the wide layout does. A `web.strip.items` that has `error`
-  shows it.
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
 
@@ -1921,8 +1937,20 @@ reader is told whether it is pressed, and its icon shows what a press does.
 - **Where it is.** In the toolbar of the wide layout, and in the key row of a
   touch device before Settings.
 - **Only a press enters full screen.** The page never does so by itself.
-- **The browser's own way out works too**, such as `Escape`, and the button
-  follows.
+- **`Escape` goes to the session where the browser allows it.** A browser with
+  a keyboard lock, such as Chrome and Edge, is asked for `Escape` while the
+  page fills the screen. The session or an open panel then gets it, and
+  holding it leaves full screen. The lock ends with full screen. Every other
+  browser, and one that refuses the lock, leaves by `Escape`, and nothing on
+  the page gets that press
+  ([#2211](https://github.com/jackgeek/climon2/issues/2211)).
+- **The page says how to leave**, for three seconds as it fills the screen and
+  once it is known whether the browser gave the lock: `Hold Escape to leave
+  full screen` or `Press Escape to leave full screen`. A touch device may have
+  no `Escape`, so there it says `Press the Full screen button again to leave
+  full screen`. The line goes as the page leaves full screen.
+- **The browser's own way out always works**, and the button follows. Holding
+  `Escape` is the browser's, and no page can take it.
 - **Everything is in it**: panels, the lost-connection bar and what the page
   says. The whole document fills the screen, not a part of it.
 - **The session is resized once** each way, as for
@@ -1935,8 +1963,6 @@ reader is told whether it is pressed, and its icon shows what a press does.
 
 What it does not do yet:
 
-- The browser takes the first `Escape` in full screen, and neither the session
-  nor an open panel gets it.
 - `key_row` has no name for the button, so the key row always has it, whatever
   that [preference](#preferences) holds. The key row's order and editor are
   [#1393](https://github.com/jackgeek/climon2/issues/1393)'s and
@@ -3010,10 +3036,15 @@ What it promises:
   search. The search leaves rows out and never reorders them.
 - **A paste is one line of text.** Its line breaks and tabs become spaces, and
   it runs nothing.
-- **No other row takes the place of a highlighted one that goes.** When its
-  session is gone, or the search finds it no more, nothing is highlighted and
-  `Enter` does nothing until the user moves or changes the search. A row that
-  only moves keeps the highlight and the keyboard.
+- **After the user's own Delete the neighbour is highlighted.** It is the row
+  that comes to the deleted one's place, else the one before it. The search
+  counts: only a row that it finds is a neighbour. In the sidebar that row
+  gets the keyboard. It is the TUI's rule
+  ([#2211](https://github.com/jackgeek/climon2/issues/2211)).
+- **No other row takes the place of one that goes in any other way.** When a
+  session is deleted from elsewhere, or the search finds it no more, nothing
+  is highlighted and `Enter` does nothing until the user moves or changes the
+  search. A row that only moves keeps the highlight and the keyboard.
 - **A machine is no text of a session's.** A remote session's machine has a
   place of its own, in the sidebar as plain text and in the large list as a
   chip. A session of the serving machine has none.
@@ -3636,8 +3667,8 @@ The licences of the packages, the font and the icons are in
   comes with [#1369](https://github.com/jackgeek/climon2/issues/1369).
 - `crates/climon2-e2e/browser/tests/layout.spec.ts` holds the Page layer of
   WUI-02 and WUI-03 in Chromium, Firefox and WebKit. On real sessions the
-  sidebar is collapsed, expanded, dragged and closed, by the mouse and by
-  the keyboard, the large list is opened and closed, and the drawers are
+  sidebar is collapsed, expanded and dragged, by the mouse and by
+  the keyboard, and one that was closed before is opened, the large list is opened and closed, and the drawers are
   hidden and brought back. With the page's clock stopped, each movement gives
   no size at 149 ms, one at 150 and none later, and the large list gives
   none. The circles are compared with colours and letters written by hand.
@@ -3689,7 +3720,9 @@ The licences of the packages, the font and the icons are in
   layer in Chromium, Firefox and WebKit. What the confirmation says, and what
   it asks for however long a key is held, is read from a page that the test
   feeds. A real web monitor with two pages of one browser deletes a session
-  that one of them shows, and stands still while a confirmation is open. That
+  that one of them shows, and stands still while a confirmation is open. The
+  neighbour is highlighted after the user's own Delete, in both lists, and not
+  after another's. That
   no on-screen keyboard comes up is Chromium's alone.
 - `crates/climon2-e2e/browser/tests/settings.spec.ts` holds WUI-09 at the Page
   layer in Chromium, Firefox and WebKit, but for the notification switches and
@@ -3722,8 +3755,11 @@ The licences of the packages, the font and the icons are in
   with no window. Firefox gives the page the size of its screen, and in the
   other two the test does. `Escape` leaves it in Firefox and WebKit. In
   Chromium the test has the browser leave it from outside, because
-  Playwright's Chromium hands the key to the page. The browsers that have no
-  full screen or refuse it are stand-ins. The simulated finger is Chromium's
+  Playwright's Chromium hands the key to the page, with the keyboard lock and
+  without it. The test sees Chromium asked for the lock and give it, `Escape`
+  reach the session, and the lock end with full screen. That holding `Escape`
+  leaves is Chromium's own and is not tested. The browsers that have no full
+  screen, refuse it or refuse the lock are stand-ins. The simulated finger is Chromium's
   alone, and no real phone has a part in it.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and

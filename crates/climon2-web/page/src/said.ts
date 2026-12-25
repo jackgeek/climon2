@@ -35,6 +35,14 @@ export class Said {
     this.changed();
   }
 
+  /** Tells none of `texts` any more: they are true no longer. Another line stays. */
+  unsay(texts: string[]): void {
+    if (texts.includes(String(this.line.textContent))) {
+      this.clear();
+      this.changed();
+    }
+  }
+
   /** Tells nothing any more. */
   clear(): void {
     clearTimeout(this.timer);

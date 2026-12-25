@@ -11,8 +11,8 @@ import { CopyPanel, type Around as Copying } from "./copy-panel";
 import { deletes } from "./delete";
 import { DeletePanel } from "./delete-panel";
 import { type Entry, HEADER } from "./fit";
-import { fullScreen } from "./full-screen";
-import { type Facts, header, strip } from "./header";
+import { type KeyboardLock, fullScreen } from "./full-screen";
+import { fault, type Facts, header, strip } from "./header";
 import { Items } from "./items";
 import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
@@ -50,6 +50,10 @@ export type Page = Composing & Copying & {
   remove(session: string, offer: string): number;
   /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
   unpair(): void;
+  /** Tells the user `text`, over the session. */
+  says(this: void, text: string): void;
+  /** Tells the user none of `texts` any more. */
+  unsays(this: void, texts: string[]): void;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -88,7 +92,11 @@ export class View {
   private readonly wide: MediaQueryList;
   private readonly touch = matchMedia(TOUCH);
   private readonly list = new LargeList(
-    { choose: (session) => this.chosen(session), remove: (session) => this.asksDelete(session) },
+    {
+      choose: (session) => this.chosen(session),
+      remove: (session) => this.asksDelete(session),
+      wrong: (row) => fault(row, this.told.selection),
+    },
     this.heard.signal,
   );
   private readonly sheet = new Sheet(
@@ -324,14 +332,16 @@ export class View {
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
+    const deleted = this.deletion.done(this.told.rows);
     draw(element("sessions"), this.rows, {
       selected,
+      deleted,
       choose: (session) => this.chosen(session),
       lines,
       refuge: element("sessions"),
     });
     if (panels.has("sessions")) {
-      this.list.told(this.rows, selected, unlisted(this.told));
+      this.list.told(this.rows, selected, unlisted(this.told), deleted);
     } else {
       this.list.close();
     }
@@ -593,7 +603,9 @@ export class View {
         element(id).addEventListener("click", presses, { signal });
       }
     }
-    fullScreen(document, ["full-screen", "key-full-screen"].map(element), signal);
+    const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };
+    const buttons = ["full-screen", "key-full-screen"].map(element);
+    fullScreen({ document, keyboard, buttons, touch: () => layout.touch, says: page.says, unsays: page.unsays }, signal);
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);
   }

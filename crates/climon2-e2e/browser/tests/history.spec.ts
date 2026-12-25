@@ -63,6 +63,8 @@ test("WSEL-08: three pages of different sizes read a finished session, each at i
   const program = await shown(page, web, clocks, used);
   await program.writes(numbered(1, 200));
   await shows(page, clocks, "row 200.");
+  // On a touch device choosing the session did not give it the keyboard.
+  await page.locator("#terminal .xterm-screen").click();
   await page.keyboard.type("a");
   await program.gets("a");
   // The one that has the session has more room than the first and less than the last.
@@ -87,6 +89,8 @@ test("WSEL-08: three pages of different sizes read a finished session, each at i
   await wheel(holder, -800);
   const back = await until(holder, clocks, "older rows", (rows) => !rows.includes("row 200."));
   const pictures = frames.shows.length;
+  const button = (reader: Page, name: string) => reader.getByRole("button", { name, exact: true });
+  await expect(button(holder, "↓ Live")).toBeVisible();
   // Its pipe goes with it: nothing waits to tell it anything more.
   await program.runs(`rm "$HOME/Fixture.told"; kill $!; wait; exit 2`);
   const words = "Failed (exit 2) · read-only history";
@@ -94,6 +98,9 @@ test("WSEL-08: three pages of different sizes read a finished session, each at i
   await expect(banner(holder)).toHaveText(words);
   await expect(control(holder)).toHaveText("Read-only");
   await expect(holder.locator("#error")).toHaveText("");
+  // Nothing of it is live any more: the way to its newest row says so.
+  await expect(button(holder, "↓ End")).toBeVisible();
+  await expect(button(holder, "↓ Live")).toBeHidden();
   expect(await seen(holder)).toEqual(expect.arrayContaining(back));
   expect(frames.shows.length).toBe(pictures);
   await holder.screenshot({ path: info.outputPath("finished-scrolled-back.png") });
@@ -109,7 +116,7 @@ test("WSEL-08: three pages of different sizes read a finished session, each at i
   await small.locator("#terminal textarea").focus();
   await small.keyboard.press("Home");
   await until(small, clocks, "the first row", (rows) => rows[0] === "ready");
-  await expect(small.getByRole("button", { name: "↓ Live" })).toBeVisible();
+  await expect(button(small, "↓ End")).toBeVisible();
   await small.screenshot({ path: info.outputPath("finished-smaller-than-its-history.png") });
   expect((await inSight(large)).at(-1)).toBe("row 200.");
   expect(await seen(holder)).toEqual(expect.arrayContaining(back));
@@ -126,6 +133,10 @@ test("WSEL-08: three pages of different sizes read a finished session, each at i
   }
   expect(await program.got()).toBe("a");
   expect(frames.typed).toEqual([]);
+  // The button goes to the end of what was kept.
+  await button(small, "↓ End").click();
+  await until(small, clocks, "the newest row", (rows) => rows.includes("row 200."));
+  await expect(button(small, "↓ End")).toBeHidden();
 });
 
 /** The banner of each state of a session that is not connected. */
