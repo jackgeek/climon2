@@ -1013,6 +1013,7 @@ mod tests {
         let toast = climon2_monitor::toast::Toast {
             kind: Kind::Attention,
             session: Some(local),
+            machine: None,
             label: "vim".to_owned(),
             detail: None,
         };

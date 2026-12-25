@@ -244,9 +244,17 @@ test("WREQ-16 the page removes a worker and a cache that an impostor left, befor
   // What the browser holds at the moment the page opens its socket,
   // whether a worker controls the page then, and what the tab keeps of
   // the reload that freed it. The socket reaches the web
-  // monitor only after both were read.
+  // monitor only after both were read. That is the page's first socket:
+  // Firefox closes it as the page is loaded again below, and the page that
+  // is being left then tries another, where nothing can be read any more.
   const atSignIn: object[] = [];
+  let sockets = 0;
   await page.routeWebSocket(/\/socket\?/, async (socket) => {
+    sockets += 1;
+    if (sockets > 1) {
+      socket.connectToServer();
+      return;
+    }
     atSignIn.push({
       ...(await held(page)),
       controlled: await controlled(page),

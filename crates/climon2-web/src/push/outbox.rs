@@ -23,12 +23,13 @@ use super::{
     post::{Carrier, Post},
     sealed::{self, Drawn},
     subscriptions::Subscription,
+    tags::Tags,
     text::{self, Kind},
     token::{Key, Random},
 };
 use crate::browsers;
 use climon2_platform::key_storage::KeyStore;
-use std::{collections::BTreeMap, io, sync::mpsc::Receiver, time::Duration};
+use std::{io, sync::mpsc::Receiver, time::Duration};
 
 /// The bits of 64 random ones that a session's number leaves out: it keeps
 /// 53, the most a number of a page holds exactly.
@@ -94,8 +95,9 @@ pub(super) struct Outbox {
     pub(super) wall: fn() -> Duration,
     /// The home's notification key, once the first notification needed it.
     pub(super) key: Option<Key>,
-    /// The number that stands for each session in its notifications.
-    pub(super) tags: BTreeMap<String, u64>,
+    /// The number that stands for each session in its notifications. This
+    /// thread alone draws them.
+    pub(super) tags: Tags,
     /// The hosts a notification may be sent to.
     pub(super) hosts: Hosts,
 }
@@ -123,15 +125,10 @@ impl Outbox {
     /// older notification. A notification about no session has a number
     /// of its own.
     fn tag(&mut self, session: Option<&str>) -> io::Result<u64> {
-        let Some(session) = session else {
-            return self.drawn();
-        };
-        if let Some(tag) = self.tags.get(session) {
-            return Ok(*tag);
+        match session {
+            Some(session) => self.tags.of(session, || self.drawn()),
+            None => self.drawn(),
         }
-        let tag = self.drawn()?;
-        self.tags.insert(session.to_owned(), tag);
-        Ok(tag)
     }
 
     /// The request that tells `to` of `kind` under `label`, with the
@@ -295,7 +292,7 @@ mod tests {
             random,
             wall,
             key: None,
-            tags: BTreeMap::new(),
+            tags: Tags::default(),
             hosts: hosts(),
         }
     }
@@ -340,7 +337,7 @@ mod tests {
         let mut outbox = outbox(&web, &kept, |_| Err(io::Error::other("no random bytes")));
         outbox.hears(news("a"));
         assert!(kept.posts().is_empty());
-        assert!(outbox.tags.is_empty());
+        assert_eq!(outbox.tags.count(), 0);
         assert!(!web.join(token::FILE).exists());
         let error = outbox.tag(Some("a")).unwrap_err();
         assert_eq!(error.to_string(), "no random bytes");
@@ -363,10 +360,10 @@ mod tests {
         let mut outbox = outbox(&web, &kept, token::tests::counted);
         assert_eq!(outbox.tag(Some("a")).unwrap(), 0x0102_0304_0506_0708 >> 11);
         assert_eq!(outbox.tag(None).unwrap(), 0x0102_0304_0506_0708 >> 11);
-        assert_eq!(outbox.tags.len(), 1, "kept for the session alone");
+        assert_eq!(outbox.tags.count(), 1, "kept for the session alone");
         outbox.random = |_| panic!("drawn once");
         assert_eq!(outbox.tag(Some("a")).unwrap(), 0x0102_0304_0506_0708 >> 11);
-        assert_eq!(outbox.tags.len(), 1);
+        assert_eq!(outbox.tags.count(), 1);
         // The largest is the largest number a page holds exactly.
         outbox.random = |bytes| {
             bytes.fill(0xff);
@@ -406,7 +403,7 @@ mod tests {
             },
         });
         assert_eq!(said, expected);
-        assert!(outbox.tags.is_empty(), "it stands for no session");
+        assert_eq!(outbox.tags.count(), 0, "it stands for no session");
         assert_eq!(outbox.subscriptions.len(), 2);
 
         // Nobody is subscribed any more: nobody is told.
@@ -502,7 +499,8 @@ mod tests {
     fn wrev_01_a_revoked_browser_is_sent_no_notification() {
         let id = paired(HERE).id();
         let by_request: fn(&Path, &str) = |web, id| {
-            let done = crate::views::Revoking::of(web).revokes(id);
+            let (by, mut access) = (paired(HERE).browser, crate::access::Access::default());
+            let done = crate::views::Revoking::of(web).revokes(id, &by, &mut access);
             assert!(done.is_ok(), "{done:?}");
         };
         let by_command: fn(&Path, &str) = crate::revoke::tests::revoked_by_the_command;

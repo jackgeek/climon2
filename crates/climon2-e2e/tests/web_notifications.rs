@@ -1,10 +1,10 @@
-//! #1418 and #1419 (spec #1300): notifications at the Web layer: the
+//! #1418, #1419 and #1424 (spec #1300): notifications at the Web layer: the
 //! packaged web monitor with real session daemons and a relay, browser
 //! stand-ins, and the push service stand-in, which receives what the web
 //! monitor sends and opens it with its own code. The scenarios are
-//! WPUSH-01, WPUSH-02 and WLOG-07 of the web monitor acceptance documents
-//! (`docs/for-humans/behaviour/web-monitor/`), which are evidence for
-//! THR-17 and THR-18 of the threat model. Every expectation is written
+//! WPUSH-01, WPUSH-02, WPUSH-09 and WLOG-07 of the web monitor acceptance
+//! documents (`docs/for-humans/behaviour/web-monitor/`), which are evidence
+//! for THR-16, THR-17 and THR-18 of the threat model. Every expectation is written
 //! here from those rows, resolutions #927, #1130 and #1132, the pages of
 //! the web view protocol's messages, RFC 8030, RFC 8291 and RFC 8292.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -35,6 +35,8 @@ use support::{
     Package,
     library::archive,
     remote::{T0, linked},
+    scripted,
+    view::Page,
     web::{c2, config, listing, next, pair, pair_at, paired, stopped_clock},
 };
 
@@ -1047,5 +1049,231 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
          web.notifications.extra_push_hosts and start c2 web again."
     );
     assert!(lines.contains(&line), "{lines:?}");
+    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+}
+
+/// A page of `browser` with the identifier `id` that a tap on a
+/// notification opened, which carried `number`: it says so in its `hello`,
+/// and reports that it is seen at 80 by 24.
+fn tapped(browser: &Browser, id: u8, number: u64) -> Page {
+    let hello = json!({
+        "type": "hello", "opened": "notification", "page": format!("{id:032x}"),
+        "session": null, "notification": number,
+        "report": {
+            "visible": true, "focused": true, "presence": "viewed",
+            "size": { "columns": 80, "rows": 24 }, "scrolled": false, "highlighted": null,
+        },
+    });
+    Page::with(browser.view_saying(&hello.to_string()))
+}
+
+/// The session of every `selection` that `page` was told from its text
+/// message `from` on.
+fn selections(page: &Page, from: usize) -> Vec<Value> {
+    let read = |text: &String| serde_json::from_str::<Value>(text).expect("JSON");
+    let told = page.texts[from..].iter().map(read);
+    let told = told.filter(|message| message["type"] == "selection");
+    told.map(|message| message["session"].clone()).collect()
+}
+
+/// Has `page` say that its user tapped the notification that carried
+/// `number`.
+fn taps(page: &mut Page, number: u64) {
+    let tap = json!({ "type": "notification_tap", "notification": number });
+    page.view.say(&tap.to_string());
+}
+
+/// WPUSH-09 at Web (N6, N26-27; threat model, THR-16): a notification
+/// names its session by a number alone, in the fragment of the address it
+/// opens and as its tag. A page that a tap opened says the number once it
+/// has signed in, and goes to that session, whatever its browser showed
+/// last. A page that is open on another session says the number and goes
+/// there too. A number that nobody was sent, in a `hello` or from an open
+/// page, changes nothing: the web view opens as any other does, with no
+/// session, and is told nothing of what the number stands for. A session
+/// that is gone gives the sessions list. A browser that is paired no
+/// longer signs in no more, with a number as without. The tap is no
+/// choice that is remembered: a page that its user opens next goes where
+/// the browser was by its user's own choice.
+///
+/// A release archive sends to real push services alone and has no way
+/// to be told of the stand-in, which only a test build is
+/// (`CLIMON2_WEB_PUSH_STAND_IN`), and no test contacts a real push
+/// service: the scenario does not run against one.
+#[test]
+fn wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere() {
+    if archive() {
+        return;
+    }
+    let hub = Package::new();
+    let titles = ["Build-quokka-41", "Deploy-walrus-33"];
+    for text in titles {
+        blanket::web::session_text(text);
+    }
+    steered(&hub, "one", titles[0], &[]);
+    steered(&hub, "two", titles[1], &[]);
+    let service = PushService::start();
+    let web = told_of(&hub, &service, LISTED);
+    let phone = pair(&hub, &web, "phone");
+
+    // The browser turns its notifications on and shows the second session.
+    let mut page = Page::open(&phone, 80, 24);
+    let at_phone = Subscription::new("phone");
+    let key = json!({ "type": "notifications_key", "id": 1 });
+    page.view.say(&key.to_string());
+    assert_eq!(page.result(1), Value::Null);
+    let on = |page: &Page| {
+        let lists = page.texts.iter().rev();
+        let mut lists = lists.filter(|text| text.starts_with("{\"browsers\":"));
+        let last: Value = serde_json::from_str(lists.next()?).expect("JSON");
+        let own = &last["browsers"][0];
+        Some((own["notifications"].clone(), own["hide_names"].clone()))
+    };
+    page.until("its list of browsers", |page| on(page).is_some());
+    assert_eq!(on(&page), Some((json!(false), json!(false))));
+    page.view.say(&turn_on(2, &at_phone).to_string());
+    assert_eq!(page.result(2), Value::Null);
+    // Every web view is told that this browser's notifications are on.
+    page.until("that they are on", |page| {
+        on(page) == Some((json!(true), json!(false)))
+    });
+    assert_eq!(service.awaited(1).len(), 1, "the test notification");
+    let known = |page: &Page, title: &str| {
+        let mut found = page.titles.iter().filter(|(_, known)| *known == title);
+        found.next().map(|(session, _)| session.clone())
+    };
+    page.until("both sessions", |page| {
+        titles.iter().all(|title| known(page, title).is_some())
+    });
+    let [one, two] = titles.map(|title| known(&page, title).expect("listed"));
+    assert_eq!(page.selects(3, &two), Value::Null);
+    page.until("the second session", |page| {
+        page.selection["session"] == two
+    });
+
+    // The first session needs attention: its notification carries a number.
+    steer(&hub, "one", "blocked");
+    let received = service.awaited(2);
+    let notification = read(&received[1], &at_phone)["notification"].clone();
+    assert_eq!(notification["title"], titles[0]);
+    let tag = notification["tag"].as_str().expect("a tag").to_owned();
+    let number: u64 = tag.parse().expect("a whole number");
+    assert!(number < 1 << 53, "{number}");
+    let navigate = format!("{}/#notification={tag}", phone.origin());
+    assert_eq!(notification["navigate"], navigate);
+    // The number is neither session's reference, nor part of one.
+    assert!(!tag.contains(&one) && !one.contains(&tag), "{tag} {one}");
+
+    // The page is closed, and a tap opens one: it goes to the first
+    // session, and at no time to the one that the browser showed last.
+    drop(page);
+    let mut opened = tapped(&phone, 1, number);
+    opened.until("the session of the notification", |page| {
+        page.selection["session"] == one
+    });
+    let went = selections(&opened, 0);
+    assert!(
+        went.iter()
+            .all(|session| *session == json!(one) || session.is_null()),
+        "{went:?}"
+    );
+    assert_eq!(
+        opened.selection["view"], "live",
+        "it is taken, as a choice is"
+    );
+
+    // The page is open on another session, and its user taps again.
+    assert_eq!(opened.selects(1, &two), Value::Null);
+    opened.until("the second session", |page| {
+        page.selection["session"] == two
+    });
+    taps(&mut opened, number);
+    opened.until("the session of the notification", |page| {
+        page.selection["session"] == one
+    });
+
+    // Numbers that nobody was sent, from the open page: nothing changes,
+    // and what the page asks next is done as ever.
+    assert_eq!(opened.selects(2, &two), Value::Null);
+    opened.until("the second session", |page| {
+        page.selection["session"] == two
+    });
+    let before = opened.texts.len();
+    for made_up in [number ^ 1, 0, (1 << 53) - 1, u64::MAX] {
+        taps(&mut opened, made_up);
+    }
+    // A choice that is made after them is done after them.
+    assert_eq!(opened.selects(3, &two), Value::Null);
+    opened.caught_up();
+    let went = selections(&opened, before);
+    assert!(
+        went.iter().all(|session| *session == json!(two)),
+        "{went:?}"
+    );
+    assert_eq!(opened.selection["session"], two);
+    drop(opened);
+
+    // A made-up notification opens a page: the web view is there, with the
+    // sessions list and no session, and works as any other.
+    let mut made_up = tapped(&phone, 2, number ^ 1);
+    made_up.until("what it shows", |page| !page.selection.is_null());
+    made_up.until("the sessions", |page| page.listed.len() == 2);
+    assert_eq!(made_up.selection["view"], "none");
+    // Until its user chooses a session, as in any web view.
+    assert_eq!(made_up.selects(1, &two), Value::Null);
+    made_up.until("the second session", |page| {
+        page.selection["session"] == two
+    });
+    let went = selections(&made_up, 0);
+    assert_eq!(went.first(), Some(&Value::Null), "no session at first");
+    assert!(!went.contains(&json!(one)), "{went:?}");
+    let told = made_up.texts.join("\n");
+    assert!(!told.contains(&tag), "it is told nothing of any number");
+    drop(made_up);
+
+    // The tap was no choice that the browser's record keeps: a page that
+    // its user opens goes where they chose to be.
+    let mut by_hand = Page::by_hand(&phone, 80, 24);
+    by_hand.until("the second session", |page| {
+        page.selection["session"] == two
+    });
+    assert!(!selections(&by_hand, 0).contains(&json!(one)));
+
+    // The first session ends and is removed. Its outcome is told under
+    // the same number, which asks a device to replace the older one.
+    steer(&hub, "one", "succeed");
+    let received = service.awaited(3);
+    let outcome = read(&received[2], &at_phone)["notification"].clone();
+    assert_eq!(outcome["body"], "Succeeded");
+    assert_eq!(outcome["tag"], tag.as_str());
+    assert_eq!(outcome["navigate"], navigate.as_str());
+    by_hand.lists(&one, "delete", &json!("remove"));
+    assert_eq!(by_hand.deletes(1, &one, "remove"), Value::Null);
+    by_hand.unlists(&one);
+    drop(by_hand);
+    // A tap on its notification gives the sessions list.
+    let mut gone = tapped(&phone, 3, number);
+    gone.until("what it shows", |page| !page.selection.is_null());
+    gone.until("the sessions", |page| page.listed.len() == 1);
+    assert_eq!(gone.selection["view"], "none");
+    assert!(gone.listed.contains_key(&two));
+    // What its user chooses next is done after the tap was.
+    assert_eq!(gone.selects(1, &two), Value::Null);
+    gone.until("the second session", |page| {
+        page.selection["session"] == two
+    });
+    let went = selections(&gone, 0);
+    assert_eq!(went.first(), Some(&Value::Null), "no session at first");
+    assert!(!went.contains(&json!(one)), "{went:?}");
+    drop(gone);
+    web.check_contacts();
+
+    // The browser is revoked: it signs in no more, whatever it would say.
+    let revoked = scripted(&hub, "c2", &["web", "revoke", "phone"]);
+    assert_eq!(revoked.status.code(), Some(0), "{revoked:?}");
+    let mut socket = phone.sign_in();
+    assert_eq!(socket.closed().close_code(), Some(4003));
+    assert_eq!(service.received().len(), 3, "and nothing more was sent");
+    web.stop(Signal::SIGTERM);
     fs::write(hub.isolation.home().join("finish"), "").unwrap();
 }

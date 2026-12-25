@@ -8,6 +8,7 @@ import { choose, drawing, shows } from "../drawn";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
+import { PANELS } from "../panels";
 import { KEYBOARD, PHONE, Touch, middle, onScreenKeyboard, takesText } from "../phone";
 import { Program } from "../program";
 import { REST, noticed, resizeWindow } from "../room";
@@ -18,14 +19,6 @@ const WIDE_FROM = 700;
 
 const SHEET = "#list";
 const HIGHLIGHTED = '#list-rows [aria-selected="true"]';
-
-/** The panels there are, by their tabs, and what each shows. A ticket that adds a panel or fills one changes this list. */
-const PANELS: { tab: string; shows: string }[] = [
-  { tab: "Sessions", shows: "#search" },
-  // The palette is #1396's, and the key bindings screen #1395's.
-  { tab: "Commands", shows: "text=Commands cannot be run from this page yet." },
-  { tab: "Keys", shows: "text=The key bindings are not shown on this page yet." },
-];
 
 /** A web view that shows the session `session`. */
 function selection(session: string | null): object {
@@ -153,6 +146,34 @@ test("WUI-01: a finger as the first pointer adds the key row, whatever the width
   expect(await parts(page)).toEqual(["sidebar", "header"]);
 });
 
+test("#2211: on a touch device in the wide layout a session is chosen with the on-screen keyboard down, until the user asks for it", async ({ page, web }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha", "beta")), selection("beta")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  expect(await parts(page)).toEqual(["sidebar", "header", "key-row"]);
+  // The page began with a mouse, whose session has the keyboard at once.
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await touch.taps(await middle(page, '#sessions [data-session="alpha"]'));
+  await expect.poll(() => selected(page)).toEqual(["alpha"]);
+  expect(await takesText(page)).toBe(false);
+  await tell(page, [selection("alpha")]);
+  await expect(page.locator("#label .label")).toHaveText("alpha");
+  expect(await takesText(page)).toBe(false);
+  // From a row that has the keyboard, as with keys of the device's own.
+  await page.locator('#sessions [data-session="beta"]').focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => selected(page)).toEqual(["alpha", "beta"]);
+  expect(await focus(page)).toBe("key-sessions");
+  await tell(page, [selection("beta")]);
+  // The user asks for it, and it goes with the next choice.
+  await tapsSession(page, touch);
+  await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+  await touch.taps(await middle(page, '#sessions [data-session="alpha"]'));
+  await expect.poll(() => selected(page)).toEqual(["alpha", "beta", "alpha"]);
+  expect(await takesText(page)).toBe(false);
+});
+
 test.describe("with web.wide_from_px set", () => {
   test.use({ settings: ["web.wide_from_px = 901"] });
 
@@ -211,16 +232,18 @@ for (const up of [false, true]) {
       await tapsSession(page, touch);
       await onScreenKeyboard(page, up ? KEYBOARD : 0);
     };
-    for (const { tab, shows: content } of PANELS) {
+    for (const { name: tab, title, dialog, tab: id, shows: content } of PANELS) {
       await begins();
       const before = await rested(page, clocks, frames);
-      await touch.taps(await middle(page, "#key-sessions"));
-      const sheet = page.locator(SHEET);
+      await touch.taps(await middle(page, title ? "#key-settings" : "#key-sessions"));
+      const sheet = page.locator(dialog);
       await expect(sheet).toBeVisible();
       // What had the keyboard focus takes no text, so the browser puts the keyboard away.
       expect(await takesText(page)).toBe(false);
-      await touch.taps(await middle(page, `#tab-${tab.toLowerCase()}`));
-      await expect(page.getByRole("dialog", { name: tab }).locator(content)).toBeVisible();
+      // The tabs of Settings go sideways where they do not all fit.
+      await page.locator(`#${id}`).evaluate((one) => one.scrollIntoView({ inline: "nearest" }));
+      await touch.taps(await middle(page, `#${id}`));
+      await expect(page.getByRole("dialog", { name: title ?? tab }).locator(content)).toBeVisible();
       await expect(page.getByRole("tab", { selected: true })).toHaveText(tab);
       expect(await takesText(page)).toBe(false);
       expect(frames.presence).toBe("covered");
@@ -394,7 +417,9 @@ test("WUI-04: what a finger presses is large enough, and a session's texts are t
   const named = { name: `${markup}${"n".repeat(80)}`, title: markup, colour: "bright-blue", machine: markup };
   await fed(page, web, [PREFERENCES, sessions([row("1", named), row("2", {})]), selection("1")]);
   await resizeWindow(page, 320, 480);
-  await expect(page.locator("#strip-label")).toHaveText(`${named.name} • ${markup}`);
+  // The machine is a chip before the label, and each is text.
+  await expect(page.locator("#strip-label .machine")).toHaveText(markup);
+  await expect(page.locator("#strip-label .label")).toHaveText(`${named.name} • ${markup}`);
   await expect(page.locator("#strip")).toHaveCSS("border-top-color", "rgb(140, 200, 255)");
   const pressed = async (selector: string) => {
     for (const button of await page.locator(selector).all()) {
@@ -419,4 +444,38 @@ test("WUI-04: what a finger presses is large enough, and a session's texts are t
   const heights = await page.locator("#list-rows li").evaluateAll((rows) => rows.map((one) => one.clientHeight));
   expect(heights).toEqual([60, 60]);
   await expect(page.locator("#search")).toHaveCSS("font-size", "16px");
+});
+
+test("#2211: what is wrong with a session is said on its row of the sheet, and not on the strip @all", async ({ page, web }) => {
+  const refused = "Termination refused: busy";
+  const lost = "The connection to the session daemon was lost";
+  const rows = [
+    row("alpha", { name: "alpha", title: "vim", order: 0, delete_error: refused }),
+    row("beta", { title: "beta", order: 1 }),
+    row("gamma", { name: "gamma", title: "top", order: 2, machine: "laptop" }),
+  ];
+  await fed(page, web, [PREFERENCES, sessions(rows), { ...selection("beta"), message: lost }]);
+  // The wide layout's header says it, and its rows do not.
+  await expect(page.locator("#error")).toHaveText(lost);
+  await expect(page.locator("#sessions .error")).toHaveCount(0);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await expect(page.locator("#strip")).not.toContainText(lost);
+  await page.locator("#strip-sessions").click();
+  const option = (session: string) => page.locator(`#list-rows button[data-session="${session}"]`);
+  const wrong = page.locator("#list-rows .error");
+  await expect(wrong).toHaveText([refused, lost]);
+  for (const one of await wrong.all()) {
+    await expect(one).toBeVisible();
+    expect(await one.evaluate(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth)).toBe(true);
+  }
+  await expect(option("alpha").locator(".error")).toHaveText(refused);
+  await expect(page.getByRole("option", { name: `alpha • vim Idle ${refused}`, exact: true })).toHaveCount(1);
+  await expect(option("gamma").locator(".title")).toHaveText("top");
+  const heights = await page.locator("#list-rows li").evaluateAll((all) => all.map((one) => one.clientHeight));
+  expect(heights).toEqual([60, 60, 60]);
+  // Nothing is wrong with them any more.
+  await tell(page, [{ ...sessions([row("alpha", { name: "alpha", title: "vim", order: 0 })]), complete: false }, selection("beta")]);
+  await expect(wrong).toHaveCount(0);
+  await expect(option("alpha").locator(".title")).toHaveText("vim");
 });

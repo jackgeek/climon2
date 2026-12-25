@@ -456,6 +456,8 @@ const _: fn(&library::Action) = |action| match action {
     // Bell on and off, the first-run toast and the notices shown while the
     // drawers are hidden (#859).
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
+    // A link toast (#1474).
+    | library::Action::Look(Look::Toast(library::Toasting::Link(..)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
     // Never asked for: this interface pairs and revokes nobody, so it has
@@ -474,7 +476,7 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Link(library::Linking::Relay(_, library::Change::Forget))
     // Never asked for: this interface takes control of every session it
     // comes to show (ADR 0019).
-    | library::Action::Choose(Choice::Return(_))
+    | library::Action::Choose(Choice::Return(_) | Choice::Reopen(_))
     // A field the annotations editor saves (#861).
     | library::Action::Annotate(..) => {}
 };

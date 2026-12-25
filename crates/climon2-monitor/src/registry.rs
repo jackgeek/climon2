@@ -132,6 +132,16 @@ pub enum Offer {
     Remove,
 }
 
+impl Offer {
+    /// What the button that confirms it says, in every monitor.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TerminateAndRemove => "Terminate and remove",
+            Self::Remove => "Remove",
+        }
+    }
+}
+
 /// A confirmed Delete under way, as its row shows it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Deleting {
@@ -1872,6 +1882,14 @@ mod tests {
         assert!(!registry.starting(&awaiting));
         assert_eq!(registry.eligible(), Some(awaiting));
         assert!(!registry.starting(&SessionAt::local(id(9).parse().unwrap())));
+    }
+
+    /// DEL-01 (pure supplement, #117, #1373): the words of each offer, which
+    /// every monitor shows on the button that confirms it.
+    #[test]
+    fn an_offer_says_what_will_happen() {
+        assert_eq!(Offer::TerminateAndRemove.label(), "Terminate and remove");
+        assert_eq!(Offer::Remove.label(), "Remove");
     }
 
     /// DEL-01 and DEL-02 (pure supplement, #117): Delete offers Terminate

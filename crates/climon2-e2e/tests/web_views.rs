@@ -39,6 +39,17 @@ fn state(view: &mut Socket) -> [Value; 5] {
     state
 }
 
+/// The next message of `view` but a toast: what those say of a session's
+/// news, and when, is tested in web_toasts.rs.
+fn beside_toasts(view: &mut Socket) -> Value {
+    loop {
+        let message = next(view);
+        if message["type"] != "toast" {
+            return message;
+        }
+    }
+}
+
 /// Reads what `view` is told until the monitor has started, counts
 /// `attention` sessions that need attention, and lists each of `rows`, a
 /// session with its state.
@@ -151,12 +162,12 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     // Only what changes comes, and it comes to both.
     report_state(&package, "Gamma", "idle");
     for view in [&mut first, &mut second] {
-        let monitor = next(view);
+        let monitor = beside_toasts(view);
         assert_eq!(
             (&monitor["type"], &monitor["attention"]),
             (&json!("monitor"), &json!(2))
         );
-        let sessions = next(view);
+        let sessions = beside_toasts(view);
         let rows = sessions["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{sessions}");
         assert_eq!(

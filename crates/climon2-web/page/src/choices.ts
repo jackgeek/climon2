@@ -35,11 +35,23 @@ export class Choices {
   }
 
   /**
+   * Another connection told `preferences`, which hold from now on. What was
+   * chosen while there was none was never asked for, and what the one before
+   * did not answer is as the web monitor says now.
+   */
+  renews(preferences: Preferences): void {
+    this.asked.clear();
+    this.tells(preferences);
+  }
+
+  /**
    * The web monitor answered a request. A choice holds whether or not it
-   * could be saved, so what it told before is changed by it.
+   * could be saved, so what it told before is changed by it. The web monitor
+   * tells the user of one that could not, in a toast.
    */
   answered({ id }: Result): void {
-    this.told = Object.assign({}, this.told, this.asked.get(id));
+    const change = this.asked.get(id);
+    this.told = Object.assign({}, this.told, change);
     this.asked.delete(id);
   }
 }

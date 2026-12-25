@@ -2,15 +2,19 @@
 // heard. What it says is decided in header.ts, and what is a swipe in
 // swipe.ts.
 import { edge } from "./colours";
-import type { strip } from "./header";
-import type { Row } from "./messages";
+import { type Entry, STRIP } from "./fit";
+import type { Texts } from "./header";
+import { type Beside, Items } from "./items";
 import { Swipe } from "./swipe";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 export class Strip {
-  /** `goes` is told by how many sessions a swipe goes on. */
-  constructor(goes: (by: 1 | -1) => void, signal: AbortSignal) {
+  private readonly items: Items;
+
+  /** `goes` is told by how many sessions a swipe goes on. The strip shows `entries`, or its default items. */
+  constructor(goes: (by: 1 | -1) => void, entries: Entry[] | null, signal: AbortSignal) {
+    this.items = new Items(element("strip-items"), "strip-", entries ?? STRIP);
     const swipe = new Swipe(goes);
     const host = element("strip");
     host.addEventListener(
@@ -39,11 +43,9 @@ export class Strip {
     document.addEventListener("pointercancel", () => swipe.cancels(), { signal });
   }
 
-  /** Says `items` of the selected session, which is that of `row` if it is listed. */
-  draw(items: ReturnType<typeof strip>, row: Row | undefined): void {
-    for (const [item, text] of Object.entries(items)) {
-      element(`strip-${item}`).textContent = text;
-    }
-    element("strip").style.setProperty("--edge", edge(row?.colour ?? null));
+  /** Says `texts` of the selected session, and what else `beside` has of it. */
+  draw(texts: Texts, beside: Beside): void {
+    this.items.draw(texts, beside);
+    element("strip").style.setProperty("--edge", edge(beside.row?.colour ?? null));
   }
 }

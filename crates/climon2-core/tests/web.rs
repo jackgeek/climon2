@@ -341,7 +341,7 @@ fn revoke_and_r_take_one_browser() {
     for name in ["web", "w"] {
         for verb in ["revoke", "r"] {
             for browser in ["5f2c91ab", "My phone", "pair", "r", "a-b"] {
-                let revoke = WebArgs::Revoke(Revoked::One(browser.to_owned()));
+                let revoke = WebArgs::Browsers(Browsers::Revoke(Revoked::One(browser.to_owned())));
                 assert_eq!(
                     parse(&[name, verb, browser]).unwrap(),
                     CliArgs::Web(revoke.clone())
@@ -354,7 +354,7 @@ fn revoke_and_r_take_one_browser() {
         }
     }
     assert_eq!(
-        WebArgs::Revoke(Revoked::One("My phone".to_owned())).arguments(),
+        WebArgs::Browsers(Browsers::Revoke(Revoked::One("My phone".to_owned()))).arguments(),
         ["revoke", "My phone"].map(OsString::from)
     );
 }
@@ -390,6 +390,46 @@ fn list_and_l_list_the_paired_browsers() {
         WebArgs::Browsers(Browsers::List { json: true }).arguments(),
         words(&["list", "--json"])
     );
+}
+
+/// C1, C13: `status` and its shortcut `s` ask whether the web monitor runs,
+/// with `-j, --json` for JSON. The verb is handed to the web monitor's
+/// executable by its name, and the flag in its long form.
+#[test]
+fn status_and_s_ask_whether_the_web_monitor_runs() {
+    for (json, flags) in [(false, &[][..]), (true, &["-j"]), (true, &["--json"])] {
+        let status = WebArgs::Status { json };
+        for name in ["web", "w"] {
+            for verb in ["status", "s"] {
+                let args = [&[name, verb][..], flags].concat();
+                let expected = CliArgs::Web(status.clone());
+                assert_eq!(parse(&args).unwrap(), expected, "{args:?}");
+                let forced = [&[name, "-f", verb][..], flags].concat();
+                let forced = parse(&forced).unwrap().unforced();
+                assert_eq!(forced, (expected, true), "{args:?}");
+            }
+        }
+        assert_eq!(WebArgs::parse(status.arguments()).unwrap(), status);
+    }
+    let handed = |json| WebArgs::Status { json }.arguments();
+    assert_eq!(handed(false), words(&["status"]));
+    assert_eq!(handed(true), words(&["status", "--json"]));
+    for tail in [
+        &["status", "extra"][..],
+        &["status", "-j", "extra"],
+        &["s", "-j", "-j"],
+        &["status", "-a"],
+        &["status", "-p", "7280"],
+        &["status", "status"],
+        &["-j", "status"],
+        &["statu"],
+        &["Status"],
+    ] {
+        let args = [&["web"][..], tail].concat();
+        let usage = parse(&args).unwrap_err();
+        assert_eq!(usage.exit_code(), 2, "{args:?}");
+        assert_eq!(usage.command(), Some("web"), "{args:?}");
+    }
 }
 
 /// C1 to C3: `edit` and its shortcut `e` rename one paired browser, which
@@ -449,7 +489,7 @@ fn edit_and_e_rename_one_browser() {
 /// the letter `a` is `--all`; everywhere else it stays `--address`.
 #[test]
 fn revoke_all_takes_nothing_else() {
-    let all = WebArgs::Revoke(Revoked::All);
+    let all = WebArgs::Browsers(Browsers::Revoke(Revoked::All));
     for name in ["web", "w"] {
         for tail in [&["revoke", "--all"][..], &["r", "-a"], &["revoke", "-a"]] {
             let args = [&[name][..], tail].concat();
@@ -580,7 +620,6 @@ fn anything_else_is_a_usage_error_for_web() {
         &["pairs"],
         &["unpair"],
         &["lists"],
-        &["status"],
         &["revoke"],
         &["r"],
         &["revoke", "one", "two"],
@@ -644,7 +683,7 @@ fn web_has_help() {
         "  -n, --name <name>  ",
         "  -a, --all  ",
         "  Revoke every paired browser and passkey, and disconnect every web view\n",
-        "  Print JSON instead of a table\n",
+        "  Print one line of JSON instead of text\n",
         "  The paired browser's new name\n",
     ] {
         assert!(help.contains(option), "{option:?}: {help}");
@@ -654,6 +693,7 @@ fn web_has_help() {
         help.contains(
             "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n             \
              [-a <https origin>]\n  \
+             status, s  Say whether the web monitor runs, where, and how full it is\n             [-j]\n  \
              list, l    List the paired browsers, then the passkeys\n             [-j]\n  \
              edit, e    Rename a paired browser, named by its name or browser ID\n             \
              [-n <name>] <browser>\n  \
@@ -665,8 +705,8 @@ fn web_has_help() {
     let overview = cli::help(None);
     assert!(
         overview.contains(
-            "\n  web, w      Run the web monitor on this machine's loopback addresses, or pair, \
-             list, rename or revoke a browser\n"
+            "\n  web, w      Run the web monitor on this machine's loopback addresses, ask whether it runs, \
+             or pair, list, rename or revoke a browser\n"
         ),
         "{overview}"
     );

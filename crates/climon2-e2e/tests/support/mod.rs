@@ -1,3 +1,8 @@
+/// The connection to a session daemon that a test loses and mends: only the
+/// web monitor's suite of retained history uses it (#1372).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod between;
 /// Only the control and display suites use it (#94).
 #[allow(dead_code)]
 pub mod control;
@@ -12,6 +17,11 @@ pub mod falling;
 /// Only the suites that write or install executables use it (#1594).
 #[allow(dead_code)]
 pub mod forker;
+/// A session whose daemon is stopped: only the web monitor's suites of
+/// input that a session does not take use it (#1376, #1414, #1385).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod frozen;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;

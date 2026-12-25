@@ -14,6 +14,7 @@ use crate::machine::SessionAt;
 use climon2_core::native;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use pull::Uncopied;
 pub(crate) use pull::{Ended, FETCHING, Reach};
 
 const PREVIOUS: &str = "the previous copy is still available";
@@ -161,6 +162,9 @@ pub(crate) struct Clipboard {
     flights: BTreeSet<SessionAt>,
     /// How a run ended, until the monitor says so.
     ended: Option<Ended>,
+    /// Why the last run that handed no copy over did not, with its notice,
+    /// until a consumer asks.
+    uncopied: Option<(Uncopied, String)>,
 }
 
 impl Clipboard {
@@ -171,6 +175,7 @@ impl Clipboard {
             pull: None,
             flights: BTreeSet::new(),
             ended: None,
+            uncopied: None,
         }
     }
 
@@ -221,9 +226,26 @@ impl Clipboard {
         self.pull.take_if(|pull| pull.id == *id);
     }
 
-    /// How the copy command's run ended, once.
+    /// How the copy command's run ended, once. Why a run handed no copy
+    /// over is kept for [`Clipboard::uncopied`] too.
     pub(crate) fn ended(&mut self) -> Option<Ended> {
-        self.ended.take()
+        let ended = self.ended.take();
+        if let Some(Ended::Said(why, said)) = &ended {
+            self.uncopied = Some((*why, said.to_string()));
+        }
+        ended
+    }
+
+    /// Why the last run that handed no copy over did not, and its notice,
+    /// once.
+    pub(crate) fn uncopied(&mut self) -> Option<(Uncopied, String)> {
+        self.uncopied.take()
+    }
+
+    /// The number and the size of the newest copy `id` gave notice of.
+    pub(crate) fn known(&self, id: &SessionAt) -> Option<(u64, u64)> {
+        let known = self.seen.get(id)?.known?;
+        Some((known.number, known.size))
     }
 }
 
@@ -320,8 +342,17 @@ pub(crate) mod tests {
         })
     }
 
+    /// A run that handed no copy over and says `text`: why is what
+    /// `text` alone says, and anything else is of a copy too large.
     pub(crate) fn said(text: &'static str) -> Option<Ended> {
-        Some(Ended::Said(text.into()))
+        let all = [
+            Uncopied::NoCopy,
+            Uncopied::Went,
+            Uncopied::Unreachable,
+            Uncopied::Lost,
+        ];
+        let why = all.into_iter().find(|why| why.text() == text);
+        Some(Ended::Said(why.unwrap_or(Uncopied::TooLarge), text.into()))
     }
 
     /// A clipboard that knows `id(1)` holds copy 1 of five bytes, and

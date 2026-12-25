@@ -185,8 +185,41 @@ pub fn strip(screen: &str) -> Option<String> {
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
 /// texts, each row's texts in order, and no other row, and gives the rows
-/// of the screen that listed them (#1170).
+/// of the screen that listed them (#1170). A wait given up panics where
+/// `lists` was called, with [`listing`]'s report (#2185).
+#[track_caller]
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
+    match listing(terminal, wanted) {
+        Ok(rows) => rows,
+        Err(report) => panic!("{report}"),
+    }
+}
+
+/// [`lists`], for a hub monitor of `hub` whose rows are sessions of
+/// `relay`'s home: a wait given up also reports what the hub's monitors and
+/// the home's relays logged, which says whether the link was up (#2185).
+#[track_caller]
+pub fn lists_relayed(
+    terminal: &mut Terminal,
+    wanted: &[&[&str]],
+    (hub, relay): (&Package, &Package),
+) -> Vec<String> {
+    match listing(terminal, wanted) {
+        Ok(rows) => rows,
+        Err(report) => panic!(
+            "{report}\nthe hub's monitors logged:\n{}\nthe home's relays logged:\n{}",
+            logged(hub, "monitor-"),
+            logged(relay, "relay-")
+        ),
+    }
+}
+
+/// What [`lists`] waits for, or the report of a wait given up: the rows
+/// wanted and those listed, whether the drawer's key was pressed, and the
+/// whole screen, as `listed []` alone is a drawer that lists nothing, one
+/// that is closed and one half drawn (#2185). An open drawer's last line is
+/// the status strip, which gives each relay's link.
+fn listing(terminal: &mut Terminal, wanted: &[&[&str]]) -> Result<Vec<String>, String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
         texts.iter().all(|text| match rest.find(text) {
@@ -208,11 +241,26 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     // The links dialog does not open over the large drawer (KEY-04, #851),
     // so once it closes the drawer is opened again; over an open drawer or
     // dialog prefix+g does nothing.
-    if drawn(&terminal.screen()).is_none() {
+    let trimmed = |screen: &str| -> String {
+        let lines: Vec<_> = screen.lines().map(str::trim_end).collect();
+        lines.join("\n")
+    };
+    let first = terminal.screen();
+    let pressed = drawn(&first).is_none();
+    if pressed {
         terminal.send("\x1dg").unwrap();
     }
-    super::found(terminal, listed)
-        .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))
+    super::found(terminal, listed).map_err(|_| {
+        let screen = terminal.screen();
+        let key = ["not pressed: a whole drawer was drawn", "pressed"][usize::from(pressed)];
+        format!(
+            "wanted {wanted:?}, listed {:?}\nthe drawer's key was {key}\n\
+             the screen as the wait began:\n{}\nthe screen as it was given up:\n{}",
+            rows(&screen),
+            trimmed(&first),
+            trimmed(&screen)
+        )
+    })
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,
@@ -725,15 +773,28 @@ pub fn runs(pid: i32, end: &str) -> bool {
     line.ends_with(end)
 }
 
-/// Waits until a relay shows the address it listens on, and gives it.
-fn listening(terminal: &mut Terminal) -> SocketAddr {
-    terminal
-        .wait_for_screen(|screen| {
-            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
-        })
-        .unwrap();
-    listen_address(&terminal.row(1))
+/// The address a relay's Listening screen shows, once `screen` shows it
+/// whole: the key bar, drawn last, is on the last row, and the detail row
+/// ends with the count of hub monitors remembered. A detail row that has
+/// not all arrived can end in the middle of the port, and what is there
+/// is still an address (#2185; #1010).
+pub fn listening_at(screen: &str) -> Option<SocketAddr> {
+    let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+    let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+    let detail = rows
+        .get(1)
+        .filter(|row| whole && row.ends_with(" remembered"))?;
+    detail.trim().split(" · ").next()?.parse().ok()
+}
+
+/// Waits until a relay shows the address it listens on, and gives it, read
+/// from the very screen the wait ended on ([`listening_at`]).
+#[track_caller]
+pub fn listening(terminal: &mut Terminal) -> SocketAddr {
+    match super::found(terminal, listening_at) {
+        Ok(address) => address,
+        Err(_) => panic!("no whole listening screen:\n{}", terminal.screen()),
+    }
 }
 
 /// Waits until a relay started again shows the address it listens on, and
@@ -745,29 +806,12 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
 /// or through a test's proxy to it, so a link shows that the relay listens
 /// there.
 fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
-    let seen = std::cell::RefCell::new(None);
-    terminal
-        .wait_for_screen(|screen| {
-            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            let listening = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-            let linked = rows
-                .first()
-                .is_some_and(|row| row.starts_with(" Linked with "));
-            if listening {
-                *seen.borrow_mut() = Some(listen_address(rows[1]));
-            }
-            listening || linked
-        })
-        .unwrap();
-    seen.into_inner()
-}
-
-/// The listen address a relay's detail row starts with.
-pub fn listen_address(detail: &str) -> SocketAddr {
-    let address = detail.trim().split(" · ").next().unwrap_or_default();
-    address
-        .parse()
-        .unwrap_or_else(|_| panic!("no address: {detail:?}"))
+    let shown = |screen: &str| {
+        let linked = screen.starts_with(" Linked with ");
+        let address = listening_at(screen);
+        (linked || address.is_some()).then_some(address)
+    };
+    super::found(terminal, shown).unwrap()
 }
 
 /// A kept session that runs until the test ends it

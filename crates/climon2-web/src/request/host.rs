@@ -5,8 +5,9 @@ use crate::answers;
 use climon2_core::config::web::Origin;
 
 /// The addresses a web monitor is served at: `localhost`, and each
-/// public address its settings list. They are fixed when it starts, and
-/// nothing a request says adds one.
+/// public address its settings list or its transport reported. They are
+/// fixed when it starts, but that a transport may withdraw one of its own,
+/// and nothing a request says adds one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Addresses {
     /// The web monitor's own port, which `localhost` is paired at.
@@ -23,7 +24,6 @@ const SECURE: &str = "https://";
 impl Addresses {
     /// `localhost` on `port`, and each of `listed`.
     pub(crate) fn new(port: u16, listed: &[Origin]) -> Self {
-        let named = |origin: &Origin| origin.to_string().split_off(SECURE.len());
         Self {
             port,
             public: listed.iter().map(named).collect(),
@@ -43,6 +43,19 @@ impl Addresses {
         address == answers::localhost(self.port) || listed.is_some_and(|host| self.lists(host))
     }
 
+    /// The public address `address` is not served any more.
+    pub(crate) fn withdraws(&mut self, address: &Origin) {
+        let gone = named(address);
+        self.public.retain(|public| *public != gone);
+    }
+
+    /// Whether `address`, at which a web view signed in, is a public one
+    /// that is not served any more.
+    pub(crate) fn withdrew(&self, address: &str) -> bool {
+        let public = address.strip_prefix(SECURE);
+        public.is_some_and(|host| !self.lists(host))
+    }
+
     /// Whether `host` is a listed public address, byte for byte.
     fn lists(&self, host: &str) -> bool {
         self.public.iter().any(|public| public == host)
@@ -56,6 +69,11 @@ impl Addresses {
         let kind = loopback(named).or_else(|| self.lists(named).then_some(Kind::Public))?;
         Some(Host { named, kind })
     }
+}
+
+/// The public address `origin` as a `Host` header names it.
+fn named(origin: &Origin) -> String {
+    origin.to_string().split_off(SECURE.len())
 }
 
 /// Which of a web monitor's addresses a `Host` header names.
@@ -166,6 +184,36 @@ mod tests {
             answers::redirect(PORT, true),
             "the redirect names localhost, whatever is listed"
         );
+    }
+
+    /// WLOSS-13 (L3): an address that is withdrawn is served no more, at
+    /// its own port and no other, and the rest are as before. A web view's
+    /// address was withdrawn only when it is a public one: `localhost`
+    /// never is, at whatever port a browser reached it.
+    #[test]
+    fn wloss_13_a_withdrawn_address_is_served_no_more() {
+        let all = ["a.example", "a.example:8443", "b.example"];
+        let origins = all.map(|host| Origin::parse(&format!("https://{host}")).unwrap());
+        let mut addresses = Addresses::new(PORT, &origins);
+        let served =
+            |addresses: &Addresses| all.map(|host| addresses.serves(&format!("https://{host}")));
+        let withdrew =
+            |addresses: &Addresses| all.map(|host| addresses.withdrew(&format!("https://{host}")));
+        assert_eq!(
+            (served(&addresses), withdrew(&addresses)),
+            ([true; 3], [false; 3])
+        );
+        addresses.withdraws(&origins[0]);
+        // Withdrawn twice is withdrawn.
+        addresses.withdraws(&origins[0]);
+        assert_eq!(served(&addresses), [false, true, true]);
+        assert_eq!(withdrew(&addresses), [true, false, false]);
+        assert!(addresses.host(b"a.example").is_none());
+        assert!(addresses.host(b"b.example").is_some());
+        for local in [answers::localhost(PORT), "http://localhost:1".to_owned()] {
+            assert!(!addresses.withdrew(&local), "{local}");
+        }
+        assert!(addresses.serves(&answers::localhost(PORT)));
     }
 
     /// R5, A20: a name that is not listed, a listed name on another port

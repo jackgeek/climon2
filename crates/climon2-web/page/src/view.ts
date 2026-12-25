@@ -3,34 +3,63 @@
 // (sheet.ts), the sessions list in one of them (large-list.ts) and the strip
 // of the phone layout (strip.ts) draw themselves. What each does to the
 // layout is decided in layout.ts, and what the header says in header.ts.
+import { Awake } from "./awake";
 import { beside, step, stepped } from "./browsing";
 import type { Choices } from "./choices";
-import { type Facts, header, strip } from "./header";
+import { ComposePanel, type Around as Composing } from "./compose-panel";
+import { CopyPanel, type Around as Copying } from "./copy-panel";
+import { deletes } from "./delete";
+import { DeletePanel } from "./delete-panel";
+import { type Entry, HEADER } from "./fit";
+import { type KeyboardLock, fullScreen } from "./full-screen";
+import { fault, type Facts, header, strip } from "./header";
+import { Items } from "./items";
 import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
+import { draw as drawSlot } from "./links-slot";
 import { draw, enter } from "./list";
-import type { Report, Row, Selection } from "./messages";
+import type { Relay, Result, Row, Selection, Setup } from "./messages";
 import type { Panel } from "./panels";
+import { slot, trouble } from "./relays";
 import { lines } from "./rows";
+import { settings } from "./settings";
 import { Sheet } from "./sheet";
+import type { Taken } from "./snapshot";
+import { Spot } from "./spot";
 import { Strip } from "./strip";
 import { TakeControl } from "./take";
 import { tooLarge } from "./too-large";
 import { uncovered } from "./uncovered";
+import { type Known, unlisted, vacant } from "./vacant";
+import { type Between, returned, watched } from "./viewing";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the view asks of the rest of the page. */
-export type Page = {
-  /** The user chose `session`. */
-  choose(session: string): void;
+export type Page = Composing & Copying & {
+  /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
+  thrown(): boolean;
+  /** The user chose `session`. Whether the web monitor is asked for it. */
+  choose(session: string): boolean;
   /** The user asked for control of `session` on its take control screen: the request's number. */
   take(session: string): number;
+  /** The user came back to `session` from browsing the sessions. */
+  acknowledge(session: string): void;
+  /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
+  remove(session: string, offer: string): number;
+  /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
+  unpair(): void;
+  /** Tells the user `text`, over the session. */
+  says(this: void, text: string): void;
+  /** Tells the user none of `texts` any more. */
+  unsays(this: void, texts: string[]): void;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
   presents(): void;
+  /** The session's text is `pixels` large now. */
+  sizes(pixels: number): void;
   /** The user holds an edge that changes the session's room, or let go of it. */
   holds(held: boolean): void;
 };
@@ -38,15 +67,23 @@ export type Page = {
 /** A device that is used by a finger first, and has no keyboard of its own (resolution #916). */
 const TOUCH = "(pointer: coarse) and (hover: none)";
 
+/** The buttons that change the size of the session's text, in the toolbar and in the key row, and their name in the preference `key_row`. */
+const FONTS = [
+  { ids: ["smaller-font", "key-smaller-font"], by: -1, name: "web.font_smaller" },
+  { ids: ["larger-font", "key-larger-font"], by: 1, name: "web.font_larger" },
+];
+
 /** What the web monitor told that the view shows. */
-export type Told = {
-  /** The sessions in the monitor's order, once it has listed them. */
-  rows: Row[] | undefined;
-  selection: Selection | undefined;
+export type Told = Known & {
   /** Whether the user is scrolled back in the session's history. */
   back: boolean;
-  /** Why the monitor's latest look for sessions was incomplete, if it was. */
-  incomplete: string | null;
+  /** Whether the connection is lost: then this is the last that was told, and nothing is asked. */
+  lost: boolean;
+  /** Whether a pairing of another browser that this browser started is under way: its dialog is open then. */
+  pairing: boolean;
+  /** The relays that the monitor remembers, and whether changes to them are not followed. */
+  relays: Relay[];
+  unfollowed: boolean;
 };
 
 export class View {
@@ -55,28 +92,108 @@ export class View {
   private readonly wide: MediaQueryList;
   private readonly touch = matchMedia(TOUCH);
   private readonly list = new LargeList(
-    { choose: (session) => this.chosen(session) },
+    {
+      choose: (session) => this.chosen(session),
+      remove: (session) => this.asksDelete(session),
+      wrong: (row) => fault(row, this.told.selection),
+    },
     this.heard.signal,
   );
   private readonly sheet = new Sheet(
-    { tab: (panel) => this.turns(panel), close: () => this.moved(this.layout.close()) },
+    {
+      sheet: () => this.layout.panels.sheet,
+      tab: (panel) => this.turns(panel),
+      close: () => this.closes(),
+    },
     this.heard.signal,
   );
-  private readonly strip = new Strip((by) => this.swiped(by), this.heard.signal);
+  private readonly compose: ComposePanel;
+  private readonly copy: CopyPanel;
+  private readonly deletion: DeletePanel;
+  private readonly items: Items;
+  /** Whether the header is to have the links slot. */
+  private slotted = false;
+  private readonly strip: Strip;
+  private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
+  /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
+  private awaited = false;
 
   constructor(
     private readonly layout: Layout,
     private readonly choices: Choices,
     private readonly page: Page,
     private told: Readonly<Told>,
-    wideFrom: number,
+    setup: Setup,
   ) {
-    this.wide = matchMedia(`(min-width: ${wideFrom}px)`);
+    this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
+    this.items = this.headed(setup.header_items ?? HEADER);
+    this.strip = new Strip((by) => this.swiped(by), setup.strip_items, this.heard.signal);
+    settings(setup);
     this.take = new TakeControl((session) => page.take(session));
+    this.compose = new ComposePanel(page, () => this.closes(), this.heard.signal);
+    this.copy = new CopyPanel(
+      page,
+      choices,
+      () => layout.touch,
+      // The dialog of a pairing may lie over it by now.
+      () => {
+        if (layout.panel === "copy") {
+          this.closes();
+        }
+      },
+      this.heard.signal,
+    );
+    this.deletion = new DeletePanel(
+      (session, offer) => page.remove(session, offer),
+      () => this.moved(layout.close()),
+      this.heard.signal,
+    );
     this.hears();
     this.hearsWindow();
     this.fits();
     layout.arranged(this.wide.matches, this.touch.matches);
+    this.renewed();
+  }
+
+  /** The web monitor told everything anew. With no session shown the page opens on its sessions list, unless a panel is open. */
+  renewed(): void {
+    const { layout } = this;
+    this.deletion.renews();
+    // The bar goes, and cannot keep the keyboard.
+    if (element("lost").contains(document.activeElement)) {
+      this.moved(layout.panel ? "panel" : layout.home);
+    } else {
+      this.draw();
+    }
+    if (this.told.selection?.session === null && !layout.panel) {
+      this.goes(layout.begins(this.spot));
+    }
+    this.selected();
+  }
+
+  /** The web monitor told the selection. */
+  selected(): void {
+    if (this.told.selection?.session) {
+      this.moved(this.layout.arrived(document.activeElement === document.body));
+    }
+  }
+
+  /** The terminal is on the page: it gets the keyboard now, if that went to the session before. */
+  ready(): void {
+    if (this.awaited) {
+      this.page.focus();
+    }
+  }
+
+  /** The session of the page can be typed into now, or no longer. */
+  composes(): void {
+    const { session = null } = this.told.selection ?? {};
+    this.compose.draw(this.layout.panels.has("compose"), session, this.told.lost);
+  }
+
+  /** The snapshot that the page was asked for came to `taken`. */
+  copied(taken: Taken): void {
+    this.copy.came(taken);
     this.draw();
   }
 
@@ -89,18 +206,44 @@ export class View {
     this.draw();
   }
 
-  /** The web monitor answered the request `request`: Take control can be pressed again. */
-  answered(request: number): void {
-    this.take.answered(request);
+  /**
+   * The web monitor answered a request: Take control can be pressed again.
+   * What the user is told of a Delete that was refused, if this is one.
+   */
+  answered(result: Result): string | undefined {
+    this.take.answered(result.id);
     this.draw();
+    return this.deletion.answered(result);
   }
 
-  /** How much of the session shows, when the page has room for one. */
-  get presence(): Report["presence"] {
-    if (this.layout.panel) {
-      return "covered";
+  /**
+   * The user goes to `session` from a toast: every panel closes, a
+   * confirmation unanswered, and the session has the keyboard. Only the
+   * dialog of a pairing stays, over the session. One that is not listed any
+   * more has the sessions list open in its place.
+   */
+  visits(session: string): void {
+    const { layout } = this;
+    const there = this.rows.some((row) => row.session === session);
+    if (there) {
+      this.page.choose(session);
     }
-    return this.within() ? "glanced" : "viewed";
+    // With no panel to close, a touch device keeps its keyboard as it is.
+    let place = layout.touch ? undefined : layout.home;
+    while (layout.panel && layout.panel !== "pair") {
+      place = layout.home;
+      layout.close();
+    }
+    if (there || layout.panel) {
+      this.moved(layout.panel ? undefined : place);
+    } else {
+      this.opens("sessions");
+    }
+  }
+
+  /** What of the view is between the user and the session. */
+  get between(): Omit<Between, "over"> {
+    return { panel: this.layout.panel !== undefined, sidebar: this.within() };
   }
 
   /** Discards what it holds of the user's sessions, and hears nothing more. */
@@ -109,9 +252,23 @@ export class View {
     while (this.layout.close()) {
       // Each panel holds something of a session's.
     }
-    this.told = { rows: undefined, selection: undefined, back: false, incomplete: null };
+    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null, small: false, relays: [] };
+    this.told = { ...this.told, ...nothing, back: false, pairing: false };
     this.draw();
+    settings(undefined);
     element("view").hidden = true;
+    element("view").classList.add("empty");
+  }
+
+  /**
+   * The items of the header, in the order of `entries`. The links slot is
+   * not among them: it has its place beside the toolbar, with which it folds
+   * (resolution #1139, item 16), and shows if `entries` has it.
+   */
+  private headed(entries: Entry[]): Items {
+    const row = entries.filter(({ item }) => item !== "links");
+    this.slotted = row.length !== entries.length;
+    return new Items(element("header-items"), "", row);
   }
 
   private get rows(): Row[] {
@@ -123,12 +280,24 @@ export class View {
     return element("sidebar").contains(document.activeElement);
   }
 
-  /** Draws everything as it is now. */
+  /** What has the keyboard now. */
+  private get spot(): Spot {
+    return new Spot((document.activeElement ?? document.body) as HTMLElement);
+  }
+
+  /** Draws everything as it is now, and has the screen kept on for it or not. */
   draw(): void {
+    this.awake.wants(watched(this.told, document.visibilityState === "visible"));
     const { layout } = this;
-    const { panel, shown, sidebar, wide } = layout;
+    const { panels, shown, sidebar, wide } = layout;
     const collapsed = sidebar === "collapsed";
+    if (this.told.pairing !== panels.has("pair")) {
+      // The dialog of a pairing is open for as long as the web monitor says that one is under way.
+      this.moved(this.told.pairing ? layout.open("pair", this.spot) : layout.close());
+      return;
+    }
     element("view").hidden = false;
+    element("view").classList.remove("empty");
     element("view").classList.toggle("phone", !wide);
     element("sidebar").hidden = !shown.sidebar;
     element("sessions").hidden = !this.told.rows;
@@ -147,39 +316,83 @@ export class View {
     // no button for a keyboard that a device has by itself.
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
-    this.sheet.draw(panel, !wide);
+    this.fonts();
+    for (const way of ["compose", "copy"]) {
+      element(`key-${way}`).hidden = !this.choices.now.key_row.includes(`web.${way}`);
+    }
+    const deleting = panels.has("delete");
+    if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
+      // Its session is gone, or is being deleted from elsewhere.
+      this.moved(layout.close());
+      return;
+    }
+    this.sheet.draw(panels.open, !wide);
+    this.composes();
+    this.copy.draw(panels.has("copy"), this.told.selection, this.told.lost);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
+    const deleted = this.deletion.done(this.told.rows);
     draw(element("sessions"), this.rows, {
       selected,
+      deleted,
       choose: (session) => this.chosen(session),
       lines,
       refuge: element("sessions"),
     });
-    if (panel) {
-      this.list.told(this.rows, selected);
+    if (panels.has("sessions")) {
+      this.list.told(this.rows, selected, unlisted(this.told), deleted);
     } else {
       this.list.close();
     }
     const row = this.rows.find((row) => row.session === selected);
-    const facts: Facts = { row, selection, back, mode: this.choices.now.key_mode, incomplete };
-    for (const [item, text] of Object.entries(header(facts))) {
-      element(item).textContent = text;
-    }
-    this.strip.draw(strip(facts), row);
+    const { relays, unfollowed } = this.told;
+    const facts: Facts = { row, selection, back, mode: this.choices.now.key_mode, incomplete, relays, unfollowed };
+    this.items.draw(header(facts), { row, links: "" });
+    drawSlot(slot(relays, selected, unfollowed), this.slotted);
+    this.strip.draw(strip(facts), { row, links: trouble(relays, unfollowed)?.says ?? "" });
     const screen = this.take.screen(selection);
     element("take-control").hidden = !screen;
     element("take-control-says").textContent = screen?.says ?? "";
-    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed;
+    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed || this.told.lost;
     const refused = tooLarge(selection);
     element("too-large").hidden = !refused;
     element("too-large-says").textContent = refused?.says ?? "";
+    const nothing = vacant(this.told).join("\n");
+    element("vacant").hidden = nothing === "";
+    element("vacant").classList.toggle("small", this.told.small);
+    // Written anew, the same words would be read out again.
+    if (element("vacant-says").textContent !== nothing) {
+      element("vacant-says").textContent = nothing;
+    }
   }
 
+  /** Draws the session's text at the size that this layout has, and the buttons that change it. */
+  private fonts(): void {
+    const { layout } = this;
+    for (const { ids, by, name } of FONTS) {
+      const [, key] = ids.map(element);
+      key.hidden = !this.choices.now.key_row.includes(name);
+      for (const id of ids) {
+        // One that was disabled would lose the keyboard as it is pressed.
+        element(id).setAttribute("aria-disabled", `${!layout.enlarges(by)}`);
+      }
+    }
+    this.page.sizes(layout.fontSize);
+  }
+
+  /** The user chose `session`. A choice that is thrown away leaves everything as it is. */
   private chosen(session: string): void {
-    this.page.choose(session);
-    this.moved(this.layout.chose());
+    if (this.page.choose(session)) {
+      this.moved(this.layout.chose());
+    }
+  }
+
+  /** The user asks to delete `session`, in the sidebar or in a panel. The confirmation opens over it. */
+  private asksDelete(session: string): void {
+    if (!this.page.thrown() && this.deletion.opens(this.rows.find((row) => row.session === session))) {
+      this.moved(this.layout.open("delete", this.spot));
+    }
   }
 
   /** The user swiped along the strip. The keyboard stays where it is. */
@@ -191,9 +404,12 @@ export class View {
   }
 
   /** The layout changed, and the keyboard goes to `place`, if it moves. */
-  private moved(place?: Place): void {
+  private moved(place?: Place | Spot): void {
     this.draw();
-    if (place === "session") {
+    this.awaited = place ? place === "session" : this.awaited;
+    if (place instanceof Spot) {
+      place.focus();
+    } else if (place === "session") {
       this.page.focus();
     } else if (place === "sidebar") {
       this.enter();
@@ -205,14 +421,49 @@ export class View {
     this.page.presents();
   }
 
+  /**
+   * The user came back from the sessions list or the sidebar, and the
+   * keyboard goes to `place`. The page has said what it shows by then.
+   */
+  private returns(place?: Place | Spot): void {
+    this.moved(place);
+    const session = returned(this.told.selection);
+    if (session !== undefined) {
+      this.page.acknowledge(session);
+    }
+  }
+
+  /** The user closes the top panel. */
+  private closes(): void {
+    if (this.layout.panel === "pair") {
+      this.page.unpair();
+    }
+    const browsed = this.layout.panel === "sessions";
+    const place = this.layout.close();
+    if (browsed) {
+      this.returns(place);
+    } else {
+      this.moved(place);
+    }
+  }
+
   /** The window or the device may ask for another layout. What had the keyboard may be gone with it. */
   private arranges(): void {
     const { layout } = this;
     const focused = document.activeElement;
     layout.arranged(this.wide.matches, this.touch.matches);
-    this.draw();
+    this.sizes();
     const lost = focused?.getClientRects().length === 0;
     this.moved(lost ? (layout.panel ? "panel" : layout.home) : undefined);
+  }
+
+  /** Draws the page at its new size, with the chosen tab in sight. */
+  private sizes(): void {
+    this.fits();
+    this.draw();
+    if (this.layout.panel) {
+      this.sheet.sees(this.layout.panel);
+    }
   }
 
   /** Keeps the view above an on-screen keyboard. */
@@ -228,14 +479,8 @@ export class View {
     for (const query of [this.wide, this.touch]) {
       query.addEventListener("change", () => this.arranges(), { signal });
     }
-    window.addEventListener(
-      "resize",
-      () => {
-        this.fits();
-        this.draw();
-      },
-      { signal },
-    );
+    document.addEventListener("visibilitychange", () => this.draw(), { signal });
+    window.addEventListener("resize", () => this.sizes(), { signal });
     window.visualViewport?.addEventListener("resize", () => this.fits(), { signal });
     window.visualViewport?.addEventListener("scroll", () => this.fits(), { signal });
   }
@@ -255,7 +500,14 @@ export class View {
     const { layout, page } = this;
     const { signal } = this.heard;
     const commands = {
-      "sessions.focus": () => this.goes(layout.sessions(this.within())),
+      "sessions.focus": () => {
+        const place = layout.sessions(this.within(), this.spot);
+        if (place === "session") {
+          this.returns(place);
+        } else {
+          this.goes(place);
+        }
+      },
       "sessions.large": () => this.opens("sessions"),
       "drawers.toggle": () => this.moved(layout.drawers()),
     };
@@ -270,6 +522,19 @@ export class View {
           if (!event.repeat) {
             commands[run]();
           }
+        }
+      },
+      { capture: true, signal },
+    );
+    // A press on the session while the keyboard is in the sidebar brings it
+    // back, and is used up by that: the program hears nothing of it.
+    document.addEventListener(
+      "mousedown",
+      (event) => {
+        if (this.within() && (event.target as Element).closest("#terminal")) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.returns("session");
         }
       },
       { capture: true, signal },
@@ -300,7 +565,7 @@ export class View {
       layout.collapse();
       return undefined;
     });
-    pressed("show-sessions", () => layout.sessions(false));
+    pressed("show-sessions", () => layout.sessions(false, this.spot));
     // The keyboard that pressed it is the session's once it is shown.
     pressed("take-control-button", () => {
       this.take.press(this.told.selection);
@@ -320,6 +585,27 @@ export class View {
     for (const way of ["open-list", "strip-sessions", "key-sessions"]) {
       element(way).addEventListener("click", () => this.opens("sessions"), { signal });
     }
+    element("pair-cancel").addEventListener("click", () => this.closes(), { signal });
+    for (const way of ["settings", "key-settings"]) {
+      element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
+    }
+    for (const panel of ["compose", "copy"] as const) {
+      for (const way of [panel, `key-${panel}`]) {
+        element(way).addEventListener("click", () => this.opens(panel), { signal });
+      }
+    }
+    for (const { ids, by } of FONTS) {
+      for (const id of ids) {
+        const presses = () => {
+          layout.enlarge(by);
+          this.draw();
+        };
+        element(id).addEventListener("click", presses, { signal });
+      }
+    }
+    const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };
+    const buttons = ["full-screen", "key-full-screen"].map(element);
+    fullScreen({ document, keyboard, buttons, touch: () => layout.touch, says: page.says, unsays: page.unsays }, signal);
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);
   }
@@ -327,13 +613,13 @@ export class View {
   /** Opens `panel`, unless a panel is open. */
   private opens(panel: Panel): void {
     if (!this.layout.panel) {
-      this.goes(this.layout.open(panel, this.within()));
+      this.goes(this.layout.open(panel, this.spot));
     }
   }
 
-  /** A command had the keyboard go to `place`. A sheet that it opened has a new search. */
+  /** A command had the keyboard go to `place`. A sessions list that it opened has a new search. */
   private goes(place?: Place): void {
-    if (place === "panel") {
+    if (place === "panel" && this.layout.panels.has("sessions")) {
       this.draw();
       this.list.open(this.rows, this.told.selection?.session ?? null);
     }
@@ -342,7 +628,7 @@ export class View {
 
   /** Another tab of the open sheet. The search and the highlight of the sessions list stay. */
   private turns(panel: Panel): void {
-    this.layout.open(panel, false);
+    this.layout.open(panel, this.spot);
     this.moved();
     this.sheet.keeps(panel);
   }
@@ -351,10 +637,12 @@ export class View {
     const { key, ctrlKey, metaKey } = event;
     const sessions = element("sessions");
     const by = step(event, inSight(sessions), true);
+    // The highlighted row is the one that has the keyboard.
+    const at = (event.target as HTMLElement).dataset.session;
     if (ctrlKey || metaKey) {
       // The browser's own, such as its zoom.
     } else if (key === "Escape") {
-      this.moved("session");
+      this.returns("session");
     } else if (key === "+" || key === "-") {
       this.layout.widen(key === "+" ? STEP : -STEP, innerWidth);
       this.draw();
@@ -363,10 +651,11 @@ export class View {
       event.preventDefault();
       this.opens("sessions");
     } else if (by !== undefined) {
-      // The highlighted row is the one that has the keyboard.
       event.preventDefault();
-      const at = (event.target as HTMLElement).dataset.session ?? null;
-      enter(sessions, stepped(this.rows, at, by));
+      enter(sessions, stepped(this.rows, at ?? null, by));
+    } else if (deletes(event) && at !== undefined) {
+      event.preventDefault();
+      this.asksDelete(at);
     }
   }
 

@@ -256,15 +256,29 @@ fn str_07_a_remote_copy_is_announced_and_pulled_by_the_copy_command() {
 fn str_07_a_session_with_no_copy_is_answered_without_asking() {
     let (mut hub, served) = playing_stepped();
     hub.until(taking);
+    let session = hub.monitor.rows()[0].id.clone();
+    assert_eq!(hub.monitor.copy_held(&session), None);
+    assert_eq!(hub.monitor.uncopied(), None, "no run ended yet");
     assert_eq!(hub.copy(), []);
     assert_eq!(hub.notice(), Some(NO_COPY));
+    // A consumer that says the ending its own way is told why, once.
+    let no_copy = Some((climon2_monitor::Uncopied::NoCopy, NO_COPY.to_owned()));
+    assert_eq!(hub.monitor.uncopied(), no_copy);
+    assert_eq!(hub.monitor.uncopied(), None);
     made(&served, 1, 5);
     hub.toasted();
     assert_eq!(pulls(&served), []);
+    assert_eq!(hub.monitor.copy_held(&session), Some((1, 5)));
 
     assert_eq!(hub.copy(), []);
     hub.answer(&served, 1, None);
-    assert_eq!(copies(&hub.said(NO_COPY)), 0);
+    // The relay's answer ends the second run, which is told as the first.
+    let told = wait_for("why the second run handed nothing over", || {
+        assert_eq!(copies(&hub.round()), 0);
+        hub.monitor.uncopied()
+    });
+    assert_eq!(Some(told), no_copy);
+    assert_eq!(hub.notice(), Some(NO_COPY));
     assert_eq!(hub.leave(), Verdict::Clean);
 }
 

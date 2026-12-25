@@ -293,6 +293,27 @@ link code uses none of them: its callers do, and pass time and randomness in.
   copy as on Unix, and closes the named process's handles; a name matches
   the variable in any case. Tests: `tests/seam_handover.rs` (the contract),
   `tests/handover_unix.rs` and `tests/handover_windows.rs`.
+  The web monitor hands over the same way (#1415):
+  `Handover::of_sockets(listeners, lock)` takes plain TCP listeners, and
+  `into_sockets()` gives them back with the lock. The variable is the
+  same one. Each program takes only a hand-over whose lock is on the file
+  that it names itself.
+- `memo::Memo` is a few bytes that a program which restarts in place
+  remembers for the program that takes its place (#1415): the web monitor's
+  control periods. The seam is `src/memo.rs` over `memo.unix.rs` and
+  `memo.windows.rs`. `Memo::holding(parts)` keeps each part whole, in
+  order, until one does not fit in the 16 KiB a memo holds, and says how
+  many it kept; a part may have 512 bytes. `Memo::pass(&mut Command)` gives
+  it to the program the command runs and names it in that program's
+  environment as `CLIMON2_WEB_MEMO`. `memo::handed(environment)` finds
+  that value, and `Memo::take(value)` reads the memo once and closes it;
+  a value that names anything else is an error that leaves what it named
+  open and untouched. The bytes stay in the system's memory: on Unix in a
+  pipe whose writing end is closed before the restart, of which the value
+  names only the descriptor. They are never in a file, an argument or the
+  value itself. On Windows every call fails as unsupported until the web
+  monitor restarts there (#1438). Tests: `tests/memo_unix.rs` and the unit
+  tests of each platform file.
 - `loopback::Loopback` is one of the machine's two loopback addresses, for
   the web monitor (#1325). `Loopback::listen(port)` binds and listens there,
   on exactly that port, as `link_socket` binds: exclusively on Windows. A

@@ -53,6 +53,45 @@ fn watching(title: &str) -> String {
     )
 }
 
+/// A kept session titled `title`, reporting Running, that prints
+/// whatever `$HOME/<title>.copy` holds, then removes it, until
+/// `$HOME/finish` exists. The title is session text, which the blanket
+/// check of a web monitor scenario looks for.
+pub fn copying(package: &Package, title: &str) -> String {
+    climon2_test_term::blanket::web::session_text(title);
+    let script = format!(
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
+         until [ -e \"$HOME/finish\" ]; do \
+         if [ -e \"$HOME/{title}.copy\" ]; then cat \"$HOME/{title}.copy\"; \
+         rm \"$HOME/{title}.copy\"; fi; sleep 0.05; done"
+    );
+    kept(package, &script)
+}
+
+/// Waits until the [`copying`] session has printed what `pending` gave it.
+pub fn printed(pending: &Path) {
+    climon2_test_term::give_up::wait_for("the session to print", || {
+        (!pending.exists()).then_some(())
+    });
+}
+
+/// Has the [`copying`] session `title` print `bytes`, once it has printed
+/// what it was given before.
+pub fn print(package: &Package, title: &str, bytes: &[u8]) {
+    let home = package.isolation.home();
+    let pending = home.join(format!("{title}.copy"));
+    printed(&pending);
+    let staged = home.join(format!("{title}.copy.new"));
+    fs::write(&staged, bytes).unwrap();
+    fs::rename(staged, pending).unwrap();
+}
+
+/// An OSC 52 write of `text` to the clipboard, ended by ST.
+pub fn osc52(text: &[u8]) -> Vec<u8> {
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, text);
+    format!("\x1b]52;c;{encoded}\x1b\\").into_bytes()
+}
+
 /// As [`watched`], but an ordinary session, started attached in a
 /// terminal of its own, which then detaches: it runs with no client, and
 /// would end if a client that was its last participant went without

@@ -6,14 +6,19 @@
 //! monitor's clock at most, so that no browser holds up the stop. Nobody
 //! is admitted any more, no command is answered, and a further signal is
 //! not looked at: the stop is under way.
+//!
+//! A web monitor that restarts in place for an upgrade (#1415; resolution
+//! #238, item 9) ends its loop the same way: it says that it restarts, so
+//! that the library's thread gives every session up first, and closes its
+//! web views with 4001.
 use super::{Hall, TICK};
-use crate::clock::Clock;
+use crate::clock::{Clock, Now};
 use climon2_platform::waiting;
 use std::{io, iter, time::Duration};
 
 /// How long the web views of a web monitor that stops have, all together,
 /// to answer their close. It is no setting.
-pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 
 /// Ends what the loop does in `hall`, by `clock`. The last use of each
 /// browser that is connected is saved, as when its last web view leaves.
@@ -21,6 +26,21 @@ pub(super) fn stop(hall: &mut Hall<'_>, clock: &mut dyn Clock) -> io::Result<()>
     hall.board.lines().stops();
     let now = clock.now();
     hall.views.stop(now.monotonic);
+    answered(hall, clock, now)
+}
+
+/// Ends what the loop does in `hall`, by `clock`, for a web monitor that
+/// restarts in place: as [`stop`] does, with 4001 for its web views.
+pub(super) fn restart(hall: &mut Hall<'_>, clock: &mut dyn Clock) -> io::Result<()> {
+    hall.board.lines().restarts();
+    let now = clock.now();
+    hall.views.restart(now.monotonic);
+    answered(hall, clock, now)
+}
+
+/// Stays for the web views of `hall`, which were closed at `now`, to take
+/// the close. The last use of each browser that is connected is saved.
+fn answered(hall: &mut Hall<'_>, clock: &mut dyn Clock, now: Now) -> io::Result<()> {
     hall.uses.turn(iter::empty(), now);
     let until = now.monotonic + ANSWER_WITHIN;
     while hall.views.len() > 0 && clock.now().monotonic < until {
@@ -51,7 +71,6 @@ mod tests {
     use super::{super::tests::Place, *};
     use crate::{
         browsers::{self, Paired},
-        clock::Now,
         signin::tests::{HERE, paired_at},
         socket::{
             Socket,
@@ -143,10 +162,38 @@ mod tests {
             assert!(!hall.board.lines().stopping());
             stop(hall, &mut clock).unwrap();
             assert!(hall.board.lines().stopping());
+            assert!(!hall.board.lines().restarting(), "a stop is no restart");
             assert_eq!(clock.ended, 2, "a turn at each time before the bound");
             assert_eq!(hall.views.len(), 1);
             hall.views = Default::default();
             assert_eq!(rest(&silent), closing(4002));
+        });
+    }
+
+    /// WLIFE-03 (PS9, L24): a web monitor that restarts in place says so,
+    /// closes its web views with 4001 and stays for them as a stop does:
+    /// until 2 seconds after, and not a millisecond longer. The last use
+    /// of its browser is saved.
+    #[test]
+    fn wlife_03_a_restart_closes_with_4001_and_stays_2_seconds_at_most() {
+        const MILLI: Duration = Duration::from_millis(1);
+        let began = Duration::from_secs(60);
+        let until = began + Duration::from_secs(2);
+        let phone = paired_at(HERE, "Phone");
+        in_hall(&phone, |hall, folder| {
+            let silent = signed_in(hall, phone.clone());
+            hall.uses.turn(hall.views.paired(), at(Duration::ZERO));
+            hall.uses.turn(hall.views.paired(), at(began));
+            let mut clock = Readings::of(&[began, began, until - MILLI, until]);
+            assert!(!hall.board.lines().restarting());
+            restart(hall, &mut clock).unwrap();
+            assert!(hall.board.lines().restarting());
+            assert!(hall.board.lines().stopping());
+            assert_eq!(clock.ended, 2, "a turn at each time before the bound");
+            hall.views = Default::default();
+            assert_eq!(rest(&silent), closing(4001));
+            let used = browsers::read(folder).unwrap()[0].last_used();
+            assert_eq!(used, THEN.as_secs() + 60);
         });
     }
 

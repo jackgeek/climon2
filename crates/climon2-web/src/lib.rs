@@ -27,6 +27,7 @@
 //! (`climon2_platform::loopback::served`), until
 //! [#1433](https://github.com/jackgeek/climon2/issues/1433).
 
+mod access;
 mod annotating;
 mod answers;
 mod asked;
@@ -35,6 +36,8 @@ mod browsers;
 mod clock;
 mod code;
 mod control;
+mod copy;
+mod deleting;
 mod described;
 mod edit;
 mod filter;
@@ -44,6 +47,7 @@ mod holder;
 mod json;
 mod key;
 mod library;
+mod limits;
 mod list;
 mod listen;
 mod listing;
@@ -61,7 +65,9 @@ mod push;
 mod question;
 mod records;
 mod refused;
+mod remembered;
 mod request;
+mod restart;
 mod revoke;
 mod revoke_all;
 mod run;
@@ -72,10 +78,12 @@ mod setup;
 mod showing;
 mod signin;
 mod site;
+mod snapshot;
 mod socket;
 mod standing;
 mod start;
 mod state;
+mod status;
 mod supplied;
 mod telling;
 mod terminal;

@@ -15,49 +15,11 @@
 #[allow(dead_code)]
 mod support;
 
-use base64::Engine;
 use climon2_test_term::{Terminal, give_up};
-use std::{fs, path::Path};
 use support::{
-    Package,
     pair::{hub_monitor, leave, lists},
     remote::*,
 };
-
-/// A kept session titled `title`, reporting Running, that prints
-/// whatever `$HOME/<title>.copy` holds, then removes it, until
-/// `$HOME/finish` exists.
-fn copying(package: &Package, title: &str) -> String {
-    let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
-         until [ -e \"$HOME/finish\" ]; do \
-         if [ -e \"$HOME/{title}.copy\" ]; then cat \"$HOME/{title}.copy\"; \
-         rm \"$HOME/{title}.copy\"; fi; sleep 0.05; done"
-    );
-    kept(package, &script)
-}
-
-/// Waits until the [`copying`] session has printed what `pending` gave it.
-fn printed(pending: &Path) {
-    give_up::wait_for("the session to print", || (!pending.exists()).then_some(()));
-}
-
-/// Has the [`copying`] session `title` print `bytes`, once it has printed
-/// what it was given before.
-fn print(package: &Package, title: &str, bytes: &[u8]) {
-    let home = package.isolation.home();
-    let pending = home.join(format!("{title}.copy"));
-    printed(&pending);
-    let staged = home.join(format!("{title}.copy.new"));
-    fs::write(&staged, bytes).unwrap();
-    fs::rename(staged, pending).unwrap();
-}
-
-/// An OSC 52 write of `text` to the clipboard, ended by ST.
-fn osc52(text: &[u8]) -> Vec<u8> {
-    let encoded = base64::engine::general_purpose::STANDARD.encode(text);
-    format!("\x1b]52;c;{encoded}\x1b\\").into_bytes()
-}
 
 /// The clipboard stores the host was asked for, in order.
 fn stores(terminal: &Terminal) -> Vec<String> {

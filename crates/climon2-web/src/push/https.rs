@@ -43,7 +43,7 @@ use ureq::{
 /// How long one send may take, from looking up the push host to the end
 /// of its answer's headers. It is the give-up on a network that does not
 /// answer: a release constant, which no setting and no test hook changes.
-const LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const LIMIT: Duration = Duration::from_secs(10);
 
 /// The most bytes of an answer's first line and headers that are read.
 const ANSWER_MOST: usize = 8 * 1024;

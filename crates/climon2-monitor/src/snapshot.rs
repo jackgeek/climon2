@@ -19,7 +19,8 @@ use std::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Line {
     /// Each character with its combining marks, a wide character once,
-    /// trailing blanks trimmed.
+    /// trailing blanks trimmed. Where it [`wraps`](Self::wraps) they are
+    /// kept: they lie between its text and what follows on the next row.
     pub text: Box<str>,
     /// The row's text goes on past its last column onto the next row.
     pub wraps: bool,
@@ -28,7 +29,7 @@ pub struct Line {
 impl Line {
     fn of(row: Row<'_>) -> Self {
         Self {
-            text: row.text().into_boxed_str(),
+            text: row.running_text().into_boxed_str(),
             wraps: row.wraps(),
         }
     }
@@ -64,6 +65,18 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// A snapshot of `lines` that no monitor took, for a consumer's tests.
+    #[cfg(feature = "test-hooks")]
+    pub fn holding(lines: Vec<Line>, left_out: bool) -> Self {
+        let bytes = lines.iter().map(Line::bytes).sum();
+        Self {
+            lines,
+            left_out,
+            bytes,
+            held: Held(Arc::new(bytes.into())),
+        }
+    }
+
     /// The rows, top first: the history kept, oldest first, then the
     /// screen's rows. On the alternate screen, its rows alone.
     pub fn lines(&self) -> &[Line] {
@@ -260,6 +273,17 @@ mod tests {
                 all
             ))
         );
+    }
+
+    /// A row that wraps after a blank keeps it, so that the text that goes
+    /// on over two rows is whole: `one`, a blank and `two` are no `onetwo`.
+    /// The column that a wide character had no room in is no blank.
+    #[test]
+    fn a_row_that_wraps_keeps_the_blank_before_the_next() {
+        let taken = |bytes| taken(&fed(100, bytes), ROOMY, ROOMY).unwrap().0;
+        assert_eq!(taken("one two"), [line("one ", true), line("two", false)]);
+        let wide = [line("one", true), line("\u{4e2d}", false)];
+        assert_eq!(taken("one\u{4e2d}"), wide);
     }
 
     /// On the alternate screen, its rows alone: the normal screen's
