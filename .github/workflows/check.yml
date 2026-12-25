@@ -105,12 +105,9 @@ permissions:
 # macOS's platform tier, when what it changed affects macOS, and no Linux or
 # Windows job: the pull request ran those. No newer push cancels such a run
 # (the concurrency group below), so each merge's result is kept;
-# tools/agents/feature-macos.sh reports a failed one to the coordinator. A
-# pull request into one of the TUI look feature's ticket branches runs no
-# macOS and no Windows job, whatever it changes. The platforms job asks
-# tools/check-platforms.sh, which names the branches
-# (docs/for-humans/quality-runners.md, "Feature branches" and "The TUI look
-# feature's branches").
+# tools/agents/feature-macos.sh reports a failed one to the coordinator. The
+# platforms job asks tools/check-platforms.sh, which holds these rules
+# (docs/for-humans/quality-runners.md, "Feature branches").
 #
 # While Windows support is being built, the Windows Quality job (CRAP and
 # mutation) runs, when the change affects Windows, only when the repository
