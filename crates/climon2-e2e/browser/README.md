@@ -36,7 +36,7 @@ how to write one.
 | `memory.ts` | What a page still holds: all the text of its document, hidden or not, and in Chromium what the memory of its script holds after a garbage collection. |
 | `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |
 | `resizing.ts` | That a session is given one new size for a change of its room, and none without one. |
-| `full-screen.ts` | Full screen as each browser of Playwright's has it: the size of the screen, and the browser's own way out. |
+| `full-screen.ts` | Full screen as each browser of Playwright's has it: the size of the screen, the browser's own way out, and what it answered where it refuses. |
 | `phone.ts` | A phone, as far as Chromium can be one: a finger, a touch device, and the room that an on-screen keyboard leaves. |
 | `widths.ts` | The characters that the page and the monitor library's model give another number of cells. |
 | `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |

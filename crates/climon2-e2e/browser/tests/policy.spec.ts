@@ -12,6 +12,7 @@
 import type { Page } from "@playwright/test";
 import type { Used } from "../blanket";
 import { choose, shows } from "../drawn";
+import { asks } from "../full-screen";
 import { type Clocks, expect, test } from "../harness";
 import { cards, dialog, settings, starts } from "../paired";
 import { pair } from "../pairing";
@@ -122,7 +123,7 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
     name: "the page fills the screen and leaves it again",
     async use(page) {
       const button = page.locator("#full-screen");
-      await button.click();
+      await asks(page, () => button.click());
       await expect(button).toHaveAttribute("aria-pressed", "true");
       await button.click();
       await expect(button).toHaveAttribute("aria-pressed", "false");

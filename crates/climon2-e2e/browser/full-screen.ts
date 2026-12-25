@@ -39,6 +39,37 @@ export function full(page: Page): Promise<boolean> {
   return page.evaluate(() => document.fullscreenElement === document.documentElement);
 }
 
+/**
+ * Does `act`, which has `page` ask for full screen, and waits until its
+ * document fills the screen. Where it does not, the failure says what the
+ * browser answered: the page itself says nothing of a refusal.
+ */
+export async function asks(page: Page, act: () => Promise<unknown>): Promise<void> {
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    const real = root.requestFullscreen;
+    const says = (answer: string) => {
+      root.dataset.fullScreen = answer;
+    };
+    says("not asked");
+    root.requestFullscreen = async (options) => {
+      const was = `with the focus: ${document.hasFocus()}, by the user: ${navigator.userActivation?.isActive}`;
+      says(`asked ${was}, and not answered`);
+      try {
+        await real.call(root, options);
+        says("given");
+      } catch (error) {
+        says(`asked ${was}, and refused: ${error}`);
+        throw error;
+      }
+    };
+  });
+  await act();
+  await expect
+    .poll(() => page.evaluate(() => (document.fullscreenElement ? "full" : document.documentElement.dataset.fullScreen)))
+    .toBe("full");
+}
+
 /** Does `act`, which has `page` enter full screen, and gives it the room of the screen. */
 export async function enters(page: Page, act: () => Promise<unknown>): Promise<void> {
   await act();
