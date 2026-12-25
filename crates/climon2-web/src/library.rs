@@ -255,6 +255,17 @@ impl Seen {
     }
 }
 
+/// How a session in `state` stands that did not end and is not known to need
+/// attention.
+fn quiet(state: SessionState) -> Standing {
+    match state {
+        SessionState::Acknowledged | SessionState::Running | SessionState::Idle => {
+            Standing::Unremarkable
+        }
+        _ => Standing::Unreached,
+    }
+}
+
 impl Listed {
     /// It as notifications are told of it (resolution #927, items 8 and
     /// 11): how it stands, and its label as a toast about it has it, after
@@ -266,10 +277,7 @@ impl Listed {
             SessionState::Succeeded => Standing::Succeeded,
             SessionState::FailedExit | SessionState::FailedSignal => Standing::Failed,
             _ if detail.needs_attention => Standing::NeedsAttention,
-            SessionState::Acknowledged | SessionState::Running | SessionState::Idle => {
-                Standing::Unremarkable
-            }
-            _ => Standing::Unreached,
+            state => quiet(state),
         };
         // The library's own text of a row is its status, a space and
         // that label.
