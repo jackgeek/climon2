@@ -31,7 +31,7 @@ use climon2_test_term::{
 };
 use nix::sys::signal::Signal;
 use serde_json::Value;
-use std::{fs, io::Write, net::TcpStream};
+use std::{cell::Cell, fs, io::Write, net::TcpStream};
 use support::{
     Package, detach,
     forker::Forker,
@@ -488,11 +488,17 @@ fn wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port
     let printed = printed(web);
     let waited = |line: &&String| line.contains("not restarting");
     assert_eq!(printed.iter().filter(waited).count(), 0, "{printed:?}");
+    // Any program may take the port once it is let go, so the file names one
+    // after another until a start has it.
     drop(held);
     let command = c2(&package, &["web", FLAGS[0], FLAGS[1]]);
-    let web = WebMonitor::start(&package.isolation, &command)
-        .unwrap_or_else(|refused| panic!("c2 web did not start by hand: {refused:?}"));
-    assert_eq!(web.port(), other, "a start by hand uses the new port");
+    let named = Cell::new(other);
+    let web = WebMonitor::start_on_free_port(&package.isolation, &command, |port| {
+        named.set(port);
+        config(port, &after)
+    })
+    .unwrap_or_else(|refused| panic!("c2 web did not start by hand: {refused:?}"));
+    assert_eq!(web.port(), named.get(), "a start by hand uses the new port");
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     ends(&package);
 }
