@@ -272,9 +272,10 @@ fn wclip_02_a_late_web_view_a_link_gap_and_a_copy_too_large_for_its_session() {
 
     let before = "made before the late one came: sloe-3310";
     copies(&relay.package, "Gamma", before.as_bytes());
-    let said = format!("Gamma on laptop: copied {} B", before.len());
+    let said = format!("Gamma: copied {} B", before.len());
     early.is_shown_toast(&said);
     assert_eq!(early.toast["kind"], "copy");
+    assert_eq!(early.toast["machine"], "laptop");
     assert_eq!(early.toast["session"], gamma.as_str());
     early.answers_toast("toast_dismissed");
     early.is_shown_no_toast();
@@ -309,9 +310,10 @@ fn wclip_02_a_late_web_view_a_link_gap_and_a_copy_too_large_for_its_session() {
     assert_eq!(fetches(&mut early, ids, &gamma).1["error"], unreachable);
     assert_eq!(early.parts, [] as [Value; 0]);
     relay.start_again();
-    let said = format!("Gamma on laptop: copied {} B", during.len());
+    let said = format!("Gamma: copied {} B", during.len());
     for page in [&mut early, &mut late] {
         page.is_shown_toast(&said);
+        assert_eq!(page.toast["machine"], "laptop");
         page.lists(
             &gamma,
             "copy",
