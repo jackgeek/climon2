@@ -212,7 +212,7 @@ fn wpush_07_a_pairing_that_ends_takes_its_subscription_with_it() {
     }
     let titles = ["Amber-heron-11", "Beryl-otter-22"];
     let [amber, beryl] = titles;
-    let mut scene = Scene::new(&titles, &["phone", "tablet", "laptop", "desk"]);
+    let mut scene = Scene::staged(&titles, &["phone", "tablet", "laptop", "desk"]);
     let keys: Vec<String> = scene
         .devices
         .iter()
@@ -275,7 +275,7 @@ fn wcmd_04_another_browsers_notifications_are_turned_off_and_never_on() {
         return;
     }
     let amber = "Amber-heron-11";
-    let mut scene = Scene::new(&[amber], &["phone", "desk"]);
+    let mut scene = Scene::staged(&[amber], &["phone", "desk"]);
     let [phone, desk] = [0, 1].map(|at| scene.devices[at].browser.key_text());
     stands(&scene.hub, &[("phone", "on"), ("desk", "on")]);
 
@@ -377,7 +377,7 @@ fn wpush_07_a_pairing_that_ends_while_nothing_runs_leaves_no_subscription() {
         return;
     }
     let amber = "Amber-heron-11";
-    let scene = Scene::new(&[amber], &["phone", "tablet", "laptop"]);
+    let scene = Scene::staged(&[amber], &["phone", "tablet", "laptop"]);
     let keys: Vec<String> = scene
         .devices
         .iter()
@@ -434,7 +434,7 @@ fn wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends() {
     }
     let titles = ["Amber-heron-11", "Beryl-otter-22"];
     let [amber, beryl] = titles;
-    let mut scene = Scene::new(&titles, &["phone", "desk"]);
+    let mut scene = Scene::staged(&titles, &["phone", "desk"]);
     // Nobody is connected from here on.
     let mut devices = std::mem::take(&mut scene.devices).into_iter();
     let [phone, desk] = [(); 2].map(|()| {
@@ -509,7 +509,7 @@ fn wpush_08_a_completed_pairing_is_told_to_the_other_browsers() {
     }
     let amber = "Amber-heron-11";
     // `pairs` holds that each pairing is told to every browser before it.
-    let mut scene = Scene::new(&[amber], &["phone", "tablet"]);
+    let mut scene = Scene::staged(&[amber], &["phone", "tablet"]);
     // One that has notifications off is told nothing.
     let id = scene.device("tablet").browser.browser_id();
     printed(&web(&scene.hub, &["edit", "--notifications", "off", &id]));
@@ -651,7 +651,7 @@ fn wpush_06_a_renewal_gets_no_test_notification_and_a_press_does() {
     let titles = ["Amber-heron-11", "Beryl-otter-22", "Coral-finch-33"];
     let [amber, beryl, coral] = titles;
     // The pairing turns them on as a press does: the test notification.
-    let mut scene = Scene::new(&titles, &["phone"]);
+    let mut scene = Scene::staged(&titles, &["phone"]);
 
     // Gone, and made again by the page.
     scene.service.answer_with(410);

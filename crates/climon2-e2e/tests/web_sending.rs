@@ -59,7 +59,7 @@ fn wpush_05_five_notifications_a_minute_then_one_that_says_more_occurred() {
         "Hazel-stoat-88",
     ];
     let [amber, beryl, coral, dune, ember, fjord, garnet, hazel] = titles;
-    let mut scene = Scene::new(&titles, &["phone"]);
+    let mut scene = Scene::staged(&titles, &["phone"]);
     for title in [amber, beryl, coral, dune, ember] {
         scene.raises(title);
         scene.sent(&["phone"], (title, ATTENTION));
@@ -124,7 +124,7 @@ fn wpush_05_attention_is_not_repeated_until_the_session_was_viewed() {
     blanket::web::session_text(title);
     let (hub, mut relay) = linked(&["laptop"]);
     steered(&relay.package, "remote", title, &[]);
-    let mut scene = Scene::on(hub, &[], &["phone", "tablet"]);
+    let mut scene = Scene::staged_on(hub, &[], &["phone", "tablet"]);
     let both = ["phone", "tablet"];
     let label = format!("laptop: {title}");
     scene.devices[0].view.sees(title, "running");
@@ -171,7 +171,7 @@ fn wpush_06_a_send_is_tried_again_only_when_the_push_service_is_out_of_reach_or_
         "Fjord-raven-66",
     ];
     let [amber, beryl, coral, dune, ember, fjord] = titles;
-    let mut scene = Scene::new(&titles, &["phone"]);
+    let mut scene = Scene::staged(&titles, &["phone"]);
     let tested = "kind=\"test\" result=\"accepted\"";
     assert_eq!(scene.records(1), [tested]);
 
@@ -268,7 +268,7 @@ fn wpush_06_at_most_four_sends_run_at_once_and_one_that_hangs_holds_up_no_other_
         "device-0", "device-1", "device-2", "device-3", "device-4", "device-5", "device-6",
         "device-7", "device-8", "device-9",
     ];
-    let mut scene = Scene::new(&[amber, beryl, coral], &names);
+    let mut scene = Scene::staged(&[amber, beryl, coral], &names);
     assert_eq!(scene.records(10).len(), 10);
     assert_eq!(scene.service.most_at_once(), 1);
 

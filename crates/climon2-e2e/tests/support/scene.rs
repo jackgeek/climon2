@@ -54,12 +54,12 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn new(titles: &[&str], names: &[&str]) -> Self {
-        Self::on(Package::new(), titles, names)
+    pub fn staged(titles: &[&str], names: &[&str]) -> Self {
+        Self::staged_on(Package::new(), titles, names)
     }
 
     /// On `hub`'s machine, with a session for each of `titles`.
-    pub fn on(hub: Package, titles: &[&str], names: &[&str]) -> Self {
+    pub fn staged_on(hub: Package, titles: &[&str], names: &[&str]) -> Self {
         for title in titles {
             blanket::web::session_text(title);
             steered(&hub, title, title, &[]);
