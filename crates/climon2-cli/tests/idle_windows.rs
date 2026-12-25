@@ -227,6 +227,13 @@ impl Quiet {
     /// Ends the command. The daemon hears of it though its clocks stand
     /// still, and ends the session with the command's status in its log.
     fn ends(&self) {
+        // The drain and the final flush run on the timers clock.
+        self.ends_at(3_600_000);
+    }
+
+    /// As [`ends`](Self::ends), with the timers clock moved to `millis` once
+    /// the daemon heard of the command's end.
+    fn ends_at(&self, millis: u64) {
         self.tell("end");
         let line = format!("status=\"{STATUS:#010x}\"");
         let heard = give_up::poll_for(|| self.home.logs().contains(&line).then_some(()));
@@ -297,8 +304,9 @@ fn a_command_that_left_its_console_leaves_its_daemon_asleep_until_it_ends() {
 /// writes to a connection the daemon closed, so the daemon closes it only
 /// after the client did. The timers clock moves far enough to end the drain
 /// of the command's output, and stands 1 ms short of the second the daemon
-/// then waits at most, whenever that began. This is the order in which `c2 exec` lost the status of
-/// a command that ended just as its client became ready.
+/// then waits at most, whenever that began. This is the order in which
+/// `c2 exec` lost the status of a command that ended just as its client
+/// became ready.
 #[test]
 fn a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result() {
     if archive() || rerun_outside() {
