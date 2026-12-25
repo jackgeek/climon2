@@ -642,7 +642,8 @@ in place, on macOS and Linux
 ([#1415](https://github.com/jackgeek/climon2/issues/1415)). It looks at the
 installation's `current` every 500 milliseconds of its clock, at the end of
 a turn, and restarts at once when that names another version. Nothing holds
-the restart back.
+the restart back but [settings that a start would
+refuse](#which-settings-the-restarted-web-monitor-has).
 
 What it promises:
 
@@ -656,6 +657,7 @@ What it promises:
 - The home stays locked, so a second `c2 web` is refused at every moment.
 - Every web view is closed with 4001
   ([close codes](../../docs/for-humans/protocol/web-view/README.md#close-codes)),
+  or with 4004 when its public address is not served after the restart,
   and has the 2 seconds of a [stop](#stopping) to answer.
 - What the web views had given is handed over as at a stop.
 - Every session that the web monitor controls is then yielded at once, also
@@ -695,15 +697,59 @@ Limits:
   not retaken by itself.
 - A web monitor that is stopped or killed passes nothing. After a start by
   hand, a page that comes back shows the take control screen.
-- The settings are read again without a check before the restart, and a
-  changed `web.port` is not used
-  ([#1416](https://github.com/jackgeek/climon2/issues/1416)).
 - The page does not yet come back to its session by itself after the reload
   that follows ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
 - On Windows the web monitor does not run yet, and its restart there is
   [#1438](https://github.com/jackgeek/climon2/issues/1438).
 
-In `src/`: `restart.rs` (the command, what is passed and taken),
+#### Which settings the restarted web monitor has
+
+Built in [#1416](https://github.com/jackgeek/climon2/issues/1416).
+
+- The new web monitor reads `config.toml` again, with the flags that `c2 web`
+  was given over it. `web.port` is the exception: the open port is kept, and
+  a changed one waits for a start by hand.
+- Before it restarts, the old web monitor checks what `config.toml` says as
+  its own start does (`start::Given::ready`): every table, the limits, the
+  transport that is named and the runtime directory. While a start would be
+  refused it does not restart. It goes on as it is, with the settings it has,
+  and nothing changes for its web views.
+- The terminal and the log say why once: `not restarting into climon2
+  <version> yet: ` and then the words with which a start is refused, which
+  name the file or the setting. They say it again only when something else is
+  wrong or another version is installed.
+- It reads the file again every 500 milliseconds of its clock, as it looks at
+  `current`, and only while another version waits. Once the file is valid it
+  restarts at the next look. If the version that runs becomes the current one
+  again, nothing waits any more.
+- A public address that the new settings no longer give is not served after
+  the restart. The web views there are closed with 4004, a request there gets
+  the 421, and `state.json`, `c2 web status` and `c2 web pair` no longer name
+  it. A browser that was paired there stays paired.
+- The web monitor does not read `keybindings.toml` yet. A damaged one never
+  refuses a start of a monitor, so it holds no restart back.
+
+Limits:
+
+- The old web monitor judges by the rules of its own version.
+  [ADR 0022](../../docs/adr/0022-config-toml-compatibility.md) keeps the
+  rules of two versions alike but for a few cases. If the new version refuses
+  a file that the old one accepts, for a rule between limits that it adds,
+  the restart is made, the new version says why it does not start, and the
+  web monitor has ended. If the old version refuses a file that the new one
+  would accept, for a value that only the new one allows, the web monitor
+  goes on and says so until the user starts it again by hand.
+- A file that is made invalid in the moment between the check and the new web
+  monitor's start, 2 seconds and the leaving of the sessions at most, stops
+  the new one.
+- What a transport reports after the restart is not known before it. The web
+  views at the addresses it reported are closed with 4001 while the settings
+  still name that transport, and with 4004 when they do not.
+- Only the terminal and the log say that a restart waits. `c2 web status` and
+  the web views do not.
+
+In `src/`: `upgrade.rs` (when it restarts, and why not yet),
+`restart.rs` (the command, what is passed and taken),
 `remembered.rs` (the control periods as a memo holds them),
 `library/restarting.rs` (giving the sessions up, and recalling),
 `start.rs` and `listen.rs` (taking what is handed over),
@@ -3883,7 +3929,7 @@ The licences of the packages, the font and the icons are in
   the test loses and mends, `crates/climon2-e2e/tests/support/between.rs`),
   `crates/climon2-e2e/tests/web_delete.rs` (WSEL-11),
   `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
-  `crates/climon2-e2e/tests/web_restart.rs` (WLIFE-03),
+  `crates/climon2-e2e/tests/web_restart.rs` (WLIFE-03 to WLIFE-05),
   `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
   WANN-11, the last with a session daemon stand-in,
   `crates/climon2-e2e/tests/support/session_daemon.rs`),
@@ -4602,6 +4648,9 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-03 Web: a new version is installed while web views show a kept session, another kept one and an ordinary one, and one shows none: the same process runs the new version's web monitor with its flags, on the same port, which answers a connection made meanwhile; a second `c2 web` is refused during and after; every web view is closed with 4001; every session is yielded at once; a page that is back by itself and one reloaded by hand have their session without a request, and one whose session a terminal controlled meanwhile shows the take control screen; the pairings are as they were, nothing more is in the `web` folder, the log has one restart record and two starts, and the terminal names the version once | `wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views` (`climon2-e2e/tests/web_restart.rs`) |
 | WLIFE-03 Web, with nobody connected: the same, a session that a terminal controls stays the terminal's, a browser paired before signs in and controls a session it chooses, and a later look restarts nothing | `wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connected` (`climon2-e2e/tests/web_restart.rs`) |
 | WLIFE-03 (supplement, #1415), in the crate: a due restart ends the loop after its turn and is recorded once; every web view is closed with 4001 within the 2 seconds of a stop; the library's thread parts every holder and says what its monitor remembers, and a recalled period waits until its session is listed; the web monitor gives up its listeners and its lock with the state file gone; the restart's command has the same flags and passes the periods outside its arguments and environment; a memo that holds anything else is nothing remembered, what does not fit is left out and nothing stale is passed on; a start takes the listeners and the lock that it is handed, serves on their port and writes its files anew, and refuses what does not listen on loopback at one port | `wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn` (`src/serve.rs`), `wlife_03_an_upgrade_restart_is_one_record_and_one_line_that_name_the_version` (`src/records.rs`), `wlife_03_every_web_view_is_closed_with_4001` (`src/views/stopping.rs`), `wlife_03_a_restart_closes_with_4001_and_stays_2_seconds_at_most` (`src/serve/stopping.rs`), `wlife_03_a_web_monitor_that_restarts_stops_too` (`src/showing/stopping.rs`), `wlife_03_every_holder_parts_and_what_is_remembered_is_said`, `wlife_03_a_period_is_recalled_once_its_session_is_listed` (`src/library/restarting.rs`), `wlife_03_a_library_that_restarts_says_what_its_monitor_remembers` (`src/library.rs`), `wlife_03_a_web_monitor_that_restarts_gives_up_its_sockets_and_its_lock` (`src/run.rs`), `wlife_03_the_restart_runs_web_with_the_same_arguments_and_passes_what_is_remembered`, `wlife_03_a_memo_that_holds_anything_else_is_nothing_remembered`, `wlife_03_what_does_not_fit_is_left_out_and_nothing_stale_is_passed_on`, `wlife_03_a_restart_that_fails_says_why` (`src/restart.rs`), `wlife_03_a_start_takes_the_listeners_and_the_lock_it_is_handed`, `wlife_03_a_start_that_cannot_take_what_it_is_handed_is_refused` (`src/start.rs`), `handed_listeners_are_on_loopback_at_one_port_or_refused` (`src/listen.rs`) |
+| WLIFE-04 Web: `config.toml` is changed under a web monitor that was started with `--transport none`, then a new version is installed: the restarted one has the new settings with the flag over them, which the file's transport would otherwise refuse, and the port it had; a web view at a public address that the file lists no longer is closed with 4004 and the others with 4001, a request there gets the 421, and the state file, `c2 web status` and `c2 web pair` do not offer it; the pairings are as they were; a damaged `keybindings.toml` holds nothing back; a start by hand uses the new port | `wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port_it_had` (`climon2-e2e/tests/web_restart.rs`) |
+| WLIFE-05 Web: a new version is installed while `config.toml` has a setting out of its range: the old web monitor prints and records it once over several looks, its web view keeps its session and types in it, and a browser signs in; an unfinished edit is said as well; once the file is valid the web view is closed with 4001 and the web monitor restarts, with the corrected settings and the address of its flag still over them | `wlife_05_an_invalid_file_holds_the_restart_back_until_it_is_valid` (`climon2-e2e/tests/web_restart.rs`) |
+| WLIFE-04 and WLIFE-05 (supplement, #1416), in the crate: valid settings hold nothing back and are read only once another version is current; invalid ones hold the restart back without end, are read every 500 milliseconds to the millisecond and said once each; a version that is taken back is forgotten; the settings are judged with the words of a start, with the flags over them, and a transport's addresses stay while it is named; one record and one line; the web views at an address that goes get 4004 | `wlife_05_valid_settings_hold_nothing_back`, `wlife_05_settings_that_a_start_refuses_hold_the_restart_back`, `wlife_05_a_version_that_was_taken_back_is_forgotten` (`src/upgrade.rs`), `wlife_05_the_next_start_is_judged_as_a_start_is`, `wlife_05_an_unsafe_runtime_directory_refuses_the_next_start_too` (`src/start.rs`), `wlife_05_a_restart_that_waits_is_one_record_and_one_line_that_say_why` (`src/records.rs`), `wlife_04_a_restart_closes_the_web_views_at_an_address_that_goes_with_4004` (`src/serve/stopping.rs`), `wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn` (`src/serve.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WCMD-08 Web, `c2 exec`'s part: a mistake in the `web` table stops `c2 exec` with 125 and the registry's message, and no session starts | `wcmd_08_a_mistake_in_the_web_table_stops_c2_exec_too` (`climon2-e2e/tests/web.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |

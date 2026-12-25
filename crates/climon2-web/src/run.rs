@@ -16,7 +16,9 @@ use crate::{
     start::{self, Given, Serving},
     status,
     terminal::Lines,
-    transport, visitors,
+    transport,
+    upgrade::Upgrade,
+    visitors,
 };
 use climon2_core::{
     cli::Usage,
@@ -144,7 +146,8 @@ type Sockets = (Vec<TcpListener>, Held);
 impl Begun<'_> {
     /// Starts the web monitor of the home `home`, says so, and serves until
     /// a signal stops it, which it returns. A new version that is
-    /// installed is restarted into at once: nothing holds that back.
+    /// installed is restarted into at once: nothing holds that back but
+    /// settings that would refuse the start (`upgrade`).
     fn serve(
         &self,
         home: &Path,
@@ -164,13 +167,16 @@ impl Begun<'_> {
         };
         let serving = start::start(home, &listen, self.started.wall, &given)?;
         records.started(self.started, &serving)?;
-        let mut watch = Watch::watching(Some(&executables), Duration::ZERO);
+        // Settings that stay invalid hold a restart back without end.
+        let watch = Watch::watching(Some(&executables), Duration::MAX);
+        let reported = serving.reported().to_vec();
+        let mut upgrade = Upgrade::new(watch, || given.serves_next(home, &reported));
         let serve = |doors: Doors<'_>| {
             // What the start says of notifications is said before the
             // first turn, so that a stop cannot come before it.
             records.notifications(self.started, &doors.notifications.lines());
             let stopped = || self.signals.termination_signal();
-            let due = |now: Now| watch.due(now.monotonic, false);
+            let due = |now: Now| upgrade.turn(now.monotonic);
             serve::until_ended(doors, clock, records, stopped, due)
         };
         let monitor = monitor(home, executables, recalled);

@@ -509,6 +509,19 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
 - **Your settings.** It reads `config.toml` once, when it starts, and checks
   every table. A mistake anywhere stops it with 125 and the message that
   [`c2 config`](#a-file-with-mistakes) shows for it.
+- **When you install a new version**, a running web monitor restarts into it
+  by itself, in the same terminal and with the same flags. It reads
+  `config.toml` again then, but keeps the port it has: a changed `web.port`
+  waits until you start `c2 web` yourself. If the file has a mistake at that
+  moment, the web monitor does not restart. It says what is wrong, keeps
+  serving with the settings it has, and restarts once the file is correct:
+
+  ```text
+  2026-12-25 09:12:44 c2 web: not restarting into climon2 1.5.0 yet: config.toml is invalid: web.pairing_days must be an integer from 1 to 365. The web monitor keeps serving as it is, and restarts once that is corrected.
+  ```
+
+  A mistake that only the new version finds stops the web monitor. Its
+  terminal says why.
 - **What it keeps.** A folder named `web` in the climon2 home, which only
   your user can read. It holds a lock file and, while a web monitor runs,
   `state.json`: the web monitor's process ID, its port, the public

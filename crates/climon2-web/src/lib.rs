@@ -88,6 +88,7 @@ mod telling;
 mod terminal;
 mod transport;
 mod typed;
+mod upgrade;
 mod uses;
 mod views;
 mod visitors;

@@ -684,7 +684,8 @@ The monitor and the other commands ignore it.
 ## The web monitor: `web`
 
 The [web monitor](../../../GLOSSARY.md#web-monitor) reads the `web` table
-once, when it starts. Besides it, the web monitor uses `client.escape_prefix`,
+once, when it starts, and again when it restarts for
+[an upgrade](commands.md#the-web-monitor). Besides it, the web monitor uses `client.escape_prefix`,
 `client.take_control_key`, `tui.keys.mode`, `tui.show_key_hints`,
 `runtime.directory` and `monitor.limits`. No other `tui` setting changes it.
 
