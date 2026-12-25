@@ -22,11 +22,15 @@ and a notification goes only to a browser that is paired at that moment
 ([#1419](https://github.com/jackgeek/climon2/issues/1419)); and a
 subscription is taken, and a notification sent, only at a known push host
 or at one the user listed
-([#1420](https://github.com/jackgeek/climon2/issues/1420)). Removing the
-subscription of a pairing that ended is not. How many notifications one
-browser receives is limited, and what is tried again
-([#1422](https://github.com/jackgeek/climon2/issues/1422)). The notification
-of a new pairing is not built yet. Of [THR-12](#thr-12), the list
+([#1420](https://github.com/jackgeek/climon2/issues/1420)); and the
+subscription of a pairing that was revoked, forgotten or not used for its
+days is deleted, by the web monitor and by the commands on the serving
+machine, running or stopped, and a browser that was paired at an address
+that is not served now is sent nothing
+([#1423](https://github.com/jackgeek/climon2/issues/1423)). How many
+notifications one browser receives is limited, and what is tried again
+([#1422](https://github.com/jackgeek/climon2/issues/1422)). Of
+[THR-12](#thr-12), the list
 on the serving machine, `c2 web list`, and the list that a web view is told
 are implemented
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), and the page
@@ -45,7 +49,11 @@ web view that is sent it and does not answer within those three seconds is
 not sent it again, a
 change that is made while no web monitor runs is announced nowhere, and an
 entry that reaches the web monitor's files by other means than the web
-monitor is not announced. The notification of a pairing is not implemented.
+monitor is not announced. A pairing is also told, as a notification, to
+every other browser that has notifications on
+([#1423](https://github.com/jackgeek/climon2/issues/1423)). It has stated
+limits too: a browser that has notifications off is sent none, a push
+service may delay or drop it, and it is not sent again.
 Of [THR-10](#thr-10), the page empties itself after ten minutes without a
 connection and when its user leaves it
 ([#1389](https://github.com/jackgeek/climon2/issues/1389)). Of the terminal
@@ -460,6 +468,13 @@ and recorded in
   The web monitor believes what a signed-in web view says of itself.
   **Stated limit:** so any paired browser can keep the other browsers from
   being notified. Revoking its pairing ends that.
+- Any paired browser, and the serving machine, can turn another browser's
+  notifications off. Nothing but the browser itself turns them on.
+- A subscription lasts as long as its pairing. It is deleted when the pairing
+  is revoked, forgotten or ends unused, and revoking everything deletes the
+  key that sends as well. A browser is warned once, three days before its
+  pairing would end unused. **Stated limit:** a notification that was handed
+  to a push service before the pairing ended may still be delivered.
 - The address to send to comes from the browser. The web monitor sends only
   over HTTPS and never follows a redirect. It sends only to a host under a
   domain that Apple, Microsoft or Mozilla runs for push alone, to one of the

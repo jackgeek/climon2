@@ -32,7 +32,7 @@ use std::{
 use support::{
     Package,
     library::archive,
-    push::{LISTED, steer, steered, told, told_of, turn_on},
+    push::{LISTED, steer, steered, told_again, told_of, turn_on},
     remote::linked,
     scripted,
     view::{Page, settled},
@@ -720,9 +720,9 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     fs::write(&kept, certificate).unwrap();
     drop(service);
     let variables = [variables[0].clone(), (variables[1].0, kept.into())];
-    let web = told(&hub, variables, LISTED).0;
-    // The session still needs attention, which this web monitor tells
-    // of when it first sees it.
+    let web = told_again(&hub, variables).0;
+    // The session still needs attention, which this web monitor, at the
+    // address the phone was paired at, tells of when it first sees it.
     let records = sends(&web, 1);
     let unreachable =
         format!("kind=\"attention\" session=\"{two}\" result=\"unreachable\" again_ms=5000");
@@ -817,6 +817,7 @@ fn turn_on_at(id: u64, endpoint: &str, subscription: &Subscription) -> Value {
     json!({
         "type": "notifications_on", "id": id, "endpoint": endpoint,
         "key": subscription.p256dh(), "secret": subscription.auth(),
+        "renewal": false,
     })
 }
 

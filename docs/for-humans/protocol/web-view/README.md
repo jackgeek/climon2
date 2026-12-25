@@ -96,6 +96,7 @@ Use the [overview](../README.md), the
 | [browsers.md](browsers.md) | `browsers`: every paired browser and passkey, and who is connected. |
 | [browser-rename.md](browser-rename.md) | `browser_rename`: a web view renames one paired browser. |
 | [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
+| [browser-mute.md](browser-mute.md) | `browser_mute`: a web view turns one paired browser's notifications off. |
 | [result.md](result.md) | `result`: the one answer to a request. |
 | [pairing.md](pairing.md) | `pairing`: the pairing of another browser that this paired browser started. |
 | [pairing-start.md](pairing-start.md) | `pairing_start`: a web view starts pairing another browser. |
@@ -434,7 +435,7 @@ never sent again.
 | [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
 | [`browser_rename`](browser-rename.md) | `browser`, `name` | Rename a paired browser. |
 | [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
-| `browser_mute` | `browser` | Turn another browser's notifications off. |
+| [`browser_mute`](browser-mute.md) | `browser` | Turn a browser's notifications off. Nothing turns another browser's on. |
 | [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |
 | [`passkey_add`](passkey-add.md) | `name`, `credential`, `client_data`, `attestation` | Add the passkey a device made. |
 | [`passkey_revoke`](passkey-revoke.md) | `passkey` | Remove a passkey, named by its [passkey ID](sign-in.md#the-passkey-id). |

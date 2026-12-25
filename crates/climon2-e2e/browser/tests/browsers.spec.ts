@@ -94,6 +94,7 @@ test("WREV-05 the list in a web view is live, marks this browser, and says nothi
     Connection: `1 web view, since ${when(list.browsers[0].since as number)}`,
     Paired: when(mine.paired as number),
     "Last used": "Now",
+    Notifications: "Off",
     Address: address,
   });
   // Since the moments after it was paired.
@@ -106,6 +107,7 @@ test("WREV-05 the list in a web view is live, marks this browser, and says nothi
     Connection: `1 web view, since ${when(list.browsers[1].since as number)}`,
     Paired: when(theirs.paired as number),
     "Last used": "Now",
+    Notifications: "Off",
     Address: address,
   });
   // The pairings were made a minute apart, and the list says so.

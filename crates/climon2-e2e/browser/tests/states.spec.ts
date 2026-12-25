@@ -286,6 +286,7 @@ const MESSAGES = [
   "acted",
   "browser_rename",
   "browser_revoke",
+  "browser_mute",
   "hello",
   "pairing_approve",
   "pairing_cancel",
@@ -357,6 +358,7 @@ const BROWSER = {
   views: 1,
   since: 1_890_000_000,
   notifications: false,
+  notifications_working: false,
   notifications_ended: false,
   hide_names: false,
 };

@@ -206,6 +206,7 @@ fn wrev_07_only_the_user_can_open_what_the_web_monitor_keeps() {
         let turn_on = json!({
             "type": "notifications_on", "id": 4, "endpoint": subscription.endpoint(),
             "key": subscription.p256dh(), "secret": subscription.auth(),
+            "renewal": false,
         });
         assert_eq!(answered(&mut view, &turn_on), done(4));
         let _ = service.awaited(1);

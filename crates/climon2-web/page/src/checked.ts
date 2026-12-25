@@ -109,6 +109,7 @@ const browser = object<Browser>({
   views: count,
   since: maybe(count),
   notifications: flag,
+  notifications_working: flag,
   notifications_ended: flag,
   hide_names: flag,
 });

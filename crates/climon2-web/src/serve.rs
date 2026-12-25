@@ -39,6 +39,7 @@ use std::{
     time::Duration,
 };
 
+mod following;
 mod stopping;
 mod withdrawing;
 
@@ -261,7 +262,7 @@ fn timed_after(
 
 /// The web monitor's own port: the one its listeners are bound to, which
 /// is one port on every address (`listen.rs`).
-fn port(listeners: &[TcpListener]) -> io::Result<u16> {
+pub(crate) fn port(listeners: &[TcpListener]) -> io::Result<u16> {
     let Some(listener) = listeners.first() else {
         return Err(io::Error::other("the web monitor has no listener"));
     };
@@ -286,7 +287,8 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// signed in is recorded, and so is one that was displaced by another that
 /// its user opened. An address that the transport withdrew is served no
 /// more, before any request of the turn is read, and its web views are
-/// closed, one that signed in during the turn among them. What there is to say of notifications since the
+/// closed, one that signed in during the turn among them, and nothing is sent to a browser that was paired
+/// there. What there is to say of notifications since the
 /// last turn began is printed first, so that what is said of them at the
 /// start comes before anything a turn does. At the end the list of paired
 /// browsers and passkeys is made of what the files hold and of who is
@@ -300,6 +302,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     records.notifications(now, &hall.notifications.lines());
     hall.board.lines().reads(now.monotonic);
     hall.withdraws();
+    hall.notifications.serves(hall.site.addresses());
     let site = &mut hall.site;
     site.turn(now);
     let mut news = News {
@@ -346,6 +349,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     records.visitors(now, hall.site.refused());
     records.violations(now, &mut hall.violations);
     announced(hall, now, records);
+    following::followed(hall, now);
     listed(hall, now);
     told_status(hall, now);
     Ok(())
@@ -535,7 +539,7 @@ pub(crate) mod tests {
         setup: Setup,
         keys: Keys,
         preferences: Preferences,
-        notifications: Subscribers,
+        pub(super) notifications: Subscribers,
         facts: Facts,
         /// The public addresses its web monitor is served at: none,
         /// unless a test names some.
@@ -2174,6 +2178,8 @@ pub(crate) mod tests {
             place.notifications = crate::push::tests::offered(&kept).0;
             let phone = paired_at(HERE, "Phone");
             browsers::add(&folder, &phone.browser, Duration::from_secs(5)).unwrap();
+            // A subscription is kept for a browser that is paired there.
+            browsers::add(&kept, &phone.browser, Duration::from_secs(5)).unwrap();
             let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
             let (end, stream) = connected();
             let signed = Signed {
@@ -2211,7 +2217,9 @@ pub(crate) mod tests {
             assert_eq!(told(&mut hall), [(false, false)]);
             let [endpoint, key, secret] = SUBSCRIPTION;
             let browser = &phone.browser;
-            let on = hall.notifications.turn_on(browser, endpoint, key, secret);
+            let on = hall
+                .notifications
+                .turn_on(browser, (endpoint, key, secret), false);
             assert_eq!(on, Some(Ok(())));
             assert_eq!(told(&mut hall), [(true, false)]);
             assert_eq!(hall.notifications.hide_names(browser, true), Ok(()));
@@ -2238,7 +2246,9 @@ pub(crate) mod tests {
             place.notifications = offered_by(&web, &Kept::answering(Some(410)));
             let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
             let [endpoint, key, secret] = SUBSCRIPTION;
-            let on = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            let on = hall
+                .notifications
+                .turn_on(&phone, (endpoint, key, secret), false);
             assert_eq!(on, Some(Ok(())));
             give_up::wait_for("the end of the subscription", || {
                 turn_of(&mut hall);

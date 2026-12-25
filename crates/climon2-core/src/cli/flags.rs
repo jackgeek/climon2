@@ -109,6 +109,15 @@ pub const BROWSER_NAME: Flag = Flag {
     help: "The paired browser's new name",
     ..NAME
 };
+/// `web edit`'s `--notifications`: its one value turns them off. Only the
+/// browser itself turns them on.
+pub const NOTIFICATIONS: Flag = Flag {
+    long: "--notifications",
+    short: 'N',
+    value: Some("off"),
+    repeatable: false,
+    help: "Turn the paired browser's notifications off; only the browser itself turns them on",
+};
 pub const ADDRESS: Flag = Flag {
     long: "--address",
     short: 'a',

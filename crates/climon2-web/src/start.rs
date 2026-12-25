@@ -26,7 +26,8 @@ use crate::{
     listen::{self, Bind},
     preferences::Preferences,
     push::Subscribers,
-    serve::Doors,
+    request::Addresses,
+    serve::{self, Doors},
     settings,
     setup::Setup,
     state::{self, LOCK, Running, StateFile},
@@ -100,6 +101,12 @@ impl Serving {
     #[cfg(test)]
     pub(crate) fn listeners(&self) -> &[TcpListener] {
         &self.listeners
+    }
+
+    /// Every address it is served at as it starts: `localhost` on its
+    /// port, and each public address.
+    pub(crate) fn addresses(&self) -> io::Result<Addresses> {
+        Ok(Addresses::new(serve::port(&self.listeners)?, &self.served))
     }
 
     /// Where it is reached and where it keeps what it remembers, for the

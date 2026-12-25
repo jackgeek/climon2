@@ -458,7 +458,8 @@ impl Open {
     }
 
     /// Takes `message` when it is a request that changes the notifications
-    /// of the web view's `browser`. Gives whether it was taken, as an
+    /// of the web view's `browser`, or one that turns another browser's
+    /// off ([`Self::silences`]). Gives whether it was taken, as an
     /// error, and otherwise the message back.
     fn notifies(
         &mut self,
@@ -472,8 +473,10 @@ impl Open {
                 endpoint,
                 key,
                 secret,
+                renewal,
             } => {
-                let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
+                let subscription = (endpoint.as_str(), key.as_str(), secret.as_str());
+                let turns_on = || notifications::turns_on(subscription, renewal, browser, news);
                 Err(self.requests.answers(id, turns_on))
             }
             Message::NotificationsOff { id } => {
@@ -483,6 +486,19 @@ impl Open {
             Message::NotificationsHideNames { id, hide } => {
                 let hides = || Some(notifications::hides(hide, browser, news));
                 Err(self.requests.answers(id, hides))
+            }
+            other => self.silences(other, news),
+        }
+    }
+
+    /// Takes `message` when it turns the notifications of a paired browser
+    /// off, which any web view may ask of any. Gives whether it was taken,
+    /// as an error, and otherwise the message back.
+    fn silences(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
+            Message::BrowserMute { id, browser } => {
+                let mutes = || Some(notifications::mutes(&browser, news));
+                Err(self.requests.answers(id, mutes))
             }
             other => Ok(other),
         }
@@ -1273,6 +1289,23 @@ mod tests {
                     ],
                 },
                 Built {
+                    kind: "browser_mute",
+                    request: |id| {
+                        let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                        json!({ "type": "browser_mute", "id": id, "browser": phone })
+                    },
+                    before: subscribed,
+                    // Nobody has that ID, not offered, and not written.
+                    fails: vec![
+                        ("gone", |hall| {
+                            let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                            browsers::remove(hall.home.path(), &phone, &mut || false).unwrap();
+                        }),
+                        ("unavailable", not_offered),
+                        ("unavailable", unwritable),
+                    ],
+                },
+                Built {
                     kind: "passkey_begin",
                     request: |id| json!({ "type": "passkey_begin", "id": id }),
                     before: |_| {},
@@ -1395,7 +1428,7 @@ mod tests {
         fn subscribe(id: u64, endpoint: &str) -> Value {
             let [_, key, secret] = SUBSCRIPTION;
             json!({ "type": "notifications_on", "id": id, "endpoint": endpoint, "key": key,
-                "secret": secret })
+                "secret": secret, "renewal": false })
         }
 
         /// Notifications are not offered.
@@ -1406,8 +1439,18 @@ mod tests {
         /// The paired browser of the one web view has notifications on.
         fn subscribed(hall: &mut Hall) {
             let phone = paired_at(HERE, "Phone").browser;
+            // A subscription is kept for a browser that is paired.
+            if !browsers::read(hall.home.path())
+                .unwrap()
+                .iter()
+                .any(|paired| paired.browser == phone)
+            {
+                browsers::add(hall.home.path(), &phone, AT).unwrap();
+            }
             let [endpoint, key, secret] = SUBSCRIPTION;
-            let turned = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            let turned = hall
+                .notifications
+                .turn_on(&phone, (endpoint, key, secret), false);
             assert_eq!(turned, Some(Ok(())));
         }
 

@@ -67,15 +67,40 @@ pub fn told(
     (web, clock)
 }
 
+/// `c2 web` in the package's home again, at the port that its
+/// `config.toml` names already, as [`told`] starts one: the browsers that
+/// were paired at that port are paired at an address it serves.
+pub fn told_again(package: &Package, variables: [(&str, OsString); 2]) -> (WebMonitor, WebClock) {
+    let clock = WebClock::stopped(package.isolation.home().join("web-clock-told-again"));
+    let mut command = c2(package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    for (variable, value) in variables {
+        command.env(variable, value);
+    }
+    let web = WebMonitor::start(&package.isolation, &command)
+        .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
+    (web, clock)
+}
+
 /// As [`told`], of the stand-in `service`.
 pub fn told_of(package: &Package, service: &PushService, rest: &str) -> (WebMonitor, WebClock) {
     told(package, service.variables(), rest)
 }
 
-/// The request `id` that turns notifications on with `subscription`.
+/// The request `id` that turns notifications on with `subscription`, as
+/// a page sends it when its user turned them on.
 pub fn turn_on(id: u64, subscription: &Subscription) -> Value {
     json!({
         "type": "notifications_on", "id": id, "endpoint": subscription.endpoint(),
         "key": subscription.p256dh(), "secret": subscription.auth(),
+        "renewal": false,
     })
+}
+
+/// The request `id` that hands on `subscription` as a page does that
+/// made it again by itself, for one that its push service ended.
+pub fn renew(id: u64, subscription: &Subscription) -> Value {
+    let mut request = turn_on(id, subscription);
+    request["renewal"] = json!(true);
+    request
 }

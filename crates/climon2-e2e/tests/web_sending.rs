@@ -21,252 +21,26 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{
-    blanket,
-    browser_pairing::Browser,
-    give_up,
-    push_service::{PushService, Subscription},
-    web::{WebClock, WebMonitor},
-};
-use nix::sys::signal::Signal;
-use serde_json::{Value, json};
+use climon2_test_term::{blanket, push_service::Subscription};
+use serde_json::json;
 use std::fs;
 use support::{
-    Package,
     library::archive,
-    looks::{View, hidden},
-    push::{LISTED, steer, steered, told_of, turn_on},
+    looks::hidden,
+    push::{steer, steered},
     remote::linked,
-    web::pair,
+    scene::Scene,
 };
 
-/// More than this may not pass at once: a web view that says nothing for 15
-/// seconds counts as lost.
-const STEP: u64 = 5_000;
 const ATTENTION: &str = "Needs attention";
 const MORE: &str = "More events occurred. Open climon2";
-
-/// A paired browser with notifications on, whose web view cannot be seen.
-struct Device {
-    name: String,
-    browser: Browser,
-    view: View,
-    at: Subscription,
-}
-
-/// A web monitor with sessions, the paired browsers `devices`, and the push
-/// service stand-in.
-struct Scene {
-    devices: Vec<Device>,
-    web: WebMonitor,
-    clock: WebClock,
-    /// What the clock reads.
-    now: u64,
-    service: PushService,
-    /// How many requests of the stand-in, and how many records of sends,
-    /// were looked at.
-    received: usize,
-    recorded: usize,
-    /// The last to go: it waits for what runs in it.
-    hub: Package,
-}
-
-impl Scene {
-    fn new(titles: &[&str], names: &[&str]) -> Self {
-        Self::on(Package::new(), titles, names)
-    }
-
-    /// On `hub`'s machine, with a session for each of `titles`.
-    fn on(hub: Package, titles: &[&str], names: &[&str]) -> Self {
-        for title in titles {
-            blanket::web::session_text(title);
-            steered(&hub, title, title, &[]);
-        }
-        let service = PushService::start();
-        let (web, clock) = told_of(&hub, &service, LISTED);
-        let mut scene = Self {
-            devices: Vec::new(),
-            web,
-            clock,
-            now: 0,
-            service,
-            received: 0,
-            recorded: 0,
-            hub,
-        };
-        for name in names {
-            scene.pairs(name);
-        }
-        for title in titles {
-            scene.devices[0].view.sees(title, "running");
-        }
-        scene
-    }
-
-    /// Pairs a browser that turns its notifications on, which it is told of
-    /// at once.
-    fn pairs(&mut self, name: &str) {
-        let browser = pair(&self.hub, &self.web, name);
-        self.devices.push(Device {
-            name: name.to_owned(),
-            view: View::open(&browser, &hidden()),
-            at: Subscription::new(name),
-            browser,
-        });
-        self.turns_on(name);
-    }
-
-    fn device(&mut self, name: &str) -> &mut Device {
-        let mut devices = self.devices.iter_mut();
-        devices.find(|device| device.name == name).unwrap()
-    }
-
-    /// The browser `name` turns its notifications on, again if they are, and
-    /// the test notification is the next thing that is sent: so everything
-    /// that was sent to it by now is what was looked at.
-    fn turns_on(&mut self, name: &str) {
-        self.asks_for_on(name);
-        self.sent(&[name], ("climon2", "Notifications are on"));
-    }
-
-    fn asks_for_on(&mut self, name: &str) {
-        let device = self.device(name);
-        device.view.settles();
-        let at = &device.at;
-        device.view.asks(|id| turn_on(id, at));
-    }
-
-    /// The next requests are a notification for each browser of `names`, in
-    /// any order, that says `title` and `body`. The first of them, whole.
-    fn sent(&mut self, names: &[&str], (title, body): (&str, &str)) -> Value {
-        let from = self.received;
-        self.received += names.len();
-        let received = self.service.awaited(self.received);
-        let mut to = Vec::new();
-        let mut said = Value::Null;
-        for request in &received[from..self.received] {
-            let opened = self.devices.iter().find_map(|device| {
-                let opened = device.at.open(&request.body).ok()?;
-                Some((device.name.as_str(), opened))
-            });
-            let (name, opened) = opened.expect("one of the browsers opens it");
-            let payload: Value = serde_json::from_slice(&opened.clear).unwrap();
-            let shown = payload["notification"].clone();
-            assert_eq!(
-                (shown["title"].as_str(), shown["body"].as_str()),
-                (Some(title), Some(body)),
-                "to {name}"
-            );
-            assert_eq!(shown.as_object().unwrap().len(), 4);
-            to.push(name);
-            said = shown;
-        }
-        to.sort_unstable();
-        assert_eq!(to, names);
-        said
-    }
-
-    /// The next records of sends, `count` of them: what each says from its
-    /// kind on.
-    fn records(&mut self, count: usize) -> Vec<String> {
-        let from = self.recorded;
-        self.recorded += count;
-        let web = &self.web;
-        let records = give_up::wait_for("the records of the sends", || {
-            let log = web.log();
-            let sends = log
-                .lines()
-                .filter(|line| line.contains("notification sent") || line.contains("not sent"));
-            let kinds = sends.map(|line| line[line.find("kind=").unwrap()..].to_owned());
-            let records: Vec<String> = kinds.collect();
-            (records.len() >= from + count).then_some(records)
-        });
-        records[from..from + count].to_vec()
-    }
-
-    /// The next record is of a send of `kind` about `session` and says
-    /// `result`.
-    fn records_one(&mut self, kind: &str, session: &str, result: &str) {
-        let expected = format!("kind=\"{kind}\" session=\"{session}\" result=\"{result}");
-        assert_eq!(self.records(1), [expected]);
-    }
-
-    /// `millis` pass on the web monitor's clock, and its library has done all
-    /// that is due by then.
-    fn passes(&mut self, millis: u64) {
-        let until = self.now + millis;
-        while self.now < until {
-            self.now = until.min(self.now + STEP);
-            self.web.move_clock(&self.clock, self.now);
-            self.devices
-                .iter_mut()
-                .for_each(|device| device.view.settles());
-        }
-    }
-
-    /// The session `title` does `what`, and the first browser sees that it is
-    /// `state`. Its session reference.
-    fn does(&mut self, title: &str, what: &str, state: &str) -> String {
-        steer(&self.hub, title, what);
-        self.devices[0].view.sees(title, state)
-    }
-
-    fn raises(&mut self, title: &str) -> String {
-        self.does(title, "blocked", "needs_attention")
-    }
-
-    /// The user of the browser `name` looks at `session`, and then no more.
-    fn views(&mut self, name: &str, session: &str) {
-        let view = &mut self.device(name).view;
-        view.presents(&json!({}));
-        view.ids += 1;
-        assert_eq!(view.page.selects(view.ids, session), Value::Null);
-        view.page
-            .until("its picture", |page| page.show["session"] == session);
-        view.page.acks();
-        view.page.until("that it was seen", |page| {
-            page.listed[session]["state"] == "acknowledged"
-        });
-        view.settles();
-        view.presents(&hidden());
-    }
-
-    /// The browser `name` is told that its notifications are on or not, and
-    /// whether the push service ended them.
-    fn told_that(&mut self, name: &str, (on, ended): (bool, bool)) {
-        let device = self.device(name);
-        let id = device.browser.browser_id();
-        device.view.page.until("how they stand", |page| {
-            page.texts.iter().rev().find_map(|text| {
-                let message: Value = serde_json::from_str(text).ok()?;
-                let rows = message["browsers"].as_array()?;
-                let own = rows.iter().find(|row| row["id"] == id.as_str())?;
-                Some(own["notifications"] == on && own["notifications_ended"] == ended)
-            }) == Some(true)
-        });
-    }
-
-    /// The file of subscriptions, as text.
-    fn kept(&self) -> String {
-        let web = self.hub.isolation.climon2_home().join("web");
-        fs::read_to_string(web.join("subscriptions.json")).unwrap()
-    }
-
-    /// Nothing was sent that was not looked at.
-    fn ends(self) {
-        self.web.check_contacts();
-        // The sessions end once nobody can be told of it.
-        assert_eq!(self.web.stop(Signal::SIGTERM).status.code(), Some(143));
-        fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
-        assert_eq!(self.service.received().len(), self.received);
-    }
-}
 
 /// WPUSH-05 (M33-35), on the test's clock. Of the events of one minute a
 /// browser is sent five, then one notification that says more occurred and
 /// stands for no session, and then none, until the first of them is a minute
 /// old, to the millisecond. A browser that is paired meanwhile has a count of
-/// its own, and the test notification is sent whatever was sent before it.
+/// its own, and the pairing and the test notification are sent whatever was
+/// sent before them.
 /// Within its count a browser is sent every outcome. A web view of the
 /// browser that comes in front starts its count again.
 #[test]
@@ -285,7 +59,7 @@ fn wpush_05_five_notifications_a_minute_then_one_that_says_more_occurred() {
         "Hazel-stoat-88",
     ];
     let [amber, beryl, coral, dune, ember, fjord, garnet, hazel] = titles;
-    let mut scene = Scene::new(&titles, &["phone"]);
+    let mut scene = Scene::staged(&titles, &["phone"]);
     for title in [amber, beryl, coral, dune, ember] {
         scene.raises(title);
         scene.sent(&["phone"], (title, ATTENTION));
@@ -301,7 +75,8 @@ fn wpush_05_five_notifications_a_minute_then_one_that_says_more_occurred() {
     scene.does(amber, "fail", "failed_exit");
     scene.turns_on("phone");
 
-    // Another browser meanwhile.
+    // Another browser meanwhile. The phone is told of the pairing although
+    // it is sent nothing else in this minute (M33): `pairs` holds that.
     scene.pairs("tablet");
     scene.raises(hazel);
     scene.sent(&["tablet"], (hazel, ATTENTION));
@@ -349,7 +124,7 @@ fn wpush_05_attention_is_not_repeated_until_the_session_was_viewed() {
     blanket::web::session_text(title);
     let (hub, mut relay) = linked(&["laptop"]);
     steered(&relay.package, "remote", title, &[]);
-    let mut scene = Scene::on(hub, &[], &["phone", "tablet"]);
+    let mut scene = Scene::staged_on(hub, &[], &["phone", "tablet"]);
     let both = ["phone", "tablet"];
     let label = format!("laptop: {title}");
     scene.devices[0].view.sees(title, "running");
@@ -396,7 +171,7 @@ fn wpush_06_a_send_is_tried_again_only_when_the_push_service_is_out_of_reach_or_
         "Fjord-raven-66",
     ];
     let [amber, beryl, coral, dune, ember, fjord] = titles;
-    let mut scene = Scene::new(&titles, &["phone"]);
+    let mut scene = Scene::staged(&titles, &["phone"]);
     let tested = "kind=\"test\" result=\"accepted\"";
     assert_eq!(scene.records(1), [tested]);
 
@@ -493,7 +268,7 @@ fn wpush_06_at_most_four_sends_run_at_once_and_one_that_hangs_holds_up_no_other_
         "device-0", "device-1", "device-2", "device-3", "device-4", "device-5", "device-6",
         "device-7", "device-8", "device-9",
     ];
-    let mut scene = Scene::new(&[amber, beryl, coral], &names);
+    let mut scene = Scene::staged(&[amber, beryl, coral], &names);
     assert_eq!(scene.records(10).len(), 10);
     assert_eq!(scene.service.most_at_once(), 1);
 

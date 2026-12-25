@@ -23,6 +23,7 @@ function browser(rest: Partial<Browser> = {}): Browser {
     views: 1,
     since: 1,
     notifications: false,
+    notifications_working: false,
     notifications_ended: false,
     hide_names: false,
     ...rest,
@@ -228,7 +229,8 @@ test("wpush_10: notifications are turned on by the permission, the key, the subs
 
   mine.browser.subscribed.resolve(SUBSCRIPTION);
   await settled();
-  expect(mine.done()).toEqual([["notifications_on", SUBSCRIPTION, 2]]);
+  // The user turned them on: this is no renewal.
+  expect(mine.done()).toEqual([["notifications_on", { ...SUBSCRIPTION, renewal: false }, 2]]);
   expect(mine.switches.drawn).toMatchObject({ on: false, free: false });
 
   mine.switches.answered(ok(2));
@@ -366,7 +368,8 @@ test("wpush_06: a browser whose subscription the push service ended subscribes a
   await settled();
   expect(mine.done()).toEqual([
     ["subscribe", KEY],
-    ["notifications_on", SUBSCRIPTION, 2],
+    // A renewal, which the web monitor answers with no test notification.
+    ["notifications_on", { ...SUBSCRIPTION, renewal: true }, 2],
   ]);
   mine.switches.answered(ok(2));
   expect(mine.done()).toEqual([]);
@@ -443,6 +446,17 @@ test("wpush_06: a subscription that cannot be made again leaves notifications of
   // Its user turns them on as ever, and is told what comes of it.
   host.switches.turns(true);
   expect(host.done()).toEqual(["ask"]);
+});
+
+test("wpush_06: a user who turns them on where the subscription ended is renewing nothing", async () => {
+  const mine = made();
+  // Nothing is made again by itself where the user was not asked yet.
+  mine.browser.permission = "default";
+  mine.switches.offers({ notifications: true });
+  mine.switches.loses(false);
+  mine.switches.lists([ENDED], OWN);
+  await handed(mine);
+  expect(mine.done()).toContainEqual(["notifications_on", { ...SUBSCRIPTION, renewal: false }, 2]);
 });
 
 test("wpush_10: turning them off asks the web monitor, and then the browser keeps no worker and no subscription", () => {

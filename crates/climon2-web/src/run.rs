@@ -1,7 +1,7 @@
 //! The web monitor's run: its log, its start and how it stops, or restarts
 //! in place for an upgrade (`restart`).
 use crate::{
-    Error,
+    Error, browsers,
     clock::{self, Clock, Now},
     control, edit,
     library::{self, Library, Verdict},
@@ -73,7 +73,17 @@ fn revoking(revoked: &Revoked, home: &Path) -> Result<u32, Error> {
 fn browsers(asked: Browsers, home: &Path) -> Result<u32, Error> {
     match asked {
         Browsers::List { json } => list::list(home, json),
-        Browsers::Edit { browser, name } => edit::edit(home, &browser, &name),
+        Browsers::Edit {
+            browser,
+            name,
+            notifications_off,
+        } => {
+            let edits = edit::Edits {
+                name: name.as_deref(),
+                notifications_off,
+            };
+            edit::edit(home, &browser, edits)
+        }
         Browsers::Revoke(revoked) => revoking(&revoked, home),
     }
 }
@@ -229,6 +239,8 @@ fn monitor(
             hosts,
             hold,
             clock: Arc::new(move || lines.now()),
+            life: browsers::Life::days(config.web().pairing_days),
+            served: serving.addresses()?,
         };
         let (notifier, subscribers) = push::start(&home.web(), notifications.enabled, given)?;
         let library = Library::start(home, executables, config, (board, recalled), notifier)?;

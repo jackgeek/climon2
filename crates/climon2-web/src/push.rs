@@ -40,8 +40,13 @@
 //! the [`queue`] of them all. What became of an event after it was told is
 //! followed ([`past`]), so that one that was dealt with is not tried again.
 //!
-//! **What is not here yet.** What follows a pairing's end comes with its own
-//! ticket.
+//! The notifications follow the pairing (`subscribers/pairing.rs`,
+//! [`commanded`]): the subscription of a pairing that ended is deleted, a
+//! browser whose address is not served is sent nothing, a pairing is told
+//! to the other browsers, and a browser is warned once before its pairing
+//! ends. Any web view and the serving machine turn a browser's
+//! notifications off, and only the browser itself turns them on.
+mod commanded;
 mod composer;
 mod holding;
 mod hosts;
@@ -57,6 +62,7 @@ mod queue;
 mod sealed;
 #[cfg(feature = "test-hooks")]
 mod stand_in;
+mod stands;
 mod subscribers;
 mod subscriptions;
 mod tags;
@@ -64,6 +70,7 @@ mod text;
 mod token;
 mod working;
 
+pub(crate) use commanded::{follow, mute};
 pub(crate) use holding::{Answered, Looking, Viewed};
 pub(crate) use hosts::Hosts;
 pub(crate) use https::LIMIT as SENT_WITHIN;
@@ -73,14 +80,15 @@ pub(crate) use notifier::Notifier;
 pub(crate) use outbox::Clock;
 pub(crate) use post::HOLD_SECONDS;
 pub(crate) use queue::AT_ONCE;
-pub(crate) use subscribers::{Refused, Stands, Subscribers};
+pub(crate) use stands::{Filed, Stands};
+pub(crate) use subscribers::{Refused, Subscribers};
 pub(crate) use text::Kind;
 pub(crate) use working::Working;
 
-use crate::{browsers, state};
+use crate::{browsers, lock, request::Addresses, state};
 use climon2_platform::{clock, key_storage::KeyStore, randomness};
 use composer::Composer;
-use outbox::{Carriers, Links, Outbox, Sends};
+use outbox::{Carriers, Links, Outbox, Pairings, Sends};
 use std::{
     fs, io,
     path::Path,
@@ -119,14 +127,26 @@ pub(crate) struct Given {
     /// How long an event is held while a web view is in front.
     pub(crate) hold: Duration,
     pub(crate) clock: Clock,
+    /// How long a pairing lasts without use.
+    pub(crate) life: browsers::Life,
+    /// The addresses the web monitor is served at as it starts.
+    pub(crate) served: Addresses,
 }
 
 /// The key files of the home whose `web` folder is `folder`, what it keeps
-/// of subscriptions, and those of them whose browser is paired.
+/// of subscriptions, and those of them whose browser is paired. What it
+/// kept of a browser that is paired no more is deleted first
+/// ([`subscriptions::changed`]): a pairing that was revoked or forgotten
+/// while no web monitor ran leaves nothing behind. When that cannot be
+/// done now it is recorded, and such a subscription is sent nothing all
+/// the same.
 fn subscribed(folder: &Path) -> io::Result<(KeyStore, Kept, Vec<Subscription>)> {
     let store = KeyStore::open(folder)?;
+    let kept = subscriptions::started(&store, &mut lock::briefly()).or_else(|error| {
+        tracing::warn!(%error, "subscriptions of browsers paired no more not removed");
+        subscriptions::read(&store)
+    })?;
     let paired = browsers::read(folder)?;
-    let kept = subscriptions::read(&store)?;
     let counting = kept.held.iter().filter(|one| one.of(&paired));
     let counting = counting.cloned().collect();
     Ok((store, kept, counting))
@@ -174,8 +194,15 @@ fn started(
     (carriers, through): (Carriers, &'static str),
     random: Random,
     wall: fn() -> Duration,
-    Given { hosts, hold, clock }: Given,
+    given: Given,
 ) -> io::Result<(Notifier, Subscribers)> {
+    let Given {
+        hosts,
+        hold,
+        clock,
+        life,
+        served,
+    } = given;
     let (store, kept, counting) = match subscribed(folder) {
         Ok(subscribed) => subscribed,
         Err(error) => {
@@ -207,6 +234,10 @@ fn started(
         hosts: hosts.clone(),
         links,
         sends: Sends::default(),
+        pairings: Pairings {
+            life,
+            served: served.clone(),
+        },
     };
     let dispatch = tracing::dispatcher::get_default(Clone::clone);
     let run = move || tracing::dispatcher::with_default(&dispatch, || outbox.run(&told));
@@ -215,7 +246,7 @@ fn started(
         .spawn(run)?;
     let said = opening(&hosts, &counting);
     let told = ((Arc::clone(&news), ended), tags);
-    let mut subscribers = Subscribers::offered(store, random, kept, told, hosts);
+    let mut subscribers = Subscribers::offered(store, random, kept, told, (hosts, served));
     subscribers.say(said);
     Ok((Notifier::telling(hold, news, wake), subscribers))
 }
@@ -255,7 +286,8 @@ pub(crate) mod tests {
     use sealed::tests::{BROWSER_AUTH, BROWSER_PUBLIC, b64, opened};
     use serde_json::{Value, json};
     use std::sync::Mutex;
-    use subscriptions::tests::{ENDPOINT, HERE, entry, file, paired};
+    pub(crate) use subscriptions::tests::entry;
+    use subscriptions::tests::{ENDPOINT, HERE, file, paired};
     pub(crate) use working::tests::none;
 
     /// The address and the keys of a subscription that a test gives.
@@ -324,7 +356,20 @@ pub(crate) mod tests {
             hosts,
             hold: HOLD,
             clock: Arc::new(|| NOW),
+            life: LIFE,
+            served: served(),
         }
+    }
+
+    /// How long a pairing lasts in these tests: longer than since their
+    /// browsers were paired.
+    pub(crate) const LIFE: browsers::Life = browsers::Life::days(u16::MAX);
+
+    /// Where the web monitor of these tests is served: at [`HERE`] and at
+    /// [`THERE`].
+    pub(crate) fn served() -> Addresses {
+        let there = climon2_core::config::web::Origin::parse(THERE).expect("an origin");
+        Addresses::new(7280, &[there])
     }
 
     /// The monitor lists `sightings`, and nobody is looking: what is news is
@@ -461,7 +506,7 @@ pub(crate) mod tests {
         .unwrap();
         subscribers.key().unwrap();
         let [endpoint, key, secret] = SUBSCRIPTION;
-        let turned_on = subscribers.turn_on(&browser, endpoint, key, secret);
+        let turned_on = subscribers.turn_on(&browser, (endpoint, key, secret), false);
         turned_on.expect("a subscription").expect("kept");
         let bell = Choice::of("bell", json!(true)).unwrap();
         preferences_in(home.path()).choose(bell).unwrap();
@@ -686,7 +731,7 @@ pub(crate) mod tests {
         key_files::assert_owner_only_file(&web.join(token::FILE));
         assert_eq!(subscribers.key().unwrap(), key, "one key for the home");
         let [endpoint, public, secret] = SUBSCRIPTION;
-        let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+        let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
         assert_eq!(turned, Some(Ok(())));
         key_files::assert_owner_only_file(&web.join(subscriptions::FILE));
         let posts = kept.awaited(1);
@@ -711,7 +756,7 @@ pub(crate) mod tests {
             &mut notifier,
             [sighting("c", Standing::NeedsAttention, "while off")],
         );
-        let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+        let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
         assert_eq!(turned, Some(Ok(())));
         let posts = kept.awaited(3);
         assert_eq!(posts.len(), 3);
@@ -800,7 +845,7 @@ pub(crate) mod tests {
             let unavailable = Refused::Unavailable(why.to_owned());
             assert_eq!(subscribers.key(), Err(unavailable));
             let [endpoint, public, secret] = SUBSCRIPTION;
-            let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+            let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
             assert!(matches!(turned, Some(Err(Refused::Unavailable(_)))));
             assert!(!web.join(token::FILE).exists());
             assert!(subscribers.lines().is_empty(), "nothing is said either");
@@ -944,10 +989,10 @@ pub(crate) mod tests {
         let browser = paired(HERE).browser;
         assert_eq!(subscribers.key(), Err(unavailable()));
         let [endpoint, public, secret] = SUBSCRIPTION;
-        let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+        let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
         assert_eq!(turned, Some(Err(unavailable())));
         // Not even a request that is no subscription's is looked at.
-        let turned = subscribers.turn_on(&browser, "", "", "");
+        let turned = subscribers.turn_on(&browser, ("", "", ""), false);
         assert_eq!(turned, Some(Err(unavailable())));
         assert_eq!(subscribers.turn_off(&browser), Err(unavailable()));
         assert_eq!(subscribers.hide_names(&browser, true), Err(unavailable()));

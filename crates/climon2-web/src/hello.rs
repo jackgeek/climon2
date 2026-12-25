@@ -3,7 +3,7 @@
 //! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
 //! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
-//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
+//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `browser_mute`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `toast_shown`, `toast_blocked`, `toast_dismissed`, `notification_tap`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -148,17 +148,26 @@ pub(crate) enum Message {
         id: u64,
         browser: String,
     },
+    /// A request to turn off the notifications of the paired browser with
+    /// the browser ID `browser`, which may be the web view's own. No
+    /// request turns another browser's notifications on.
+    BrowserMute {
+        id: u64,
+        browser: String,
+    },
     /// A request for the key this browser subscribes with.
     NotificationsKey {
         id: u64,
     },
     /// A request to turn this browser's notifications on: where they are
-    /// sent, and the keys they are sealed for.
+    /// sent, the keys they are sealed for, and whether the page made the
+    /// subscription again by itself, for one that its push service ended.
     NotificationsOn {
         id: u64,
         endpoint: String,
         key: String,
         secret: String,
+        renewal: bool,
     },
     /// A request to turn this browser's notifications off.
     NotificationsOff {
@@ -443,6 +452,7 @@ pub(crate) mod tests {
             "pairing_cancel",
             "browser_rename",
             "browser_revoke",
+            "browser_mute",
             "session_acknowledge",
             "notifications_key",
             "notifications_on",
@@ -714,6 +724,33 @@ pub(crate) mod tests {
         }
     }
 
+    /// A request to turn a browser's notifications off has a number and a
+    /// browser ID, each once and nothing else: nothing in it says on.
+    #[test]
+    fn a_browser_mute_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"browser_mute","id":7,"browser":"5f2c91ab"}"#;
+        let mute = Message::BrowserMute {
+            id: 7,
+            browser: "5f2c91ab".to_owned(),
+        };
+        assert_eq!(read(text), Some(mute));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"browser\":\"5f2c91ab\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"5f2c91ab\"", "null"),
+            ("\"5f2c91ab\"", "1"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"browser\":\"5f2c91ab\""),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"on\":true"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"notifications\":true"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
     /// The three requests of a pairing have a number, the first the
     /// address and the second the name, each once and as text, and
     /// nothing else.
@@ -771,7 +808,7 @@ pub(crate) mod tests {
     #[test]
     fn the_requests_of_notifications_are_read_as_the_protocol_says() {
         let key = r#"{"type":"notifications_key","id":1}"#;
-        let on = r#"{"type":"notifications_on","id":2,"endpoint":"https://a/b","key":"BA","secret":"cQ"}"#;
+        let on = r#"{"type":"notifications_on","id":2,"endpoint":"https://a/b","key":"BA","secret":"cQ","renewal":false}"#;
         let off = r#"{"type":"notifications_off","id":3}"#;
         let hide = r#"{"type":"notifications_hide_names","id":4,"hide":true}"#;
         assert_eq!(read(key), Some(Message::NotificationsKey { id: 1 }));
@@ -780,8 +817,14 @@ pub(crate) mod tests {
             endpoint: "https://a/b".to_owned(),
             key: "BA".to_owned(),
             secret: "cQ".to_owned(),
+            renewal: false,
         };
         assert_eq!(read(on), Some(turned_on));
+        let renewed = read(&on.replace("false", "true"));
+        assert!(matches!(
+            renewed,
+            Some(Message::NotificationsOn { renewal: true, .. })
+        ));
         assert_eq!(read(off), Some(Message::NotificationsOff { id: 3 }));
         let hidden = Message::NotificationsHideNames { id: 4, hide: true };
         assert_eq!(read(hide), Some(hidden));
@@ -796,6 +839,10 @@ pub(crate) mod tests {
             (on, "\"endpoint\":\"https://a/b\",", ""),
             (on, "\"key\":\"BA\",", ""),
             (on, ",\"secret\":\"cQ\"", ""),
+            (on, ",\"renewal\":false", ""),
+            (on, "false", "0"),
+            (on, "false", "\"false\""),
+            (on, "false", "null"),
             (on, "\"https://a/b\"", "null"),
             (on, "\"BA\"", "7"),
             (on, "\"cQ\"", "[\"cQ\"]"),

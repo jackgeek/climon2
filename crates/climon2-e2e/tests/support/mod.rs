@@ -58,6 +58,11 @@ pub mod remote;
 /// Only the annotations editor's suites use it (#1496).
 #[allow(dead_code)]
 pub mod saves;
+/// Only the web monitor's suites of what a browser is sent use it (#1422,
+/// #1423).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod scene;
 /// Only the text selection and Snapshot mode suites use it (#1508).
 #[allow(dead_code)]
 pub mod selecting;
