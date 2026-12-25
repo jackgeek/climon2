@@ -162,7 +162,7 @@ impl Toasting {
 
 impl<H> Viewer<H> {
     /// Whether its page can be seen, whatever covers its session.
-    fn visible(&self) -> bool {
+    pub(super) fn visible(&self) -> bool {
         self.report.visible && !self.away
     }
 
@@ -206,6 +206,7 @@ impl<H: Copy + Eq> Viewers<H> {
         viewer.toast.answers(toast);
         if sessions.toast(holder) == Some(toast) {
             viewer.toast.does(how, sessions.now());
+            self.answers(view, how, sessions.toast_said(holder));
             sessions.toasted(holder, how, self);
         }
     }
@@ -587,6 +588,11 @@ mod tests {
             "text": "first", "detail": null, "remaining_ms": 3_000,
         });
         assert_eq!(toast(&line), first);
+        let said = [1, 2].map(|at| {
+            let holder = stood.stepped.monitor.holders()[at];
+            stood.stepped.toast_said(holder).map(|toast| toast.label)
+        });
+        assert_eq!(said, [Some("first".to_owned()), None]);
         stood.at(3_999);
         assert_eq!(toast(&line), first, "nobody has shown it yet");
         assert_eq!(other.toast(), "", "it is not for another web view");
@@ -930,6 +936,36 @@ mod tests {
         assert_eq!(at(&mut shown, 3_000), ["Dismissed 1"]);
         assert_eq!(at(&mut shown, 5_999), [""; 0], "a millisecond before");
         assert_eq!(at(&mut shown, 6_000), ["Dismissed 1"]);
+    }
+
+    /// WTOAST-03 and WPUSH-04 (N17): a toast that is over for a web view
+    /// because that one said nothing of it was dismissed by nobody, so the
+    /// other browsers are still notified. One that its user dismissed is.
+    #[test]
+    fn wpush_04_a_toast_that_was_passed_up_was_not_dismissed_by_its_user() {
+        for (dismisses, said) in [(true, vec![How::Dismissed]), (false, vec![])] {
+            let mut shown = Shown::new();
+            shown.played.toasts.insert(1, 7);
+            shown.played.said = Some(Toast {
+                kind: Kind::Attention,
+                session: Some(SessionAt::local(
+                    "0d5c0000-0000-4000-8000-000000000001".parse().unwrap(),
+                )),
+                machine: None,
+                label: "label".to_owned(),
+                detail: None,
+            });
+            shown.turn();
+            if dismisses {
+                shown.line.ask(did(7, How::Dismissed));
+            }
+            shown.played.now = ANSWER_MOST;
+            shown.turn();
+            assert_eq!(shown.played.asked(), ["Dismissed 1"]);
+            let answered = shown.views.looking().answered;
+            let how: Vec<_> = answered.iter().map(|answered| answered.how).collect();
+            assert_eq!(how, said, "dismissed: {dismisses}");
+        }
     }
 
     /// WTOAST-02: a web view with no clear spot is offered nothing until it

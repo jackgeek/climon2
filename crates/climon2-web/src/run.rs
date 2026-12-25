@@ -222,7 +222,9 @@ fn monitor(
         let home = home.map_err(io::Error::other)?;
         let notifications = &config.web().notifications;
         let hosts = push::Hosts::with(&notifications.extra_push_hosts);
-        let (notifier, subscribers) = push::start(&home.web(), notifications.enabled, hosts)?;
+        let hold = Duration::from_secs(notifications.hold_seconds.into());
+        let (notifier, subscribers) =
+            push::start(&home.web(), notifications.enabled, (hosts, hold))?;
         let board = serving.board().clone();
         let library = Library::start(home, executables, config, (board, recalled), notifier)?;
         Ok((library, subscribers))

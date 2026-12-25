@@ -554,6 +554,7 @@ The parts:
 | `src/typed.rs` | The layout of a binary message from a web view: keys or a mouse report, for one `show`. |
 | `src/library/toasts.rs` | The toast of each web view: what the library's one queue has it show, its number, its words and what is left of its time. See [Toasts](#toasts). |
 | `src/showing/toasts.rs`, `src/views/toasts.rs` | What a web view says of its toast, from its connection to the library's thread. |
+| `src/library/looking.rs` | Who is looking: what the web views say of themselves, of their toasts and of what they view, for the notifications. |
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
 | `src/setup.rs` | The `setup` message, from the configuration, and whether notifications are offered. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
@@ -1185,9 +1186,9 @@ is built (`src/push.rs` and `src/push/`):
 - **Which events.** A session that comes to need attention, and a
   session's final outcome, each once. An outcome is told only of a session
   that the web monitor saw before it ended. Every subscribed browser that
-  is paired at that moment is told at once; when a notification is
-  withheld for another reason, limits and retries come with their own
-  tickets.
+  is paired at that moment is told, unless somebody is looking
+  ([Who is told, and when](#who-is-told-and-when)). Limits and retries come
+  with their own tickets.
 - **What it says.** The title is the session's label as a toast has it
   (`laptop: web • npm run dev`), without control characters and without
   the characters that change the direction of text, cut to 100 characters.
@@ -1216,9 +1217,11 @@ is built (`src/push.rs` and `src/push/`):
   the session reference and the result (`accepted`, `refused`,
   `unreachable`, or `not made` when the request could not be made). It
   holds nothing else: not the rest of the subscription's address, no key
-  and nothing a session says. A notification that is withheld, because its
-  browser is no longer paired, is recorded at the most detailed level
-  alone. Turning notifications on and off are a record each.
+  and nothing a session says. A notification that is withheld is recorded
+  at the most detailed level alone, with the reason: `not paired`,
+  `web view open` or `push host not known` for one browser, and
+  `toast dismissed`, `session viewed` or `out of date` for every browser.
+  Turning notifications on and off are a record each.
 - **The notification key** signs the token. A climon2 home has one, in
   `web/notification.key`, an owner-only file written through the
   platform's key storage. It is made when a browser first asks for it or
@@ -1255,6 +1258,54 @@ is built (`src/push.rs` and `src/push/`):
 - **The setting** `web.notifications.enabled`, when it is off, stops all
   of it: no file of subscriptions is read, no key is made, nothing is
   offered and nothing is sent.
+
+### Who is told, and when
+
+A notification is sent only when nobody is looking
+([#1421](https://github.com/jackgeek/climon2/issues/1421); resolution
+[#927](https://github.com/jackgeek/climon2/issues/927), items 16 to 20). All
+of it is decided in the web monitor before it sends anything
+(`src/push/holding.rs`), from what each web view reports of itself
+(`src/library/looking.rs`):
+
+- **A paired browser with a web view that can be seen** is sent nothing:
+  that web view shows the toast. Nor is a browser whose web view has shown
+  the toast of that event in full, if that web view is hidden or lost while
+  the event is held.
+- **While a web view is in front**, which is seen and has the keyboard
+  focus, in whichever browser, the notifications to the other browsers are
+  held for `web.notifications.hold_seconds`, 15 unless it is set. The time
+  runs from when the web monitor found the event. With 0 nothing is held.
+- **With no web view in front** they go at once. That is so for what is held
+  too, in the moment the last web view in front is hidden, loses the focus,
+  is closed or is found lost.
+- **What is held is dropped**, for every browser, when its toast is
+  dismissed in any web view; when its session is viewed in a web view
+  ([When a session is viewed](#when-a-session-is-viewed)), or, for an
+  outcome of which nothing else was kept, when the web view says there how
+  the session ended; when a session that needed attention no longer does;
+  and when its session leaves the list. A dismissed `More events occurred`
+  drops nothing. A session that is out of reach may need attention still, so
+  its event is kept.
+
+| A web view that is | Can be seen | Is in front |
+|---|---|---|
+| connected | as it reports | as it reports |
+| away: its connection was lost, or its page closed the socket | no | no |
+| closed by the web monitor, or gone | no | no |
+
+A connection that stops without a word is found lost after 15 seconds of
+silence, and until then its web view counts as it last reported.
+
+The web monitor does not know whether a terminal is focused. A session that
+is viewed in one stops a notification only by no longer needing attention.
+An outcome that is viewed only in a terminal is still told.
+
+At most one event is held for each session that the monitor lists; an outcome
+takes the place of the attention before it. Both threads take a turn every 20
+milliseconds, so what is due is sent with nothing else going on. What is
+held when the web monitor stops is not sent. The test notification is never
+held.
 
 A push service learns that this web monitor sent something, to which
 device, when and from which IP address, and the public half of the
@@ -3971,7 +4022,8 @@ The licences of the packages, the font and the icons are in
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02,
   WPUSH-03, WPUSH-09 and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in, and a release archive sends to real push services
-  alone.
+  alone. So does `crates/climon2-e2e/tests/web_looking.rs` (WPUSH-04), on
+  the test's clock.
 - `tests/notifications.rs` runs the executable in a home that holds a
   subscription: its log says what carries notifications, the push service
   stand-in it is told of or, told of none or of an address that is not
@@ -4836,6 +4888,8 @@ scenario say `supplement` there instead of a layer.
 | WPUSH-03 Contract: over a web view's connection, `notifications_on` is done only at a known push host or a listed one over HTTPS; a name that only resembles one, plain HTTP, a loopback and a private address get the same refusal with no reason, and nothing is kept, made or sent | `wpush_03_only_a_known_or_listed_push_host_is_taken_and_the_web_view_learns_no_reason` (`src/views/notifications.rs`) |
 | WPUSH-03 Web: a paired browser's subscriptions at a name that only resembles a known push host, over plain HTTP, at a loopback and a private address and at a host nobody listed are refused with nothing stored or sent, the web view learns only that it did not work, and the terminal names the host and the setting; at each known push host and at a listed one the test notification is sent; with the listed host removed, its subscription is kept, named as not working and sent nothing; an answer that redirects is not followed: one request, recorded as refused. On a test build alone | `wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-03 (supplement, #1420, #1418): the rule itself, each known host and each name that resembles one; the refusal, its record and its line; the check at every send; what the start says; what the connection refuses | `wpush_03_each_known_push_host_is_allowed_and_named_by_its_company`, `wpush_03_a_name_that_only_resembles_a_known_push_host_is_refused`, `wpush_03_a_listed_host_is_allowed_by_its_exact_name_alone`, `wpush_03_the_companies_and_each_listed_host_are_named` (`src/push/hosts.rs`), `wpush_03_a_subscription_is_taken_only_at_a_known_or_listed_host` (`src/push/subscribers.rs`), `wpush_03_a_subscription_whose_host_is_no_longer_known_is_kept_and_sent_nothing` (`src/push/outbox.rs`), `wpush_03_the_start_says_where_notifications_go_and_which_do_not_work` (`src/push.rs`), `wpush_03_a_turn_prints_what_there_is_to_say_of_notifications_once` (`src/serve.rs`); a redirect and an address that is not public, at the connection: `wpush_03_a_redirect_is_not_followed`, `wpush_03_a_name_that_leads_to_a_loopback_address_is_not_contacted`, `wpush_03_only_a_public_address_is_one_a_push_service_can_be_at` (`src/push/https.rs`) |
+| WPUSH-04 Web, on the test's clock: with no web view in front every browser is told at once; a browser whose own web view can be seen is told nothing, and the others at once while it is not focused; while it is focused they are told after `web.notifications.hold_seconds`, 15 by itself, 40 and 0, and not a millisecond sooner; an event whose toast is dismissed, whose session is viewed in the web view, or which is viewed in a terminal is told to nobody; once the connection of the one in front is lost, what is held is told at once. On a test build alone | `wpush_04_a_notification_is_sent_only_when_nobody_is_looking`, `wpush_04_a_notification_is_held_for_as_long_as_the_setting_says` (`climon2-e2e/tests/web_looking.rs`) |
+| WPUSH-04 (supplement, #1421): the rule itself; who looks, from the reports; what a web view did with a toast; the record | `wpush_04_with_nobody_in_front_all_is_told_at_once_but_where_it_is_seen`, `wpush_04_an_event_is_held_while_a_web_view_is_in_front_and_no_longer_than_the_hold`, `wpush_04_an_event_that_was_dealt_with_is_told_to_nobody`, `wpush_04_an_outcome_is_viewed_also_where_nothing_was_kept_of_its_session`, `wpush_04_a_browser_that_showed_the_toast_is_not_told_again`, `wpush_04_what_is_out_of_date_is_told_to_nobody`, `wpush_04_what_is_told_to_nobody_is_recorded_at_the_most_detailed_level` (`src/push/holding.rs`), `wpush_04_who_looks_is_what_each_web_view_reports_while_it_is_connected`, `wpush_04_a_session_is_viewed_where_its_user_sees_it_with_nothing_before_it`, `wpush_04_how_a_session_with_nothing_kept_stands_is_viewed_in_its_place`, `wpush_04_what_a_web_view_did_with_a_sessions_toast_is_known_for_one_turn`, `wpush_04_only_a_toast_of_attention_or_an_outcome_is_news` (`src/library/looking.rs`), `wpush_04_an_event_is_sent_when_nobody_looks_or_its_time_is_up` (`src/push.rs`), `wpush_04_a_browser_whose_web_view_says_it_is_sent_nothing` (`src/push/outbox.rs`) |
 | WPUSH-09 Web: a paired browser turns notifications on at the push service stand-in, and every web view is told so; a session needs attention, and the number of the notification that the stand-in received takes a page that the tap opened, and a page that was open, to that session, whatever the browser showed last; a made-up number, a number in a `hello` whose `opened` is `user`, and the number of a session that was deleted go nowhere. Against a release archive it does not run | `wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-09 (supplement, #1424): a number stands for the one session it was drawn for; a tap chooses as a choice in the sessions list does, has no answer and goes nowhere for a session that is gone or not listed; what an open page says of a tap, and what is no such message | `wpush_09_a_number_stands_for_the_one_session_it_was_drawn_for` (`src/push/tags.rs`), `wpush_09_a_tapped_number_is_the_session_it_was_drawn_for_and_no_other` (`src/push/subscribers.rs`), `wpush_09_a_tap_chooses_its_session_as_a_choice_does_and_has_no_answer`, `wpush_09_a_tap_for_a_session_that_is_gone_goes_nowhere`, `wpush_09_a_tap_goes_to_a_listed_session_and_to_none_that_is_not_listed` (`src/library/opening.rs`), `wpush_09_a_tapped_page_goes_to_its_notifications_session_and_a_made_up_one_nowhere`, `wpush_09_an_open_page_goes_to_the_session_of_a_notification_its_user_tapped` (`src/views/remembering.rs`) |
 | WPUSH-10 (supplement, #1424): the worker is built into a small file of its own that holds nothing of the page's script, and is served at its one path, never stored | `wpush_10_the_notification_worker_is_a_small_file_of_its_own_that_keeps_nothing` (`tests/page.rs`) |

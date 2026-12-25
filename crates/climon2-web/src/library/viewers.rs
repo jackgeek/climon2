@@ -51,12 +51,13 @@
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
-use super::{history::Of, resuming::Gone, toasts::Toasting};
+use super::{history::Of, library::toast::Toast, resuming::Gone, toasts::Toasting};
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
     filter::Filter,
+    push::Answered,
     showing::{
         Ask, Asked, Drew, Exchange, How, Kind, Listed, NO_SELECTION, Page, Pasted, Presence,
         Report, Request, Show, Typed, Viewing,
@@ -268,6 +269,9 @@ pub(super) trait Sessions {
     /// (`toasts`). None while there is none for it.
     fn toast(&mut self, holder: Self::Holder) -> Option<u64>;
 
+    /// That toast itself.
+    fn toast_said(&self, holder: Self::Holder) -> Option<Toast>;
+
     /// The `toast` message of that toast, as it is now.
     fn toast_message(&self, holder: Self::Holder) -> String;
 
@@ -413,7 +417,10 @@ pub(super) struct Viewer<H> {
     pub(super) holder: H,
     pub(super) report: Report,
     /// The session it selected, as the library last said.
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
+    /// Nothing was kept of that session and it is not connected, so there is
+    /// only how it stands to see.
+    pub(super) empty: bool,
     /// The restoration number of its last `show`.
     numbered: u32,
     /// It needs a `show`, once its session can give one.
@@ -473,6 +480,7 @@ impl<H> Viewer<H> {
             too_large: None,
             screen: None,
             behind: false,
+            empty: false,
             told: NO_SELECTION.to_owned(),
             away: false,
             toast: Toasting::default(),
@@ -766,6 +774,8 @@ pub(super) struct Viewers<H> {
     pub(super) views: BTreeMap<Viewing, Viewer<H>>,
     /// The pages whose web views are gone (`resuming`).
     pub(super) gone: Gone<H>,
+    /// What they did in this turn with toasts about a session (`looking`).
+    pub(super) answered: Vec<Answered>,
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -775,6 +785,7 @@ impl<H: Copy + Eq> Viewers<H> {
             budget,
             views: BTreeMap::new(),
             gone: Gone::default(),
+            answered: Vec::new(),
         }
     }
 
@@ -786,6 +797,7 @@ impl<H: Copy + Eq> Viewers<H> {
     /// ([`Self::releases`]).
     pub(super) fn turn<S: Sessions<Holder = H>>(&mut self, sessions: &mut S, exchange: &Exchange) {
         self.reserves(sessions, exchange);
+        self.answered.clear();
         for asked in exchange.asked() {
             self.asked(asked, sessions, exchange);
         }
@@ -824,6 +836,7 @@ impl<H: Copy + Eq> Viewers<H> {
         for (view, viewer) in &mut self.views {
             let standing = sessions.standing(viewer.holder);
             viewer.selected.clone_from(&standing.session);
+            viewer.empty = standing.view == "empty";
             viewer.keeps(&standing);
             if viewer.screen.is_none() {
                 exchange.withdraw(*view);
@@ -1223,6 +1236,8 @@ pub(super) mod tests {
         pub(in crate::library) toasts: BTreeMap<u32, u64>,
         /// What the web monitor's clock reads.
         pub(in crate::library) now: Duration,
+        /// That toast itself, for every holder that has one.
+        pub(in crate::library) said: Option<Toast>,
         /// The snapshot that any holder is given. None is refused for want
         /// of room.
         pub(in crate::library) snapshot: Option<Snapshot>,
@@ -1394,6 +1409,12 @@ pub(super) mod tests {
 
         fn toast(&mut self, holder: u32) -> Option<u64> {
             self.toasts.get(&holder).copied()
+        }
+
+        fn toast_said(&self, holder: u32) -> Option<Toast> {
+            self.said
+                .clone()
+                .filter(|_| self.toasts.contains_key(&holder))
         }
 
         fn toast_message(&self, holder: u32) -> String {

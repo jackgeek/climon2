@@ -308,6 +308,12 @@ impl Sessions for Stepped {
         self.shows(holder)
     }
 
+    fn toast_said(&self, holder: HolderId) -> Option<Toast> {
+        self.monitor
+            .toast_for(holder)
+            .map(|(_, toast)| toast.clone())
+    }
+
     fn toast_message(&self, holder: HolderId) -> String {
         self.says_toast(holder)
     }

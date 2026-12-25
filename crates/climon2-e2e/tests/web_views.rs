@@ -50,10 +50,11 @@ fn beside_toasts(view: &mut Socket) -> Value {
     }
 }
 
-/// Reads what `view` is told until the monitor has started, counts
-/// `attention` sessions that need attention, and lists each of `rows`, a
-/// session with its state.
+/// Reads what `view` is told, all of its state messages first, until the
+/// monitor has started, counts `attention` sessions that need attention,
+/// and lists each of `rows`, a session with its state.
 fn told(view: &mut Socket, attention: u64, rows: &[(&str, &str)]) {
+    let mut first = state(view).into_iter();
     let monitor = json!([null, attention]);
     let (mut told, mut states) = (Value::Null, BTreeMap::new());
     let text = |value: &Value| value.as_str().unwrap().to_owned();
@@ -62,7 +63,7 @@ fn told(view: &mut Socket, attention: u64, rows: &[(&str, &str)]) {
             .iter()
             .any(|(id, state)| states.get(*id).is_none_or(|told| told != state))
     {
-        let message = next(view);
+        let message = first.next().unwrap_or_else(|| next(view));
         if message["type"] == "monitor" {
             told = json!([message["starting"], message["attention"]]);
         }

@@ -31,9 +31,13 @@
 //! ([`Subscribers::tapped`]). The notification itself proves nothing and
 //! grants nothing (THR-16).
 //!
-//! **What is not here yet.** When a notification is withheld because
-//! somebody is looking, limits, retries and what follows a pairing's end
-//! come with their own tickets.
+//! A notification is sent only when nobody is looking ([`holding`]): who
+//! looks is said by the thread that owns the monitor library, at every turn
+//! ([`Notifier::turn`]).
+//!
+//! **What is not here yet.** Limits, retries and what follows a pairing's
+//! end come with their own tickets.
+mod holding;
 mod hosts;
 mod https;
 mod news;
@@ -48,14 +52,17 @@ mod tags;
 mod text;
 mod token;
 
+pub(crate) use holding::{Answered, Looking, Viewed};
 pub(crate) use hosts::Hosts;
 pub(crate) use https::LIMIT as SENT_WITHIN;
 pub(crate) use news::{Sighting, Standing};
 pub(crate) use post::HOLD_SECONDS;
 pub(crate) use subscribers::{Refused, Subscribers};
+pub(crate) use text::Kind;
 
 use crate::{browsers, state};
 use climon2_platform::{clock, key_storage::KeyStore, randomness};
+use holding::Holding;
 use news::Watch;
 use outbox::{Outbox, Told};
 use post::Carrier;
@@ -77,6 +84,8 @@ pub(crate) const BODY: usize = 2048;
 /// it says how the sessions stand, and waits for nothing.
 pub(crate) struct Notifier {
     watch: Watch,
+    /// What is not told yet, because somebody is looking.
+    holding: Holding,
     /// Where news goes to be sent. None when nothing is sent.
     news: Option<Sender<Told>>,
 }
@@ -86,18 +95,34 @@ impl Notifier {
     pub(crate) fn silent() -> Self {
         Self {
             watch: Watch::default(),
+            holding: Holding::new(Duration::ZERO),
             news: None,
         }
     }
 
-    /// The monitor lists `sightings` now: what is news is sent.
-    pub(crate) fn saw(&mut self, sightings: impl FnOnce() -> Vec<Sighting>) {
-        let Some(news) = &self.news else {
+    /// The monitor lists `sightings` at `now` on the web monitor's clock.
+    /// What is news is told by the next [`Self::turn`], or held there.
+    pub(crate) fn saw(&mut self, now: Duration, sightings: impl FnOnce() -> Vec<Sighting>) {
+        if self.news.is_none() {
+            return;
+        }
+        let sightings = sightings();
+        self.holding.lists(&sightings);
+        for event in self.watch.saw(sightings) {
+            self.holding.takes(event, now);
+        }
+    }
+
+    /// The end of a turn at `now`, with `looking` as it is then: what is to
+    /// be told is sent, and the rest stays held. Who looks is asked only
+    /// while there is something to tell.
+    pub(crate) fn turn(&mut self, now: Duration, looking: impl FnOnce() -> Looking) {
+        let Some(news) = self.news.as_ref().filter(|_| !self.holding.is_empty()) else {
             return;
         };
-        for event in self.watch.saw(sightings()) {
+        for release in self.holding.turn(now, &looking()) {
             // The thread that sends ends only with the web monitor.
-            let _ = news.send(Told::News(event));
+            let _ = news.send(Told::News(release));
         }
     }
 }
@@ -173,7 +198,7 @@ fn started(
     (carrier, through): (Box<dyn Carrier>, &'static str),
     random: Random,
     wall: fn() -> Duration,
-    hosts: Hosts,
+    (hosts, hold): (Hosts, Duration),
 ) -> io::Result<(Notifier, Subscribers)> {
     let (store, subscriptions, counting) = match subscribed(folder) {
         Ok(subscribed) => subscribed,
@@ -206,6 +231,7 @@ fn started(
     subscribers.say(said);
     let notifier = Notifier {
         watch: Watch::default(),
+        holding: Holding::new(hold),
         news: Some(news),
     };
     Ok((notifier, subscribers))
@@ -225,16 +251,23 @@ pub(crate) fn forget(folder: &Path) -> io::Result<bool> {
 
 /// Starts the notifications of the home whose `web` folder is `folder`,
 /// when the setting `web.notifications.enabled` `allowed` them. When it
-/// did not, nothing is read, made, offered or sent.
+/// did not, nothing is read, made, offered or sent. They go to `hosts`
+/// alone, and are held for `hold` while a web view is in front.
 pub(crate) fn start(
     folder: &Path,
     allowed: bool,
-    hosts: Hosts,
+    (hosts, hold): (Hosts, Duration),
 ) -> io::Result<(Notifier, Subscribers)> {
     if !allowed {
         return Ok(none(subscribers::TURNED_OFF));
     }
-    started(folder, carrier(), randomness::fill, clock::wall, hosts)
+    started(
+        folder,
+        carrier(),
+        randomness::fill,
+        clock::wall,
+        (hosts, hold),
+    )
 }
 
 #[cfg(test)]
@@ -297,6 +330,17 @@ pub(crate) mod tests {
     }
 
     pub(crate) const NOW: Duration = Duration::from_secs(1_800_000_000);
+
+    /// How long an event is held in these tests while a web view is in
+    /// front.
+    const HOLD: Duration = Duration::from_secs(15);
+
+    /// The monitor lists `sightings`, and nobody is looking: what is news is
+    /// told at once.
+    fn tells<const COUNT: usize>(notifier: &mut Notifier, sightings: [Sighting; COUNT]) {
+        notifier.saw(NOW, || sightings.into());
+        notifier.turn(NOW, Looking::default);
+    }
 
     pub(crate) fn wall() -> Duration {
         NOW
@@ -407,8 +451,14 @@ pub(crate) mod tests {
         passkeys.begin().unwrap();
         passkeys.add(passkey).unwrap();
         let kept = Kept::answering(Some(201));
-        let (_notifier, mut subscribers) =
-            started(&web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
+        let (_notifier, mut subscribers) = started(
+            &web,
+            kept.carrier(),
+            randomness::fill,
+            wall,
+            (hosts(), HOLD),
+        )
+        .unwrap();
         subscribers.key().unwrap();
         let [endpoint, key, secret] = SUBSCRIPTION;
         let turned_on = subscribers.turn_on(&browser, endpoint, key, secret);
@@ -479,24 +529,32 @@ pub(crate) mod tests {
     fn wpush_02_every_notification_is_one_size_and_only_its_browser_reads_it() {
         let (_folder, web) = home(&[entry(HERE)]);
         let kept = Kept::answering(Some(201));
-        let (mut notifier, _subscribers) =
-            started(&web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
+        let (mut notifier, _subscribers) = started(
+            &web,
+            kept.carrier(),
+            randomness::fill,
+            wall,
+            (hosts(), HOLD),
+        )
+        .unwrap();
         assert!(!web.join(token::FILE).exists(), "no key before the first");
         let long = "x".repeat(4000);
-        notifier.saw(|| {
-            vec![
+        tells(
+            &mut notifier,
+            [
                 sighting("a", Standing::NeedsAttention, "web \u{2022} npm run dev"),
                 sighting("b", Standing::Unremarkable, "laptop: make"),
                 sighting("c", Standing::Unremarkable, &long),
-            ]
-        });
-        notifier.saw(|| {
-            vec![
+            ],
+        );
+        tells(
+            &mut notifier,
+            [
                 sighting("a", Standing::Succeeded, "web \u{2022} npm run dev"),
                 sighting("b", Standing::Failed, "laptop: make"),
                 sighting("c", Standing::NeedsAttention, &long),
-            ]
-        });
+            ],
+        );
         let posts = kept.awaited(4);
         assert_eq!(posts.len(), 4);
         key_files::assert_owner_only_file(&web.join(token::FILE));
@@ -549,9 +607,18 @@ pub(crate) mod tests {
         hidden["endpoint"] = json!("https://push.example.net/push/two");
         let (_folder, web) = home(&[entry(HERE), hidden]);
         let kept = Kept::answering(Some(201));
-        let (mut notifier, _subscribers) =
-            started(&web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
-        notifier.saw(|| vec![sighting("a", Standing::NeedsAttention, "secret-project")]);
+        let (mut notifier, _subscribers) = started(
+            &web,
+            kept.carrier(),
+            randomness::fill,
+            wall,
+            (hosts(), HOLD),
+        )
+        .unwrap();
+        tells(
+            &mut notifier,
+            [sighting("a", Standing::NeedsAttention, "secret-project")],
+        );
         let posts = kept.awaited(2);
         assert_eq!(posts.len(), 2);
         let (named, fixed) = (read(&posts[0]), read(&posts[1]));
@@ -577,7 +644,7 @@ pub(crate) mod tests {
     pub(crate) fn offered(web: &Path) -> (Subscribers, Kept) {
         let kept = Kept::answering(Some(201));
         let (_, subscribers) =
-            started(web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
+            started(web, kept.carrier(), randomness::fill, wall, (hosts(), HOLD)).unwrap();
         (subscribers, kept)
     }
 
@@ -592,10 +659,19 @@ pub(crate) mod tests {
         let (_folder, web) = home(&[]);
         let browser = paired(HERE).browser;
         let kept = Kept::answering(Some(201));
-        let (mut notifier, mut subscribers) =
-            started(&web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
+        let (mut notifier, mut subscribers) = started(
+            &web,
+            kept.carrier(),
+            randomness::fill,
+            wall,
+            (hosts(), HOLD),
+        )
+        .unwrap();
         assert!(subscribers.is_offered());
-        notifier.saw(|| vec![sighting("a", Standing::NeedsAttention, "before")]);
+        tells(
+            &mut notifier,
+            [sighting("a", Standing::NeedsAttention, "before")],
+        );
         assert!(!web.join(token::FILE).exists(), "no key before the first");
         assert!(!web.join(subscriptions::FILE).exists());
 
@@ -614,14 +690,20 @@ pub(crate) mod tests {
         claims(&posts[0]);
         assert!(posts[0].authorization.ends_with(&format!(", k={key}")));
 
-        notifier.saw(|| vec![sighting("b", Standing::NeedsAttention, "after")]);
+        tells(
+            &mut notifier,
+            [sighting("b", Standing::NeedsAttention, "after")],
+        );
         let posts = kept.awaited(2);
         assert_eq!(read(&posts[1])["notification"]["title"], "after");
 
         // Turned off, it is told of nothing: the next thing sent is the
         // test of turning them on again.
         assert_eq!(subscribers.turn_off(&browser), Ok(()));
-        notifier.saw(|| vec![sighting("c", Standing::NeedsAttention, "while off")]);
+        tells(
+            &mut notifier,
+            [sighting("c", Standing::NeedsAttention, "while off")],
+        );
         let turned = subscribers.turn_on(&browser, endpoint, public, secret);
         assert_eq!(turned, Some(Ok(())));
         let posts = kept.awaited(3);
@@ -632,16 +714,64 @@ pub(crate) mod tests {
         );
     }
 
+    /// WPUSH-04 (N18): an event is judged by who looks at the end of the turn
+    /// it was found in, and held for the time that the start was given. Who
+    /// looks is asked only while something is not told yet.
+    #[test]
+    fn wpush_04_an_event_is_sent_when_nobody_looks_or_its_time_is_up() {
+        let (_folder, web) = home(&[entry(HERE)]);
+        let kept = Kept::answering(Some(201));
+        let given = (hosts(), HOLD);
+        let (mut notifier, _subscribers) =
+            started(&web, kept.carrier(), randomness::fill, wall, given).unwrap();
+        let unasked = || panic!("nothing is to be told");
+        let in_front = || Looking {
+            in_front: true,
+            ..Looking::default()
+        };
+        notifier.turn(NOW, unasked);
+        let finds = |notifier: &mut Notifier, now, session| {
+            notifier.saw(now, || {
+                vec![sighting(session, Standing::NeedsAttention, session)]
+            });
+        };
+        // What is held of a session that left the list goes with it, so
+        // nothing of the first is sent.
+        finds(&mut notifier, NOW, "a");
+        notifier.turn(NOW, in_front);
+        finds(&mut notifier, NOW, "b");
+        notifier.turn(NOW + HOLD - Duration::from_millis(1), in_front);
+        notifier.turn(NOW + HOLD, in_front);
+        notifier.turn(NOW + HOLD, unasked);
+        finds(&mut notifier, NOW + HOLD, "c");
+        notifier.turn(NOW + HOLD, Looking::default);
+        let posts = kept.awaited(2);
+        let titles = posts
+            .iter()
+            .map(|post| read(post)["notification"]["title"].clone());
+        assert_eq!(titles.collect::<Vec<_>>(), ["b", "c"]);
+        Notifier::silent().turn(NOW, unasked);
+    }
+
     /// A subscription that the home held when the web monitor started is
     /// told of events from the start.
     #[test]
     fn a_subscription_the_home_held_is_told_from_the_start() {
         let (_folder, web) = home(&[entry(HERE)]);
         let kept = Kept::answering(Some(201));
-        let (mut notifier, subscribers) =
-            started(&web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
+        let (mut notifier, subscribers) = started(
+            &web,
+            kept.carrier(),
+            randomness::fill,
+            wall,
+            (hosts(), HOLD),
+        )
+        .unwrap();
         assert!(subscribers.is_offered());
-        notifier.saw(|| vec![sighting("a", Standing::NeedsAttention, "make")]);
+        tells(
+            &mut notifier,
+            [sighting("a", Standing::NeedsAttention, "make")],
+        );
         assert_eq!(kept.awaited(1).len(), 1);
     }
 
@@ -655,8 +785,8 @@ pub(crate) mod tests {
         let browser = paired(HERE).browser;
         let refused = |web: &Path, why: &str| {
             let (mut notifier, mut subscribers) =
-                started(web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
-            notifier.saw(unasked);
+                started(web, kept.carrier(), randomness::fill, wall, (hosts(), HOLD)).unwrap();
+            notifier.saw(NOW, unasked);
             assert!(!subscribers.is_offered());
             let unavailable = Refused::Unavailable(why.to_owned());
             assert_eq!(subscribers.key(), Err(unavailable));
@@ -675,7 +805,7 @@ pub(crate) mod tests {
         std::fs::write(web.join(subscriptions::FILE), file(&[entry(HERE)])).unwrap();
         let damaged = "browsers.json is damaged: no browser was added or removed";
         refused(&web, damaged);
-        Notifier::silent().saw(unasked);
+        Notifier::silent().saw(NOW, unasked);
         assert!(kept.posts().is_empty());
     }
 
@@ -688,7 +818,14 @@ pub(crate) mod tests {
         let held = Held::with_room(usize::MAX);
         let kept = Kept::answering(Some(201));
         logged(&held, |_| {
-            started(&web, kept.carrier(), randomness::fill, wall, hosts()).map(|_| ())
+            started(
+                &web,
+                kept.carrier(),
+                randomness::fill,
+                wall,
+                (hosts(), HOLD),
+            )
+            .map(|_| ())
         })
         .unwrap();
         let log = held.text();
@@ -719,7 +856,13 @@ pub(crate) mod tests {
         let held = Held::with_room(usize::MAX);
         let kept = Kept::answering(Some(201));
         let (mut notifier, mut subscribers) = logged(&held, |_| {
-            started(&web, kept.carrier(), randomness::fill, wall, hosts())
+            started(
+                &web,
+                kept.carrier(),
+                randomness::fill,
+                wall,
+                (hosts(), HOLD),
+            )
         })
         .unwrap();
         let id = paired(HERE).browser.key.browser_id();
@@ -747,14 +890,17 @@ pub(crate) mod tests {
             "{log}"
         );
         assert!(
-            !log.contains("secret-path") && !log.contains("8443"),
+            !log.contains("secret-path") && !log.contains(":8443"),
             "{log}"
         );
         // It is kept, and sent nothing.
         let file = std::fs::read_to_string(web.join(subscriptions::FILE)).unwrap();
         assert!(file.contains("gone.example.org"), "{file}");
-        notifier.saw(|| vec![sighting("a", Standing::NeedsAttention, "make")]);
-        notifier.saw(|| vec![sighting("a", Standing::Failed, "make")]);
+        tells(
+            &mut notifier,
+            [sighting("a", Standing::NeedsAttention, "make")],
+        );
+        tells(&mut notifier, [sighting("a", Standing::Failed, "make")]);
         let posts = kept.awaited(2);
         assert_eq!(posts.len(), 2);
         for post in posts {
@@ -769,7 +915,7 @@ pub(crate) mod tests {
             kept.carrier(),
             randomness::fill,
             wall,
-            Hosts::default(),
+            (Hosts::default(), HOLD),
         )
         .unwrap();
         let line = "notifications: browsers that have them on: 0. They go only to the push \
@@ -783,8 +929,8 @@ pub(crate) mod tests {
     fn wpush_01_with_the_setting_off_nothing_is_read_offered_or_sent() {
         let folder = tempfile::tempdir().unwrap();
         let missing = folder.path().join("web");
-        let (mut notifier, mut subscribers) = start(&missing, false, hosts()).unwrap();
-        notifier.saw(|| panic!("nobody is told"));
+        let (mut notifier, mut subscribers) = start(&missing, false, (hosts(), HOLD)).unwrap();
+        notifier.saw(NOW, || panic!("nobody is told"));
         assert!(!subscribers.is_offered());
         let off = "Notifications are turned off on the serving machine.";
         let unavailable = || Refused::Unavailable(off.to_owned());
@@ -802,7 +948,7 @@ pub(crate) mod tests {
         assert!(subscribers.lines().is_empty(), "and nothing is said");
         // Allowed, the home is read and notifications are offered.
         let (_folder, web) = home(&[]);
-        let (_, subscribers) = start(&web, true, hosts()).unwrap();
+        let (_, subscribers) = start(&web, true, (hosts(), HOLD)).unwrap();
         assert!(subscribers.is_offered());
     }
 }

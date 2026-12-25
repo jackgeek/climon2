@@ -450,6 +450,10 @@ and recorded in
   paired browser replaces them with fixed words.
 - Each notification is encrypted to the receiving browser and padded to one
   size.
+- A notification is held or not sent while the user is looking at a web view.
+  The web monitor believes what a signed-in web view says of itself.
+  **Stated limit:** so any paired browser can keep the other browsers from
+  being notified. Revoking its pairing ends that.
 - The address to send to comes from the browser. The web monitor sends only
   over HTTPS and never follows a redirect. It sends only to a host under a
   domain that Apple, Microsoft or Mozilla runs for push alone, to one of the

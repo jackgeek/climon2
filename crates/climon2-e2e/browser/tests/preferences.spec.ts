@@ -29,6 +29,14 @@ function shown(page: Page): Promise<Shown> {
   });
 }
 
+/** `page` announces the browser that was paired after its own, and no longer. */
+async function announced(page: Page, clocks: Clocks): Promise<void> {
+  await expect(page.locator("#toast")).toHaveAttribute("data-kind", "announcement");
+  await expect(page.locator("#toast")).toBeVisible();
+  await clocks.advance(SHOWN);
+  await expect(page.locator("#toast")).toBeHidden();
+}
+
 /** What a user does to change each preference, by the mouse and by the keyboard, and what every web view shows then. */
 const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[] = [
   {
@@ -98,6 +106,7 @@ test("WPREF-01: a change applies at once in every open web view, and is what a r
   await pair(page, web, clocks, used);
   const other = await another(browser, clocks);
   await pair(other, web, clocks, used);
+  await announced(page, clocks);
   await expect(page.locator("#load-screen")).toBeHidden();
   const views = [page, other];
   // Each page of a browser reads the same storage, so a thing counts once.
@@ -140,6 +149,7 @@ test("WPREF-03: a choice that cannot be saved is kept, and the web view that mad
   await pair(page, web, clocks, used);
   const other = await another(browser, clocks);
   await pair(other, web, clocks, used);
+  await announced(page, clocks);
   const views = [page, other];
   await chmod(web.home, 0o500);
   try {

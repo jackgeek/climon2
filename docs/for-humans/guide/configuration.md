@@ -439,7 +439,7 @@ Linux and macOS print; Windows prints one of its own.
 [web.notifications]
 # Whether a paired browser may turn notifications on; each browser still turns them on itself.
 # enabled = true
-# Seconds a notification waits while a web view of its browser is focused. 0 to 300.
+# Seconds a notification waits while a web view is focused in any browser. 0 to 300.
 # hold_seconds = 15
 # Push service hosts notifications may be sent to besides the known ones. Exact host names, with no wildcard.
 # extra_push_hosts = []

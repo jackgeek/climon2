@@ -45,6 +45,7 @@ mod grace;
 mod history;
 mod leaving;
 mod links;
+mod looking;
 mod opening;
 mod reserving;
 mod restarting;
@@ -193,8 +194,9 @@ fn owned(
         sessions.reads(board.lines().now());
         views.turn(&mut sessions, board.lines());
         let seen = Seen::of(&sessions.monitor);
-        if last.as_ref() != Some(&seen) {
-            notifier.saw(|| seen.rows.iter().map(Listed::sighting).collect());
+        let news = last.as_ref() != Some(&seen);
+        notifies(&mut notifier, news.then_some(&seen), &views, board);
+        if news {
             board.put(seen.shown());
             last = Some(seen);
         }
@@ -212,6 +214,23 @@ fn owned(
         monitor.waited();
     }
     (monitor.left(), remembered)
+}
+
+/// The end of a turn for `notifier`: what is `new` of the sessions, if
+/// anything is, and who looks at `views` now. That comes before any web view
+/// is told what is new, so one that knows of an event knows that it was
+/// judged by who looked then.
+fn notifies(
+    notifier: &mut Notifier,
+    new: Option<&Seen>,
+    views: &Viewers<library::HolderId>,
+    board: &Board,
+) {
+    let now = board.lines().now();
+    if let Some(seen) = new {
+        notifier.saw(now, || seen.rows.iter().map(Listed::sighting).collect());
+    }
+    notifier.turn(now, || views.looking());
 }
 
 /// What one row of the monitor says.
@@ -267,6 +286,17 @@ impl Seen {
     }
 }
 
+/// How a session in `state` stands that did not end and is not known to need
+/// attention.
+fn quiet(state: SessionState) -> Standing {
+    match state {
+        SessionState::Acknowledged | SessionState::Running | SessionState::Idle => {
+            Standing::Unremarkable
+        }
+        _ => Standing::Unreached,
+    }
+}
+
 impl Listed {
     /// It as notifications are told of it (resolution #927, items 8 and
     /// 11): how it stands, and its label as a toast about it has it, after
@@ -278,7 +308,7 @@ impl Listed {
             SessionState::Succeeded => Standing::Succeeded,
             SessionState::FailedExit | SessionState::FailedSignal => Standing::Failed,
             _ if detail.needs_attention => Standing::NeedsAttention,
-            _ => Standing::Unremarkable,
+            state => quiet(state),
         };
         // The library's own text of a row is its status, a space and
         // that label.
@@ -785,7 +815,7 @@ pub(crate) mod tests {
         let mut row = bare();
         row.view.status = "Running".to_owned();
         assert_eq!(row.sighting().label, "Build");
-        assert_eq!(row.sighting().standing, Standing::Unremarkable);
+        assert_eq!(row.sighting().standing, Standing::Unreached);
         row.view.machine = Some(library::LOCAL.to_owned());
         assert_eq!(row.sighting().label, "Build");
         let mut remote = full();
@@ -806,7 +836,8 @@ pub(crate) mod tests {
             (SessionState::NeedsAttention, true, Standing::NeedsAttention),
             (SessionState::Running, false, Standing::Unremarkable),
             (SessionState::Acknowledged, false, Standing::Unremarkable),
-            (SessionState::Disconnected, false, Standing::Unremarkable),
+            (SessionState::Idle, false, Standing::Unremarkable),
+            (SessionState::Disconnected, false, Standing::Unreached),
         ] {
             let mut row = full();
             row.view.state = state;
