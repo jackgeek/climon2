@@ -45,15 +45,21 @@ pub(super) fn filled(writer: &PipeWriter, parts: &[&[u8]]) -> io::Result<usize> 
     never_waiting(writer.as_raw_fd())?;
     let mut room = MOST;
     for (held, part) in parts.iter().enumerate() {
-        if part.len() > PART_MOST {
-            return Err(too_long(part.len()));
-        }
-        if part.len() > room || !written(writer, part)? {
+        if !taken(writer, part, room)? {
             return Ok(held);
         }
         room -= part.len();
     }
     Ok(parts.len())
+}
+
+/// Whether `part` was written to `writer`, which has `room` for so many
+/// bytes more. A part that is longer than a part may be is refused.
+fn taken(writer: &PipeWriter, part: &[u8], room: usize) -> io::Result<bool> {
+    if part.len() > PART_MOST {
+        return Err(too_long(part.len()));
+    }
+    Ok(part.len() <= room && written(writer, part)?)
 }
 
 /// The refusal of a part of `length` bytes.

@@ -198,8 +198,7 @@ fn second_is_refused(package: &Package, web: &WebMonitor) {
 }
 
 /// What the web monitor's logs hold of the restart: one record of it,
-/// which names the new version, and two starts. Nothing of a remembered
-/// control period is in them.
+/// which names the new version, and two starts.
 fn logged_one_restart(package: &Package) {
     let log = logged(package, "web-");
     let restarts: Vec<_> = log
@@ -209,7 +208,6 @@ fn logged_one_restart(package: &Package) {
     assert_eq!(restarts.len(), 1, "{log}");
     assert!(restarts[0].ends_with(&format!("into={SECOND}")), "{log}");
     assert_eq!(log.matches("web monitor started").count(), 2, "{log}");
-    assert!(!log.to_lowercase().contains("period"), "{log}");
 }
 
 /// What `web` printed, once `signal` stopped it: each line without its

@@ -46,12 +46,22 @@ impl Remembered {
 /// The session reference and the period that `line` holds.
 fn period(line: &str) -> Option<(String, u64)> {
     let (session, period) = line.strip_suffix('\n')?.split_once(' ')?;
-    let named = !session.is_empty()
-        && session.len() <= REFERENCE_MOST
-        && session.bytes().all(|byte| byte.is_ascii_graphic());
-    let counted = !period.is_empty() && period.bytes().all(|byte| byte.is_ascii_digit());
-    let period = period.parse().ok().filter(|_| named && counted)?;
+    let period = period.parse().ok().filter(|_| written(session, period))?;
     Some((session.to_owned(), period))
+}
+
+/// Whether `session` and `period` are written as [`Remembered::parts`]
+/// writes a session reference and a period.
+fn written(session: &str, period: &str) -> bool {
+    named(session) && period.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether `session` may be a session reference: printable, with no
+/// space, and no longer than one is.
+fn named(session: &str) -> bool {
+    !session.is_empty()
+        && session.len() <= REFERENCE_MOST
+        && session.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 #[cfg(test)]

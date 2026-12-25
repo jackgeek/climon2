@@ -188,16 +188,24 @@ impl Claim<'_> {
     /// start names of `running`, and the listeners.
     fn made(self, folder: &Path, running: &Running) -> io::Result<(Held, Vec<TcpListener>)> {
         match self {
-            Self::Afresh(bind) => {
-                let lock = locked(folder, running)?;
-                Ok((lock, listen::loopback(running.port, bind)?))
-            }
+            Self::Afresh(bind) => afresh(folder, running, bind),
             Self::Handed(listeners, mut lock) => {
-                lock.note(&running.note())?;
-                Ok((lock, listeners))
+                let noted = lock.note(&running.note());
+                noted.map(|()| (lock, listeners))
             }
         }
     }
+}
+
+/// Takes the lock of the `web` folder `folder` for `running`, and then
+/// binds its listeners with `bind`.
+fn afresh(
+    folder: &Path,
+    running: &Running,
+    bind: Bind<'_>,
+) -> io::Result<(Held, Vec<TcpListener>)> {
+    let lock = locked(folder, running)?;
+    Ok((lock, listen::loopback(running.port, bind)?))
 }
 
 /// Starts the web monitor of the canonical climon2 home `home`, at the
@@ -210,8 +218,7 @@ pub(crate) fn start(
     given: &Given<'_>,
 ) -> io::Result<Serving> {
     let home = HomeLayout::at(home).map_err(io::Error::other)?;
-    let (config, transport) = given.settled(&home)?;
-    let (config, claim) = given.claimed(&home, config, bind)?;
+    let (config, transport, claim) = given.settled(&home, bind)?;
     let running = Running {
         pid: std::process::id(),
         port: config.web().port,
@@ -223,12 +230,19 @@ pub(crate) fn start(
 }
 
 impl Given<'_> {
-    /// The configuration of `home` as it is for this run, and the
-    /// transport plugin it names, found installed and not yet started.
-    fn settled(&self, home: &HomeLayout) -> io::Result<(WebConfig, Option<Chosen>)> {
+    /// The configuration of `home` as it is for this run, the transport
+    /// plugin it names, found installed and not yet started, and how this
+    /// start comes by its lock and its listeners, which `bind` binds
+    /// unless they are handed over.
+    fn settled<'a>(
+        &self,
+        home: &HomeLayout,
+        bind: Bind<'a>,
+    ) -> io::Result<(WebConfig, Option<Chosen>, Claim<'a>)> {
         let config = self.replaced.applied(configuration(home)?);
         let transport = transport::chosen(&config.web().transport, self.plugins)?;
-        Ok((config, transport))
+        let (config, claim) = self.claimed(home, config, bind)?;
+        Ok((config, transport, claim))
     }
 }
 

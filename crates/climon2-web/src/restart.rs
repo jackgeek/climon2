@@ -76,19 +76,14 @@ fn command(restart: &Restart, replaced: &Replaced, remembered: &Remembered) -> C
 }
 
 /// Passes `remembered` to the program that `command` runs. What a memo
-/// has no room for is left out, and said.
+/// has no room for is left out: the log says how many periods pass, and
+/// of how many.
 fn passing(remembered: &Remembered, command: &mut Command) -> io::Result<()> {
     let parts = remembered.parts();
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     let (memo, held) = Memo::holding(&parts)?;
-    if held < parts.len() {
-        let sessions = parts.len();
-        tracing::warn!(
-            held,
-            sessions,
-            "not every control period passes the restart"
-        );
-    }
+    let sessions = parts.len();
+    tracing::info!(held, sessions, "control periods pass the restart");
     memo.pass(command)
 }
 

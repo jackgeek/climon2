@@ -161,14 +161,31 @@ pub(crate) fn until_ended(
     mut due: impl FnMut(Now) -> Option<Restart>,
 ) -> io::Result<Ended> {
     let mut hall = Hall::behind(doors)?;
+    let ended = turns(&mut hall, clock, records, &mut stopped, &mut due)?;
+    let closed = match &ended {
+        Ended::Stopped(_) => stopping::stop(&mut hall, clock),
+        Ended::Restarting(_) => stopping::restart(&mut hall, clock),
+    };
+    closed.map(|()| ended)
+}
+
+/// Takes turns in `hall` until `stopped` names a signal or `due` a
+/// restart, which is recorded: how the loop ends.
+fn turns(
+    hall: &mut Hall<'_>,
+    clock: &mut dyn Clock,
+    records: &mut Records,
+    stopped: &mut dyn FnMut() -> Option<u32>,
+    due: &mut dyn FnMut(Now) -> Option<Restart>,
+) -> io::Result<Ended> {
     loop {
         if let Some(signal) = stopped() {
-            return stopping::stop(&mut hall, clock).map(|()| Ended::Stopped(signal));
+            return Ok(Ended::Stopped(signal));
         }
-        let now = timed(&mut hall, clock, records)?;
+        let now = timed(hall, clock, records)?;
         if let Some(restart) = due(now) {
             records.restarting(now, &restart.into);
-            return stopping::restart(&mut hall, clock).map(|()| Ended::Restarting(restart));
+            return Ok(Ended::Restarting(restart));
         }
     }
 }
