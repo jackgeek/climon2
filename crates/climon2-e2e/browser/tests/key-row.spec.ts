@@ -1,12 +1,11 @@
 // The key row and its modifiers (#1393): WKEY-05 at the Page layer, and what
 // WLOSS-03 says of a tap on the row. A page that is given its session directly
 // shows what each key sends. The browsers that can simulate no finger are told
-// by a stand-in that their device is a touch device, and are clicked. The last
-// two tests have a touch device that Chromium simulates, and the first of them
-// its finger and a real session. No real
-// on-screen keyboard has a part in any of them: `input-method.ts` makes the
-// events of one.
-import type { Page } from "@playwright/test";
+// by a stand-in that their device is a touch device, and are clicked. The tests
+// that run in Chromium alone have a touch device that it simulates, most with
+// its finger and one with a real session. No real on-screen keyboard has a
+// part in any of them: `input-method.ts` makes the events of one.
+import type { Locator, Page } from "@playwright/test";
 import { shows } from "../drawn";
 import { PREFERENCES, row, sessions, tell } from "../fed";
 import { given, input } from "../given";
@@ -16,6 +15,13 @@ import { KEYBOARD, PHONE, Touch, device, inRow, middle, onScreenKeyboard, takesT
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
 import type { WebMonitor } from "../web-monitor";
+
+declare global {
+  /** The events by which the browser said that a finger is on a key no more. */
+  var left: string[];
+  /** Each message that the page wrote for a screen reader. */
+  var announced: string[];
+}
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
@@ -320,9 +326,262 @@ test("#1393: a modifier is down no more once the row is gone", async ({ page, we
   await touch.primary(true);
   await clicks(page, "Ctrl", "Ctrl, armed");
   await touch.primary(false);
+  await expect(page.locator("#toast-status")).toHaveText("Ctrl released");
   await page.getByRole("textbox", { name: TERMINAL }).focus();
   await page.keyboard.press("a");
   await sends(page, "a");
   await touch.primary(true);
   await expect(key(page, "Ctrl")).toHaveClass("key");
+});
+
+/** Holds the mouse down on `button` of the row. */
+async function holds(page: Page, button: Locator): Promise<void> {
+  const { x, y } = await inRow(button);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+}
+
+test("#2256: a held key repeats as a keyboard's does, and a modifier joins all of it @all", async ({ page, web, clocks }) => {
+  await device(page);
+  await opened(page, web, clocks);
+  const cases: [string, string][] = [
+    ["Left", "\x1b[D"],
+    ["Down", "\x1b[B"],
+    ["Up", "\x1b[A"],
+    ["Right", "\x1b[C"],
+    ["Page up", "\x1b[5~"],
+    ["Page down", "\x1b[6~"],
+    ["Delete", "\x1b[3~"],
+  ];
+  for (const [name, sent] of cases) {
+    await test.step(name, async () => {
+      await holds(page, key(page, name));
+      await clocks.advance(399);
+      expect(await input(page)).toEqual([]);
+      await clocks.advance(1);
+      await sends(page, sent);
+      await clocks.advance(150);
+      await sends(page, sent.repeat(3));
+      // The click that ends the hold presses nothing, nor does anything after it.
+      await page.mouse.up();
+      await clocks.advance(1000);
+      expect(await input(page)).toEqual([]);
+      await clicks(page, name);
+      await sends(page, sent);
+    });
+  }
+  // One that is let go in time is a tap.
+  await holds(page, key(page, "Left"));
+  await clocks.advance(399);
+  await page.mouse.up();
+  await clocks.advance(1000);
+  await sends(page, "\x1b[D");
+
+  await clicks(page, "Ctrl", "Alt", "Alt, armed");
+  await holds(page, key(page, "Left"));
+  await clocks.advance(500);
+  await sends(page, "\x1b[1;7D".repeat(3));
+  await expect(key(page, "Ctrl, armed")).toBeVisible();
+  await page.mouse.up();
+  await expect(key(page, "Ctrl")).toHaveClass("key");
+  await clicks(page, "Alt, locked", "Left");
+  await sends(page, "\x1b[D");
+  await expect(page.getByRole("textbox", { name: TERMINAL })).toBeFocused();
+});
+
+test("#2256: a held key runs a command once, and the other keys do not repeat @all", async ({ page, web, clocks }) => {
+  await device(page);
+  await opened(page, web, clocks);
+  await clicks(page, "Alt");
+  await holds(page, key(page, "Down"));
+  await clocks.advance(1000);
+  await page.mouse.up();
+  expect((await requested(page, "session_select")).map(({ session }) => session)).toEqual(["2"]);
+  expect(await input(page)).toEqual([]);
+  for (const [name, sent] of [["Esc", "\x1b"], ["Tab", "\t"], ["Home", "\x1b[H"], ["End", "\x1b[F"]]) {
+    await holds(page, key(page, name));
+    await clocks.advance(1000);
+    expect(await input(page)).toEqual([]);
+    await page.mouse.up();
+    await sends(page, sent);
+  }
+});
+
+test("#2256: a held key repeats no more once it is not for the same thing @all", async ({ page, web, clocks }) => {
+  await device(page);
+  await opened(page, web, clocks);
+  const selected = { view: "live", control: "controlling", message: null, older_omitted: false };
+  const ends: [string, () => Promise<unknown>][] = [
+    ["the mouse leaves the key", () => page.mouse.move(100, 100)],
+    ["a panel covers it", () => page.keyboard.press("Control+g")],
+    ["the key is out of the row", () => tell(page, [{ ...PREFERENCES, key_row: ["Up", "web.settings"] }])],
+    // The last: the page is given no picture of that session, and so takes no more input.
+    ["another session", () => tell(page, [{ type: "selection", session: "2", ...selected }])],
+  ];
+  for (const [name, happens] of ends) {
+    await test.step(name, async () => {
+      await tell(page, [{ ...PREFERENCES, key_row: DEFAULT }]);
+      await holds(page, key(page, "Left"));
+      await clocks.advance(450);
+      await sends(page, "\x1b[D\x1b[D");
+      await happens();
+      await clocks.advance(1000);
+      expect(await input(page)).toEqual([]);
+      await page.mouse.up();
+      expect(await input(page)).toEqual([]);
+      if (name === "a panel covers it") {
+        await page.locator("#close-list").click();
+        await page.getByRole("textbox", { name: TERMINAL }).focus();
+      }
+    });
+  }
+});
+
+test("#2256: a held key stops as the connection is lost, does no more than a tap then, and opens no menu @all", async ({ page, web, clocks }) => {
+  await device(page);
+  await opened(page, web, clocks);
+  const bar = page.locator("#lost");
+  await holds(page, key(page, "Delete"));
+  await clocks.advance(450);
+  await sends(page, "\x1b[3~\x1b[3~");
+  await page.evaluate(() => globalThis.ends(1006));
+  await expect(bar).toBeVisible();
+  // Nothing is thrown away by it, of which the bar would tell.
+  await clocks.advance(50);
+  await expect(bar).not.toHaveClass(/flash/);
+  await clocks.advance(1000);
+  await page.mouse.up();
+  await expect(bar).not.toHaveClass(/flash/);
+  expect(await input(page)).toEqual([]);
+  // Lost already. An arrow would move the user in what they read.
+  await holds(page, key(page, "Delete"));
+  await clocks.advance(1000);
+  await expect(bar).not.toHaveClass(/flash/);
+  await page.mouse.up();
+  await expect(bar).toHaveClass(/flash/);
+  const menu = page.evaluate(
+    () => new Promise((done) => addEventListener("contextmenu", (event) => done(event.defaultPrevented), { once: true })),
+  );
+  await key(page, "Delete").click({ button: "right" });
+  expect(await menu).toBe(true);
+});
+
+test("#2256: a finger that holds a key repeats it, and one that swipes the row or leaves the key does not", async ({ page, web, clocks }) => {
+  await opened(page, web, clocks);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  // What the browser says of the finger once it is no more on the key.
+  await page.evaluate(() => {
+    globalThis.left = [];
+    const row = document.getElementById("key-row") as HTMLElement;
+    for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+      row.addEventListener(type, () => globalThis.left.push(type), { capture: true });
+    }
+  });
+  const left = async (type: string) => {
+    await expect.poll(() => page.evaluate(() => globalThis.left)).toContain(type);
+    await page.evaluate(() => {
+      globalThis.left.length = 0;
+    });
+  };
+  const at = await inRow(key(page, "Left"));
+  await touch.down(at);
+  await clocks.advance(500);
+  await sends(page, "\x1b[D".repeat(3));
+  await touch.lifts();
+  await left("pointerup");
+  await clocks.advance(1000);
+  expect(await input(page)).toEqual([]);
+
+  // Up, off the row: the browser scrolls nothing by that.
+  await touch.down(at);
+  await clocks.advance(450);
+  await sends(page, "\x1b[D\x1b[D");
+  await touch.goes(at, { x: at.x, y: at.y - 200 });
+  await left("pointerleave");
+  await clocks.advance(1000);
+  await touch.lifts();
+  expect(await input(page)).toEqual([]);
+
+  // Sideways, at once and after it repeated.
+  const scrolled = () => page.locator("#key-row").evaluate((row) => row.scrollLeft);
+  for (const [held, sent] of [[0, ""], [450, "\x1b[D\x1b[D"]] as const) {
+    await page.locator("#key-row").evaluate((row) => row.scrollTo(0, 0));
+    const from = await inRow(key(page, "Left"));
+    const before = await scrolled();
+    await touch.down(from);
+    await clocks.advance(held);
+    await sends(page, sent);
+    await touch.goes(from, { x: from.x - 150, y: from.y });
+    await left("pointercancel");
+    await clocks.advance(1000);
+    await touch.lifts();
+    await expect.poll(scrolled).toBeGreaterThan(before + 50);
+    expect(await input(page)).toEqual([]);
+  }
+  await expect(page.getByRole("textbox", { name: TERMINAL })).toBeFocused();
+});
+
+test("#2257: a screen reader is told what the next key or a change released, and of no tap @all", async ({ page, web, clocks }) => {
+  await device(page);
+  await opened(page, web, clocks);
+  await page.evaluate(() => {
+    globalThis.announced = [];
+    const line = document.getElementById("toast-status") as HTMLElement;
+    const says = () => globalThis.announced.push(line.textContent ?? "");
+    new MutationObserver(says).observe(line, { childList: true, characterData: true, subtree: true });
+  });
+  /** Holds that exactly `texts` were announced since the last look. */
+  const hears = async (...texts: string[]) => {
+    expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(texts);
+    await expect(page.getByRole("textbox", { name: TERMINAL })).toBeFocused();
+    await expect(page.locator("#said")).toBeHidden();
+  };
+  await expect(page.locator("#toast-status")).toHaveRole("status");
+
+  await clicks(page, "Ctrl", "Left", "Left");
+  await sends(page, "\x1b[1;5D\x1b[D");
+  await hears("Ctrl released");
+  // The same words once more are news.
+  await clicks(page, "Ctrl");
+  await does(page, text("c"));
+  await sends(page, "\x03");
+  await hears("Ctrl released");
+  await clicks(page, "Alt");
+  await page.keyboard.press("w");
+  await sends(page, "\x1bw");
+  await hears("Alt released");
+  await clicks(page, "Shift", "Alt", "Ctrl", "Left");
+  await sends(page, "\x1b[1;8D");
+  await hears("Ctrl, Alt and Shift released");
+  // Held, it lets go once, after the last repeat.
+  await clicks(page, "Ctrl");
+  await holds(page, key(page, "Left"));
+  await clocks.advance(500);
+  await sends(page, "\x1b[1;5D".repeat(3));
+  await hears();
+  await page.mouse.up();
+  await hears("Ctrl released");
+
+  // A tap, and a key with only a locked one.
+  await clicks(page, "Ctrl", "Ctrl, armed", "Left");
+  await does(page, text("c"));
+  await page.keyboard.press("c");
+  await sends(page, "\x1b[1;5D\x03\x03");
+  await clicks(page, "Ctrl, locked", "Left");
+  await sends(page, "\x1b[D");
+  await hears();
+
+  // Dropped with what it was for.
+  const selected = { type: "selection", session: "2", view: "live", message: null, older_omitted: false };
+  await clicks(page, "Alt", "Alt, armed", "Ctrl");
+  await tell(page, [{ ...selected, control: "controlling" }]);
+  await hears("Ctrl released");
+  await clicks(page, "Shift");
+  await tell(page, [{ ...selected, view: "placeholder", control: "not_controlling", message: "Elsewhere" }]);
+  expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(["Shift released"]);
+  await clicks(page, "Ctrl");
+  await page.locator("#key-settings").click();
+  expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(["Ctrl released"]);
 });

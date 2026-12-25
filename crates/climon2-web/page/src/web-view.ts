@@ -422,6 +422,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     },
     says: (text: string) => parts.said.say(text),
     unsays: (texts: string[]) => parts.said.unsay(texts),
+    announces: (text: string) => parts.toast.announces(text),
     types: (keys: string) => parts.emulator.types(keys),
     presses: (press: KeyboardEvent) => parts.emulator.presses(press),
     focus: () => parts.emulator.terminal.focus(),

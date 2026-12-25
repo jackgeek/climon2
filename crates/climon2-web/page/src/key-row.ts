@@ -2,9 +2,10 @@
 // the preference `key_row`, in its order. A key makes a press of its own
 // (chords.ts) with the modifiers that are down (modifiers.ts). The document
 // hears that press as it hears a keyboard's, so the prefix, the key modes and
-// the commands hold for it too. The buttons are in the document already, and
-// view.ts hears them.
+// the commands hold for it too. A key that is held may repeat (hold.ts). The
+// buttons are in the document already, and view.ts hears them.
 import { type Chord, prefixed, pressed, written } from "./chords";
+import { Hold, repeats } from "./hold";
 import { MODIFIERS, type Modifier, Modifiers } from "./modifiers";
 import type { Key } from "./typing";
 
@@ -50,10 +51,17 @@ export type Around = {
   presses(press: KeyboardEvent): void;
   /** Types `text` into the session, as an on-screen keyboard does. */
   types(text: string): void;
+  /** Has a screen reader say `text`, which nobody sees. */
+  announces(text: string): void;
 };
 
 export class KeyRow {
-  private readonly modifiers = new Modifiers();
+  private readonly modifiers = new Modifiers((text) => {
+    // A web view that is closed says nothing more.
+    if (!this.signal.aborted) {
+      this.around.announces(text);
+    }
+  });
   private readonly keys = new Map<string, HTMLButtonElement>();
   /** The names that are drawn. */
   private drawn = "";
@@ -61,11 +69,22 @@ export class KeyRow {
   private prefix = "";
   /** The press that the row is making. */
   private making: KeyboardEvent | undefined;
+  /** The key that a finger holds. What was armed is for all of the hold. */
+  private readonly hold = new Hold(() => {
+    this.modifiers.drops();
+    this.marks();
+  });
+  /** Whether the connection is lost. Nothing repeats then. */
+  private lost = false;
 
   constructor(
     private readonly around: Around,
     private readonly signal: AbortSignal,
-  ) {}
+  ) {
+    // A long press opens no menu over the row.
+    element("key-row").addEventListener("contextmenu", (event) => event.preventDefault(), { signal });
+    signal.addEventListener("abort", () => this.hold.ends());
+  }
 
   /** Whether a modifier waits for the next key. */
   get holds(): boolean {
@@ -77,10 +96,14 @@ export class KeyRow {
     return press === this.making;
   }
 
-  /** Shows the keys and buttons `names` if it is `shown`. A modifier that nobody sees is down no more. */
-  draw(shown: boolean, names: readonly string[], prefix: string): void {
+  /** Shows the keys and buttons `names` if it is `shown`. A modifier that nobody sees is down no more. A held key repeats no more without the row, or once the connection is `lost`. */
+  draw(shown: boolean, names: readonly string[], prefix: string, lost: boolean): void {
     element("key-row").hidden = !shown;
     this.prefix = prefix;
+    this.lost = lost;
+    if (!shown || lost) {
+      this.hold.ends();
+    }
     if (!shown) {
       this.modifiers.clears();
     }
@@ -91,8 +114,9 @@ export class KeyRow {
     this.marks();
   }
 
-  /** What the keys are for has changed: what was armed is released, as a prefix is dropped. */
+  /** What the keys are for has changed: a held key repeats no more, and what was armed is released, as a prefix is dropped. */
   drops(): void {
+    this.hold.ends();
     this.modifiers.drops();
     this.marks();
   }
@@ -128,6 +152,8 @@ export class KeyRow {
 
   /** Puts the keys and buttons in their order. What had the keyboard keeps it. */
   private places(names: readonly string[]): void {
+    // The finger may be on another key now.
+    this.hold.ends();
     const row = element("key-row");
     const focused = document.activeElement as HTMLElement;
     const buttons = new Map(Object.entries(BUTTONS).map(([name, id]) => [name, element(id)]));
@@ -158,9 +184,38 @@ export class KeyRow {
     key.dataset.key = name;
     key.append(shows);
     key.setAttribute("aria-label", called);
-    key.addEventListener("click", () => this.taps(name), { signal: this.signal });
+    const { signal } = this;
+    const taps = ({ detail }: MouseEvent) => {
+      if (!this.hold.made(name, detail)) {
+        this.taps(name);
+      }
+    };
+    key.addEventListener("click", taps, { signal });
+    if (repeats(name)) {
+      key.addEventListener("pointerdown", (event) => this.touches(name, key, event), { signal });
+      for (const end of ["pointerup", "pointercancel", "pointerleave"]) {
+        key.addEventListener(end, () => this.hold.ends(), { signal });
+      }
+    }
     this.keys.set(name, key);
     return key;
+  }
+
+  /** A finger, or the main button of a mouse, came down on `key`, called `name`. */
+  private touches(name: string, key: HTMLElement, { pointerId, isPrimary, button }: PointerEvent): void {
+    if (!isPrimary || button !== 0) {
+      return;
+    }
+    // Else the browser would not say that the finger leaves the key.
+    key.releasePointerCapture(pointerId);
+    let chord: Chord | undefined;
+    this.hold.begins(name, (repeat) => {
+      chord ??= pressed(name, this.modifiers.down);
+      this.goes(chord, repeat);
+    });
+    if (this.lost) {
+      this.hold.ends();
+    }
   }
 
   /** The user tapped the key `name`. The prefix is pressed as it is, and what is armed waits for the key after it. */

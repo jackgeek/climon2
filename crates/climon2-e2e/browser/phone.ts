@@ -85,17 +85,32 @@ export class Touch {
 
   /** Draws a finger from `from` to `to`, a few steps on the way, and lifts it there. */
   async draws(from: Point, to: Point): Promise<void> {
-    await this.at("touchStart", from);
-    for (let step = 1; step <= 5; step += 1) {
-      const part = (one: number, other: number) => one + ((other - one) * step) / 5;
-      await this.at("touchMove", { x: part(from.x, to.x), y: part(from.y, to.y) });
-    }
-    await this.session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await this.down(from);
+    await this.goes(from, to);
+    await this.lifts();
   }
 
   /** Taps at `point`. */
   async taps(point: Point): Promise<void> {
+    await this.down(point);
+    await this.lifts();
+  }
+
+  /** Puts the finger down at `point`, where it stays. */
+  async down(point: Point): Promise<void> {
     await this.at("touchStart", point);
+  }
+
+  /** Moves the finger, which is down, from `from` to `to`, a few steps on the way. */
+  async goes(from: Point, to: Point): Promise<void> {
+    for (let step = 1; step <= 5; step += 1) {
+      const part = (one: number, other: number) => one + ((other - one) * step) / 5;
+      await this.at("touchMove", { x: part(from.x, to.x), y: part(from.y, to.y) });
+    }
+  }
+
+  /** Lifts the finger. */
+  async lifts(): Promise<void> {
     await this.session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
 

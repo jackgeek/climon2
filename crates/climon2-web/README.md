@@ -2480,6 +2480,20 @@ What it promises:
 - **A modifier joins the next key wherever that comes from**: the row, an
   on-screen keyboard or a keyboard. An on-screen keyboard that composes whole
   words has its first character taken as the key at once.
+- **A held key repeats**, if it is an arrow, `Delete`, `PgUp` or `PgDn`
+  ([#2256](https://github.com/jackgeek/climon2/issues/2256)). It is pressed
+  when a finger has been on it for 400 ms, and then again every 50 ms, which
+  are Android's own numbers for a held key. The [routing](#keys) takes the
+  repeats as a keyboard's: a command runs once, and a key for the session is
+  typed again. What is armed joins every press of the hold and is released
+  after it.
+- **A held key stops at once** when the finger lifts, leaves the key or
+  begins to scroll the row, when the row goes or changes, when the session,
+  what covers it or control changes, and when the connection is lost.
+- **A swipe that begins on a key presses nothing.** A tap is therefore sent
+  as the finger lifts. A finger that rests on a repeating key for 400 ms
+  before it swipes has held it.
+- **A long press opens no menu** and selects no text.
 - **A tap moves no keyboard.** The session keeps the keyboard focus if it has
   it, so an on-screen keyboard stays up, and one that is down stays down.
 - **The prefix key takes no modifier.** What is armed waits for the key after
@@ -2489,6 +2503,12 @@ What it promises:
   row, as when the device gets a mouse.
 - **Several characters at once are no key**, such as a swiped word. They are
   typed as they are, and what was armed is released.
+- **A screen reader hears when a modifier lets go**, in a polite status
+  message such as `Ctrl and Alt released`
+  ([#2257](https://github.com/jackgeek/climon2/issues/2257)). One message
+  names all that one key released, or that were dropped, a locked one that
+  went with the row included. It is not shown and moves no keyboard focus. A
+  tap that releases a modifier is not told: the key's name says it.
 - **`Ctrl` takes a capital as its letter**, because an on-screen keyboard may
   begin with one by itself. `Ctrl+Shift` needs the row's `Shift`.
 - **While the connection is lost** a key goes nowhere, and the
@@ -2496,16 +2516,16 @@ What it promises:
 
 What it does not do:
 
-- A key that is held does not repeat.
+- The other keys of the row do not repeat. One that is held for long may press
+  nothing at all, because a browser may make no click of a long press.
 - `Ctrl` or `Alt` with a character that no US keyboard has sends nothing.
 - `Ctrl+Alt` and a key sends nothing in a browser on Windows, where the two
   are AltGr.
-- That a modifier was released by the next key is not said to a screen reader.
 - An on-screen keyboard that ignores that its text was taken while it was
   composed may send that character again. No real one is tested.
 
 In `page/src/`, `modifiers.ts` has the states, `chords.ts` makes the presses,
-and `key-row.ts` draws the row.
+`hold.ts` says when a held key is pressed, and `key-row.ts` draws the row.
 
 ### The key row's editor
 
@@ -4657,7 +4677,14 @@ The licences of the packages, the font and the icons are in
   stand-in says that they are one, and the mouse clicks. In Chromium a
   simulated finger types into a real session with the keyboard up and down,
   and its own support for input methods composes. No real on-screen keyboard
-  has a part in it.
+  has a part in it. A mouse holds each key that repeats, in the three
+  browsers, while the page's clock is moved, and the test reads every press
+  and what ends them. In Chromium the simulated finger holds a key, swipes
+  the row from it and leaves it. How long a real phone's long press is has no
+  part in it. `page/tests/hold.test.ts` holds the times without a browser.
+  In the three browsers it reads each message about a released modifier in the
+  status line, and that a tap and a locked modifier write none. No screen
+  reader has a part in it.
 - `crates/climon2-e2e/browser/tests/key-row-editor.spec.ts` holds WUI-12 at the
   Page layer in Chromium, Firefox and WebKit. In web views of two paired
   browsers of a real web monitor, each way of editing changes the row of both.
