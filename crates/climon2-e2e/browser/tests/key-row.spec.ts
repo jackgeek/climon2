@@ -12,7 +12,7 @@ import { PREFERENCES, row, sessions, tell } from "../fed";
 import { given, input } from "../given";
 import { type Clocks, expect, test } from "../harness";
 import { type Step, does } from "../input-method";
-import { KEYBOARD, PHONE, Touch, inRow, middle, onScreenKeyboard, takesText } from "../phone";
+import { KEYBOARD, PHONE, Touch, device, inRow, middle, onScreenKeyboard, takesText } from "../phone";
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
 import type { WebMonitor } from "../web-monitor";
@@ -32,15 +32,6 @@ async function clicks(page: Page, ...names: string[]): Promise<void> {
   for (const name of names) {
     await key(page, name).click();
   }
-}
-
-/** Has the page be on a touch device, which is a Mac or not. */
-async function device(page: Page, mac = false): Promise<void> {
-  await page.addInitScript((mac) => {
-    const asks = matchMedia.bind(globalThis);
-    globalThis.matchMedia = (query) => asks(query === "(pointer: coarse) and (hover: none)" ? "all" : query);
-    Object.defineProperty(navigator, "platform", { get: () => (mac ? "MacIntel" : "Linux x86_64") });
-  }, mac);
 }
 
 /** Shows a session with the keyboard in it, on a page whose key row has `names`. */

@@ -9,8 +9,9 @@ keeps them in. The scenarios are
 `sidebar`, `sidebar_width` and `drawers_hidden`
 ([#1341](https://github.com/jackgeek/climon2/issues/1341)), and on
 `font_size_wide` and `font_size_phone`
-([#1349](https://github.com/jackgeek/climon2/issues/1349)). Of `key_row` it
-uses only whether the two font buttons are in it. It shows
+([#1349](https://github.com/jackgeek/climon2/issues/1349)). It shows and
+changes `key_row` ([#1393](https://github.com/jackgeek/climon2/issues/1393),
+[#1394](https://github.com/jackgeek/climon2/issues/1394)). It shows
 `key_mode`. Each of the others arrives with the part of the page it belongs
 to.**
 

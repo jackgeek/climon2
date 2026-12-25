@@ -5,7 +5,9 @@
 //! docs/for-humans/behaviour/web-monitor/preferences.md. Rewrite the tables
 //! with
 //! `CLIMON2_SAVED_FILES=write cargo test -p climon2-core --test preferences_registry`
-//! and commit the diff.
+//! and commit the diff. The same command writes `key-row-names.json` beside
+//! the crate's manifest: the default key row and the names outside it, to
+//! which the web view's page holds the lists of its editor (#1394).
 //!
 //! That the terminal interface reads and writes exactly these fields is
 //! proven beside its reader (`crates/climon2-monitor-tui/src/preferences.rs`),
@@ -300,4 +302,32 @@ fn the_specifications_table_is_the_registrys() {
     holds("monitor/saved-files.md", TABLE, &monitor);
     let web = table(web_preferences::VERSION, web_preferences::fields());
     holds("web-monitor/preferences.md", WEB_TABLE, &web);
+}
+
+#[test]
+fn the_pages_file_of_key_row_names_is_the_registrys() {
+    let field = web_preferences::fields().iter();
+    let default = field
+        .filter_map(|field| match field.default {
+            FieldDefault::KeyRow(names) => Some(names),
+            _ => None,
+        })
+        .next()
+        .expect("the default key row");
+    let outside: Vec<_> = web_preferences::key_row_names()
+        .filter(|name| !default.contains(name))
+        .collect();
+    let names = serde_json::json!({ "default": default, "outside": outside });
+    let generated = format!("{names:#}\n");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("key-row-names.json");
+    if env::var_os("CLIMON2_SAVED_FILES").is_some_and(|mode| mode == "write") {
+        fs::write(&path, generated).unwrap();
+        return;
+    }
+    let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+    assert!(
+        text == generated,
+        "key-row-names.json is not the registry's; run \
+         CLIMON2_SAVED_FILES=write cargo test -p climon2-core --test preferences_registry"
+    );
 }

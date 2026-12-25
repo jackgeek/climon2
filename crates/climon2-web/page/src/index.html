@@ -183,11 +183,10 @@ screen (#1395) are there. -->
 <p>The key bindings are not shown on this page yet.</p>
 </div>
 </section>
-<!-- Settings. A tab whose ticket is still to come holds one line that says
-so: the key row's editor is #1394's. One message takes the place of the
-notification switches, or follows them (notifications-panel.ts).
-The script makes a card for each paired browser, what is done to this browser
-beside its facts, and a line for each passkey. -->
+<!-- Settings. One message takes the place of the notification switches, or
+follows them (notifications-panel.ts). The script makes a cell for each key of
+the key row's editor (row-editor.ts), a card for each paired browser, what is
+done to this browser beside its facts, and a line for each passkey. -->
 <section id="settings-panel" class="docked right" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" hidden>
 <div class="heading">
 <h1 id="settings-title" class="name">Settings</h1>
@@ -227,8 +226,20 @@ beside its facts, and a line for each passkey. -->
 </div>
 <p id="notifications-says" role="status"></p>
 </div>
-<div id="pane-key-row" class="later" hidden>
-<p>The key row cannot be changed on this page yet.</p>
+<div id="pane-key-row" hidden>
+<p>Pick a key, then the place where it should go. Or drag it: along the row, into it or out of it.</p>
+<div id="editor-row" class="cells" role="toolbar" aria-label="In the row"></div>
+<p id="editor-says" role="status"></p>
+<div class="acts">
+<button type="button" id="editor-left" title="Move left" aria-label="Move left"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.35 15.85a.5.5 0 0 1-.7 0L6.16 10.4a.55.55 0 0 1 0-.78l5.49-5.46a.5.5 0 1 1 .7.7L7.2 10l5.16 5.15c.2.2.2.5 0 .7Z"/></svg></button>
+<button type="button" id="editor-right" title="Move right" aria-label="Move right"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.65 4.15c.2-.2.5-.2.7 0l5.49 5.46c.21.22.21.57 0 .78l-5.49 5.46a.5.5 0 0 1-.7-.7L12.8 10 7.65 4.85a.5.5 0 0 1 0-.7Z"/></svg></button>
+<button type="button" id="editor-turn">Take out of the row</button>
+<button type="button" id="editor-reset">Reset key row</button>
+</div>
+<p id="editor-outside">Not in the row</p>
+<div id="editor-spare" class="cells" role="toolbar" aria-labelledby="editor-outside"></div>
+<p id="editor-full" hidden>Every key is in the row.</p>
+<p>Every paired browser has this same row. It shows on a touch device.</p>
 </div>
 <div id="pane-paired-browsers" hidden>
 <div class="acts">

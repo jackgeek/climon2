@@ -34,6 +34,17 @@ const KEYS: Record<string, [string, string] | undefined> = {
   prefix: ["Prefix", "Prefix"],
 };
 
+/** What the key or button that the preference calls `name` shows, in the row and in its editor, and what it is called. */
+export function face(name: string): { shows: string | Node; called: string } {
+  const button = BUTTONS[name];
+  if (button) {
+    const icon = element(button).querySelector("svg") as Element;
+    return { shows: icon.cloneNode(true), called: element(button).title };
+  }
+  const [shows, called] = KEYS[name] ?? [name, name];
+  return { shows, called };
+}
+
 /** What the row asks of the view. */
 export type Around = {
   /** Presses a key where the keyboard is: `press` is to be heard by the document. */
@@ -144,11 +155,11 @@ export class KeyRow {
       return made;
     }
     const key = document.createElement("button");
-    const [says, called] = KEYS[name] ?? [name, name];
+    const { shows, called } = face(name);
     key.type = "button";
     key.className = "key";
     key.dataset.key = name;
-    key.textContent = says;
+    key.append(shows);
     key.setAttribute("aria-label", called);
     key.addEventListener("click", () => this.taps(name), { signal: this.signal });
     this.keys.set(name, key);

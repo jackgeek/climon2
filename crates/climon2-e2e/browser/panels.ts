@@ -30,8 +30,13 @@ export const PANELS: readonly Panel[] = [
     { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget"] },
     // In a browser that has notifications. One that has none is told so in their place (notifications.spec.ts).
     { name: "Notifications", tab: "tab-notifications", shows: "#notifications-on", controls: ["notifications-on", "notifications-hide"] },
-    // It is filled by the ticket named beside its part in the document.
-    { name: "Key row", tab: "tab-key-row", shows: "text=The key row cannot be changed on this page yet." },
+    {
+      name: "Key row",
+      tab: "tab-key-row",
+      shows: "#editor-spare",
+      // Each of the two groups of keys is one stop, and a button that can do nothing now is one too.
+      controls: ["editor-row", "editor-left", "editor-right", "editor-turn", "editor-reset", "editor-spare"],
+    },
     { name: "Paired browsers", tab: "tab-paired-browsers", shows: "#pair-browser", controls: ["pair-browser"] },
     // A new passkey's button is off until it has a name.
     { name: "Passkeys", tab: "tab-passkeys", shows: "#passkeys-summary", controls: ["passkey-name"], passkeys: true },

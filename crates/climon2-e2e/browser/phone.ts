@@ -129,6 +129,19 @@ export async function onScreenKeyboard(page: Page, taken: number, moved = 0): Pr
   await noticed(page);
 }
 
+/**
+ * Has `page`, which has loaded nothing yet, take its device for a touch
+ * device, which is a Mac or not: a stand-in for the browsers that can
+ * simulate none. It has a mouse.
+ */
+export async function device(page: Page, mac = false): Promise<void> {
+  await page.addInitScript((mac) => {
+    const asks = matchMedia.bind(globalThis);
+    globalThis.matchMedia = (query) => asks(query === "(pointer: coarse) and (hover: none)" ? "all" : query);
+    Object.defineProperty(navigator, "platform", { get: () => (mac ? "MacIntel" : "Linux x86_64") });
+  }, mac);
+}
+
 /** Whether what has the keyboard focus in `page` takes text, and so brings up an on-screen keyboard. */
 export function takesText(page: Page): Promise<boolean> {
   return page.evaluate(() => document.activeElement?.matches("input, textarea") === true);
