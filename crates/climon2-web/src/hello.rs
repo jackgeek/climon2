@@ -3,6 +3,7 @@
 //! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
 //! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
+//! `binding_set`, `binding_remove`, `binding_reset`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `browser_mute`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `toast_shown`, `toast_blocked`, `toast_dismissed`, `notification_tap`,
@@ -100,6 +101,28 @@ pub(crate) enum Message {
         id: u64,
         session: String,
         offer: Offered,
+    },
+    /// A request to give the command with the ID `command` the key named
+    /// `key`, taking it from the command that has it only to `replace` it.
+    BindingSet {
+        id: u64,
+        command: String,
+        key: String,
+        replace: bool,
+    },
+    /// A request to take the key named `key` from the command with the ID
+    /// `command`.
+    BindingRemove {
+        id: u64,
+        command: String,
+        key: String,
+    },
+    /// A request to give the command with the ID `command` its default keys
+    /// again, or every command when it is null.
+    BindingReset {
+        id: u64,
+        #[serde(deserialize_with = "Option::deserialize")]
+        command: Option<String>,
     },
     PreferenceSet(PreferenceSet),
     /// The web view shows the toast with the number `toast` in full.
@@ -446,6 +469,9 @@ pub(crate) mod tests {
             "part_ack",
             "annotations_set",
             "session_delete",
+            "binding_set",
+            "binding_remove",
+            "binding_reset",
             "preference_set",
             "pairing_start",
             "pairing_approve",
@@ -638,6 +664,73 @@ pub(crate) mod tests {
         ] {
             let changed = text.replacen(field, wrong, 1);
             assert_ne!(changed, text, "{field}");
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// The requests that change the key bindings have a number, a command and
+    /// what the protocol says of each, once and nothing else. Only a reset may
+    /// name no command, and says so.
+    #[test]
+    fn the_binding_requests_are_read_as_the_protocol_says() {
+        let (exit, key) = ("exit".to_owned(), "Ctrl+U".to_owned());
+        let set = r#"{"type":"binding_set","id":7,"command":"exit","key":"Ctrl+U","replace":true}"#;
+        let remove = r#"{"type":"binding_remove","id":7,"command":"exit","key":"Ctrl+U"}"#;
+        let reset = r#"{"type":"binding_reset","id":7,"command":"exit"}"#;
+        let reads = [
+            (
+                set,
+                Message::BindingSet {
+                    id: 7,
+                    command: exit.clone(),
+                    key: key.clone(),
+                    replace: true,
+                },
+            ),
+            (
+                remove,
+                Message::BindingRemove {
+                    id: 7,
+                    command: exit.clone(),
+                    key,
+                },
+            ),
+            (
+                reset,
+                Message::BindingReset {
+                    id: 7,
+                    command: Some(exit),
+                },
+            ),
+        ];
+        for (text, message) in reads {
+            assert_eq!(read(text), Some(message));
+        }
+        let every = Message::BindingReset {
+            id: 7,
+            command: None,
+        };
+        assert_eq!(read(&reset.replace("\"exit\"", "null")), Some(every));
+        for (text, part, wrong) in [
+            (set, "\"id\":7,", ""),
+            (set, "\"command\":\"exit\",", ""),
+            (set, "\"key\":\"Ctrl+U\",", ""),
+            (set, ",\"replace\":true", ""),
+            (set, "\"exit\"", "null"),
+            (set, "\"Ctrl+U\"", "null"),
+            (set, "true", "null"),
+            (set, "true", "true,\"other\":1"),
+            (remove, "\"id\":7", "\"id\":-1"),
+            (remove, ",\"key\":\"Ctrl+U\"", ""),
+            (remove, "\"exit\"", "null"),
+            (remove, "\"Ctrl+U\"", "\"Ctrl+U\",\"replace\":true"),
+            (reset, "\"id\":7,", ""),
+            (reset, ",\"command\":\"exit\"", ""),
+            (reset, "\"exit\"", "7"),
+            (reset, "\"exit\"", "\"exit\",\"key\":\"Ctrl+U\""),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
             assert_eq!(read(&changed), None, "{changed}");
         }
     }

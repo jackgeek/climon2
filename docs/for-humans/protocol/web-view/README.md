@@ -69,6 +69,9 @@ Use the [overview](../README.md), the
 | [relays.md](relays.md) | `relays`: the relays, and whether the link to each is down. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [bindings.md](bindings.md) | `bindings`: the commands and their keys. |
+| [binding-set.md](binding-set.md) | `binding_set`: a web view gives a command another key. |
+| [binding-remove.md](binding-remove.md) | `binding_remove`: a web view takes a key from a command. |
+| [binding-reset.md](binding-reset.md) | `binding_reset`: a web view gives one command its default keys again, or every command. |
 | [availability.md](availability.md) | `availability`: the commands that cannot run now, and why. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
 | [session-acknowledge.md](session-acknowledge.md) | `session_acknowledge`: a web view says that its user came back to its session. |
@@ -340,7 +343,7 @@ the web monitor keeps only the newest of each.
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
 | [`relays`](relays.md) | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. So far it holds the whole list in `rows`, with `relay`, `name` and `down` for each, and `notice`. |
 | [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, state, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
-| [`bindings`](bindings.md) | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, where its keys act (`scope`), keys, each key's source and warnings. `notice` names a problem with the saved file. |
+| [`bindings`](bindings.md) | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, its group, where its keys act (`scope`), whether its saved entry is ignored, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | [`availability`](availability.md) | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
 | [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
@@ -423,9 +426,9 @@ never sent again.
 | [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
 | [`clipboard_pull`](clipboard-pull.md) | `session` | Fetch the session's clipboard copy, as parts. A later one takes the place of an earlier one, in any web view. |
 | [`snapshot_take`](snapshot-take.md) | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
-| `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
-| `binding_remove` | `command`, `key` | Remove a key. |
-| `binding_reset` | `command` | Restore one command's keys, or all when null. |
+| [`binding_set`](binding-set.md) | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
+| [`binding_remove`](binding-remove.md) | `command`, `key` | Remove a key. |
+| [`binding_reset`](binding-reset.md) | `command` | Restore one command's keys, or all when null. |
 | [`preference_set`](preference-set.md) | `name`, `value` | Change one web view preference. |
 | `relay_pair` | `address`, `pin` | Pair a relay. |
 | `relay_edit` | `relay`, `name`, `address` | Change a relay's name, address or both. |

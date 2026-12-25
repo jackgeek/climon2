@@ -109,6 +109,95 @@ fn wkey_04_a_damaged_entry_is_said_and_refuses_no_start() {
     assert_eq!(log.matches("saved key bindings not used").count(), 1);
 }
 
+/// `view` asks `request` and is told its one `result`, whose error is given.
+fn asks(view: &mut Socket, request: &Value) -> Value {
+    view.say(&request.to_string());
+    let result = told(view, "result");
+    assert_eq!(result["id"], request["id"]);
+    result["error"].clone()
+}
+
+/// The request `id` that gives `exit` the key `key`.
+fn set(id: u64, key: &str, replace: bool) -> Value {
+    json!({ "type": "binding_set", "id": id, "command": "exit", "key": key, "replace": replace })
+}
+
+/// WKEY-03: what one web view changes of the keys a web view of another
+/// browser is told at once, and `keybindings.toml` holds, where every other
+/// entry stays as it was. A key that is refused changes nothing.
+#[test]
+fn wkey_03_a_changed_key_is_every_web_views_and_the_files() {
+    let package = Package::new();
+    let file = package.isolation.climon2_home().join("keybindings.toml");
+    let kept = "# mine\nversion = 1\n[bindings]\n\"some.later\" = \"Q\"\n";
+    fs::write(&file, kept).unwrap();
+    let web = unhurried(&package, "");
+    let mut one = pair(&package, &web, "Phone").view();
+    let mut two = pair(&package, &web, "Laptop").view();
+    for view in [&mut one, &mut two] {
+        assert_eq!(keys(&told(view, "bindings"), "exit"), ["X"]);
+    }
+    for (id, key, code, text) in [
+        (1, "Tab", "invalid", "Tab moves between areas"),
+        (2, "Shift+Tab", "invalid", "Shift+Tab moves between areas"),
+        (3, "F5", "invalid", "The monitor cannot bind this key"),
+        (4, "Ctrl+K", "conflict", "session.delete"),
+    ] {
+        let error = asks(&mut one, &set(id, key, false));
+        assert_eq!(error, json!({ "code": code, "text": text }));
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), kept);
+    let mut both = |request: Value| -> Value {
+        assert_eq!(asks(&mut one, &request), Value::Null);
+        let bindings = told(&mut one, "bindings");
+        assert_eq!(told(&mut two, "bindings"), bindings);
+        bindings
+    };
+    let bound = both(set(5, "Ctrl+A", false));
+    assert_eq!(keys(&bound, "exit"), ["X", "Ctrl+A"]);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{kept}exit = [\"X\", \"Ctrl+A\"]\n")
+    );
+    let taken = both(set(6, "Ctrl+K", true));
+    assert_eq!(keys(&taken, "exit"), ["X", "Ctrl+K"]);
+    assert_eq!(keys(&taken, "session.delete"), [""; 0]);
+    let remove = json!({ "type": "binding_remove", "id": 7, "command": "exit", "key": "X" });
+    assert_eq!(keys(&both(remove), "exit"), ["Ctrl+K"]);
+    let reset = json!({ "type": "binding_reset", "id": 8, "command": null });
+    let reset = both(reset);
+    assert_eq!(keys(&reset, "exit"), ["X"]);
+    assert_eq!(keys(&reset, "session.delete"), ["Ctrl+K"]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), kept);
+}
+
+/// WKEY-04: a key that cannot be saved, because a folder has the place of
+/// the file, is answered with why and holds in every web view until the web
+/// monitor starts again.
+#[test]
+fn wkey_04_a_key_that_cannot_be_saved_holds_for_the_run() {
+    let package = Package::new();
+    let file = package.isolation.climon2_home().join("keybindings.toml");
+    let web = unhurried(&package, "");
+    fs::create_dir(&file).unwrap();
+    let browser = pair(&package, &web, "Phone");
+    let mut one = browser.view();
+    let error = asks(&mut one, &set(1, "Ctrl+A", false));
+    assert_eq!(error["code"], "not_saved");
+    assert!(!error["text"].as_str().unwrap().is_empty());
+    assert_eq!(keys(&told(&mut one, "bindings"), "exit"), ["X", "Ctrl+A"]);
+    let mut later = browser.view();
+    assert_eq!(keys(&told(&mut later, "bindings"), "exit"), ["X", "Ctrl+A"]);
+    let log = web.log_file();
+    web.stop(Signal::SIGTERM);
+    let log = fs::read_to_string(log).unwrap();
+    assert_eq!(log.matches("key bindings not saved").count(), 1);
+    fs::remove_dir(&file).unwrap();
+    let web = unhurried(&package, "");
+    let mut again = pair(&package, &web, "Laptop").view();
+    assert_eq!(keys(&told(&mut again, "bindings"), "exit"), ["X"]);
+}
+
 /// The latest `availability` that `page` was told, once it was told one: a
 /// ping can be answered before a new web view is told its state.
 fn latest(page: &mut Page) -> Value {

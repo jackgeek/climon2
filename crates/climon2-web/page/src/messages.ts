@@ -91,10 +91,16 @@ export type Bindings = {
   commands: {
     id: string;
     name: string;
+    /** The heading that the key bindings screen lists it under. */
+    group: string;
     /** The session that it acts on: the highlighted row's where a list has the keyboard, and else the selected one, or always that. */
     session: "target" | "selected" | null;
     /** Where its keys act: everywhere, or inside this one element. */
     scope: "everywhere" | "placeholder" | "annotations_editor" | "links_dialog";
+    /** Where its keys come from, or that it has none. */
+    source: Bound["source"];
+    /** Whether the saved key bindings file has an entry for it that cannot be used. */
+    ignored: boolean;
     keys: Bound[];
   }[];
   /** What is wrong with the saved key bindings file, if something is. */

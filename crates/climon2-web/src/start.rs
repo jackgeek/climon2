@@ -122,7 +122,7 @@ impl Serving {
             life: Life::days(self.config.web().pairing_days),
             board: &self.board,
             setup: &self.setup,
-            keys: &self.keys,
+            keys: &mut self.keys,
             preferences: &mut self.preferences,
             notifications,
             facts: &self.facts,
