@@ -78,6 +78,7 @@ fn no_library() -> Standard {
     Standard {
         compiler: "rustc 0.0.0".into(),
         crates: BTreeMap::new(),
+        runtime: BTreeMap::new(),
     }
 }
 
@@ -239,6 +240,35 @@ fn every_archive_has_the_texts_of_the_standard_library_it_links() {
     }
 }
 
+/// #2214: Microsoft's C runtime, which only the Windows programs hold, has code
+/// of others in it that asks for its notice. Nothing the linker adds on Linux
+/// or macOS does.
+#[test]
+fn the_windows_archive_has_the_notices_of_others_in_the_c_runtime() {
+    use release::{LINUX_TARGETS, MACOS_TARGETS, PACKAGES, WINDOWS_PACKAGES, WINDOWS_TARGET};
+    let make = |packages, targets| text(root(), packages, targets).unwrap();
+    let windows = make(WINDOWS_PACKAGES, &[WINDOWS_TARGET]);
+    let (_, runtime) = windows
+        .split_once("parts of Microsoft's C runtime")
+        .unwrap();
+    for (name, notice) in [
+        (
+            "win-libm",
+            "Copyright (c) 2002-2019 Advanced Micro Devices, Inc.",
+        ),
+        (
+            "vcruntime-strchr",
+            "Copyright (C) 2009-2010 Intel Corporation.",
+        ),
+    ] {
+        assert!(names(runtime, name), "{name}");
+        assert!(runtime.contains(notice), "{notice}");
+    }
+    for targets in [LINUX_TARGETS, MACOS_TARGETS] {
+        assert!(!make(PACKAGES, targets).contains("C runtime"));
+    }
+}
+
 /// A repository whose checked-in texts belong to the compiler `rustc 1.2.3`
 /// and cover one target, `here`.
 fn repository() -> tempfile::TempDir {
@@ -250,6 +280,12 @@ fn repository() -> tempfile::TempDir {
         json!({"name": "sample", "version": "1.2.3", "license": "MIT", "targets": ["here"]});
     let index = json!({"rustc": "rustc 1.2.3", "crates": [sample]});
     fs::write(folder.join("index.json"), index.to_string()).unwrap();
+    let runtime = scratch.path().join(RUNTIME);
+    fs::create_dir_all(runtime.join("added-4")).unwrap();
+    fs::write(runtime.join("added-4/LICENSE"), MIT).unwrap();
+    let added = json!({"name": "added", "version": "4", "license": "MIT", "targets": ["here"]});
+    let index = json!({"rustc": "rustc 1.2.3", "crates": [added]});
+    fs::write(runtime.join("index.json"), index.to_string()).unwrap();
     scratch
 }
 
@@ -266,8 +302,18 @@ fn texts_of_another_toolchain_than_the_pinned_one_are_refused() {
     assert_eq!(library.crates.keys().collect::<Vec<_>>(), [&sample()]);
     assert_eq!(
         standard_error(root, "rustc 1.2.4", &["here"]),
-        "pins/std-licences holds the standard library's licence texts of rustc 1.2.3, but the \
-         compiler is rustc 1.2.4. Collect its texts with `python3 tools/std-licences.py`"
+        "pins/std-licences holds the licence texts for rustc 1.2.3, but the compiler is rustc \
+         1.2.4. Collect its texts with `python3 tools/std-licences.py`"
+    );
+    // #2214: collecting the library's texts alone does not settle the linker's.
+    let index = root.join(STANDARD).join("index.json");
+    let newer = fs::read_to_string(&index).unwrap();
+    fs::write(&index, newer.replace("rustc 1.2.3", "rustc 1.2.4")).unwrap();
+    assert_eq!(
+        standard_error(root, "rustc 1.2.4", &["here"]),
+        "pins/runtime-licences holds the licence texts for rustc 1.2.3, but the compiler is \
+         rustc 1.2.4. Read the linker maps again, as docs/for-humans/distribution.md says, then \
+         correct that folder and its index.json"
     );
 }
 
@@ -305,6 +351,10 @@ fn the_texts_of_the_standard_library_follow_the_crates_and_share_their_numbers()
         rest.contains("\nsample 1.2.3\n    MIT\n    LICENSE: text 2\n"),
         "{rest}"
     );
+    assert!(
+        rest.contains("C runtime. These parts of it are the\nwork of others, as found in the versions named.\n\nadded 4\n    MIT\n    LICENSE: text 2\n"),
+        "{rest}"
+    );
     assert_eq!(text.matches("Permission is hereby granted").count(), 1);
 }
 
@@ -326,15 +376,16 @@ fn a_file_without_the_texts_of_the_standard_library_is_refused() {
         let whole = render(&crates, &library);
         check(&whole).unwrap();
         let named: Vec<_> = library.crates.keys().map(Crate::to_string).collect();
+        let added: Vec<_> = library.runtime.keys().map(Crate::to_string).collect();
         let lacks = |crates: &str| {
             Err(format!(
-                "THIRD-PARTY-LICENSES.txt lacks the texts of {crates}, which the standard \
-                 library of {compiler} puts into programs for {target}"
+                "THIRD-PARTY-LICENSES.txt lacks the texts of {crates}, which {compiler} and \
+                 its linker put into programs for {target}"
             ))
         };
         assert_eq!(
             check(&render(&crates, &no_library())),
-            lacks(&named.join(", "))
+            lacks(&[named.clone(), added].concat().join(", "))
         );
         // It names the crate, but one of its texts was cut.
         let cut = whole.replace("Rich Felker", "");

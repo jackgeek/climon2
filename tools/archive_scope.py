@@ -44,6 +44,7 @@ PACKAGING = (
     "xtask/src/licences.rs",
     "pins/crate-licences/",
     "pins/std-licences/",
+    "pins/runtime-licences/",
     "crates/climon2-core/src/layout.rs",
     # The release profile, the version every package ships under, the
     # dependencies built into the shipped programs, the toolchain.
