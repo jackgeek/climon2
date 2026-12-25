@@ -31,12 +31,12 @@
 //!   views has shown it, whoever dismisses it meanwhile. Its words are
 //!   the web monitor's; a name in them is in quotes that it cannot end.
 //!
-//! The machine a toast names is that of its session's row, as this web
-//! monitor remembers the relay. It is never taken from a toast's text. A
-//! copy's text says in the library's own words where it was made, so its
-//! machine is said there alone. A link toast is about a relay and no
-//! session: its machine is the relay that the library names with it, and
-//! it says the state of the link by its word ([`beside`], [`linked`]).
+//! The machine a toast names is the relay that the library names with it,
+//! as in one of a link and in one of a copy that a relay's session made,
+//! or else that of its session's row, as this web monitor remembers the
+//! relay. It is never taken from a toast's text ([`beside`]). A link toast
+//! is about a relay and no session, and says the state of the link by its
+//! word ([`linked`]).
 use super::{
     View,
     library::{
@@ -396,13 +396,13 @@ fn machine(row: &View) -> Option<&str> {
 }
 
 /// The machine to say beside `toast`, whose session's row is `row` if it
-/// is news of a listed session: the relay that a link toast is about, cut
-/// as in `relays`, or else that row's.
+/// is news of a listed session: the relay that the toast names itself, as
+/// one of a link and one of a copy do, or else that row's. It is cut as in
+/// `relays`.
 fn beside(toast: &Toast, row: Option<&View>) -> Option<String> {
-    match linked(toast.kind) {
-        Some(_) => toast.machine.as_deref().map(|name| within(name, NAME_MOST)),
-        None => row.and_then(machine).map(str::to_owned),
-    }
+    let named = toast.machine.as_deref();
+    let name = named.or_else(|| row.and_then(machine))?;
+    Some(within(name, NAME_MOST))
 }
 
 /// The `toast` message of `toast` with the number `number`, which has
@@ -1114,7 +1114,8 @@ mod tests {
     /// WLINK-02: a link toast names its relay as the library gives it, apart
     /// from its text, which is the label of the state alone, and says that
     /// state by its word, in which the page draws it. No other toast has a
-    /// state. Its relay is cut as in `relays`.
+    /// state. Its relay is cut as in `relays`. Any other toast that names a
+    /// relay, as a copy of a session behind one does, says it there too.
     #[test]
     fn wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link() {
         let link = |state: SessionState, machine: &str| Toast {
@@ -1144,11 +1145,7 @@ mod tests {
             ..link(SessionState::LinkLost, "desk")
         };
         assert_eq!(said(&plain)["state"], Value::Null);
-        assert_eq!(
-            said(&plain)["machine"],
-            Value::Null,
-            "only a link toast names a relay itself"
-        );
+        assert_eq!(said(&plain)["machine"], "desk", "it is not lost");
     }
 
     /// Each kind has the protocol's word for it.

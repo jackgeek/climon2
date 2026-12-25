@@ -29,7 +29,7 @@ none any more. A web view begins with none, so none is said after
 | `kind` | text | One of the kinds below. |
 | `state` | text or null | For the kind `link`, the state of the link as a word of `state` in [`sessions`](sessions.md), such as `link_lost` or `pair_again`. Null for every other kind. |
 | `session` | text or null | The session reference of the session it is about. Null for the kind `link`. |
-| `machine` | text or null | The name of a relay, as this web monitor remembers it: the session's relay for a toast that says what became of a session, and the relay itself for the kind `link`. Null for a session of the serving machine. |
+| `machine` | text or null | The name of a relay, as this web monitor remembers it: the session's relay for a toast that says what became of a session or that it made a copy, and the relay itself for the kind `link`. Null for a session of the serving machine. |
 | `text` | text | What it says. |
 | `detail` | text or null | A second line. |
 | `remaining_ms` | whole number from 0 | How much of its time was left when the message was made: 3,000 while no web view has shown it in full. |
