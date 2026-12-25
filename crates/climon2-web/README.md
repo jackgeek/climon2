@@ -3690,6 +3690,9 @@ The licences of the packages, the font and the icons are in
   test's clock; a web view stays connected over days because the web
   monitor is stopped while the clock moves and finds the web view's
   message when it goes on),
+  `crates/climon2-e2e/tests/web_announced.rs` (WSIGN-09 and WTOAST-03, on
+  the test's clock, which a release archive does not have: these do not
+  run against one),
   `crates/climon2-e2e/tests/web_owner_only.rs` (WREV-07 and WCMD-07, with
   every program started under no umask; what another user is kept from is
   shown by owners and permissions, since no test can be a second user),
