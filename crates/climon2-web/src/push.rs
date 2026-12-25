@@ -47,12 +47,14 @@ mod subscriptions;
 mod tags;
 mod text;
 mod token;
+mod working;
 
 pub(crate) use hosts::Hosts;
 pub(crate) use https::LIMIT as SENT_WITHIN;
 pub(crate) use news::{Sighting, Standing};
 pub(crate) use post::HOLD_SECONDS;
 pub(crate) use subscribers::{Refused, Subscribers};
+pub(crate) use working::Working;
 
 use crate::{browsers, state};
 use climon2_platform::{clock, key_storage::KeyStore, randomness};
@@ -247,6 +249,7 @@ pub(crate) mod tests {
     use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
     use subscriptions::tests::{ENDPOINT, HERE, entry, file, paired};
+    pub(crate) use working::tests::none;
 
     /// The address and the keys of a subscription that a test gives.
     pub(crate) const SUBSCRIPTION: [&str; 3] = [ENDPOINT, BROWSER_PUBLIC, BROWSER_AUTH];
@@ -713,7 +716,7 @@ pub(crate) mod tests {
             entry["endpoint"] = json!(endpoint);
             entry
         };
-        let gone = at(HERE, "https://gone.example.org:8443/secret-path");
+        let gone = at(HERE, "https://gone.example.org/secret-path");
         let unpaired = at("http://localhost:1", "https://unpaired.example.org/a");
         let (_folder, web) = home(&[entry(HERE), gone, unpaired]);
         let held = Held::with_room(usize::MAX);
@@ -746,10 +749,7 @@ pub(crate) mod tests {
             records[1].contains(" WARN ") && records[1].ends_with(&record),
             "{log}"
         );
-        assert!(
-            !log.contains("secret-path") && !log.contains("8443"),
-            "{log}"
-        );
+        assert!(!log.contains("secret-path"), "{log}");
         // It is kept, and sent nothing.
         let file = std::fs::read_to_string(web.join(subscriptions::FILE)).unwrap();
         assert!(file.contains("gone.example.org"), "{file}");

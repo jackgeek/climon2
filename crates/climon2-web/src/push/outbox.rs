@@ -522,7 +522,7 @@ mod tests {
     /// `status` and whose random bytes come from `random`, for the
     /// records that pass `filter`.
     fn recorded(filter: &str, status: Option<u16>, random: Random, told: Vec<Told>) -> String {
-        let elsewhere = sent_to("http://localhost:1", "https://other.example.org:8443/x");
+        let elsewhere = sent_to("http://localhost:1", "https://other.example.org/x");
         let (_folder, web) = home(&[entry(HERE), elsewhere]);
         let mut outbox = outbox(&web, &Kept::answering(status), random);
         let held = Held::with_room(usize::MAX);

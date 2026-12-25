@@ -24,8 +24,9 @@ use super::{
     subscriptions::{self, Subscription},
     tags::Tags,
     token::{Key, Random},
+    working::{Refusals, Working},
 };
-use crate::pairing::Browser;
+use crate::{browsers, pairing::Browser};
 use climon2_platform::key_storage::KeyStore;
 use std::sync::mpsc::Sender;
 
@@ -65,6 +66,8 @@ struct Offered {
     hosts: Hosts,
     /// What the serving machine's terminal is still to say.
     lines: Vec<String>,
+    /// The push hosts that were refused, which `c2 web status` names.
+    refused: Refusals,
 }
 
 impl Offered {
@@ -86,17 +89,17 @@ impl Offered {
     /// setting lists. Any other is refused, and the serving machine's
     /// record and terminal say which browser it was. They name the host
     /// and the setting that would allow it, and nothing else of the
-    /// address.
+    /// address. The host is remembered for `c2 web status`.
     fn sent_to(&mut self, browser: &Browser, endpoint: &str) -> Result<Endpoint, Refused> {
         let (id, name) = (browser.key.browser_id(), &browser.name);
         let Some(endpoint) = Endpoint::read(endpoint) else {
             tracing::warn!(
                 browser = id,
-                "notifications not turned on: the browser's push address is no https address of a host name"
+                "notifications not turned on: the browser's push address is no https address of a host name with no port"
             );
             self.lines.push(format!(
                 "notifications not turned on in {name} ({id}): its push address is not an https \
-                 address of a host name."
+                 address of a host name with no port."
             ));
             return Err(Refused::PushHost);
         };
@@ -113,6 +116,7 @@ impl Offered {
                 "notifications not turned on in {name} ({id}): the push host {host} is not \
                  known. To allow it, add it to {setting} and start c2 web again."
             ));
+            self.refused.refused(id, host);
             return Err(Refused::PushHost);
         }
         Ok(endpoint)
@@ -193,7 +197,23 @@ impl Subscribers {
             tags,
             hosts,
             lines: Vec::new(),
+            refused: Refusals::default(),
         }))
+    }
+
+    /// How notifications stand, as `c2 web status` says it: in how many
+    /// of the browsers that are paired now they are on, which of those
+    /// are not working, and the push hosts that were refused. While who
+    /// is paired cannot be read, they are on in no browser: nothing is
+    /// sent then.
+    pub(crate) fn working(&self) -> Working {
+        let offered = match &self.0 {
+            Ok(offered) => offered,
+            Err(why) => return Working::none(why),
+        };
+        let paired = browsers::read(offered.store.directory()).unwrap_or_default();
+        let counting = offered.held.iter().filter(|one| one.of(&paired));
+        Working::of(&offered.hosts, counting, &offered.refused)
     }
 
     /// Whether the notifications of `browser` hide session names: none
@@ -615,7 +635,7 @@ mod tests {
         let id = PublicKey::nobody().browser_id();
         let record = format!(
             "notifications not turned on: the browser's push address is no https address of a \
-             host name browser=\"{id}\""
+             host name with no port browser=\"{id}\""
         );
         for line in log.lines() {
             assert!(line.contains(" WARN ") && line.ends_with(&record), "{log}");
@@ -623,7 +643,7 @@ mod tests {
         // The terminal says it of each, and nothing of the address.
         let line = format!(
             "notifications not turned on in \"phone\" ({id}): its push address is not an https \
-             address of a host name."
+             address of a host name with no port."
         );
         assert_eq!(home.subscribers.lines(), [line.as_str(); 3]);
         assert!(home.subscribers.lines().is_empty(), "each line once");
@@ -670,7 +690,7 @@ mod tests {
             ("https://webpush.apple.com/secret-path", "webpush.apple.com"),
             ("https://push.apple.com/secret-path", "push.apple.com"),
             (
-                "https://fcm.googleapis.com.example.org:8443/secret-path",
+                "https://fcm.googleapis.com.example.org/secret-path",
                 "fcm.googleapis.com.example.org",
             ),
             (
@@ -678,9 +698,6 @@ mod tests {
                 "a.push.example.net",
             ),
             ("https://localhost/secret-path", "localhost"),
-            ("https://127.0.0.1/secret-path", "127.0.0.1"),
-            ("https://192.168.1.5:8443/secret-path", "192.168.1.5"),
-            ("https://10.0.0.1/secret-path", "10.0.0.1"),
         ] {
             let held = Held::with_room(usize::MAX);
             let turned = logged(&held, |_| home.on(HERE, endpoint));
@@ -704,11 +721,68 @@ mod tests {
                  web again."
             );
             assert_eq!(home.subscribers.lines(), [line], "{endpoint}");
+            assert!(!log.contains("secret-path"), "{log}");
+        }
+        // Each is remembered for `c2 web status`, with nothing else of
+        // its address.
+        let standing = serde_json::to_value(home.subscribers.working()).unwrap();
+        let at = |host: &str| json!({ "browser": id, "host": host });
+        let refused = [
+            "push.example.org",
+            "webpush.apple.com",
+            "push.apple.com",
+            "fcm.googleapis.com.example.org",
+            "a.push.example.net",
+            "localhost",
+        ];
+        assert_eq!(standing["refused"], json!(refused.map(at)));
+        assert_eq!(standing["on"], 0);
+        assert!(!standing.to_string().contains("secret-path"));
+
+        // What is no https address of a host name in the one form names
+        // no host that could be listed: an address written as numbers,
+        // one with a port, a dot at the end or a capital, and plain HTTP,
+        // at a known push host as at any other. The serving machine says
+        // which browser it was, and nothing of the address.
+        for endpoint in [
+            "https://127.0.0.1/secret-path",
+            "https://192.168.1.5/secret-path",
+            "https://10.0.0.1:8443/secret-path",
+            "https://[::1]/secret-path",
+            "https://fcm.googleapis.com:8443/secret-path",
+            "https://fcm.googleapis.com:443/secret-path",
+            "https://push.example.net:443/secret-path",
+            "https://web.push.apple.com./secret-path",
+            "https://push.example.net./secret-path",
+            "https://Web.push.apple.com/secret-path",
+            "https://PUSH.example.net/secret-path",
+            "http://web.push.apple.com/secret-path",
+            "http://push.example.net/secret-path",
+        ] {
+            let held = Held::with_room(usize::MAX);
+            let turned = logged(&held, |_| home.on(HERE, endpoint));
+            assert_eq!(turned, Some(Err(Refused::PushHost)), "{endpoint}");
+            assert!(!home.has_key(), "{endpoint}");
+            assert_eq!(home.file(), None, "{endpoint}");
+            assert!(home.untold(), "{endpoint}");
+            let log = held.text();
+            assert_eq!(log.lines().count(), 1, "{log}");
+            let record = format!(
+                "notifications not turned on: the browser's push address is no https address \
+                 of a host name with no port browser=\"{id}\""
+            );
             assert!(
-                !log.contains("secret-path") && !log.contains(":8443"),
+                log.contains(" WARN ") && log.trim_end().ends_with(&record),
                 "{log}"
             );
+            let line = format!(
+                "notifications not turned on in \"phone\" ({id}): its push address is not an \
+                 https address of a host name with no port."
+            );
+            assert_eq!(home.subscribers.lines(), [line], "{endpoint}");
         }
+        let after = serde_json::to_value(home.subscribers.working()).unwrap();
+        assert_eq!(after, standing, "none of them is a host to name");
         for endpoint in [
             "https://web.push.apple.com/a",
             "https://fcm.googleapis.com/fcm/send/a",
@@ -721,6 +795,59 @@ mod tests {
             assert_eq!(home.told().1.as_deref(), Some(endpoint));
             assert!(home.subscribers.lines().is_empty(), "{endpoint}");
         }
+    }
+
+    /// WCMD-02 (C11, C12; K14): notifications are on in the browsers
+    /// that are paired now and have a subscription. One whose push host
+    /// is no longer known is not working, and is on again under a rule
+    /// that lists its host. A subscription of a browser that is not
+    /// paired counts for nothing, and neither does any while who is
+    /// paired cannot be read. Where notifications are not offered, the
+    /// reason is all there is.
+    #[test]
+    fn wcmd_02_notifications_are_on_in_the_paired_browsers_whose_host_is_known() {
+        let gone = "https://gone.example.org/push/two";
+        let entries = [
+            entry(HERE),
+            sent_to(THERE, gone, false),
+            entry("http://localhost:1"),
+        ];
+        let mut home = home(&entries);
+        let standing = |home: &Home| serde_json::to_value(home.subscribers.working()).unwrap();
+        assert_eq!(standing(&home)["on"], 0, "nobody is paired");
+        assert_eq!(standing(&home)["not_working"], json!([]));
+        for address in [HERE, THERE] {
+            browsers::add(
+                &home.web,
+                &paired(address).browser,
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap();
+        }
+        let id = PublicKey::nobody().browser_id();
+        let expected = json!({
+            "offered": true, "why": null, "on": 1,
+            "not_working": [{ "browser": id, "host": "gone.example.org" }],
+            "refused": [], "setting": "web.notifications.extra_push_hosts",
+        });
+        assert_eq!(standing(&home), expected);
+        // Its host listed, it is on as the other is.
+        let Ok(offered) = &mut home.subscribers.0 else {
+            panic!("notifications are offered");
+        };
+        offered.hosts = listing(&["push.example.net", "gone.example.org"]);
+        assert_eq!(standing(&home)["on"], 2);
+        assert_eq!(standing(&home)["not_working"], json!([]));
+        fs::write(home.web.join("browsers.json"), "{").unwrap();
+        assert_eq!(standing(&home)["on"], 0, "who is paired is not known");
+
+        let none = Subscribers::none("Notifications are turned off on the serving machine.");
+        let expected = json!({
+            "offered": false, "why": "Notifications are turned off on the serving machine.",
+            "on": 0, "not_working": [], "refused": [],
+            "setting": "web.notifications.extra_push_hosts",
+        });
+        assert_eq!(serde_json::to_value(none.working()).unwrap(), expected);
     }
 
     /// Where notifications are not offered the terminal has nothing to
@@ -822,10 +949,7 @@ mod tests {
         let mut home = home(&[]);
         let held = Held::with_room(usize::MAX);
         logged(&held, |_| {
-            assert_eq!(
-                home.on(HERE, "https://push.example.net:8443/a/b"),
-                Some(Ok(()))
-            );
+            assert_eq!(home.on(HERE, "https://push.example.net/a/b"), Some(Ok(())));
             let here = paired(HERE).browser;
             assert_eq!(home.subscribers.turn_off(&here), Ok(()));
             assert_eq!(home.subscribers.turn_off(&here), Ok(()));
@@ -844,7 +968,7 @@ mod tests {
             records[1].contains(" INFO ") && records[1].ends_with(&off),
             "{log}"
         );
-        assert!(!log.contains("/a/b") && !log.contains(":8443"), "{log}");
+        assert!(!log.contains("/a/b"), "{log}");
     }
 
     /// Where notifications are not offered every request is refused with
