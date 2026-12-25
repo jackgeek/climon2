@@ -368,9 +368,9 @@ same universal archive. Published archives are built on Apple Silicon, by the
   they need.
 
 Every archive also holds `THIRD-PARTY-LICENSES.txt`, the licences of the crates
-built into it. `dist` makes it, and
+and of the Rust standard library built into it. `dist` makes it, and
 [Third-party licences](distribution.md#third-party-licences) says what to do
-when a new crate fails its check.
+when a new crate or a new toolchain fails its check.
 
 Both builds keep the packages without test hooks apart. They write the
 platform's archive, a stamped `install.sh` and `SHA256SUMS` to `target/dist/`.
