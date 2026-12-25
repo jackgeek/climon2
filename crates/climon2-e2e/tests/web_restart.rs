@@ -471,7 +471,7 @@ fn wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port
     });
     assert_eq!(state.addresses, [STAYS, NEW]);
     assert_ne!(state.port, other);
-    let gone = phone.opened().err().expect("it is not served");
+    let gone = phone.opened().expect_err("it is not served");
     let gone = String::from_utf8(gone).unwrap();
     assert!(gone.starts_with("HTTP/1.1 421 "), "{gone}");
     for browser in [&laptop, &desk] {
