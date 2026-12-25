@@ -4646,9 +4646,12 @@ The licences of the packages, the font and the icons are in
   did not verify its user is refused by the web monitor, to add and to
   pair; a passkey is listed, removed on the serving machine and in the web
   view, and pairs nobody once it is removed; and nothing is asked while the
-  connection is lost. Without any device, Chromium refuses at once,
-  Firefox waits and the page gives the wait up when its connection is lost,
-  and Playwright's WebKit has no passkeys and is offered none. **Not held:**
+  connection is lost. In `deviceless.spec.ts`, without any device, Chromium
+  refuses at once, Firefox waits and the page gives the wait up when its
+  connection is lost, and Playwright's WebKit has no passkeys and is offered
+  none. Firefox leaves its own prompt open then, and lets no window stay in
+  full screen until it is closed; so that file has a browser of its own.
+  **Not held:**
   Firefox's and WebKit's own passkey support, and Safari. That an added
   passkey is announced is held where the page's own scenario adds one, in
   the three browsers.
