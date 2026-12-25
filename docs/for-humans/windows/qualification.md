@@ -73,6 +73,7 @@ process abruptly.
 | Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding | plain VT sequences, or the [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol)'s once a program turns that on |
 | Close | closes the pseudoconsole | waits 250 ms, closes the pseudoconsole, then ends the shell with `TerminateProcess(shell, 1)` |
 | Job around the shell | none | none |
+| What the shell's environment says of colour | `WT_SESSION` set, `COLORTERM` unset | `COLORTERM=truecolor`, `WT_SESSION` unset |
 
 The VS Code model follows VS Code's default settings, which answer the kitty
 keyboard protocol and leave win32-input-mode off
@@ -81,6 +82,14 @@ keyboard protocol and leave win32-input-mode off
 so VS Code sends it Escape as `CSI 27 u`. That matters because ConPTY drops a
 plain Escape byte when a focus report is right behind it in one read
 ([#1853](https://github.com/jackgeek/climon2/issues/1853)).
+
+The Windows Terminal model does not answer the kitty keyboard protocol, but
+the real application does: version 1.25.3551.0, measured in December 2026,
+answers it, and sends Escape in the protocol's form once the monitor turns it
+on. So in that version one Escape closes the sessions list at once. Under the
+model, as in a terminal without the protocol, Escape takes effect when the
+next key arrives, and the scenarios press one after it. How the real
+application sends its other keys with the protocol on is not measured.
 
 Both models load the same pinned ConPTY package that climon2 ships: one
 version and one hash for the product and the harness. The real hosts ship
@@ -368,6 +377,35 @@ the platform's own part is covered where the table says.
 | A wide host presents the session's rectangle | Shared presentation code |
 | A tall host scrolls the session's rectangle | Shared presentation code |
 
+The [monitor's new look](https://github.com/jackgeek/climon2/issues/1455) has
+37 scenarios of the [monitor acceptance matrix](../behaviour/monitor/acceptance.md)
+that are shared code only, so their full tests run on Linux and macOS and not
+on Windows (owner decision,
+[#1509](https://github.com/jackgeek/climon2/issues/1509)). All but CHR-16 also
+have tests inside the monitor's own crates, which run on Windows too. Where
+one touches something Windows decides, the table names the scenario that
+proves that part; [the look's Windows forms](#the-looks-windows-forms) are
+below.
+
+| Look scenarios | Why not applicable |
+| --- | --- |
+| CHR-01, CHR-02, CHR-13, CHR-14, CHR-15 | What the top band and the status bar hold, and at which width: shared layout |
+| CHR-04, CHR-05 | Hiding and showing the band and frame, and notices as toasts: shared state; the saved choice is CHR-03's form |
+| CHR-06 | Clicks on the band: shared; mouse reports are DRW-04's form |
+| CHR-07, CHR-12, DRW-11 | Animations: shared frames |
+| CHR-08, CHR-10, CHR-11 | Tints, plain colours, and what is dimmed or brightened: shared colour arithmetic; the host's answers are CHR-09's form, and the 24-bit look runs at each host model's defaults |
+| CHR-16 | A bad `tui.status_bar.items` is refused: shared configuration code |
+| DRW-01, DRW-02, DRW-09, DRW-12, DRW-13 | The sessions drawer's states, rows, widths and scroll marks: shared layout and state |
+| DRW-08, DRW-10 | Deleting a session from the drawer, and the jump to one: shared; ending a session is `WIN-02` and `exec_windows.rs` |
+| TST-01 to TST-06, TST-08 | Where toasts go, their queue, and a click to dismiss one: shared |
+| TST-09 | Which tip shows and how often: shared; the saved count is TST-10's form |
+| ANN-01, ANN-02, ANN-06, ANN-07, ANN-08 | The annotations editor's opening, layout, failed saves, changes from another monitor and read-only fields: shared |
+| ANN-09, ANN-10 | The editor on a host that shrinks: shared; a resize by a size record is in `monitor_windows.rs` |
+
+Five more run on Windows in part, and the rest of each is shared code:
+STA-10 and DRW-06 in `monitor_links_windows.rs`, DRW-07 in that file and
+`monitor_windows.rs`, and TST-07 and KEY-15 in `monitor_windows.rs`.
+
 ### Windows-only scenarios
 
 | ID | Group | Required result | Layer |
@@ -474,12 +512,14 @@ win32-input-mode specification and xterm.
 
 Every scenario in the [monitor acceptance matrix](../behaviour/monitor/acceptance.md),
 which covers the client library, the monitor and detached `exec` (about 210
-scenarios in fifteen test files), runs in the Windows Test job. The programs
+scenarios in fifteen test files), belongs in the Windows Test job, except the
+look's scenarios that
+[have no Windows form](#scenarios-with-no-windows-form). The programs
 inside its sessions run under `pwsh`; the shell subset above does not apply.
 
 | Host model | Scenarios |
 | --- | --- |
-| Windows Terminal model | All of them |
+| Windows Terminal model | All of those |
 | VS Code model | The terminal-facing monitor scenarios: rendering, input routing, resize, the selector, toasts, the bell and attention reports |
 
 A scenario that cannot pass on Windows needs an explicit, documented decision,
@@ -501,6 +541,108 @@ sessions started while the host reads nothing reach the monitor only once
 it reads again; the monitor itself never waits in a write. The
 Unix monitor, client-library and detached `exec` suites themselves do not
 build on Windows yet.
+
+### The monitor's look in the real hosts
+
+The [new look](https://github.com/jackgeek/climon2/issues/1455) depends on
+what the host terminal does with what the monitor writes, which neither host
+model can show. [#1471](https://github.com/jackgeek/climon2/issues/1471)
+measures it in Windows Terminal and in the VS Code integrated terminal, with
+the probe in `probes/terminal-look`:
+
+- whether the host answers OSC 10, 11 and 4, and draws 24-bit colour exactly;
+- whether it keeps a title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t`, and
+  shows `🔗` in an OSC 2 title;
+- whether SGR mouse reports carry Alt and Shift, whether a right-click
+  reaches the monitor while it takes the mouse, and the host's own Shift-drag
+  selection;
+- whether a 64 KiB OSC 52 copy arrives whole;
+- how the half and eighth blocks draw in the host's default font.
+
+They were measured on 2026-12-23 in Windows Terminal 1.25 and VS Code 1.147,
+both with default settings. The limits that follow:
+
+- **Colour.** Both hosts answer the colour queries and draw 24-bit colour,
+  so highlights are brightened and the screen behind a dialog is darkened,
+  as on any host that does. Windows Terminal does not set `COLORTERM`, by
+  which other hosts say that they draw 24-bit colour, so the monitor knows it
+  by the `WT_SESSION` it sets. In VS Code, text whose colour has too little
+  contrast with its background is drawn lighter than the monitor wrote it:
+  VS Code's `terminal.integrated.minimumContrastRatio` is 4.5 by default.
+  Backgrounds, frames and block characters keep their colour.
+- **The title.** Windows Terminal shows `🔗 climon2` and the count in the
+  tab and the window title. It keeps no title stack, so the monitor cannot
+  restore the earlier title itself. Started from `cmd` or PowerShell, the
+  tab shows the shell's own title again as soon as the monitor exits. VS
+  Code shows no title, and so no count, unless
+  `terminal.integrated.tabs.title` includes `${sequence}`; with that
+  setting it behaves as Windows Terminal does.
+- **The mouse.** Both hosts report Alt with a click or a drag. Neither
+  reports Shift: Shift with the mouse makes the host's own selection, which
+  Windows Terminal copies with Ctrl+C. In VS Code, Ctrl+C after such a
+  selection was seen to reach the program running in the terminal and to
+  copy nothing. A right-click reaches the monitor in
+  both. **VS Code also pastes the clipboard into the terminal on a
+  right-click**, as `terminal.integrated.rightClickBehavior` is `copyPaste`
+  by default on Windows, so the monitor receives the clipboard's text
+  between the right button's press and its release, as a bracketed paste.
+  When that right-click copied, the monitor drops the paste, so it reaches
+  neither the session nor a dialog and leaves Snapshot mode on
+  ([#2048](https://github.com/jackgeek/climon2/issues/2048)); after a
+  right-click that copied nothing, the paste goes to the session. The
+  owner checked this by hand in VS Code 1.147.0 on Windows 11 on 23 December
+  2026: a right-click that copied in a session, one that copied in Snapshot
+  mode, and one that copied nothing each did as described.
+- **Copying.** An OSC 52 copy of 64 KiB, the monitor's largest, reaches the
+  clipboard whole in both hosts while the terminal has the focus.
+- **Half and eighth blocks.** Both hosts draw them without gaps at their
+  default font and size.
+
+The measurements, what was expected of each host, and what is still open
+are in `docs/research/windows-terminal-look.md`.
+
+### The look's Windows forms
+
+Most of the look's scenarios are shared code, which the Linux suites and the
+monitor's own tests prove; they are
+[listed above](#scenarios-with-no-windows-form). Windows can decide a scenario differently in three
+places: what the monitor writes and reads crosses ConPTY, its input arrives
+as console records, and its files live in the Windows home. The scenarios
+that depend on one of those have a Windows form
+([#1509](https://github.com/jackgeek/climon2/issues/1509)) in the CLI's
+`tests/look_windows.rs`, which drives `c2 m` from `pwsh` under both host
+models, with chrome on:
+
+| Scenario | What its Windows form proves |
+| --- | --- |
+| CHR-09 | The monitor's OSC 4, 10 and 11 queries reach the host through ConPTY and the answers come back: the contrast check follows them |
+| CHR-11, STA-09 | At each model's own environment the monitor draws 24-bit colour: Running's fill, the darkened screen behind the sessions list and the brightened highlight |
+| CHR-03 | The frame's half blocks reach the host whole in the session's colour; Toggle chrome is saved in the Windows home and kept by a restart; a size record under 8 rows gives the bar and under 4 rows `Terminal too small` |
+| DRW-05 | A program in a session's own pseudoconsole that turned focus reports on is told each time the keys leave it and return |
+| CLP-04 | A drag selects and a right-click writes one OSC 52, which reaches the host; the paste VS Code puts between a right-click's press and its release is dropped when that click copied, and reaches the session otherwise; a press over a program that takes mouse reports reaches it at its own cell |
+| CLP-05 | In Snapshot mode a right-click copies the whole screen, the host's paste within it is dropped and the mode stays on; a key ends it and reaches the session |
+| DRW-04 | Clicks and wheel notches reach the small drawer, the session beside it and the sessions list as console input |
+| DRW-03 | Every key of the drawer's table arrives as itself in the small drawer and in the sessions list, Delete and the page keys among them, and no session reads any |
+| KEY-14 | Tab and Shift+Tab arrive apart: after the prefix each moves the keys between the session and the small drawer, which is saved as small; plain, they reach the program only while the session has the keys |
+| INP-06 | On a host a size record made too short, a key record and a paste each flash `Terminal too small` for one beat and reach no program |
+| TST-10 | A tip's count is saved in the Windows home and kept by a restart with the count of an unknown tip; a broken file is replaced, with a backup beside it; with a file that cannot be read the monitor says so, shows no tip and leaves it alone |
+| ANN-04 | Every key of the editor's table arrives as itself in the name and the note; `Ctrl+R` and a click on the Revert cue revert; clicks move the keys and save; the wheel scrolls the note |
+| ANN-05 | A paste reaches the editor whole, line ends, tabs, control characters, wide characters and a character outside the basic plane among it, and is cut at a limit on whole characters |
+| ANN-03 | The arrow keys and clicks on the swatches choose in the picker, and the colour being picked shows on the frame, the band and the heading |
+
+Three things about these forms:
+
+- **A file that cannot be read** is a folder at the file's name. Nothing
+  opens it as a file, whatever privileges the reader has: the quality gate's
+  runner is a service whose backup privilege is on, which opens a file past
+  its access list.
+- **INP-06 needs the interface's clock to stand still**, which only a test
+  build offers, so it is not asked of the release zip. Every other form runs
+  against both.
+- **A click right after a resize can be lost.** While a resize restores a
+  session, the monitor keeps typed keys for it and drops mouse reports
+  ([#1919](https://github.com/jackgeek/climon2/issues/1919)). The forms that
+  click on a program type a key first and wait until the program has it.
 
 ## Monitor link scenarios
 

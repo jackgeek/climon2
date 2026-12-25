@@ -27,6 +27,7 @@ mod inside;
 pub mod invitation;
 #[cfg(unix)]
 mod isolation;
+pub mod look;
 mod output;
 #[cfg(unix)]
 mod ownership;
@@ -51,7 +52,7 @@ pub use exit::{ChildProcess, exited, exited_polled};
 pub use fixture::fixture_args;
 #[cfg(unix)]
 pub use hello::hello_peer;
-pub use input::{Mouse, MouseButton};
+pub use input::{Click, Mouse, MouseButton, MouseModifiers};
 pub use inside::inside_session;
 #[cfg(unix)]
 pub use isolation::{Isolation, bin_path, client_library_path, copy_executable, process_command};

@@ -277,7 +277,9 @@ Count owned allocation capacity, not only logical length: current/alternate
 screens, local history, auxiliary cell data, parser/assembly state, retained
 metadata and identities, requests, events, immutable deliveries,
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) staging and
-renderer/search/toast state. Ownership transfer moves accounting;
+renderer/search/toast state, the frozen screen [Snapshot mode](text-selection.md#snapshot-mode) holds and a
+[text selection](text-selection.md#copying)'s copy, at most 65,536 bytes,
+until it is written. Ownership transfer moves accounting;
 it does not duplicate it or let borrowed objects escape it. Copying does need
 capacity for both copies until the old allocation is released.
 All sub-budgets are included in the total, not added on top.
@@ -445,7 +447,9 @@ shortens history by the pressure policy above: a session's own history
 within its budget, then caches of sessions not connected, unselected ones
 least recently inspected first, the selected one last. It does not yet
 refuse a live model's growth for aggregate pressure before allocation, or
-charge renderer, search, toast and identity state to the total.
+charge renderer, search, toast and identity state to the total, nor the
+frozen screen of Snapshot mode, which is as large as the host's window, or a
+text selection's copy.
 
 ## Queues and transfers
 
@@ -944,7 +948,12 @@ What the relay does within these limits:
 
 - **Client instances.** Each client instance the relay creates for a session
   stream takes its startup limits from `relay.limits`, with the library's
-  share as its `client_bytes`.
+  share as its `client_bytes`. Its `transfer.chunk_bytes` is lowered where
+  the hub monitor accepts less: a chunk with its framing fits the hub
+  monitor's `payload.wire_frame_bytes` and its `queues.event_bytes`, so
+  output is split to cross the link and none is left out
+  ([#2203](https://github.com/jackgeek/climon2/issues/2203)). With the
+  default limits at both ends nothing is lowered.
 - **Admission.** Before a stream's client is made, the relay reserves what it
   needs as the monitor's admission does: a release's configured
   `resources.release_bytes` and `resources.descriptors_per_load` before it

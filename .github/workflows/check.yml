@@ -190,7 +190,7 @@ jobs:
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev shellcheck vim less
+        run: bash tools/apt-install.sh clang shellcheck vim less
       # macOS takes the pinned release binary: Homebrew has no Intel bottle
       # and builds GHC from source there (#1128).
       - name: Install pinned ShellCheck on macOS
@@ -206,6 +206,11 @@ jobs:
       - name: Check the pinned-key handshake's reference and frozen vectors
         if: runner.os == 'Linux'
         run: python3 -I crates/climon2-link/tests/vectors/handshake_reference.py
+      # The coordinator's scripts run only on Linux. Each test puts a fake
+      # `gh` first on PATH, so none reaches GitHub (#2205).
+      - name: Test the merge loop's scripts
+        if: runner.os == 'Linux'
+        run: for test in tools/agents/tests/*-test.sh; do bash "$test" || exit 1; done
       # The whole workspace's tests on both legs: on macOS, the full suite a
       # push to main, a tag or a release runs (#1662), and a pull request that
       # changes a test file only macOS compiles (#2009).
@@ -625,10 +630,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: dist-${{ env.PLATFORM }}
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev
       - name: Require the advertised architecture and install target slices
         run: |
           bash tools/runner-machine.sh
@@ -951,7 +952,7 @@ jobs:
       - name: Test the suites with a branch only a test build takes
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --test upgrade_windows --no-fail-fast
+        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test look_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --test upgrade_windows --no-fail-fast
       - *test-evidence
       - *collect-crash-evidence
       - *crash-evidence
@@ -1076,7 +1077,7 @@ jobs:
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev vim less
+        run: bash tools/apt-install.sh vim less
       - uses: ./.github/actions/controlled-bash
         timeout-minutes: 15
       - name: Verify the exact downloaded artifact

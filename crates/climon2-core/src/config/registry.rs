@@ -96,8 +96,8 @@ pub enum Kind {
     Color,
     /// `"auto"` or a colour.
     Background,
-    /// An inline table of `color`, `bold`, `inverted` and `italic`, each
-    /// optional.
+    /// An inline table of `color`, `bold`, `inverted`, `italic`,
+    /// `fill` and `brighten`, each optional.
     Style,
     /// An inline table holding a border `color`.
     Border,
@@ -141,6 +141,8 @@ pub enum Value {
         bold: bool,
         inverted: bool,
         italic: bool,
+        fill: bool,
+        brighten: bool,
     },
     Border {
         color: &'static str,

@@ -49,14 +49,14 @@ fn main() -> ExitCode {
     if args == ["clear-test-tmp"] {
         return exit_code(test_tmp::clear());
     }
-    let _run = match test_tmp::enter() {
+    let run = match test_tmp::enter() {
         Ok(run) => run,
         Err(error) => return exit_code(Err(error)),
     };
     let result = if let Some(result) = unix_command(&args) {
         result
     } else if let Some(workspace) = test_options(&args) {
-        test(workspace)
+        test(workspace, &run)
     } else if args == ["dist"] {
         dist::run(workspace_root())
     } else if args == ["install"] {
@@ -452,12 +452,19 @@ fn checks_sources(os: &str, workspace: bool) -> bool {
     os != "windows" || workspace
 }
 
-fn test(workspace: bool) -> io::Result<()> {
+/// Runs the source checks and the test runs, then says which runtime directories the
+/// tests left in `run`, whether they passed or not.
+fn test(workspace: bool, run: &test_tmp::RunDirectory) -> io::Result<()> {
     let os = env::consts::OS;
     if checks_sources(os, workspace) {
         source_checks()?;
     }
-    cargo_steps(test_runs(os, workspace))
+    let tested = cargo_steps(test_runs(os, workspace));
+    let left = run.no_runtime_directory_left();
+    if let (Err(_), Err(left)) = (&tested, &left) {
+        eprintln!("xtask: {left}");
+    }
+    tested.and(left)
 }
 
 /// What `cargo xtask test` checks before its workspace tests: ShellCheck,

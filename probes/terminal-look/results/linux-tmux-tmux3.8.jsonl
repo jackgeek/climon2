@@ -1,0 +1,41 @@
+{"sampler":"linux-tmux","tmux":"tmux 3.8","kernel":"Linux 7.2.15-1-omarchy"}
+{"by_hand":false,"probe":"start","raw":true,"steps":["env","queries","colours","glyphs","title","clipboard"],"t_ms":1797670214681.8499}
+{"os":"linux","step":"env","t_ms":1797670214681.8796,"vars":{"COLORTERM":"truecolor","LANG":"en_US.UTF-8","TERM":"tmux-256color","TERM_PROGRAM":"tmux","TERM_PROGRAM_VERSION":"3.8","TERM_SESSION_ID":null,"TMUX":"/tmp/tmux-1000/c2probe-432139,432155,0","VSCODE_INJECTION":null,"VSCODE_SHELL_INTEGRATION":null,"WT_PROFILE_ID":null,"WT_SESSION":null}}
+{"arrivals":[{"after_ms":0.0,"bytes":27}],"asked":"\\e]4;0;?\\e\\\\\\e]4;1;?\\e\\\\\\e]4;2;?\\e\\\\\\e]4;3;?\\e\\\\\\e]4;4;?\\e\\\\\\e]4;5;?\\e\\\\\\e]4;6;?\\e\\\\\\e]4;7;?\\e\\\\\\e]4;8;?\\e\\\\\\e]4;9;?\\e\\\\\\e]4;10;?\\e\\\\\\e]4;11;?\\e\\\\\\e]4;12;?\\e\\\\\\e]4;13;?\\e\\\\\\e]4;14;?\\e\\\\\\e]4;15;?\\e\\\\\\e]10;?\\e\\\\\\e]11;?\\e\\\\\\e[?u\\e[?1036$p\\e[0;38;2;1;2;3m\\eP$qm\\e\\\\\\e[0m\\e[c","background":null,"da1":"?1;2;4","foreground":null,"kitty":null,"osc_bel_terminated":0,"palette":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],"palette_answered":0,"raw":"\\e[?1036;0$y\\eP0$r\\e\\\\\\e[?1;2;4c","sgr_reported":null,"step":"queries","t_ms":1797670214682.0337}
+{"expect":{"assumed_defaults":true,"colours":[{"name":"fixed-a-bg","rgb":"3a5f81"},{"name":"fixed-a-fg","rgb":"3a5f80"},{"name":"fixed-b-bg","rgb":"815f3a"},{"name":"fixed-b-fg","rgb":"815f3b"},{"name":"highlight-22-bg","rgb":"363636"},{"name":"highlight-22-fg","rgb":"363637"},{"name":"fill-30-bg","rgb":"0e390d"},{"name":"fill-30-fg","rgb":"0e390c"},{"name":"gray-line-35-bg","rgb":"898989"},{"name":"gray-line-35-fg","rgb":"898988"},{"name":"backdrop-50-bg","rgb":"060606"},{"name":"backdrop-50-fg","rgb":"060607"},{"name":"backdrop-40-bg","rgb":"070707"},{"name":"backdrop-40-fg","rgb":"070706"},{"name":"low-contrast-text-bg","rgb":"303840"},{"name":"low-contrast-text-fg","rgb":"4a5260"}]},"ready":"colours","t_ms":1797670214682.0813}
+{"sampled":"colours","capture_pane_e":"c2probe colours: background bar, then foreground bar (blue +-1)\n\nfixed-a       \u001b[48;2;58;95;129m                              \u001b[49m  \u001b[38;2;58;95;128m██████████████████████████████\u001b[39m\nfixed-b       \u001b[48;2;129;95;58m                              \u001b[49m  \u001b[38;2;129;95;59m██████████████████████████████\u001b[39m\nhighlight-22  \u001b[48;2;54;54;54m                              \u001b[49m  \u001b[38;2;54;54;55m██████████████████████████████\u001b[39m\nfill-30       \u001b[48;2;14;57;13m                              \u001b[49m  \u001b[38;2;14;57;12m██████████████████████████████\u001b[39m\ngray-line-35  \u001b[48;2;137;137;137m                              \u001b[49m  \u001b[38;2;137;137;136m██████████████████████████████\u001b[39m\nbackdrop-50   \u001b[48;2;6;6;6m                              \u001b[49m  \u001b[38;2;6;6;7m██████████████████████████████\u001b[39m\nbackdrop-40   \u001b[48;2;7;7;7m                              \u001b[49m  \u001b[38;2;7;7;6m██████████████████████████████\u001b[39m\nlow-contrast  \u001b[1m\u001b[38;2;74;82;96m\u001b[48;2;48;56;64mHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH\u001b[0m"}
+{"input":[],"step":"colours","t_ms":1797670214832.301}
+{"expect":{"eighths":"f040c0","frame":"f0a000","sheet_bg":"102030","solid":"00c0f0"},"ready":"glyphs","t_ms":1797670214832.3616}
+{"sampled":"glyphs","capture_pane_e":"\u001b[48;2;16;32;48m  c2probe glyphs\n\n  \u001b[38;2;240;160;0m▄▄▄▄▄▄▄▄▄▄▄▄\u001b[39m     \u001b[38;2;0;192;240m██████\u001b[39m\n  \u001b[38;2;240;160;0m█          █\u001b[39m     \u001b[38;2;0;192;240m██████\u001b[39m\n  \u001b[38;2;240;160;0m█          █\u001b[39m     \u001b[38;2;0;192;240m██████\u001b[39m\n  \u001b[38;2;240;160;0m█          █\u001b[39m\n  \u001b[38;2;240;160;0m▀▀▀▀▀▀▀▀▀▀▀▀\u001b[39m\n\n\n  \u001b[38;2;240;64;192m▁\u001b[39m \u001b[38;2;240;64;192m▂\u001b[39m \u001b[38;2;240;64;192m▃\u001b[39m \u001b[38;2;240;64;192m▄\u001b[39m \u001b[38;2;240;64;192m▅\u001b[39m \u001b[38;2;240;64;192m▆\u001b[39m \u001b[38;2;240;64;192m▇\u001b[39m \u001b[38;2;240;64;192m█\u001b[39m\n\n  ╭─ Dialog ─────╮   ▁\n  │              │   █\n  ╰──────────────╯   █\n                     ▔"}
+{"input":[],"step":"glyphs","t_ms":1797670214932.5325}
+{"ready":"title-1","t_ms":1797670214932.5693,"with_stack":"c2probe title A","wrote":"\\e[22;0t\\e]2;c2probe title A\\a"}
+{"sampled":"title-1","pane_title":"c2probe title A"}
+{"input":[],"step":"title-1","t_ms":1797670215032.7544}
+{"ready":"title-2","t_ms":1797670215032.799,"with_stack":"🔗 climon2 (2)","wrote":"\\e[?1049h\\e[22;0t\\e]2;🔗 climon2 (2)\\a"}
+{"sampled":"title-2","pane_title":"🔗 climon2 (2)"}
+{"input":[],"step":"title-2","t_ms":1797670215132.9766}
+{"ready":"title-3","t_ms":1797670215133.0007,"with_stack":"🔗 climon2","wrote":"\\e]2;🔗 climon2\\a"}
+{"sampled":"title-3","pane_title":"🔗 climon2"}
+{"input":[],"step":"title-3","t_ms":1797670215233.163}
+{"ready":"title-4","t_ms":1797670215233.2046,"with_stack":"c2probe title A","wrote":"\\e[23;0t"}
+{"sampled":"title-4","pane_title":"c2probe title A"}
+{"input":[],"step":"title-4","t_ms":1797670215333.3723}
+{"ready":"title-5","t_ms":1797670215333.412,"with_stack":"c2probe title A","wrote":"\\e[?1049l"}
+{"sampled":"title-5","pane_title":"c2probe title A"}
+{"input":[],"step":"title-5","t_ms":1797670215433.5732}
+{"ready":"title-6","t_ms":1797670215433.6,"with_stack":"(the title before the probe)","wrote":"\\e[23;0t"}
+{"sampled":"title-6","pane_title":"c2probe original title"}
+{"input":[],"step":"title-6","t_ms":1797670215533.76}
+{"ready":"clipboard-1024-before","size":1024,"t_ms":1797670215533.791}
+{"base64_bytes":1368,"ready":"clipboard-1024","size":1024,"t_ms":1797670215633.9592}
+{"sampled":"clipboard-1024","buffer_bytes":1024,"equals_payload":"yes"}
+{"input":[],"step":"clipboard-1024","t_ms":1797670215784.2043,"write_ms":0.0}
+{"ready":"clipboard-65536-before","size":65536,"t_ms":1797670215784.2297}
+{"base64_bytes":87384,"ready":"clipboard-65536","size":65536,"t_ms":1797670215885.138}
+{"sampled":"clipboard-65536","buffer_bytes":65536,"equals_payload":"yes"}
+{"input":[],"step":"clipboard-65536","t_ms":1797670215985.3179,"write_ms":1.0}
+{"ready":"clipboard-100000-before","size":100000,"t_ms":1797670215985.3398}
+{"base64_bytes":133336,"ready":"clipboard-100000","size":100000,"t_ms":1797670216086.7717}
+{"sampled":"clipboard-100000","buffer_bytes":100000,"equals_payload":"yes"}
+{"input":[],"step":"clipboard-100000","t_ms":1797670216186.9595,"write_ms":1.0}
+{"probe":"end","t_ms":1797670216187.0015}

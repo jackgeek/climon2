@@ -918,7 +918,10 @@ this section.
   A connection reset counts as a close here. Linux resets the connection
   when the daemon closes it with request bytes still unread, after the
   library has read everything the daemon sent
-  ([#292](https://github.com/jackgeek/climon2/issues/292)).
+  ([#292](https://github.com/jackgeek/climon2/issues/292)). Windows would
+  discard what the library had not read yet, so there a daemon whose session
+  ends waits up to one second for the library to close its end first
+  ([#2224](https://github.com/jackgeek/climon2/issues/2224)).
   A close inside a frame is still `truncated_frame`. Any other close is a
   failure: without final evidence it calls for passive retry, and a close
   that meets an unanswered Leave leaves that Leave indeterminate. Closure
@@ -957,7 +960,9 @@ this section.
   Leave the caller asked for is sent, answered or lost, and once the
   command's final result is known, from a known-final rejection, the
   Initial metadata's command result, a Command final or a Kill's
-  termination result; otherwise permanent for the
+  termination result, also when that comes after the failure that ended
+  the stream. Shutdown requested only after that failure leaves its retry
+  as it was. Retry is otherwise permanent for the
   library's `unsupported_revision`, `unsupported_capability`,
   `invalid_configuration`, `release_mismatch` and `unsupported_limit`
   refusals and the daemon's `unsupported_revision` and

@@ -32,9 +32,9 @@ pub struct Session<'a> {
 pub enum Canvas<'a> {
     /// Its live or frozen model.
     View(vt::View<'a>),
-    /// Connected and not controlled by this monitor: the placeholder,
+    /// Connected and not controlled by this monitor: the take control screen,
     /// never its cached output.
-    Placeholder(Placeholder),
+    TakeControlScreen(TakeControlScreen),
     /// Not connected, its retained history read-only (#116), under the
     /// overlay its recovery calls for.
     Retained(vt::View<'a>, Option<&'a Recovery>),
@@ -46,9 +46,9 @@ pub enum Canvas<'a> {
     Nothing,
 }
 
-/// What the non-controller placeholder says of who controls the session.
+/// What the take control screen says of who controls the session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Placeholder {
+pub enum TakeControlScreen {
     /// Another client took control from this monitor: viewed elsewhere.
     TakenOver,
     /// No other client is known to control it: only that this monitor
@@ -162,12 +162,12 @@ impl<'a> Session<'a> {
     /// `back` rows into its history (#1315). While it is `live`, connected
     /// and not known to be final, it has no history to read, and what its
     /// holder controls and shows is never this view's: it shows the
-    /// placeholder.
+    /// take control screen.
     pub(crate) fn read(self, live: bool, back: usize) -> Self {
         if live {
             return Self {
                 control: Control::NotControlling.label(),
-                canvas: Canvas::Placeholder(Placeholder::NotControlled),
+                canvas: Canvas::TakeControlScreen(TakeControlScreen::NotControlled),
                 ..self
             };
         }
@@ -196,19 +196,19 @@ pub(crate) fn control(terminal: Option<&Terminal>) -> Control {
     terminal.map_or(Control::NotControlling, Terminal::control)
 }
 
-/// What the placeholder says of the session `terminal` shows: that it is
+/// What the take control screen says of the session `terminal` shows: that it is
 /// viewed elsewhere only once another client took control from this
 /// monitor, otherwise only that this monitor does not control it (#400).
-fn says(terminal: Option<&Terminal>) -> Placeholder {
+fn says(terminal: Option<&Terminal>) -> TakeControlScreen {
     if terminal.is_some_and(Terminal::taken_over) {
-        Placeholder::TakenOver
+        TakeControlScreen::TakenOver
     } else {
-        Placeholder::NotControlled
+        TakeControlScreen::NotControlled
     }
 }
 
 /// The canvas of a selected row whose terminal has no live or frozen view:
-/// the placeholder `says` while the monitor does not control a connected
+/// the take control screen `says` while the monitor does not control a connected
 /// session, never its cache; nothing yet while it acquires a connected
 /// one; for any other row its `retained` history read-only, or no terminal
 /// content and its `status`, under its recovery's overlay.
@@ -216,21 +216,23 @@ fn without_view<'a>(
     shown: &Shown<'a>,
     status: &'a str,
     control: Control,
-    says: Placeholder,
+    says: TakeControlScreen,
     retained: Option<vt::View<'a>>,
 ) -> Canvas<'a> {
     match (shown.kind, retained) {
-        (Kind::Connected, _) if placeholder(shown.kind, control) => Canvas::Placeholder(says),
+        (Kind::Connected, _) if take_control_screen(shown.kind, control) => {
+            Canvas::TakeControlScreen(says)
+        }
         (Kind::Connected, _) => Canvas::Nothing,
         (_, Some(view)) => Canvas::Retained(view, shown.recovery),
         (_, None) => Canvas::NoContent(status, shown.recovery),
     }
 }
 
-/// Whether a selected row shows the non-controller placeholder, on which
+/// Whether a selected row shows the take control screen, on which
 /// the take-control key acquires: connected, not known to be final, and
 /// neither controlled nor being acquired by this monitor.
-pub(crate) fn placeholder(kind: Kind, control: Control) -> bool {
+pub(crate) fn take_control_screen(kind: Kind, control: Control) -> bool {
     kind == Kind::Connected && control == Control::NotControlling
 }
 
@@ -252,15 +254,15 @@ mod tests {
 
     /// CTL-02 and INP-01 takeover (pure supplement, #110): only a connected
     /// row the monitor neither controls, nor is acquiring, nor saw end shows
-    /// the placeholder and takes the take-control key; no other kind does,
+    /// the take control screen and takes the take-control key; no other kind does,
     /// and a session the monitor never made a terminal for is not
     /// controlled.
     #[test]
-    fn only_an_uncontrolled_connected_row_shows_the_placeholder() {
+    fn only_an_uncontrolled_connected_row_shows_the_take_control_screen() {
         for kind in [Kind::Connected, Kind::Unconnected, Kind::Retained] {
             let shown: Vec<_> = CONTROLS
                 .into_iter()
-                .map(|control| placeholder(kind, control))
+                .map(|control| take_control_screen(kind, control))
                 .collect();
             let expected = [false, false, false, kind == Kind::Connected, false];
             assert_eq!(shown, expected, "{kind:?}");
@@ -270,12 +272,12 @@ mod tests {
 
     /// Spec #73 Enter and placeholders (pure supplement, #110, #116): with
     /// no live or frozen view to paint, a connected row the monitor does not
-    /// control shows the placeholder, never a cache, and one it is acquiring
+    /// control shows the take control screen, never a cache, and one it is acquiring
     /// nothing yet; any other row shows its retained history read-only, or
     /// that it has no terminal content and its status, under its recovery's
     /// overlay.
     #[test]
-    fn a_selected_row_without_a_view_shows_the_placeholder_its_history_or_no_content() {
+    fn a_selected_row_without_a_view_shows_the_take_control_screen_its_history_or_no_content() {
         let model = climon2_vt::Model::new(
             climon2_vt::Geometry::for_host(10, 3).unwrap(),
             climon2_vt::Limits {
@@ -285,10 +287,10 @@ mod tests {
         )
         .unwrap();
         let retrying = Recovery::Retrying("lost".into());
-        const NOT_HERE: Placeholder = Placeholder::NotControlled;
+        const NOT_HERE: TakeControlScreen = TakeControlScreen::NotControlled;
         let shape = |canvas: Canvas<'_>| match canvas {
             Canvas::View(_) => "view".to_owned(),
-            Canvas::Placeholder(says) => format!("placeholder, {says:?}"),
+            Canvas::TakeControlScreen(says) => format!("take control screen, {says:?}"),
             Canvas::Retained(_, recovery) => format!("history, {recovery:?}"),
             Canvas::NoContent(condition, recovery) => {
                 format!("no content, {condition}, {recovery:?}")
@@ -308,7 +310,7 @@ mod tests {
         };
         assert_eq!(
             shown(Kind::Connected, Control::NotControlling, true),
-            "placeholder, NotControlled"
+            "take control screen, NotControlled"
         );
         let taken = without_view(
             &Shown {
@@ -320,10 +322,10 @@ mod tests {
             },
             "Status",
             Control::NotControlling,
-            Placeholder::TakenOver,
+            TakeControlScreen::TakenOver,
             None,
         );
-        assert_eq!(shape(taken), "placeholder, TakenOver");
+        assert_eq!(shape(taken), "take control screen, TakenOver");
         assert_eq!(shown(Kind::Connected, Control::Acquiring, true), "nothing");
         for kind in [Kind::Unconnected, Kind::Retained] {
             assert_eq!(
@@ -337,19 +339,19 @@ mod tests {
         }
     }
 
-    /// #400: the placeholder says a session is viewed elsewhere only once
+    /// #400: the take control screen says a session is viewed elsewhere only once
     /// another client took control from the monitor; a session it never
     /// made a terminal for, never controlled, or lost its connection to is
     /// only not controlled here.
     #[test]
     fn only_a_session_taken_over_is_viewed_elsewhere() {
         let mut parser = climon2_vt::Parser::new();
-        assert_eq!(says(None), Placeholder::NotControlled);
+        assert_eq!(says(None), TakeControlScreen::NotControlled);
         let mut terminal = Terminal::new(climon2_vt::Limits {
             bytes: 64 << 20,
             history_rows: 200,
         });
-        assert_eq!(says(Some(&terminal)), Placeholder::NotControlled);
+        assert_eq!(says(Some(&terminal)), TakeControlScreen::NotControlled);
         let held = terminal::Authority {
             generation: 1,
             period: 1,
@@ -361,9 +363,9 @@ mod tests {
             &mut parser,
             Presentation::Revoked(terminal::Revocation::Takeover),
         );
-        assert_eq!(says(Some(&terminal)), Placeholder::TakenOver);
+        assert_eq!(says(Some(&terminal)), TakeControlScreen::TakenOver);
         terminal.present(&mut parser, Presentation::Ended);
-        assert_eq!(says(Some(&terminal)), Placeholder::NotControlled);
+        assert_eq!(says(Some(&terminal)), TakeControlScreen::NotControlled);
     }
 
     /// REC-02 (pure supplement, #116): only a row neither connected nor

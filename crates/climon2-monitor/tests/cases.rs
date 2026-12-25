@@ -71,11 +71,12 @@ const EXTRA_KEYS: [&str; 19] = [
     "Alt+Left",
 ];
 
-const ABOUT: [&str; 13] = [
+const ABOUT: [&str; 14] = [
     "Generated from the monitor library by crates/climon2-monitor/tests/cases.rs; do not edit.",
     "Write it again with: CLIMON2_KEY_CASES=write cargo test -p climon2-monitor --test cases",
     "Keys are spelled as keybindings.toml spells them: a letter alone is its key unshifted (P types p), Shift+P types P, and Ctrl+5, Ctrl+6 and Ctrl+7 are Ctrl+], Ctrl+^ and Ctrl+_.",
     "keymaps: each keymap's escape prefix, take-control key and saved key bindings entries; bindings: the keys each command then has, and where they act.",
+    "Tab and Shift+Tab are keys no command can be given: only the focus commands have them, fixed, after the prefix in both key modes.",
     "routing: steps from a fresh start, in a keymap and a key mode. A press gives wait (a prefix waits for the next key, with no timer), run (the command runs and nothing is typed) or send (the keys the session receives, in order).",
     "A change of the target (the selected session or what covers it) or of control drops a pending prefix and a pending send_next.",
     "send_next is Send next key to session: the next key goes to the session as it is, and a pending prefix stays pending.",
@@ -100,7 +101,7 @@ enum Step {
 }
 
 fn key(text: &str) -> Key {
-    Key::parse(text).unwrap_or_else(|error| panic!("{text}: {error:?}"))
+    Key::named(text).unwrap_or_else(|| panic!("{text}"))
 }
 
 fn command(id: &str) -> Command {
@@ -123,7 +124,7 @@ fn keymap_of(prefix: &str, saved: Saved) -> Keymap {
 fn scope_name(scope: Scope) -> &'static str {
     match scope {
         Scope::Everywhere => "everywhere",
-        Scope::Placeholder => "placeholder",
+        Scope::TakeControlScreen => "placeholder",
         Scope::AnnotationsEditor => "annotations_editor",
         Scope::LinksDialog => "links_dialog",
     }

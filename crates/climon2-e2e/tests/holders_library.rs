@@ -372,7 +372,7 @@ fn two_holders_show_two_sessions_and_neither_takes_the_others() {
 
 /// ADR 0019, #1137: a view shows a session again. Nobody controlled it
 /// since, so an automatic return takes it back. Another client controlled
-/// it since and left, so an automatic return shows the placeholder and
+/// it since and left, so an automatic return shows the take control screen and
 /// leaves it free, and only an explicit choice takes control of it.
 #[test]
 fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
@@ -422,7 +422,7 @@ fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
     let rows = watching.monitor.rows();
     let holder = watching.views.holders[0];
     let session = watching.monitor.session_for(holder, &rows).unwrap();
-    assert!(matches!(session.canvas, Canvas::Placeholder(_)));
+    assert!(matches!(session.canvas, Canvas::TakeControlScreen(_)));
     assert_eq!(session.error, None);
     assert_eq!(state(&package, &ids[0]), free());
 

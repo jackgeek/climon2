@@ -391,6 +391,7 @@ mod tests {
     use crate::authority::{Linked, Sessions, State};
     use climon2_core::pairing::PublicKey as StoredKey;
     use climon2_link::{Introduction, Invitations};
+    use climon2_test_home::{TempHome, temp_home};
     use climon2_test_term::give_up::wait_for;
     use std::{cell::RefCell, net::Ipv4Addr};
 
@@ -634,7 +635,7 @@ mod tests {
     }
 
     /// A relay's links serving from a fresh home, on any loopback port.
-    fn serving(climon2_home: &tempfile::TempDir) -> start::Serving {
+    fn serving(climon2_home: &TempHome) -> start::Serving {
         let arguments = RelayArgs {
             listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
         };
@@ -642,7 +643,7 @@ mod tests {
         startup.serve()
     }
 
-    fn restart(climon2_home: &tempfile::TempDir) -> Outcome {
+    fn restart(climon2_home: &TempHome) -> Outcome {
         Outcome::Restart(Restart {
             into: "0.0.97".parse().unwrap(),
             launcher: climon2_home.path().join("missing/c2"),
@@ -655,7 +656,7 @@ mod tests {
     /// Windows, where the launcher is started rather than run in place).
     #[test]
     fn rev_08_a_restart_that_cannot_run_the_launcher_fails_with_its_error() {
-        let climon2_home = tempfile::tempdir().unwrap();
+        let climon2_home = temp_home();
         let mut released = false;
         let release = || {
             released = true;
@@ -678,7 +679,7 @@ mod tests {
     /// platform names the signals it sends.
     #[test]
     fn a_signal_during_a_restart_stops_the_relay_instead() {
-        let climon2_home = tempfile::tempdir().unwrap();
+        let climon2_home = temp_home();
         for &signal in climon2_platform::terminal::STOPPING_SIGNALS {
             let serving = serving(&climon2_home);
             let address = serving.addresses[0];
@@ -698,7 +699,7 @@ mod tests {
     /// caller.
     #[test]
     fn a_run_that_ends_returns_its_ending() {
-        let climon2_home = tempfile::tempdir().unwrap();
+        let climon2_home = temp_home();
         let release = || panic!("nothing restarts");
         let ending = ended(
             Outcome::Ended(Ending::Signal(15)),

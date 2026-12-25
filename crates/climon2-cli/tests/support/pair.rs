@@ -454,9 +454,13 @@ impl Launch<'_> {
     }
 }
 
-/// The listen address a relay's detail row starts with.
+/// The listen address a relay's detail row starts with, once the row has
+/// all arrived: it ends with the count of hub monitors remembered. A row
+/// cut in the middle of its port still starts with an address (#2185).
 pub fn listen_address(detail: &str) -> Option<SocketAddr> {
-    detail.trim().split(" · ").next()?.parse().ok()
+    let detail = detail.trim();
+    let whole = detail.ends_with(" remembered");
+    detail.split(" · ").next().filter(|_| whole)?.parse().ok()
 }
 
 /// Where the relayed session's program keeps its files.
@@ -591,6 +595,16 @@ pub fn fingerprint(hex: &str) -> String {
         .map(|group| std::str::from_utf8(group).unwrap())
         .collect();
     groups.join(":")
+}
+
+/// `name` as the sessions list's machine chip shows it (#1474): whole in
+/// up to 14 cells, otherwise its first 13 and `…`. For a name of one cell
+/// to a character, as a host name is.
+pub fn chip(name: &str) -> String {
+    if name.chars().count() <= 14 {
+        return name.to_owned();
+    }
+    name.chars().take(13).chain(['…']).collect()
 }
 
 /// This machine's DNS host name, which both sides suggest as their name.

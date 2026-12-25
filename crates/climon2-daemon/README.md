@@ -531,7 +531,11 @@ reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
 Metadata and the socket are then removed while connections stay open, the
 controller gets its release bytes, every attachment's control ends with
 Control revoked (`session_ending`), and final flushing is bounded
-to one further second. A receiver that
+to one further second. A connection is closed once that loses nothing it was
+sent (`SocketStream::may_close`): at once on Linux and macOS, and on Windows,
+which discards what a client had not read when a request of the client's meets
+the close, only after the client closed its end, within that same second
+(#2224). A receiver that
 never reads cannot be guaranteed delivery after this bound.
 
 The leave policy applies after succession: while another attachment remains,
@@ -653,7 +657,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Long home and executable paths and a 103-byte session socket | `long_paths_and_a_maximum_length_session_socket_serve_a_controller` |
 | Exact argv, cwd and environment, absent/empty/non-UTF-8 SHELL, logging filter and log privacy | `runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata` (test hooks) |
 | Startup failures and invalid invocations | none needed: they speak no post-hello protocol (above) |
-| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline` |
+| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_five_seconds_pass_only_when_the_clock_is_moved_past_them` (`../climon2-platform/src/daemon.hook.rs`) |
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
 | A quiet session's daemon sleeps between turns ([#1461](https://github.com/jackgeek/climon2/issues/1461)): watched by a monitor over a minute of 250 ms clock steps, each step costs exactly one turn, which ends in a sleep with nothing under way | `a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between`; what comes between a turn's look and its wait still ends the wait: `sigterm_…`, `the_commands_end_…`, `a_client_…` and `a_clock_step_just_before_an_idle_wait_…` in `tests/revision1/idle.rs`; the unit tests `the_next_due_work_is_the_next_sample_or_the_user_windows_end` in `src/status.rs` and the job-look pacing tests in `src/pty.rs` |
 | A command that closed its terminal and goes on leaves its daemon asleep ([#1909](https://github.com/jackgeek/climon2/issues/1909)): one turn per clock step, its end noticed at once with its status, and its output once it opens the terminal again | `a_command_that_closed_its_terminal_leaves_its_daemon_asleep_until_something_happens`, `a_command_that_opens_its_closed_terminal_again_is_heard` |
@@ -665,6 +669,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | SIGTERM after the command exited ([#1253](https://github.com/jackgeek/climon2/issues/1253)): it ends a session held for its first client at once, with no hang-up, also when the daemon had not yet seen the exit; an attached client still receives the last output and confirms Ready first | `sigterm_ends_at_once_a_session_held_for_its_first_client`, `sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen`, `sigterm_after_the_exit_leaves_an_attached_client_the_last_output` |
 | The session's end waits for the controller's Ready | `the_session_ends_only_after_its_controller_confirms_ready` |
 | The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants`; the unit tests `an_ending_session_finishes_at_its_deadline_or_once_drained` and `final_flushing_lasts_one_further_second` in `src/session.rs` check the drain decision and the one-second final-flush bound without wall-clock bounds |
+| A client that sent requests nobody will read as the session ended, or sends one after it, still reads the command's result ([#2224](https://github.com/jackgeek/climon2/issues/2224)) | the unit test `a_connection_whose_session_is_over_closes_with_nothing_lost` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result` (`tests/idle_windows.rs`) |
 | The hang-up grace after every unexpected departure (end of stream, connection-fatal error, repeated hello, SIGTERM, unread input), log privacy | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace` |
 | Joined Kills during the grace, probes seeing `terminating`, attaches refused | `a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_join_it`, `committed_termination_rejects_new_interactive_work_and_leave_still_works`, `a_known_result_reaches_later_opens_and_rejected_first_roles` |
 | Hanging up types nothing into the command's terminal (Linux GNU, ptrace) | `hanging_up_types_nothing_into_the_command_terminal` |
@@ -728,6 +733,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CLP-02 (Contract, ADR 0023, the pull): any connection that selected the family pulls the held copy, or learns there is none; one without it is `unsupported_capability`; a connection that opens later is told of the held copy after its Initial metadata and pulls it; a pull's bytes are one snapshot, in chunks of at most 65,535 bytes, and a second pull in flight is `invalid_state`; a copy larger than the daemon queues at once arrives whole | `any_subscribed_connection_pulls_the_held_copy`, `a_connection_that_opens_later_learns_of_the_held_copy_and_pulls_it`, `a_pull_carries_one_snapshot_and_a_connection_has_one_pull_in_flight`, `a_copy_larger_than_the_daemon_queues_at_once_is_pulled_whole` |
 | Annotations (Contract, #850): the initial value follows Initial metadata, before any grant; each change reaches every subscriber, passive, controlling or revoked, with the whole value and before the sender's Response; partial sets, null and empty clearing, last write wins, no record for no change; none reaches a connection without the family | `annotations_follow_initial_metadata_and_each_change_reaches_every_subscriber` |
 | Annotations (Contract, #850): a Set without the family or role is `unsupported_capability`, an empty or invalid one `invalid_argument` with nothing changed, a wrong type `invalid_record`, and one under committed termination `session_terminating` | `a_set_without_the_family_is_unsupported_capability`, `an_invalid_set_is_rejected_atomically`, `a_malformed_set_is_connection_fatal`, `committed_termination_rejects_a_set` |
+| ANN-05 (supplement: the daemon's part, #2072): no text is trimmed; a name and note with spaces around them, and a name of spaces alone, are stored, reported and advertised exactly as sent | `ann_05_no_text_is_trimmed` |
 | CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `each_copy_is_announced_to_every_subscribed_connection_in_order` |
 | COM-01 (Contract, interactive case): an interactive Open selects the supported families, `focus-v1` included | `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | COM-01 (Contract after retirement): the daemon speaks only the frozen hello and revision 1. Traffic that never completes a valid hello of protocol 1 (a revision-1 or retired private type instead, malformed JSON, another protocol, a zero or oversized length, or the two-second deadline) is closed without a byte, and a hello at the 1,048,576-byte limit is answered; after hello every frame is revision 1, the first one too, so a retired private type or a second hello is `unknown_message_type` and an oversized or zero length is refused from its prefix | `traffic_instead_of_a_hello_closes_only_its_connection`, `probes_and_an_unfinished_hello_never_hold_a_revision1_controller`, `a_hello_at_the_frozen_limit_is_answered`, `revision1_traffic_that_breaks_the_rules_is_connection_fatal` |
@@ -903,20 +909,22 @@ cleanup; logs intentionally survive.
 Contract-layer cases of the [acceptance matrix](../../docs/for-humans/behaviour/monitor/acceptance.md),
 through the real daemon binary and raw-socket revision-1 peers in `tests/revision1/`,
 supplemented by pure decisions in the control state machine and the session
-loop. Each test's doc comment cites its ID and case. A kept session's
+loop. The [`climon2-e2e` README](../climon2-e2e/README.md#kept-sessions-spec-73-acceptance-matrix-hdl-01)
+maps the rest of HDL-01's Contract layer: creation, `c2 kill` and another
+monitor's row. Each test's doc comment cites its ID and case. A kept session's
 fixture, like every fixture, ends itself once give-up code gives up, five
 minutes after it started, so a test killed before it ends its session cannot
 leave that session running forever.
 
 | Scenario | Named test |
 |---|---|
-| HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
-| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting`, with the tests' five-minute window for both | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
+| HDL-01 (Contract), zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
+| HDL-01 (Contract), command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting`, with the tests' five-minute window for both | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
 | HDL-01 no initial attach hold, pure decision: only an unattached ordinary session keeps an early exit until its initial deadline | `session::tests::only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline` (unit) |
-| HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
+| HDL-01 (Contract), survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
 | HDL-01 and CTL-04 kept-session succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_kept_session_promotes_a_monitor_and_outlives_its_loss` |
 | HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::succession::tests::a_new_kept_session_is_detached_and_outlives_its_initial_deadline`, `control::succession::tests::a_kept_session_survives_the_departure_of_its_last_attachment` (unit) |
-| HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
-| HDL-01 ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
+| HDL-01 (Contract), Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
+| HDL-01 (Contract), ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
 | Startup policy: a missing or unknown `--lifetime` is an invalid invocation | `repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations`; `args::tests::daemon_requires_a_known_lifetime` (unit) |
 | #600: a session starts with the annotations it is handed, in hello and after Initial metadata, and one that cannot use them fails its startup and leaves no file | `a_session_starts_with_the_annotations_it_is_handed_and_hello_reports_them`, `a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup` |

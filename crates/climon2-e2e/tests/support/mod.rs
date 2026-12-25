@@ -1,3 +1,6 @@
+/// Only the collapsed sessions drawer's suites use it (#2012).
+#[allow(dead_code)]
+pub mod collapsed;
 /// Only the control and display suites use it (#94).
 #[allow(dead_code)]
 pub mod control;
@@ -12,18 +15,33 @@ pub mod falling;
 /// Only the suites that write or install executables use it (#1594).
 #[allow(dead_code)]
 pub mod forker;
+/// Only the suites that read every frame the host received use it (#2070).
+#[allow(dead_code)]
+pub mod frames;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
+/// Only the links dialog's suites use it (#2068).
+#[allow(dead_code)]
+pub mod links_dialog;
 /// Only the Pair-layer suites use these (#501).
 #[allow(dead_code)]
 pub mod pair;
 /// Only the passive-connection suites use it (#93).
 #[allow(dead_code)]
 pub mod passive;
+/// Only the suites whose sessions show their size use it (#2012).
+#[allow(dead_code)]
+pub mod recorder;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;
+/// Only the annotations editor's suites use it (#1496).
+#[allow(dead_code)]
+pub mod saves;
+/// Only the text selection and Snapshot mode suites use it (#1508).
+#[allow(dead_code)]
+pub mod selecting;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;
@@ -48,6 +66,12 @@ use std::{
     time::Duration,
 };
 
+/// The setting of a monitor that shares no tip (#2082), so nothing a test
+/// did not ask for is on its screen; the tips themselves are proven in
+/// `tests/tips.rs`. A dotted key: it goes above a file's first table.
+#[allow(dead_code)]
+pub const NO_TIPS: &str = "tui.show_tips = false\n";
+
 /// The most bytes of input a host terminal holds unread on every platform
 /// the suites run on. A macOS terminal's input queue takes no more than
 /// `TTYHOG - 2`, 1022 bytes (Linux's takes 4096): a write of more to a
@@ -67,7 +91,8 @@ pub const HELD_UNREAD: usize = 1022;
 pub struct Untimed {
     /// The command and its arguments, for `c2 exec`.
     pub argv: [&'static str; 5],
-    /// The command line the sessions drawer shows.
+    /// The start of the command line, which the sessions drawer shows
+    /// however it cuts the rest.
     pub command: &'static str,
     /// Text that finds this command's row alone, typed into the drawer's
     /// search.
@@ -79,7 +104,7 @@ macro_rules! untimed {
     ($lines:literal) => {
         Untimed {
             argv: ["/usr/bin/tail", "-n", $lines, "-f", "/dev/null"],
-            command: concat!("/usr/bin/tail -n ", $lines, " -f /dev/null"),
+            command: concat!("/usr/bin/tail -n ", $lines),
             search: concat!("-n ", $lines),
         }
     };
@@ -152,14 +177,13 @@ pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> st
 
 /// The palette's hint in Direct mode, on the right of the status bar.
 #[allow(dead_code)]
-pub const PALETTE_HINT: &str = "Ctrl+P: commands";
-
-/// The statuses drawn inverted, which take a space on each side.
-const INVERTED: [&str; 4] = ["Needs attention", "Acknowledged", "Running", "Idle"];
+pub const PALETTE_HINT: &str = "Ctrl+P: Commands";
 
 /// The status bar `cols` wide as #855 lays it out (chrome.md, "The status
-/// bar"): the label, then the status in 18 cells, the control in 15 and
-/// the key mode in 8, three spaces apart, then any error in what is left
+/// bar"): the label, then the status, padded one space each side, in 18
+/// cells or its own width when wider (#1473), the control in 15 and
+/// the key mode in 8, or its own width when wider, as the cue of a waiting
+/// prefix is (#1482), three spaces apart, then any error in what is left
 /// and the `hint` against the right edge. Items are dropped from the end
 /// while the rest do not fit; the error never makes the row too narrow.
 #[allow(dead_code)]
@@ -170,17 +194,13 @@ pub fn status_bar(
     error: Option<&str>,
     hint: Option<&str>,
 ) -> String {
-    let status = if INVERTED.contains(&status) {
-        format!(" {status} ")
-    } else {
-        status.to_owned()
-    };
+    let status = format!(" {status} ");
     let width = |text: &str| text.chars().count();
     let items = [
         (label.to_owned(), width(label)),
-        (status, 18),
+        (status.clone(), width(&status).max(18)),
         (control.to_owned(), 15),
-        (mode.to_owned(), 8),
+        (mode.to_owned(), width(mode).max(8)),
     ];
     let left = |kept: usize| -> usize {
         items[..kept]
@@ -475,6 +495,12 @@ impl Package {
         )
     }
 
+    /// The sessions `<program> list --json` reports, once `<program> list`
+    /// right before it showed the first of them, or that there are none. In
+    /// a test build both probe on the CLI's clock, which stands still
+    /// (`give_up::session_limits`), so neither leaves out a session whose
+    /// daemon a loaded machine lets answer late (#2248). A release archive
+    /// has no such clock: there a probe ends after two seconds (ADR 0001).
     fn list_with_program(&self, program: &str) -> Vec<Value> {
         let report = self.isolation.home().join("list.json");
         let mut command = self.command("/bin/bash");
@@ -487,21 +513,19 @@ impl Package {
         ));
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
         assert_eq!(terminal.wait_exit().unwrap(), 0);
-        let sessions: Vec<Value> = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
-        if let Some(session) = sessions.first() {
-            assert!(
-                terminal
-                    .screen()
-                    .contains(session["session_id"].as_str().unwrap()),
-                "table must show the live session's full GUID"
-            );
-        } else {
-            assert!(
-                terminal.screen().contains("No climon2 sessions running."),
-                "{}",
-                terminal.screen()
-            );
-        }
+        let json = fs::read_to_string(report).unwrap();
+        let sessions: Vec<Value> = serde_json::from_str(&json).unwrap();
+        let expected = sessions
+            .first()
+            .map_or("No climon2 sessions running.", |session| {
+                session["session_id"].as_str().unwrap()
+            });
+        let table = terminal.screen();
+        assert!(
+            table.contains(expected),
+            "`c2 list` does not show {expected:?}, though `c2 list --json` right after it reports so.\n\
+             The table's screen:\n{table}\nThe JSON:\n{json}"
+        );
         sessions
     }
 
