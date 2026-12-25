@@ -39,6 +39,12 @@
   --kind: #c678dd;
 }
 
+/* A change to who can get in. No other kind has this colour, and no text
+   of a toast can give it one. */
+#toast[data-kind="announcement"] {
+  --kind: #61afef;
+}
+
 #view #toast button {
   border-radius: 0;
 }

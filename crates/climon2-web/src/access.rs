@@ -12,8 +12,8 @@
 //! - What a command on the serving machine did to the files the web
 //!   monitor finds when it is asked to read them again
 //!   ([`Access::read_again`]): whoever it knew and the files hold no
-//!   longer was revoked there. When nobody is left at all, that is said
-//!   once, with how many went, and not once for each.
+//!   longer was revoked there. When several went and nobody is left at
+//!   all, that is said once, with how many went, and not once for each.
 //! - Nothing here is kept for later. A change is said in the turn it is
 //!   found in, to the web views that are connected then: who was not
 //!   connected reads it on the serving machine (#1132, item 20).
@@ -26,7 +26,7 @@
 //! in the file is taken as known and said nowhere.
 use crate::{
     browsers::Paired,
-    pairing::{Browser, Starter},
+    pairing::{Browser, Ending, Event, Happened, Starter},
     passkeys::Passkey,
     supplied::Supplied,
 };
@@ -109,63 +109,101 @@ impl fmt::Display for Method {
     }
 }
 
-/// One change to who can get in.
+/// What became of a pairing.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Change {
-    /// A browser was paired at this address.
-    Paired {
-        browser: Named,
-        address: String,
-        method: Method,
-    },
-    /// The pairing of this browser at this address was revoked.
-    Revoked {
-        browser: Named,
-        address: String,
-        by: By,
-    },
-    /// Everybody was revoked on the serving machine: this many pairings
-    /// and passkeys went, and none is left.
-    RevokedAll { browsers: usize, passkeys: usize },
-    /// The pairing of this browser at this address ended, because it was
-    /// not used for its days.
-    Expired { browser: Named, address: String },
-    /// A passkey was added for this address, in a web view of `by`.
-    PasskeyAdded {
-        passkey: Named,
+pub(crate) enum Became {
+    /// It was made, in this way.
+    Paired(Method),
+    Revoked(By),
+    /// It ended, because it was not used for its days.
+    Expired,
+}
+
+/// What became of a passkey.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Kept {
+    /// It was added for this address, in a web view of `by`.
+    Added {
         address: String,
         by: Named,
     },
-    /// A passkey was removed.
-    PasskeyRemoved { passkey: Named, by: By },
+    Removed(By),
+}
+
+/// One change to who can get in.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Change {
+    /// The pairing of this browser at this address.
+    Pairing {
+        browser: Named,
+        address: String,
+        became: Became,
+    },
+    Passkey {
+        passkey: Named,
+        became: Kept,
+    },
+    /// Everybody was revoked on the serving machine: this many pairings
+    /// and passkeys went, and none is left.
+    RevokedAll {
+        browsers: usize,
+        passkeys: usize,
+    },
+}
+
+impl Became {
+    /// What is said of the pairing of `browser` at `address`.
+    fn said(&self, browser: &Named, address: &str) -> String {
+        match self {
+            Self::Paired(method) => format!("paired {browser} at {address}, with {method}"),
+            Self::Revoked(by) => format!("revoked {browser} at {address}, {by}"),
+            Self::Expired => format!("pairing expired: {browser} at {address} was not used"),
+        }
+    }
+}
+
+impl Kept {
+    /// What is said of `passkey`.
+    fn said(&self, passkey: &Named) -> String {
+        match self {
+            Self::Added { address, by } => {
+                format!("passkey added: {passkey} for {address}, in {by}")
+            }
+            Self::Removed(by) => format!("passkey removed: {passkey}, {by}"),
+        }
+    }
 }
 
 impl Change {
+    /// What became of the pairing `paired`.
+    fn pairing(paired: &Browser, became: Became) -> Self {
+        Self::Pairing {
+            browser: Named::browser(paired),
+            address: paired.address.clone(),
+            became,
+        }
+    }
+
+    /// `passkey` was removed, by `by`.
+    fn removed(passkey: &Passkey, by: By) -> Self {
+        Self::Passkey {
+            passkey: Named::passkey(passkey),
+            became: Kept::Removed(by),
+        }
+    }
+
     /// What is said of it, as one line of the terminal has it.
     pub(crate) fn said(&self) -> String {
         match self {
-            Self::Paired {
+            Self::Pairing {
                 browser,
                 address,
-                method,
-            } => format!("paired {browser} at {address}, with {method}"),
-            Self::Revoked {
-                browser,
-                address,
-                by,
-            } => format!("revoked {browser} at {address}, {by}"),
+                became,
+            } => became.said(browser, address),
+            Self::Passkey { passkey, became } => became.said(passkey),
             Self::RevokedAll { browsers, passkeys } => format!(
                 "revoked all on this machine. Paired browsers: {browsers}. Passkeys: {passkeys}."
             ),
-            Self::Expired { browser, address } => {
-                format!("pairing expired: {browser} at {address} was not used")
-            }
-            Self::PasskeyAdded {
-                passkey,
-                address,
-                by,
-            } => format!("passkey added: {passkey} for {address}, in {by}"),
-            Self::PasskeyRemoved { passkey, by } => format!("passkey removed: {passkey}, {by}"),
         }
     }
 
@@ -215,28 +253,31 @@ impl Access {
         std::mem::take(&mut self.changes)
     }
 
+    /// Something happened to a pairing: when a browser was paired by it,
+    /// that is a change.
+    pub(crate) fn pairing(&mut self, event: &Event) {
+        if let Happened::Ended(Ending::Paired(browser)) = &event.happened {
+            self.paired(browser, &event.starter);
+        }
+    }
+
     /// The web monitor paired `browser`, in the way that `with` started.
     /// One that was paired before at the same address has its new name.
-    pub(crate) fn paired(&mut self, browser: &Browser, with: &Starter) {
+    fn paired(&mut self, browser: &Browser, with: &Starter) {
         let paired = Paired::at(browser.clone(), u64::default());
         self.browsers.retain(|known| !known.is(&paired));
         self.browsers.push(paired);
-        self.changes.push(Change::Paired {
-            browser: Named::browser(browser),
-            address: browser.address.clone(),
-            method: Method::of(with),
-        });
+        let became = Became::Paired(Method::of(with));
+        self.changes.push(Change::pairing(browser, became));
     }
 
     /// A web view of `by` revoked the pairings `gone`.
     pub(crate) fn revoked(&mut self, gone: &[Paired], by: &Browser) {
         for gone in gone {
             self.browsers.retain(|known| !known.is(gone));
-            self.changes.push(Change::Revoked {
-                browser: Named::browser(&gone.browser),
-                address: gone.browser.address.clone(),
-                by: By::Browser(Named::browser(by)),
-            });
+            let by = By::Browser(Named::browser(by));
+            self.changes
+                .push(Change::pairing(&gone.browser, Became::Revoked(by)));
         }
     }
 
@@ -244,20 +285,20 @@ impl Access {
     pub(crate) fn expired(&mut self, ended: &[Paired]) {
         for ended in ended {
             self.browsers.retain(|known| !known.is(ended));
-            self.changes.push(Change::Expired {
-                browser: Named::browser(&ended.browser),
-                address: ended.browser.address.clone(),
-            });
+            self.changes
+                .push(Change::pairing(&ended.browser, Became::Expired));
         }
     }
 
     /// A web view of `by` added `passkey`.
     pub(crate) fn passkey_added(&mut self, passkey: &Passkey, by: &Browser) {
         self.passkeys.push(passkey.clone());
-        self.changes.push(Change::PasskeyAdded {
+        self.changes.push(Change::Passkey {
             passkey: Named::passkey(passkey),
-            address: passkey.address.clone(),
-            by: Named::browser(by),
+            became: Kept::Added {
+                address: passkey.address.clone(),
+                by: Named::browser(by),
+            },
         });
     }
 
@@ -265,10 +306,8 @@ impl Access {
     pub(crate) fn passkeys_removed(&mut self, gone: &[Passkey], by: &Browser) {
         for gone in gone {
             self.passkeys.retain(|known| !same(known, gone));
-            self.changes.push(Change::PasskeyRemoved {
-                passkey: Named::passkey(gone),
-                by: By::Browser(Named::browser(by)),
-            });
+            let by = By::Browser(Named::browser(by));
+            self.changes.push(Change::removed(gone, by));
         }
     }
 
@@ -286,9 +325,9 @@ impl Access {
     /// The files were read again, for a command on the serving machine
     /// that changed them, and hold `browsers` and `passkeys` now. Whoever
     /// was known and is there no longer was revoked on the serving
-    /// machine: each is a change, or all of them are one when nobody is
-    /// left. A file that could not be read says nothing of who went, and
-    /// what was known of it stays as it was.
+    /// machine: each is a change, or all of them are one when several
+    /// went and nobody is left. A file that could not be read says
+    /// nothing of who went, and what was known of it stays as it was.
     pub(crate) fn read_again(
         &mut self,
         browsers: io::Result<Vec<Paired>>,
@@ -296,30 +335,33 @@ impl Access {
     ) {
         let browsers = browsers.unwrap_or_else(|_| self.browsers.clone());
         let passkeys = passkeys.unwrap_or_else(|_| self.passkeys.clone());
-        let stays = |known: &&Paired| browsers.iter().any(|kept| kept.is(known));
-        let kept = |known: &&Passkey| passkeys.iter().any(|kept| same(kept, known));
-        let revoked: Vec<_> = self.browsers.iter().filter(|known| !stays(known)).collect();
-        let removed: Vec<_> = self.passkeys.iter().filter(|known| !kept(known)).collect();
-        let went = revoked.len() + removed.len();
-        if went > 0 && browsers.is_empty() && passkeys.is_empty() {
-            self.changes.push(Change::RevokedAll {
-                browsers: revoked.len(),
-                passkeys: removed.len(),
-            });
+        let went = self.went(&browsers, &passkeys);
+        let nobody = browsers.is_empty() && passkeys.is_empty();
+        let all = Change::RevokedAll {
+            browsers: self.browsers.len(),
+            passkeys: self.passkeys.len(),
+        };
+        if nobody && went.len() > 1 {
+            self.changes.push(all);
         } else {
-            let revoked = revoked.into_iter().map(|gone| Change::Revoked {
-                browser: Named::browser(&gone.browser),
-                address: gone.browser.address.clone(),
-                by: By::ServingMachine,
-            });
-            let removed = removed.into_iter().map(|gone| Change::PasskeyRemoved {
-                passkey: Named::passkey(gone),
-                by: By::ServingMachine,
-            });
-            self.changes.extend(revoked.chain(removed));
+            self.changes.extend(went);
         }
         self.browsers = browsers;
         self.passkeys = passkeys;
+    }
+
+    /// Each pairing that is known and is not among `browsers`, and each
+    /// passkey that is known and is not among `passkeys`, as revoked on
+    /// the serving machine.
+    fn went(&self, browsers: &[Paired], passkeys: &[Passkey]) -> Vec<Change> {
+        let stays = |known: &&Paired| !browsers.iter().any(|kept| kept.is(known));
+        let kept = |known: &&Passkey| !passkeys.iter().any(|kept| same(kept, known));
+        let revoked = self.browsers.iter().filter(stays);
+        let revoked =
+            revoked.map(|gone| Change::pairing(&gone.browser, Became::Revoked(By::ServingMachine)));
+        let removed = self.passkeys.iter().filter(kept);
+        let removed = removed.map(|gone| Change::removed(gone, By::ServingMachine));
+        revoked.chain(removed).collect()
     }
 }
 
@@ -382,6 +424,22 @@ pub(crate) mod tests {
         Access::knowing(Ok(browsers), Ok(vec![passkey(&[1], "Key"), other_key()]))
     }
 
+    /// The web monitor pairs `browser` in the way that `with` started. A
+    /// pairing that only began, or ended with nobody paired, is no change.
+    fn pairs(access: &mut Access, browser: &Browser, with: &Starter) {
+        let event = |happened| Event {
+            starter: with.clone(),
+            happened,
+        };
+        let before = access.changes.len();
+        access.pairing(&event(Happened::Entered(browser.clone())));
+        access.pairing(&event(Happened::Ended(Ending::Unpaired(
+            crate::pairing::Why::CANCELLED,
+        ))));
+        assert_eq!(access.changes.len(), before, "nobody was paired yet");
+        access.pairing(&event(Happened::Ended(Ending::Paired(browser.clone()))));
+    }
+
     fn said(access: &mut Access) -> Vec<String> {
         access.changes().iter().map(Change::said).collect()
     }
@@ -401,9 +459,9 @@ pub(crate) mod tests {
             id: PASSKEY_OF_DOUBLED.to_owned(),
             name: Supplied::new("Key"),
         };
-        access.paired(&phone(), &Starter::Command(7));
-        access.paired(&laptop(), &Starter::browser(&phone()));
-        access.paired(&away(), &passkey);
+        pairs(&mut access, &phone(), &Starter::Command(7));
+        pairs(&mut access, &laptop(), &Starter::browser(&phone()));
+        pairs(&mut access, &away(), &passkey);
         let changes = access.changes();
         let lines: Vec<String> = changes.iter().map(Change::said).collect();
         assert_eq!(
@@ -446,16 +504,11 @@ pub(crate) mod tests {
                      {by_phone}"
                 ),
                 format!("pairing expired: \"Phone\" ({ID_OF_BASE}) at {HERE} was not used"),
-                format!(
-                    "passkey added: \"New\" ({PASSKEY_OF_DOUBLED}) for {HERE}, {by_laptop}"
-                ),
+                format!("passkey added: \"New\" ({PASSKEY_OF_DOUBLED}) for {HERE}, {by_laptop}"),
                 format!("passkey removed: \"Other\" ({PASSKEY_OF_BASE}), {by_laptop}"),
             ]
         );
-        let announced = Change::Expired {
-            browser: Named::browser(&phone()),
-            address: HERE.to_owned(),
-        };
+        let announced = Change::pairing(&phone(), Became::Expired);
         assert_eq!(
             announced.announced(),
             format!("Pairing expired: \"Phone\" ({ID_OF_BASE}) at {HERE} was not used")
@@ -473,12 +526,12 @@ pub(crate) mod tests {
             ..passkey(&[1], "Key")
         };
         let mut access = Access::default();
-        access.paired(&hostile(), &Starter::Command(1));
+        pairs(&mut access, &hostile(), &Starter::Command(1));
         let with = Starter::Passkey {
             id: key.id(),
             name: key.name.clone(),
         };
-        access.paired(&hostile(), &with);
+        pairs(&mut access, &hostile(), &with);
         access.passkey_added(&key, &hostile());
         access.passkeys_removed(std::slice::from_ref(&key), &hostile());
         access.revoked(&[pairing(hostile())], &hostile());
@@ -527,14 +580,17 @@ pub(crate) mod tests {
             said(&mut access),
             [
                 format!("revoked \"Laptop\" ({ID_OF_DOUBLED}) at {HERE}, on this machine"),
-                format!("revoked \"New\" ({}) at {HERE}, on this machine", unknown.id()),
+                format!(
+                    "revoked \"New\" ({}) at {HERE}, on this machine",
+                    unknown.id()
+                ),
             ]
         );
     }
 
-    /// D14, D18: when nobody is left, that everybody was revoked is one
-    /// change, which says how many pairings and passkeys went. Reading
-    /// the empty files again says nothing more.
+    /// D14, D18: when several went and nobody is left, that everybody
+    /// was revoked is one change, which says how many pairings and
+    /// passkeys went. Reading the empty files again says nothing more.
     #[test]
     fn wtoast_03_everybody_revoked_at_once_is_one_change() {
         let mut access = access();
@@ -559,23 +615,27 @@ pub(crate) mod tests {
                 "Revoked all on this machine. Paired browsers: 3. Passkeys: 2.".to_owned()
             )
         );
-        // Passkeys alone, and browsers alone, are everybody too.
+        // The last one that goes alone is said by its name.
         let mut keys = Access::knowing(Ok(Vec::new()), Ok(vec![other_key()]));
         keys.read_again(Ok(Vec::new()), Ok(Vec::new()));
         let mut browsers = Access::knowing(Ok(vec![pairing(phone())]), Ok(Vec::new()));
         browsers.read_again(Ok(Vec::new()), Ok(Vec::new()));
         assert_eq!(
-            (keys.changes(), browsers.changes()),
-            (
-                vec![Change::RevokedAll {
-                    browsers: 0,
-                    passkeys: 1
-                }],
-                vec![Change::RevokedAll {
-                    browsers: 1,
-                    passkeys: 0
-                }]
-            )
+            [said(&mut keys), said(&mut browsers)].concat(),
+            [
+                format!("passkey removed: \"Other\" ({PASSKEY_OF_BASE}), on this machine"),
+                format!("revoked \"Phone\" ({ID_OF_BASE}) at {HERE}, on this machine"),
+            ]
+        );
+        // Two that go, of either sort, are everybody.
+        let mut both = Access::knowing(Ok(vec![pairing(phone())]), Ok(vec![other_key()]));
+        both.read_again(Ok(Vec::new()), Ok(Vec::new()));
+        assert_eq!(
+            both.changes(),
+            [Change::RevokedAll {
+                browsers: 1,
+                passkeys: 1
+            }]
         );
         // While a passkey is kept, or a browser paired, each is said.
         let mut access = self::access();
@@ -616,10 +676,14 @@ pub(crate) mod tests {
     #[test]
     fn what_the_web_monitor_did_itself_is_said_once() {
         let mut access = Access::default();
-        access.paired(&phone(), &Starter::Command(1));
-        access.paired(&browser(BASE_POINT, "Renamed"), &Starter::Command(2));
-        access.paired(&laptop(), &Starter::Command(3));
-        access.paired(&away(), &Starter::Command(4));
+        pairs(&mut access, &phone(), &Starter::Command(1));
+        pairs(
+            &mut access,
+            &browser(BASE_POINT, "Renamed"),
+            &Starter::Command(2),
+        );
+        pairs(&mut access, &laptop(), &Starter::Command(3));
+        pairs(&mut access, &away(), &Starter::Command(4));
         access.passkey_added(&passkey(&[1], "Key"), &phone());
         access.passkey_added(&other_key(), &phone());
         access.changes();
@@ -645,13 +709,7 @@ pub(crate) mod tests {
         access.read_again(Ok(vec![pairing(phone())]), Ok(Vec::new()));
         assert_eq!(said(&mut access).len(), 1);
         access.read_again(Ok(Vec::new()), Ok(Vec::new()));
-        assert_eq!(
-            access.changes(),
-            [Change::RevokedAll {
-                browsers: 1,
-                passkeys: 0
-            }]
-        );
+        assert_eq!(said(&mut access).len(), 1);
     }
 
     /// A browser that was renamed is said by its new name when it is

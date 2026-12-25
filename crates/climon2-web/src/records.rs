@@ -5,6 +5,7 @@
 //! anything of a session but its ID, and text that a browser supplied goes
 //! through [`crate::supplied`] first.
 use crate::{
+    access::{Became, By, Change, Kept, Named},
     browsers::Paired,
     clock::Now,
     control, heartbeat, limits,
@@ -219,7 +220,7 @@ impl Records {
             Happened::WrongCode(address) => tracing::info!(%address, "wrong pairing code"),
             // It is told to the place that approves, and admits nobody.
             Happened::Entered(_) => {}
-            Happened::Ended(ending) => self.pairing_ended(now, &event.starter, ending),
+            Happened::Ended(ending) => self.pairing_ended(now, ending),
         }
         self.tell_trouble(now);
     }
@@ -242,20 +243,11 @@ impl Records {
         self.say(now, &line);
     }
 
-    /// A pairing ended. A completed one names the browser, its browser
-    /// ID, the address it was paired at and the method (P9): a pairing
-    /// code, or the passkey that was used, by its name and passkey ID
-    /// (D2, D14).
-    fn pairing_ended(&mut self, now: Now, with: &Starter, ending: &Ending) {
+    /// A pairing ended with nobody paired, and why. A completed one is a
+    /// change to who can get in, which [`Self::changed`] records.
+    fn pairing_ended(&mut self, now: Now, ending: &Ending) {
         match ending {
-            Ending::Paired(browser) => {
-                let id = browser.key.browser_id();
-                let (name, address) = (&browser.name, &browser.address);
-                let method = method(with);
-                tracing::info!(browser = %name, %id, %address, method, "browser paired");
-                let line = format!("paired {name} ({id}) at {address}, with {method}");
-                self.say(now, &line);
-            }
+            Ending::Paired(_) => {}
             Ending::Unpaired(why) => {
                 tracing::info!(result = why.word(), "pairing ended");
                 self.say(now, &format!("pairing ended: {}", why.said()));
@@ -266,6 +258,28 @@ impl Records {
                 self.say(now, line);
             }
         }
+    }
+
+    /// Who can get in changed at `now`, as `change` says (P9; D2, D14,
+    /// D18): one record and one line, which name the browser by its name
+    /// and its browser ID, a passkey by its name and its passkey ID, the
+    /// address, how a browser was paired, and where a revocation or a
+    /// removal was made. The line is [`Change::said`], as a web view's
+    /// announcement is.
+    pub(crate) fn changed(&mut self, now: Now, change: &Change) {
+        match change {
+            Change::Pairing {
+                browser,
+                address,
+                became,
+            } => pairing_changed(browser, address, became),
+            Change::Passkey { passkey, became } => passkey_changed(passkey, became),
+            Change::RevokedAll { browsers, passkeys } => {
+                tracing::info!(browsers, passkeys, by = SERVING_MACHINE, "all revoked");
+            }
+        }
+        self.say(now, &change.said());
+        self.tell_trouble(now);
     }
 
     /// A web view signed in as `arrived` says (D2, D14, D17): one record
@@ -308,20 +322,6 @@ impl Records {
         self.say(now, &format!("web view of {name} ({id}) {came}"));
     }
 
-    /// The pairing `paired` ended at `now`, because it was not used for
-    /// its days (P13; D2, D14): one record and one line, which name the
-    /// browser, its browser ID and the address it was paired at.
-    pub(crate) fn expired(&mut self, now: Now, paired: &Paired) {
-        let (id, browser) = (paired.id(), &paired.browser);
-        let (name, address) = (&browser.name, &browser.address);
-        tracing::info!(browser = %name, %id, %address, "pairing expired");
-        self.say(
-            now,
-            &format!("pairing expired: {name} ({id}) at {address} was not used"),
-        );
-        self.tell_trouble(now);
-    }
-
     /// Says on the terminal, once, that the log is full or cannot be
     /// written (D13).
     fn tell_trouble(&mut self, now: Now) {
@@ -333,6 +333,12 @@ impl Records {
     fn say(&mut self, now: Now, line: &str) {
         self.terminal.say(now.wall, line);
     }
+}
+
+/// A change to who can get in was recorded and printed, and could not be
+/// left for the web views: too many announcements wait for them.
+pub(crate) fn not_announced() {
+    tracing::warn!("a change to who can get in was not announced in the web views");
 }
 
 /// The choice of a web view for the preference `field` could not be saved
@@ -402,15 +408,43 @@ pub(crate) fn policy_violation(browser: &str, case: &Case) {
 
 /// Where a pairing is started with `c2 web pair`.
 const SERVING_MACHINE: &str = "this machine";
-/// The method of a pairing that a code started.
-const CODE: &str = "a pairing code";
+/// The record of what `became` of the pairing of `browser` at `address`.
+fn pairing_changed(browser: &Named, address: &str, became: &Became) {
+    let (name, id) = (&browser.name, &browser.id);
+    match became {
+        Became::Paired(method) => {
+            let method = method.to_string();
+            tracing::info!(browser = %name, %id, %address, method, "browser paired");
+        }
+        Became::Revoked(by) => {
+            let (by, by_id) = made_by(by);
+            tracing::info!(browser = %name, %id, %address, %by, by_id, "browser revoked");
+        }
+        Became::Expired => tracing::info!(browser = %name, %id, %address, "pairing expired"),
+    }
+}
 
-/// The method of the pairing that `with` started: the passkey that was
-/// used, by its name and its passkey ID, or a pairing code.
-fn method(with: &Starter) -> String {
-    match with {
-        Starter::Passkey { id, name } => format!("the passkey {name} ({id})"),
-        Starter::Command(_) | Starter::Browser { .. } => CODE.to_owned(),
+/// The record of what `became` of `passkey`.
+fn passkey_changed(passkey: &Named, became: &Kept) {
+    let (name, id) = (&passkey.name, &passkey.id);
+    match became {
+        Kept::Added { address, by } => {
+            let (by, browser) = (&by.name, &by.id);
+            tracing::info!(passkey = %name, id, %by, browser, address, "passkey added");
+        }
+        Kept::Removed(by) => {
+            let (by, browser) = made_by(by);
+            tracing::info!(passkey = %name, id, %by, browser, "passkey removed");
+        }
+    }
+}
+
+/// Who made a change, as a record names it: a paired browser by its name
+/// and its browser ID, and the serving machine with no ID.
+fn made_by(by: &By) -> (String, Option<&str>) {
+    match by {
+        By::Browser(browser) => (browser.name.to_string(), Some(&browser.id)),
+        By::ServingMachine => (format!("{SERVING_MACHINE:?}"), None),
     }
 }
 
@@ -427,6 +461,7 @@ fn cause(signal: u32) -> &'static str {
 pub(crate) mod tests {
     use super::*;
     use crate::{
+        access::Access,
         log::tests::{Held, logged, logged_at},
         request::Addresses,
         start,
@@ -841,6 +876,11 @@ pub(crate) mod tests {
     fn event_recorded(event: &Event) -> (String, String) {
         let (log, printed) = recorded(usize::MAX, |records| {
             records.pairing(after(HOUR), event);
+            let mut access = Access::default();
+            access.pairing(event);
+            for change in access.changes() {
+                records.changed(after(HOUR), &change);
+            }
         });
         assert!(log.lines().count() <= 1, "{log}");
         let record = log.split_once(" INFO ").or(log.split_once(" ERROR "));
@@ -965,8 +1005,13 @@ pub(crate) mod tests {
         use crate::{browsers::Paired, key::tests::ID_OF_BASE, pairing::tests::browser};
         let phone = browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
         let phone = Paired::at(phone, 5);
+        let expired = || {
+            let mut access = Access::default();
+            access.expired(std::slice::from_ref(&phone));
+            access.changes().remove(0)
+        };
         let (log, printed) = recorded(usize::MAX, |records| {
-            records.expired(after(HOUR), &phone);
+            records.changed(after(HOUR), &expired());
         });
         assert_eq!(log.lines().count(), 1, "{log}");
         let (_, record) = log
@@ -986,11 +1031,81 @@ pub(crate) mod tests {
             )
         );
         // A log that cannot be written is told of with it.
-        let (_, printed) = recorded(0, |records| records.expired(after(HOUR), &phone));
+        let (_, printed) = recorded(0, |records| records.changed(after(HOUR), &expired()));
         assert_eq!(printed.lines().count(), 2, "{printed}");
         assert!(
             printed.ends_with("The web monitor keeps serving.\n"),
             "{printed}"
+        );
+    }
+
+    /// WTOAST-03 (D2, D14, D18): a revocation, everybody revoked at once,
+    /// and a passkey added or removed are each one record and one line.
+    /// The record names the browser or the passkey by its name and its
+    /// ID, the address, and who did it: a paired browser by its name and
+    /// its browser ID, or the serving machine. The line is what the
+    /// change says of itself. That a change could not be left for the
+    /// web views is one warning.
+    #[test]
+    fn wtoast_03_each_change_to_who_can_get_in_is_one_record_and_one_line() {
+        use crate::{
+            browsers::Paired,
+            key::tests::{BASE_POINT, DOUBLED},
+            pairing::tests::browser,
+            passkeys::tests::passkey,
+        };
+        const HERE: &str = "http://localhost:7280";
+        let phone = browser(BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let laptop = Paired::at(browser(DOUBLED, "Laptop"), 5);
+        let key = passkey(&[1], "Key\u{7}s");
+        let mut known = Access::knowing(Ok(vec![laptop.clone()]), Ok(vec![key.clone()]));
+        known.read_again(Ok(Vec::new()), Ok(vec![key.clone()]));
+        known.read_again(Ok(Vec::new()), Ok(Vec::new()));
+        let mut all = Access::knowing(Ok(vec![laptop.clone()]), Ok(vec![key.clone()]));
+        all.read_again(Ok(Vec::new()), Ok(Vec::new()));
+        let mut made = Access::default();
+        made.revoked(std::slice::from_ref(&laptop), &phone);
+        made.passkey_added(&key, &phone);
+        made.passkeys_removed(std::slice::from_ref(&key), &phone);
+        let changes = [known.changes(), all.changes(), made.changes()].concat();
+        let by = "by=\"My \\\"phone\\\"[2J\"";
+        let expected = [
+            format!(
+                "browser revoked browser=\"Laptop\" id=93f48a3c address={HERE} by=\"this machine\""
+            ),
+            "passkey removed passkey=\"Keys\" id=\"1fe5bd18\" by=\"this machine\"".to_owned(),
+            "all revoked browsers=1 passkeys=1 by=\"this machine\"".to_owned(),
+            format!(
+                "browser revoked browser=\"Laptop\" id=93f48a3c address={HERE} {by} \
+                 by_id=\"9ce2277e\""
+            ),
+            format!(
+                "passkey added passkey=\"Keys\" id=\"1fe5bd18\" {by} browser=\"9ce2277e\" \
+                 address=\"{HERE}\""
+            ),
+            format!("passkey removed passkey=\"Keys\" id=\"1fe5bd18\" {by} browser=\"9ce2277e\""),
+        ];
+        assert_eq!(changes.len(), expected.len());
+        for (change, expected) in changes.iter().zip(expected) {
+            let (log, printed) = recorded(usize::MAX, |records| {
+                records.changed(after(HOUR), change);
+            });
+            let record = log.split_once(" INFO climon2_web::records: ");
+            let record = record.map(|(_, record)| record);
+            assert_eq!(record, Some(format!("{expected}\n").as_str()), "{log}");
+            assert_eq!(
+                printed,
+                format!("2026-12-23 01:05:09 c2 web: {}\n", change.said())
+            );
+        }
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| not_announced());
+        let log = held.text();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(
+            log.contains(" WARN ")
+                && log.ends_with("a change to who can get in was not announced in the web views\n"),
+            "{log}"
         );
     }
 
@@ -1155,8 +1270,13 @@ pub(crate) mod tests {
         let events = site.events();
         assert_eq!(events.len(), 4);
         let (log, printed) = recorded(usize::MAX, |records| {
+            let mut access = Access::default();
             for event in &events {
                 records.pairing(after(0), event);
+                access.pairing(event);
+            }
+            for change in access.changes() {
+                records.changed(after(0), &change);
             }
         });
         assert_eq!((log.lines().count(), printed.lines().count()), (3, 2));

@@ -578,7 +578,10 @@ mod tests {
             "id": 2, "kind": "announcement", "state": null, "session": null, "machine": null,
             "text": "Paired \"Phone\"", "detail": null, "remaining_ms": 3_000,
         });
-        assert_eq!((toast(&line), toast(&other)), (announced.clone(), announced));
+        assert_eq!(
+            (toast(&line), toast(&other)),
+            (announced.clone(), announced)
+        );
         // Dismissed where it was not even shown yet: it stays in the other.
         stood.does(&line, How::Dismissed);
         stood.at(60_000);

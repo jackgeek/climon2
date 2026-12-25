@@ -502,7 +502,8 @@ mod tests {
     fn wrev_01_a_revoked_browser_is_sent_no_notification() {
         let id = paired(HERE).id();
         let by_request: fn(&Path, &str) = |web, id| {
-            let done = crate::views::Revoking::of(web).revokes(id);
+            let (by, mut access) = (paired(HERE).browser, crate::access::Access::default());
+            let done = crate::views::Revoking::of(web).revokes(id, &by, &mut access);
             assert!(done.is_ok(), "{done:?}");
         };
         let by_command: fn(&Path, &str) = crate::revoke::tests::revoked_by_the_command;

@@ -37,6 +37,7 @@
 //! A web view adds a passkey with a challenge that its own connection was
 //! given, for the address its paired browser was paired at ([`passkeys`]).
 use crate::{
+    access::Access,
     asked::{Answer, Code, Refusal, Requests},
     board::Shown,
     browsers::Paired,
@@ -128,6 +129,8 @@ pub(crate) struct News<'a> {
     pub(crate) notifications: &'a mut Subscribers,
     /// The passkeys, to which a web view may add one.
     pub(crate) passkeys: &'a Passkeys,
+    /// Who can get in, which notes each change that a web view makes.
+    pub(crate) access: &'a mut Access,
     /// The newest `browsers` message: the list of paired browsers and
     /// passkeys, with who is connected.
     pub(crate) browsers: &'a str,
@@ -345,7 +348,7 @@ impl Open {
             .and_then(|message| self.annotates(message))
             .and_then(|message| self.deletes(message))
             .and_then(|message| self.toasts(message))
-            .and_then(|message| self.settles(message, news))?;
+            .and_then(|message| self.settles(message, browser, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
         let message = self.notifies(message, browser, news)?;
@@ -370,7 +373,12 @@ impl Open {
     /// Takes `message` when it changes what all web views share: a
     /// preference, or who is paired. Gives whether it was taken, as an
     /// error, and otherwise the message back.
-    fn settles(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+    fn settles(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
         match message {
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
                 let line = self.shows.line();
@@ -385,8 +393,12 @@ impl Open {
                 let renames = || Some(news.revoking.renames(&browser, &name));
                 Err(self.requests.answers(id, renames))
             }
-            Message::BrowserRevoke { id, browser } => {
-                let revokes = || Some(news.revoking.revokes(&browser));
+            Message::BrowserRevoke {
+                id,
+                browser: revoked,
+            } => {
+                let by = &browser.paired.browser;
+                let revokes = || Some(news.revoking.revokes(&revoked, by, news.access));
                 Err(self.requests.answers(id, revokes))
             }
             other => Ok(other),
@@ -1622,6 +1634,8 @@ mod tests {
         pub(super) carried: Kept,
         /// The passkeys, with random bytes that count up from 1.
         pub(super) passkeys: Passkeys,
+        /// Who can get in, and the changes that the web views made.
+        pub(super) access: Access,
         /// The `browsers` message that the web views are told.
         pub(super) browsers: String,
         pub(super) home: Home,
@@ -1674,6 +1688,7 @@ mod tests {
                 preferences: preferences_in(home.path()),
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
+                access: Access::default(),
                 revoking: Revoking::of(home.path()),
                 browsers: LISTED.to_owned(),
                 home,
@@ -1744,6 +1759,7 @@ mod tests {
                 revoking: &mut self.revoking,
                 notifications: &mut self.notifications,
                 passkeys: &self.passkeys,
+                access: &mut self.access,
                 browsers: &self.browsers,
                 violations: &mut self.violations,
             };
