@@ -439,7 +439,7 @@ Linux and macOS print; Windows prints one of its own.
 [web.notifications]
 # Whether a paired browser may turn notifications on; each browser still turns them on itself.
 # enabled = true
-# Seconds a notification waits while a web view of its browser is focused. 0 to 300.
+# Seconds a notification waits while a web view is focused in any browser. 0 to 300.
 # hold_seconds = 15
 # Push service hosts notifications may be sent to besides the known ones. Exact host names, with no wildcard.
 # extra_push_hosts = []
@@ -588,6 +588,11 @@ The limits must also fit together:
   `payload.clipboard_kib`, and 8 more. So `clipboard_kib` can be at most
   `total_bytes` minus 8, divided by 2392. A `clipboard_kib` your file leaves
   out falls to what a total you set can hold.
+- For `c2 web`, `memory.total_bytes` must also hold one session and one web
+  view at once: 101999055 bytes by default. That grows with
+  `web.limits.show_bytes`, `resources.release_bytes`, `resources.stack_bytes`
+  and `payload.clipboard_kib`. A total your file leaves out rises to hold
+  them. `c2 config set` refuses a smaller one, also if you never run `c2 web`.
 - `queues.progress_bytes` must be less than `event_bytes`, and
   `progress_records` less than `event_records`. This leaves room for normal
   work.
@@ -679,7 +684,8 @@ The monitor and the other commands ignore it.
 ## The web monitor: `web`
 
 The [web monitor](../../../GLOSSARY.md#web-monitor) reads the `web` table
-once, when it starts. Besides it, the web monitor uses `client.escape_prefix`,
+once, when it starts, and again when it restarts for
+[an upgrade](commands.md#the-web-monitor). Besides it, the web monitor uses `client.escape_prefix`,
 `client.take_control_key`, `tui.keys.mode`, `tui.show_key_hints`,
 `runtime.directory` and `monitor.limits`. No other `tui` setting changes it.
 
@@ -693,16 +699,48 @@ once, when it starts. Besides it, the web monitor uses `client.escape_prefix`,
   plugins, so [`c2 web`](commands.md#the-web-monitor) stops when the setting
   names one.
 - `web.notifications.extra_push_hosts` lists host names exactly, with no
-  wildcard, scheme or port, such as `"push.example.com"`.
+  wildcard, scheme or port, such as `"push.example.com"`. Capitals are read
+  as lower case. A name with a dot after it and an address given as numbers
+  are refused. The web monitor sends notifications to a listed host as it
+  does to a known push service, so list only the push service of a browser
+  you use; [`c2 web status`](commands.md#whether-it-runs) names a host that
+  a browser needed. The list is read when `c2 web` starts.
 - `web.header.items` and `web.strip.items` take the seven items of
   `tui.status_bar.items` (see [the status bar items](#the-status-bar-items)),
   each once. A `width` is CSS pixels, 1 to 65535, or `"1%"` to `"100%"`. An
-  empty list hides all seven, which is not the same as leaving it out.
+  empty list hides all seven, which is not the same as leaving it out. See
+  [the items of the web view](#the-items-of-the-web-view).
 
 A list that names one entry twice is refused, naming the second, such as
 `web.addresses[2]: "https://a.example" is listed twice`. `c2 config set`
 writes every `web` setting, the two item lists as one inline array, such as
 `[{ item = "status" }, { item = "label", width = 240 }]`.
+
+### The items of the web view
+
+The page that `c2 web` serves shows the items in one of two rows. A window at
+least `web.wide_from_px` wide has the header, above the session, and a narrower
+one has the strip, under it. Each row has a list of its own:
+
+| Setting | Left out, the row shows |
+|---|---|
+| `web.header.items` | `label`, `status`, `control`, `key_mode`, `error`, `links` |
+| `web.strip.items` | `label`, `status`, `control`, `links` |
+
+- The items are shown in the order of the list. `links` in the header is the
+  exception: it stays beside the buttons.
+- An item with a `width` takes exactly that, and longer text is cut with `…`.
+  A percentage is of the room that the row has for its items. Without a
+  `width` an item is as wide as its text, and takes no room while it has none.
+- When the row is too narrow, a `label` without a `width` is cut first, down
+  to 64 pixels. Then items are dropped from the end of the list, one at a
+  time. In the header's own list, `error` is cut before anything is dropped.
+- The strip shows what is wrong with the session only when its list has
+  `error`. Without it, the session's row in the sessions list says so.
+- The strip's `control` is blank while this web view controls the session.
+- The buttons are not items, so no list hides them.
+
+`links` and `palette_hint` show nothing yet.
 
 `c2 web` takes `--port`, `--address` and `--transport`, which each take the
 place of `web.port`, `web.addresses` and `web.transport` for one run. They

@@ -1,0 +1,222 @@
+/* The lost-connection bar, and how the view looks while what it shows is
+   stale (resolutions #1015 and #1139, items 1 to 5). The bar lies over the
+   top of the whole view, over a panel too, and nothing under it moves or
+   changes its size: the session keeps the room it has. A session's own
+   banner (main.css) is grey and lies in the session's room; the bar is
+   amber, has a mark and a frame, and lies over the view's edge. No meaning
+   is in a colour alone: the bar says in words what is lost. */
+#lost {
+  display: grid;
+  position: relative;
+  z-index: 4;
+  box-sizing: border-box;
+  grid-area: 1 / 1 / -1 / -1;
+  /* What is lost, then how the page stands with it, then what it says of
+     an outage that goes on. */
+  grid-template: 46px 34px auto / auto auto minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  align-self: start;
+  justify-self: center;
+  width: min(760px, 96%);
+  /* It takes no click from what it covers: what is under it is used as
+     before. Its own buttons take theirs. They are in a line below the band
+     of the headings, so that they are over no button that closes a panel
+     or that the header has at the right. */
+  pointer-events: none;
+  padding: 0 14px 4px;
+  border: solid #e5c07b;
+  border-width: 0 2px 2px;
+  border-radius: 0 0 10px 10px;
+  background: #3b2f14;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 80%);
+  color: #ffe9b0;
+}
+
+#lost p {
+  margin: 0;
+}
+
+#lost-mark {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e5c07b;
+}
+
+#lost-says {
+  grid-area: 1 / 2 / 2 / -1;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#lost-at {
+  grid-area: 2 / 2;
+  font: 12px ui-monospace, Menlo, Consolas, monospace;
+  white-space: nowrap;
+}
+
+#lost-trying {
+  grid-area: 2 / 3;
+}
+
+#lost-retry {
+  grid-area: 2 / 4;
+}
+
+#view #lost button {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid #e5c07b;
+  border-radius: 6px;
+  background: #3b2f14;
+  pointer-events: auto;
+}
+
+#view #lost button:enabled:not([aria-disabled="true"]):hover {
+  background: #59461d;
+}
+
+#lost-more {
+  display: flex;
+  grid-area: 3 / 2 / 4 / -1;
+  gap: 12px;
+  align-items: center;
+  min-height: 44px;
+}
+
+#lost-more p {
+  flex: 1;
+}
+
+/* A page that was never told anything has nothing to show but the bar. */
+#view.empty > :not(#lost) {
+  display: none;
+}
+
+/* Something the user did was thrown away. The script takes the class away
+   again. Where the user asked for less motion nothing moves or blinks: the
+   bar has an outline for as long. */
+#lost.flash {
+  animation: lost-flash 0.6s;
+}
+
+@keyframes lost-flash {
+  30% {
+    background: #8a6a1c;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #lost.flash {
+    outline: 3px solid #ffe9b0;
+    outline-offset: -3px;
+    animation: none;
+  }
+}
+
+/* A frame round the wide layout while the bar shows. It takes no click. */
+#view.stale:not(.phone)::after {
+  z-index: 3;
+  grid-area: 1 / 1 / -1 / -1;
+  border: 3px solid #e5c07b;
+  content: "";
+  pointer-events: none;
+}
+
+/* What is stale: the sidebar is hatched, and the header, the strip, the
+   lists and what the page said are dimmed. The session is dimmed less, so
+   that it reads well. The time is in the bar and nowhere else. */
+#view.stale #sidebar {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgb(229 192 123 / 12%) 0 6px,
+    transparent 6px 12px
+  );
+}
+
+#view.stale #header,
+#view.stale #strip,
+#view.stale #said,
+#view.stale #list-rows,
+#view.stale #annotations,
+#view.stale #browsers,
+#view.stale #pair-states {
+  opacity: 0.6;
+}
+
+#view.stale #terminal {
+  opacity: 0.85;
+}
+
+/* What was kept of a session has its banner under the bar. */
+#view.stale #banner {
+  margin-top: 34px;
+}
+
+#view.stale:has(#lost-more:not([hidden])) #banner {
+  margin-top: 80px;
+}
+
+/* The header may fold in a page of this width, with the widest sidebar, and
+   its buttons are then a line lower (main.css). So are the bar's. */
+@media (width < 1168px) {
+  #view:not(.phone, .empty) > #lost {
+    grid-template-rows: 100px 34px auto;
+  }
+
+  #view.stale #banner {
+    margin-top: 90px;
+  }
+
+  #view.stale:has(#lost-more:not([hidden])) #banner {
+    margin-top: 136px;
+  }
+}
+
+/* In the phone layout the bar is as wide as the page and two lines high,
+   whatever it says, until it says more. Its buttons are as large as a thumb
+   needs, and over no part of a sheet, which begins lower. */
+#view.phone > #lost {
+  grid-template: 30px 24px auto / auto auto minmax(0, 1fr) auto;
+  width: 100%;
+  padding-block: 0;
+  border-width: 0 0 2px;
+  border-radius: 0;
+}
+
+/* Words that are longer than the room beside the button take two lines. The
+   letters of some fonts are higher than a line: the padding, which takes no
+   room, keeps them from being cut. */
+.phone #lost-says {
+  grid-column-end: 4;
+  margin-block: -3px;
+  padding-block: 3px;
+  font-size: 13px;
+  line-height: 15px;
+  white-space: normal;
+}
+
+.phone #lost-retry {
+  grid-area: 1 / 4 / 3 / 5;
+}
+
+#view.phone #lost button {
+  height: 44px;
+  padding: 0 10px;
+}
+
+.phone #lost-more {
+  grid-column-start: 1;
+  height: 78px;
+}
+
+#view.phone.stale #banner {
+  margin-top: 56px;
+}
+
+#view.phone.stale:has(#lost-more:not([hidden])) #banner {
+  margin-top: 134px;
+}

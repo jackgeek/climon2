@@ -23,11 +23,33 @@ and a notification goes only to a browser that is paired at that moment
 subscription is taken, and a notification sent, only at a known push host
 or at one the user listed
 ([#1420](https://github.com/jackgeek/climon2/issues/1420)). Removing the
-subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
+subscription of a pairing that ended is not. How many notifications one
+browser receives is limited, and what is tried again
+([#1422](https://github.com/jackgeek/climon2/issues/1422)). The notification
+of a new pairing is not built yet. Of [THR-12](#thr-12), the list
 on the serving machine, `c2 web list`, and the list that a web view is told
 are implemented
-([#1356](https://github.com/jackgeek/climon2/issues/1356)); the page does
-not draw it yet. Nothing else here is implemented.** It comes from
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), and the page
+draws the browsers of it
+([#1360](https://github.com/jackgeek/climon2/issues/1360)) and the passkeys
+([#1363](https://github.com/jackgeek/climon2/issues/1363)). Of
+[THR-05](#thr-05), the announcement on the serving machine's terminal and
+in every connected web view is implemented, for a pairing, a revocation, an
+expiry, and a passkey that is added or removed
+([#1400](https://github.com/jackgeek/climon2/issues/1400)). No connected
+web view keeps an announcement from another, whatever it sends or leaves
+unsent: an announcement waits three seconds in all for a web view that
+does not answer, and no later one waits for it until it does. It has
+stated limits: a web view that connects afterwards is shown nothing of it, a
+web view that is sent it and does not answer within those three seconds is
+not sent it again, a
+change that is made while no web monitor runs is announced nowhere, and an
+entry that reaches the web monitor's files by other means than the web
+monitor is not announced. The notification of a pairing is not implemented.
+Of [THR-10](#thr-10), the page empties itself after ten minutes without a
+connection and when its user leaves it
+([#1389](https://github.com/jackgeek/climon2/issues/1389)). Nothing else
+here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
@@ -333,6 +355,30 @@ and recorded in
 - **Stated limit:** a passkey admits whoever holds it and can make its
   device verify them, for as long as it is listed. Revoking a browser that
   a passkey paired does not remove the passkey; remove it as well.
+- The page asks a device for a passkey only when its user chose to add one
+  or to pair with one, always for the host name of the address the page was
+  loaded from, and always with the device asked to verify its user
+  ([#1363](https://github.com/jackgeek/climon2/issues/1363)). It hands on
+  what the browser returned unchanged and keeps none of it. The web monitor
+  judges all of it, as above: the page decides nothing about a passkey.
+- A passkey is for one address. A device makes it for a host name, and the
+  web monitor accepts it only at the address it was added at, port
+  included. A passkey added at `localhost` pairs no browser at a public
+  address, one added at a public address pairs none at `localhost` or at
+  another public address, and each address needs a passkey of its own. What
+  a device signs names the address of the page that asked for it, so a
+  signature made for a page at any other address pairs nobody.
+- **Stated limit:** a passkey ends with its address. When a public address
+  changes, as a transport's may, the passkeys added there pair nobody any
+  more, and stay listed until they are removed.
+- **Stated limit:** the page cannot remove a passkey from the device that
+  holds it. A passkey that was removed, or that the web monitor refused
+  when it was added, may still be offered by the device. It pairs nobody.
+- **Stated limit:** passkeys are tried with Chromium's simulated device
+  alone. In Firefox and WebKit a stand-in for the browser's passkey support
+  shows what the page and the web monitor do, and nothing shows what those
+  browsers' own passkey support does. Safari, for which passkeys are meant
+  first, was not tried.
 - At most 32 browsers are paired. The limit is judged when a pairing is
   started and again, with the file of paired browsers held, when a browser
   is saved, so pairings that run together do not exceed it. Nothing is
@@ -371,6 +417,12 @@ and recorded in
   leaves. It only ever saves a time that has passed. A web monitor that
   ends without warning therefore leaves a last use that is too early, by an
   hour at most, and such a pairing can only end sooner for it.
+- The same file holds, for each paired browser, the identifier of the
+  session it showed last, so that a page the user opens goes there. It holds
+  no session's name, title or content, and the browser keeps none of it. It
+  signs nobody in ([THR-15](#thr-15)), and only the user can read the file.
+  It goes when the pairing is revoked or expires, and a browser that is
+  paired anew starts without one.
 - Time in which the web monitor does not run, or the serving machine
   sleeps, is time without use. A pairing that was unused for its days when
   the web monitor starts ends then.
@@ -401,14 +453,24 @@ and recorded in
   paired browser replaces them with fixed words.
 - Each notification is encrypted to the receiving browser and padded to one
   size.
+- A notification is held or not sent while the user is looking at a web view.
+  The web monitor believes what a signed-in web view says of itself.
+  **Stated limit:** so any paired browser can keep the other browsers from
+  being notified. Revoking its pairing ends that.
 - The address to send to comes from the browser. The web monitor sends only
   over HTTPS and never follows a redirect. It sends only to a host under a
   domain that Apple, Microsoft or Mozilla runs for push alone, to one of the
   hosts Google's push service is known by, or to a host the user lists by
-  its exact name.
+  its exact name. A host is compared by its exact name in one form, where a
+  subscription is taken and again for every send: lower case, with no dot
+  after it and no port, and never an address written as numbers.
 - A browser whose push service is on any other host cannot turn notifications
   on until the user lists that host. Nothing is sent there. The serving
-  machine names the host; a web view is told only whether notifications work.
+  machine names the host, in its output and in `c2 web status`; a web view
+  is told only whether notifications work. A host that the user lists is
+  sent to as a known push host is: the list is the user's own word, and the
+  web monitor does not check that a push service is there. A subscription
+  whose host the user lists no more is kept and sent nothing.
 - The web monitor accepts a push service's certificate only when it leads to
   a certificate authority in Mozilla's list. That list is compiled into the
   web monitor and is the same on Linux, macOS and Windows
@@ -437,7 +499,27 @@ and recorded in
   all paired browsers deletes them.
 - The browser keeps its subscription and, where it needs one, a small script
   that only shows a notification and handles a tap. The script holds no
-  credential, stores nothing and handles no page request.
+  credential, stores nothing and handles no page request. It shows the
+  title and the body it was given, as text, and fixed words that name no
+  session for anything that is not exactly what the web monitor sends.
+- A notification names its session by one number, which the web monitor
+  draws at random and keeps in memory only. A tap opens the web view at its
+  own address, or brings an open one to the front, and the page hands that
+  number to the web monitor, which acts on it only on a connection that
+  has signed in ([THR-16](#thr-16)). The page takes the number out of its address at
+  once, and keeps it nowhere. The web monitor then shows the session, as
+  when the user chooses it in the sessions list. A number it never drew, a
+  session that is gone, and a number from before the web monitor last
+  started all give the sessions list, and the page is not told which it
+  was. A browser that is paired no longer gets the pairing page.
+- **Stated limit:** whoever holds a paired browser can use a tap to switch
+  to another session. That grants nothing new, because the same browser can
+  choose any session from the list.
+- A push service that says that a subscription is gone ends it: the web
+  monitor deletes it, and the browser makes another when it is next open, if
+  its user still allows notifications. **Stated limit:** so a push service can
+  end the notifications of its own browsers until then. It can also deliver
+  nothing at all, and the web monitor cannot tell.
 - When it starts, the web monitor states how many browsers have notifications
   on, which companies it will contact, and each host the user has listed.
 - A notification that the web monitor never sent can show any text and open
@@ -467,7 +549,10 @@ and recorded in
   is the policy's one relaxation, and a test fails once xterm.js no longer
   needs it.
 - Where the browser supports it, the page's own code cannot turn text into
-  markup ([THR-07](#thr-07)).
+  markup, into script or into the address of a script
+  ([THR-07](#thr-07)). There is one named exception, which a browser needs
+  before it registers the notification script: it gives that script's fixed
+  address whatever it is given, and the policy allows no second one.
 - When the browser refuses the page something under the policy, the page
   tells the web monitor on the connection it has signed in on, and nowhere
   else: the policy names no address for reports ([THR-09](#thr-09)). The web
@@ -493,7 +578,15 @@ and recorded in
   the opening of a connection, which yields a challenge and nothing else.
   Every other request gets one fixed refusal.
 - The notification script is registered only while notifications are on in
-  that browser, and it is given no page to control.
+  that browser, and it is given no page to control. The page registers it
+  when the user turns notifications on, and removes it when they are turned
+  off, here or from anywhere else, and when the user has the browser forget
+  its pairing. A browser that shows notifications without such a script
+  gets none.
+- **Stated limit:** the page removes the script when it next runs. A browser
+  whose notifications were turned off from elsewhere keeps the script until
+  the page is next open there. Until then the script can show only what a
+  push service delivers, and the web monitor sends that browser nothing.
 - The web monitor and the web view remove what an impostor left in a browser
   ([THR-19](#thr-19)). The web monitor answers a browser that asks for a
   worker's script other than the notification script with one that removes
@@ -528,13 +621,37 @@ view connects again by itself.
 - While the connection is lost the web view says so, and shows what it last
   received as read-only. It sends nothing: what the user types is discarded,
   never sent later.
+- What was on its way when the connection dropped reaches its session once
+  or not at all, and is never sent again. The web monitor gives a session
+  nothing more of a web view once it has found that web view's connection
+  lost, which it does within 15 seconds.
+- A page that connects again by itself is given back only the session that it
+  had itself, and only if no other web view or client had it since. It takes
+  nothing from anybody. The web monitor tells the page from other tabs by a
+  random identifier that the page makes and keeps in its memory alone. The
+  identifier signs nobody in, and counts only for the paired browser that the
+  connection signed in as.
 - After ten minutes without a connection the web view discards the session
   content, the list of sessions and the toasts it holds
   ([THR-10](#thr-10)). A browser that was revoked while it could not be
   reached therefore shows nothing of the user's sessions ten minutes after it
-  lost its connection.
+  lost its connection. The ten minutes count from the last thing that the
+  page received. What is discarded is removed from the document and from the
+  page's memory, not hidden, and the page goes on trying to connect.
+- The page keeps two things past those ten minutes, so that it can come back
+  to its session: the random identifier that tells it from other tabs, and
+  the session reference of the session it showed last. Neither says anything
+  of a session, and a browser that is no longer paired gets nothing for
+  them.
+- It also keeps the user's own text in the memory of its script, so that a
+  long loss costs them no work: what they wrote in the composer, the page's
+  field for text of several lines, and what they inserted from it, by session
+  reference. The page shows none of it until it is connected again. Whoever
+  can read the memory of the user's browser can read it.
 - A page that was asleep measures those ten minutes by the clock when it
-  wakes, before it shows anything else.
+  wakes, before it shows anything else. The browser decides when a page that
+  wakes first runs its script, so the picture that the browser itself kept
+  of the page may be on the screen for that moment.
 - When the web monitor refuses a browser because its pairing was revoked or
   has expired, the web view discards everything it holds at once, drafts
   included, and shows only the pairing screen ([THR-01](#thr-01),
@@ -542,9 +659,10 @@ view connects again by itself.
 - A refusal never removes the browser's credential. Only a completed pairing
   replaces it, and only the user's own "Forget this browser" deletes it
   ([THR-19](#thr-19)).
-- When the user navigates away, the page discards everything it holds, so a
-  copy the browser keeps for its Back button holds no session content. A
-  restored copy loads afresh.
+- When the user navigates away, the page closes its connection and discards
+  everything it holds, drafts included, so a copy the browser keeps for its
+  Back button holds no session content. A restored copy loads afresh, which
+  counts as the user opening the page.
 - The page reloads itself after an upgrade. Across that one reload it keeps a
   marker in the tab: that it reloaded itself, and the identifier of the
   session it was showing. The marker holds no session content, is deleted
@@ -554,6 +672,69 @@ view connects again by itself.
 
 One limit is stated: a phone keeps its own picture of a page for its app
 switcher, and the web view cannot clear it.
+
+## How the web monitor restarts for an upgrade
+
+Built by
+[The web monitor restarts itself in place when a new version is installed](https://github.com/jackgeek/climon2/issues/1415).
+When a new version of climon2 is installed, a running web monitor starts
+that version's web monitor in its own place, at once. This is on macOS and
+Linux; the web monitor does not run on Windows yet.
+
+- The port never closes and the home stays locked. The new web monitor is
+  handed the two listeners and the lock of the old one, and no other
+  program gets them. So no other program and no other OS user can take the
+  port during a restart, and no second web monitor can start.
+- The new web monitor checks what it is handed. The lock must be the one on
+  its own home's lock file, and each listener must listen on a loopback
+  address of the machine, all on one port. If not, it does not start, and
+  nothing falls back to the old version.
+- Every web view is closed and signs in again, as after any lost
+  connection. The new web monitor reads its files again, so every pairing
+  is as it was, and a browser that was revoked stays revoked.
+- Every session that the web monitor controlled is yielded at once.
+- One thing of a session passes to the new web monitor: which control
+  period the web monitor had, with the session's reference. With it the
+  new web monitor asks for control again when a web view shows the
+  session, and the session daemon grants that only if nobody controlled
+  the session since. Nothing else of a session passes: no content, nothing
+  that was typed, no credential and no pairing code.
+- The new web monitor reads the settings again
+  ([#1416](https://github.com/jackgeek/climon2/issues/1416)). A public
+  address that they no longer give is not served from then on, and the web
+  views there are closed. The flags of `c2 web` stay over the settings, and
+  the port stays the one that is open.
+- What passes stays in the operating system's memory between the two
+  programs. It is never in a file, a command line or the value of an
+  environment variable.
+- The web monitor believes its own environment as it believes its own
+  command line. Whoever can set either already acts as the user
+  ([Who is trusted](#who-is-trusted)). A control period that is wrong gains
+  nothing, because the session daemon decides.
+
+A user must accept these limits:
+
+- The new web monitor does not know which page had a session. The first
+  web view of any paired browser that comes back to the session, or is
+  opened on it, has it again without a request, if nobody controlled it
+  since. Every paired browser is the user's own
+  ([Who is trusted](#who-is-trusted)).
+- A pairing code that is out ends with the restart, and so does a pairing
+  that waits for its approval. The user starts it again.
+- What `c2 web status` counts starts again from nothing.
+- While the settings have a mistake the web monitor does not restart. The old
+  version keeps serving, with the settings it has, so that an unfinished edit
+  locks nobody out. A security fix in the new version is then not in use, and
+  only the web monitor's terminal and log say so. The user corrects the
+  settings, or stops the web monitor.
+- A mistake that only the new version finds ends the web monitor, which says
+  why.
+- For a moment during the restart the commands of `c2 web` find no web
+  monitor, though the home stays locked.
+- A web monitor that is stopped or killed remembers nothing. After it, the
+  user takes control of a session again.
+- The control periods of at least 100 sessions pass. A web monitor that
+  controlled more may leave the rest to the user to take again.
 
 ## What the web monitor records
 
@@ -620,12 +801,15 @@ use up ever refuses a paired browser.
   is refused when it is started. Nothing is removed to make room, so a new
   pairing never pushes out one the user relies on.
 - At most 16 web views are connected. A web view the user opens when 16 are
-  connected takes the place of the one used least recently; a page that
+  connected takes the place of one that cannot be seen, or else of one that
+  can, and of either kind of the one used least recently; a page that
   reconnects by itself never takes a place. Every web view is the user's own,
   so this bound guards against forgotten tabs, not against an adversary.
 - What a session or a relay writes is untrusted, so what the web monitor holds
   for one web view has a fixed size however much a session writes. A screen
-  too large for that size is not shown in the web view.
+  too large for that size is not shown in the web view. All of it is reserved
+  in the web monitor's memory limit when the web view connects, and a web view
+  that does not fit is refused.
 - A slow browser is never disconnected for being slow, and never slows a
   session or another web view.
 - A web view whose connection is lost keeps its session for 15 seconds, and

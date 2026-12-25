@@ -42,6 +42,11 @@ pub enum Toasting {
     /// again in full later without a second bell, and it is over only once
     /// each of the views still there has shown it.
     Announce(Vec<crate::HolderId>, String),
+    /// A notice about the relay named first, saying the label of the state
+    /// its link is now in: a link toast (#1474), for every view. Its
+    /// consumer shows the relay apart from the label, and the toast in the
+    /// label's colour (#1492).
+    Link(String, crate::SessionState),
 }
 
 /// Which row is chosen, or removed.
@@ -52,11 +57,18 @@ pub enum Choice {
     Select(SessionAt),
     /// The session is shown again without its user choosing it, as after a
     /// view's connection came back (ADR 0019): it is selected, and taken
-    /// back only if this monitor held it while it was shown and nobody has
-    /// controlled it since. Otherwise it shows the placeholder. The
+    /// back only if this view was the last of this monitor's to hold it and
+    /// nobody has controlled it since. Otherwise it shows the placeholder. The
     /// terminal interface never asks for this: it takes control of every
     /// session it comes to show.
     Return(SessionAt),
+    /// The user opened a view, which goes to this session because the user
+    /// left off there (#1370): between [`Self::Select`] and
+    /// [`Self::Return`]. It is taken from another view of this consumer's,
+    /// as by a choice, and never from another client: this monitor takes
+    /// control only as an automatic return does. Otherwise it shows the
+    /// placeholder. The terminal interface never asks for this.
+    Reopen(SessionAt),
     /// The attention jump (spec #73, "Attention jump target").
     Jump,
     /// A confirmed Delete (#117): kills the session first while its row

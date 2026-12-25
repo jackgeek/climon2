@@ -22,6 +22,7 @@ c2 web
 c2 web --port 7300 --address https://web.example.com
 c2 web pair
 c2 web pair --address https://web.example.com
+c2 web status
 c2 web list
 c2 web edit --name Pocket Phone
 c2 web revoke Phone
@@ -56,6 +57,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [-p <port>] [-a <https origin>]... [-t <name>\|none] [<verb>]` |
 | `web pair` | `p` | `[-a <https origin>]` |
+| `web status` | `s` | `[-j]` |
 | `web list` | `l` | `[-j]` |
 | `web edit` | `e` | `[-n <name>] <browser>` |
 | `web revoke` | `r` | `[-a] [<browser-or-passkey>]` |
@@ -67,7 +69,8 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md). `c2 web pair` is described under
-[Pairing a browser](#pairing-a-browser), `c2 web list` and `c2 web edit`
+[Pairing a browser](#pairing-a-browser), `c2 web status` under
+[Whether it runs](#whether-it-runs), `c2 web list` and `c2 web edit`
 under [Listing and renaming browsers](#listing-and-renaming-browsers), and
 `c2 web revoke` under [Revoking a browser](#revoking-a-browser).
 
@@ -104,7 +107,8 @@ given more than once, each time with its own value.
 | `web` | `-a, --address <https origin>` | Serve at this public address for this run, in place of the web.addresses setting (can be repeated) |
 | `web` | `-t, --transport <name>\|none` | Start this transport plugin, or none, for this run, in place of the web.transport setting |
 | `web pair` | `-a, --address <https origin>` | Pair at this public address of the web monitor, without asking which |
-| `web list` | `-j, --json` | Print JSON instead of a table |
+| `web status` | `-j, --json` | Print one line of JSON instead of text |
+| `web list` | `-j, --json` | Print one line of JSON instead of text |
 | `web edit` | `-n, --name <name>` | The paired browser's new name |
 | `web revoke` | `-a, --all` | Revoke every paired browser and passkey, and disconnect every web view |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
@@ -376,6 +380,7 @@ Terminal settings (termios) are restored exactly.
 | --- | --- |
 | 0 | Detach or kill confirmed, or session created with `--detached` |
 | The command's own | The command finished while the client was attached |
+| 1 | [`c2 web status`](#whether-it-runs): no web monitor runs |
 | 2 | Usage error |
 | 125 | climon2 failed |
 | 126, 127 | `exec` could not start the command |
@@ -459,7 +464,8 @@ support an action fail with 125 and are left alone. `list` needs no client.
 [web monitor](../../../GLOSSARY.md#web-monitor): the program that will show
 your sessions in your own browsers. It is still being built. Today it starts,
 listens, serves its page, [pairs a browser](#pairing-a-browser), lets a
-paired browser sign in and stops. Its page does not show your sessions yet.
+paired browser sign in and stops. [Its page](#using-its-page) shows your
+sessions in part.
 
 ```text
 $ c2 web
@@ -503,14 +509,28 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
 - **Your settings.** It reads `config.toml` once, when it starts, and checks
   every table. A mistake anywhere stops it with 125 and the message that
   [`c2 config`](#a-file-with-mistakes) shows for it.
+- **When you install a new version**, a running web monitor restarts into it
+  by itself, in the same terminal and with the same flags. It reads
+  `config.toml` again then, but keeps the port it has: a changed `web.port`
+  waits until you start `c2 web` yourself. If the file has a mistake at that
+  moment, the web monitor does not restart. It says what is wrong, keeps
+  serving with the settings it has, and restarts once the file is correct:
+
+  ```text
+  2026-12-25 09:12:44 c2 web: not restarting into climon2 1.5.0 yet: config.toml is invalid: web.pairing_days must be an integer from 1 to 365. The web monitor keeps serving as it is, and restarts once that is corrected.
+  ```
+
+  A mistake that only the new version finds stops the web monitor. Its
+  terminal says why.
 - **What it keeps.** A folder named `web` in the climon2 home, which only
   your user can read. It holds a lock file and, while a web monitor runs,
   `state.json`: the web monitor's process ID, its port, the public
   addresses it serves, when it started, its version and where
   `c2 web pair` reaches it. Once a browser is paired
   it also holds `browsers.json`, the list of paired browsers: each one's
-  name, its public key, the address it was paired at, when it was paired
-  and when it was last used. The file
+  name, its public key, the address it was paired at, when it was paired,
+  when it was last used and which session it showed last. A page that you
+  open or reload goes back to that session. The file
   holds no secret, because a browser's private key never leaves the
   browser. `browsers.lock`, an empty file beside it, is held for the moment
   in which the list is changed. Once a passkey is begun the folder holds
@@ -532,6 +552,145 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   running.
 
 On Windows the web monitor is not available yet, and `c2 web` fails there.
+
+### Using its page
+
+The page is still being built, and shows your sessions in part. In a window at
+least `web.wide_from_px` wide, the list of sessions stands beside the session,
+in the **sidebar**. A narrower one, such as a phone's, has the list in a sheet
+that opens from the bottom.
+
+- **`Ctrl+S`** moves the keyboard into the sidebar. Pressed there, it shrinks
+  the sidebar to one circle for each session and goes back to the session. The
+  next press widens it again. Only `Ctrl+O`, which hides everything around
+  the session, hides the sidebar.
+- **After you delete a session**, the next one in the list is highlighted, or
+  the one before it if you deleted the last.
+- **Scrolled back**, a button takes you to the newest row: `↓ Live` in a
+  running session, and `↓ End` in the history of a finished one or of one that
+  is not connected.
+- **In full screen** the page says how to leave as it starts. In a browser
+  that lets a page have the Escape key, such as Chrome or Edge, Escape goes to
+  the session and holding it leaves full screen. In any other, such as Firefox
+  or Safari, Escape leaves full screen.
+- **On a tablet or a phone** choosing a session leaves the on-screen keyboard
+  down. Tap the session to bring it up.
+- **On a phone** the row of a session in the list says what is wrong with it.
+  To have it on the strip under the session too, add `error` to
+  [`web.strip.items`](configuration.md#the-items-of-the-web-view).
+- **Letters that join**, such as those of Arabic, are wider or narrower than
+  their cells in some fonts. Text after them on the same row may then stand
+  slightly out of place. Only the drawing is affected, and not what the
+  program wrote.
+
+### Whether it runs
+
+`c2 web status`, or `c2 w s`, says whether the web monitor of the climon2
+home runs, where, how notifications stand, and how full it is:
+
+```console
+$ c2 web status
+running: process 41873, since 2026-12-22 14:03
+port: 7280
+  http://localhost:7280
+  https://web.example.com
+      treat as readable by a third party · not known who can reach it
+transport: none
+notifications: on in 1 browser
+2 of 16 web views · 1 of 32 paired browsers
+```
+
+Under each address but `localhost` it says who can read the traffic there
+and who can reach the address, as far as the web monitor knows. It knows
+neither for an address that you listed yourself; see
+[Addresses and transports](#addresses-and-transports). The last line counts
+the web views that are open and the [paired browsers](#pairing-a-browser),
+each against the most there can be. The time is the computer's local time.
+
+The line `notifications:` says in how many paired browsers notifications are
+on, or `not offered` with the reason, such as the setting
+`web.notifications.enabled` being off. The web monitor sends notifications
+only to the push services of Apple, Google, Microsoft and Mozilla and to the
+hosts that you list by their exact names in
+`web.notifications.extra_push_hosts`. When a browser's push service is at
+any other host, that browser cannot turn notifications on, and the browser
+is told only that it did not work. The status names the host:
+
+```console
+notifications: on in 1 browser
+  browser 5f2c91ab: not working, its push host push.example.net is not known
+  browser 0d3e77c4: not turned on, its push host push.example.org is not known
+  To allow a push host, add it to web.notifications.extra_push_hosts and start c2 web again.
+```
+
+- `not turned on` names a host that was refused when the browser tried.
+  Nothing was stored and nothing was sent there. The web monitor remembers
+  the last 8 such hosts until it stops.
+- `not working` names a browser that turned notifications on while its host
+  was listed. The host is listed no more, so the browser is sent nothing.
+  Its subscription is kept, and works again once you list the host and
+  start `c2 web` again.
+
+Only list a host that you know to be the push service of a browser you use:
+the web monitor will send notifications to it. An address that is not an
+`https` address of a host name with no port can never be allowed, and only
+the output of `c2 web` says that one was refused.
+
+With no web monitor running it prints `not running`. A script can go by the
+exit status alone:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The web monitor runs |
+| 1 | No web monitor runs, also when one was killed and left its files behind |
+| 2 | Usage error |
+| 125 | climon2 cannot tell, and says why |
+
+It cannot tell when `state.json` in the folder `web` cannot be read, or when
+the web monitor does not answer within 5 seconds or is another version of
+climon2:
+
+```text
+climon2: error: cannot tell whether a web monitor runs: /home/me/.climon2/web/state.json: the state file is damaged
+```
+
+`c2 web status --json` prints the same facts as one line of JSON, and
+`{"running":false}` when no web monitor runs. Here it is spread over several
+lines:
+
+```json
+{
+  "addresses": [
+    {"address": "http://localhost:7280", "reach": null, "reads": null, "transport": null},
+    {"address": "https://web.example.com", "reach": null, "reads": null, "transport": null}
+  ],
+  "notifications": {
+    "not_working": [],
+    "offered": true,
+    "on": 1,
+    "refused": [],
+    "setting": "web.notifications.extra_push_hosts",
+    "why": null
+  },
+  "paired_browsers": 1,
+  "paired_browsers_most": 32,
+  "pid": 41873,
+  "port": 7280,
+  "running": true,
+  "since": 1797980585,
+  "transport": "none",
+  "web_views": 2,
+  "web_views_most": 16
+}
+```
+
+`since` is in seconds since the Unix epoch. A null says that something is
+not known: `paired_browsers` is null when the list of them cannot be read.
+`not_working` and `refused` hold a browser ID and a host name for each line
+shown above.
+
+The command only asks. It starts, stops and changes nothing, and it reads no
+setting, so it answers with a `config.toml` that has a mistake too.
 
 ### Addresses and transports
 
@@ -937,9 +1096,47 @@ still paired then:
 climon2: error: /home/me/.climon2/web/browsers.lock: another program holds it and did not let go of it within 5 seconds, so the file it guards was not changed. To shut every browser out, run c2 web revoke --all, which needs no lock
 ```
 
+### Pairing again with a passkey
+
+A browser may lose its key: Safari may delete a site's data when you have not
+visited it for a week. A **passkey** pairs such a browser again with no
+pairing code, so you do not need the serving machine. It is a key that your
+phone, your computer or a password manager holds, and uses only after it
+checked that it is you, by a fingerprint, a face or its PIN.
+
+1. In a paired browser, open Settings and its tab Passkeys. Type a name for
+   the passkey and choose Add a passkey. The browser shows its own prompt.
+   The passkey is then listed there and in `c2 web list`.
+2. Later, in a browser that shows the pairing page, choose Pair again with a
+   passkey. The browser is paired at once, as a new paired browser. The
+   serving machine prints a line that says so.
+
+What to expect:
+
+- **A passkey works at one address.** One that you added at `localhost`
+  does not pair a browser at a
+  [public address](#addresses-and-transports), nor the other way round, and
+  one added at a public address does not work at another. Add a passkey at
+  each address where you want to pair again. At any other address the
+  browser offers no passkey of this web monitor, or the page says that the
+  passkey was not accepted.
+- **When a public address changes, its passkeys stop working.** Remove them,
+  and add new ones at the new address.
+- **Whoever holds a passkey and can unlock its device can pair a browser**,
+  for as long as it is listed. Remove a passkey that you no longer trust,
+  in Settings or as the next section says. Revoking the browser that a
+  passkey paired does not remove the passkey.
+- **Removing a passkey here does not delete it from your device.** The
+  device may still offer it. The web monitor refuses it.
+- Passkeys are tried with Chromium's simulated device alone. Firefox and
+  Safari were not tried with a passkey of their own.
+
+The [threat model](../threat-model.md#how-a-browser-is-paired) says what a
+passkey promises and what it does not.
+
 ### Removing a passkey
 
-The same command removes a passkey. Name it by its passkey ID, such as
+The same command as for a browser removes a passkey. Name it by its passkey ID, such as
 `1fe5bd18`, which `c2 web list` shows:
 
 ```console

@@ -7,11 +7,12 @@
 //! and the defaults when left out. `c2 config set` and `unset` write them,
 //! the item lists as inline arrays.
 use climon2_core::config::{
-    AttachConfig, ConfigError, ExecConfig, MonitorConfig, RelayConfig,
+    AttachConfig, ConfigError, ExecConfig, MandatoryAllocation, MonitorConfig, RelayConfig,
     edit::{Change, Request, apply},
     tui::{Listed, StatusItemKind},
     web::{PixelWidth, Transport, WebConfig, WebSettings},
 };
+use climon2_core::protocol::TerminalSize;
 
 fn web(text: &str) -> WebSettings {
     let config =
@@ -372,6 +373,86 @@ fn the_web_monitor_is_given_the_monitors_read_and_its_check() {
     let refused = ConfigError::Invalid("too small".to_owned());
     let check = |_| Err(ConfigError::Invalid("too small".to_owned()));
     assert_eq!(config.admitted(check), Err(refused));
+}
+
+/// The check of a session whose terminal model needs few bytes.
+fn small(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
+    let session = MandatoryAllocation {
+        size: TerminalSize { cols: 80, rows: 24 },
+        parser: 1000,
+        current_model: 200,
+        recent_page: 30,
+    };
+    config.hold(session, 16_384)
+}
+
+/// The total that `text` leaves out, as the web monitor fits it, and the
+/// setting it fits. The monitor in a terminal fits none.
+fn fitted_total(text: &str) -> (u64, String) {
+    let alone = MonitorConfig::parse(text.as_bytes()).and_then(small);
+    assert_eq!(alone.unwrap().settings().limits.fitted(), [], "{text}");
+    let config = WebConfig::parse(text.as_bytes()).unwrap();
+    let fitted = config.admitted(small).unwrap();
+    let fitted = fitted.monitor().settings().limits.fitted();
+    let [total] = &fitted[..] else {
+        panic!("{text}: {fitted:?}");
+    };
+    assert_eq!(total.path, "monitor.limits.memory.total_bytes");
+    (total.value, total.fits.clone())
+}
+
+/// WLIM-02 (resolution #1134, items 4 and 6): the web monitor's total holds
+/// at once a session, its client library's share and stack, one release, the
+/// room for a copy and a web view, which needs its `show`, 1 MiB behind it,
+/// two messages with 4 KiB of socket each, a paste of 1 MiB and 21 messages.
+/// A total one byte smaller is refused by name.
+#[test]
+fn wlim_02_the_web_monitors_total_holds_a_session_and_a_web_view() {
+    let session = 1000 + 200 + 30 + 3_407_872 + 2_097_152;
+    let shared = 67_108_864 + 2392 * 1024 + 8;
+    let beside = 2 * 1_048_576 + 2 * (65_536 + 4096) + 22 * 65_536;
+    for (setting, show) in [
+        ("", 4_194_304),
+        ("web.limits.show_bytes = 1048576\n", 1_048_576),
+    ] {
+        let least: u64 = session + shared + beside + show;
+        let read = |total: u64| {
+            let text = format!("{setting}monitor.limits.memory.total_bytes = {total}\n");
+            WebConfig::parse(text.as_bytes()).unwrap()
+        };
+        let config = read(least);
+        assert_eq!(config.web().limits.web_view_bytes(), beside + show);
+        let admitted = config.clone().admitted(small).unwrap();
+        assert_eq!(admitted, config, "nothing else changes");
+        let short = least - 1;
+        let detail = format!(
+            "what a 80x24 session and a web view need together ({least}) may not exceed \
+             monitor.limits.memory.total_bytes ({short})"
+        );
+        let refused = read(short).admitted(small);
+        assert_eq!(refused, Err(ConfigError::Invalid(detail)));
+    }
+}
+
+/// WLIM-02, #970: a total that the file leaves out rises for a web view, by
+/// each setting that takes from it.
+#[test]
+fn an_unset_total_rises_for_a_web_view() {
+    const LEAST: u64 = 1230 + 3_407_872 + 2_097_152 + 67_108_864 + 2_449_416 + 7_872_512;
+    for (path, default, value) in [
+        ("resources.release_bytes", 67_108_864, 600_000_000),
+        ("resources.stack_bytes", 2_097_152, 600_000_000),
+    ] {
+        let path = format!("monitor.limits.{path}");
+        let total = fitted_total(&format!("{path} = {value}\n"));
+        assert_eq!(total, (LEAST - default + value, path));
+    }
+    // The largest copy counts beside a large release.
+    let release = "monitor.limits.resources.release_bytes";
+    let clipboard = "monitor.limits.payload.clipboard_kib";
+    let total = fitted_total(&format!("{release} = 500000000\n{clipboard} = 65536\n"));
+    let expected = LEAST - 67_108_864 + 500_000_000 + 2392 * (65_536 - 1024);
+    assert_eq!(total, (expected, release.to_owned()));
 }
 
 fn change(text: &str, path: &str, change: Change) -> Result<String, String> {

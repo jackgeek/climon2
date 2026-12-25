@@ -7,7 +7,10 @@ keeps them in. The scenarios are
 **Status: the web monitor reads, saves and sends them
 ([#1345](https://github.com/jackgeek/climon2/issues/1345)). The page acts on
 `sidebar`, `sidebar_width` and `drawers_hidden`
-([#1341](https://github.com/jackgeek/climon2/issues/1341)), and shows
+([#1341](https://github.com/jackgeek/climon2/issues/1341)), and on
+`font_size_wide` and `font_size_phone`
+([#1349](https://github.com/jackgeek/climon2/issues/1349)). Of `key_row` it
+uses only whether the two font buttons are in it. It shows
 `key_mode`. Each of the others arrives with the part of the page it belongs
 to.**
 
@@ -44,7 +47,7 @@ is the one list of these fields. The table below is generated from it.
 |---|---|---|---|
 | `version` | A whole number, at least 1 | The file counts as missing | A write, which raises it to 1, this release's version, and never lowers it |
 | `key_mode` | `"direct"` or `"prefixed"` | The setting `tui.keys.mode` | The key mode commands |
-| `sidebar` | `"expanded"` or `"collapsed"` or `"closed"` | `"expanded"` | Expanding, collapsing and closing the sidebar |
+| `sidebar` | `"expanded"` or `"collapsed"` or `"closed"` | `"expanded"` | Expanding and collapsing the sidebar |
 | `sidebar_width` | A whole number, 1 to 65535 | 250 | Dragging the sidebar's edge |
 | `annotations_height` | A whole number, 1 to 65535 | 240 | Dragging the annotations drawer's top edge |
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" |
@@ -61,7 +64,9 @@ is the one list of these fields. The table below is generated from it.
 <!-- End of the generated table. -->
 
 - `sidebar` is the list of sessions beside the session in the wide layout.
-  Collapsed, it shows one circle for each session.
+  Collapsed, it shows one circle for each session. Closed, it does not show
+  until the user opens it. The page does not choose `"closed"` any more, and
+  keeps one that was saved.
 - `sidebar_width` and `annotations_height` are in CSS pixels. The page keeps
   each within its layout's limits whenever it draws, so a value that fits one
   window is not lost in a smaller one.

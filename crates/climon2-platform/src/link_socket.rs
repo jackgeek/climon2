@@ -271,6 +271,12 @@ impl LinkListener {
         self.0
     }
 
+    /// The listener that `socket` is: one that is bound and listens
+    /// already, as it stands.
+    pub(crate) fn of_socket(socket: TcpListener) -> Self {
+        Self(socket)
+    }
+
     /// Whether `socket`, a socket this process was handed, is a bound,
     /// listening TCP socket. Nothing about it is changed.
     pub(crate) fn check_handed(socket: &TcpListener) -> io::Result<()> {

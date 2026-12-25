@@ -11,7 +11,7 @@ exchange, and [HTTP paths](http.md) the checks every request passes first.
 
 **Status: implemented
 ([#1362](https://github.com/jackgeek/climon2/issues/1362)) in the
-[web monitor](../../../../GLOSSARY.md#web-monitor). The page's side is not
+[web monitor](../../../../GLOSSARY.md#web-monitor), and in the page
 ([#1363](https://github.com/jackgeek/climon2/issues/1363)).**
 
 ## Request
@@ -94,6 +94,26 @@ A browser is paired only when all of this holds:
 - A body that is not this object, that gives a field twice, or whose `key`
   is not a point on the curve in that exact encoding, gets the 400 of
   [HTTP paths](http.md), and nothing of it is looked at.
+
+## What the page does
+
+The pairing page offers "Pair again with a passkey" in a browser that has
+passkeys, while no pairing is under way.
+
+- The page makes a new key, asks for its challenge, and asks the browser for
+  a passkey of the host name of the address it was loaded from. It names no
+  passkey: the device offers those it holds for that host name.
+- A passkey is made for a host name, and the web monitor accepts it only at
+  the address it was added at. So at another address of the same web monitor
+  the device offers no passkey of this one, or one that is `refused`:
+  `localhost` and each public address need a passkey of their own, added at
+  that address.
+- On `paired` the page keeps the new key in place of any that the browser
+  kept, opens the socket and signs in. On `full` and on `refused` it says
+  so, discards the key and takes a pairing code again. When the browser
+  returns no passkey, nothing is sent to this path.
+- An answer that is lost leaves the key for the next try: the passkey may
+  have paired it, and is then answered `paired` again.
 
 ## Example
 

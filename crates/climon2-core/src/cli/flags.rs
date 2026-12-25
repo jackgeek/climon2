@@ -73,6 +73,11 @@ pub const JSON: Flag = Flag {
     repeatable: false,
     help: "Print JSON instead of a table",
 };
+/// `web status`'s and `web list`'s `--json`.
+pub const WEB_JSON: Flag = Flag {
+    help: "Print one line of JSON instead of text",
+    ..JSON
+};
 pub const DEFAULTS: Flag = Flag {
     long: "--defaults",
     short: 'd',

@@ -12,6 +12,9 @@ export const PHONE = { width: 390, height: 760 };
 /** What an on-screen keyboard takes of it. */
 export const KEYBOARD = 300;
 
+/** What the page asks of a browser to know a touch device by. */
+const TOUCH = "(pointer: coarse) and (hover: none)";
+
 /** Where a finger is, in CSS pixels. */
 export type Point = { x: number; y: number };
 
@@ -35,21 +38,41 @@ export class Touch {
     return new Touch(page, await page.context().newCDPSession(page));
   }
 
-  /** Has the browser say that a finger is what the device is used by first, or a mouse again. */
+  /**
+   * Has the browser say that a finger is what the device is used by first, or
+   * a mouse again, and waits until the page was told. About once in ten
+   * thousand times Chromium answers a question with the new device and never
+   * tells the page of the change. The device is then changed back and set
+   * again, of which the page hears once.
+   */
   async primary(touch: boolean): Promise<void> {
+    const told = await this.page.evaluateHandle((query) => {
+      const device = matchMedia(query);
+      const told = { touch: device.matches };
+      device.addEventListener("change", ({ matches }) => {
+        told.touch = matches;
+      });
+      return told;
+    }, TOUCH);
+    await this.simulates(touch);
+    while ((await told.evaluate(({ touch }) => touch)) !== touch) {
+      await this.simulates(!touch);
+      await this.simulates(touch);
+    }
+  }
+
+  /** Sets what the browser says, and waits until it answers so and has drawn a frame since. */
+  private async simulates(touch: boolean): Promise<void> {
     const { width, height } = windowOf(this.page);
+    const screen = { width, height, deviceScaleFactor: 1, mobile: touch };
     if (touch) {
-      const screen = { width, height, deviceScaleFactor: 1, mobile: true };
       await this.session.send("Emulation.setDeviceMetricsOverride", screen);
     }
     await this.session.send("Emulation.setTouchEmulationEnabled", { enabled: touch });
     if (!touch) {
-      const screen = { width, height, deviceScaleFactor: 1, mobile: false };
       await this.session.send("Emulation.setDeviceMetricsOverride", screen);
     }
-    await expect
-      .poll(() => this.page.evaluate(() => matchMedia("(pointer: coarse) and (hover: none)").matches))
-      .toBe(touch);
+    await expect.poll(() => this.page.evaluate((query) => matchMedia(query).matches, TOUCH)).toBe(touch);
     await noticed(this.page);
   }
 

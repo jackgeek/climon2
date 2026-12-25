@@ -13,7 +13,8 @@
 //! then the request names each field its `result` may hold, and a
 //! `result` holds no other. One whose answer comes later is taken by
 //! [`Requests::awaits`], and one that goes on over several messages by
-//! [`Requests::begins`]. No `result` is made anywhere else. What a request
+//! [`Requests::begins`]. One that gives more than one message holds goes on
+//! ([`Requests::goes_on`]) until [`Requests::finished`]. No `result` is made anywhere else. What a request
 //! does is its own module's to say.
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -58,7 +59,7 @@ pub(crate) type Answer = Result<(), Refusal>;
 
 /// A field that the `result` of one request has besides those of every
 /// `result`, which the request's page names: its name and its value.
-type Field = (&'static str, Value);
+pub(crate) type Field = (&'static str, Value);
 
 /// The requests of one web view so far.
 #[derive(Debug, Default)]
@@ -150,6 +151,23 @@ impl Requests {
     pub(crate) fn settles(&mut self, answer: &Answer) {
         let id = self.awaited.take();
         self.result = id.map(|id| result(id, answer, Vec::new()));
+    }
+
+    /// The request whose answer was awaited goes on: it is answered by
+    /// [`Self::finished`] once what it gives has all gone. Other requests
+    /// may come meanwhile.
+    pub(crate) fn goes_on(&mut self) {
+        self.awaited = None;
+    }
+
+    /// The `result` of the request `id`, which went on
+    /// ([`Self::goes_on`]) and `came` to this: to one field of its own when
+    /// it was done.
+    pub(crate) fn finished(id: u64, came: Result<Field, Refusal>) -> String {
+        match came {
+            Ok(field) => result(id, &Ok(()), vec![field]),
+            Err(refusal) => result(id, &Err(refusal), Vec::new()),
+        }
     }
 
     /// Whether a `result` is still to be said.

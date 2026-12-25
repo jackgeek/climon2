@@ -16,7 +16,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{blanket::web::session_text, give_up};
+use climon2_test_term::{blanket::web::session_text, browser_signin::GREETING, give_up};
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
@@ -289,24 +289,13 @@ fn wann_05_saves_from_two_web_views_reach_both_and_the_last_wins() {
     // told of a change by anything but `sessions` and its own results.
     assert_eq!(first.selection["view"], "placeholder");
     assert_eq!(second.selection["view"], "live");
-    let known = [
-        "setup",
-        "monitor",
-        "sessions",
-        "selection",
-        "preferences",
-        "pairing",
-        "browsers",
-        "show",
-        "result",
-        "pong",
-        "ping",
-    ];
+    let known =
+        |kind: &str| GREETING.contains(&kind) || ["show", "result", "pong", "ping"].contains(&kind);
     for page in [&first, &second] {
         for text in &page.texts {
             let message: Value = serde_json::from_str(text).unwrap();
             let kind = message["type"].as_str().unwrap();
-            assert!(known.contains(&kind), "{kind}");
+            assert!(known(kind), "{kind}");
         }
     }
 

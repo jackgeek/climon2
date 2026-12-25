@@ -190,7 +190,7 @@ jobs:
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev shellcheck vim less
+        run: bash tools/apt-install.sh clang shellcheck vim less
       # What the page tests' WebKit needs and the runner lacks (#1334).
       - name: Install Linux packages
         if: runner.os == 'Linux'
@@ -216,6 +216,11 @@ jobs:
       - name: Check the pinned-key handshake's reference and frozen vectors
         if: runner.os == 'Linux'
         run: python3 -I crates/climon2-link/tests/vectors/handshake_reference.py
+      # The coordinator's scripts run only on Linux. Each test puts a fake
+      # `gh` first on PATH, so none reaches GitHub (#2205).
+      - name: Test the merge loop's scripts
+        if: runner.os == 'Linux'
+        run: for test in tools/agents/tests/*-test.sh; do bash "$test" || exit 1; done
       # The whole workspace's tests on both legs: on macOS, the full suite a
       # push to main, a tag or a release runs (#1662), and a pull request that
       # changes a test file only macOS compiles (#2009).
@@ -228,12 +233,16 @@ jobs:
       # The web monitor's page in Chromium, Firefox and WebKit (#1334), here
       # because the tests above have just built the programs. Linux alone, as
       # the acceptance document says (docs/for-humans/behaviour/web-monitor/
-      # acceptance.md, "What runs where").
+      # acceptance.md, "What runs where"). WebKit's page process sometimes
+      # crashes as a test closes it, and a dump of its memory is nearly 7 GB:
+      # they filled the runner's disk, so none is made. The runner's handler of
+      # dumps takes no notice of a limit of 0, which Linux leaves to it. With a
+      # limit of 1 byte Linux itself does not call it (core(5)).
       - name: Test the web monitor's page in real browsers
         if: runner.os == 'Linux'
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo xtask page-tests
+        run: prlimit --core=1 cargo xtask page-tests
       # A daemon test whose readiness wait fails keeps its evidence there (#158).
       - name: Upload failed tests' evidence
         if: failure()
@@ -650,10 +659,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: dist-${{ env.PLATFORM }}
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev
       - name: Require the advertised architecture and install target slices
         run: |
           bash tools/runner-machine.sh
@@ -1101,7 +1106,7 @@ jobs:
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev vim less
+        run: bash tools/apt-install.sh vim less
       - uses: ./.github/actions/controlled-bash
         timeout-minutes: 15
       - name: Verify the exact downloaded artifact

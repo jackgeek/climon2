@@ -44,18 +44,26 @@ export function full(row: Row): string {
 }
 
 /** One text of a drawn row, and what it is of the session. */
-export type Cell = { kind: "name" | "title" | "machine" | "status"; text: string };
+export type Cell = { kind: "name" | "title" | "machine" | "status" | "error"; text: string };
 
-/** A session's row in the sidebar: two lines, whatever the session has. */
-export function lines(row: Row): Cell[][] {
+/** The title of a session under its name. An unnamed one is called by its title on the first line. */
+function under(row: Row): Cell {
+  return { kind: "title", text: row.name === null ? "" : titled(row) };
+}
+
+/**
+ * A session's row of two lines, whatever the session has. What is `wrong`
+ * with it, if it is told, stands in the place of its title, so that the row
+ * is as high as the others.
+ */
+export function lines(row: Row, wrong: string | null = null): Cell[][] {
   return [
     [
       { kind: "name", text: label(row) },
       { kind: "status", text: row.status },
     ],
     [
-      // An unnamed session is called by its title on the first line.
-      { kind: "title", text: row.name === null ? "" : titled(row) },
+      wrong === null ? under(row) : { kind: "error", text: wrong },
       { kind: "machine", text: row.machine ?? "" },
     ],
   ];
