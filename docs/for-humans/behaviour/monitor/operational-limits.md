@@ -277,7 +277,9 @@ Count owned allocation capacity, not only logical length: current/alternate
 screens, local history, auxiliary cell data, parser/assembly state, retained
 metadata and identities, requests, events, immutable deliveries,
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) staging and
-renderer/search/toast state. Ownership transfer moves accounting;
+renderer/search/toast state, the frozen screen [Snapshot mode](text-selection.md#snapshot-mode) holds and a
+[text selection](text-selection.md#copying)'s copy, at most 65,536 bytes,
+until it is written. Ownership transfer moves accounting;
 it does not duplicate it or let borrowed objects escape it. Copying does need
 capacity for both copies until the old allocation is released.
 All sub-budgets are included in the total, not added on top.
@@ -445,7 +447,9 @@ shortens history by the pressure policy above: a session's own history
 within its budget, then caches of sessions not connected, unselected ones
 least recently inspected first, the selected one last. It does not yet
 refuse a live model's growth for aggregate pressure before allocation, or
-charge renderer, search, toast and identity state to the total.
+charge renderer, search, toast and identity state to the total, nor the
+frozen screen of Snapshot mode, which is as large as the host's window, or a
+text selection's copy.
 
 ## Queues and transfers
 

@@ -10,31 +10,47 @@
 
 mod annotations;
 mod attention;
+mod backdrop;
+mod bells;
 mod bindings;
+mod buttons;
+mod characters;
+mod click_paste;
 mod clipboard;
 mod command_palette;
 mod commands;
 mod delete;
+mod dialog;
 mod drawer;
 mod failstop;
+mod field;
 mod frames;
 #[cfg(test)]
 #[path = "../tests/support/give_up.rs"]
 mod give_up;
+mod highlight;
 mod host;
 mod interface;
 mod keys;
 mod links;
 mod logging;
+mod mix;
 mod mouse;
 mod paint;
 mod pair;
 mod palette;
 mod preferences;
+mod press;
 mod queries;
+mod query;
 mod router;
 mod screen;
+mod scroll_bar;
+mod selection;
+mod snapshot;
 mod theme;
+mod tips;
+mod title;
 mod toast;
 
 use bindings::KeyBindings;
@@ -128,12 +144,18 @@ fn start() -> Result<u32, Error> {
         .dispatch(filter.as_deref())
         .map_err(|error| Error::from(error).logged(&log))?;
     let filter = filter.unwrap_or_else(|| DEFAULT_FILTER.to_owned());
+    let vscode = tips::in_vscode(
+        |name| std::env::var_os(name),
+        library::own_session().is_some(),
+    );
+    let tips = tips::Start::drawn(startup.config.tui().show_tips, vscode);
     let started = Started {
         startup,
         preferences,
         bindings,
         dispatch,
         filter,
+        tips,
     };
     let dispatch = started.dispatch.clone();
     logging::everywhere(&dispatch, || monitor(started))
@@ -147,13 +169,15 @@ const BEL: &[u8] = b"\x07";
 const DEFAULT_FILTER: &str = "info";
 
 /// A validated start, the saved preferences and key bindings file, where the monitor's threads
-/// log, and the log filter every client library is given.
+/// log, the log filter every client library is given, and what its tip
+/// depends on, unless tips are off.
 struct Started {
     startup: Startup,
     preferences: Preferences,
     bindings: saved::Opened,
     dispatch: tracing::Dispatch,
     filter: String,
+    tips: Option<tips::Start>,
 }
 
 /// Records how the monitor ended: the host terminal may be gone, so a failure
@@ -175,7 +199,7 @@ fn monitor(started: Started) -> io::Result<u32> {
 /// answers to its own queries, and releases the host before any diagnostic, all within `deadlines.final_host_ms` of the
 /// shutdown's end (#118). A monitor that started told the host its
 /// attention state, so the host hears the root clear once released (#114),
-/// even after a failure.
+/// even after a failure, and every host gets its title back (#1504).
 fn owned(started: Started) -> io::Result<u32> {
     let lanes = started.startup.config.settings().limits.lanes();
     let final_host = Duration::from_millis(lanes.final_host_ms.into());
@@ -185,7 +209,7 @@ fn owned(started: Started) -> io::Result<u32> {
     let colours = queries::colours_wanted(started.startup.config.tui(), no_color.as_deref());
     let (mut host, size) = Host::enter(&queries::queries(colours))?;
     let interface = Interface::start(size, started);
-    let reported = interface.is_ok();
+    let farewell = farewell(&interface);
     let (served, verdict, output) = match interface {
         Ok(interface) => interface.serve(&mut host),
         Err(error) => (Err(error), Verdict::Clean, Output::default()),
@@ -196,19 +220,23 @@ fn owned(started: Started) -> io::Result<u32> {
     let clock = interface::interface_clock();
     let watchdog = failstop::Watchdog::arm(final_host, clock, dispatch);
     let released = host.release(output);
-    let cleared = cleared(reported);
+    let cleared = host::write_host(&farewell);
     let status = served.and_then(|ending| released.and(cleared).map(|()| ending.status()));
     let status = judged(status, verdict, &log);
     watchdog.disarm();
     status
 }
 
-/// The root clear, once the host heard an attention report.
-fn cleared(reported: bool) -> io::Result<()> {
-    if reported {
-        return host::write_host(attention::CLEAR);
-    }
-    Ok(())
+/// What the released host hears last. An interface that `started` painted a
+/// first frame, so it told the host the attention state and its count: the
+/// root clear and the title without a count, which a host without a title
+/// stack keeps. Then, either way, the host's own title back.
+fn farewell<T, E>(started: &Result<T, E>) -> Vec<u8> {
+    let own = match started {
+        Ok(_) => [attention::CLEAR, &title::set(0)].concat(),
+        Err(_) => Vec::new(),
+    };
+    [&own, title::POP].concat()
 }
 
 /// The exit a shutdown's `verdict` leaves: an unconfirmed departure fails
@@ -259,6 +287,8 @@ struct Device {
     machines: Vec<(library::SessionAt, Option<String>, Option<String>)>,
     /// The annotations editor, while it is open (#861).
     editor: Option<annotations::Editor>,
+    /// Snapshot mode, while it is on (#1508).
+    snapshot: Option<snapshot::Snapshot>,
 }
 
 impl Device {
@@ -269,7 +299,7 @@ impl Device {
         let (machine, name) = found.map_or((None, None), |(_, machine, name)| {
             (machine.as_deref(), name.as_deref())
         });
-        let lines = toast::lines(toast, (machine, name));
+        let lines = self.screen.says(toast, (machine, name));
         self.screen.place(&lines)
     }
 
@@ -277,7 +307,8 @@ impl Device {
     /// command (#851): the modal element open, uppermost first. While the
     /// sessions drawer has the focus, small or large, session commands act
     /// on its highlighted row (KEY-05). The links dialog's relay is added
-    /// where the relays are known ([`Interface::now`]).
+    /// where the relays are known, and whether there is a text selection
+    /// where it is held ([`Interface::now`]). In Snapshot mode it says so.
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
@@ -291,21 +322,43 @@ impl Device {
             modal,
             drawer_focused,
             highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
-            relay: None,
             too_small: self.screen.rows() < EDITOR_HOST_ROWS,
+            snapshot: self.snapshot.is_some(),
+            ..Context::default()
         }
     }
 
-    /// The dialog open under any palette or confirmation, if any.
+    /// The dialog open under any palette or Delete confirmation, if any; the
+    /// key bindings screen's own confirmation is one like any other.
     fn dialog(&self) -> Option<Modal> {
-        if self.editor.is_some() {
+        if self.editing() {
             Some(Modal::AnnotationsEditor)
         } else if self.bindings.is_open() {
-            Some(Modal::KeyBindings)
+            Some([Modal::KeyBindings, Modal::Confirmation][usize::from(self.bindings.asking())])
         } else if self.links.is_open() {
             Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
         } else {
             self.drawer.is_large().then_some(Modal::SessionsList)
+        }
+    }
+
+    /// Whether the annotations editor holds the keys: only then is it modal
+    /// (annotations.md, "Focus").
+    fn editing(&self) -> bool {
+        let editor = self.editor.as_ref();
+        editor.is_some_and(|editor| editor.focused().is_some())
+    }
+
+    /// Whether a click on the backdrop closes the topmost dialog, or
+    /// cancels it if it is a confirmation (#1485): it does not close a
+    /// links form or a key being captured, and the annotations editor is
+    /// no dialog.
+    fn dismissible(&self) -> bool {
+        match self.context().modal {
+            Some(Modal::KeyBindings) => !self.bindings.capturing(),
+            Some(Modal::LinksDialog) => !self.links.typing(),
+            Some(Modal::Palette | Modal::SessionsList | Modal::Confirmation) => true,
+            Some(Modal::AnnotationsEditor | Modal::Pairing) | None => false,
         }
     }
 
@@ -329,11 +382,11 @@ impl Device {
     }
 
     /// Whether the palette, the large sessions drawer, the Delete
-    /// confirmation, the links dialog or the key bindings screen covers
-    /// the canvas.
+    /// confirmation, the links dialog, the key bindings screen or the
+    /// annotations editor holding the keys covers the canvas.
     fn covered(&self) -> bool {
         let covering = (self.drawer.is_large(), &self.links, &self.bindings);
-        let open = self.palette.is_open() || self.deleting.is_some() || self.editor.is_some();
+        let open = self.palette.is_open() || self.deleting.is_some() || self.editing();
         open || screen::covered(covering)
     }
 
@@ -365,6 +418,7 @@ impl Device {
                 self.drawer.dismissed(&id, &before, &after);
             }
             library::Event::Attention(_)
+            | library::Event::AttentionCount(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
             | library::Event::Annotations(..)
@@ -377,12 +431,14 @@ impl Device {
 }
 
 impl Consumer for Device {
-    /// The selected session is covered while the palette, the large
-    /// sessions drawer, the links dialog or the key bindings screen is
-    /// open; glanced at while the small sessions drawer beside it has the
-    /// focus (#857); and viewed otherwise.
+    /// The selected session is covered while the palette, the large sessions
+    /// drawer, the links dialog or the key bindings screen is open, while the
+    /// annotations editor holds the keys, and in Snapshot mode, whose frozen
+    /// frame is no view of it (#1508): it takes no input and is not viewed, so
+    /// attention still arrives for it. It is glanced at while the small
+    /// sessions drawer beside it has the focus (#857), and viewed otherwise.
     fn presence(&self) -> Presence {
-        if self.covered() {
+        if self.covered() || self.snapshot.is_some() {
             Presence::Covered
         } else if self.drawer.is_focused() {
             Presence::Glanced
@@ -407,8 +463,11 @@ impl Consumer for Device {
         self.screen.desire()
     }
 
+    /// Whether `toast` has room now. In Snapshot mode none has: a new
+    /// toast waits in the library's queue until the mode ends
+    /// (toasts.md, "Behind dialogs and in Snapshot mode").
     fn fits(&self, toast: &Toast) -> bool {
-        self.place(toast).is_some()
+        self.snapshot.is_none() && self.place(toast).is_some()
     }
 
     /// The canvas takes the host cells of its geometry in the session's
@@ -434,7 +493,7 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Choose(Choice::Delete(_))
     // The copy command (#476).
     | library::Action::Choose(Choice::Copy)
-    // The take-control key on the non-controller placeholder.
+    // The take-control key on the take control screen.
     | library::Action::Drive(Drive::TakeControl)
     // Keys typed while the selected session takes input.
     | library::Action::Drive(Drive::Input(_))
@@ -451,6 +510,8 @@ const _: fn(&library::Action) = |action| match action {
     // Bell on and off, the first-run toast and the notices shown while the
     // drawers are hidden (#859).
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
+    // A link toast (#1474).
+    | library::Action::Look(Look::Toast(library::Toasting::Link(..)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
     // Never asked for: this interface pairs and revokes nobody, so it has
@@ -476,7 +537,7 @@ const _: fn(&library::Action) = |action| match action {
 
 #[cfg(test)]
 mod tests {
-    use super::also;
+    use super::{also, farewell};
 
     /// EXT-03 (pure supplement, #118): a shutdown's failure is said after
     /// any earlier failure, such as a render failure, in one diagnostic.
@@ -488,5 +549,18 @@ mod tests {
             "injected draw failure; monitor shutdown unconfirmed: x"
         );
         assert_eq!(also(Ok(0), "why").to_string(), "why");
+    }
+
+    /// NOT-04 (pure supplement, #1504): the released host hears the root
+    /// clear, then the title without a count, then its own title back; one
+    /// whose interface never started, so that heard no report, only gets its
+    /// title back.
+    #[test]
+    fn not_04_the_released_host_hears_the_clear_and_gets_its_title_back() {
+        assert_eq!(
+            farewell(&Ok::<_, ()>(())),
+            b"\x1b]7501;state=clear\x1b\\\x1b]2;\xf0\x9f\x94\x97 climon2\x07\x1b[23;0t"
+        );
+        assert_eq!(farewell(&Err::<(), _>(())), b"\x1b[23;0t");
     }
 }

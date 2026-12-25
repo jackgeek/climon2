@@ -158,14 +158,14 @@ impl Monitor {
     }
 
     /// Taking control acquires the selected session while it shows the
-    /// non-controller placeholder; the monitor never takes control back by
+    /// take control screen; the monitor never takes control back by
     /// itself. A view that only reads the session holds it from then on, or
     /// is refused it ([`Monitor::show`]).
     pub(super) fn take_control(&mut self, holder: HolderId, consumer: &dyn Consumer) {
         let revoked = self.selected_for(holder).cloned().filter(|id| {
             self.registry
                 .kind(id)
-                .is_some_and(|kind| placeholder(kind, self.control(id)))
+                .is_some_and(|kind| take_control_screen(kind, self.control(id)))
         });
         if let Some(id) = revoked.filter(|id| self.show(holder, id)) {
             self.acquire(&id, consumer);
@@ -182,6 +182,7 @@ pub(super) mod tests {
     use crate::{Presence, toast::Toast};
     use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
     use climon2_embed::load;
+    use climon2_test_home::{TempHome, temp_home};
 
     pub(in crate::monitor) const AT: SystemTime = SystemTime::UNIX_EPOCH;
     pub(in crate::monitor) const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
@@ -256,8 +257,8 @@ pub(super) mod tests {
     }
 
     /// A monitor that is never stepped, in a home of its own.
-    pub(in crate::monitor) fn monitor() -> (tempfile::TempDir, Monitor) {
-        let directory = tempfile::tempdir().unwrap();
+    pub(in crate::monitor) fn monitor() -> (TempHome, Monitor) {
+        let directory = temp_home();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let executables = home.join("executables");
         std::fs::create_dir_all(&executables).unwrap();

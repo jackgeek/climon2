@@ -276,16 +276,16 @@ history was dropped to stay under `scrollback.max_rows`.
 
 **Several clients** can attach to one session. One of them, the
 **controller**, sends input and sets the session's size. The others show this
-placeholder and get no session output:
+**take control screen** and get no session output:
 
 ```text
 This session is being viewed elsewhere.
-Press Ctrl+T to take control
+Press T to take control
 ```
 
-Press the take-control key (Ctrl+T) in a placeholder to take control. Other
-keys typed in a placeholder are thrown away, and the escape prefix still
-detaches. When you are in control, Ctrl+T goes to your command as usual.
+Press the take-control key (`T` by default) on the take control screen to take
+control. Other keys typed there are thrown away, and the escape prefix still
+detaches. When you are in control, that key goes to your command as usual.
 
 The latest attach or takeover always wins, with no prompt. When the controller
 leaves, control goes back to the client that had it most recently and is still
@@ -413,6 +413,11 @@ CREATED, VERSION, STATE, CLIENTS, NAME, COMMAND and ARGS.
 - CLIENTS counts attached clients, or shows `-` when unknown.
 - NAME is the session's [name](#naming-a-session), or `-` when it has none or
   does not report it.
+
+`c2 list` asks each session for its state and waits up to two seconds for the
+answer. On a very busy machine a running session can miss that limit. It is
+then left out of the list, but nothing happens to it: run `c2 list` again to
+see it.
 
 A monitor can watch a session without attaching to it (a **passive**
 connection). That does not count as attaching. It never adds to CLIENTS or

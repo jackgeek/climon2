@@ -5,7 +5,7 @@
 
 use crate::{
     cell::{Cell, Cursor},
-    input::{Host, Mouse},
+    input::{Click, Host, Mouse, MouseButton, MouseModifiers},
     signals::{HostSignal, Signals},
 };
 use alacritty_terminal::{
@@ -104,6 +104,9 @@ pub struct Options {
     /// Whether the host reports Alt-sends-Escape (mode 1036) reset, as
     /// xterm does in a UTF-8 locale, where it reports the mode unknown.
     pub alt_sends_escape_reset: bool,
+    /// Whether the host keeps a title stack: without one, it ignores
+    /// `CSI 22 t` and `CSI 23 t`, as some real terminals do.
+    pub title_stack: bool,
     /// Native scrollback rows kept by the host.
     pub history: usize,
     /// How many of the latest output bytes the terminal keeps for
@@ -119,6 +122,7 @@ impl Default for Options {
             colours: &[],
             kitty: false,
             alt_sends_escape_reset: false,
+            title_stack: true,
             history: 10_000,
             recent: RECENT_BYTES,
         }
@@ -192,6 +196,7 @@ pub(crate) struct Screen {
     replies: bool,
     colours: &'static [(usize, [u8; 3])],
     alt_reset: bool,
+    title_stack: bool,
     title: Option<String>,
     /// Queries and clipboard operations the host was asked to perform.
     requests: Vec<String>,
@@ -231,6 +236,15 @@ impl Screen {
         (0..grid.columns())
             .map(|col| Cell::of(&grid[Line(line)][Column(col)]))
             .collect()
+    }
+
+    /// The window title: the emulator's, which keeps a title stack, or the
+    /// last one set for a host without a stack.
+    fn title(&self) -> Option<String> {
+        if self.title_stack {
+            return self.title.clone();
+        }
+        self.signals.last_title()
     }
 
     /// Native scrollback rows, oldest first, without trailing blanks.
@@ -359,6 +373,7 @@ pub(crate) fn new_screen(
             replies: options.replies,
             colours: options.colours,
             alt_reset: options.alt_sends_escape_reset,
+            title_stack: options.title_stack,
             title: None,
             requests: Vec::new(),
             signals: Signals::default(),
@@ -463,7 +478,35 @@ impl Terminal {
     /// real terminal does only with SGR encoding (`CSI ? 1006 h`) and a
     /// tracking mode that reports the action on.
     pub fn mouse(&mut self, action: Mouse, row: usize, column: usize) -> io::Result<()> {
-        self.inject(|host| host.mouse(action, row, column))
+        self.mouse_with(action, MouseModifiers::NONE, row, column)
+    }
+
+    /// [`Terminal::mouse`] with `modifiers` held, which add to the report's
+    /// `Cb` (Shift 4, Alt 8).
+    pub fn mouse_with(
+        &mut self,
+        action: Mouse,
+        modifiers: MouseModifiers,
+        row: usize,
+        column: usize,
+    ) -> io::Result<()> {
+        self.inject(|host| host.mouse(action, modifiers, row, column))
+    }
+
+    /// Clicks `button` once, twice or three times at the visible-screen cell
+    /// (`row`, `column`) with `modifiers` held, sending every press and
+    /// release report of the click in one write: the program reads a double
+    /// or triple click whole, so what it makes of one never depends on real
+    /// time between presses. Refused as [`Terminal::mouse`] refuses a press.
+    pub fn click(
+        &mut self,
+        button: MouseButton,
+        click: Click,
+        modifiers: MouseModifiers,
+        row: usize,
+        column: usize,
+    ) -> io::Result<()> {
+        self.inject(|host| host.click(button, click, modifiers, row, column))
     }
 
     /// Pastes `text` unchanged between `CSI 200 ~` and `CSI 201 ~`, as a real
@@ -534,8 +577,10 @@ impl Terminal {
     }
 
     /// The host's window title; `None` before any title or after a reset.
+    /// A host without a title stack ([`Options::title_stack`]) knows only
+    /// OSC 2 titles, and keeps the last.
     pub fn title(&self) -> Option<String> {
-        self.screen.0.lock().expect("screen lock").title.clone()
+        self.screen.0.lock().expect("screen lock").title()
     }
 
     pub fn modes(&self) -> Modes {
@@ -552,8 +597,8 @@ impl Terminal {
         self.screen.0.lock().expect("screen lock").requests.clone()
     }
 
-    /// Every OSC 7501 report and bell the host received, in the order its parser
-    /// acted on them.
+    /// Every OSC 7501 report, OSC 2 title, title-stack push and pop, and bell
+    /// the host received, in the order its parser acted on them.
     pub fn host_signals(&self) -> Vec<HostSignal> {
         self.screen
             .0

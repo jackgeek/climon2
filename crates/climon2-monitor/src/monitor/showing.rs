@@ -115,6 +115,7 @@ pub(super) mod tests {
     };
     use climon2_core::protocol::TerminalSize;
     use climon2_embed::instance::Declined;
+    use climon2_test_home::TempHome;
     use std::cell::Cell;
 
     pub(in crate::monitor) const SMALL: TerminalSize = TerminalSize { cols: 40, rows: 10 };
@@ -179,7 +180,7 @@ pub(super) mod tests {
         pub(in crate::monitor) monitor: Monitor,
         pub(in crate::monitor) holders: [HolderId; 2],
         pub(in crate::monitor) views: Views,
-        _home: tempfile::TempDir,
+        _home: TempHome,
     }
 
     /// Several views, by the holder each is.
@@ -464,7 +465,10 @@ pub(super) mod tests {
         let rows = two.monitor.rows();
         let session = two.monitor.session_for(two.holders[0], &rows).unwrap();
         assert_eq!(session.error, None);
-        assert!(matches!(session.canvas, crate::Canvas::Placeholder(_)));
+        assert!(matches!(
+            session.canvas,
+            crate::Canvas::TakeControlScreen(_)
+        ));
         two.asked();
 
         two.returns(0, &alpha);

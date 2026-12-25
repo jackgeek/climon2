@@ -952,7 +952,7 @@ jobs:
       - name: Test the suites with a branch only a test build takes
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --test upgrade_windows --no-fail-fast
+        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test look_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --test upgrade_windows --no-fail-fast
       - *test-evidence
       - *collect-crash-evidence
       - *crash-evidence

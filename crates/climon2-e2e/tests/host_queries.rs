@@ -12,13 +12,13 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Options, Terminal, give_up};
+use climon2_test_term::{HostSignal, Options, Terminal, give_up};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
 use std::{fs, path::Path, process::Stdio};
-use support::{Package, assert_released, outer_with, scripted_to};
+use support::{NO_TIPS, Package, assert_released, outer_with, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -73,7 +73,7 @@ fn configure(package: &Package, config: &str) {
     ]
     .map(|name| format!("{name} = 60000"))
     .join("\n");
-    let config = format!("{config}\n[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}{config}\n[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 
@@ -303,6 +303,9 @@ fn left_by(package: &Package, options: Options, exit: Exit) -> Vec<u8> {
     };
     if matches!(exit, Exit::Panic) {
         terminal.wait_for_text("OUTER-DONE=101").unwrap();
+        // The unwinding host also puts the title back (#1504).
+        let last = terminal.host_signals().pop();
+        assert_eq!(last, Some(HostSignal::TitlePop(b"\x1b[23;0t".to_vec())));
         return terminal.received();
     }
     assert_released(package, &mut terminal, status);
@@ -428,6 +431,38 @@ fn trm_07_without_primary_device_attributes_the_wait_ends_after_one_second() {
     finish(&package);
 }
 
+/// TRM-07 (Monitor, #1469): with animations off and the drawer tint set to
+/// a colour, the monitor still asks the host for its colours, all of them
+/// before the kitty, Alt and primary device attributes queries; with
+/// `tui.color` `"never"` it asks only those three.
+#[test]
+fn trm_07_the_colour_queries_go_whenever_colour_is_on() {
+    let colours: Vec<u8> = (0..16)
+        .flat_map(|index| format!("\x1b]4;{index};?\x1b\\").into_bytes())
+        .chain(b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\".iter().copied())
+        .collect();
+    let rest = b"\x1b[?u\x1b[?1036$p\x1b[c";
+    for (color, asked) in [("auto", true), ("never", false)] {
+        let package = Package::new();
+        let tui = format!(
+            "tui.animations = false\ntui.color = \"{color}\"\n\
+             [tui.theme.drawer]\nbackground = \"red\"\n"
+        );
+        configure(&package, &tui);
+        recording(&package);
+        let mut terminal = monitor(&package, "", Options::default());
+        controlling(&terminal);
+        let written = terminal.received();
+        let all = [colours.clone(), rest.to_vec()].concat();
+        assert_eq!(count(&written, &all), usize::from(asked), "{color:?}");
+        assert_eq!(count(&written, b"\x1b]4;"), 16 * usize::from(asked));
+        assert_eq!(count(&written, rest), 1, "{color:?}");
+        terminal.send("\x1dx").unwrap();
+        assert_released(&package, &mut terminal, 0);
+        finish(&package);
+    }
+}
+
 /// KEY-03 (Monitor; #857 for the drawer): with `Ctrl+[` as the prefix, on a
 /// legacy host a bare Escape is the prefix and can neither close the
 /// session list nor take the focus from the small sessions drawer; on a
@@ -436,20 +471,21 @@ fn trm_07_without_primary_device_attributes_the_wait_ends_after_one_second() {
 #[test]
 fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     let package = Package::new();
-    configure(&package, "[client]\nescape_prefix = \"Ctrl+[\"\n");
+    let prefix = "[client]\nescape_prefix = \"Ctrl+[\"\n";
+    configure(&package, prefix);
     recording(&package);
     let list = |screen: &str| support::drawer::large(screen).is_some();
-    let links = |screen: &str| screen.contains("No relays are remembered.");
+    let links = |screen: &str| screen.contains("A relay is a program on another machine");
 
     let mut legacy = monitor(&package, "", Options::default());
     controlling(&legacy);
     // Ctrl+S opens the small sessions drawer with the focus in it (#857).
     // Escape is the prefix and leaves the focus there, so the next Ctrl+S
-    // closes the drawer rather than focusing it again.
+    // collapses the drawer rather than focusing it again.
     legacy.send("\x13").unwrap();
     shows(&legacy, "the sessions drawer", drawer);
     legacy.send("\x1bqyyy\x13").unwrap();
-    shows(&legacy, "the sessions drawer closed", closed);
+    shows(&legacy, "the sessions drawer collapsed", collapsed);
     legacy.send("\x07").unwrap();
     shows(&legacy, "the session list", list);
     // Escape and q are the prefix and a key bound to nothing, which the
@@ -457,13 +493,15 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     legacy.send("\x1bqzzz").unwrap();
     shows(&legacy, "the list searched", |screen| {
         let large = support::drawer::large(screen);
-        large.is_some_and(|large| large.rows.iter().all(|(_, row)| !row.contains("Alpha")))
+        large.is_some_and(|large| large.rows.iter().all(|row| !row.label.contains("Alpha")))
     });
     legacy.send("\x1bx").unwrap();
     assert_released(&package, &mut legacy, 0);
     let got = fs::read(package.isolation.home().join("got")).unwrap_or_default();
     assert!(got.is_empty(), "{got:?}");
 
+    // The drawer, saved collapsed, starts closed again.
+    configure(&package, prefix);
     let mut kitty = monitor(&package, "", kitty_host());
     controlling(&kitty);
     logged(&package, "host queries answered kitty=true");
@@ -471,18 +509,18 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     shows(&kitty, "the session list", list);
     kitty.send("\x1b[27u").unwrap();
     shows(&kitty, "the session list closed", |screen| !list(screen));
-    kitty.send("\x1b[91;5ul").unwrap();
+    kitty.send("\x1b[108;5u").unwrap();
     shows(&kitty, "the links dialog", links);
     kitty.send("\x1b[27u").unwrap();
     shows(&kitty, "the links dialog closed", |screen| !links(screen));
     // On a kitty host Escape gives the session the focus back, so the
-    // next Ctrl+S focuses the drawer again and the one after closes it.
+    // next Ctrl+S focuses the drawer again and the one after collapses it.
     kitty.send("\x1b[115;5u").unwrap();
     shows(&kitty, "the sessions drawer", drawer);
     kitty.send("\x1b[27u\x1b[115;5u").unwrap();
     shows(&kitty, "the sessions drawer refocused", drawer);
     kitty.send("\x1b[115;5u").unwrap();
-    shows(&kitty, "the sessions drawer closed", closed);
+    shows(&kitty, "the sessions drawer collapsed", collapsed);
     kitty.send("\x1b[91;5ux").unwrap();
     assert_released(&package, &mut kitty, 0);
     finish(&package);
@@ -497,15 +535,14 @@ fn drawer(screen: &str) -> bool {
         .is_some_and(|row| !row.starts_with("RAW") && row.trim_start().contains("RAW"))
 }
 
-/// Whether the session's first row starts at the host's first column.
-fn closed(screen: &str) -> bool {
-    screen
-        .lines()
-        .nth(1)
-        .is_some_and(|row| row.starts_with("RAW"))
+/// Whether the session's first row starts beside the collapsed drawer,
+/// five columns wide.
+fn collapsed(screen: &str) -> bool {
+    let row = screen.lines().nth(1).unwrap_or_default();
+    row.chars().skip(5).take(3).eq("RAW".chars())
 }
 
-/// KEY-08 (Monitor, #854): the key bindings screen's header says whether
+/// KEY-08 (Monitor, #854): the key bindings screen's title says whether
 /// the host's keys are enhanced: Legacy keys on a host that answers no
 /// `CSI ? u`, Enhanced keys on a kitty host.
 #[test]
@@ -516,7 +553,7 @@ fn key_08_the_key_bindings_screen_says_whether_keys_are_enhanced() {
 
     let mut legacy = monitor(&package, "", Options::default());
     controlling(&legacy);
-    legacy.send("\x1d?").unwrap();
+    legacy.send("\x02").unwrap();
     shows(&legacy, "Legacy keys", |screen| {
         screen.contains("Legacy keys")
     });
@@ -531,7 +568,7 @@ fn key_08_the_key_bindings_screen_says_whether_keys_are_enhanced() {
     let mut kitty = monitor(&package, "", kitty_host());
     controlling(&kitty);
     logged(&package, "host queries answered kitty=true");
-    kitty.send("\x1b[93;5u?").unwrap();
+    kitty.send("\x1b[98;5u").unwrap();
     shows(&kitty, "Enhanced keys", |screen| {
         screen.contains("Enhanced keys")
     });

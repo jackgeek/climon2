@@ -1,9 +1,14 @@
-//! The links dialog's forms (#474, items 6 to 13): pairing, naming a relay
-//! just paired with, editing a relay's name and address, and the forget
-//! confirmation. Each takes keys and says what to ask the monitor for; a
-//! form whose change is under way stays open until the monitor says what
-//! it came to.
-use super::{Field, Press};
+//! The links dialog's forms (#474, items 6 to 13; #1486): pairing, naming a
+//! relay just paired with, editing a relay's name and address, and the
+//! forget confirmation. Each ends in [buttons](crate::buttons), takes keys
+//! and clicks and says what to ask the monitor for; a form whose change is
+//! under way stays open until the monitor says what it came to.
+use super::Field;
+use crate::{
+    buttons::{Button, Foot},
+    press::{Press, press},
+    router::Routed,
+};
 use climon2_monitor::{Change, Linking, Paired, Pin, PublicKey, RelayView};
 
 /// Why a PIN was not taken: as `c2 monitor pair` says it, before anything
@@ -11,6 +16,8 @@ use climon2_monitor::{Change, Linking, Paired, Pin, PublicKey, RelayView};
 pub(crate) const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 /// Why a pairing with no address was not started.
 pub(crate) const NO_ADDRESS: &str = "type the address that reaches the relay";
+
+const CANCEL: Button = Button::new("Cancel");
 
 /// The form open over the table.
 #[derive(Debug, PartialEq, Eq)]
@@ -21,20 +28,118 @@ pub(crate) enum Form {
     Forget(Forgetting),
 }
 
-/// What a key leaves of a form, and what it asks the monitor for.
+/// What input leaves of a form, and what it asks the monitor for.
 type Step = (Option<Form>, Option<Linking>);
 
 impl Form {
-    /// A key in the form.
-    pub(crate) fn press(self, press: Press<'_>) -> Step {
-        match self {
-            Self::Pair(pairing) => pairing.press(press),
-            Self::Naming(naming) => naming.press(press),
-            Self::Edit(editing) => editing.press(press),
-            Self::Forget(forgetting) => {
-                let (form, asked) = forgetting.press(press);
-                (form.map(Self::Forget), asked)
+    /// Input for the form. While the pairing it asked for runs, input
+    /// waits; Escape cancels otherwise.
+    pub(crate) fn input(mut self, input: &Routed) -> Step {
+        if matches!(&self, Self::Pair(pairing) if pairing.pairing) {
+            return (Some(self), None);
+        }
+        match press(input) {
+            Some(Press::Cancel) => (None, None),
+            Some(press) => self.key(press),
+            None => {
+                let button = self.foot_mut().input(input);
+                self.pressed(button)
             }
+        }
+    }
+
+    /// A key: it moves the focus, presses the focused button, or is the
+    /// focused field's, where Enter does what the last button does.
+    fn key(mut self, press: Press<'_>) -> Step {
+        let walked = self.walked(press);
+        let button = self.foot_mut().press(walked);
+        if button.is_some() {
+            return self.pressed(button);
+        }
+        if press == Press::Enter {
+            return self.submit();
+        }
+        if let Some(field) = self.focused() {
+            type_in(field, press);
+        }
+        (Some(self), None)
+    }
+
+    /// In a form with fields Up and Down walk as Shift+Tab and Tab do.
+    fn walked<'a>(&self, press: Press<'a>) -> Press<'a> {
+        match (self, press) {
+            (Self::Forget(_), press) => press,
+            (_, Press::Up) => Press::BackTab,
+            (_, Press::Down) => Press::Tab,
+            (_, press) => press,
+        }
+    }
+
+    /// `button` was pressed, if any was: the last does what the form is
+    /// for, and one before it cancels.
+    fn pressed(self, button: Option<usize>) -> Step {
+        match button {
+            Some(button) if self.foot().confirms(button) => self.submit(),
+            Some(_) => (None, None),
+            None => (Some(self), None),
+        }
+    }
+
+    /// Does what the form is for.
+    fn submit(self) -> Step {
+        match self {
+            Self::Pair(pairing) => pairing.submit(),
+            Self::Naming(naming) => naming.submit(),
+            Self::Edit(editing) => editing.submit(),
+            Self::Forget(forgetting) => {
+                let asked = Linking::Relay(forgetting.relay, Change::Forget);
+                (None, Some(asked))
+            }
+        }
+    }
+
+    pub(crate) fn foot(&self) -> &Foot {
+        match self {
+            Self::Pair(pairing) => &pairing.foot,
+            Self::Naming(naming) => &naming.foot,
+            Self::Edit(editing) => &editing.foot,
+            Self::Forget(forgetting) => &forgetting.foot,
+        }
+    }
+
+    fn foot_mut(&mut self) -> &mut Foot {
+        match self {
+            Self::Pair(pairing) => &mut pairing.foot,
+            Self::Naming(naming) => &mut naming.foot,
+            Self::Edit(editing) => &mut editing.foot,
+            Self::Forget(forgetting) => &mut forgetting.foot,
+        }
+    }
+
+    /// The buttons it ends in (links-dialog.md, "Forms").
+    pub(crate) fn buttons(&self) -> Vec<Button> {
+        match self {
+            Self::Pair(_) => vec![CANCEL, Button::new("Pair")],
+            Self::Naming(_) => vec![Button::new("Keep name")],
+            Self::Edit(_) => vec![CANCEL, Button::new("Save")],
+            Self::Forget(_) => vec![CANCEL, Button::danger("Forget")],
+        }
+    }
+
+    /// The field with the focus, unless a button has it.
+    fn focused(&mut self) -> Option<&mut Field> {
+        let at = self.foot().field();
+        let mut fields = self.fields().into_iter();
+        fields.nth(at?)
+    }
+
+    /// Its fields, in Tab's order.
+    fn fields(&mut self) -> Vec<&mut Field> {
+        match self {
+            Self::Pair(pairing) => pairing.fields(),
+            Self::Naming(naming) => vec![&mut naming.name],
+            Self::Edit(editing) => vec![&mut editing.name, &mut editing.address],
+            Self::Forget(_) => Vec::new(),
         }
     }
 
@@ -65,11 +170,14 @@ impl Form {
 /// Typing in `field`: Backspace and text edit it at its cursor, which
 /// Left, Right, Home and End move; nothing else does.
 fn type_in(field: &mut Field, press: Press<'_>) {
-    if let Press::Text(text) = press {
-        return field.typed(text);
-    }
-    if let Some((_, edit)) = EDITS.iter().find(|(each, _)| *each == press) {
-        edit(field);
+    match press {
+        Press::Text(text) => field.typed(text),
+        Press::Space => field.typed(b" "),
+        press => {
+            if let Some((_, edit)) = EDITS.iter().find(|(each, _)| *each == press) {
+                edit(field);
+            }
+        }
     }
 }
 
@@ -85,22 +193,6 @@ const EDITS: [(Press<'static>, Edit); 5] = [
     (Press::End, Field::end),
 ];
 
-/// Where the forget confirmation's focus is after `press`, from whether
-/// Forget had it: Tab and Shift+Tab move it either way, Right to Forget
-/// and Left back.
-fn focused(press: Press<'_>, confirming: bool) -> bool {
-    match press {
-        Press::Tab | Press::BackTab => !confirming,
-        Press::Left | Press::Right => press == Press::Right,
-        _ => confirming,
-    }
-}
-
-/// Whether `press` moves the focus between two fields.
-fn moves(press: Press<'_>) -> bool {
-    matches!(press, Press::Tab | Press::BackTab | Press::Up | Press::Down)
-}
-
 /// The pairing form: the address and the PIN, or only the PIN to pair
 /// again with a remembered relay at its address (#474, items 6, 7 and 10).
 #[derive(Debug, PartialEq, Eq)]
@@ -109,8 +201,7 @@ pub(crate) struct Pairing {
     pub(crate) again: Option<String>,
     pub(crate) address: Field,
     pub(crate) pin: Field,
-    /// The PIN field has the focus.
-    pub(crate) on_pin: bool,
+    pub(crate) foot: Foot,
     pub(crate) error: Option<String>,
     /// The pairing it asked for runs.
     pub(crate) pairing: bool,
@@ -123,7 +214,7 @@ impl Pairing {
             again: None,
             address: Field::default(),
             pin: Field::masked(),
-            on_pin: false,
+            foot: Foot::new(2, 2),
             error: None,
             pairing: false,
         }
@@ -135,49 +226,19 @@ impl Pairing {
         Self {
             again: Some(relay.name.clone()),
             address: Field::holding(&relay.address),
-            on_pin: true,
+            foot: Foot::new(1, 2),
             ..Self::new()
         }
     }
 
-    /// A key: while the pairing it asked for runs, keys wait.
-    fn press(self, press: Press<'_>) -> Step {
-        if self.pairing {
-            return (Some(Form::Pair(self)), None);
-        }
-        self.typed(press)
+    /// Its fields: pairing again has no address to type.
+    fn fields(&mut self) -> Vec<&mut Field> {
+        let known = usize::from(self.again.is_some());
+        let fields = [&mut self.address, &mut self.pin];
+        fields.into_iter().skip(known).collect()
     }
 
-    fn typed(mut self, press: Press<'_>) -> Step {
-        match press {
-            Press::Cancel => (None, None),
-            Press::Enter => self.submit(),
-            press => {
-                self.keyed(press);
-                (Some(Form::Pair(self)), None)
-            }
-        }
-    }
-
-    /// A key that moves the focus, which pairing again keeps on the PIN,
-    /// or edits the field that has it.
-    fn keyed(&mut self, press: Press<'_>) {
-        if moves(press) {
-            self.on_pin = self.again.is_some() || !self.on_pin;
-        } else {
-            type_in(self.focused(), press);
-        }
-    }
-
-    fn focused(&mut self) -> &mut Field {
-        if self.on_pin {
-            &mut self.pin
-        } else {
-            &mut self.address
-        }
-    }
-
-    /// Enter: pairs, once the PIN is 8 digits and there is an address;
+    /// Pairs, once the PIN is 8 digits and there is an address;
     /// otherwise says which is wrong, and dials nothing.
     fn submit(mut self) -> Step {
         let address = self.address.text().trim().to_owned();
@@ -195,12 +256,13 @@ impl Pairing {
 
 /// Naming a relay just paired with (#474, items 8 and 9): its suggested
 /// name and fingerprint, to compare with the relay's screen, and a name
-/// field filled with the suggested name. Enter keeps the name typed, and
+/// field filled with the suggested name. Keep name keeps the name typed, and
 /// Escape the one it is remembered by.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Naming {
     pub(crate) paired: Paired,
     pub(crate) name: Field,
+    pub(crate) foot: Foot,
     pub(crate) error: Option<String>,
 }
 
@@ -209,20 +271,12 @@ impl Naming {
         Self {
             name: Field::holding(&paired.suggested),
             paired: paired.clone(),
+            foot: Foot::new(1, 1),
             error: None,
         }
     }
 
-    fn press(mut self, press: Press<'_>) -> Step {
-        match press {
-            Press::Cancel => return (None, None),
-            Press::Enter => return self.submit(),
-            press => type_in(&mut self.name, press),
-        }
-        (Some(Form::Naming(self)), None)
-    }
-
-    /// Enter: the name it is remembered by is kept; another is asked for.
+    /// The name it is remembered by is kept; another is asked for.
     fn submit(self) -> Step {
         let name = self.name.text().trim().to_owned();
         if name == self.paired.name {
@@ -250,8 +304,7 @@ pub(crate) struct Editing {
     pub(crate) address: Field,
     /// The name and the address the form opened with.
     opened: (String, String),
-    /// The address field has the focus.
-    pub(crate) on_address: bool,
+    pub(crate) foot: Foot,
     pub(crate) error: Option<String>,
 }
 
@@ -262,40 +315,12 @@ impl Editing {
             name: Field::holding(&relay.name),
             address: Field::holding(&relay.address),
             opened: (relay.name.clone(), relay.address.clone()),
-            on_address: false,
+            foot: Foot::new(2, 2),
             error: None,
         }
     }
 
-    fn press(mut self, press: Press<'_>) -> Step {
-        match press {
-            Press::Cancel => (None, None),
-            Press::Enter => self.submit(),
-            press => {
-                self.keyed(press);
-                (Some(Form::Edit(self)), None)
-            }
-        }
-    }
-
-    /// A key that moves the focus, or edits the field that has it.
-    fn keyed(&mut self, press: Press<'_>) {
-        if moves(press) {
-            self.on_address = !self.on_address;
-        } else {
-            type_in(self.focused(), press);
-        }
-    }
-
-    fn focused(&mut self) -> &mut Field {
-        if self.on_address {
-            &mut self.address
-        } else {
-            &mut self.name
-        }
-    }
-
-    /// Enter: each field its user changed is asked for, and no other; a
+    /// Saves: each field its user changed is asked for, and no other; a
     /// form with nothing changed closes, asking for nothing.
     fn submit(self) -> Step {
         let name = changed(&self.name, &self.opened.0);
@@ -314,14 +339,12 @@ fn changed(field: &Field, opened: &str) -> Option<String> {
 }
 
 /// The forget confirmation (#474, item 13): Cancel first with the focus,
-/// then Forget. Tab, Left and Right move the focus, Enter activates it and
-/// Escape cancels.
+/// then Forget.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Forgetting {
     pub(crate) relay: PublicKey,
     pub(crate) name: String,
-    /// Forget has the focus; Cancel has it at first.
-    pub(crate) confirming: bool,
+    pub(crate) foot: Foot,
 }
 
 impl Forgetting {
@@ -329,22 +352,7 @@ impl Forgetting {
         Self {
             relay: relay.relay,
             name: relay.name.clone(),
-            confirming: false,
-        }
-    }
-
-    fn press(mut self, press: Press<'_>) -> (Option<Self>, Option<Linking>) {
-        match press {
-            Press::Cancel => (None, None),
-            Press::Enter => (
-                None,
-                self.confirming
-                    .then_some(Linking::Relay(self.relay, Change::Forget)),
-            ),
-            press => {
-                self.confirming = focused(press, self.confirming);
-                (Some(self), None)
-            }
+            foot: Foot::new(0, 2),
         }
     }
 }
@@ -353,6 +361,12 @@ impl Forgetting {
 mod tests {
     use super::super::tests::*;
     use crate::paint::HostCursor;
+
+    /// The line of the field `label` holding `text`, on a host of 100
+    /// columns.
+    fn field(label: &str, text: &str) -> String {
+        format!("{label:8}[ {text:76} ]")
+    }
 
     /// The terminal's cursor just after `text`, drawn in `lines`.
     fn cursor_after(lines: &[String], text: &str) -> HostCursor {
@@ -391,11 +405,12 @@ mod tests {
             Press::Right,
             Press::Up,
             Press::Enter,
+            Press::Space,
         ];
         for press in presses {
             super::type_in(&mut field, press);
         }
-        assert_eq!((field.text(), field.cursor()), ("<bo>", 4));
+        assert_eq!((field.text(), field.cursor()), ("<bo> ", 5));
     }
 
     /// PAIR-01, PAIR-04 and PAIR-09 for the dialog (#474, items 6, 7 and
@@ -454,7 +469,7 @@ mod tests {
             ),
             "{form:?}"
         );
-        assert!(form.contains(&"PIN     •••••••••".to_owned()), "{form:?}");
+        assert!(form.contains(&field("PIN", "•••••••••")), "{form:?}");
         assert!(!lines.concat().contains("1234"), "the PIN is never drawn");
         dialog.input(&ESCAPE, &listed);
         assert_eq!(dialog.form, None);
@@ -477,25 +492,16 @@ mod tests {
         for line in [
             "Paired. Suggested name: buildbox.".to_owned(),
             format!("Its key fingerprint is {print}:"),
-            "Name    buildbox".to_owned(),
-            "Enter Keep this name  Esc Keep buildbox-2".to_owned(),
+            field("Name", "buildbox"),
+            "[ Keep name ]".to_owned(),
         ] {
             assert!(form.contains(&line), "{line:?} in {form:?}");
         }
         assert_eq!(
             painted(&dialog, &listed, 100, 30).1.cursor,
-            Some(cursor_after(&lines, "Name    buildbox")),
+            Some(cursor_after(&lines, "Name    [ buildbox")),
             "the name has the focus"
         );
-        let rename = |name: &str| {
-            Linking::Relay(
-                paired(false).relay,
-                Change::Edit {
-                    name: Some(name.to_owned()),
-                    address: None,
-                },
-            )
-        };
         assert_eq!(
             inputs(&mut dialog, &[enter()], &listed),
             [rename("buildbox")]
@@ -538,8 +544,7 @@ mod tests {
         let mut dialog = opened();
         let listed = relays();
         dialog.pair(Some(&listed[2]));
-        let mut keys = vec![key(b"\t")];
-        keys.extend(typed("8765-4321"));
+        let mut keys = typed("8765-4321");
         keys.push(enter());
         let asked = inputs(&mut dialog, &keys, &listed);
         let again = Linking::Pair {
@@ -554,10 +559,7 @@ mod tests {
             "{form:?}"
         );
         assert!(form.contains(&"Pairing with the relay at 10.0.0.3:7222...".to_owned()));
-        assert!(
-            form.contains(&"Enter Pair  Esc Cancel".to_owned()),
-            "{form:?}"
-        );
+        assert!(form.contains(&"[ Cancel ] [ Pair ]".to_owned()), "{form:?}");
         dialog.heard(&LinkNews::Paired(paired(true)));
         assert_eq!(dialog.form, None);
         assert_eq!(dialog.said, Some(paired(true).to_string()));
@@ -593,12 +595,12 @@ mod tests {
         let (lines, _) = rendered(&dialog, &listed, 100, 30);
         let form = in_form(&lines, "Edit the relay");
         for line in [
-            "Name    yak2!",
-            "Address 10.0.0.2:7223",
-            "another relay is already named yak2!",
-            "Enter Save  Tab Next field  Esc Cancel",
+            field("Name", "yak2!"),
+            field("Address", "10.0.0.2:7223"),
+            "another relay is already named yak2!".to_owned(),
+            "[ Cancel ] [ Save ]".to_owned(),
         ] {
-            assert!(form.contains(&line.to_owned()), "{line:?} in {form:?}");
+            assert!(form.contains(&line), "{line:?} in {form:?}");
         }
         dialog.heard(&LinkNews::Changed);
         assert_eq!(dialog.form, None);
@@ -644,9 +646,10 @@ mod tests {
         assert_eq!(edit(&typed_back), (Vec::new(), false));
     }
 
-    /// DLG-02 (#474, item 13): Del asks to forget the highlighted relay,
-    /// Cancel focused, saying what forgetting does; Tab, Left and Right move
-    /// the focus, Enter acts on it and Escape cancels.
+    /// DLG-02 and LNK-05 (pure supplement; #474, item 13; #1486): Del asks
+    /// to forget the highlighted relay, Cancel focused, saying what
+    /// forgetting does; Tab, Shift+Tab, Left and Right move the focus,
+    /// Enter and Space press the focused button and Escape cancels.
     #[test]
     fn dlg_02_forget_asks_first_with_cancel_focused() {
         let mut dialog = opened();
@@ -661,23 +664,33 @@ mod tests {
             "Forget buildbox?",
             "Its link closes now if one is up, its sessions leave the list,",
             "and linking with it again needs a new PIN.",
-            "[ Cancel ]  [ Forget ]",
+            "[ Cancel ] [ Forget ]",
         ] {
             assert!(form.contains(&line.to_owned()), "{line:?} in {form:?}");
         }
         assert!(reversed.ends_with("[ Cancel ]"), "{reversed}");
-        for focused in ["[ Forget ]", "[ Cancel ]"] {
-            assert!(inputs(&mut dialog, &[key(b"\t")], &listed).is_empty());
-            let (_, reversed) = rendered(&dialog, &listed, 100, 30);
-            assert!(reversed.ends_with(focused), "Tab to {focused}: {reversed}");
+        for tab in [&b"\t"[..], b"\x1b[Z"] {
+            for focused in ["[ Forget ]", "[ Cancel ]"] {
+                assert!(inputs(&mut dialog, &[key(tab)], &listed).is_empty());
+                let (_, reversed) = rendered(&dialog, &listed, 100, 30);
+                assert!(reversed.ends_with(focused), "Tab to {focused}: {reversed}");
+            }
         }
-        let moves = [RIGHT, LEFT, RIGHT, RIGHT, key(b"z")];
+        assert!(inputs(&mut dialog, &[key(b" ")], &listed).is_empty());
+        assert_eq!(dialog.form, None, "Space on Cancel");
+        dialog.forget(&listed[0]);
+        assert!(inputs(&mut dialog, &[DOWN], &listed).is_empty());
+        assert!(focus(&dialog).0.ends_with("[ Cancel ]"), "Down is no move");
+        let moves = [RIGHT, LEFT, DOWN, UP, DOWN, RIGHT, RIGHT, UP, key(b"z")];
         assert!(inputs(&mut dialog, &moves, &listed).is_empty());
         let (_, reversed) = rendered(&dialog, &listed, 100, 30);
         assert!(reversed.ends_with("[ Forget ]"), "{reversed}");
-        let asked = inputs(&mut dialog, &[enter()], &listed);
-        assert_eq!(asked, [Linking::Relay(listed[0].relay, Change::Forget)]);
-        assert_eq!(dialog.form, None);
+        for press in [enter(), key(b" ")] {
+            dialog.forget(&listed[0]);
+            let asked = inputs(&mut dialog, &[RIGHT, press], &listed);
+            assert_eq!(asked, [Linking::Relay(listed[0].relay, Change::Forget)]);
+            assert_eq!(dialog.form, None);
+        }
         dialog.forget(&listed[0]);
         dialog.input(&ESCAPE, &listed);
         assert_eq!(dialog.form, None);
@@ -687,5 +700,170 @@ mod tests {
             matches!(dialog.form, Some(Form::Forget(_))),
             "nothing to say"
         );
+    }
+
+    /// Draws the dialog and clicks where `text` starts.
+    fn click(dialog: &mut LinksDialog, text: &str) -> Option<Linking> {
+        let (lines, _) = rendered(dialog, &relays(), 100, 30);
+        let at = cursor_after(&lines, text);
+        click_at(dialog, (at.column - 1, at.row))
+    }
+
+    fn click_at(dialog: &mut LinksDialog, (column, row): (u16, u16)) -> Option<Linking> {
+        let mouse = Mouse {
+            code: 0,
+            column: column + 1,
+            row: row + 1,
+            released: false,
+        };
+        dialog.input(&Routed::Mouse(mouse), &relays())
+    }
+
+    /// Which button is focused in the form open in `dialog`, and whether a
+    /// field shows the cursor.
+    fn focus(dialog: &LinksDialog) -> (String, bool) {
+        let (buffer, shown) = painted(dialog, &relays(), 100, 30);
+        (drawn(&buffer).1, shown.cursor.is_some())
+    }
+
+    /// LNK-04 (pure supplement, #1486; links-dialog.md, "Forms"): Tab and
+    /// Shift+Tab walk a form's fields, then its buttons, and round; the
+    /// cursor shows only in a field. On a button nothing typed or pasted
+    /// changes a field; Space or Enter presses it, Cancel asking for
+    /// nothing and the last doing what Enter in a field does.
+    #[test]
+    fn lnk_04_tab_walks_a_forms_fields_then_its_buttons() {
+        let listed = relays();
+        let typing = || (String::new(), true);
+        let on = |button: &str| (button.to_owned(), false);
+        let (pair, save) = ("[ Pair ]", "[ Save ]");
+        let new = [typing(), typing(), on("[ Cancel ]"), on(pair)];
+        let again = [typing(), on("[ Cancel ]"), on(pair)];
+        let edit = [typing(), typing(), on("[ Cancel ]"), on(save)];
+        let name = [typing(), on("[ Keep name ]")];
+        type Opening<'a> = &'a dyn Fn(&mut LinksDialog);
+        let forms: [(Opening<'_>, &[(String, bool)]); 4] = [
+            (&|dialog| dialog.pair(None), &new),
+            (&|dialog| dialog.pair(Some(&listed[2])), &again),
+            (&|dialog| drop(dialog.edit(&listed[1])), &edit),
+            (
+                &|dialog| {
+                    dialog.pair(None);
+                    dialog.heard(&LinkNews::Paired(paired(false)));
+                },
+                &name,
+            ),
+        ];
+        for (open, stops) in forms {
+            for (on, back) in [(key(b"\t"), key(b"\x1b[Z")), (DOWN, UP)] {
+                let mut dialog = opened();
+                open(&mut dialog);
+                for stop in stops.iter().chain([&stops[0]]) {
+                    assert_eq!(&focus(&dialog), stop);
+                    dialog.input(&on, &listed);
+                }
+                dialog.input(&back, &listed);
+                for stop in [&stops[0]].into_iter().chain(stops.iter().rev()) {
+                    assert_eq!(&focus(&dialog), stop);
+                    dialog.input(&back, &listed);
+                }
+            }
+        }
+
+        let mut dialog = opened();
+        dialog.edit(&listed[1]);
+        let pasted = Routed::Paste(Pasted {
+            begin: Begin::Started,
+            bytes: b" ".to_vec(),
+            ends: true,
+        });
+        let keys = [
+            key(b"2"),
+            key(b"\x1b[Z"),
+            key(b"x"),
+            key(b"\x7f"),
+            pasted,
+            LEFT,
+            LEFT,
+            RIGHT,
+        ];
+        assert!(inputs(&mut dialog, &keys, &listed).is_empty());
+        assert_eq!(focus(&dialog), on(save));
+        for press in [enter(), key(b" ")] {
+            let asked = inputs(&mut dialog, &[press], &listed);
+            let name = Some("yak2".to_owned());
+            let change = Change::Edit {
+                name,
+                address: None,
+            };
+            assert_eq!(asked, [Linking::Relay(listed[1].relay, change)]);
+        }
+        for press in [enter(), key(b" ")] {
+            dialog.edit(&listed[1]);
+            let cancel = [key(b"2"), key(b"\x1b[Z"), LEFT, press];
+            assert!(inputs(&mut dialog, &cancel, &listed).is_empty());
+            assert_eq!(dialog.form, None);
+        }
+    }
+
+    /// LNK-06 (pure supplement, #1486): a click presses a form's or the
+    /// Forget confirmation's button wherever the focus is; beside one it
+    /// does nothing, and so it does while a pairing runs. What an earlier
+    /// form drew is no button of the next.
+    #[test]
+    fn lnk_06_a_click_presses_a_forms_button() {
+        let listed = relays();
+        let mut dialog = opened();
+        dialog.edit(&listed[1]);
+        dialog.input(&key(b"2"), &listed);
+        assert_eq!(click(&mut dialog, "Name "), None);
+        assert_eq!(click(&mut dialog, "[ Cancel ] "), None, "between the two");
+        assert!(dialog.form.is_some());
+        let change = Change::Edit {
+            name: Some("yak2".to_owned()),
+            address: None,
+        };
+        let asked = Some(Linking::Relay(listed[1].relay, change));
+        assert_eq!(click(&mut dialog, "[ Save"), asked);
+        assert_eq!(click(&mut dialog, "[ Cancel"), None);
+        assert_eq!(dialog.form, None);
+
+        dialog.forget(&listed[0]);
+        assert_eq!(click(&mut dialog, "[ Cancel"), None);
+        assert_eq!(dialog.form, None);
+        dialog.forget(&listed[0]);
+        let (lines, _) = rendered(&dialog, &listed, 100, 30);
+        let at = cursor_after(&lines, "[ Forget");
+        let forget = Some(Linking::Relay(listed[0].relay, Change::Forget));
+        assert_eq!(click(&mut dialog, "[ Forget"), forget);
+        // Asked again, it is no button until a frame has drawn it.
+        dialog.forget(&listed[0]);
+        assert_eq!(click_at(&mut dialog, (at.column - 1, at.row)), None);
+        assert!(dialog.form.is_some());
+        dialog.input(&ESCAPE, &listed);
+
+        dialog.pair(None);
+        let mut keys = typed("box:7222\t12345678");
+        assert!(inputs(&mut dialog, &keys, &listed).is_empty());
+        assert!(matches!(
+            click(&mut dialog, "[ Pair "),
+            Some(Linking::Pair { .. })
+        ));
+        assert!(dialog.pairing());
+        assert_eq!(click(&mut dialog, "[ Cancel"), None);
+        keys.push(key(b"\t"));
+        assert!(inputs(&mut dialog, &keys, &listed).is_empty());
+        assert!(dialog.pairing(), "input waits for the pairing");
+        dialog.heard(&LinkNews::Paired(paired(false)));
+        assert_eq!(click(&mut dialog, "[ Keep name"), Some(rename("buildbox")));
+    }
+
+    /// Asks for the relay just paired with to be named `name`.
+    fn rename(name: &str) -> Linking {
+        let change = Change::Edit {
+            name: Some(name.to_owned()),
+            address: None,
+        };
+        Linking::Relay(paired(false).relay, change)
     }
 }
