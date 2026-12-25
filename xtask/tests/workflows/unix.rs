@@ -73,6 +73,26 @@ fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
     );
 }
 
+/// The tests of the coordinator's scripts run on the Linux leg, all of them,
+/// with no token that could reach GitHub (#2205).
+#[test]
+fn linux_runs_every_test_of_the_merge_loops_scripts() {
+    let check = workflow("check.yml");
+    let lines = job(&check, "macos");
+    let step = lines
+        .iter()
+        .position(|line| line.trim() == "- name: Test the merge loop's scripts")
+        .expect("the step");
+    assert_eq!(
+        lines[step + 1..step + 3],
+        [
+            "        if: runner.os == 'Linux'",
+            "        run: for test in tools/agents/tests/*-test.sh; do bash \"$test\" || exit 1; done",
+        ]
+    );
+    assert!(!lines.iter().any(|line| line.contains("GH_TOKEN")));
+}
+
 #[test]
 fn each_unix_archive_needs_only_its_own_artifact() {
     let check = workflow("check.yml");

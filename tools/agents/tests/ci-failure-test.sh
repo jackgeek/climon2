@@ -18,7 +18,7 @@ query=${*: -1}
 answer() { if [ -e "$FIX/$1.json" ]; then jq -r "$query" "$FIX/$1.json"; else fix "$1"; fi; }
 case $args in
   "pr view"*"--json state "*) if [ -e "$FIX/merged" ]; then echo MERGED; else echo OPEN; fi ;;
-  "pr view"*"--json baseRefName "*) echo main ;;
+  "pr view"*"--json baseRefName "*) fix base || echo main ;;
   "pr view"*"--json headRefOid "*) fix head ;;
   "pr view"*"--json mergeable "*) fix mergeable || echo MERGEABLE ;;
   "pr view"*"--json headRefName "*) echo topic ;;
@@ -27,10 +27,13 @@ case $args in
   "pr list"*) ;;
   "pr merge"*) printf '%s\n' "$args" > "$FIX/merged" ;;
   "repo view"*) echo owner/repo ;;
+  "api -X GET repos/{owner}/{repo}/pulls -f state=all -f head=owner:topic "*)
+    [ -e "$FIX/pulls-unreadable" ] && exit 1
+    if [ -e "$FIX/pulls.json" ]; then answer pulls; fi ;;
   *"/pulls/1033") fix pull ;;
   *"/statuses?per_page=100") fix statuses ;;
   *"/pulls/"*"/files"*) fix files ;;
-  *"runs?head_sha="*) answer runs ;;
+  *"runs?head_sha="*) [ -e "$FIX/runs-unreadable" ] && exit 1; answer runs ;;
   *"/runs/"*"/jobs"*) [[ $args =~ runs/([0-9]+)/jobs ]] && fix "jobs-${BASH_REMATCH[1]}" ;;
   *"check-runs/"*"/annotations"*) [[ $args =~ check-runs/([0-9]+)/ ]] && fix "notes-${BASH_REMATCH[1]}" ;;
   *"actions/jobs/"*"/logs"*) [[ $args =~ jobs/([0-9]+)/logs ]] && fix "log-${BASH_REMATCH[1]}" ;;
@@ -252,7 +255,7 @@ quality_runs completed "$other" push '"web-monitor/line-2"' "$here_repo"
 cp "$d/fix/runs.json" "$d/fix/both.json"
 jq 'del(.workflow_runs[3])' "$d/fix/both.json" > "$d/fix/runs.json"
 run_script "$d"
-check "only another branch's Quality run: not started" "$((code != 3))" "exit $code"
+check "only another branch's Quality run: not started" "$((code != 5))" "exit $code"
 check "only another branch's Quality run: names what is missing" "$(grep -q 'no run of Quality for this head' <<< "$out"; echo $?)" "not named"
 cp "$d/fix/both.json" "$d/fix/runs.json"
 cp "$d/fix/pr.json" "$d/fix/readable.json"
@@ -281,7 +284,136 @@ check "a finished run whose jobs cannot be read is waited for" "$((code != 3))" 
 no_gate "$other"
 no_gate 51679038373
 run_script "$d"
-check "own runs of which none selected a gate are green" "$((code != 0))" "exit $code"
+check "a manual run that selected no gate is the answer" "$((code != 0))" "exit $code"
+rm -rf "$d"
+
+# #2205: runs that prove nothing. A pull request into a feature branch whose
+# Checks, Docs and Quality runs have all passed.
+into() { # <base> <head branch>
+  printf 'abc123\tOPEN\t2026-12-13T00:00:00Z\t%s\towner/repo:%s\n' "$1" "$2" > "$d/fix/pr"
+  own=owner/repo:$2
+}
+passed() {
+  d=$(setup)
+  into feature/web-monitor topic
+  printf '11\tcompleted\tsuccess\tPlatforms\n' > "$d/fix/jobs-1"
+  echo 'refs/remotes/pull/1033/merge' > "$d/fix/log-11"
+  printf '1\t1033\n' > "$d/coord/run-owners.tsv"
+  runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
+}
+first_line() { check "$1" "$([ "${out%%$'\n'*}" = "$2" ]; echo $?)" "another first line"; }
+
+# Pushed as a draft, then marked ready by hand: the push selected no gate.
+passed
+no_gate 3
+run_script "$d"
+check "a push that selected no gate is not green" "$((code != 5))" "exit $code"
+first_line "a push that selected no gate: Quality is missing" "#1033: CI not started, no run of Quality for this head"
+echo abc123 > "$d/fix/head"
+echo feature/web-monitor | tee "$d/fix/base" > "$d/coord/merge-bases.txt"
+out=$(FIX="$d/fix" CLIMON2_COORD_DIR="$d/coord" PATH="$d/bin:$PATH" "$here/../land.sh" --once 1033 2>&1)
+code=$?
+check "land.sh --once says so by its exit status" "$((code != 6))" "exit $code"
+check "land.sh --once names what is missing last" \
+  "$([ "${out##*$'\n'}" = "#1033: CI not started, no run of Quality for this head" ]; echo $?)" "another last line"
+check "land.sh --once does not merge it" "$([ ! -e "$d/fix/merged" ]; echo $?)" "merged"
+printf '#!/usr/bin/env bash\necho "$*" >> "$FIX/sleeps"\n' > "$d/bin/sleep"
+chmod +x "$d/bin/sleep"
+out=$(FIX="$d/fix" CLIMON2_COORD_DIR="$d/coord" PATH="$d/bin:$PATH" "$here/../land.sh" 1033 2>&1)
+code=$?
+check "land.sh by hand gives up on a run no one starts" "$((code != 1))" "exit $code"
+check "land.sh by hand looks ten times first" "$([ "$(grep -cx 60 "$d/fix/sleeps")" = 9 ]; echo $?)" "$(wc -l < "$d/fix/sleeps") waits"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality 4:workflow_dispatch:in_progress:Quality
+run_script "$d"
+check "the manual run started for it is waited for" "$((code != 3))" "exit $code"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality 4:workflow_dispatch:completed:Quality
+printf '41\tcompleted\tsuccess\tLinux CRAP and mutation / own hardware\n' > "$d/fix/jobs-4"
+run_script "$d"
+check "once that has passed, CI is green" "$((code != 0))" "exit $code"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
+printf '31\tcompleted\tfailure\tSelect the gates and the changed-source mutation base\n32\tcompleted\tskipped\tLinux CRAP and mutation / own hardware\n' > "$d/fix/jobs-3"
+echo '##[error]Mutation base is 101 main-line commits behind.' > "$d/fix/log-31"
+run_script "$d"
+check "a failed selection of gates is a failure" "$((code != 1))" "exit $code"
+no_gate 3
+printf '11\tcompleted\tfailure\tTests\n' > "$d/fix/jobs-1"
+run_script "$d"
+check "a real failure is reported before a missing run" "$((code != 1))" "exit $code"
+rm -rf "$d"
+
+# The TUI look feature's ticket branches select no gate on a push by design.
+passed
+no_gate 3
+into feature/tui-look tui-look/1460-drawers
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
+run_script "$d"
+check "a tui-look/* branch lands without a gate" "$((code != 0))" "exit $code"
+into main tui-look/1460-drawers
+run_script "$d"
+check "but not into main" "$((code != 5))" "exit $code"
+into main feature/tui-look
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
+run_script "$d"
+check "nor does the feature branch itself" "$((code != 5))" "exit $code"
+own=owner/repo:topic
+rm -rf "$d"
+
+# Just marked ready: GitHub lists only the draft's Checks run, all skipped.
+passed
+printf '11\tcompleted\tskipped\tPlatforms\n12\tcompleted\tskipped\tTests\n' > "$d/fix/jobs-1"
+run_script "$d"
+check "a draft's skipped Checks run is not green" "$((code != 5))" "exit $code"
+first_line "a draft's skipped Checks run: Checks is missing" "#1033: CI not started, no run of Checks for this head"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality 4:pull_request:queued:Checks
+run_script "$d"
+check "the ready one's run is waited for" "$((code != 3))" "exit $code"
+printf '41\tcompleted\tskipped\tTests\n42\tcompleted\tsuccess\tPlatforms\n' > "$d/fix/jobs-4"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality 4:pull_request:completed:Checks
+run_script "$d"
+check "and counts once it has passed" "$((code != 0))" "exit $code"
+rm -rf "$d"
+
+# Two pull requests from one branch, and a run whose log cannot be read.
+passed
+rm "$d/coord/run-owners.tsv" "$d/fix/log-11"
+beside() { # <number> <created_at> <closed_at, as JSON>
+  printf '[{"number":1033,"created_at":"2026-12-13T00:00:00Z","closed_at":null},{"number":%s,"created_at":"%s","closed_at":%s}]' "$@" > "$d/fix/pulls.json"
+}
+beside 1034 2026-12-13T00:30:00Z null
+run_script "$d"
+check "an unread run of a shared branch is not green" "$((code != 5))" "exit $code"
+check "an unread run of a shared branch is named" \
+  "$(grep -q 'cannot tell which pull request run 1 (Checks) is for' <<< "$out"; echo $?)" "not named"
+runs "$d" 1:pull_request:in_progress:Checks 2:push:completed:Docs 3:push:completed:Quality
+run_script "$d"
+check "one still running is waited for" "$((code != 3))" "exit $code"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality 4:pull_request:completed:Checks
+printf '41\tcompleted\tsuccess\tPlatforms\n' > "$d/fix/jobs-4"
+printf '4\t1033\n' > "$d/coord/run-owners.tsv"
+run_script "$d"
+check "a later run known to be its own settles it" "$((code != 0))" "exit $code"
+printf '1\t1033\n' > "$d/coord/run-owners.tsv"
+run_script "$d"
+check "an earlier one does not" "$((code != 5))" "exit $code"
+: > "$d/coord/run-owners.tsv"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
+beside 1034 2026-12-13T02:00:00Z null
+run_script "$d"
+check "a pull request opened after the run did not start it" "$((code != 0))" "exit $code"
+beside 1020 2026-12-12T00:00:00Z '"2026-12-12T23:00:00Z"'
+run_script "$d"
+check "nor did one closed before it" "$((code != 0))" "exit $code"
+beside 1020 2026-12-12T00:00:00Z '"2026-12-13T02:00:00Z"'
+run_script "$d"
+check "one closed since then may have" "$((code != 5))" "exit $code"
+rm "$d/fix/pulls.json"
+touch "$d/fix/pulls-unreadable"
+run_script "$d"
+check "pull requests that cannot be read leave it in doubt" "$((code != 5))" "exit $code"
+rm "$d/fix/pulls-unreadable"
+touch "$d/fix/runs-unreadable"
+run_script "$d"
+check "runs that cannot be read are waited for, not missing" "$((code != 3))" "exit $code"
 rm -rf "$d"
 
 if [ "$failures" -ne 0 ]; then echo "$failures failed"; exit 1; fi
