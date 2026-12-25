@@ -83,14 +83,20 @@ impl fmt::Display for Kind {
 
 /// How often the monitor has shown one of its tips (#2082): a whole number,
 /// which a write raises by one.
+const SHOWINGS: Kind = Kind::Integer {
+    min: 0,
+    max: u16::MAX as i64,
+};
+
+/// No tip has been shown yet.
+const NOT_SHOWN: FieldDefault = FieldDefault::Integer(0);
+
+/// The count of one tip's [showings](SHOWINGS).
 const fn tip(name: &'static str, changed_by: &'static str) -> Field {
     Field {
         name,
-        kind: Kind::Integer {
-            min: 0,
-            max: u16::MAX as i64,
-        },
-        default: FieldDefault::Integer(0),
+        kind: SHOWINGS,
+        default: NOT_SHOWN,
         changed_by,
     }
 }
