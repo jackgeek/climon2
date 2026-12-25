@@ -3,6 +3,7 @@
 
 mod command;
 mod delivery;
+mod final_flush;
 mod paste;
 mod pending;
 mod wire;
@@ -20,7 +21,7 @@ use crate::{
 };
 use climon2_core::{
     hello::{SessionState, advertise_revision1},
-    protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, PTY_DRAIN_CAP, TerminalSize},
+    protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, TerminalSize},
     title::default_title,
     wire::{
         Annotations, CommandResult, Counter, GrantReason, Notification, Progress, RevocationReason,
@@ -36,6 +37,7 @@ use climon2_platform::{
 use climon2_vt::{Geometry, Signal, Vt, VtConfig};
 use command::{Command, Read, classify};
 use delivery::{DISPLAY_CHUNK, Delivery, Out};
+use final_flush::FinalFlush;
 use paste::PasteTracker;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -83,7 +85,8 @@ struct Session<'a, C> {
     /// The initial attach window's end, on the turn clock (`moment`), so a
     /// `test-hooks` controllable clock moves it.
     initial_deadline: Duration,
-    finish_deadline: Option<Instant>,
+    /// Once the session finished.
+    final_flush: Option<FinalFlush>,
     socket_freshness: SocketFreshness,
     /// The turn clock, read once at the start of each turn: the status
     /// detector and the initial attach window go by it.
@@ -162,7 +165,7 @@ pub(crate) fn serve(
         paste: PasteTracker::default(),
         command: Command::Running,
         initial_deadline,
-        finish_deadline: None,
+        final_flush: None,
         socket_freshness: SocketFreshness::new(&options.socket, crate::timers::now()),
         clock,
         moment,
@@ -373,7 +376,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     /// The command is no longer running, or the session is finishing.
     fn ending(&self) -> bool {
-        !self.running() || self.finish_deadline.is_some()
+        !self.running() || self.final_flush.is_some()
     }
 
     /// Input on its way to the command; a restoration, a resize or a
@@ -638,6 +641,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.read_pty(now)?;
         self.observe_status();
         self.end_sync(now);
+        self.redraw()?;
         self.start_restorations(now);
         self.deliver(now);
         self.deliver_copies();
@@ -708,10 +712,20 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let Some(delivery) = self.deliveries.get_mut(&id) else {
             return;
         };
-        match delivery.live(&self.vt, live, queued) {
-            Ok(bytes) => self.commit_live(id, bytes),
-            Err(delivery::Overflow) => self.mark_lost(id),
-        }
+        let bytes = delivery.live(&self.vt, live, queued);
+        self.send_output(id, &bytes);
+    }
+
+    /// A controller that fell behind the command's output and has caught
+    /// up is restored again within its control period (ADR 0027).
+    fn redraw(&mut self) -> io::Result<()> {
+        let caught_up = self.controller.filter(|id| {
+            let delivery = self.deliveries.get(id);
+            delivery.is_some_and(|delivery| delivery.caught_up(self.queued(*id)))
+        });
+        caught_up.map_or(Ok(()), |id| {
+            self.react(|control| control.redraw(ConnectionId(id)))
+        })
     }
 
     fn end_sync(&mut self, now: Instant) {
@@ -770,8 +784,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     fn commit(&mut self, id: u64, out: Out) {
         match out {
-            Out::Prefix(bytes) => self.send_output(id, &bytes),
-            Out::Live(bytes) => self.commit_live(id, bytes),
+            Out::Prefix(bytes) | Out::Live(bytes) => self.send_output(id, &bytes),
             Out::RestoreEnd(authority) => self.restored(id, authority),
         }
     }
@@ -779,14 +792,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn restored(&mut self, id: u64, authority: Authority) {
         self.report_restored(id, authority);
         self.control.restored(ConnectionId(id), authority);
-    }
-
-    /// Committed live bytes beyond the live queue limit lose the attachment.
-    fn commit_live(&mut self, id: u64, bytes: Vec<u8>) {
-        if delivery::within_limit(self.queued(id) + bytes.len()).is_err() {
-            return self.mark_lost(id);
-        }
-        self.send_output(id, &bytes);
     }
 
     /// Queued output; a connection lost earlier in this tick has none and accepts nothing,
@@ -903,14 +908,14 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     /// The command's result, once its output drained and nothing it
     /// produced is still held back from a connection: no restoration is in
-    /// progress, with the live output behind it, and no synchronized update
+    /// progress, with the live output behind it, no connection that fell
+    /// behind is still to be restored, and no synchronized update
     /// holds a derived update or a grant's snapshot. Run after this pass's
     /// restorations started, so a grant still waiting is held by an update.
     /// Each hold ends within its own bounds: a restoration completes or its
     /// stalled reader is lost, and the update's latch expires.
     fn delivered(&self, now: Instant) -> Option<CommandResult> {
-        let held = self.vt.sync_pending(now) || self.deliveries.values().any(Delivery::restoring);
-        if held {
+        if self.vt.sync_pending(now) || self.withheld() {
             return None;
         }
         let drained = self.command.drained(now);
@@ -918,6 +923,16 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             crate::timers::kept("final drain", now);
         }
         drained
+    }
+
+    /// Whether output is still held back from a connection. Once the
+    /// session's termination is committed nothing restores one that fell
+    /// behind.
+    fn withheld(&self) -> bool {
+        let redraws = !self.control.terminating();
+        self.deliveries
+            .values()
+            .any(|delivery| delivery.restoring() || (redraws && delivery.behind()))
     }
 
     fn awaiting(&self) -> bool {
@@ -944,9 +959,31 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             .is_some_and(|id| !self.control.admits_input(ConnectionId(id)))
     }
 
+    /// Whether the session finished and its [`FinalFlush`] is over.
     fn finished(&mut self, now: Instant) -> bool {
-        let connections = &mut self.connections;
-        finished_at(self.finish_deadline, now, || all_closed(connections))
+        let Some(mut flush) = self.final_flush.take() else {
+            return false;
+        };
+        let over = flush.over(now, self.unsent(), self.close_drained());
+        self.final_flush = Some(flush);
+        if !over {
+            crate::timers::kept("final flush", now);
+        }
+        over
+    }
+
+    /// The bytes queued for every connection and not written yet.
+    fn unsent(&self) -> usize {
+        self.connections.values().map(Connection::unsent).sum()
+    }
+
+    /// Closes each connection that has all it was sent and can be closed
+    /// with nothing of it lost (#2224), however far behind another still is
+    /// (#2136): whether none is left.
+    fn close_drained(&mut self) -> bool {
+        self.connections
+            .retain(|_, connection| !(connection.available() && connection.may_close()));
+        self.connections.is_empty()
     }
 
     // Effects of the control state machine, dispatched a few at a time.
@@ -1123,8 +1160,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     fn finish(&mut self) {
-        self.finish_deadline
-            .get_or_insert_with(|| flush_deadline(crate::timers::now()));
+        let unsent = self.unsent();
+        self.final_flush
+            .get_or_insert_with(|| FinalFlush::new(crate::timers::now(), unsent));
     }
 
     fn admit(&mut self, id: u64) {
@@ -1261,27 +1299,6 @@ fn accepted(result: io::Result<SocketStream>) -> io::Result<Option<SocketStream>
     })
 }
 
-/// An ending session finishes at its drain deadline, with a client that stopped
-/// reading, or sooner once every connection has closed.
-fn finished_at(deadline: Option<Instant>, now: Instant, closed: impl FnOnce() -> bool) -> bool {
-    deadline.is_some_and(|deadline| super::passed(deadline, now) || closed())
-}
-
-/// Once every connection has drained, closes each that can be closed with nothing
-/// it was sent lost (#2224): whether none is left.
-fn all_closed(connections: &mut BTreeMap<u64, Connection>) -> bool {
-    if connections.values().all(Connection::available) {
-        connections.retain(|_, connection| !connection.may_close());
-    }
-    connections.is_empty()
-}
-
-/// Final flushing after the session finishes at `finishing` is bounded to one
-/// further second.
-fn flush_deadline(finishing: Instant) -> Instant {
-    finishing + PTY_DRAIN_CAP
-}
-
 /// Only a session still awaiting its initial attachment keeps an early command exit for
 /// that attachment, and only until its initial deadline, which `overdue` tells has
 /// passed: asked only of a session still `Starting`. A kept session is never
@@ -1292,7 +1309,7 @@ fn holds_exit(lifecycle: Lifecycle, overdue: impl FnOnce() -> bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{earliest, finished_at, flush_deadline, holds_exit};
+    use super::{earliest, holds_exit};
     use crate::control::Control;
     use climon2_core::{lifetime::Lifetime, protocol::TerminalSize};
     use std::time::Duration;
@@ -1331,28 +1348,5 @@ mod tests {
         let both = [Some(seconds(9)), Some(seconds(6))];
         assert_eq!(earliest(both, seconds(5)), seconds(1));
         assert_eq!(earliest(both, seconds(8)), Duration::ZERO, "past");
-    }
-
-    #[test]
-    fn an_ending_session_finishes_at_its_deadline_or_once_drained() {
-        let now = climon2_platform::clock::epoch();
-        let later = now + Duration::from_secs(1);
-        assert!(!finished_at(None, now, || true), "not ending");
-        assert!(!finished_at(Some(later), now, || false), "draining");
-        assert!(finished_at(Some(later), now, || true), "closed early");
-        assert!(finished_at(Some(now), now, || false), "deadline reached");
-    }
-
-    /// Final flushing is bounded to one further second after the session
-    /// finishes: a connection that has not closed keeps it up until then,
-    /// and no longer.
-    #[test]
-    fn final_flushing_lasts_one_further_second() {
-        let finishing = climon2_platform::clock::epoch();
-        let deadline = Some(flush_deadline(finishing));
-        let almost = finishing + Duration::from_millis(999);
-        assert!(!finished_at(deadline, almost, || false), "still flushing");
-        let second = finishing + Duration::from_secs(1);
-        assert!(finished_at(deadline, second, || false), "bound reached");
     }
 }

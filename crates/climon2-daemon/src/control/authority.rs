@@ -25,12 +25,17 @@ pub struct Authority {
 pub(super) struct Controlling {
     pub(super) authority: Authority,
     pub(super) phase: Phase,
+    /// While a redraw catches it up, the restoration it was ready under.
+    pub(super) open_since: Option<Restoration>,
 }
 
 impl Controlling {
     /// A request's authority must be current: an earlier period is stale, as
     /// is a superseded restoration of the current period. Then the
     /// restoration must be far enough along for what the request needs.
+    /// A redraw changes nothing the controller asked for, so until it is
+    /// ready again its requests go on under the restoration it was ready
+    /// under, or any since (ADR 0027).
     pub(super) fn authorize(
         self,
         requested: Authority,
@@ -38,6 +43,12 @@ impl Controlling {
     ) -> Result<Authorized, OperationalCode> {
         if requested.period != self.authority.period {
             return Err(OperationalCode::StalePeriod);
+        }
+        if self.redrawn(requested.restoration, needs) {
+            return Ok(Authorized {
+                authority: self.authority,
+                ready: true,
+            });
         }
         if requested.restoration != self.authority.restoration {
             return Err(OperationalCode::StaleRestoration);
@@ -49,6 +60,13 @@ impl Controlling {
             authority: self.authority,
             ready: self.phase == Phase::Ready,
         })
+    }
+
+    /// Whether a redraw leaves a request under `restoration` as it was.
+    /// Ready is for the current restoration alone.
+    fn redrawn(self, restoration: Restoration, needs: Needs) -> bool {
+        let since = self.open_since.filter(|_| needs != Needs::Restored);
+        since.is_some_and(|since| (since..=self.authority.restoration).contains(&restoration))
     }
 }
 

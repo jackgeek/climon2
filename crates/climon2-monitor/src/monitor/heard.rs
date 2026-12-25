@@ -147,9 +147,9 @@ impl Monitor {
 
     /// Control, display and every request's answer go to the session's
     /// terminal, a save's answer to its consumer too, a confirmed
-    /// Delete's end dismisses its row (#117), that the session's stream
-    /// fell behind goes to the take-back (#2139), and every other event
-    /// goes to [`Monitor::beside`].
+    /// Delete's end dismisses its row (#117), typed input a client left
+    /// unanswered is told to the consumer (#2114), and every other event goes
+    /// to [`Monitor::beside`].
     pub(super) fn report(
         &mut self,
         id: &SessionAt,
@@ -161,18 +161,35 @@ impl Monitor {
             ClientEvent::Presentation(presentation) => {
                 self.saved(id, &presentation);
                 self.pulled(id, &presentation);
+                self.unsettled(id, &presentation);
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
-            ClientEvent::FellBehind => self.holders.behind(id),
+            ClientEvent::Unanswered => self.unconfirmed(id),
             event => self.beside(id, event, now, consumer),
         }
     }
 
-    /// Whether the session had a controller goes to the take-back after a
-    /// reconnect (#505), a clipboard copy to the clipboard (#476), and
-    /// every other event to [`Monitor::client`].
-    pub(super) fn beside(
+    /// A clipboard copy goes to the clipboard (#476), annotations to their
+    /// row, and every other event to [`Monitor::returning`].
+    fn beside(
+        &mut self,
+        id: &SessionAt,
+        event: ClientEvent,
+        now: SystemTime,
+        consumer: &dyn Consumer,
+    ) {
+        match event {
+            ClientEvent::Copy(copy) => self.copied(id, copy),
+            ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
+            event => self.returning(id, event, now, consumer),
+        }
+    }
+
+    /// Whether the session had a controller after a reconnect (#505), and
+    /// that its stream fell behind (#2139), go to the take-back, and every
+    /// other event to [`Monitor::client`].
+    fn returning(
         &mut self,
         id: &SessionAt,
         event: ClientEvent,
@@ -181,8 +198,7 @@ impl Monitor {
     ) {
         match event {
             ClientEvent::Controlled(_) => self.holders.found(id),
-            ClientEvent::Copy(copy) => self.copied(id, copy),
-            ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
+            ClientEvent::FellBehind => self.holders.behind(id),
             event => self.client(id, event, now, consumer),
         }
     }
@@ -202,6 +218,7 @@ impl Monitor {
         let opened = self.opening(id, &event);
         if let Some(presentation) = ending(&event) {
             self.lost(id, &event);
+            self.unsettled(id, &presentation);
             self.present(id, presentation, consumer);
         }
         if let Some(news) = self.registry.client(id, event, now) {
@@ -209,6 +226,38 @@ impl Monitor {
         }
         if opened {
             self.reopened(id, consumer);
+        }
+    }
+
+    /// Tells the consumer of typed input that `presentation` leaves
+    /// unsettled (#2114): an answer that settles nothing, keys kept for a
+    /// restoration that the end of the client takes away, or the rest of a
+    /// paste under way, which a new restoration or that end cuts.
+    fn unsettled(&mut self, id: &SessionAt, presentation: &Presentation) {
+        let unsettled = match presentation {
+            Presentation::Begin(..) => self.holders.pasting(id),
+            Presentation::Ended => self.forsaken(id),
+            answer => unconfirmed::unsettled(answer),
+        };
+        if unsettled {
+            self.unconfirmed(id);
+        }
+    }
+
+    /// Whether the end of `id`'s client takes away keys kept for a
+    /// restoration, or the rest of a paste.
+    fn forsaken(&mut self, id: &SessionAt) -> bool {
+        self.terminal(id).forsakes_keys() || self.holders.pasting(id)
+    }
+
+    /// Input typed into `id` may not have arrived: its consumer hears so
+    /// once a step, however much of it there is, unless the command it was
+    /// for has ended.
+    fn unconfirmed(&mut self, id: &SessionAt) {
+        let event = Event::Unconfirmed(id.clone());
+        let over = self.control(id) == Control::Ended;
+        if !over && !self.events.contains(&event) {
+            self.events.push(event);
         }
     }
 
@@ -603,6 +652,31 @@ mod tests {
             opens(&mut monitor, 1);
             let again = monitor.control(&remote(1)) == Control::Acquiring;
             assert!(!again, "the next end did not fall behind");
+        }
+    }
+
+    /// #2114: input a session's client left unanswered is told once a step,
+    /// and not once the command it was for has ended.
+    #[test]
+    fn unanswered_input_is_told_once_unless_the_command_ended() {
+        for ended in [false, true] {
+            let home = temp_home();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            advertises(&mut monitor);
+            opens(&mut monitor, 1);
+            if ended {
+                let last = registry::Final {
+                    outcome: registry::Outcome::Exit(0),
+                    changed: None,
+                };
+                says(&mut monitor, 1, ClientEvent::Report(Report::Final(last)));
+            }
+            for _ in 0..2 {
+                says(&mut monitor, 1, ClientEvent::Unanswered);
+            }
+            let told = Event::Unconfirmed(remote(1));
+            let count = monitor.events.iter().filter(|event| **event == told);
+            assert_eq!(count.count(), usize::from(!ended));
         }
     }
 }

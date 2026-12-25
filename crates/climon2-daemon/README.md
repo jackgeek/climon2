@@ -155,12 +155,19 @@ Authenticated connections use core's typed protocol messages and connection
 states. Incremental nonblocking decoding enforces an absolute two-second hello
 deadline and bounded frames, and reads no further than the frame it is
 decoding. Up to 64 concurrent connections are admitted;
-a further connection is closed unanswered. Each connection's outgoing queue is
-capped at 16 MiB, each queued frame charging its allocation and its place in
-the queue until it is written whole. Restoration prefixes are produced incrementally, whenever less
-than 1 MiB is queued, while live output waits behind them; a controller whose
-pending live output plus queued bytes would exceed 16 MiB, or any connection
-that accepts none of its queued bytes for five seconds, is treated as lost. A
+a further connection is closed unanswered. Each connection's outgoing queue
+holds at most 16 MiB of records other than live output, each queued frame
+charging its allocation and its place in the queue until it is written whole.
+Restoration prefixes are produced incrementally, whenever less
+than 1 MiB is queued, while live output waits behind them. A controller whose
+waiting live output would exceed 16 MiB is behind
+([ADR 0027](../../docs/adr/0027-a-client-that-falls-behind-is-restored-not-dropped.md),
+`session/delivery.rs`): further output is skipped, and once less than 1 MiB
+is queued and it has confirmed its last restoration, it gets a replacement
+restoration in the same control period (`Control::redraw`). Its requests go
+on under the restoration it was ready under until it confirms the new one
+(`Controlling::open_since`). Any connection
+that accepts none of its queued bytes for five seconds is treated as lost. A
 controller that does not send `Ready` within 30 s plus one second per 4 MiB of
 restoration prefix is also lost. Probes remain serviceable throughout.
 
@@ -202,17 +209,18 @@ daemon's closes:
 | --- | --- |
 | After a Fatal error | Yes |
 | After a rejected first role, an accepted Leave or a standalone Kill's answer | Yes |
-| At the session's end | Yes, within the second of final flushing |
+| At the session's end | Yes, for a second after a client last took some output, and 30 seconds at most (the final flush) |
 | Traffic that never completed a hello | Yes, as one rule covers every close the daemon chose, though nothing was written to lose |
 | The client ended its side, or the transport failed | No wait: there is no more to come from the client |
 | A 65th connection, or a peer of another user | No: nothing was written |
-| A client that is lost: no progress for five seconds, a full output queue, no Ready in time, or an attachment that can never control again | No: no record says why, records still queued are dropped too, and the end of the stream is the whole message |
+| A client that is lost: no progress for five seconds, more than 16 MiB of records unread, no Ready in time, or an attachment that can never control or be restored again | No: no record says why, records still queued are dropped too, and the end of the stream is the whole message |
 | The daemon's own failure to go on | No: it ends at once, and nothing it could wait with is left |
 
 A client that keeps its end open, or keeps sending, holds a closing
 connection for five seconds after the daemon last wrote to it, on the turn
 clock, and is then lost (`Connection::stalled`); the session's end does not
-wait for that. Until then the connection counts toward the 64, serves no
+wait for that. A client that fell behind the session's output is not closed but
+restored (ADR 0027), so none of this holds it. Until then the connection counts toward the 64, serves no
 request and is given no session output, and what it sends is discarded 4 KiB
 at a time and never held. The daemon takes a turn every 2 ms meanwhile. A
 client that reads nothing within those five seconds can still lose the
@@ -286,7 +294,7 @@ and Set viewing and Acknowledge unless it selected `status-v1`, then
 `not_attached` on a registration. Acquire is `invalid_state` before any
 Open or on a standalone Kill's connection, which leave nothing to convert.
 Registrations share the
-connection cap, the 16 MiB queue and the five-second no-progress loss.
+connection cap, the 16 MiB bound on records and the five-second no-progress loss.
 
 A monitor Open may select `yield-v1` (ADR 0019, #1308); an interactive Open
 never does: optional there it is dropped, and required it rejects the Open
@@ -327,7 +335,8 @@ while a synchronized update is pending (`session/wire/yielding.rs`,
 `session/delivery.rs`).
 
 Every revision-1 connection shares these bounds (#90): it counts toward
-the 64 connections, and output that would take its queue past 16 MiB (each
+the 64 connections, and a record that would take what is queued besides live
+output past 16 MiB (each
 queued frame charges its allocation and its 32-byte place in the queue
 until it is written whole, so even empty frames are bounded), or a
 queue that accepts nothing for five seconds, loses it at once: its stream
@@ -485,7 +494,8 @@ the reap ends (end of output, `PTY_DRAIN_IDLE` 100 ms without output, or
 delivered the drained output, once nothing it produced is held back from a
 connection, and before the exit report waits for `Ready` or the initial
 attachment. Held back means a restoration in progress (its frames, then the
-live backlog behind it) or a pending synchronized update (which holds a
+live backlog behind it), a controller that is behind and not yet restored
+again, unless termination is committed, or a pending synchronized update (which holds a
 derived update and every grant's snapshot); each ends within its own bound,
 by completing or by the loss of a reader without progress for 5 s, and by
 the 150 ms latch (#203). A grant after Command final still replays the
@@ -562,13 +572,19 @@ exclusively from shared exact `waitpid`, never portable-pty waiting. After
 reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
 Metadata and the socket are then removed while connections stay open, the
 controller gets its release bytes, every attachment's control ends with
-Control revoked (`session_ending`), and final flushing is bounded
-to one further second. A connection is closed once that loses nothing it was
-sent (`SocketStream::may_close`): at once on Linux and macOS, and on Windows,
-which discards what a client had not read when a request of the client's meets
-the close, only after the client closed its end, within that same second
-(#2224). A receiver that
-never reads cannot be guaranteed delivery after this bound.
+Control revoked (`session_ending`), and the final flush
+(`src/session/final_flush.rs`) sends what is still queued. A connection is
+closed once everything queued for it is written and the close loses nothing of
+it (`SocketStream::may_close`): at once on Linux and macOS, and on Windows only
+after the client closed its end
+([#2224](https://github.com/jackgeek/climon2/issues/2224)). A client that is
+far behind holds up only its own close. The flush ends once every connection is
+closed, once no client took any of its output for one second, or after 30
+seconds, so a client that is far behind but goes on reading still gets the end
+of the output and the command's result
+([#2136](https://github.com/jackgeek/climon2/issues/2136)). A receiver that
+stops reading for that second, or needs longer than the 30, cannot be
+guaranteed delivery.
 
 The leave policy applies after succession: while another attachment remains,
 or a passive registration is promoted, the session continues; after an
@@ -700,10 +716,11 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | An early exit held until the session ends: the held result's Command final, exactly once, to connections opened before and after the exit, whether the initial-attachment deadline, a Kill or a later attachment's Ready ends it ([#259](https://github.com/jackgeek/climon2/issues/259)) | `the_initial_deadline_publishes_a_held_result_to_every_monitor_once`, `a_kill_during_the_hold_publishes_the_held_result_to_every_monitor_once`, `an_attachment_confirming_ready_publishes_a_held_result_to_every_connection_once` |
 | SIGTERM after the command exited ([#1253](https://github.com/jackgeek/climon2/issues/1253)): it ends a session held for its first client at once, with no hang-up, also when the daemon had not yet seen the exit; an attached client still receives the last output and confirms Ready first | `sigterm_ends_at_once_a_session_held_for_its_first_client`, `sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen`, `sigterm_after_the_exit_leaves_an_attached_client_the_last_output` |
 | The session's end waits for the controller's Ready | `the_session_ends_only_after_its_controller_confirms_ready` |
-| The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants`; the unit tests `an_ending_session_finishes_at_its_deadline_or_once_drained` and `final_flushing_lasts_one_further_second` in `src/session.rs` check the drain decision and the one-second final-flush bound without wall-clock bounds |
 | A client that sent requests nobody will read as the session ended, or sends one after it, still reads the command's result ([#2224](https://github.com/jackgeek/climon2/issues/2224)) | the unit test `a_connection_whose_session_is_over_closes_with_nothing_lost` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result` (`tests/idle_windows.rs`) |
 | A client with requests in flight still reads the Fatal error, or the refusal, its connection ended with, and holds that connection for five seconds at most ([#2229](https://github.com/jackgeek/climon2/issues/2229)) | the unit tests `a_failed_connection_closes_with_its_fatal_error_kept`, `a_closing_connection_writes_what_is_queued_before_it_closes` and `a_closing_connection_is_held_for_five_seconds_at_most` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_with_requests_in_flight_still_reads_why_its_connection_ended` and `a_client_that_keeps_sending_holds_a_failed_connection_for_five_seconds_at_most` (`tests/idle_windows.rs`) |
 | A controller that left does not hold the session's end, though its connection is still open ([#2229](https://github.com/jackgeek/climon2/issues/2229)) | `a_controller_that_left_unread_output_does_not_hold_the_sessions_end`; on Windows `climon2-cli`'s `a_controller_that_left_and_stays_connected_does_not_hold_the_sessions_end` (`tests/idle_windows.rs`) |
+| The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants` |
+| The final flush ([#2136](https://github.com/jackgeek/climon2/issues/2136)): a client far behind as the session ends that goes on reading gets the rest and the result, and holds up no other client's close; one that takes nothing holds the daemon up for one second, not a millisecond longer; 30 seconds at most | `a_client_behind_as_the_session_ends_that_goes_on_reading_gets_the_end`, `a_client_behind_as_the_session_ends_that_reads_in_time_gets_the_end`, `a_client_that_reads_nothing_holds_an_ended_session_for_one_second`, `a_client_behind_as_the_session_ends_holds_up_no_other_clients_end`; on Windows `climon2-cli`'s `a_client_far_behind_as_the_session_ends_still_reads_the_commands_result` (`tests/idle_windows.rs`); the unit tests of `src/session/final_flush.rs` |
 | The hang-up grace after every unexpected departure (end of stream, connection-fatal error, repeated hello, SIGTERM, unread input), log privacy | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace` |
 | Joined Kills during the grace, probes seeing `terminating`, attaches refused | `a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_join_it`, `committed_termination_rejects_new_interactive_work_and_leave_still_works`, `a_known_result_reaches_later_opens_and_rejected_first_roles` |
 | Hanging up types nothing into the command's terminal (Linux GNU, ptrace) | `hanging_up_types_nothing_into_the_command_terminal` |
@@ -822,6 +839,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CTL-05 (Contract and Fault, stale authority from a raw peer): Input, Resize and Ready under an earlier period or a superseded restoration are `stale_period` or `stale_restoration`; Ready needs the complete current restoration; late authority never re-enables input | `stale_and_superseded_authority_is_rejected_and_never_re_enables_input`, `ready_needs_the_complete_current_restoration` |
 | INP-03 (Contract): bracketed-paste bytes reach the application exactly; an open application paste is closed when admission ends; a focus report never lands inside a paste that earlier Input requests carry | `bracketed_paste_is_exact_and_an_open_paste_is_closed_when_admission_ends`, `focus_reports_follow_the_input_accepted_before_them` |
 | TRM-02 (Contract): the daemon alone answers session queries; titles stay inert text and title-looking output stays text | `session_queries_are_answered_by_the_daemon_alone`, `titles_reach_an_attachment_as_inert_text` |
+| LIM-01 (Contract, live output bound; #2114, ADR 0027): a controller more than 16 MiB behind keeps its connection, its session and its control period, and every key it sends arrives once; it gets the output queued before, then a new restoration, then the output after it; one within the bound is not restored; under a flood without end each restoration begins only after the last was confirmed; every other record arrives in order; Command final follows the restoration, and a Kill does not wait for it; one that reads nothing is lost after five seconds | `tests/revision1/behind.rs`; `session::delivery::tests`, `control::attachments::tests`, `connection::tests::output_queued_leaves_the_records_their_own_bound` (unit) |
 | LIM-01 (Contract, queue bound): a monitor reading far slower than about 20 MB of titles arrive, though it makes progress throughout, is failed at its 16 MiB queue bound: its stream ends after a gap-free prefix, while another monitor receives every title, the fixture's output is read and a probe is answered; one behind by about 12 MB, within the bound, receives every title; unit cases: the queue holds exactly 16 MiB of frames and their per-frame overhead (524,288 empty frames) and refuses one byte more, and written or replaced frames release their charge | `a_monitor_falling_behind_beyond_its_queue_bound_is_failed_alone`, `a_monitor_behind_within_its_queue_bound_receives_every_title`, `connection::tests::the_output_queue_holds_sixteen_mebibytes_of_frames_and_their_overhead`, `connection::tests::written_and_replaced_frames_release_their_charge` (unit) |
 | LIM-01 (Contract, existing bounds on revision 1): 64 revision-1 connections are served and a 65th is closed unanswered; a stalled monitor frees its slot only once the controllable clock is five seconds past its last progress, not a millisecond sooner; a revision-1 controller withholding Ready is still the controller a millisecond before the controllable clock reaches the 30 s restoration deadline, and is lost at it and promotes the registered monitor (the size-scaled part is the unit test `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`); a stalled restoration reader is lost after five seconds | `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds`, `a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
 | LIM-01 (Contract and Fault, frame and text bounds): a request at 1,048,576 bytes is served and one byte more refused; a 1,048,576-byte server frame is queued and one byte more never sent; a title of 4,096 bytes arrives whole and one past it is ignored, never truncated; the most escaped title fits a 16,384-byte metadata record as Title changed and Initial metadata | `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `connection::tests::a_server_frame_over_the_limit_is_never_queued` (unit), `an_oversized_title_is_ignored_never_truncated`, `the_most_escaped_title_fits_a_metadata_record` |

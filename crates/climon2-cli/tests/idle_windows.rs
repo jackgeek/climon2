@@ -5,7 +5,8 @@
 //! goes on costs no more than one that prints nothing. With the same clocks,
 //! the end of such a session: a client that has not read it yet still gets
 //! the command's result (#2224). And the end of one connection: its client
-//! still gets the last record it was sent, and holds it only so long (#2229).
+//! still gets the last record it was sent, and holds it only so long (#2229),
+//! also when it is far behind as the session ends (#2136).
 //!
 //! Both of the daemon's clocks stand still, and the tests wake it each time
 //! they move them (`CLIMON2_DAEMON_CLOCK`'s `.wake` socket), so its turns are
@@ -23,8 +24,8 @@ mod support;
 use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
     wire::{
-        self, Acquire, CommandResult, ControlRecord, Counter, Families, FrameLimit, Geometry,
-        Leave, Mode, Open, Outcome, ServerMessage, Success,
+        self, Acquire, AuthorityIds, CommandResult, ControlRecord, Counter, Families, FrameLimit,
+        Geometry, Leave, Mode, Open, Outcome, Ready, ServerMessage, Success,
     },
 };
 use climon2_platform::runtime::SocketStream;
@@ -57,10 +58,13 @@ const LEAVES: &str = "CLIMON2_IDLE_LEAVES";
 const STATUS: u32 = 7;
 /// The title the command sets with the last bytes it ever prints.
 const TITLE: &str = "climon2 is quiet";
+/// Holds how many MiB the command prints as it ends, if any.
+const FLOOD: &str = "flood";
+const MIB: usize = 1 << 20;
 
 /// The session's command: it sets its title, prints nothing from then on,
 /// leaves its console if it is asked to, and goes on until the test has it
-/// end.
+/// end, which it may ask to come with a flood of output ([`FLOOD`]).
 #[test]
 #[ignore = "owned subprocess fixture"]
 fn quiet_command() {
@@ -79,6 +83,13 @@ fn quiet_command() {
     give_up::wait_for("the test to have it end", || {
         meeting.join("end").exists().then_some(())
     });
+    let mib = fs::read_to_string(meeting.join(FLOOD)).map_or(0, |mib| mib.parse().unwrap());
+    let line = [&[b'x'; 78][..], b"\r\n"].concat();
+    let mut out = std::io::stdout();
+    for _ in 0..mib * MIB / line.len() {
+        out.write_all(&line).unwrap();
+    }
+    out.flush().unwrap();
     std::process::exit(STATUS as i32);
 }
 
@@ -167,6 +178,32 @@ impl Quiet {
                 return stream;
             }
         }
+    }
+
+    /// A client that took control of the session and was sent its whole
+    /// restoration, which it has yet to confirm, and its authority.
+    fn controller(&self) -> (SocketStream, AuthorityIds) {
+        let mut stream = self.client();
+        let size = |cells| NonZeroU32::new(cells).unwrap();
+        let geometry = Geometry {
+            cols: size(80),
+            rows: size(24),
+        };
+        let interactive = open(1, Mode::Interactive(geometry));
+        wire::write_frame(&mut stream, &interactive, limit()).unwrap();
+        loop {
+            if let ServerMessage::RestorationComplete(complete) = message(&mut stream) {
+                return (stream, complete.authority);
+            }
+        }
+    }
+
+    /// Moves the timers clock to `millis`, and waits until the ended
+    /// session's daemon has looked at it and goes on flushing.
+    fn flushes_at(&self, millis: u64) {
+        self.timers.set(millis);
+        let line = format!("final flush kept at {millis} ms on a clock standing still");
+        give_up::wait_for(&line, || self.home.logs().contains(&line).then_some(()));
     }
 
     /// Moves both clocks to `millis` past their start, wakes the daemon and
@@ -447,15 +484,7 @@ fn a_controller_that_left_and_stays_connected_does_not_hold_the_sessions_end() {
         return;
     }
     let quiet = Quiet::start(false);
-    let mut client = quiet.client();
-    let size = |cells| NonZeroU32::new(cells).unwrap();
-    let geometry = Geometry {
-        cols: size(80),
-        rows: size(24),
-    };
-    let interactive = open(1, Mode::Interactive(geometry));
-    wire::write_frame(&mut client, &interactive, limit()).unwrap();
-    while !matches!(message(&mut client), ServerMessage::RestorationComplete(_)) {}
+    let (mut client, _) = quiet.controller();
     let leave = Leave {
         request_id: Counter::new(2).unwrap(),
     };
@@ -471,4 +500,50 @@ fn a_controller_that_left_and_stays_connected_does_not_hold_the_sessions_end() {
     assert_eq!(left, Outcome::Ok(detached));
     quiet.ends();
     drop(client);
+}
+
+/// #2136 with #2224: a client that has megabytes still to read as the
+/// session ends, and sends a request then, reads on for longer than the
+/// second a daemon waits for a client that reads nothing. It still learns the
+/// command's result, and then reads the end of the connection. The daemon
+/// waits for it to close its end, and then ends. Each step reads more than
+/// the socket holds, so the daemon wrote some of it at that reading of its
+/// clock, and the next comes a millisecond before a second later.
+#[test]
+fn a_client_far_behind_as_the_session_ends_still_reads_the_commands_result() {
+    if archive() || rerun_outside() {
+        return;
+    }
+    let quiet = Quiet::start(false);
+    let (mut client, authority) = quiet.controller();
+    let ready = Ready {
+        request_id: Counter::new(2).unwrap(),
+        authority,
+    };
+    wire::write_frame(&mut client, &ready.to_frame(), limit()).unwrap();
+    while !matches!(message(&mut client), ServerMessage::Response(_)) {}
+    fs::write(quiet.file(FLOOD), "8").unwrap();
+    quiet.ends_at(999);
+    wire::write_frame(&mut client, &acquire(3), limit()).unwrap();
+    for step in 1..=3 {
+        quiet.flushes_at(step * 999);
+        let mut read = 0;
+        while read < 2 * MIB {
+            match message(&mut client) {
+                ServerMessage::Display(display) => read += display.payload.len(),
+                other => panic!("expected Display, got {other:?}"),
+            }
+        }
+    }
+    let result = loop {
+        if let ServerMessage::CommandFinal(end) = message(&mut client) {
+            break end.command_result().clone();
+        }
+    };
+    assert_eq!(result, CommandResult::Exit { code: STATUS });
+    while wire::read_frame(&mut client, limit()).unwrap().is_some() {}
+    let daemons = || processes::named(&quiet.package.version(), "climon2-daemon.exe");
+    assert_eq!(daemons().len(), 1, "the daemon waits for its client");
+    drop(client);
+    give_up::wait_for("the daemon to end", || daemons().is_empty().then_some(()));
 }

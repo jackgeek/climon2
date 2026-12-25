@@ -812,7 +812,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             authority: ids(authority),
             payload: bytes.to_vec(),
         };
-        self.send_wire(id, &display.to_frame());
+        let Some(connection) = self.connections.get_mut(&id) else {
+            return;
+        };
+        let queued = connection.queue_output(&display.to_frame());
+        self.queued_or_lost(id, queued);
     }
 
     /// Standalone Kill is validated like any first role; a later Kill never

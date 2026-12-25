@@ -10,7 +10,7 @@ mod common;
 use climon2_core::{native, protocol::TerminalSize};
 use climon2_link::{HubStream, PublicKey, RelayStream, RequestRefused, client, client::Arguments};
 use climon2_monitor::{
-    Action, Clock, Consumer, Drive, Look, Monitor, Presence, SessionAt, Verdict,
+    Action, Clock, Consumer, Drive, Event, Look, Monitor, Paste, Presence, SessionAt, Verdict,
     annotations::Change, toast::Toast,
 };
 use common::{give_up::wait_for, leaving::left_on, *};
@@ -67,6 +67,8 @@ struct Held {
     seen: usize,
     /// How many changes of title the session has made.
     laps: usize,
+    /// How often the monitor said typed input may not have arrived.
+    unconfirmed: usize,
 }
 
 impl Held {
@@ -92,12 +94,15 @@ impl Held {
             served,
             seen: 0,
             laps: 0,
+            unconfirmed: 0,
         }
     }
 
     /// One round of the consumer: a step, then a painted frame.
     fn round(&mut self) {
-        self.monitor.step(&self.clock, &self.consumer);
+        let events = self.monitor.step(&self.clock, &self.consumer);
+        let told = Event::Unconfirmed(self.remote.clone());
+        self.unconfirmed += events.iter().filter(|event| **event == told).count();
         self.monitor.frame(self.clock.now(), &self.consumer);
         self.monitor.painted(&self.consumer);
     }
@@ -163,6 +168,29 @@ impl Held {
             data,
         };
         self.served.send(1, RelayStream::Event(event));
+    }
+
+    /// The session begins restoration 2 of its control period, `columns` by
+    /// `rows`.
+    fn restores(&self, columns: u32, rows: u32) {
+        let geometry = client::Geometry { columns, rows };
+        self.data(client::Data::RestorationStart(client::Restoration {
+            period: 1,
+            restoration_id: 2,
+            geometry,
+        }));
+    }
+
+    /// Restoration 2 is complete, and its Ready accepted.
+    fn restored(&mut self) {
+        let complete = client::Barrier {
+            period: 1,
+            restoration_id: 2,
+        };
+        self.data(client::Data::RestorationComplete(complete));
+        let ready = self.next("Ready");
+        self.nothing_sent();
+        self.accept(&ready);
     }
 
     /// The session accepted `request`, which frees its room.
@@ -532,15 +560,7 @@ fn keys_a_resizes_restoration_overtakes_go_under_it_and_mouse_reports_do_not() {
     held.typed(b"a");
     held.pointed(b"m");
     let (key, report) = (held.next("Input a"), held.next("Input m"));
-    let restoration = client::Restoration {
-        period: 1,
-        restoration_id: 2,
-        geometry: client::Geometry {
-            columns: 100,
-            rows: 30,
-        },
-    };
-    held.data(client::Data::RestorationStart(restoration));
+    held.restores(100, 30);
     let hidden = held.next("Viewing 0");
     held.accept(&hidden);
     held.nothing_sent();
@@ -556,14 +576,7 @@ fn keys_a_resizes_restoration_overtakes_go_under_it_and_mouse_reports_do_not() {
     held.overtaken(&report);
     held.nothing_sent();
 
-    let complete = client::Barrier {
-        period: 1,
-        restoration_id: 2,
-    };
-    held.data(client::Data::RestorationComplete(complete));
-    let ready = held.next("Ready");
-    held.nothing_sent();
-    held.accept(&ready);
+    held.restored();
     let kept = held.next("Input ab");
     held.accept(&kept);
     let Arguments::Input(input) = &kept.arguments else {
@@ -611,4 +624,82 @@ fn a_shutdown_waits_for_a_keys_late_answer_and_is_clean() {
         "the key was answered"
     );
     assert!(held.closed());
+}
+
+/// #2114: a session whose client fell behind restores it again in the same
+/// control period, at the same size. Keys typed meanwhile go once, in
+/// order, as soon as that restoration is ready, and nothing is said of
+/// them.
+#[test]
+fn keys_typed_while_the_session_is_restored_again_go_once_it_is_ready() {
+    let mut held = Held::new();
+    held.settled();
+    held.typed(b"a");
+    let sent = held.next("Input a");
+    held.restores(80, 23);
+    let hidden = held.next("Viewing 0");
+    held.accept(&hidden);
+    held.typed(b"b");
+    held.typed(b"c");
+    held.accept(&sent);
+    held.nothing_sent();
+    held.restored();
+    let kept = held.next("Input bc");
+    held.accept(&kept);
+    held.next("Focus 1");
+    held.next("Viewing 1");
+    held.nothing_sent();
+    assert_eq!(held.unconfirmed, 0);
+    held.leave();
+}
+
+/// #2114: a paste under way as the session is restored again is cut, and
+/// the monitor says once that input may not have arrived.
+#[test]
+fn a_paste_cut_by_a_restoration_is_told() {
+    let mut held = Held::new();
+    held.settled();
+    let part = |starts, bytes: &[u8]| {
+        Action::Drive(Drive::Paste(Paste {
+            starts,
+            bytes: bytes.to_vec(),
+            ends: !starts,
+        }))
+    };
+    held.act(part(true, b"first"));
+    let sent = held.next("Input first");
+    held.accept(&sent);
+    held.restores(80, 23);
+    let hidden = held.next("Viewing 0");
+    held.accept(&hidden);
+    held.act(part(false, b"rest"));
+    held.nothing_sent();
+    assert_eq!(held.unconfirmed, 1);
+    held.leave();
+}
+
+/// #2114: when the link is lost, keys sent and not answered and keys kept
+/// for a restoration may not have arrived. The monitor says so once, and
+/// never sends them over the next link. With nothing outstanding it says
+/// nothing.
+#[test]
+fn keys_unconfirmed_as_the_link_is_lost_are_told_and_never_sent_again() {
+    for (sent, kept) in [(true, false), (false, true), (true, true), (false, false)] {
+        let mut held = Held::new();
+        held.settled();
+        if sent {
+            held.typed(b"s");
+            held.next("Input s");
+        }
+        if kept {
+            held.restores(80, 23);
+            held.next("Viewing 0");
+            held.typed(b"k");
+        }
+        held.relink();
+        held.settled();
+        let told = usize::from(sent || kept);
+        assert_eq!(held.unconfirmed, told, "sent {sent}, kept {kept}");
+        held.leave();
+    }
 }

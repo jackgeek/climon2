@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// What the records queued for a connection may hold: all but its screen
+/// output, which the session keeps within a limit of its own.
 const WRITE_WINDOW: usize = 16 * 1024 * 1024;
 /// How long a reader with queued output may take none of it before it is
 /// lost, on the turn clock; and how long a closing connection may wait, once
@@ -29,16 +31,48 @@ pub(crate) fn frame_limit() -> FrameLimit {
 }
 
 struct PendingFrame {
-    bytes: Vec<u8>,
+    bytes: Box<[u8]>,
     written: usize,
+    kind: Kind,
+}
+
+/// What a queued frame counts as against the output queue's bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kind {
+    /// The session's screen output, whose sender bounds it: late output is
+    /// skipped (ADR 0027).
+    Output,
+    /// Any other record: none is ever skipped, so they have a bound of
+    /// their own.
+    Record,
 }
 
 impl PendingFrame {
+    fn new(bytes: Vec<u8>, kind: Kind) -> Self {
+        Self {
+            bytes: bytes.into_boxed_slice(),
+            written: 0,
+            kind,
+        }
+    }
+
+    fn unsent(&self) -> usize {
+        self.bytes.len() - self.written
+    }
+
     /// What a queued frame holds against the output queue's bound until it
     /// is written whole or discarded: its allocation and its place in the
     /// queue, not only its bytes.
     fn charge(&self) -> usize {
-        self.bytes.capacity() + std::mem::size_of::<Self>()
+        self.bytes.len() + std::mem::size_of::<Self>()
+    }
+
+    /// What it holds against the records' bound: nothing if it is output.
+    fn record_charge(&self) -> usize {
+        match self.kind {
+            Kind::Output => 0,
+            Kind::Record => self.charge(),
+        }
     }
 }
 
@@ -88,6 +122,8 @@ pub(crate) struct Connection {
     incoming: Vec<u8>,
     outgoing: VecDeque<PendingFrame>,
     queued_bytes: usize,
+    /// What the records among them hold.
+    queued_records: usize,
     /// The turn clock's reading when the reader last took queued output or
     /// had none queued.
     last_progress: Duration,
@@ -109,6 +145,7 @@ impl Connection {
             incoming: Vec::new(),
             outgoing: VecDeque::new(),
             queued_bytes: Default::default(),
+            queued_records: Default::default(),
             last_progress: now,
             progressed: false,
             close_when_empty: false,
@@ -120,10 +157,16 @@ impl Connection {
         self.outgoing.is_empty()
     }
 
-    /// What the queued frames hold against the 16 MiB bound: each one's
+    /// What the queued frames hold, output and records: each one's
     /// allocation and its place in the queue.
     pub fn queued_bytes(&self) -> usize {
         self.queued_bytes
+    }
+
+    /// The bytes of the queued frames not written yet: they shrink with
+    /// each write, also within a frame.
+    pub fn unsent(&self) -> usize {
+        self.outgoing.iter().map(PendingFrame::unsent).sum()
     }
 
     /// Whether the reader took none of its queued output for five seconds
@@ -169,23 +212,40 @@ impl Connection {
         self.queue_bytes(bytes)
     }
 
-    /// Queues a revision-1 frame that the server frame limit admits.
+    /// Queues a revision-1 record that the server frame limit admits.
     pub fn queue_wire(&mut self, frame: &wire::Frame) -> io::Result<()> {
-        let mut bytes = Vec::new();
-        wire::write_frame(&mut bytes, frame, frame_limit())
-            .map_err(|_| super::io_error("revision-1 frame exceeds the server frame limit"))?;
-        self.queue_bytes(bytes)
+        self.queue_bytes(encoded(frame)?)
     }
 
+    /// Queues a Display of the session's output, which the session keeps
+    /// within the live queue limit: it takes no room from the records.
+    pub fn queue_output(&mut self, frame: &wire::Frame) -> io::Result<()> {
+        let frame = PendingFrame::new(encoded(frame)?, Kind::Output);
+        self.enqueue(frame);
+        Ok(())
+    }
+
+    /// Queues a record, unless the records queued would pass their bound.
     fn queue_bytes(&mut self, bytes: Vec<u8>) -> io::Result<()> {
-        let frame = PendingFrame { bytes, written: 0 };
-        let queued = self.queued_bytes.saturating_add(frame.charge());
-        if WRITE_WINDOW.checked_sub(queued).is_none() {
+        let frame = PendingFrame::new(bytes, Kind::Record);
+        let records = self.queued_records.saturating_add(frame.charge());
+        if WRITE_WINDOW.checked_sub(records).is_none() {
             return Err(super::io_error("connection output queue is full"));
         }
-        self.queued_bytes = queued;
-        self.outgoing.push_back(frame);
+        self.enqueue(frame);
         Ok(())
+    }
+
+    fn enqueue(&mut self, frame: PendingFrame) {
+        self.queued_bytes += frame.charge();
+        self.queued_records += frame.record_charge();
+        self.outgoing.push_back(frame);
+    }
+
+    /// `frame` was written whole or discarded.
+    fn uncharge(&mut self, frame: &PendingFrame) {
+        self.queued_bytes -= frame.charge();
+        self.queued_records -= frame.record_charge();
     }
 
     /// Reports why receiving failed, best effort, and closes once flushed.
@@ -208,8 +268,8 @@ impl Connection {
     /// but never splices a partially written frame.
     fn last(&mut self, queue: impl FnOnce(&mut Self) -> io::Result<()>) {
         if self.outgoing.front().is_none_or(|frame| frame.written == 0) {
-            for unsent in self.outgoing.drain(..) {
-                self.queued_bytes -= unsent.charge();
+            for unsent in std::mem::take(&mut self.outgoing) {
+                self.uncharge(&unsent);
             }
         }
         let _ = queue(self);
@@ -227,11 +287,16 @@ impl Connection {
             frame.written += count;
             self.progressed = true;
             if frame.written == frame.bytes.len() {
-                self.queued_bytes -= frame.charge();
-                self.outgoing.pop_front();
+                self.written_whole();
             }
         }
         Ok(())
+    }
+
+    fn written_whole(&mut self) {
+        if let Some(frame) = self.outgoing.pop_front() {
+            self.uncharge(&frame);
+        }
     }
 
     /// Every frame already readable, so a burst sent in one write is handled
@@ -405,6 +470,14 @@ impl Connection {
     }
 }
 
+/// `frame` as written, if the server frame limit admits it.
+fn encoded(frame: &wire::Frame) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    wire::write_frame(&mut bytes, frame, frame_limit())
+        .map_err(|_| super::io_error("revision-1 frame exceeds the server frame limit"))?;
+    Ok(bytes)
+}
+
 /// A whole frame the codec already admitted by its prefix.
 fn decoded_request(bytes: &[u8]) -> Result<Request, FatalCode> {
     let frame = wire::read_frame(&mut &bytes[..], frame_limit())
@@ -426,8 +499,8 @@ mod tests {
     use std::io::Read;
 
     const SIXTEEN_MIB: usize = 16 * 1024 * 1024;
-    /// A queued frame's place in the queue: its `Vec` (pointer, capacity
-    /// and length) and its written count, 8 bytes each on 64-bit targets.
+    /// A queued frame's place in the queue: its bytes' pointer and length,
+    /// its written count and its kind, 8 bytes each on 64-bit targets.
     const SLOT: usize = 32;
 
     /// A connection and the stream at its other end, over a socket bound
@@ -467,6 +540,20 @@ mod tests {
         assert!(records.queue_bytes(Vec::new()).is_err());
     }
 
+    /// #2136: what is unsent shrinks with each write, also one that takes
+    /// part of a frame. Nothing is written here, so no platform's socket
+    /// buffer decides how much a write takes.
+    #[test]
+    fn what_is_unsent_shrinks_within_a_frame() {
+        let (mut connection, _peer) = connection();
+        assert_eq!(connection.unsent(), 0);
+        connection.queue_bytes(vec![1; 10]).unwrap();
+        connection.queue_bytes(vec![1; 5]).unwrap();
+        assert_eq!(connection.unsent(), 15);
+        connection.outgoing[0].written = 4;
+        assert_eq!(connection.unsent(), 11);
+    }
+
     /// LIM-01 (no-progress bound, on the turn clock): a reader with queued
     /// output it takes none of is stalled five seconds after it last took
     /// some, or since it was accepted, not a millisecond sooner; taking
@@ -487,6 +574,32 @@ mod tests {
         assert!(!connection.stalled(ms(7_000)));
         assert!(!connection.stalled(ms(11_999)));
         assert!(connection.stalled(ms(12_000)));
+    }
+
+    /// #2114, ADR 0027: screen output takes no room from the records, so a
+    /// reader behind on 16 MiB of it still gets every record, and a full
+    /// 16 MiB of records still ends it. What both hold is released as they
+    /// are written or replaced.
+    #[test]
+    fn output_queued_leaves_the_records_their_own_bound() {
+        let (mut connection, mut peer) = connection();
+        let output = wire::Frame::new(0x42, vec![7; 10]);
+        connection.queue_output(&output).unwrap();
+        let held = connection.queued_bytes();
+        assert_eq!(held, 4 + 11 + SLOT);
+        connection.queue_bytes(vec![0; SIXTEEN_MIB - SLOT]).unwrap();
+        assert_eq!(connection.queued_bytes(), held + SIXTEEN_MIB);
+        assert!(connection.queue_bytes(Vec::new()).is_err());
+        connection.queue_output(&output).unwrap();
+        assert_eq!(connection.queued_bytes(), 2 * held + SIXTEEN_MIB);
+        connection.fail(Failure::Fatal(FatalCode::InvalidFrameLength));
+        assert_eq!(
+            (connection.queued_bytes(), connection.queued_records),
+            (0, 0)
+        );
+        let fatal = wire::read_frame(&mut peer, frame_limit()).unwrap().unwrap();
+        assert_eq!(fatal.code(), 0x4d);
+        connection.queue_bytes(vec![0; SIXTEEN_MIB - SLOT]).unwrap();
     }
 
     /// A frame written whole releases its charge, and a Fatal error that

@@ -157,8 +157,9 @@ Test job runs it; the Windows gate leaves it out of each mutant's run.
 on clocks that stand still: one for each step of the clock, while its command
 prints nothing and after its command left the console. On the same clocks, a
 client that writes after the session's end still reads the command's result
-(#2224), and one with requests in flight still reads why its connection ended,
-and holds it for five seconds at most (#2229). It needs the daemon's
+(#2224), also one with megabytes still to read (#2136), and one with requests
+in flight still reads why its connection ended, and holds it for five seconds
+at most (#2229). It needs the daemon's
 test hooks, so the Windows test hooks job runs it.
 `tests/fullscreen_windows.rs` (#328) runs the pinned vim and Microsoft Edit
 (`climon2-test-term`'s `App`) under both host models: from a session's `pwsh`
