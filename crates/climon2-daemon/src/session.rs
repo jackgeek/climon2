@@ -539,7 +539,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn close_if_done(&mut self, id: u64) {
         if self
             .connections
-            .get(&id)
+            .get_mut(&id)
             .is_some_and(Connection::should_close)
         {
             self.remove_connection(id);

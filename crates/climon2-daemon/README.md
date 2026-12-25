@@ -186,6 +186,38 @@ Fatal error, replacing unsent output, and closes the connection; a stream
 ending between frames just closes. Frames read before the end are still
 served, so a peer may send Leave and half-close.
 
+#### How a connection closes
+
+A client should be able to read the last record it was sent, though it has
+requests in flight that nobody will read. Linux and macOS keep that record
+for it whatever happens. Windows discards it when the daemon closes with such
+requests unread, or when the client writes to a connection already closed. So
+there the daemon ends its own side first, discards what the client still
+sends, and closes once the client closed its end (`SocketStream::may_close`,
+[#2224](https://github.com/jackgeek/climon2/issues/2224),
+[#2229](https://github.com/jackgeek/climon2/issues/2229)). These are all the
+daemon's closes:
+
+| Close | Waits for the client's end on Windows |
+| --- | --- |
+| After a Fatal error | Yes |
+| After a rejected first role, an accepted Leave or a standalone Kill's answer | Yes |
+| At the session's end | Yes, within the second of final flushing |
+| Traffic that never completed a hello | Yes, as one rule covers every close the daemon chose, though nothing was written to lose |
+| The client ended its side, or the transport failed | No wait: there is no more to come from the client |
+| A 65th connection, or a peer of another user | No: nothing was written |
+| A client that is lost: no progress for five seconds, a full output queue, no Ready in time, or an attachment that can never control again | No: no record says why, records still queued are dropped too, and the end of the stream is the whole message |
+| The daemon's own failure to go on | No: it ends at once, and nothing it could wait with is left |
+
+A client that keeps its end open, or keeps sending, holds a closing
+connection for five seconds after the daemon last wrote to it, on the turn
+clock, and is then lost (`Connection::stalled`); the session's end does not
+wait for that. Until then the connection counts toward the 64, serves no
+request and is given no session output, and what it sends is discarded 4 KiB
+at a time and never held. The daemon takes a turn every 2 ms meanwhile. A
+client that reads nothing within those five seconds can still lose the
+record.
+
 A monitor Open registers a **passive monitor connection**. It is not an
 attachment: the leave policy and the hello `state` (so `c2 list`'s
 STATE and CLIENTS) never count it, and registering never acquires control,
@@ -670,6 +702,8 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | The session's end waits for the controller's Ready | `the_session_ends_only_after_its_controller_confirms_ready` |
 | The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants`; the unit tests `an_ending_session_finishes_at_its_deadline_or_once_drained` and `final_flushing_lasts_one_further_second` in `src/session.rs` check the drain decision and the one-second final-flush bound without wall-clock bounds |
 | A client that sent requests nobody will read as the session ended, or sends one after it, still reads the command's result ([#2224](https://github.com/jackgeek/climon2/issues/2224)) | the unit test `a_connection_whose_session_is_over_closes_with_nothing_lost` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result` (`tests/idle_windows.rs`) |
+| A client with requests in flight still reads the Fatal error, or the refusal, its connection ended with, and holds that connection for five seconds at most ([#2229](https://github.com/jackgeek/climon2/issues/2229)) | the unit tests `a_failed_connection_closes_with_its_fatal_error_kept`, `a_closing_connection_writes_what_is_queued_before_it_closes` and `a_closing_connection_is_held_for_five_seconds_at_most` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_with_requests_in_flight_still_reads_why_its_connection_ended` and `a_client_that_keeps_sending_holds_a_failed_connection_for_five_seconds_at_most` (`tests/idle_windows.rs`) |
+| A controller that left does not hold the session's end, though its connection is still open ([#2229](https://github.com/jackgeek/climon2/issues/2229)) | `a_controller_that_left_unread_output_does_not_hold_the_sessions_end`; on Windows `climon2-cli`'s `a_controller_that_left_and_stays_connected_does_not_hold_the_sessions_end` (`tests/idle_windows.rs`) |
 | The hang-up grace after every unexpected departure (end of stream, connection-fatal error, repeated hello, SIGTERM, unread input), log privacy | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace` |
 | Joined Kills during the grace, probes seeing `terminating`, attaches refused | `a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_join_it`, `committed_termination_rejects_new_interactive_work_and_leave_still_works`, `a_known_result_reaches_later_opens_and_rejected_first_roles` |
 | Hanging up types nothing into the command's terminal (Linux GNU, ptrace) | `hanging_up_types_nothing_into_the_command_terminal` |
