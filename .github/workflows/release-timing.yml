@@ -110,10 +110,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: dist-${{ matrix.platform }}
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev
       - name: Require native architecture and install target slices
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then

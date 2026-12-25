@@ -67,7 +67,9 @@ Largest input 65,536.
   this stream. It splits longer input into ordered Inputs, by this number or
   by its own limits, whichever is less. The relay takes the number from its
   own `relay.limits`
-  ([operational limits](../../behaviour/monitor/operational-limits.md#queues-and-transfers)).
+  ([operational limits](../../behaviour/monitor/operational-limits.md#queues-and-transfers)),
+  less where the client's chunk limit is lowered to fit the link
+  ([event rules](event.md#rules)).
   An Input that is too long is not a violation: the library refuses it, and
   the relay answers [Request refused](request-refused.md).
 - Largest input says what one Input may hold. It does not promise that the

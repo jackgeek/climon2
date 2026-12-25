@@ -51,8 +51,9 @@ files, in one folder named `climon2-<version>-macos-universal` or
 names each third-party crate built into the archive's programs, with its
 version, the licence it declares, and the licence texts and copyright notices
 the crate ships. It then does the same for the
-[Rust standard library](#the-rust-standard-library). The Windows zip holds one
-too.
+[Rust standard library](#the-rust-standard-library), and for
+[what the linker adds](#what-the-linker-and-the-c-runtime-add) if that needs a
+text. The Windows zip holds one too.
 
 - **Which crates.** The normal dependencies of the shipped packages, resolved
   from `Cargo.lock` for the archive's own targets; the macOS file covers both
@@ -64,7 +65,7 @@ too.
   licence. The tests of `xtask` make all three archives' files on every system,
   so a pull request that adds such a crate fails. `dist` also fails if Cargo
   compiled a crate into the programs that the file does not name, or if the
-  file lacks a text of the standard library.
+  file lacks a text of the standard library or of what the linker adds.
 
 If a crate ships no full text, put the one from the crate's own upstream
 repository in `pins/crate-licences/<name>-<version>.txt`, under a first line
@@ -101,8 +102,113 @@ This needs the network; making an archive does not. The script fails if the
 crates it finds are not those of the installed library. Review the difference,
 then commit it with the new toolchain.
 
-The file does not cover what a system's own linker and C library add to a
-program, such as start-up code and, on Windows, Microsoft's C runtime.
+#### What the linker and the C runtime add
+
+A program also holds code that comes from neither Rust nor a crate: the
+system's start-up code, for example. A **linker map**, the linker's own list of
+what it put into a file and from where, shows it. We read the maps of every
+program and client library of each archive, built by `cargo xtask dist` on
+GitHub's `ubuntu-24.04`, `macos-15` and `windows-2025` machines on 2026-12-25
+([maps](https://github.com/jackgeek/climon2/actions/runs/51701086223),
+[notices in Microsoft's sources](https://github.com/jackgeek/climon2/actions/runs/51702628437),
+[which sources Microsoft ships](https://github.com/jackgeek/climon2/actions/runs/51703391382),
+[#2214](https://github.com/jackgeek/climon2/issues/2214)).
+
+| Archive | In the files, beside Rust's code and the crates' | Text needed |
+|---|---|---|
+| Linux | Start-up objects of glibc 2.39 and GCC 13.3; GCC's unwinder in two files | None |
+| macOS | Nothing | None |
+| Windows | Parts of Microsoft's static C runtime | Two notices, in the file |
+
+This section says what the licences say. It is not legal advice.
+
+**Linux.**
+
+- `Scrt1.o`, `crti.o` and `crtn.o`, from glibc, are in the programs; the client
+  library has the last two. Glibc is under the LGPL 2.1 or later, but the
+  sources of the code that arrives
+  ([`start.S`](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/start.S;hb=refs/tags/glibc-2.39),
+  [`abi-note.c`](https://sourceware.org/git/?p=glibc.git;a=blob;f=csu/abi-note.c;hb=refs/tags/glibc-2.39),
+  [`crti.S`](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/crti.S;hb=refs/tags/glibc-2.39),
+  [`crtn.S`](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/crtn.S;hb=refs/tags/glibc-2.39))
+  add "unlimited permission to link the compiled version of this file with other
+  programs, and to distribute those programs without any restriction coming from
+  the use of this file". `Scrt1.o` also has a four-byte constant from
+  [`init.c`](https://sourceware.org/git/?p=glibc.git;a=blob;f=csu/init.c;hb=refs/tags/glibc-2.39),
+  which lacks that permission. The linker drops it: no shipped file has its
+  symbol, `_IO_stdin_used`.
+- `crtbeginS.o` and `crtendS.o`, from GCC, are linked into every file. The unwinder,
+  `libgcc_eh.a`, is in `climon2-client` and `libclimon2_client.so`, which link it
+  on purpose
+  ([ADR 0004](../adr/0004-crate-layout-and-dependency-direction.md)). Their
+  sources are under the GPL 3 with the
+  [GCC Runtime Library Exception 3.1](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/COPYING.RUNTIME).
+  It permits combining them with other code and conveying the result "under
+  terms of your choice", if all of that code was compiled "using GCC, alone or
+  with other GPL-compatible software", or "without using any work based on GCC".
+  Rust's compiler generates its code with LLVM, not GCC. The exception asks for
+  no notice.
+- The shared libraries (`libc.so.6`, `libm.so.6`, `libgcc_s.so.1`) are the user's
+  own; the archive holds none.
+
+**macOS.** For both architectures the maps list only Rust's objects, the
+crates', what the linker made itself, and `.tbd` files. A `.tbd` file is a text
+file that names a library of the system and holds no code. Apple's
+`libclang_rt` is not linked. Section 2.4 of the
+[Xcode agreement](https://www.apple.com/legal/sla/docs/xcode.pdf) (EA1879 in
+Xcode 16.4) says macOS applications and libraries "may be distributed without
+entering into a separate written agreement with Apple" if they comply with it.
+
+**Windows.** Every file climon2 builds holds parts of three static libraries:
+`libcmt.lib` and `libvcruntime.lib` from Visual Studio 2026 (tools 14.52.37025),
+and `libucrt.lib` from the Windows SDK 10.0.26100.0. The other libraries
+(`kernel32.lib`, `ws2_32.lib` and so on) only name functions of Windows.
+Microsoft's terms, below, ask for no text of theirs. But two parts are the work
+of others, and `pins/runtime-licences` has their notices:
+
+- **AMD's mathematics library**, under the MIT licence, which asks for its
+  notice in "all copies or substantial portions". Microsoft does not say that
+  this code is in `libucrt.lib`: the SDK includes the source of other parts of
+  the runtime, but not of these, and no notice in it names AMD for them. We
+  concluded it from the files: each holds the 844 constants of three files of
+  [`amd/win-libm`](https://github.com/amd/win-libm/tree/6121d02aef0c775947d5dc655d7fc4ccfe2144ab)
+  (`log10.asm` and its two tables), in the same order, and the map shows the
+  same internal names. Whether that is a "substantial portion" does not matter
+  once the notice is included.
+- **Intel's `strchr`**, under Apache 2.0 with the LLVM exception, as its source
+  in Visual Studio says. The exception waives the duty to include the licence
+  for code embedded by "your compiling your source code". Microsoft compiled
+  this, not climon2, so we include it.
+
+`conpty.dll` and `OpenConsole.exe` ship as Microsoft built them, so there is no
+map of them; `THIRD-PARTY-NOTICES.txt` covers them.
+
+##### When the toolchain changes
+
+`pins/runtime-licences/index.json` names the compiler the maps were read with.
+Another compiler fails the same tests as for the standard library. Then read the
+maps again, on each system:
+
+```sh
+# Linux
+cargo rustc --release -p climon2-launcher -- -C link-arg=-Wl,-Map=/tmp/c2.map
+# macOS
+cargo rustc --release -p climon2-launcher -- -C link-arg=-Wl,-map,/tmp/c2.map
+```
+
+```powershell
+# Windows: writes a .map file for each program under target\production, which
+# must not exist yet
+$env:LINK = '/MAP'; cargo xtask dist
+```
+
+Do the same for the other packages, and with `--lib` for the client library of
+`climon2-client`. If something new is linked, add its texts
+and an entry in `index.json`. Then correct the compiler there and this section.
+
+No check sees a new version of GCC, Xcode or Visual Studio on GitHub's machines,
+because those change without a commit here. Read the maps again before a release
+if one has a new major version.
 
 ## Installation
 

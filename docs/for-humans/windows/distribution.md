@@ -85,7 +85,9 @@ README.md
   published beside the zip. The release's one `SHA256SUMS` lists both.
 - `THIRD-PARTY-LICENSES.txt` holds the licences of the
   [third-party crates](../distribution.md#third-party-licences) built into the
-  programs, and of the Rust standard library. It is a different file from
+  programs, of the Rust standard library, and of the code of others in
+  [Microsoft's C runtime](../distribution.md#what-the-linker-and-the-c-runtime-add).
+  It is a different file from
   `THIRD-PARTY-NOTICES.txt`, which covers the ConPTY files alone. Like `LICENSE`,
   it stays in the archive: the installer does not copy it.
 - Debug symbol files (`.pdb`) are not shipped.
