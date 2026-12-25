@@ -124,8 +124,6 @@ export type Result = {
   type: "result";
   id: number;
   error: { code: string; text: string | null } | null;
-  /** Of a `snapshot_take` that was done: whether older history was left out. */
-  older_omitted?: boolean;
 };
 
 /**
@@ -139,6 +137,13 @@ export type Begun = Result & {
   user: string;
   /** The credential IDs of the passkeys there are already. */
   exclude: string[];
+};
+
+/** The answer to a `snapshot_take` that was done. */
+export type Copied = Result & {
+  error: null;
+  /** Whether older history was left out of the snapshot. */
+  older_omitted: boolean;
 };
 
 /** One row of a session's screen or history, as plain text. */

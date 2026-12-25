@@ -13,7 +13,7 @@
 // Two limits. A field that is given twice is not seen: the browser's own
 // reader takes the last one. And a text is only seen to be text: whatever
 // it says is shown as text and never as markup.
-import type { Begun, Browser, Invited, Message, Monitor, Passkey, Relay, Result, Row, TextRow, Toast } from "./messages";
+import type { Begun, Browser, Copied, Invited, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
 
 /** The most bytes of one message, in either direction. */
 const MOST = 65_536;
@@ -212,13 +212,13 @@ const BEGUN = object<Begun>({
   exclude: list(text),
 });
 
+/** The answer to a `snapshot_take` that was done, whole. */
+const COPIED = object<Copied>({ type: text, id: count, error: nothing, older_omitted: flag });
+
 /** What checks a message of each type whole. */
 const MESSAGES = new Map(
   Object.entries(TYPES).map(([type, fields]) => [type, object({ ...fields, type: text })]),
 );
-/** The answer to a `snapshot_take` that was done, whole. */
-const COPIED = object<Required<Result>>({ type: text, id: count, error: nothing, older_omitted: flag });
-
 MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN, COPIED));
 
 /** Whether `data`, a text message or terminal bytes, is no longer than a message may be. */
