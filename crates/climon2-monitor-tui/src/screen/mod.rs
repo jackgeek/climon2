@@ -357,7 +357,7 @@ impl Screen {
             // No change can be under way yet.
             overran: bool::default(),
         };
-        screen.retarget(None, false);
+        screen.retarget(None);
         screen.rehint(keymap);
         screen
     }
@@ -445,7 +445,7 @@ impl Screen {
     /// the host's screen may no longer hold the frame last painted.
     pub(crate) fn resize(&mut self, size: TerminalSize) {
         self.size = size;
-        self.retarget(None, false);
+        self.retarget(None);
         self.covering.rest();
         self.repaint();
     }
@@ -461,7 +461,7 @@ impl Screen {
     /// `now`, if given (#860).
     fn rechrome(&mut self, chrome: Chrome, now: Option<Instant>) {
         self.chrome = chrome;
-        self.retarget(now, false);
+        self.retarget(now);
         self.repaint();
         self.coherent = None;
     }
@@ -481,7 +481,10 @@ impl Screen {
             let folds = beside
                 .zip(before)
                 .is_some_and(|(beside, before)| beside.folds(before));
-            self.retarget(now, folds);
+            if let Some(now) = now.filter(|_| folds) {
+                self.refold(now);
+            }
+            self.retarget(now);
             self.repaint();
             self.coherent = None;
         }

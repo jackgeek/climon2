@@ -33,7 +33,7 @@ impl Screen {
     pub(crate) fn edits(&mut self, shown: Option<Shown>, now: Instant) -> bool {
         let before = self.desire();
         self.editing = shown;
-        self.retarget(Some(now), false);
+        self.retarget(Some(now));
         let resized = self.desire() != before;
         self.coherent = self.coherent.take().filter(|_| !resized);
         resized

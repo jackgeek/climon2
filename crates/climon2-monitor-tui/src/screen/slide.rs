@@ -100,23 +100,26 @@ impl Extent {
         };
     }
 
-    /// [`Extent::slide`], for a drawer that collapses or is restored.
-    pub(crate) fn fold(&mut self, to: u16, now: Instant, duration: Duration) {
-        self.slide(to, now, duration);
-        self.motion = self.motion.map(|motion| Motion {
-            folds: true,
-            ..motion
-        });
+    /// [`Extent::slide`], for a drawer that collapses or is restored, which
+    /// never makes it appear or leave. Already heading there, as on a host
+    /// that shows it collapsed either way, it goes on as it was.
+    fn fold(&mut self, to: u16, now: Instant, duration: Duration) {
+        if self.to != to {
+            self.slide(to, now, duration);
+            self.motion = self.motion.map(|motion| Motion {
+                folds: true,
+                ..motion
+            });
+        }
     }
 
-    /// Heads for `to` from `now`: sliding in or out over `duration`, or
-    /// changing width so while it `folds`, otherwise at once. Already
-    /// heading there, it goes on as it was.
-    fn head(&mut self, to: u16, now: Instant, (duration, folds): (Duration, bool)) {
+    /// Heads for `to` from `now`: sliding in or out over `duration`, and to
+    /// another width at once. Already heading there, it goes on as it was.
+    fn head(&mut self, to: u16, now: Instant, duration: Duration) {
         if slides(self.to, to) {
             self.slide(to, now, duration);
         } else if self.to != to {
-            self.fold(to, now, [Duration::ZERO, duration][usize::from(folds)]);
+            *self = Self::rest(to);
         }
     }
 
@@ -191,19 +194,26 @@ impl super::Screen {
     }
 
     /// Each drawer heads for where the layout now puts it: sliding from
-    /// `now` when it appears or leaves, or when the sessions drawer `folds`,
-    /// collapsing or being restored, otherwise at once. Without a
+    /// `now` when it appears or leaves, otherwise at once. Without a
     /// moment, as after a host resize, every slide ends at once.
-    pub(super) fn retarget(&mut self, now: Option<Instant>, folds: bool) {
-        let targets = [(self.origin(), false), (self.left(), folds)];
+    pub(super) fn retarget(&mut self, now: Option<Instant>) {
+        let targets = [self.origin(), self.left()];
         let duration = self.slide_time;
         let extents = [&mut self.status_slide, &mut self.drawer_slide];
-        for (extent, (to, folds)) in extents.into_iter().zip(targets) {
+        for (extent, to) in extents.into_iter().zip(targets) {
             match now {
-                Some(now) => extent.head(to, now, (duration, folds)),
+                Some(now) => extent.head(to, now, duration),
                 None => *extent = Extent::rest(to),
             }
         }
+    }
+
+    /// The small sessions drawer, collapsed or restored, slides from `now`
+    /// to the width the layout now gives it, which
+    /// [`Screen::retarget`](super::Screen::retarget) then leaves it to do.
+    pub(super) fn refold(&mut self, now: Instant) {
+        let to = self.left();
+        self.drawer_slide.fold(to, now, self.slide_time);
     }
 
     /// [`Screen::chrome`](super::Screen::chrome), a drawer that appears or
@@ -575,6 +585,23 @@ mod tests {
         screen.sessions_at(drawer.committed(), ms(start, 500));
         assert_eq!(edge(&mut screen, &drawer, (start, 500)).0, 8);
         assert_eq!(edge(&mut screen, &drawer, (start, 575)).0, 10);
+    }
+
+    /// DRW-11 (pure supplement, #1455): collapsed by the user while it
+    /// slides in on a host too narrow for it, where it shows collapsed
+    /// either way, the drawer goes on sliding in as it was.
+    #[test]
+    fn drw_11_collapsing_a_drawer_that_shows_collapsed_starts_no_slide() {
+        let start = epoch();
+        let mut screen = screen(ON);
+        let mut drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        screen.resize(TerminalSize { cols: 40, rows: 24 });
+        screen.sessions_at(drawer.committed(), start);
+        let before = screen.drawer_slide;
+        assert_eq!((before.to, before.shown(ms(start, 90))), (5, 3));
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), ms(start, 60));
+        assert_eq!(screen.drawer_slide, before);
     }
 
     /// DRW-11 (pure supplement, #1455): with animations off the drawer
