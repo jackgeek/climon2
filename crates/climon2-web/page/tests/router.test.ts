@@ -22,6 +22,7 @@ const BINDINGS: Bindings = {
     everywhere("sessions.next", "Alt+Down", "Down"),
     everywhere("exit", "X"),
     { ...everywhere("session.take_control", "T"), scope: "placeholder" },
+    { ...everywhere("session.revert_field", "Ctrl+S"), scope: "annotations_editor" },
   ],
   notice: null,
 };
@@ -44,7 +45,7 @@ function router(mode: "direct" | "prefixed" = "direct", bindings = BINDINGS, mac
 
 /** What becomes of `keys`, one after the other. */
 function presses(router: Router, keys: Press[], place: Place = "session", asking = false): Does[] {
-  return keys.map((key) => router.press(key, place, asking));
+  return keys.map((key) => router.press(key, place, asking ? "placeholder" : undefined));
 }
 
 test("a command's key is used up and runs it, and any other is the session's", () => {
@@ -218,12 +219,12 @@ test("a text field keeps the keys that edit text there, whatever command has the
     [true, KEPT.mac],
   ] as const) {
     const direct = router("direct", bindings, mac);
-    const goesOn = all.filter((key) => !direct.press(pressed(key), "text", false).used);
+    const goesOn = all.filter((key) => !direct.press(pressed(key), "text", undefined).used);
     expect(goesOn.sort(), `${mac}`).toEqual([...kept].sort());
     // Each is its command's anywhere else.
     for (const key of kept) {
       for (const place of ["session", "sidebar", "elsewhere"] as const) {
-        expect(direct.press(pressed(key), place, false), `${key} ${place}`).toEqual({ used: true, run: key });
+        expect(direct.press(pressed(key), place, undefined), `${key} ${place}`).toEqual({ used: true, run: key });
       }
     }
   }
@@ -244,7 +245,7 @@ test("in a text field a prefix that waits decides the next key, and the prefix i
 
 /** What becomes of `keys` that the page made for the key row, one after the other. */
 function taps(router: Router, keys: Press[], place: Place = "session"): Does[] {
-  return keys.map((key) => router.press(key, place, false, true));
+  return keys.map((key) => router.press(key, place, undefined, true));
 }
 
 test("WKEY-05: a key of the key row goes the way of a pressed key", () => {
@@ -292,4 +293,16 @@ test("whether the keys are for something else, and whether the next is decided, 
   expect(router.sentOn).toBe(false);
   router.sendNext();
   expect(router.sentOn).toBe(true);
+});
+
+test("WANN-04: in the annotations drawer its own keys win over every other, but not after a prefix", () => {
+  const revert = { used: true, run: "session.revert_field" };
+  for (const mode of ["direct", "prefixed"] as const) {
+    const mine = router(mode);
+    const inside = (key: Press) => mine.press(key, "text", "annotations_editor");
+    expect([inside(ctrl("s")), inside(press("t"))]).toEqual([revert, ON]);
+    expect(inside(PREFIX)).toEqual(USED);
+    // Then it is what it is everywhere: the command's in the one mode, and nobody's in the other.
+    expect(inside(ctrl("s"))).toEqual(mode === "prefixed" ? { used: true, run: "sessions.focus" } : USED);
+  }
 });

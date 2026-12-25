@@ -2,7 +2,8 @@
    the page's layout. The rows of the sessions are in rows.css, how a panel
    lies over the view in panels.css, the command palette in palette.css, what
    the phone layout has of its own in phone.css, the key row in key-row.css
-   and its editor in row-editor.css, a toast in toasts.css, and the
+   and its editor in row-editor.css, the annotations drawer in
+   annotations.css, a toast in toasts.css, and the
    lost-connection bar in
    lost.css. A font is named by
    its plain name under /assets/, and the build writes the name with its
@@ -14,6 +15,7 @@
 @import "./phone.css";
 @import "./key-row.css";
 @import "./row-editor.css";
+@import "./annotations.css";
 @import "./toasts.css";
 @import "./lost.css";
 

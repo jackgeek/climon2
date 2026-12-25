@@ -14,7 +14,7 @@
 // page's making, so that a prefix and the key modes hold for it too.
 import { bytes, character, counts, edits, named, sent } from "./keys";
 import type { Bindings } from "./messages";
-import { Keymap, type Mode, type Resolved, Routing } from "./routing";
+import { Keymap, type Mode, type Resolved, Routing, type Scope } from "./routing";
 import { type Key, pastes } from "./typing";
 
 /** Where the keyboard is: in the session's terminal, in the sidebar, in a text field of the page, or anywhere else on it. */
@@ -98,12 +98,12 @@ export class Router {
   }
 
   /**
-   * `press` was made with the keyboard at `place`, while the take control
-   * screen is `asking` or not. A key that is held down does nothing more,
+   * `press` was made with the keyboard at `place`, while the element whose
+   * own keys are those of the scope `inside` has the keys, if one has. A key that is held down does nothing more,
    * unless it is typed. The page `made` the press itself, for the key row,
    * or a keyboard did.
    */
-  press(press: Key & Pick<KeyboardEvent, "repeat">, place: Place, asking: boolean, made = false): Does {
+  press(press: Key & Pick<KeyboardEvent, "repeat">, place: Place, inside: Scope | undefined, made = false): Does {
     this.made = made;
     if (!counts(press)) {
       return ON;
@@ -111,14 +111,14 @@ export class Router {
     if (press.repeat) {
       return this.used ? USED : ON;
     }
-    const does = this.does(press, place, asking);
+    const does = this.does(press, place, inside);
     this.used = does.used;
     return does;
   }
 
-  private does(press: Key, place: Place, asking: boolean): Does {
+  private does(press: Key, place: Place, inside: Scope | undefined): Does {
     const key = named(press, this.mac);
-    const run = this.asked(key, asking);
+    const run = this.asked(key, inside);
     if (run !== undefined) {
       return { used: true, run };
     }
@@ -138,9 +138,9 @@ export class Router {
     return this.routing.pending || this.routing.sending;
   }
 
-  /** The command that `key` has on the take control screen, while that is `asking`. */
-  private asked(key: string | undefined, asking: boolean): string | undefined {
-    return asking && !this.sentOn ? this.keymap.command("placeholder", key) : undefined;
+  /** The command that `key` has in the element `inside`, whose own keys win over every other: the take control screen, or the annotations drawer. */
+  private asked(key: string | undefined, inside: Scope | undefined): string | undefined {
+    return inside && !this.sentOn ? this.keymap.command(inside, key) : undefined;
   }
 
   /** Whether `press`, named `key`, is left to what has the keyboard at `place`, and is nobody's here. */

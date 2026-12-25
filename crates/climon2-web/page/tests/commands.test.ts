@@ -20,6 +20,7 @@ const NOW: Now = {
   listed: (session) => session === "one" || session === "two",
   wide: true,
   enlarges: () => true,
+  editing: false,
 };
 const HERE: Aim = { target: "one", selected: "one" };
 const why = (id: string, now: Partial<Now> = {}, aim: Partial<Aim> = {}) =>
@@ -40,10 +41,10 @@ test("the web view's own commands come after the library's, and have no key", ()
 });
 
 test("the commands of later tickets say that they are not there yet, and no others do", () => {
-  const later = ALL.filter(({ id }) => why(id) !== undefined);
+  const later = ALL.filter(({ id }) => why(id, { editing: true }) !== undefined);
   expect(later.map(({ id }) => id)).toEqual([
-    ...["attention.jump", "clipboard.copy", "selection.copy", "session.snapshot", "session.annotations"],
-    ...["session.rename", "session.colour", "session.note", "session.revert_field", "bell.toggle", "keys.list"],
+    ...["attention.jump", "clipboard.copy", "selection.copy", "session.snapshot"],
+    ...["session.colour", "bell.toggle", "keys.list"],
     ...["links.open", "links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
     "web.screen_reader",
   ]);
@@ -90,8 +91,17 @@ test("control is taken on the take control screen, which only the selected sessi
   expect(why("session.take_control", {}, { target: "two" })).toBe("Only on the take control screen");
 });
 
+test("Revert field runs while the annotations drawer has the keyboard, whatever the web monitor says of it", () => {
+  const told = new Map([["session.revert_field", "Told"]]);
+  const only = "Only in the annotations editor";
+  expect([why("session.revert_field"), why("session.revert_field", { told })]).toEqual([only, only]);
+  expect(why("session.revert_field", { told, editing: true, wide: false }, { target: null })).toBeUndefined();
+  // Another one says why it cannot run, there too.
+  expect(why("session.note", { told: new Map([["session.note", "Told"]]), editing: true })).toBe("Told");
+});
+
 test("the drawers are the wide layout's, and the text has a smallest and a largest size", () => {
-  for (const id of ["drawers.toggle", "sessions.collapse"]) {
+  for (const id of ["drawers.toggle", "sessions.collapse", "session.annotations", "session.rename", "session.note"]) {
     expect([why(id), why(id, { wide: false })]).toEqual([undefined, "Only in the wide layout"]);
   }
   const larger = { enlarges: (by: number) => by === 1 };

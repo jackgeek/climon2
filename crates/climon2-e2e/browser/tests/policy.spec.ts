@@ -54,6 +54,24 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
     },
   },
   {
+    name: "the annotations drawer is opened, dragged, filled and closed",
+    async use(page) {
+      // Its height, its texts and the colour of its edge are the script's.
+      await page.keyboard.press("Control+e");
+      await expect(page.locator("#annotations-name")).toBeFocused();
+      const { x, y } = (await page.locator("#annotations-edge").boundingBox()) as { x: number; y: number };
+      await page.mouse.move(x + 100, y + 4);
+      await page.mouse.down();
+      await page.mouse.move(x + 100, y - 20);
+      await page.mouse.up();
+      await page.keyboard.type("api");
+      await expect(page.locator("#revert-name")).toBeVisible();
+      await page.locator("#revert-name").click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#annotations-drawer")).toBeHidden();
+    },
+  },
+  {
     name: "the phone layout, its strip and each tab of its sheet are used",
     async use(page) {
       await page.setViewportSize({ width: 390, height: 700 });

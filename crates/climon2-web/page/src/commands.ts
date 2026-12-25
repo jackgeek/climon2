@@ -17,6 +17,7 @@ const WIDE_ONLY = "Only in the wide layout";
 /** The monitor library's words, for a session that the web monitor does not speak of. */
 const NO_SESSION = "No session selected";
 const NO_SCREEN = "Only on the take control screen";
+const EDITOR_ONLY = "Only in the annotations editor";
 
 /** The web view's own commands. They have no key, and no other monitor has them. */
 const OWN = [
@@ -36,12 +37,8 @@ const LATER = new Set([
   // #1986
   "selection.copy",
   "session.snapshot",
-  // #1404, #1405 and #1406
-  "session.annotations",
-  "session.rename",
+  // #1405
   "session.colour",
-  "session.note",
-  "session.revert_field",
   // #1401
   "bell.toggle",
   // #1395
@@ -81,19 +78,32 @@ export type Now = {
   wide: boolean;
   /** Whether the session's text can be `by` pixels larger, or smaller if negative. */
   enlarges(by: number): boolean;
+  /** Whether the annotations drawer has the keyboard. */
+  editing: boolean;
 };
 
-/** Why a command that the page alone judges cannot run. */
-const HERE: Record<string, ((now: Now) => string | undefined) | undefined> = {
-  "drawers.toggle": ({ wide }) => (wide ? undefined : WIDE_ONLY),
-  "sessions.collapse": ({ wide }) => (wide ? undefined : WIDE_ONLY),
+const wide = ({ wide }: Now) => (wide ? undefined : WIDE_ONLY);
+
+/** Why a command that the page judges cannot run. Null when it can, whatever the web monitor says, which knows nothing of the drawer. */
+const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined> = {
+  "drawers.toggle": wide,
+  "sessions.collapse": wide,
+  // The phone's sheet is #1406's.
+  "session.annotations": wide,
+  "session.rename": wide,
+  "session.note": wide,
+  "session.revert_field": ({ editing }) => (editing ? null : EDITOR_ONLY),
   "web.font_smaller": (now) => (now.enlarges(-1) ? undefined : "This is the smallest size"),
   "web.font_larger": (now) => (now.enlarges(1) ? undefined : "This is the largest size"),
 };
 
 /** Why `command` cannot run on `aim` now. Nothing when it can. */
 export function unable(command: Command, aim: Aim, now: Now): string | undefined {
-  return LATER.has(command.id) ? NOT_YET : (HERE[command.id]?.(now) ?? astray(command, aim, now));
+  if (LATER.has(command.id)) {
+    return NOT_YET;
+  }
+  const here = HERE[command.id]?.(now);
+  return here === null ? undefined : (here ?? astray(command, aim, now));
 }
 
 /** Why `command` cannot run on its session of `aim`. The web monitor judges the session that is selected now. */

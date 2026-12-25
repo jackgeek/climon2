@@ -6,13 +6,14 @@ import type { Selection } from "../src/messages";
 import { presence, returned, watched } from "../src/viewing";
 
 test("WSEL-07: a session is viewed with nothing before it, covered by a panel, and glanced at otherwise", () => {
-  const none = { panel: false, sidebar: false, over: false };
+  const none = { panel: false, sidebar: false, annotations: false, over: false };
   expect(presence(none)).toBe("viewed");
   expect(presence({ ...none, sidebar: true })).toBe("glanced");
+  expect(presence({ ...none, annotations: true })).toBe("glanced");
   expect(presence({ ...none, over: true })).toBe("glanced");
   expect(presence({ ...none, sidebar: true, over: true })).toBe("glanced");
   for (const [sidebar, over] of [[false, false], [true, false], [false, true], [true, true]]) {
-    expect(presence({ panel: true, sidebar, over })).toBe("covered");
+    expect(presence({ panel: true, sidebar, annotations: over, over })).toBe("covered");
   }
 });
 
