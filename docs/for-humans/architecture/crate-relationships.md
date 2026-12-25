@@ -236,7 +236,7 @@ flowchart TB
 | Crate | Purpose |
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. It also holds the Web harness, which runs the web monitor in a test home with no terminal, lists what it listens on and sends it requests, and the blanket checks that end every scenario of the monitor links and of the web monitor. |
-| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
+| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-transport-stand-in` | The [transport stand-in](../../../GLOSSARY.md#testing): a local HTTPS front that gives a web monitor a public address, with a certificate that exists only in the test that opened it. It is the one crate that links a TLS library, and it depends on no workspace crate. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
@@ -558,7 +558,7 @@ browser. All current workspace crates above remain unchanged.
 
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md) specifies
 concurrent per-instance shutdown/joins (implemented by #118) and exponential
-passive recovery (implemented by #116). Selector
+passive recovery (implemented by #116). The sessions drawer's
 Delete reuses Kill and dismisses a row/cache only after definitive termination
 and local cleanup (implemented by #117). Implemented kept-session creation changes only an explicitly
 kept session's zero-client lifetime. Its policy type lives in

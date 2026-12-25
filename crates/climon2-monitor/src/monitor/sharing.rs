@@ -1,7 +1,7 @@
 //! A session passes from one view to another (#1368; #239, items 3, 4, 8
 //! and 9; #1137). A consumer has one user, so a choice its user makes in a
 //! view says where the user is: that view shows the session from then on,
-//! and the view that showed it shows the placeholder, with nothing of the
+//! and the view that showed it shows the take control screen, with nothing of the
 //! session.
 //!
 //! Only what the user does on purpose takes a session from another view:
@@ -40,7 +40,7 @@ impl Monitor {
     }
 
     /// `id` passes from the view `from` to the view `to`. `from` keeps it
-    /// selected and only reads it from now on, which shows the placeholder
+    /// selected and only reads it from now on, which shows the take control screen
     /// while it is connected: none of its focus, size or input is the
     /// session's any more. A paste it had under way is cut, in parts of
     /// its own or whole, and keys of its that waited for a restoration are
@@ -68,9 +68,9 @@ impl Monitor {
     }
 
     /// Whether the session `id`, which `holder` selected, shows `holder`
-    /// the placeholder: it is connected, and this monitor does not control
+    /// the take control screen: it is connected, and this monitor does not control
     /// it or another view holds it.
-    pub(super) fn placeholder_for(&self, holder: HolderId, id: &SessionAt) -> bool {
+    pub(super) fn takes_control_for(&self, holder: HolderId, id: &SessionAt) -> bool {
         let uncontrolled = self.control(id) == Control::NotControlling;
         self.live(id) && (uncontrolled || self.reads(holder, id))
     }
@@ -85,6 +85,7 @@ mod tests {
     use super::*;
     use crate::{
         Canvas, Presence,
+        command::{Context, LibraryCommand},
         monitor::{
             choosing::tests::discovered,
             showing::tests::{LARGE, SMALL, Two, authority, two},
@@ -93,13 +94,13 @@ mod tests {
     };
 
     /// What a view shows in its session's place: `content` for anything of
-    /// the session, or what its placeholder says.
+    /// the session, or what its take control screen says.
     fn shows(two: &Two, view: usize) -> String {
         let rows = two.monitor.rows();
         let session = two.monitor.session_for(two.holders[view], &rows);
         let session = session.expect("a session is selected");
         match session.canvas {
-            Canvas::Placeholder(says) => format!("{says:?}, {}", session.control),
+            Canvas::TakeControlScreen(says) => format!("{says:?}, {}", session.control),
             _ => format!("content, {}", session.control),
         }
     }
@@ -130,7 +131,7 @@ mod tests {
     /// WSEL-01 (H3, H4, H8): a view's user chooses the session another
     /// view holds. It is taken at once: no Take control is sent and no
     /// control period begins, the size becomes the new view's, and the
-    /// view that lost it shows the placeholder with nothing of the
+    /// view that lost it shows the take control screen with nothing of the
     /// session. Its own session is yielded as ever.
     #[test]
     fn a_choice_takes_the_session_from_the_view_that_holds_it() {
@@ -243,7 +244,7 @@ mod tests {
         assert_eq!(shows(&two, 1), "content, Controlling");
     }
 
-    /// WSEL-09 (H9): taking control on the placeholder takes the session
+    /// WSEL-09 (H9): taking control on the take control screen takes the session
     /// back from the view that holds it, once however often it is asked,
     /// with no Take control sent. The two views take it from each other
     /// only as often as their users ask: nothing takes it back by itself.
@@ -256,7 +257,7 @@ mod tests {
         // Its choice acknowledges the session once it is viewed.
         two.frame();
         two.asked();
-        // The view that holds it has no placeholder to take control on.
+        // The view that holds it has no take control screen to take control on.
         assert_eq!(two.act(1, TAKE), []);
         assert_eq!(asked(&mut two), []);
         for _ in 0..3 {
@@ -321,9 +322,26 @@ mod tests {
         assert_eq!(shows(&two, 1), "TakenOver, Not controlling");
     }
 
+    /// WSEL-09: the command that takes control is there for the view whose
+    /// session another view holds, and not for the one that holds it.
+    #[test]
+    fn the_take_control_command_is_for_the_view_that_shows_its_screen() {
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        two.chooses(1, &alpha);
+        let context = Context::default();
+        let [loser, taker] = two.holders;
+        let command = |holder| {
+            let command = LibraryCommand::TakeControl;
+            two.monitor.command_for(holder, command, &context)
+        };
+        assert_eq!(command(loser), Some(TAKE));
+        assert_eq!(command(taker), None);
+    }
+
     /// WSEL-07 (H12, #1137) and STA-08: Take control acknowledges the
     /// session's attention, once its view has drawn it and views it, and
-    /// not again. Where there is no placeholder it is nothing, and so
+    /// not again. Where there is no take control screen it is nothing, and so
     /// acknowledges nothing.
     #[test]
     fn take_control_acknowledges_once_the_session_is_viewed() {
@@ -335,7 +353,10 @@ mod tests {
             let mut asked = asked.into_iter();
             asked.any(|(_, request)| matches!(request, Request::Acknowledge(_)))
         };
-        assert!(!acknowledges(asked(&mut two)), "it was no placeholder");
+        assert!(
+            !acknowledges(asked(&mut two)),
+            "it was no take control screen"
+        );
         let first = authority(4);
         two.accepted(&alpha, Request::Focus(first, true));
         two.accepted(&alpha, Request::Viewing(first, true));
@@ -528,7 +549,7 @@ mod tests {
     }
 
     /// What is not a choice takes nothing from a view: an automatic return
-    /// to a session another view holds shows the placeholder for it, and
+    /// to a session another view holds shows the take control screen for it, and
     /// the view that holds it is not changed. A view that has parted is
     /// refused whatever it asks.
     #[test]
@@ -555,7 +576,7 @@ mod tests {
     /// #1370; #239, items 5 and 9; WSEL-03: a view opens on the session
     /// that another view holds. It is taken from that view as by a choice:
     /// with no new control period, at the new view's size, and the view
-    /// that lost it shows the placeholder.
+    /// that lost it shows the take control screen.
     #[test]
     fn a_view_that_opens_on_a_session_takes_it_from_the_view_that_holds_it() {
         let mut two = two(Returning::Retake);
@@ -579,7 +600,7 @@ mod tests {
 
     /// #1370; #1137; WSEL-03: another client controls the session, whether
     /// another view has it selected still or none has. A view that opens on
-    /// it shows the placeholder, and control is never asked for afresh: at
+    /// it shows the take control screen, and control is never asked for afresh: at
     /// most the session daemon is asked for the control period this monitor
     /// held, which it gives only when nobody controlled the session since.
     #[test]

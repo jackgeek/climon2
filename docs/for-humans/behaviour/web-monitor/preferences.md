@@ -48,11 +48,11 @@ is the one list of these fields. The table below is generated from it.
 | `version` | A whole number, at least 1 | The file counts as missing | A write, which raises it to 1, this release's version, and never lowers it |
 | `key_mode` | `"direct"` or `"prefixed"` | The setting `tui.keys.mode` | The key mode commands |
 | `sidebar` | `"expanded"` or `"collapsed"` or `"closed"` | `"expanded"` | Expanding and collapsing the sidebar |
-| `sidebar_width` | A whole number, 1 to 65535 | 250 | Dragging the sidebar's edge |
-| `annotations_height` | A whole number, 1 to 65535 | 240 | Dragging the annotations drawer's top edge |
+| `sidebar_width` | A whole number, 1 to 65535 | `250` | Dragging the sidebar's edge |
+| `annotations_height` | A whole number, 1 to 65535 | `240` | Dragging the annotations drawer's top edge |
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" |
-| `font_size_wide` | A whole number, 8 to 40 | 13 | The font size in the wide layout |
-| `font_size_phone` | A whole number, 8 to 40 | 12 | The font size in the phone layout |
+| `font_size_wide` | A whole number, 8 to 40 | `13` | The font size in the wide layout |
+| `font_size_phone` | A whole number, 8 to 40 | `12` | The font size in the phone layout |
 | `key_row` | A list of [key row names](#the-key-row) | [The default row](#the-key-row) | The key row's tab in Settings |
 | `bell` | `true` or `false` | `false` | "Toggle bell" |
 | `first_run_hint_shown` | `true` or `false` | `false` | The first-run hint, once it was drawn in full |

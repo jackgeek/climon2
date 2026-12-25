@@ -7,7 +7,7 @@
 //! A session has one holder at most. One that another holder shows is
 //! read instead while it is not connected (`reading`, #1315). While it is
 //! connected, its user's choice takes it from that holder (`sharing`,
-//! #1368), and an automatic return shows the placeholder for it
+//! #1368), and an automatic return shows the take control screen for it
 //! (`succession`, #1369), as a fall does for a holder that takes nothing
 //! from anyone. Any other fall and initial selection are refused it.
 use super::*;
@@ -564,7 +564,10 @@ pub(super) mod tests {
         let rows = two.monitor.rows();
         let session = two.monitor.session_for(two.holders[0], &rows).unwrap();
         assert_eq!(session.error, None);
-        assert!(matches!(session.canvas, crate::Canvas::Placeholder(_)));
+        assert!(matches!(
+            session.canvas,
+            crate::Canvas::TakeControlScreen(_)
+        ));
         two.asked();
 
         two.returns(0, &alpha);
@@ -718,7 +721,7 @@ pub(super) mod tests {
     /// to a session another holder shows. It is taken from nobody, and that
     /// holder's session is sent nothing. A holder that takes control of what
     /// it shows is refused it and left with none; any other has it selected
-    /// and shows the placeholder.
+    /// and shows the take control screen.
     #[test]
     fn a_fall_takes_no_session_from_the_holder_that_shows_it() {
         for returning in [Returning::Retake, Returning::TakeControl] {
@@ -737,9 +740,9 @@ pub(super) mod tests {
             } else {
                 assert_eq!(events, []);
                 assert_eq!(two.selected(1), Some(&alpha));
-                assert!(two.monitor.placeholder_for(two.holders[1], &alpha));
+                assert!(two.monitor.takes_control_for(two.holders[1], &alpha));
             }
-            assert!(!two.monitor.placeholder_for(two.holders[0], &alpha));
+            assert!(!two.monitor.takes_control_for(two.holders[0], &alpha));
             unmoved(&mut two, &alpha);
         }
     }

@@ -11,7 +11,7 @@
 //! model keeps one position beside, the holder's, which output anchors.
 //!
 //! As the session's next client opens, the history goes from every reader:
-//! each keeps it selected and is shown the placeholder, until its user
+//! each keeps it selected and is shown the take control screen, until its user
 //! chooses it or takes control ([`Monitor::show`] decides that). Finished
 //! or lost again, it is read again, from its newest row.
 use super::*;
@@ -356,7 +356,7 @@ mod tests {
 
     /// The history goes from every view as the session's next client
     /// opens: only the holder is taken back, a reader is shown the
-    /// placeholder and controls nothing, and neither its scrolling nor its
+    /// take control screen and controls nothing, and neither its scrolling nor its
     /// keys reach the session. Lost again, it is read from its newest row.
     #[test]
     fn a_reconnect_takes_the_history_from_every_reader() {
@@ -384,8 +384,8 @@ mod tests {
         assert_eq!(three.tops(), [Some("row177".to_owned()), None, None]);
         for view in [1, 2] {
             let shown = three.session(view, |at| {
-                let placeholder = matches!(at.canvas, crate::Canvas::Placeholder(_));
-                (placeholder, at.control.to_owned())
+                let uncontrolled = matches!(at.canvas, crate::Canvas::TakeControlScreen(_));
+                (uncontrolled, at.control.to_owned())
             });
             let expected = (true, Control::NotControlling.label().to_owned());
             assert_eq!(shown, Some(expected));

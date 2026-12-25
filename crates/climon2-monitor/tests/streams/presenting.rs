@@ -172,7 +172,7 @@ fn a_copy_fed_the_restoration_and_then_the_presentation_paints_what_the_model_pa
 
 /// Only what a canvas shows is restored: nothing for a session the
 /// monitor does not know, nor for one another client took control of,
-/// whose canvas shows the placeholder; the kept history of one whose link
+/// whose canvas shows the take control screen; the kept history of one whose link
 /// dropped is.
 #[test]
 fn only_terminal_content_a_canvas_shows_is_restored() {

@@ -9,7 +9,7 @@ use super::{
     View, history,
     library::{
         self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
-        Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
+        Monitor, Returning, SessionAt, Short, System, TakeControlScreen, toast::Toast,
     },
     links::Watch,
     opening, reference,
@@ -349,7 +349,7 @@ pub(super) enum Shape {
     Screen(Option<Control>),
     /// Somebody else controls it, or another web view shows it: no
     /// content of it, and whether it was taken from this one.
-    Placeholder(Placeholder),
+    Placeholder(TakeControlScreen),
     /// What was kept of a session that is not connected or that ended,
     /// under this banner.
     History(String),
@@ -371,10 +371,10 @@ const CONTROLS: [(Control, &str); 5] = [
 /// terminal interface's placeholder (owner's decision on #1455, item 6):
 /// that it is viewed elsewhere once another client or web view took it
 /// from this one, and otherwise only that it is not controlled here.
-fn placeholder(says: Placeholder) -> &'static str {
+fn placeholder(says: TakeControlScreen) -> &'static str {
     match says {
-        Placeholder::TakenOver => "This session is being viewed elsewhere.",
-        Placeholder::NotControlled => "This session is not controlled here.",
+        TakeControlScreen::TakenOver => "This session is being viewed elsewhere.",
+        TakeControlScreen::NotControlled => "This session is not controlled here.",
     }
 }
 
@@ -398,7 +398,7 @@ impl Shape {
             return Self::History(banner);
         }
         match session.canvas {
-            Canvas::Placeholder(says) => Self::Placeholder(says),
+            Canvas::TakeControlScreen(says) => Self::Placeholder(says),
             Canvas::NoContent(status, recovery) => {
                 Self::Nothing(history::stands(session.state, status, recovery))
             }
@@ -787,10 +787,10 @@ pub(super) mod tests {
         );
         let not = Some("not_controlling");
         assert_eq!(said(screen(Control::NotControlling)), ("live", not, None));
-        let taken = Shape::Placeholder(Placeholder::TakenOver);
+        let taken = Shape::Placeholder(TakeControlScreen::TakenOver);
         let elsewhere = Some("This session is being viewed elsewhere.".to_owned());
         assert_eq!(said(taken), ("placeholder", not, elsewhere));
-        let unheld = Shape::Placeholder(Placeholder::NotControlled);
+        let unheld = Shape::Placeholder(TakeControlScreen::NotControlled);
         let not_here = Some("This session is not controlled here.".to_owned());
         assert_eq!(said(unheld), ("placeholder", not, not_here));
         let history = Some("history");
@@ -816,8 +816,8 @@ pub(super) mod tests {
             screen(Control::Acquiring),
             screen(Control::NotControlling),
             screen(Control::Ended),
-            Shape::Placeholder(Placeholder::TakenOver),
-            Shape::Placeholder(Placeholder::NotControlled),
+            Shape::Placeholder(TakeControlScreen::TakenOver),
+            Shape::Placeholder(TakeControlScreen::NotControlled),
             Shape::History(String::new()),
             Shape::Nothing(String::new()),
         ] {
@@ -868,8 +868,11 @@ pub(super) mod tests {
         let of = |control, canvas| shape(control, SessionState::Starting, canvas);
         let banner = "Succeeded \u{b7} read-only history".to_owned();
         assert_eq!(of("Ended", Canvas::Nothing), Shape::History(banner));
-        for says in [Placeholder::TakenOver, Placeholder::NotControlled] {
-            let placeholder = Canvas::Placeholder(says);
+        for says in [
+            TakeControlScreen::TakenOver,
+            TakeControlScreen::NotControlled,
+        ] {
+            let placeholder = Canvas::TakeControlScreen(says);
             assert_eq!(of("Not controlling", placeholder), Shape::Placeholder(says));
         }
         let acquiring = Shape::Screen(Some(Control::Acquiring));

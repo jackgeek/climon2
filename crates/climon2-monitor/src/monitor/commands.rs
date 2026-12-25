@@ -6,7 +6,6 @@ use crate::{
     action::{Action, Choice, Drive},
     command::{self, Command, Context, LibraryCommand, Situation, Unavailable},
     machine::SessionAt,
-    session::placeholder,
 };
 
 impl Monitor {
@@ -19,9 +18,9 @@ impl Monitor {
     /// Whether `command` can run now, and if not, why: under a modal
     /// element only exit, the jump and the element's own commands act, an
     /// element's commands only inside it, a session command only with a
-    /// target, and take control only on the placeholder.
+    /// target, and take control only on the take control screen.
     pub fn available(&self, command: Command, context: &Context) -> Result<(), Unavailable> {
-        self.situated(command, context, self.selected())
+        self.situated(HolderId::SOLE, command, context, self.selected())
     }
 
     /// [`Monitor::available`] for a consumer that keeps its own session
@@ -36,7 +35,7 @@ impl Monitor {
         session: Option<&SessionAt>,
     ) -> Result<(), Unavailable> {
         let listed = session.filter(|id| self.listed(id));
-        self.situated(command, context, listed)
+        self.situated(HolderId::SOLE, command, context, listed)
     }
 
     /// Every command, in the palette's order, with whether it can run for
@@ -51,20 +50,19 @@ impl Monitor {
         Command::all().map(each).collect()
     }
 
-    /// Whether `command` can run with `selected` the selected session.
+    /// Whether `command` can run for `holder` with `selected` the selected
+    /// session.
     fn situated(
         &self,
+        holder: HolderId,
         command: Command,
         context: &Context,
         selected: Option<&SessionAt>,
     ) -> Result<(), Unavailable> {
-        let placeholder = |id: &SessionAt| {
-            let kind = self.registry.kind(id);
-            kind.is_some_and(|kind| placeholder(kind, self.control(id)))
-        };
+        let shows = |id: &SessionAt| self.takes_control_for(holder, id);
         let situation = Situation {
             selected,
-            placeholder: &placeholder,
+            take_control_screen: &shows,
         };
         command::availability(command, context, &situation)
     }
@@ -84,7 +82,7 @@ impl Monitor {
         context: &Context,
     ) -> Option<Action> {
         let selected = self.selected_for(holder);
-        self.situated(Command::Library(command), context, selected)
+        self.situated(holder, Command::Library(command), context, selected)
             .ok()?;
         match command {
             LibraryCommand::NextSession => self.neighbour(holder, 1),

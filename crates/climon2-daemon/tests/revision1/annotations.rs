@@ -271,6 +271,36 @@ fn an_invalid_set_is_rejected_atomically() {
     end_by_kill(session);
 }
 
+/// ANN-05 (the daemon's part, #2072): no text is trimmed. A name and a note
+/// with spaces around them, and a name of spaces alone, are stored exactly
+/// as sent: the sender's record, a later connection's initial value and the
+/// hello reply carry every space, and the name of spaces is not unset. The
+/// same name without its spaces is another value.
+#[test]
+fn ann_05_no_text_is_trimmed() {
+    let session = Session::start("ignore-hup");
+    let _controller = ready_attachment(&session, &[]);
+    let mut sender = subscribed(&session, &Annotations::default());
+    let written = " \n\t Ask Sam. \t\n ";
+    for (sent, noted) in [("  api  ", Some(written)), ("api", None), ("   ", None)] {
+        ask(&mut sender, |id| {
+            set(id, text(sent), None, noted.and_then(text))
+        });
+        let kept = Annotations {
+            name: name(sent),
+            color: None,
+            note: note(written),
+        };
+        assert_eq!(kept.name.as_ref().unwrap().as_str(), sent);
+        assert_eq!(kept.note.as_ref().unwrap().as_str(), written);
+        assert_eq!(sender.next_after_display(), changed(&kept));
+        assert_eq!(sender.response(), stored(true));
+        let _ = subscribed(&session, &kept);
+        assert_eq!(advertised(&session).annotations, Advertised::Valid(kept));
+    }
+    end_by_kill(session);
+}
+
 /// #607 (Contract): a Set whose member has the wrong JSON type is
 /// connection-fatal `invalid_record`.
 #[test]

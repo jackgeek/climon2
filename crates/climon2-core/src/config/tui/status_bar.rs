@@ -1,4 +1,4 @@
-//! `tui.status_bar.items`: what the status drawer and the status bar show,
+//! `tui.status_bar.items`: what the band and the status bar show,
 //! in what order and how wide (docs/for-humans/behaviour/monitor/chrome.md,
 //! "Choosing the items"). Entries are counted from 1 in its errors.
 use super::{Section, Width, report::named};
