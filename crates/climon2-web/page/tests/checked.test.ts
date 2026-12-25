@@ -40,7 +40,20 @@ const BROWSER = {
   notifications_ended: false,
   hide_names: false,
 };
-const RELAY = { relay: "9f3a", name: "desk", down: false };
+const RELAY = {
+  relay: "9f3a",
+  name: "desk",
+  down: false,
+  state: "linked",
+  label: "linked",
+  version: "0.4.1",
+  address: "desk.lan:7222",
+  last_linked: "2026-12-24",
+  fingerprint: "1a2b-3c4d-5e6f-7a8b",
+  paired: "2026-11-27",
+  reason: null,
+  commands: ["pair", "edit", "disconnect", "forget"],
+};
 const TEXT_ROW = { text: "one", wrapped: false };
 const BOUND = { key: "Ctrl+P", source: "default", warnings: [] };
 const COMMAND = {
@@ -347,4 +360,50 @@ test("wmsg_02: a result has what a passkey is made with only when it has no erro
   }
   // And no other message has them.
   expect(takes({ ...plain("part_ack"), challenge: "AQ", user: "AQ", exclude: [] })).toBe(false);
+});
+
+test("wlink_04: a relay's state and commands are words of their lists, and its version and reason may be unknown", () => {
+  const relay = (rest: object) => takes({ type: "relays", rows: [{ ...RELAY, ...rest }], notice: false });
+  for (const state of ["linked", "link_lost", "link_disconnected", "dialling", "pair_again", "relay_full", "upgrade"]) {
+    expect(relay({ state }), state).toBe(true);
+  }
+  expect([relay({ state: "up" }), relay({ state: null }), relay({ state: "" })]).toEqual([false, false, false]);
+  const commands = ["pair", "pair_again", "edit", "disconnect", "reconnect", "forget"];
+  expect(relay({ commands })).toBe(true);
+  expect(relay({ commands: [] })).toBe(true);
+  expect([relay({ commands: ["delete"] }), relay({ commands: "edit" }), relay({ commands: [null] })]).toEqual([false, false, false]);
+  expect([relay({ version: null }), relay({ reason: null }), relay({ reason: "the relay refused the link; pair again" })]).toEqual([true, true, true]);
+  for (const field of ["name", "label", "address", "last_linked", "fingerprint", "paired", "relay"]) {
+    expect(relay({ [field]: null }), field).toBe(false);
+    expect(relay({ [field]: 1 }), field).toBe(false);
+  }
+  expect([relay({ version: 1 }), relay({ reason: 1 }), relay({ down: null })]).toEqual([false, false, false]);
+});
+
+test("wlink_03: the answer to a relay_pair that paired holds the relay and what it is called, and nothing more", () => {
+  // relay-pair.md's own example.
+  const linked = {
+    type: "result",
+    id: 9,
+    error: null,
+    relay: "9f3a".repeat(16),
+    name: "buildbox",
+    suggested: "buildbox",
+    fingerprint: "1a2b-3c4d-5e6f-7a8b",
+    known: false,
+  };
+  expect(checked(JSON.stringify(linked))).toEqual(linked as never);
+  expect(takes({ ...linked, known: true })).toBe(true);
+  for (const field of ["relay", "name", "suggested", "fingerprint", "known"]) {
+    const { [field]: _, ...rest } = linked as Record<string, unknown>;
+    expect(takes(rest), `without ${field}`).toBe(false);
+    expect(takes({ ...linked, [field]: null }), field).toBe(false);
+    expect(takes({ ...linked, [field]: 1 }), field).toBe(false);
+  }
+  // A refusal has none of it, and nothing comes with it that another answer holds.
+  expect(takes({ ...linked, error: { code: "busy", text: "a pairing is already under way" } })).toBe(false);
+  expect(takes({ ...linked, more: 1 })).toBe(false);
+  expect(takes({ ...linked, key: "BA" })).toBe(false);
+  expect(takes({ ...linked, id: -1 })).toBe(false);
+  expect(takes({ ...linked, type: 1 })).toBe(false);
 });

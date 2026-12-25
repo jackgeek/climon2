@@ -42,6 +42,8 @@ export type Asks = {
   changed(): void;
   /** The user goes to `session`. */
   goes(session: string): void;
+  /** The user goes to the links dialog, to the relay called `name`. */
+  links(name: string): void;
 };
 
 /** Whether a toast of `kind` interrupts what a screen reader is saying. */
@@ -126,11 +128,13 @@ export class Toasts {
     }
   }
 
-  /** The user tapped the toast: it is dismissed, and they go to its session, if it is about one. */
+  /** The user tapped the toast: it is dismissed, and they go to its session, if it is about one, or to the relay in the links dialog, if it is about a link. */
   tapped(): void {
-    const session = this.over()?.session;
-    if (session) {
-      this.asks.goes(session);
+    const toast = this.over();
+    if (toast?.session) {
+      this.asks.goes(toast.session);
+    } else if (toast?.kind === "link") {
+      this.asks.links(toast.machine ?? "");
     }
   }
 

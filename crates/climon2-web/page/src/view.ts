@@ -24,6 +24,7 @@ import { KeyRow } from "./key-row";
 import { KeysPanel } from "./keys-panel";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
+import { LinksDialog } from "./links-dialog";
 import { draw as drawSlot } from "./links-slot";
 import { draw, enter } from "./list";
 import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
@@ -46,6 +47,7 @@ import { tooLarge } from "./too-large";
 import { uncovered } from "./uncovered";
 import { type Known, unlisted, vacant } from "./vacant";
 import { type Between, returned, watched } from "./viewing";
+import { hearsWays } from "./ways";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -67,6 +69,8 @@ export type Page = Composing & Copying & {
   annotate(session: string, field: Typed, value: string | null): number;
   /** The user changes the keys of the commands: the request's number. */
   rebinds(this: void, change: Change): number;
+  /** The user asks for a pairing with a relay or a change to one, as a request of `type` with `fields`: its number. */
+  links(this: void, type: string, fields: Record<string, string | null>): number;
   /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
   unpair(): void;
   /** Tells the user `text`, over the session. */
@@ -127,6 +131,7 @@ export class View {
       held: () => this.layout.panels.sheet ?? this.drawer.at,
       tab: (panel) => this.turns(panel),
       close: () => this.closes(),
+      outside: () => this.links.typing || this.closes(),
     },
     this.heard.signal,
   );
@@ -165,6 +170,11 @@ export class View {
     isMac(navigator.platform),
     this.heard.signal,
   );
+  private readonly links = new LinksDialog(
+    { asks: (type, fields) => (this.page.thrown() ? undefined : this.page.links(type, fields)), changed: () => this.draw(), close: () => this.closes() },
+    isMac(navigator.platform),
+    this.heard.signal,
+  );
   private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
@@ -173,6 +183,7 @@ export class View {
   private readonly commands: Record<string, ((aim: Aim) => void) | undefined> = {
     palette: () => this.opens("commands"),
     "keys.list": () => this.opens("keys"),
+    "links.open": () => this.linked(),
     "sessions.focus": () => this.browses(),
     "sessions.large": () => this.opens("sessions"),
     "sessions.collapse": () => this.collapses(),
@@ -365,6 +376,7 @@ export class View {
     this.take.answered(result.id);
     this.drawer.answered(result);
     this.keys.answered(result);
+    this.links.answered(result);
     this.draw();
     return this.deletion.answered(result);
   }
@@ -395,6 +407,15 @@ export class View {
     } else {
       this.opens("sessions");
     }
+  }
+
+  /** Monitor links (`links.open`). From a toast it opens on the relay called `name`, in place of every panel but the dialog of a pairing. */
+  linked(name?: string): void {
+    while (name !== undefined && this.layout.panel && this.layout.panel !== "pair") {
+      this.closes();
+    }
+    this.links.opens(name);
+    this.opens("links");
   }
 
   /** What of the view is between the user and the session. */
@@ -454,8 +475,11 @@ export class View {
       return;
     }
     this.keys.draw(panels.open.includes("keys"), this.told.bindings, layout.touch);
-    if (this.keys.asks !== panels.has("rebind")) {
-      this.moved(this.keys.asks ? layout.open("rebind", this.spot) : layout.close());
+    this.links.draw(panels.open.includes("links"), this.told);
+    // The confirmation of a change to the keys, or of a Forget, is open for as long as it is asked.
+    const asked = ([["rebind", this.keys.asks], ["forget", this.links.asks]] as const).find(([panel, asks]) => asks !== panels.has(panel));
+    if (asked) {
+      this.moved(asked[1] ? layout.open(asked[0], this.spot) : layout.close());
       return;
     }
     element("view").hidden = false;
@@ -635,12 +659,9 @@ export class View {
 
   /** The user closes the top panel. */
   private closes(): void {
-    if (this.layout.panel === "pair") {
-      this.page.unpair();
-    }
-    if (this.layout.panel === "rebind") {
-      this.keys.cancels();
-    }
+    // What closing a panel leaves unanswered is cancelled.
+    const cancels = { pair: () => this.page.unpair(), rebind: () => this.keys.cancels(), forget: () => this.links.cancels() };
+    cancels[this.layout.panel as keyof typeof cancels]?.();
     const browsed = this.layout.panel === "sessions";
     const place = this.layout.close();
     if (browsed) {
@@ -781,36 +802,15 @@ export class View {
       },
       { signal },
     );
-    for (const way of ["open-list", "strip-sessions", "key-sessions"]) {
-      element(way).addEventListener("click", () => this.opens("sessions"), { signal });
-    }
-    for (const panel of ["commands", "keys"] as const) {
-      element(panel).addEventListener("click", () => this.opens(panel), { signal });
-    }
-    for (const row of ["header-items", "strip-items"]) {
-      element(row).addEventListener(
-        "click",
-        ({ target }) => {
-          if ((target as Element).closest(".palette_hint")) {
-            this.opens("commands");
-          } else if ((target as Element).closest("#header-items .label")) {
-            this.annotates("name", this.told.selection?.session ?? null);
-          }
-        },
-        { signal },
-      );
-    }
-    for (const cancel of ["pair-cancel", "rebind-cancel"]) {
-      element(cancel).addEventListener("click", () => this.closes(), { signal });
-    }
-    for (const way of ["settings", "key-settings"]) {
-      element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
-    }
-    for (const panel of ["compose", "copy"] as const) {
-      for (const way of [panel, `key-${panel}`]) {
-        element(way).addEventListener("click", () => this.opens(panel), { signal });
-      }
-    }
+    hearsWays(
+      {
+        opens: (panel) => this.opens(panel),
+        annotates: () => this.annotates("name", this.told.selection?.session ?? null),
+        links: () => this.linked(),
+        closes: () => this.closes(),
+      },
+      signal,
+    );
     hearsFonts((by) => this.enlarges(by), signal);
     const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };
     const buttons = ["full-screen", "key-full-screen"].map(element);
@@ -922,7 +922,7 @@ export class View {
     if (panel === "sessions" || panel === "keys") {
       this.turns("commands");
       this.sheet.enter("commands", this.layout.touch);
-    } else if (!["commands", "delete", "rebind", "pair"].includes(panel)) {
+    } else if (!["commands", "delete", "rebind", "forget", "pair"].includes(panel)) {
       this.closes();
       this.opens("commands");
     }

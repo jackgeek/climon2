@@ -18,6 +18,9 @@ const WIDE_ONLY = "Only in the wide layout";
 const NO_SESSION = "No session selected";
 const NO_SCREEN = "Only on the take control screen";
 const EDITOR_ONLY = "Only in the annotations editor";
+/** What it says of a relay command, which runs on the highlighted relay of the links dialog, by its key or its button there. */
+const DIALOG_ONLY = "Only in the links dialog";
+const dialog = () => DIALOG_ONLY;
 
 /** The web view's own commands. They have no key, and no other monitor has them. */
 const OWN = [
@@ -41,14 +44,6 @@ const LATER = new Set([
   "session.colour",
   // #1401
   "bell.toggle",
-  // #1409
-  "links.open",
-  // #1958
-  "links.pair",
-  "links.edit",
-  "links.disconnect",
-  "links.reconnect",
-  "links.forget",
   // #1426
   "web.screen_reader",
 ]);
@@ -91,6 +86,12 @@ const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined
   "session.rename": wide,
   "session.note": wide,
   "session.revert_field": ({ editing }) => (editing ? null : EDITOR_ONLY),
+  // #1958 has the palette open the dialog for each of them.
+  "links.pair": dialog,
+  "links.edit": dialog,
+  "links.disconnect": dialog,
+  "links.reconnect": dialog,
+  "links.forget": dialog,
   "web.font_smaller": (now) => (now.enlarges(-1) ? undefined : "This is the smallest size"),
   "web.font_larger": (now) => (now.enlarges(1) ? undefined : "This is the largest size"),
 };

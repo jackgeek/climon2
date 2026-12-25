@@ -44,10 +44,14 @@ test("the commands of later tickets say that they are not there yet, and no othe
   expect(later.map(({ id }) => id)).toEqual([
     ...["attention.jump", "clipboard.copy", "selection.copy", "session.snapshot"],
     ...["session.colour", "bell.toggle"],
-    ...["links.open", "links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
+    ...["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
     "web.screen_reader",
   ]);
-  expect(new Set(later.map(({ id }) => why(id)))).toEqual(new Set(["Not in the web view yet"]));
+  // A relay command is the links dialog's, and runs there alone.
+  const relay = (id: string) => id.startsWith("links.");
+  expect(new Set(later.filter(({ id }) => relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Only in the links dialog"]));
+  expect(why("links.open")).toBeUndefined();
+  expect(new Set(later.filter(({ id }) => !relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Not in the web view yet"]));
 });
 
 test("a command that the web monitor says cannot run gives its reason", () => {

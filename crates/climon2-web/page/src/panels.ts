@@ -20,6 +20,8 @@ export type Panel =
   | "copy"
   | "delete"
   | "rebind"
+  | "links"
+  | "forget"
   | "pair";
 
 /** The panels of each sheet of tabs, in their order. The second is Settings. */
@@ -28,8 +30,8 @@ export const SHEETS: readonly (readonly Panel[])[] = [
   ["this-browser", "notifications", "key-row", "paired-browsers", "passkeys"],
 ];
 
-/** The panels of every sheet: those of tabs, and each that has a sheet of its own and no tab: the composer, the copy panel, each confirmation, and the pairing of another browser, which lies over all. */
-export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["compose"], ["copy"], ["delete"], ["rebind"], ["pair"]];
+/** The panels of every sheet: those of tabs, and each that has a sheet of its own and no tab: the composer, the copy panel, the links dialog, each confirmation, and the pairing of another browser, which lies over all. */
+export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["compose"], ["copy"], ["delete"], ["rebind"], ["links"], ["forget"], ["pair"]];
 
 /** An open sheet: the panel that it shows, what had the keyboard before it, and the sheet it lies over. */
 type Open<Name, From> = { panel: Name; from: From; over: Open<Name, From> | undefined };

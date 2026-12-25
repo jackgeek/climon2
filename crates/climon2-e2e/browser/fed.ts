@@ -74,6 +74,13 @@ export function row(session: string, rest: object = {}): object {
   return { session, machine: null, title: null, command: "bash", ...annotations, ...status, ...kept, ...rest };
 }
 
+/** A row of `relays` for the relay with the key `relay`, called `name`, whose link is up, with `rest` in place of what such a one has. */
+export function relay(relay: string, name: string, rest: object = {}): object {
+  const link = { down: false, state: "linked", label: "linked", reason: null, commands: ["pair", "edit", "disconnect", "forget"] };
+  const facts = { version: "0.4.1", address: `${name}.lan:7222`, last_linked: "2026-12-24", fingerprint: "1a2b-3c4d-5e6f-7a8b", paired: "2026-11-27" };
+  return { relay, name, ...link, ...facts, ...rest };
+}
+
 /** A whole list of `rows`. */
 export function sessions(rows: object[]): object {
   return { type: "sessions", rows, gone: [], complete: true };

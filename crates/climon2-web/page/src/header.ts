@@ -1,7 +1,8 @@
 // What the header and the status strip say of the selected session
 // (resolution #1139, item 20; #1137, "What replaces the status drawer and bar").
 import type { Kind } from "./fit";
-import type { Preferences, Relay, Row, Selection } from "./messages";
+import type { Preferences, Row, Selection } from "./messages";
+import type { Relay } from "./relays";
 import { trouble } from "./relays";
 import { full } from "./rows";
 import { incompletely } from "./vacant";

@@ -15,8 +15,8 @@ test("the panels of the page are the tabs of two sheets, in their order", () => 
   ]);
 });
 
-test("WUI-08: the composer, the copy panel and each confirmation have a sheet of their own, beside those of tabs, and the pairing of another browser one over all", () => {
-  expect(ALL).toEqual([...SHEETS, ["compose"], ["copy"], ["delete"], ["rebind"], ["pair"]]);
+test("WUI-08: the composer, the copy panel, the links dialog and each confirmation have a sheet of their own, beside those of tabs, and the pairing of another browser one over all", () => {
+  expect(ALL).toEqual([...SHEETS, ["compose"], ["copy"], ["delete"], ["rebind"], ["links"], ["forget"], ["pair"]]);
 });
 
 test("a panel opens and closes, and gives back where the keyboard was", () => {

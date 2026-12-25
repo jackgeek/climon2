@@ -50,6 +50,7 @@ function page() {
       again: () => void log.push("again"),
       changed: () => void log.push(toasts.shown ? "over" : "clear"),
       goes: (session) => void log.push(`goes ${session}`),
+      links: (name) => void log.push(`links ${JSON.stringify(name)}`),
     },
   );
   return { page, toasts, drawn: () => drawn, took: () => log.splice(0) };
@@ -105,6 +106,24 @@ test("wtoast_01: a tap goes to the toast's session, and a dismissal goes nowhere
   toasts.tapped();
   toasts.dismissed();
   expect(took()).toEqual([]);
+});
+
+test("wlink_03: a tap on a link toast goes to its relay in the links dialog", () => {
+  const { toasts, took } = page();
+  toasts.tells(toast(1, { session: null, kind: "link", machine: "yak", state: "link_lost" }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 1", "quiet", "clear", 'links "yak"']);
+  // One that names no relay opens the dialog as it is.
+  toasts.tells(toast(2, { session: null, kind: "link", machine: null }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 2", "quiet", "clear", 'links ""']);
+  // A toast about a session goes to the session, whatever its machine.
+  toasts.tells(toast(3, { machine: "yak" }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 3", "quiet", "clear", "goes b/a"]);
 });
 
 test("wtoast_02: with no clear spot it waits, says so once, and shows as soon as there is one", () => {

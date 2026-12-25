@@ -284,6 +284,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       again: () => link?.loss.there && link.reports.again(report()),
       changed: says,
       goes: (session) => shown?.view.visits(session),
+      links: (name) => shown?.view.linked(name),
     });
     return {
       emulator,
@@ -416,6 +417,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     annotate: (session: string, field: Typed, value: string | null) =>
       (link as Link).requests.make("annotations_set", { session, [field]: value }),
     rebinds: ([type, fields]: Change) => (link as Link).requests.make(type, fields),
+    links: (type: string, fields: Record<string, string | null>) => (link as Link).requests.make(type, fields),
     unpair() {
       told.pairing = false;
       if (!thrown()) {

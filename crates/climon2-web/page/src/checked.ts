@@ -13,7 +13,7 @@
 // Two limits. A field that is given twice is not seen: the browser's own
 // reader takes the last one. And a text is only seen to be text: whatever
 // it says is shown as text and never as markup.
-import type { Availability, Begun, Bindings, Bound, Browser, Copied, Invited, Keyed, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
+import type { Availability, Begun, Bindings, Bound, Browser, Copied, Invited, Keyed, Linked, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
 
 /** The most bytes of one message, in either direction. */
 const MOST = 65_536;
@@ -90,7 +90,20 @@ const row = object<Row>({
   annotate: maybe(text),
 });
 
-const relay = object<Relay>({ relay: text, name: text, down: flag });
+const relay = object<Relay>({
+  relay: text,
+  name: text,
+  down: flag,
+  state: either(word("linked"), state),
+  label: text,
+  version: maybe(text),
+  address: text,
+  last_linked: text,
+  fingerprint: text,
+  paired: text,
+  reason: maybe(text),
+  commands: list(word("pair pair_again edit disconnect reconnect forget")),
+});
 
 const source = word("default settings saved fixed");
 const command = object<Bindings["commands"][number]>({
@@ -188,8 +201,9 @@ const TYPES: {
   bindings: { prefix: text, take_control: text, commands: list(command), notice: maybe(text) },
   availability: { commands: list(object<Availability["commands"][number]>({ id: text, reason: text })) },
   show: { restoration: whole(1), session: text, columns: whole(2, 500), rows: whole(1, 200) },
-  // The answers to a `passkey_begin`, a `snapshot_take` and a `notifications_key`
-  // have fields of their own: `BEGUN`, `COPIED` and `KEYED`.
+  // The answers to a `passkey_begin`, a `snapshot_take`, a `notifications_key`
+  // and a `relay_pair` have fields of their own: `BEGUN`, `COPIED`, `KEYED`
+  // and `LINKED`.
   result: { id: count, error: maybe(refusal) },
   part_ack: { id: count, number: count },
   part: { id: count, number: count, rows: list(textRow), last: flag },
@@ -237,11 +251,23 @@ const COPIED = object<Copied>({ type: text, id: count, error: nothing, older_omi
 /** The answer to a `notifications_key` that was not refused, whole. */
 const KEYED = object<Keyed>({ type: text, id: count, error: nothing, key: text });
 
+/** The answer to a `relay_pair` that paired, whole. */
+const LINKED = object<Linked>({
+  type: text,
+  id: count,
+  error: nothing,
+  relay: text,
+  name: text,
+  suggested: text,
+  fingerprint: text,
+  known: flag,
+});
+
 /** What checks a message of each type whole. */
 const MESSAGES = new Map(
   Object.entries(TYPES).map(([type, fields]) => [type, object({ ...fields, type: text })]),
 );
-MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN, COPIED, KEYED));
+MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN, COPIED, KEYED, LINKED));
 
 /** Whether `data`, a text message or terminal bytes, is no longer than a message may be. */
 export function fits(data: string | ArrayBuffer): boolean {

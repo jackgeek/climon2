@@ -218,6 +218,9 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/large-list.ts",
             "src/layout.ts",
             "src/link.ts",
+            "src/linking.ts",
+            "src/links-dialog.css",
+            "src/links-dialog.ts",
             "src/links-slot.ts",
             "src/list.ts",
             "src/loss.ts",
@@ -294,6 +297,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/view.ts",
             "src/viewing.ts",
             "src/violations.ts",
+            "src/ways.ts",
             "src/web-view.ts",
             "src/worker.ts",
         ]

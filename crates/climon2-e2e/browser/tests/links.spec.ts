@@ -12,7 +12,7 @@
 // the Web layer (`tests/web_links.rs`). What is a chip is read from the
 // browser: where the text is, and how it is drawn.
 import type { Locator, Page } from "@playwright/test";
-import { PREFERENCES, fed, row, sessions, tell } from "../fed";
+import { PREFERENCES, fed, relay, row, sessions, tell } from "../fed";
 import { given } from "../given";
 import { expect, test } from "../harness";
 import { CONFIRMATION } from "../panels";
@@ -28,13 +28,13 @@ const DOWN = "rgb(224, 108, 117)";
 const LINK_LOST = "rgb(213, 139, 145)";
 
 function relays(down: string[] = [], notice = false): object {
+  // A relay may be called as this machine is.
   const rows = [
-    { relay: YAK, name: "yak" },
-    { relay: LAPTOP, name: "laptop" },
-    // A relay may be called as this machine is.
-    { relay: LOCAL, name: "local" },
+    [YAK, "yak"],
+    [LAPTOP, "laptop"],
+    [LOCAL, "local"],
   ];
-  return { type: "relays", rows: rows.map((one) => ({ ...one, down: down.includes(one.name) })), notice };
+  return { type: "relays", rows: rows.map(([key, name]) => relay(key, name, { down: down.includes(name) })), notice };
 }
 
 /** A session of this machine whose name and title are written to look like a machine's, and one of each relay. */
@@ -218,7 +218,7 @@ test("WLINK-01: a relay's session has its machine as a chip apart from its text,
 test("WLINK-01: a long machine name is cut by the layout and the session's own text stays in sight", async ({ page, web }, info) => {
   const long = "a-machine-with-a-very-long-name-that-goes-on-and-on-past-every-edge";
   const rows = [row(`${YAK}/2`, { name: "web", title: "npm run dev", machine: long })];
-  const told = { type: "relays", rows: [{ relay: YAK, name: long, down: false }], notice: false };
+  const told = { type: "relays", rows: [relay(YAK, long)], notice: false };
   for (const [layout, size, label] of [
     ["wide", WIDE, "#label"],
     ["phone", PHONE, "#strip-label"],

@@ -18,6 +18,7 @@ src/items.ts
 src/key-row.ts
 src/keys-panel.ts
 src/large-list.ts
+src/links-dialog.ts
 src/links-slot.ts
 src/main.ts
 src/notifications-panel.ts
@@ -32,5 +33,6 @@ src/sheet.ts
 src/strip.ts
 src/toast-box.ts
 src/view.ts
+src/ways.ts
 src/web-view.ts
 src/worker.ts
