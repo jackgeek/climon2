@@ -239,7 +239,7 @@ test("WREV-06 a browser that connects changes the list and shows no toast, and o
   await own.locator(".card").click();
   await theirs.locator(".card").click();
   await expect(theirs.getByRole("button")).toHaveText([/./, "Rename", "Revoke"]);
-  await expect(own.getByRole("button")).toHaveText([/./, "Rename", "Forget this browser"]);
+  await expect(own.getByRole("button")).toHaveText([/./, "Rename", "Add a passkey", "Forget this browser"]);
 
   // Revoke asks nothing first: the other browser is cut off at once, and the list has one card.
   await theirs.getByRole("button", { name: "Revoke" }).focus();
