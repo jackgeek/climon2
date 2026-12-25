@@ -75,10 +75,15 @@ impl Stepped {
     pub(super) fn copy_of(&self, holder: HolderId, limit: usize) -> Result<Snapshot, Refusal> {
         let selected = self.monitor.selected_for(holder);
         let id = selected.ok_or(refusal(Code::Unavailable))?;
-        match self.monitor.snapshot(id, limit) {
-            Ok(taken) => Ok(Arc::new(taken)),
-            Err(refused) => Err(refusal(code(refused))),
-        }
+        given(self.monitor.snapshot(id, limit))
+    }
+}
+
+/// What the library took, for a web view.
+fn given(taken: Result<Taken, Refused>) -> Result<Snapshot, Refusal> {
+    match taken {
+        Ok(taken) => Ok(Arc::new(taken)),
+        Err(refused) => Err(refusal(code(refused))),
     }
 }
 
@@ -96,12 +101,12 @@ mod tests {
     };
     use super::*;
     use crate::{
-        showing::{Ask, Request, tests::VIEWED},
+        showing::{Act, Ask, Request, tests::VIEWED},
         snapshot::tests::rows,
     };
 
     fn take(session: &str) -> Ask {
-        Ask::Request(Request::Snapshot(session.to_owned()))
+        Ask::Request(Request::OfSelected(Act::Copy, session.to_owned()))
     }
 
     /// A web view that shows [`SESSION`] as `view`, of which the library
@@ -156,7 +161,24 @@ mod tests {
             (Refused::TooLarge, Code::TooLarge),
             (Refused::NoRoom, Code::NoRoom),
         ] {
-            assert_eq!(code(refused), said);
+            assert_eq!(given(Err(refused)).map(|_| ()), Err(refusal(said)));
+        }
+    }
+
+    /// WTERM-08: what the library took is given row by row, each with
+    /// whether it wraps, and says whether older history was left out.
+    #[test]
+    fn wterm_08_a_snapshot_of_the_library_is_given_as_it_is() {
+        let line = |text: &str, wraps| Line {
+            text: text.into(),
+            wraps,
+        };
+        for left_out in [true, false] {
+            let lines = vec![line("a long", true), line("row", false)];
+            let given = given(Ok(Taken::holding(lines, left_out))).unwrap();
+            let rows: Vec<_> = (0..3).map(|index| given.row(index)).collect();
+            assert_eq!(rows, [Some(("a long", true)), Some(("row", false)), None]);
+            assert_eq!(given.older_omitted(), left_out);
         }
     }
 

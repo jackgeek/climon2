@@ -919,9 +919,10 @@ impl<H: Copy + Eq> Viewers<H> {
     ) -> Option<Answer> {
         let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
-            Request::OfSelected(act, session) => self.acts(view, holder, act, &session, sessions),
+            Request::OfSelected(act, session) => {
+                self.acts(view, holder, act, &session, sessions, exchange)
+            }
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-            Request::Snapshot(session) => self.copies(view, holder, &session, sessions, exchange),
             Request::Listed(listed) => return self.listed(holder, listed, sessions),
         };
         Some(answer)

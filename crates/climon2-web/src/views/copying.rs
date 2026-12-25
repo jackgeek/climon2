@@ -15,7 +15,7 @@ use crate::{
     asked::{Answer, Code, Refusal, Requests},
     hello::Message,
     parts::UNACKNOWLEDGED_MOST,
-    showing::{Ask, Request},
+    showing::{Act, Ask, Request},
     snapshot::{self, Place, Plain},
 };
 use serde_json::Value;
@@ -124,7 +124,7 @@ impl Open {
             };
             return self.requests.answers(id, || Some(Err(busy)));
         }
-        let taken = self.asks(id, Ask::Request(Request::Snapshot(session)));
+        let taken = self.asks(id, Ask::Request(Request::OfSelected(Act::Copy, session)));
         if taken {
             self.copying = Some(Run::asked(id));
         }
@@ -217,7 +217,7 @@ mod tests {
     /// `rows`, which the web view is told of in a turn.
     fn gives(hall: &mut Hall, rows: Rows) {
         let asked = hall.lines.asked().pop().expect("a web view");
-        let snapshot = Ask::Request(Request::Snapshot("0b7c".to_owned()));
+        let snapshot = Ask::Request(Request::OfSelected(Act::Copy, "0b7c".to_owned()));
         assert_eq!(asked.asks.last(), Some(&snapshot));
         let rows: Snapshot = Arc::new(rows);
         hall.lines.copy(asked.view, "0b7c", rows);

@@ -65,6 +65,17 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// A snapshot of `lines` that no monitor took, for a consumer's tests.
+    #[cfg(feature = "test-hooks")]
+    pub fn holding(lines: Vec<Line>, left_out: bool) -> Self {
+        Self {
+            lines,
+            left_out,
+            bytes: 0,
+            held: Held::default(),
+        }
+    }
+
     /// The rows, top first: the history kept, oldest first, then the
     /// screen's rows. On the alternate screen, its rows alone.
     pub fn lines(&self) -> &[Line] {

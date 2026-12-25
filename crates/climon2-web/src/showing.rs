@@ -123,6 +123,9 @@ pub(crate) enum Act {
     TakeControl,
     /// `session_acknowledge`: its user came back to the session.
     Acknowledge,
+    /// `snapshot_take`. When that is done the snapshot is there
+    /// ([`Line::snapshot`]).
+    Copy,
 }
 
 /// A request of a web view that the library's thread answers.
@@ -135,9 +138,6 @@ pub(crate) enum Request {
     OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
-    /// `snapshot_take` for this session reference. When that is done the
-    /// snapshot is there (`copied`).
-    Snapshot(String),
     /// It is about any session that is listed, whether the web view shows it
     /// or not.
     Listed(Listed),

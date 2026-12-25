@@ -16,7 +16,7 @@
 use super::viewers::{Sessions, Viewers};
 use crate::{
     asked::{Answer, Code, Refusal},
-    showing::{Act, Viewing},
+    showing::{Act, Exchange, Viewing},
 };
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -37,6 +37,7 @@ impl<H: Copy + Eq> Viewers<H> {
         act: Act,
         session: &str,
         sessions: &mut S,
+        exchange: &Exchange,
     ) -> Answer {
         let selected = sessions.standing(holder).session;
         if selected.as_deref() != Some(session) {
@@ -51,6 +52,7 @@ impl<H: Copy + Eq> Viewers<H> {
                 self.outranks(view, session);
             }
             Act::Acknowledge => sessions.acknowledge(holder, self),
+            Act::Copy => return self.copies(view, holder, session, sessions, exchange),
         }
         Ok(())
     }
