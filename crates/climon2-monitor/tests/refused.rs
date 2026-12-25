@@ -10,8 +10,8 @@ mod common;
 use climon2_core::{native, protocol::TerminalSize};
 use climon2_link::{HubStream, PublicKey, RelayStream, RequestRefused, client, client::Arguments};
 use climon2_monitor::{
-    Action, Clock, Consumer, Drive, Monitor, Presence, SessionAt, Verdict, annotations::Change,
-    toast::Toast,
+    Action, Clock, Consumer, Drive, Look, Monitor, Presence, SessionAt, Verdict,
+    annotations::Change, toast::Toast,
 };
 use common::{give_up::wait_for, leaving::left_on, *};
 use std::cell::Cell;
@@ -313,6 +313,7 @@ fn named(request: &client::Request) -> String {
         Arguments::Focus(flag) => format!("Focus {}", flag.value),
         Arguments::Viewing(flag) => format!("Viewing {}", flag.value),
         Arguments::Input(input) => format!("Input {}", input.bytes.escape_ascii()),
+        Arguments::Acknowledge(_) => "Acknowledge".into(),
         Arguments::SetAnnotations(_) => "Set annotations".into(),
         other => format!("{other:?}"),
     }
@@ -415,6 +416,41 @@ fn a_refused_resize_goes_again_as_the_latest_size_and_typing_never_does() {
     held.accept(&input);
     held.next("Resize 90x20");
     held.nothing_sent();
+    held.leave();
+}
+
+/// LIM-02 (#2237): giving the session the focus back from the sessions
+/// drawer sends a Focus, a Set viewing and an Acknowledge. A key typed
+/// before they are answered, and refused because they fill the operations,
+/// is shown as not sent, also once they are answered, and does not go again
+/// by itself. The next key goes.
+#[test]
+fn a_key_refused_beside_what_a_return_from_the_drawer_sends_is_shown() {
+    let mut held = Held::new();
+    held.settled();
+    held.consumer.presence.set(Presence::Glanced);
+    for expected in ["Focus 0", "Viewing 0"] {
+        let request = held.next(expected);
+        held.accept(&request);
+    }
+    held.nothing_sent();
+
+    held.act(Action::Look(Look::Acknowledge));
+    held.consumer.presence.set(Presence::Viewed);
+    let returned = ["Focus 1", "Viewing 1", "Acknowledge"].map(|name| held.next(name));
+    held.typed(b"z");
+    let lost = held.next("Input z");
+    held.refuse(&lost);
+    held.nothing_sent();
+    for request in &returned {
+        held.accept(request);
+    }
+    held.nothing_sent();
+    let why = "Input not sent (1 bytes; earlier input was accepted): \
+               queue_full: the request does not fit";
+    assert_eq!(held.error().as_deref(), Some(why));
+    held.typed(b"y");
+    held.next("Input y");
     held.leave();
 }
 
