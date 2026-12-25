@@ -104,16 +104,21 @@ test("WUI-01: the other tabs stay open across the threshold too, and the session
   await resizeWindow(page, WIDE_FROM - 1, 600);
   await page.keyboard.press("Control+s");
   await page.keyboard.type("al");
-  await page.getByRole("tab", { name: "Commands" }).click();
-  await resizeWindow(page, WIDE_FROM, 600);
-  const panel = page.getByRole("dialog", { name: "Commands" });
-  await expect(panel.locator(PANELS[1].shows)).toBeVisible();
-  await expect(page.locator("#annotations")).toBeHidden();
-  // The tab that had the keyboard is gone, and a key still closes the panel.
-  await expect(page.locator("#close-list")).toBeFocused();
-  await resizeWindow(page, WIDE_FROM - 1, 600);
-  await expect(panel.locator(PANELS[1].shows)).toBeVisible();
-  await expect(page.locator("#close-list")).toBeFocused();
+  // The tab that had the keyboard is gone in the wide layout. What a panel gives it to has it then, and keeps it.
+  for (const [{ name, shows }, focused] of [
+    [PANELS[1], "#palette-search"],
+    [PANELS[2], "#close-list"],
+  ] as const) {
+    await page.getByRole("tab", { name }).click();
+    await resizeWindow(page, WIDE_FROM, 600);
+    const panel = page.getByRole("dialog", { name });
+    await expect(panel.locator(shows)).toBeVisible();
+    await expect(page.locator("#annotations")).toBeHidden();
+    await expect(page.locator(focused)).toBeFocused();
+    await resizeWindow(page, WIDE_FROM - 1, 600);
+    await expect(panel.locator(shows)).toBeVisible();
+    await expect(page.locator(focused)).toBeFocused();
+  }
   await page.getByRole("tab", { name: "Sessions" }).click();
   await expect(page.locator("#search")).toHaveValue("al");
   await expect(page.locator(HIGHLIGHTED)).toHaveAttribute("title", /^alpha\n/);
