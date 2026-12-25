@@ -30,7 +30,6 @@ function layout(chosen: Partial<Preferences> = {}, wide = true, touch = false) {
     /** The web monitor tells that the preferences are `now`, by another web view's choice. */
     told(now: Partial<Preferences>) {
       made.tells(preferences(now));
-      mine.told();
     },
   };
 }
@@ -40,46 +39,30 @@ test("until the page says otherwise the layout is the wide one, without a key ro
   expect([shown.header, shown.strip, shown.keyRow, home]).toEqual([true, false, false, "session"]);
 });
 
-test("Open sessions drawer opens it, moves the keyboard in, and closes it", () => {
-  const { mine, shows, asked } = layout({ sidebar: "closed" });
+test("Open sessions drawer moves the keyboard in, then collapses it, then expands it, and never closes it", () => {
+  const { mine, shows, asked } = layout();
   expect(mine.sessions(false, spot())).toBe("sidebar");
   expect(shows()).toEqual(["expanded", false, false]);
-  expect(mine.sessions(false, spot())).toBe("sidebar");
-  expect(shows()).toEqual(["expanded", false, false]);
+  expect(asked()).toEqual([]);
   expect(mine.sessions(true, spot())).toBe("session");
-  expect(shows()).toEqual(["closed", false, false]);
+  expect(shows()).toEqual(["collapsed", false, false]);
+  expect(mine.sessions(false, spot())).toBe("sidebar");
+  expect(shows()).toEqual(["expanded", false, false]);
   expect(asked()).toEqual([
+    ["sidebar", "collapsed"],
     ["sidebar", "expanded"],
-    ["sidebar", "closed"],
   ]);
 });
 
-test("a sidebar that is opened again is as it was before it closed", () => {
-  // Closed here, collapsed when the page was opened.
-  const here = layout({ sidebar: "collapsed" });
-  here.mine.sessions(true, spot());
-  here.mine.sessions(false, spot());
-  expect(here.shows()).toEqual(["collapsed", false, false]);
-  // Collapsed here, and closed here.
-  const both = layout();
-  both.mine.collapse();
-  both.mine.sessions(true, spot());
-  both.mine.sessions(false, spot());
-  expect(both.shows()).toEqual(["collapsed", false, false]);
-  // Collapsed here, and closed in another web view.
-  const there = layout();
-  there.mine.collapse();
-  there.told({ sidebar: "closed" });
-  there.mine.sessions(false, spot());
-  // The choice to collapse is still under way, so it holds over the other.
-  expect(there.shows()).toEqual(["collapsed", false, false]);
-  // Collapsed and closed in another web view.
-  const other = layout();
-  other.told({ sidebar: "collapsed" });
-  other.told({ sidebar: "closed" });
-  expect(other.shows()).toEqual(["closed", false, false]);
-  other.mine.sessions(false, spot());
-  expect(other.shows()).toEqual(["collapsed", false, false]);
+test("Open sessions drawer expands a sidebar that was closed or is collapsed, with the keyboard in it", () => {
+  for (const sidebar of ["closed", "collapsed"] as const) {
+    for (const within of [false, true]) {
+      const { mine, shows, asked } = layout({ sidebar });
+      expect(mine.sessions(within, spot())).toBe("sidebar");
+      expect(shows()).toEqual(["expanded", false, false]);
+      expect(asked()).toEqual([["sidebar", "expanded"]]);
+    }
+  }
 });
 
 test("the Collapse button swaps the expanded and the collapsed sidebar", () => {
@@ -108,17 +91,12 @@ test("Hide all drawers hides them and brings them back as they were", () => {
   }
 });
 
-test("Open sessions drawer brings every hidden drawer back, and the sidebar with them", () => {
-  const states = [
-    ["expanded", "expanded"],
-    ["collapsed", "collapsed"],
-    ["closed", "expanded"],
-  ] as const;
-  for (const [before, after] of states) {
+test("Open sessions drawer brings every hidden drawer back, and expands the sidebar", () => {
+  for (const sidebar of ["expanded", "collapsed", "closed"] as const) {
     for (const within of [false, true]) {
-      const { mine, shows } = layout({ sidebar: before, drawers_hidden: true });
+      const { mine, shows } = layout({ sidebar, drawers_hidden: true });
       expect(mine.sessions(within, spot())).toBe("sidebar");
-      expect(shows()).toEqual([after, false, false]);
+      expect(shows()).toEqual(["expanded", false, false]);
     }
   }
 });

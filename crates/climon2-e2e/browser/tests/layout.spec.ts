@@ -36,7 +36,7 @@ function holdsKeyboard(page: Page, selector: string): Promise<boolean> {
   );
 }
 
-test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the session is resized once each time @all", async ({ page, web, clocks, used }) => {
+test("WUI-02: the sidebar collapses, expands and is dragged, and the session is resized once each time @all", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
   const other = await Program.start(web, "Other", used);
   await other.writes("other");
@@ -90,7 +90,7 @@ test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the ses
       : undefined,
   );
 
-  // Open sessions drawer: into it, then closed, then open, never collapsed.
+  // Open sessions drawer: into it, then collapsed, then expanded, and never closed.
   await page.keyboard.type("c");
   await program.gets("ac");
   await same(() => page.keyboard.press("Control+s"));
@@ -101,9 +101,11 @@ test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the ses
   expect(frames.presence).toBe("viewed");
   await page.keyboard.type("d");
   await program.gets("acd");
+  // Pressed with the keyboard in it, it shrinks the sidebar to its circles, and the session has the keyboard.
   await page.keyboard.press("Control+s");
   await once(() => page.keyboard.press("Control+s"));
-  await expect(sidebar).toBeHidden();
+  await expect(sidebar).toHaveClass(/collapsed/);
+  await expect(sidebar).toBeVisible();
   await page.keyboard.type("e");
   await program.gets("acde");
   await once(() => page.keyboard.press("Control+s"));
@@ -113,10 +115,13 @@ test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the ses
   await once(() => page.keyboard.press("-"));
   expect((await box(page, "#sidebar")).width).toBe(384);
 
-  // Closed, it leaves a button in the header.
+  // Among its circles the command widens it too, and the keyboard stays in it.
+  await once(() => page.getByRole("button", { name: "Collapse sessions" }).click());
+  await page.locator('#sessions [aria-current="true"]').focus();
   await once(() => page.keyboard.press("Control+s"));
-  await once(() => page.getByRole("button", { name: "Show sessions" }).click());
-  await expect(sidebar).toBeVisible();
+  await expect(sidebar).not.toHaveClass(/collapsed/);
+  await expect(page.locator('#sessions [aria-current="true"]')).toBeFocused();
+  await page.keyboard.press("Escape");
   await page.keyboard.type("f");
   await program.gets("acdef");
   await program.writes("\r\n");
@@ -189,8 +194,25 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   await once(() => page.keyboard.press("Control+o"));
   await once(() => page.keyboard.press("Control+s"));
   expect(await holdsKeyboard(page, "#sidebar")).toBe(true);
-  await expect(page.locator("#sidebar")).toHaveClass(/collapsed/);
+  await expect(page.locator("#sidebar")).not.toHaveClass(/collapsed/);
   await other.gets("c");
+});
+
+test("WUI-02: a sidebar that was closed before opens expanded, by its button and by Open sessions drawer @all", async ({ page, web }) => {
+  const closed = { ...PREFERENCES, sidebar: "closed" };
+  const list = sessions([row("1", { title: "vim" })]);
+  const live = { type: "selection", session: "1", view: "live", control: "controlling", message: null, older_omitted: false };
+  for (const by of [
+    () => page.getByRole("button", { name: "Show sessions" }).click(),
+    () => page.keyboard.press("Control+s"),
+  ]) {
+    await fed(page, web, [closed, list, live]);
+    await expect(page.locator("#load-screen")).toBeHidden();
+    await expect(page.locator("#sidebar")).toBeHidden();
+    await by();
+    await expect(page.locator("#sidebar")).toBeVisible();
+    await expect(page.locator("#sidebar")).not.toHaveClass(/collapsed/);
+  }
 });
 
 /** Statuses and colours of rows, with the fill and the letter's colour of their circles. */

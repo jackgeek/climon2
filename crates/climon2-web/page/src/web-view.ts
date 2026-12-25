@@ -399,7 +399,6 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   const renew = (preferences: Preferences, setup: Setup) => {
     const { layout, choices } = shown as NonNullable<typeof shown>;
     choices.renews(preferences);
-    layout.told();
     // The web monitor started again with other settings. What rests on
     // them is made anew, and no panel stays open.
     if (JSON.stringify(setup) !== JSON.stringify(shown?.setup)) {
@@ -545,7 +544,6 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       case "preferences":
         if (link.loss.there) {
           shown?.choices.tells(message);
-          shown?.layout.told();
         } else {
           arrives(link, message);
         }

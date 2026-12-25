@@ -61,21 +61,21 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.locator("#collapse").focus();
       await page.keyboard.press("Control+s");
     },
-    then: { sidebar: "closed", width: 0, hidden: false, font: 13 },
+    then: { sidebar: "expanded", width: 346, hidden: false, font: 13 },
+  },
+  {
+    name: "sidebar by the same key again",
+    by: (page) => page.keyboard.press("Control+s"),
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13 },
   },
   {
     name: "drawers_hidden by a key",
     by: (page) => page.keyboard.press("Control+o"),
-    then: { sidebar: "closed", width: 0, hidden: true, font: 13 },
+    then: { sidebar: "collapsed", width: 0, hidden: true, font: 13 },
   },
   {
     name: "drawers_hidden by its button",
     by: (page) => page.locator("#show-drawers").click(),
-    then: { sidebar: "closed", width: 0, hidden: false, font: 13 },
-  },
-  {
-    name: "sidebar by the header's button",
-    by: (page) => page.locator("#show-sessions").click(),
     then: { sidebar: "collapsed", width: 53, hidden: false, font: 13 },
   },
   {
