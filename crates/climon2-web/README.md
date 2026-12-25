@@ -2144,9 +2144,9 @@ row. It opens at its first tab.
 | Tab | What it holds now | What comes |
 |---|---|---|
 | This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). | |
-| Notifications | One line: that notifications are off on the serving machine, or that they cannot be turned on from this page yet. | The switches, and what is said where a browser refuses them ([#1424](https://github.com/jackgeek/climon2/issues/1424)). |
+| Notifications | The two switches of this browser and what a notification says, or one line where there are none ([Notifications in Settings](#notifications-in-settings)). | |
 | Key row | One line that says it cannot be changed yet. | The key row's editor ([#1394](https://github.com/jackgeek/climon2/issues/1394)). |
-| Paired browsers | Pair a browser, and a card for each paired browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Whether a browser has notifications on, and turning them off ([#1423](https://github.com/jackgeek/climon2/issues/1423), [#1424](https://github.com/jackgeek/climon2/issues/1424)). |
+| Paired browsers | Pair a browser, and a card for each paired browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Whether a browser has notifications on, and turning them off ([#1423](https://github.com/jackgeek/climon2/issues/1423)). |
 | Passkeys | A line for each passkey with Remove, and a name with Add a passkey ([Passkeys in Settings](#passkeys-in-settings)). | Announcing an added passkey in the other web views ([#1400](https://github.com/jackgeek/climon2/issues/1400)). |
 
 In the wide layout it is 880 pixels wide, or 92% of a narrower page. On a
@@ -2394,6 +2394,106 @@ In `page/src/`, `passkey.ts` holds what the browser is asked for and what
 is handed on, `passkeys.ts` the steps of adding and removing one and what
 is said of each outcome, and `passkeys-panel.ts` draws the tab. Pairing
 with one is in `pairing.ts`, beside pairing with a code.
+
+### Notifications in Settings
+
+The tab Notifications
+([#1424](https://github.com/jackgeek/climon2/issues/1424)) holds two
+switches for this browser, and each holds for this browser alone:
+
+- **Notifications in this browser**, with a line that says what is
+  notified. Turning it on asks the browser for its permission, then the web
+  monitor for its key, then the browser for a subscription, and hands the
+  subscription to the web monitor, which sends one test notification.
+  Turning it off asks the web monitor first, and then ends the browser's
+  subscription.
+- **Hide session names in notifications**, which can be changed only while
+  the first is on. Under it the tab shows what a notification then says.
+
+A switch shows what the web monitor holds, as the list of paired browsers
+tells it, and moves only once the web monitor has answered. While a change
+is under way, and while the connection is lost, a switch keeps the
+keyboard and takes no press.
+
+One message takes the switches' place or follows them:
+
+| When | What the tab says |
+|---|---|
+| The serving machine offers no notifications | In place of the switches: `Notifications are off on the serving machine.` |
+| The browser has no notifications at this address | In place of the switches: `This browser cannot show notifications here. On an iPhone or iPad, add climon2 to the Home Screen and open it from there.` |
+| The browser refuses its permission | After the switches: `This browser does not allow notifications from this address. Allow them in the browser's settings, then turn them on here.` |
+
+A browser that refuses is asked nothing more, and the web monitor is asked
+nothing. A subscription at a push service that the web monitor does not
+send to is ended in the browser again, and the page says where to read
+why.
+
+**The worker.** Some browsers show a notification only through a worker, a
+script that the browser runs while no page is open. There the page
+registers the web monitor's one worker, `/notify/worker.js`, when
+notifications are turned on, and only then. A browser that gives a page a
+push manager of its own shows a declared notification by itself, and gets
+no worker: the page subscribes with that push manager. The
+worker's scope is `/notify/`, which holds no page, so it controls none and
+answers no request. The page removes it, with the browser's subscription,
+when notifications are turned off, when the web monitor says that they are
+off for this browser, and with "Forget this browser".
+
+The content security policy forbids the page to turn text into the address
+of a script. Registering the worker is its one named exception, the policy
+`climon2-worker`, which gives the worker's fixed address whatever it is
+given. The policy allows no second one.
+
+The worker shows a message that is exactly what the web monitor sends: its
+title and its body as text, and the session's number as the tag that asks
+the device to replace that session's older notification. For anything else
+it shows the fixed title `climon2` and nothing of the message. It adds no
+picture, sound or button, and it keeps nothing.
+
+**A tap** opens the page at the page's own address and at no other, or
+hands an open page the notification's number and brings it to the front
+where the browser allows. A page that the tap opened takes the number out
+of its address at once and says it in its `hello`; a page that was open
+says it in `notification_tap`. The web monitor then shows that session, as
+when the user chooses it in the sessions list. A number that stands for no
+session, and one whose session is no longer listed, change nothing: the
+page shows its sessions list and is not told which it was. The web monitor
+acts on a number only on a connection that has signed in: a browser that
+is paired no longer gets the pairing page. A page that has to pair first
+says the number to nobody, and a page without a connection throws the tap
+away.
+
+What it does not do, and what is not proven:
+
+- No test contacts a real push service, so no test has a push service take
+  a subscription or deliver a message, and no device has shown or replaced
+  a notification in a test. A message is delivered to the worker by
+  Chromium's developer tools alone, and what the worker asks its browser to
+  show is recorded in the browser's place, because the browser of the tests
+  shows no notification. A tap is played to the worker as an event.
+- A browser's own way of showing a declared notification with no worker,
+  and its tap, were not run. What is tested is that the page then
+  subscribes with the push manager for pages and registers no worker. The
+  Firefox of the tests gives a page such a push manager and the Chromium
+  and the WebKit of the tests give none, so the tests give or hide one to
+  run both paths in all three.
+- The page removes the worker when it next runs. A browser whose
+  notifications were turned off from elsewhere keeps the worker until the
+  page is next open there, and the web monitor sends it nothing meanwhile.
+- With two pages of one browser open, turning notifications on in one while
+  the other starts can remove the worker that the first just registered.
+  The switch then shows on while the browser has no subscription: turning
+  it off and on again repairs it.
+- A subscription that the push service ended is not made again by the page.
+- Whether a paired browser has notifications on is not shown in the tab
+  Paired browsers yet, nor by `c2 web list`
+  ([#1423](https://github.com/jackgeek/climon2/issues/1423)).
+
+In `page/src/`, `notifications.ts` holds the steps of turning them on and
+off and what the tab says, `registering.ts` what the browser is asked for,
+`notifications-panel.ts` draws the tab, `notified.ts` decides what the
+worker shows and where a tap goes, and `worker.ts` joins that to the
+browser. `own.ts` names the worker's address and scope.
 
 ### A lost connection
 
@@ -3548,7 +3648,7 @@ The licences of the packages, the font and the icons are in
   every program started under no umask; what another user is kept from is
   shown by owners and permissions, since no test can be a second user),
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02,
-  WPUSH-03 and WLOG-07), which runs on a test build alone: only one is told of the
+  WPUSH-03, WPUSH-09 and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in, and a release archive sends to real push services
   alone.
 - `tests/notifications.rs` runs the executable in a home that holds a
@@ -3620,10 +3720,25 @@ The licences of the packages, the font and the icons are in
   that one of them shows, and stands still while a confirmation is open. That
   no on-screen keyboard comes up is Chromium's alone.
 - `crates/climon2-e2e/browser/tests/settings.spec.ts` holds WUI-09 at the Page
-  layer in Chromium, Firefox and WebKit, but for the notification switches and
-  a browser that refuses them, which are
-  [#1424](https://github.com/jackgeek/climon2/issues/1424)'s. The simulated
-  finger is Chromium's alone.
+  layer in Chromium, Firefox and WebKit, but for the tab Notifications, which
+  is `notifications.spec.ts`'s. The simulated finger is Chromium's alone.
+- `crates/climon2-e2e/browser/tests/notifications.spec.ts` holds the rest of
+  WUI-09, and WREQ-13, WPUSH-09 and WPUSH-10 at the Page layer
+  ([Notifications in Settings](#notifications-in-settings) says what is not
+  proven). In Chromium, Firefox and WebKit: the switches or the one message,
+  with notifications offered and not, with a browser that refuses and with
+  one that has none; the policy that refuses text as markup, as script and
+  as a script's address, where the browser supports that rule, and whose one
+  exception registers the worker, which runs before the browser is asked to
+  subscribe and controls no page; a browser with a push manager for pages,
+  which gets no worker; a page opened by a made-up notification, in a
+  browser that is paired no longer, and in one that pairs first. In
+  Chromium alone: what the worker shows of each delivered message and that
+  it adds nothing to what the browser keeps, the worker's removal, the
+  page's start under no worker with the worker registered, and a tap with
+  a page open and with none. The browser's push service is stood in for by
+  a script of the test's, at a host reserved for examples that the web
+  monitor refuses, so nothing is sent anywhere.
 - `crates/climon2-e2e/browser/tests/preferences.spec.ts` holds WPREF-01 and
   WPREF-03 at the Page layer in the three browsers, with web views of two
   paired browsers and one paired later. It changes what the page can change so
@@ -4190,9 +4305,9 @@ scenario say `supplement` there instead of a layer.
 | WCMD-09 (supplement, #1352), the plugin half through the seam, and the flags themselves: an address a transport reported is served and described for that run beside the listed ones, is never written to `config.toml`, and is gone at the next run; each flag replaces its own setting and no other; a value its setting would refuse is a usage error; the CLI hands the flags to the web monitor in their long forms | `wcmd_09_a_reported_address_is_served_and_described_for_that_run_only`, `wcmd_09_a_flag_replaces_its_setting_for_that_run_and_writes_no_config` (`src/start.rs`), `the_three_flags_are_read_in_both_forms_and_handed_on_long`, `a_flag_value_its_setting_would_refuse_is_a_usage_error`, `each_flag_replaces_its_own_setting_and_no_other` (`climon2-core/tests/web.rs`), `the_flags_of_web_are_handed_to_the_web_monitor_in_their_long_forms` (`climon2-cli/tests/web.rs`) |
 | WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. A pairing request that passes and states no build of this web monitor gets the 409; a request for the socket that passes and is no WebSocket upgrade gets the 400; the passkey requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-04 Web: a page of another site, at another origin, a neighbouring one or none that a browser names, has the paired browser ask the web monitor; a file of the page is answered with nothing that lets the site read it and nothing for the browser to send again by itself; the socket and every `POST` get the 403, a made-up cookie or password included, and a request that asks first gets the 404; no browser is paired, an outstanding pairing code is neither taken nor counted against, and the paired browser's web view is told nothing | `wreq_04_another_site_reads_no_answer_opens_no_connection_and_changes_nothing` (`climon2-e2e/tests/web_impostor.rs`) |
-| WREQ-08 Web, for the paths that exist so far: the page's files answer `GET` and `HEAD`; every other path and method, a cross-origin preflight request included, gets the one fixed 404 | `wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404` (`climon2-e2e/tests/web_requests.rs`) |
-| WREQ-09 Web, except the notification worker's answer, which does not exist yet: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |
-| WREQ-15 Web, except the notification worker's script, which does not exist yet: the document and the manifest are never stored, every other file is kept for a year under a name that holds the hash of its content, and each text file comes plain or as a compressed copy that decodes to it, as the request accepts. A build compiles in the copies it made: `climon2-web`'s supplement | `wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_kept_a_year`, `wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it` (`climon2-e2e/tests/web_page.rs`); supplement: `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
+| WREQ-08 Web, for the paths that exist so far: the page's files and the notification worker's script answer `GET` and `HEAD`; every other path and method, a cross-origin preflight request included, gets the one fixed 404 | `wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-09 Web: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-15 Web: the document, the manifest and the notification worker's script are never stored, every other file is kept for a year under a name that holds the hash of its content, and each text file comes plain or as a compressed copy that decodes to it, as the request accepts. A build compiles in the copies it made: `climon2-web`'s supplement | `wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_kept_a_year`, `wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it` (`climon2-e2e/tests/web_page.rs`); supplement: `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
 | WREQ-16 Web: a `GET` that a browser marks as fetching a worker's script, at any path but the notification worker's own, at `localhost` and at a listed public address, gets the one worker that removes itself and reloads its pages, never stored, with every fixed header and no wider scope; a request without the mark, with another method, for another address or with a body is answered as ever | `wreq_16_a_request_for_a_foreign_workers_script_gets_a_worker_that_removes_itself` (`climon2-e2e/tests/web_impostor.rs`) |
 | WREQ-16 (supplement, #1366): the same on the request checks themselves, the mark as a browser sends it, and the script | `a_request_for_a_foreign_workers_script_gets_the_worker_that_removes_itself`, `the_worker_removes_itself_and_reloads_its_pages`, `the_web_monitors_own_worker_path_is_the_one_exception`, `only_a_marked_get_is_a_request_for_a_workers_script`, `a_request_for_a_workers_script_passes_the_checks_of_a_file` (`src/request/remover.rs`) |
 | WREQ-18 Contract: two builds of the same files give the same build identifier and the same bytes, and a changed file gives another; only xterm.js 6.0.0 and its fit and unicode11 addons are bundled beside climon2's own code, with their licences in the notices; the source map is built and is not among the served files; the running executable answers with the files of a fresh build | `wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another`, `wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle`, `wreq_18_the_source_map_is_built_and_not_served`, `wreq_18_the_notices_hold_the_licences_of_what_the_page_includes`, `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
@@ -4348,6 +4463,10 @@ scenario say `supplement` there instead of a layer.
 | WPUSH-03 Contract: over a web view's connection, `notifications_on` is done only at a known push host or a listed one over HTTPS; a name that only resembles one, plain HTTP, a loopback and a private address get the same refusal with no reason, and nothing is kept, made or sent | `wpush_03_only_a_known_or_listed_push_host_is_taken_and_the_web_view_learns_no_reason` (`src/views/notifications.rs`) |
 | WPUSH-03 Web: a paired browser's subscriptions at a name that only resembles a known push host, over plain HTTP, at a loopback and a private address and at a host nobody listed are refused with nothing stored or sent, the web view learns only that it did not work, and the terminal names the host and the setting; at each known push host and at a listed one the test notification is sent; with the listed host removed, its subscription is kept, named as not working and sent nothing; an answer that redirects is not followed: one request, recorded as refused. On a test build alone | `wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-03 (supplement, #1420, #1418): the rule itself, each known host and each name that resembles one; the refusal, its record and its line; the check at every send; what the start says; what the connection refuses | `wpush_03_each_known_push_host_is_allowed_and_named_by_its_company`, `wpush_03_a_name_that_only_resembles_a_known_push_host_is_refused`, `wpush_03_a_listed_host_is_allowed_by_its_exact_name_alone`, `wpush_03_the_companies_and_each_listed_host_are_named` (`src/push/hosts.rs`), `wpush_03_a_subscription_is_taken_only_at_a_known_or_listed_host` (`src/push/subscribers.rs`), `wpush_03_a_subscription_whose_host_is_no_longer_known_is_kept_and_sent_nothing` (`src/push/outbox.rs`), `wpush_03_the_start_says_where_notifications_go_and_which_do_not_work` (`src/push.rs`), `wpush_03_a_turn_prints_what_there_is_to_say_of_notifications_once` (`src/serve.rs`); a redirect and an address that is not public, at the connection: `wpush_03_a_redirect_is_not_followed`, `wpush_03_a_name_that_leads_to_a_loopback_address_is_not_contacted`, `wpush_03_only_a_public_address_is_one_a_push_service_can_be_at` (`src/push/https.rs`) |
+| WPUSH-09 Web: a paired browser turns notifications on at the push service stand-in, and every web view is told so; a session needs attention, and the number of the notification that the stand-in received takes a page that the tap opened, and a page that was open, to that session, whatever the browser showed last; a made-up number, a number in a `hello` whose `opened` is `user`, and the number of a session that was deleted go nowhere. Against a release archive it does not run | `wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere` (`climon2-e2e/tests/web_notifications.rs`) |
+| WPUSH-09 (supplement, #1424): a number stands for the one session it was drawn for; a tap chooses as a choice in the sessions list does, has no answer and goes nowhere for a session that is gone or not listed; what an open page says of a tap, and what is no such message | `wpush_09_a_number_stands_for_the_one_session_it_was_drawn_for` (`src/push/tags.rs`), `wpush_09_a_tapped_number_is_the_session_it_was_drawn_for_and_no_other` (`src/push/subscribers.rs`), `wpush_09_a_tap_chooses_its_session_as_a_choice_does_and_has_no_answer`, `wpush_09_a_tap_for_a_session_that_is_gone_goes_nowhere`, `wpush_09_a_tap_goes_to_a_listed_session_and_to_none_that_is_not_listed` (`src/library/opening.rs`), `wpush_09_a_tapped_page_goes_to_its_notifications_session_and_a_made_up_one_nowhere`, `wpush_09_an_open_page_goes_to_the_session_of_a_notification_its_user_tapped` (`src/views/remembering.rs`) |
+| WPUSH-10 (supplement, #1424): the worker is built into a small file of its own that holds nothing of the page's script, and is served at its one path, never stored | `wpush_10_the_notification_worker_is_a_small_file_of_its_own_that_keeps_nothing` (`tests/page.rs`) |
+| WUI-09 (supplement, #1424): a web view is told for each paired browser whether its notifications are on and whether they hide names | `wui_09_a_web_view_is_told_how_its_browsers_notifications_stand` (`src/serve.rs`) |
 | WREV-07 Contract: a web monitor that started, paired a browser, added a passkey, made its notification key, took a subscription, saved a preference and opened its log keeps each in a file that is its user's alone, in folders that are its user's alone, beside its locks and its state file, with its command socket alone in such a folder; the home and that folder are listed, and nothing else is there. The stand-in that holds the whole file of paired browsers and no browser's key is admitted with none of the answers it makes from it, and the browser's own answer is | `wrev_07_everything_a_web_monitor_keeps_is_its_users_alone` (`src/push.rs`), `wrev_07_what_the_file_of_paired_browsers_holds_signs_nobody_in` (`src/signin.rs`) |
 | WREV-07 Web: with no umask at all, the packaged web monitor keeps its pairings, passkeys, notification key, subscriptions, locks, state file and log in files with mode 600 that its user owns, in folders with mode 700, the folder of its command socket among them, and the preferences file it wrote is the same; the list is found by listing and holds nothing else; the user opens each; what `c2 web edit` writes while no web monitor runs is the same. The file of paired browsers holds a public key, a name, an address and two dates for each browser; the stand-in that is given all of it gets the one refusal for each answer it makes from it, and the browsers sign in before and after. Against a release archive no subscription is made | `wrev_07_only_the_user_can_open_what_the_web_monitor_keeps`, `wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in` (`climon2-e2e/tests/web_owner_only.rs`) |
 | WREV-07 (supplement, #1365): the harness's check, made as it ends the web monitor of every Web scenario: what is kept is found by listing; any permission of the group or of others, another owner and a link are each said with the name; a scenario whose web monitor keeps such a file, folder or socket fails. The stand-in that holds a file presents each value as a signature and as a key, and would sign in with a file that held a private key | `what_is_kept_is_found_by_listing`, `any_permission_of_another_is_said_with_the_name`, `another_users_file_and_a_link_are_said` (`climon2-test-term`, `src/web/kept.rs`), `what_others_than_the_user_may_open_fails_the_scenario` (`climon2-e2e/tests/web_checks.rs`), `a_file_holder_presents_each_value_as_a_signature_and_as_a_private_key` (`climon2-test-term`, `src/sign_in.rs`) |

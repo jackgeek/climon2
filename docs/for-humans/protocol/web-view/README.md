@@ -84,6 +84,7 @@ Use the [overview](../README.md), the
 | [toast-shown.md](toast-shown.md) | `toast_shown`: a web view shows it in full. |
 | [toast-blocked.md](toast-blocked.md) | `toast_blocked`: a web view has no clear spot for it. |
 | [toast-dismissed.md](toast-dismissed.md) | `toast_dismissed`: the user of a web view dismissed it. |
+| [notification-tap.md](notification-tap.md) | `notification_tap`: the user of an open page tapped a notification. |
 | [policy-violation.md](policy-violation.md) | `policy_violation`: a web view says that its browser refused the page something under the content security policy. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
@@ -393,6 +394,7 @@ Reports have no answer.
 | [`toast_shown`](toast-shown.md) | `toast` | The toast is fully drawn and visible. |
 | [`toast_blocked`](toast-blocked.md) | `toast` | The toast has no room or no clear spot. |
 | [`toast_dismissed`](toast-dismissed.md) | `toast` | The user dismissed it. |
+| [`notification_tap`](notification-tap.md) | `notification` | The user of a page that is open tapped a notification that carried this number. |
 | [`policy_violation`](policy-violation.md) | `directive`, `blocked` | The browser refused something under the content security policy. |
 
 ### Requests
@@ -452,7 +454,7 @@ of a binary message, which says which of the two it carries
 | Value | When | Effect |
 |---|---|---|
 | `user` | The user opened or reloaded the page, or pressed Reconnect in one that [gave way or found no room](#close-codes) | Goes to the session this paired browser showed last, and takes it from another web view. With [16 web views](#how-many-web-views) open it displaces one. |
-| `notification` | The user tapped a notification | Goes to the session of `notification`, the number after `#notification=` in the address, and takes it. It displaces one as `user` does. |
+| `notification` | The user tapped a notification, and the tap opened the page | Goes to the session of `notification`, the number after `#notification=` in the address, and takes it. With a number that stands for no session, or for one that is no longer listed, it goes nowhere and shows its sessions list. It displaces one as `user` does. |
 | `itself` | The page reconnected or reloaded itself | Resumes `session` only if nobody took it meanwhile. Displaces nobody. |
 
 `report` is the first `report`, so the web monitor knows the size before it

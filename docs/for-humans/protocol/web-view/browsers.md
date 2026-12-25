@@ -6,10 +6,12 @@ of the climon2 home, and which browsers are connected now. See the
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1356](https://github.com/jackgeek/climon2/issues/1356)), but for the two
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), with the two
 fields of a browser that say whether it has notifications on and whether
-they hide names. Those come with
-[#1423](https://github.com/jackgeek/climon2/issues/1423).**
+they hide names
+([#1424](https://github.com/jackgeek/climon2/issues/1424)). The `list`
+answer of the command socket and `c2 web list` do not have those two yet:
+they come with [#1423](https://github.com/jackgeek/climon2/issues/1423).**
 
 ## The web monitor sends
 
@@ -35,6 +37,8 @@ A browser:
 | `last_used` | whole number | When it was last used, in seconds since the Unix epoch. For a browser that was never used since, when it was paired. |
 | `views` | whole number from 0 | How many web views it has now. |
 | `since` | whole number or null | When the earliest of those web views connected, in seconds since the Unix epoch. Null when it has none. |
+| `notifications` | true or false | Whether its [notifications](../../../../GLOSSARY.md#web-monitor) are on: the web monitor holds a subscription for it. False where notifications are [not offered](notifications-key.md#where-notifications-are-offered). |
+| `hide_names` | true or false | Whether its notifications say fixed words in place of a session's name ([`notifications_hide_names`](notifications-hide-names.md)). False while `notifications` is false. |
 
 A passkey:
 
@@ -61,6 +65,10 @@ A passkey:
   change: a web view, a `c2 web` command, or a browser that connects or
   leaves. A web view that asked for the change gets its
   [`result`](result.md) first.
+- `notifications` says what the web monitor holds, and not whether the
+  browser still shows notifications: a browser whose user took the
+  permission away stays `true` until its subscription is removed. A web
+  view shows its own browser's switches from its own object here.
 - A pairing that ended because it was not used for its days is not in the
   list, from the moment it ended.
 - A file that cannot be read gives an empty list. The message does not say
@@ -75,9 +83,11 @@ A passkey:
 ```text
 <- {"type":"browsers","browsers":[
      {"id":"5f2c91ab","name":"Phone","address":"http://localhost:7280",
-      "paired":1797498720,"last_used":1797585120,"views":2,"since":1797980709},
+      "paired":1797498720,"last_used":1797585120,"views":2,"since":1797980709,
+      "notifications":true,"hide_names":false},
      {"id":"0c77e1d4","name":"Laptop","address":"https://buildbox.example.net",
-      "paired":1797585120,"last_used":1797585120,"views":0,"since":null}],
+      "paired":1797585120,"last_used":1797585120,"views":0,"since":null,
+      "notifications":false,"hide_names":false}],
     "passkeys":[
      {"id":"1fe5bd18","name":"Key","added":1797498720,"last_used":null}]}
 ```

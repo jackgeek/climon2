@@ -473,7 +473,22 @@ and recorded in
   all paired browsers deletes them.
 - The browser keeps its subscription and, where it needs one, a small script
   that only shows a notification and handles a tap. The script holds no
-  credential, stores nothing and handles no page request.
+  credential, stores nothing and handles no page request. It shows the
+  title and the body it was given, as text, and fixed words that name no
+  session for anything that is not exactly what the web monitor sends.
+- A notification names its session by one number, which the web monitor
+  draws at random and keeps in memory only. A tap opens the web view at its
+  own address, or brings an open one to the front, and the page hands that
+  number to the web monitor, which acts on it only on a connection that
+  has signed in ([THR-16](#thr-16)). The page takes the number out of its address at
+  once, and keeps it nowhere. The web monitor then shows the session, as
+  when the user chooses it in the sessions list. A number it never drew, a
+  session that is gone, and a number from before the web monitor last
+  started all give the sessions list, and the page is not told which it
+  was. A browser that is paired no longer gets the pairing page.
+- **Stated limit:** whoever holds a paired browser can use a tap to switch
+  to another session. That grants nothing new, because the same browser can
+  choose any session from the list.
 - When it starts, the web monitor states how many browsers have notifications
   on, which companies it will contact, and each host the user has listed.
 - A notification that the web monitor never sent can show any text and open
@@ -503,7 +518,10 @@ and recorded in
   is the policy's one relaxation, and a test fails once xterm.js no longer
   needs it.
 - Where the browser supports it, the page's own code cannot turn text into
-  markup ([THR-07](#thr-07)).
+  markup, into script or into the address of a script
+  ([THR-07](#thr-07)). There is one named exception, which a browser needs
+  before it registers the notification script: it gives that script's fixed
+  address whatever it is given, and the policy allows no second one.
 - When the browser refuses the page something under the policy, the page
   tells the web monitor on the connection it has signed in on, and nowhere
   else: the policy names no address for reports ([THR-09](#thr-09)). The web
@@ -529,7 +547,15 @@ and recorded in
   the opening of a connection, which yields a challenge and nothing else.
   Every other request gets one fixed refusal.
 - The notification script is registered only while notifications are on in
-  that browser, and it is given no page to control.
+  that browser, and it is given no page to control. The page registers it
+  when the user turns notifications on, and removes it when they are turned
+  off, here or from anywhere else, and when the user has the browser forget
+  its pairing. A browser that shows notifications without such a script
+  gets none.
+- **Stated limit:** the page removes the script when it next runs. A browser
+  whose notifications were turned off from elsewhere keeps the script until
+  the page is next open there. Until then the script can show only what a
+  push service delivers, and the web monitor sends that browser nothing.
 - The web monitor and the web view remove what an impostor left in a browser
   ([THR-19](#thr-19)). The web monitor answers a browser that asks for a
   worker's script other than the notification script with one that removes
