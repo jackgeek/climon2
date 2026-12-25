@@ -102,6 +102,15 @@ impl Interface {
         }
     }
 
+    /// Hide all drawers: hides them, a small drawer that had the keys
+    /// giving them to the session, or brings them back (#2259).
+    fn hide_drawers(&mut self) {
+        self.toggle(preferences::Switch::DrawersHidden);
+        if self.device.drawer.is_focused() {
+            self.keys_to_session();
+        }
+    }
+
     /// A command that gives the small drawer or the editor the keys first
     /// brings back every hidden drawer (CHR-04).
     pub(super) fn unhide(&mut self) {
@@ -186,7 +195,7 @@ const HANDLERS: [(ConsumerCommand, Handler); 29] = [
         None
     }),
     (ConsumerCommand::HideDrawers, |interface, _| {
-        interface.toggle(preferences::Switch::DrawersHidden);
+        interface.hide_drawers();
         None
     }),
     (ConsumerCommand::FocusNext, |interface, _| {

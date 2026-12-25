@@ -11,9 +11,8 @@ impl Interface {
     /// the keys go back to the session, whose attention is acknowledged
     /// once it is viewed.
     pub(super) fn sessions_drawer(&mut self) {
-        let hidden = self.device.chrome().hidden;
         self.unhide();
-        if !hidden && self.device.drawer.shrink() {
+        if self.device.drawer.shrink() {
             self.drawer_shrunk();
         } else {
             self.enter_drawer();
@@ -438,6 +437,35 @@ pub(super) mod tests {
         assert!(!interface.device.chrome().hidden);
         assert_eq!(state(interface), small);
         assert_eq!(kept(interface), (Saved::Small, false, false));
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// CHR-04 (Monitor supplement, #2259): every drawer hidden while the
+    /// small or the collapsed one had the keys gives them to the session,
+    /// which is viewed, also after the sessions list opened and closed over
+    /// it; hidden again, the drawers come back with the keys still there.
+    #[test]
+    fn chr_04_hiding_the_drawer_with_the_keys_gives_them_to_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        bound(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let viewed = |cols| (Some(cols), Presence::Viewed, false);
+        interface.input(b"\x13").unwrap();
+        for (toggle, cols) in [(&b""[..], 66), (TOGGLE, 91)] {
+            interface.input(toggle).unwrap();
+            assert_eq!(state(interface), (Some(cols), Presence::Glanced, true));
+            interface.input(b"\x0f").unwrap();
+            assert_eq!(state(interface), viewed(100));
+            interface.input(b"\x07\x1b\x1b[I").unwrap();
+            assert_eq!(state(interface), viewed(100));
+            interface.input(b"\x0f").unwrap();
+            assert_eq!(state(interface), viewed(cols));
+            interface.input(b"\x13").unwrap();
+        }
         interface.collected();
         interface.show().unwrap();
     }

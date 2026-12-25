@@ -599,7 +599,9 @@ row, and it returns when the session is made as wide again.
 
 The command "Hide all drawers" (`Ctrl+O` in Direct mode, the prefix then
 `Ctrl+O` in Prefixed mode, by default) hides the band, the session frame and
-a small or collapsed sessions drawer, and gives the session the whole host.
+a small or collapsed sessions drawer, and gives the session the whole host. A
+drawer that had the keys gives them to the session, which keeps them when the
+same command brings the drawers back.
 While the sessions list is open, or the annotations editor holds the keys, the
 command is unavailable, and the command palette says why. An annotations editor
 that is open without the keys stays open, under the session.
