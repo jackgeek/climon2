@@ -155,7 +155,7 @@ test("#2211: where the browser has a keyboard lock Escape is the session's in fu
   const said = page.locator("#said");
   expect(await locks()).toEqual([]);
   await enters(page, () => button(page).click());
-  await page.locator("#terminal").click();
+  await page.locator("#terminal .xterm-screen").click();
   if (browserName === "chromium") {
     await expect(said).toHaveText(HOLD);
     expect(await locks()).toEqual(["lock Escape"]);
