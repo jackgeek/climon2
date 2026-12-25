@@ -95,6 +95,7 @@ mod tests {
     use super::super::showing::tests::{LARGE, SMALL, Views, authority, now};
     use super::super::{choosing::tests::*, *};
     use climon2_core::protocol::TerminalSize;
+    use climon2_test_home::TempHome;
 
     /// The truncation notice's place, one above the oldest row.
     const NOTICE: &str = "<notice>";
@@ -105,7 +106,7 @@ mod tests {
         monitor: Monitor,
         holders: [HolderId; 3],
         views: Views,
-        _home: tempfile::TempDir,
+        _home: TempHome,
     }
 
     /// `row1` to `row<last>`, one per line, the last not ended.

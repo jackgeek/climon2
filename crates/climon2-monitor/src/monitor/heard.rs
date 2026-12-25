@@ -340,6 +340,7 @@ mod tests {
     use crate::{Presence, consumer::Consumer, redial, terminal::Authority, toast::Toast};
     use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
     use climon2_embed::load;
+    use climon2_test_home::temp_home;
 
     const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
     const AT: SystemTime = SystemTime::UNIX_EPOCH;
@@ -490,7 +491,7 @@ mod tests {
     /// controlled and had selected, once `steps` have come in their order
     /// and the session's new client opens.
     fn taken_back(steps: &[Step]) -> bool {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
         advertises(&mut monitor);
         opens(&mut monitor, 1);
@@ -551,7 +552,7 @@ mod tests {
     #[test]
     fn loss_06_a_holder_that_retakes_has_back_only_what_was_controlled() {
         for controlled in [true, false] {
-            let home = tempfile::tempdir().unwrap();
+            let home = temp_home();
             let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
             monitor.part(HolderId::SOLE);
             let holder = monitor.join(Returning::Retake);
@@ -578,7 +579,7 @@ mod tests {
     #[test]
     fn lim_15_a_holder_that_retakes_has_back_a_session_whose_stream_fell_behind() {
         for behind in [true, false] {
-            let home = tempfile::tempdir().unwrap();
+            let home = temp_home();
             let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
             monitor.part(HolderId::SOLE);
             let holder = monitor.join(Returning::Retake);
