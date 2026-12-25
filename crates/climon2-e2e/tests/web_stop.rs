@@ -29,7 +29,7 @@ use climon2_test_term::{
 };
 use nix::sys::signal::Signal;
 use serde_json::Value;
-use std::{fs, net::TcpStream};
+use std::{fs, net::TcpStream, path::PathBuf};
 use support::{
     Package,
     between::Between,
@@ -299,6 +299,9 @@ fn wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002() {
 struct Clocks {
     web: WebClock,
     shutdown: StillClock,
+    /// While it holds a session's ID, the web monitor does not learn that
+    /// its client of that session is gone, which is the last it waits for.
+    late: PathBuf,
 }
 
 impl Clocks {
@@ -309,10 +312,13 @@ impl Clocks {
         let clocks = Self {
             web: WebClock::stopped(home.join("web-clock")),
             shutdown: StillClock::stopped(home.join("shutdown-clock")),
+            late: home.join("late"),
         };
         let mut command = c2(package, &["web"]);
         command.env("CLIMON2_WEB_CLOCK", clocks.web.file());
         command.env("CLIMON2_MONITOR_SHUTDOWN_CLOCK", clocks.shutdown.file());
+        let late = format!("hold-done:{}", clocks.late.display());
+        command.env("CLIMON2_MONITOR_FAULT", late);
         let web = WebMonitor::start_on_free_port(&package.isolation, &command, |port| {
             config(port, settings)
         });
@@ -476,6 +482,7 @@ fn wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_ses
     let mut first = controls(&browser, &alpha);
     let mut second = controls(&browser, &beta);
     let frozen = Frozen::daemon(&package, &alpha);
+    fs::write(&clocks.late, &beta).unwrap();
     web.signal(Signal::SIGTERM);
     closed(&mut first.view);
     closed(&mut second.view);
@@ -496,6 +503,13 @@ fn wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_ses
             web.log().contains(&kept).then_some(())
         });
     }
+    // The other session is left before the deadline, however late that is.
+    let gone = format!("client joined session={beta}");
+    assert!(!web.log().contains(&gone));
+    fs::remove_file(&clocks.late).unwrap();
+    give_up::wait_for("the other session to be left", || {
+        web.log().contains(&gone).then_some(())
+    });
     clocks.shutdown.set(SHUTDOWN + 1);
     let ended = web.ended();
     assert_eq!(ended.status.code(), Some(125), "{ended:?}");
@@ -507,6 +521,38 @@ fn wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_ses
     drop(frozen);
     held_as(&package, &alpha, (0, false));
     held_as(&package, &beta, (0, false));
+    finish(&package);
+    sessions_until(&package, <[String]>::is_empty);
+    package.assert_clean();
+}
+
+/// WLIFE-02 (PS7; EXT-02), a session that has answered, and whose client is
+/// not gone yet at the monitor's deadline: it is named with what is missing
+/// of it, for the web monitor claims nothing that it did not see (#2253).
+#[test]
+fn wlife_02_a_session_whose_client_is_not_gone_at_the_deadline_is_named() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let alpha = watched(&package, "Alpha");
+    let (mut web, clocks) = Clocks::still(&package, PATIENT);
+    let browser = pair(&package, &web, "Phone");
+    let mut page = controls(&browser, &alpha);
+    fs::write(&clocks.late, &alpha).unwrap();
+    web.signal(Signal::SIGTERM);
+    closed(&mut page.view);
+    let held = format!("client's end held session={alpha}");
+    give_up::wait_for("the client's end to be held", || {
+        web.log().contains(&held).then_some(())
+    });
+    clocks.shutdown.set(SHUTDOWN + 1);
+    let ended = web.ended();
+    assert_eq!(ended.status.code(), Some(125), "{ended:?}");
+    let said = String::from_utf8(ended.stderr).unwrap();
+    let missing = format!("session {alpha}: not destroyed, thread not joined");
+    assert!(said.contains(&missing), "{said}");
+    held_as(&package, &alpha, (0, false));
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();

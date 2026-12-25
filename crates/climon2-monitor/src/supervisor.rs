@@ -1818,6 +1818,10 @@ impl State {
         let id = SessionAt::local(metadata.session_id.clone());
         let internal = self.internal.clone();
         let tell = move |signal| {
+            #[cfg(feature = "test-hooks")]
+            if matches!(signal, Signal::Done(_)) {
+                crate::hooks::hold_done(&id.id);
+            }
             let _ = internal.send(Internal::of(id.clone(), signal));
         };
         let startup = Startup::new(&self.context.environment(), metadata, generation)?;
@@ -2343,6 +2347,7 @@ impl State {
         if self.stopping || cleaned.is_err() {
             self.ended.push((id.clone(), evidence.clone()));
         }
+        tracing::info!(session = %id, "client joined");
         cleaned
     }
 
