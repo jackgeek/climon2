@@ -104,8 +104,7 @@ impl Toasting {
     fn does(&mut self, how: How, now: Duration) {
         self.shown = how == How::Shown;
         self.blocked = how == How::Blocked;
-        self.waited = self.unanswered(now);
-        self.owes = None;
+        self.owing(false, now);
         if how == How::Dismissed {
             self.waited = Duration::ZERO;
         }
@@ -912,6 +911,25 @@ mod tests {
         assert_eq!(at(&mut shown, 253_000), [""; 0]);
         assert!(room(&shown), "a millisecond before");
         assert_eq!(at(&mut shown, 253_001), ["Dismissed 1"]);
+    }
+
+    /// WTOAST-03: a toast that a web view dismissed is over for it, so the
+    /// next one waits for it three seconds anew, from when it is to show
+    /// that one.
+    #[test]
+    fn wtoast_03_a_web_view_that_dismissed_a_toast_has_its_time_again() {
+        let mut shown = Shown::new();
+        let at = |shown: &mut Shown, millis: u64| {
+            shown.played.now = Duration::from_millis(millis);
+            shown.turn();
+            shown.played.asked()
+        };
+        shown.played.toasts.insert(1, 7);
+        at(&mut shown, 1_000);
+        shown.line.ask(did(7, How::Dismissed));
+        assert_eq!(at(&mut shown, 3_000), ["Dismissed 1"]);
+        assert_eq!(at(&mut shown, 5_999), [""; 0], "a millisecond before");
+        assert_eq!(at(&mut shown, 6_000), ["Dismissed 1"]);
     }
 
     /// WTOAST-02: a web view with no clear spot is offered nothing until it
