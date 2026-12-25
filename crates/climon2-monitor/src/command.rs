@@ -472,8 +472,9 @@ impl Command {
         self.entry().defaults
     }
 
-    /// Whether it acts on a session: the target [`Context`] gives.
-    fn on_session(self) -> bool {
+    /// Whether it acts on a session: the target [`Context`] gives, or the
+    /// selected one if it [sends](Self::sends) a key.
+    pub fn on_session(self) -> bool {
         matches!(
             self,
             L(A::Copy | A::TakeControl)
@@ -490,7 +491,7 @@ impl Command {
 
     /// Whether it sends a key to the selected session, whatever row the
     /// sessions drawer highlights (keys.md, "What session commands act on").
-    fn sends(self) -> bool {
+    pub fn sends(self) -> bool {
         matches!(self, C(K::SendPrefix | K::SendKey))
     }
 

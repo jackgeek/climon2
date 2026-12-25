@@ -71,10 +71,11 @@ const EXTRA_KEYS: [&str; 19] = [
     "Alt+Left",
 ];
 
-const ABOUT: [&str; 14] = [
+const ABOUT: [&str; 15] = [
     "Generated from the monitor library by crates/climon2-monitor/tests/cases.rs; do not edit.",
     "Write it again with: CLIMON2_KEY_CASES=write cargo test -p climon2-monitor --test cases",
     "Keys are spelled as keybindings.toml spells them: a letter alone is its key unshifted (P types p), Shift+P types P, and Ctrl+5, Ctrl+6 and Ctrl+7 are Ctrl+], Ctrl+^ and Ctrl+_.",
+    "commands: every command, in the palette's order, by the name that a palette shows, with the session that it acts on: target (the highlighted row while the sessions drawer has the keys, else the selected session), selected, or null for none.",
     "keymaps: each keymap's escape prefix, take-control key and saved key bindings entries; bindings: the keys each command then has, and where they act.",
     "Tab and Shift+Tab are keys no command can be given: only the focus commands have them, fixed, after the prefix in both key modes.",
     "routing: steps from a fresh start, in a keymap and a key mode. A press gives wait (a prefix waits for the next key, with no timer), run (the command runs and nothing is typed) or send (the keys the session receives, in order).",
@@ -254,6 +255,25 @@ fn sequences(keymap: &Keymap) -> Vec<Vec<Step>> {
     }
     sequences.push(vec![Paste]);
     sequences
+}
+
+/// The commands section: each command's name, and the session it acts on.
+fn commands_section() -> Vec<String> {
+    Command::all()
+        .map(|command| {
+            let session = match (command.sends(), command.on_session()) {
+                (true, _) => Some("selected"),
+                (false, true) => Some("target"),
+                (false, false) => None,
+            };
+            format!(
+                "{{\"id\":{},\"name\":{},\"session\":{}}}",
+                quoted(command.id()),
+                quoted(command.name()),
+                json!(session)
+            )
+        })
+        .collect()
 }
 
 /// The keymaps section: each keymap's inputs.
@@ -500,6 +520,7 @@ fn generate() -> String {
     let about: Vec<String> = ABOUT.iter().map(|line| quoted(line)).collect();
     let sections = [
         ("about", about),
+        ("commands", commands_section()),
         ("keymaps", keymaps_section()),
         ("bindings", bindings_section()),
         ("routing", routing_section()),

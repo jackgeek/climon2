@@ -49,12 +49,13 @@ export const SETUP = {
 /** The default keys, as the monitor library generates them for its case file, and as the web monitor tells them. */
 export const BINDINGS = (() => {
   type Bound = { keymap: string; id: string; scope: string; keys: string[] };
+  type Named = { id: string; name: string; session: string | null };
   const file = join(__dirname, "../../climon2-monitor/key-and-search-cases.json");
-  const { bindings }: { bindings: Bound[] } = JSON.parse(readFileSync(file, "utf8"));
+  const { commands: named, bindings }: { commands: Named[]; bindings: Bound[] } = JSON.parse(readFileSync(file, "utf8"));
   const commands = bindings
     .filter(({ keymap }) => keymap === "default")
     .map(({ id, scope, keys }) => ({
-      id,
+      ...(named.find((command) => command.id === id) as Named),
       scope,
       keys: keys.map((key) => ({ key, source: "default", warnings: [] })),
     }));

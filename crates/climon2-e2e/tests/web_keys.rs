@@ -47,6 +47,39 @@ fn why<'a>(availability: &'a Value, id: &str) -> &'a Value {
     command.map_or(&Value::Null, |command| &command["reason"])
 }
 
+/// #1396 (WKEY-06): a web view is told each command by the name that the
+/// monitor library gives it, with the session that it acts on. The two that
+/// move between the areas of the page are among them, with fixed keys.
+#[test]
+fn a_web_view_is_told_the_commands_by_their_names() {
+    let package = Package::new();
+    let web = unhurried(&package, "");
+    let browser = pair(&package, &web, "Phone");
+    let bindings = told(&mut browser.view(), "bindings");
+    let commands = bindings["commands"].as_array().unwrap();
+    for (id, name, session) in [
+        ("focus.next", "Focus next area", Value::Null),
+        ("focus.previous", "Focus previous area", Value::Null),
+        ("session.delete", "Delete session", json!("target")),
+        ("session.take_control", "Take control", json!("target")),
+        (
+            "session.send_prefix",
+            "Send prefix to session",
+            json!("selected"),
+        ),
+        ("exit", "Exit the monitor", Value::Null),
+        ("chrome.toggle", "Toggle chrome", Value::Null),
+    ] {
+        let command = commands.iter().find(|command| command["id"] == id);
+        let command = command.unwrap_or_else(|| panic!("no {id}"));
+        assert_eq!(command["name"], name);
+        assert_eq!(command["session"], session, "{id}");
+        if id.starts_with("focus.") {
+            assert_eq!(command["keys"][0]["source"], "fixed", "{id}");
+        }
+    }
+}
+
 /// WKEY-04: with a damaged entry in the saved key bindings file the web
 /// monitor starts, says so once on its terminal, records it once, and tells
 /// its web views. The entry is ignored and the others hold.

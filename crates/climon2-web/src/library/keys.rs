@@ -77,7 +77,7 @@ impl Keys {
     }
 }
 
-/// `command` with its keys in `keymap`.
+/// `command` with its name, the session it acts on and its keys in `keymap`.
 fn keys(command: Command, keymap: &Keymap) -> Value {
     let keys = keymap.keys(command).iter().map(|(key, source)| {
         // A browser tells the keys apart that only some terminals do.
@@ -87,9 +87,19 @@ fn keys(command: Command, keymap: &Keymap) -> Value {
     });
     json!({
         "id": command.id(),
+        "name": command.name(),
+        "session": about(command),
         "scope": within(command.scope()),
         "keys": keys.collect::<Value>(),
     })
+}
+
+/// The protocol's word for the session that a command acts on, or none.
+fn about(command: Command) -> Option<&'static str> {
+    if command.sends() {
+        return Some("selected");
+    }
+    command.on_session().then_some("target")
 }
 
 /// The protocol's word for where the keys of a command act.
@@ -160,7 +170,8 @@ pub(crate) mod tests {
     }
 
     /// WKEY-02: every command of the library is told in the table's order,
-    /// with where its keys act, each key and where that comes from. A
+    /// with its name, the session it acts on, where its keys act, each key and
+    /// where that comes from. A
     /// command that has no key is told too.
     #[test]
     fn wkey_02_the_default_keys_are_the_librarys_table() {
@@ -179,32 +190,67 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(ids, Command::all().map(Command::id).collect::<Vec<_>>());
         let mac = "May not work on macOS unless Option sends Alt";
-        for (id, scope, keys) in [
+        for (id, name, session, scope, keys) in [
             (
                 "sessions.focus",
+                "Open sessions drawer",
+                None,
                 "everywhere",
                 vec![key("Ctrl+S", "default", &[])],
             ),
             (
                 "sessions.next",
+                "Next session",
+                None,
                 "everywhere",
                 vec![key("Alt+Down", "default", &[]), key("Down", "default", &[])],
             ),
-            ("sessions.collapse", "everywhere", vec![]),
-            ("focus.next", "everywhere", vec![key("Tab", "fixed", &[])]),
+            (
+                "sessions.collapse",
+                "Toggle collapsed sessions drawer",
+                None,
+                "everywhere",
+                vec![],
+            ),
+            (
+                "focus.next",
+                "Focus next area",
+                None,
+                "everywhere",
+                vec![key("Tab", "fixed", &[])],
+            ),
+            (
+                "session.send_key",
+                "Send next key to session",
+                Some("selected"),
+                "everywhere",
+                vec![],
+            ),
             (
                 "session.take_control",
+                "Take control",
+                Some("target"),
                 "placeholder",
                 vec![key("T", "default", &[])],
             ),
             (
                 "session.revert_field",
+                "Revert field",
+                Some("target"),
                 "annotations_editor",
                 vec![key("Ctrl+R", "default", &[])],
             ),
-            ("links.pair", "links_dialog", vec![key("P", "default", &[])]),
+            (
+                "links.pair",
+                "Pair relay",
+                None,
+                "links_dialog",
+                vec![key("P", "default", &[])],
+            ),
         ] {
-            let expected = json!({ "id": id, "scope": scope, "keys": keys });
+            let expected = json!({
+                "id": id, "name": name, "session": session, "scope": scope, "keys": keys,
+            });
             assert_eq!(command(&message, id), &expected);
         }
         let (alt, _) = read("", Some("version = 1\n[bindings]\nexit = \"Alt+X\"\n"));

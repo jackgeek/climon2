@@ -94,6 +94,8 @@ const relay = object<Relay>({ relay: text, name: text, down: flag });
 
 const command = object<Bindings["commands"][number]>({
   id: text,
+  name: text,
+  session: maybe(word("target selected")),
   scope: word("everywhere placeholder annotations_editor links_dialog"),
   keys: list(object<Bound>({ key: text, source: word("default settings saved fixed"), warnings: list(text) })),
 });
