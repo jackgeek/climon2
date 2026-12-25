@@ -35,6 +35,7 @@ test("WTERM-08: a session can be read live and as its history, and nowhere else"
 
 test("WTERM-08: the panel takes a snapshot as it opens and another for Refresh, one at a time", () => {
   const { held, asked } = copying();
+  expect([held.says, held.older]).toEqual(["This page shows no session that can be copied.", false]);
   held.shows(false, "a", false);
   held.takes();
   expect([asked(), held.armed]).toEqual([[], false]);

@@ -93,6 +93,7 @@ test("WMSG-05: nothing of a snapshot is left once its connection is lost", () =>
   made.takes("b");
   made.came(part(1, 0, true));
   made.loses();
+  made.came(part(1, 1, true));
   made.answered(done(1));
   expect([came(), sent()]).toEqual([[], [take(1, "a")]]);
 });

@@ -35,7 +35,7 @@ export class Copying {
   private session: string | null = null;
   private lost = false;
   private taking = false;
-  private refused = "";
+  private refused: string | undefined;
   /** The rows of the snapshot, without the blank ones at its end. */
   rows: readonly TextRow[] | undefined;
   /** Whether older history is not in it. */
@@ -57,22 +57,28 @@ export class Copying {
     this.lost = lost;
     // What was on its way went with the connection.
     this.taking &&= !lost;
-    if (!this.rows && this.refused === "") {
+    if (!this.rows && !this.refused) {
       this.takes();
     }
   }
 
   /** Whether another snapshot can be asked for now. */
   get armed(): boolean {
-    return this.session !== null && !this.lost && !this.taking;
+    return this.wanted !== null;
+  }
+
+  /** The session to ask for a snapshot of, if that can be done now. */
+  private get wanted(): string | null {
+    return this.lost || this.taking ? null : this.session;
   }
 
   /** Asks for a snapshot, when that can be done now. The one before it stays until the new one is there. */
   takes(): void {
-    if (this.armed && this.session !== null) {
+    const { wanted } = this;
+    if (wanted !== null) {
       this.taking = true;
-      this.refused = "";
-      this.asks.takes(this.session);
+      this.refused = undefined;
+      this.asks.takes(wanted);
     }
   }
 
@@ -96,7 +102,7 @@ export class Copying {
     if (this.session === null) {
       return "This page shows no session that can be copied.";
     }
-    return this.taking ? "Taking a snapshot…" : this.refused;
+    return this.taking ? "Taking a snapshot…" : (this.refused ?? "");
   }
 
   private discards(): void {
@@ -104,7 +110,7 @@ export class Copying {
       this.asks.drops();
     }
     this.taking = false;
-    this.refused = "";
+    this.refused = undefined;
     this.rows = undefined;
     this.older = false;
   }

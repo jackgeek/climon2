@@ -25,9 +25,8 @@ export class Snapshots {
     private readonly done: (taken: Taken) => void,
   ) {}
 
-  /** Asks for a snapshot of `session`, in place of any that is under way. */
+  /** Asks for a snapshot of `session`, once one under way, which was dropped, is answered. */
   takes(session: string): void {
-    this.drops();
     if (this.run) {
       this.next = session;
     } else {
