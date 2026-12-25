@@ -138,17 +138,35 @@ pub fn next(view: &mut Socket) -> Value {
 /// dismisses it, and is then told that there is no toast: no other
 /// announcement waits for it.
 ///
+/// One that another web view dismissed first begins anew in those that
+/// have yet to say that they show it. On a release archive's clock that is
+/// another time, so `view` is told it once more, with its next number. On
+/// the test's clock no time passed: it is the same one, and is not told
+/// twice.
+///
 /// # Panics
 ///
-/// When either message is anything else.
+/// When any message is anything else.
 pub fn announced(view: &mut Socket, text: &str) {
-    let told = next(view);
+    let shown = next(view);
+    let first = dismisses(view, &shown, text);
+    let mut told = next(view);
+    if archive() && !told["toast"].is_null() {
+        assert!(dismisses(view, &told, text) > first, "{told}");
+        told = next(view);
+    }
+    assert_eq!(told, json!({ "type": "toast", "toast": null }));
+}
+
+/// Holds that `told` has `view` show the announcement that says `text`,
+/// which `view` dismisses. The toast's number.
+fn dismisses(view: &mut Socket, told: &Value, text: &str) -> u64 {
     let toast = &told["toast"];
     let about = [&told["type"], &toast["kind"], &toast["text"]];
     assert_eq!(about, ["toast", "announcement", text], "{told}");
     let dismissed = json!({ "type": "toast_dismissed", "toast": toast["id"] });
     view.say(&dismissed.to_string());
-    assert_eq!(next(view), json!({ "type": "toast", "toast": null }));
+    toast["id"].as_u64().expect("a toast's number")
 }
 
 /// Whether the web monitor holds `view`'s socket and had nothing to tell it
