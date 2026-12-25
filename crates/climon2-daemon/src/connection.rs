@@ -15,7 +15,8 @@ use std::{
 
 const WRITE_WINDOW: usize = 16 * 1024 * 1024;
 /// How long a reader with queued output may take none of it before it is
-/// lost, on the turn clock.
+/// lost, on the turn clock; and how long a closing connection may wait, once
+/// all its output is written, for its client to end its side.
 const NO_PROGRESS: Duration = Duration::from_secs(5);
 
 /// Diagnostic text of every Fatal error; its code says what failed.
@@ -129,16 +130,24 @@ impl Connection {
     /// by the turn clock `now`. Asked once a turn: output written since the
     /// last turn, or an empty queue, starts the five seconds again at `now`,
     /// so a test's controllable clock decides when a stalled reader is lost.
+    /// A closing connection with an empty queue only waits for its client to
+    /// end its side ([`Connection::should_close`]): its five seconds go on
+    /// from what was last written, whatever the client sends (#2229).
     pub fn stalled(&mut self, now: Duration) -> bool {
-        if std::mem::take(&mut self.progressed) || self.available() {
+        let waits_for_nothing = self.available() && !self.close_when_empty;
+        if std::mem::take(&mut self.progressed) || waits_for_nothing {
             self.last_progress = now;
             return false;
         }
         now.saturating_sub(self.last_progress) >= NO_PROGRESS
     }
 
-    pub fn should_close(&self) -> bool {
-        self.close_when_empty && self.available()
+    /// Whether a closing connection can be closed now: everything queued was
+    /// written, and the close loses nothing of it
+    /// ([`SocketStream::may_close`]). Until then it serves no request, and
+    /// what its client still sends is discarded (#2229).
+    pub fn should_close(&mut self) -> bool {
+        self.close_when_empty && self.available() && self.stream.may_close()
     }
 
     pub fn close_after_flush(&mut self) {
@@ -539,6 +548,63 @@ mod tests {
                 connection.may_close().then_some(())
             });
         }
+    }
+
+    /// #2229: a connection that failed closes once that loses nothing it
+    /// wrote: a client with requests in flight, before the failure and after
+    /// it, still reads the Fatal error.
+    #[test]
+    fn a_failed_connection_closes_with_its_fatal_error_kept() {
+        use std::io::Write;
+        let (mut connection, mut peer) = connection();
+        assert!(!connection.should_close(), "not closing");
+        peer.write_all(&[1; 10]).unwrap();
+        connection.fail(Failure::Fatal(FatalCode::InvalidRequestId));
+        let waiting = (!connection.should_close()).then_some(connection);
+        // Refused where the connection is closed by now.
+        let _ = peer.write(&[2; 10]);
+        let fatal = wire::read_frame(&mut peer, frame_limit()).unwrap().unwrap();
+        assert_eq!(fatal.code(), 0x4d);
+        drop(peer);
+        if let Some(mut connection) = waiting {
+            climon2_test_term::give_up::wait_for("the peer's end", || {
+                connection.should_close().then_some(())
+            });
+        }
+    }
+
+    /// #2229: a closing connection has written everything before it closes,
+    /// though its client is gone or sends nothing more.
+    #[test]
+    fn a_closing_connection_writes_what_is_queued_before_it_closes() {
+        let (mut connection, peer) = connection();
+        connection.queue_bytes(vec![1; 10]).unwrap();
+        connection.close_after_flush();
+        assert!(!connection.should_close(), "output is queued");
+        connection.flush().unwrap();
+        drop(peer);
+        climon2_test_term::give_up::wait_for("the close", || {
+            connection.should_close().then_some(())
+        });
+    }
+
+    /// #2229 (bound, on the turn clock): a client that never ends its side,
+    /// and keeps sending, holds a closing connection for five seconds after
+    /// it was last written to, not a millisecond longer.
+    #[test]
+    fn a_closing_connection_is_held_for_five_seconds_at_most() {
+        use std::io::Write;
+        let ms = Duration::from_millis;
+        let (mut connection, mut peer) = connection();
+        assert!(!connection.stalled(ms(60_000)));
+        connection.fail(Failure::Fatal(FatalCode::InvalidRequestId));
+        assert!(!connection.stalled(ms(70_000)));
+        for now in [70_001, 74_999] {
+            peer.write_all(&[1; 10]).unwrap();
+            assert!(!connection.stalled(ms(now)), "{now}");
+        }
+        peer.write_all(&[1; 10]).unwrap();
+        assert!(connection.stalled(ms(75_000)));
     }
 
     /// Whether the session loop's wait would end at once for `connection`,
