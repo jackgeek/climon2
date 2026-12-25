@@ -68,13 +68,20 @@ impl Outcome {
     /// The result a record names.
     fn word(&self) -> &'static str {
         match self {
-            Self::Accepted => "accepted",
-            Self::Gone => "gone",
-            Self::AskedToWait => "asked to wait",
-            Self::Refused => "refused",
             Self::Unreachable => "unreachable",
             Self::TooSlow => "too slow",
             Self::NotMade(_) => "not made",
+            _ => self.answer(),
+        }
+    }
+
+    /// The word for what the push service answered.
+    fn answer(&self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Gone => "gone",
+            Self::AskedToWait => "asked to wait",
+            _ => "refused",
         }
     }
 

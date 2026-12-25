@@ -45,8 +45,7 @@ impl Kind {
             Self::Attention => "Needs attention",
             Self::Succeeded => "Succeeded",
             Self::Failed => "Failed",
-            Self::Test => TEST,
-            Self::More => MORE,
+            Self::Test | Self::More => self.of_no_session(),
         }
     }
 
@@ -56,9 +55,13 @@ impl Kind {
             Self::Attention => "A session needs attention",
             Self::Succeeded => "A session succeeded",
             Self::Failed => "A session failed",
-            Self::Test => TEST,
-            Self::More => MORE,
+            Self::Test | Self::More => self.of_no_session(),
         }
+    }
+
+    /// What one that is about no session says to every browser.
+    fn of_no_session(self) -> &'static str {
+        if self == Self::More { MORE } else { TEST }
     }
 
     /// Whether it is about no session.

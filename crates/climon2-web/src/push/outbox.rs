@@ -220,6 +220,15 @@ impl Outbox {
         match told {
             Told::News(release) => self.tell(&release, now),
             Told::Over(over) => self.ends(&over),
+            Told::Sent(whose, outcome) => self.sent(&whose, outcome, now),
+            told => self.learns(told, now),
+        }
+        self.goes_on(now);
+    }
+
+    /// Who looks or who is subscribed changed, as `told` says.
+    fn learns(&mut self, told: Told, now: Duration) {
+        match told {
             Told::Looks { front, visible } => {
                 self.sends.queue.are_in_front(&front);
                 self.sends.visible = visible;
@@ -233,10 +242,9 @@ impl Outbox {
                 // The next notification reads the home's key anew.
                 self.composer.key = None;
             }
-            Told::Sent(whose, outcome) => self.sent(&whose, outcome, now),
-            Told::Turned => {}
+            // Only the clock went on.
+            _ => {}
         }
-        self.goes_on(now);
     }
 
     /// `to`, if there is one, is to be sent the test notification.
