@@ -155,11 +155,11 @@ pub(crate) enum Ended {
 /// Serves behind `doors` until `stopped` names the signal that stops the
 /// web monitor, or `due` says at the end of a turn, by that turn's time,
 /// that a restart into a new version is due (#1415). One that waits for
-/// valid settings (#1416) is recorded, and the loop goes on. Then it closes
-/// its web views (`stopping`) and says how it ended. It ends too when the
-/// monitor library's thread ends by itself, which is a failure. Each turn
-/// reads `clock` once, after its wait, and `records` records what is due
-/// then.
+/// valid settings (#1416) is recorded, and the loop goes on. At its end it
+/// closes its web views (`stopping`) and says how it ended. It ends too
+/// when the monitor library's thread ends by itself, which is a failure.
+/// Each turn reads `clock` once, after its wait, and `records` records what
+/// is due then.
 pub(crate) fn until_ended(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
