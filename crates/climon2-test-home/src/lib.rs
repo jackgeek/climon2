@@ -7,7 +7,6 @@
 //! A runtime directory is removed here because its home was the test's and
 //! is over, by the name the home gives it, never because of how it looks.
 use climon2_core::layout::RuntimeLayout;
-use climon2_platform::runtime::TEST_TMP;
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -118,7 +117,7 @@ pub fn runtime_directory_in(root: &Path, climon2_home: &Path) -> PathBuf {
 /// directory where the harness names one (#978), and `/tmp`.
 #[cfg(unix)]
 fn roots() -> Vec<PathBuf> {
-    let run = env::var_os(TEST_TMP).map(PathBuf::from);
+    let run = env::var_os(climon2_platform::runtime::TEST_TMP).map(PathBuf::from);
     let mut roots = vec![PathBuf::from("/tmp")];
     roots.extend(run.filter(|run| run.is_absolute() && *run != roots[0]));
     roots
