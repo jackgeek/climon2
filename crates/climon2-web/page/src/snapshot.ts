@@ -11,6 +11,11 @@ import type { Copied, Part, Result, TextRow } from "./messages";
 /** A snapshot, or the code of why there is none. */
 export type Taken = { rows: TextRow[]; older: boolean } | { refused: string };
 
+/** What `result`, the answer to a request, comes to with the `rows` that came. */
+function taken(result: Result, rows: TextRow[]): Taken {
+  return result.error ? { refused: result.error.code } : { rows, older: (result as Copied).older_omitted };
+}
+
 export class Snapshots {
   /** The request under way, with the rows that came of it. None are kept once nobody wants it. */
   private run: { id: number; rows: TextRow[] | undefined } | undefined;
@@ -58,8 +63,7 @@ export class Snapshots {
 
   /** A request was answered. */
   answered(result: Result): void {
-    const { id, error } = result;
-    if (this.run?.id !== id) {
+    if (this.run?.id !== result.id) {
       return;
     }
     const { run, next } = this;
@@ -67,8 +71,7 @@ export class Snapshots {
     if (next !== undefined) {
       this.takes(next);
     } else if (run.rows) {
-      const { rows } = run;
-      this.done(error ? { refused: error.code } : { rows, older: (result as Copied).older_omitted });
+      this.done(taken(result, run.rows));
     }
   }
 }
