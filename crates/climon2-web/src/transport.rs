@@ -394,6 +394,15 @@ pub(crate) mod tests {
         assert_eq!(all, ["https://good.example"]);
     }
 
+    /// This release has no plugin installed, under whatever name.
+    #[test]
+    fn nothing_is_installed() {
+        for name in ["mytunnel", "tailscale", "stand-in"] {
+            let name = PluginName::parse(name).unwrap();
+            assert!(installed().installed(&name).is_none(), "{name:?}");
+        }
+    }
+
     /// WLOSS-13 (L3): an address that the plugin withdraws is known by the
     /// name it was served at, once. What was no address was never served,
     /// and is not withdrawn. With no transport nothing ever is.

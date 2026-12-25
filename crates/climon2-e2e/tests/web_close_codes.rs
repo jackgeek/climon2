@@ -76,7 +76,7 @@ impl Transport {
 
 /// The first line of the answer that refused `browser` a socket.
 fn refused(browser: &Browser) -> String {
-    let answer = browser.opened().err().expect("no socket");
+    let answer = browser.opened().expect_err("no socket");
     let answer = String::from_utf8(answer).unwrap();
     answer.lines().next().unwrap().to_owned()
 }
