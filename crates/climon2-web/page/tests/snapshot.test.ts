@@ -60,6 +60,8 @@ test("WTERM-08: of one that is refused or breaks off there is the reason and no 
 
 test("WTERM-08: one that nobody wants comes to its end unused, and the next is asked for after it", () => {
   const { made, sent, came } = snapshots();
+  made.drops();
+  expect(sent()).toEqual([]);
   made.takes("a");
   made.came(part(1, 0, false));
   made.drops();
