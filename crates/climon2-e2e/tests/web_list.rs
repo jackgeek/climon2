@@ -554,6 +554,7 @@ fn wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast() {
             "name",
             "notifications",
             "notifications_ended",
+            "notifications_working",
             "paired",
             "since",
             "views"

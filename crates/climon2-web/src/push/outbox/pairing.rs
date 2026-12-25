@@ -9,8 +9,8 @@
 //! - A browser that was paired at an address the web monitor is not served
 //!   at now is told nothing, and nothing is taken for it: what would be
 //!   told is dropped, and not sent when the address is served again.
-//!   Until the web monitor's loop has said where it is served, that is
-//!   every browser.
+//!   Where the web monitor is served is known from its start, so what
+//!   happens before its loop's first turn is told as anything else is.
 use super::{Message, NOT_SERVED, Outbox, withheld};
 use crate::{
     pairing::Whose,
@@ -21,8 +21,7 @@ use std::time::Duration;
 impl Outbox {
     /// Whether `to` was paired at an address that is not served now.
     pub(super) fn is_unserved(&self, to: &Subscription) -> bool {
-        let served = self.pairings.served.as_ref();
-        !served.is_some_and(|served| served.serves(&to.address))
+        !self.pairings.served.serves(&to.address)
     }
 
     /// Each subscribed browser of `to` is to be told `kind`, which is about
@@ -143,21 +142,20 @@ mod tests {
     /// WPUSH-07 (N24): a browser that was paired at an address that is not
     /// served is sent nothing, of a session or of a pairing, and nothing
     /// is kept for it: when its address is served again it is sent only
-    /// what happens from then on. Until the web monitor's loop has said
-    /// where it is served, that is every browser.
+    /// what happens from then on.
     #[test]
     fn wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later() {
         let (_folder, web) = home(&[entry(HERE), there()]);
         pairs(&web, THERE);
         let kept = Kept::answering(Some(201));
         let mut outbox = outbox(&web, &kept, randomness::fill);
-        outbox.pairings.served = None;
+        outbox.pairings.served = Addresses::new(1, &[]);
         let held = Held::with_room(usize::MAX);
         logged_at("trace", &held, |_| {
             outbox.hears(news("a"));
             outbox.hears(alone(Kind::Paired, &[HERE, THERE]));
         });
-        assert_eq!(kept.posts().len(), 0, "nothing says where it is served");
+        assert_eq!(kept.posts().len(), 0, "neither address is served");
         let log = held.text();
         assert_eq!(log.matches(" TRACE ").count(), 4, "{log}");
         assert_eq!(
@@ -193,7 +191,7 @@ mod tests {
         // The pairing of these tests was last used long before their date.
         outbox.pairings = Pairings {
             life: Life::days(30),
-            served: Some(served()),
+            served: served(),
         };
         let held = Held::with_room(usize::MAX);
         logged_at("trace", &held, |_| {

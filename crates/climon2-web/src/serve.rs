@@ -258,7 +258,7 @@ fn timed_after(
 
 /// The web monitor's own port: the one its listeners are bound to, which
 /// is one port on every address (`listen.rs`).
-fn port(listeners: &[TcpListener]) -> io::Result<u16> {
+pub(crate) fn port(listeners: &[TcpListener]) -> io::Result<u16> {
     let Some(listener) = listeners.first() else {
         return Err(io::Error::other("the web monitor has no listener"));
     };

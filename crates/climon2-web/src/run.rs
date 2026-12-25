@@ -240,6 +240,7 @@ fn monitor(
             hold,
             clock: Arc::new(move || lines.now()),
             life: browsers::Life::days(config.web().pairing_days),
+            served: serving.addresses()?,
         };
         let (notifier, subscribers) = push::start(&home.web(), notifications.enabled, given)?;
         let library = Library::start(home, executables, config, (board, recalled), notifier)?;

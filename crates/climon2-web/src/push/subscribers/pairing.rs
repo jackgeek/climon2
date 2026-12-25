@@ -41,17 +41,13 @@ impl Offered {
     /// The pairings of `paired` whose browser is to be warned at the date
     /// `now` that its pairing ends, where one lasts `life` without use.
     fn due(&self, paired: &[Paired], life: Life, now: Duration) -> Vec<(Whose, u64)> {
-        let served = |address: &str| {
-            let served = self.served.as_ref();
-            served.is_some_and(|served| served.serves(address))
-        };
         let due = |paired: &&Paired| {
             let whose = paired.browser.whose();
             let held = self.kept.held.iter().find(|held| held.whose() == whose);
             held.is_some_and(|held| {
                 held.warned != Some(paired.last_used())
                     && paired.ends_soon(life, now)
-                    && served(&held.address)
+                    && self.served.serves(&held.address)
                     && self.hosts.allow(held.endpoint.host())
             })
         };
@@ -136,10 +132,10 @@ impl Subscribers {
         let Ok(offered) = &mut self.0 else {
             return;
         };
-        if offered.served.as_ref() == Some(addresses) {
+        if offered.served == *addresses {
             return;
         }
-        offered.served = Some(addresses.clone());
+        offered.served = addresses.clone();
         // The thread that sends ends only with the web monitor.
         let _ = offered.outbox.send(Told::Serves(addresses.clone()));
     }
@@ -450,11 +446,9 @@ mod tests {
         let mut home = home(&[entry(HERE), sent_to(THERE, gone, false)]);
         let due = at(27 * DAY);
         home.subscribers.warns(LIFE, due);
-        assert!(home.untold(), "no address is served yet");
-        home.subscribers.serves(&Addresses::new(1, &[]));
-        home.told.try_recv().unwrap();
-        home.subscribers.warns(LIFE, due + Duration::from_secs(1));
         assert!(home.untold(), "neither address is served");
+        home.subscribers.warns(LIFE, due + Duration::from_secs(1));
+        assert!(home.untold(), "nor a second later");
         assert_eq!(
             home.file(),
             Some(json!([entry(HERE), sent_to(THERE, gone, false)]))

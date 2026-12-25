@@ -67,6 +67,21 @@ pub fn told(
     (web, clock)
 }
 
+/// `c2 web` in the package's home again, at the port that its
+/// `config.toml` names already, as [`told`] starts one: the browsers that
+/// were paired at that port are paired at an address it serves.
+pub fn told_again(package: &Package, variables: [(&str, OsString); 2]) -> (WebMonitor, WebClock) {
+    let clock = WebClock::stopped(package.isolation.home().join("web-clock-told-again"));
+    let mut command = c2(package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    for (variable, value) in variables {
+        command.env(variable, value);
+    }
+    let web = WebMonitor::start(&package.isolation, &command)
+        .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
+    (web, clock)
+}
+
 /// As [`told`], of the stand-in `service`.
 pub fn told_of(package: &Package, service: &PushService, rest: &str) -> (WebMonitor, WebClock) {
     told(package, service.variables(), rest)

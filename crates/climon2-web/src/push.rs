@@ -85,7 +85,7 @@ pub(crate) use subscribers::{Refused, Subscribers};
 pub(crate) use text::Kind;
 pub(crate) use working::Working;
 
-use crate::{browsers, lock, state};
+use crate::{browsers, lock, request::Addresses, state};
 use climon2_platform::{clock, key_storage::KeyStore, randomness};
 use composer::Composer;
 use outbox::{Carriers, Links, Outbox, Pairings, Sends};
@@ -129,6 +129,8 @@ pub(crate) struct Given {
     pub(crate) clock: Clock,
     /// How long a pairing lasts without use.
     pub(crate) life: browsers::Life,
+    /// The addresses the web monitor is served at as it starts.
+    pub(crate) served: Addresses,
 }
 
 /// The key files of the home whose `web` folder is `folder`, what it keeps
@@ -140,11 +142,14 @@ pub(crate) struct Given {
 /// the same.
 fn subscribed(folder: &Path) -> io::Result<(KeyStore, Kept, Vec<Subscription>)> {
     let store = KeyStore::open(folder)?;
-    if let Err(error) = subscriptions::changed(&store, &mut lock::briefly(), |_| ()) {
-        tracing::warn!(%error, "subscriptions of browsers paired no more not removed");
-    }
+    let kept = match subscriptions::started(&store, &mut lock::briefly()) {
+        Ok(kept) => kept,
+        Err(error) => {
+            tracing::warn!(%error, "subscriptions of browsers paired no more not removed");
+            subscriptions::read(&store)?
+        }
+    };
     let paired = browsers::read(folder)?;
-    let kept = subscriptions::read(&store)?;
     let counting = kept.held.iter().filter(|one| one.of(&paired));
     let counting = counting.cloned().collect();
     Ok((store, kept, counting))
@@ -199,6 +204,7 @@ fn started(
         hold,
         clock,
         life,
+        served,
     } = given;
     let (store, kept, counting) = match subscribed(folder) {
         Ok(subscribed) => subscribed,
@@ -231,7 +237,10 @@ fn started(
         hosts: hosts.clone(),
         links,
         sends: Sends::default(),
-        pairings: Pairings { life, served: None },
+        pairings: Pairings {
+            life,
+            served: served.clone(),
+        },
     };
     let dispatch = tracing::dispatcher::get_default(Clone::clone);
     let run = move || tracing::dispatcher::with_default(&dispatch, || outbox.run(&told));
@@ -240,7 +249,7 @@ fn started(
         .spawn(run)?;
     let said = opening(&hosts, &counting);
     let told = ((Arc::clone(&news), ended), tags);
-    let mut subscribers = Subscribers::offered(store, random, kept, told, hosts);
+    let mut subscribers = Subscribers::offered(store, random, kept, told, (hosts, served));
     subscribers.say(said);
     Ok((Notifier::telling(hold, news, wake), subscribers))
 }
@@ -351,6 +360,7 @@ pub(crate) mod tests {
             hold: HOLD,
             clock: Arc::new(|| NOW),
             life: LIFE,
+            served: served(),
         }
     }
 
@@ -360,23 +370,9 @@ pub(crate) mod tests {
 
     /// Where the web monitor of these tests is served: at [`HERE`] and at
     /// [`THERE`].
-    pub(crate) fn served() -> crate::request::Addresses {
+    pub(crate) fn served() -> Addresses {
         let there = climon2_core::config::web::Origin::parse(THERE).expect("an origin");
-        crate::request::Addresses::new(7280, &[there])
-    }
-
-    /// What [`started`] gives, once the loop said where the web monitor is
-    /// served.
-    pub(super) fn begun(
-        folder: &Path,
-        carriers: (Carriers, &'static str),
-        random: Random,
-        wall: fn() -> Duration,
-        given: Given,
-    ) -> io::Result<(Notifier, Subscribers)> {
-        let (notifier, mut subscribers) = started(folder, carriers, random, wall, given)?;
-        subscribers.serves(&served());
-        Ok((notifier, subscribers))
+        Addresses::new(7280, &[there])
     }
 
     /// The monitor lists `sightings`, and nobody is looking: what is news is
@@ -503,7 +499,7 @@ pub(crate) mod tests {
         passkeys.begin().unwrap();
         passkeys.add(passkey).unwrap();
         let kept = Kept::answering(Some(201));
-        let (_notifier, mut subscribers) = begun(
+        let (_notifier, mut subscribers) = started(
             &web,
             kept.carriers(),
             randomness::fill,
@@ -581,7 +577,7 @@ pub(crate) mod tests {
     fn wpush_02_every_notification_is_one_size_and_only_its_browser_reads_it() {
         let (_folder, web) = home(&[entry(HERE)]);
         let kept = Kept::answering(Some(201));
-        let (mut notifier, _subscribers) = begun(
+        let (mut notifier, _subscribers) = started(
             &web,
             kept.carriers(),
             randomness::fill,
@@ -660,7 +656,7 @@ pub(crate) mod tests {
         let (_folder, web) = home(&[entry(HERE), hidden]);
         pairs(&web, THERE);
         let kept = Kept::answering(Some(201));
-        let (mut notifier, _subscribers) = begun(
+        let (mut notifier, _subscribers) = started(
             &web,
             kept.carriers(),
             randomness::fill,
@@ -703,7 +699,7 @@ pub(crate) mod tests {
     /// Who is subscribed in the `web` folder `web`, whose notifications
     /// `kept` carries.
     pub(crate) fn offered_by(web: &Path, kept: &Kept) -> Subscribers {
-        let offered = begun(web, kept.carriers(), randomness::fill, wall, given(hosts()));
+        let offered = started(web, kept.carriers(), randomness::fill, wall, given(hosts()));
         offered.unwrap().1
     }
 
@@ -718,7 +714,7 @@ pub(crate) mod tests {
         let (_folder, web) = home(&[]);
         let browser = paired(HERE).browser;
         let kept = Kept::answering(Some(201));
-        let (mut notifier, mut subscribers) = begun(
+        let (mut notifier, mut subscribers) = started(
             &web,
             kept.carriers(),
             randomness::fill,
@@ -780,7 +776,7 @@ pub(crate) mod tests {
     fn wpush_04_an_event_is_sent_when_nobody_looks_or_its_time_is_up() {
         let (_folder, web) = home(&[entry(HERE)]);
         let kept = Kept::answering(Some(201));
-        let (mut notifier, _subscribers) = begun(
+        let (mut notifier, _subscribers) = started(
             &web,
             kept.carriers(),
             randomness::fill,
@@ -820,7 +816,7 @@ pub(crate) mod tests {
     fn a_subscription_the_home_held_is_told_from_the_start() {
         let (_folder, web) = home(&[entry(HERE)]);
         let kept = Kept::answering(Some(201));
-        let (mut notifier, subscribers) = begun(
+        let (mut notifier, subscribers) = started(
             &web,
             kept.carriers(),
             randomness::fill,
@@ -846,7 +842,7 @@ pub(crate) mod tests {
         let browser = paired(HERE).browser;
         let refused = |web: &Path, why: &str| {
             let (mut notifier, mut subscribers) =
-                begun(web, kept.carriers(), randomness::fill, wall, given(hosts())).unwrap();
+                started(web, kept.carriers(), randomness::fill, wall, given(hosts())).unwrap();
             notifier.saw(NOW, unasked);
             assert!(!subscribers.is_offered());
             let unavailable = Refused::Unavailable(why.to_owned());
@@ -879,7 +875,7 @@ pub(crate) mod tests {
         let held = Held::with_room(usize::MAX);
         let kept = Kept::answering(Some(201));
         logged(&held, |_| {
-            begun(
+            started(
                 &web,
                 kept.carriers(),
                 randomness::fill,
@@ -918,7 +914,7 @@ pub(crate) mod tests {
         let held = Held::with_room(usize::MAX);
         let kept = Kept::answering(Some(201));
         let (mut notifier, mut subscribers) = logged(&held, |_| {
-            begun(
+            started(
                 &web,
                 kept.carriers(),
                 randomness::fill,
@@ -969,7 +965,7 @@ pub(crate) mod tests {
         // With nothing listed and nobody subscribed it says so, and where
         // notifications would go.
         let (_folder, web) = home(&[]);
-        let (_, mut subscribers) = begun(
+        let (_, mut subscribers) = started(
             &web,
             kept.carriers(),
             randomness::fill,

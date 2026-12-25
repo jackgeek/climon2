@@ -94,8 +94,8 @@ struct Offered {
     /// The push hosts that were refused, which `c2 web status` names.
     refused: Refusals,
     /// The addresses the web monitor is served at, as the thread that sends
-    /// was told last. None before the first turn.
-    served: Option<Addresses>,
+    /// was told last.
+    served: Addresses,
     /// The second of the date at which the pairings were last judged for
     /// the warning of their end.
     judged: Option<u64>,
@@ -248,7 +248,7 @@ impl Subscribers {
         random: Random,
         kept: Kept,
         ((outbox, gone), tags): (Wires, Tags),
-        hosts: Hosts,
+        (hosts, served): (Hosts, Addresses),
     ) -> Self {
         Self(Ok(Offered {
             store,
@@ -260,7 +260,7 @@ impl Subscribers {
             hosts,
             lines: Vec::new(),
             refused: Refusals::default(),
-            served: None,
+            served,
             judged: None,
         }))
     }
@@ -492,7 +492,7 @@ mod tests {
                 random,
                 held,
                 ((Arc::new(outbox), ended), Tags::default()),
-                listing(&LISTED),
+                (listing(&LISTED), Addresses::new(1, &[])),
             ),
             told,
             gone,

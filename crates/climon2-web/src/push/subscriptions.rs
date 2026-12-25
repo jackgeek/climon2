@@ -310,6 +310,20 @@ pub(crate) fn changed<T>(
     Ok((made, kept))
 }
 
+/// What the home whose key files `store` keeps has of subscriptions as a
+/// web monitor starts: what is of a browser that is paired no more is
+/// deleted ([`changed`]). A home that keeps nothing of such a browser is
+/// only read, so that a start leaves no lock in it.
+pub(crate) fn started(store: &KeyStore, waits: &mut dyn FnMut() -> bool) -> io::Result<Kept> {
+    let were = read(store)?;
+    let mut kept = were.clone();
+    kept.follows(&browsers::read(store.directory())?);
+    if text(&kept) == text(&were) {
+        return Ok(were);
+    }
+    changed(store, waits, |_| ()).map(|(_, kept)| kept)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -609,6 +623,42 @@ pub(crate) mod tests {
         let (_, kept) = changed(&store, &mut || false, |_| ()).unwrap();
         assert!(kept.held.is_empty());
         assert!(super::read(&store).unwrap().held.is_empty());
+    }
+
+    /// WPUSH-07 (N22): a web monitor that starts deletes what is kept of
+    /// browsers that are paired no more, and touches nothing of a home
+    /// that keeps nothing of them: such a home gets no lock.
+    #[test]
+    fn wpush_07_a_start_deletes_what_is_of_no_paired_browser_and_no_more() {
+        let (_folder, store) = store();
+        let folder = store.directory().to_owned();
+        let lock = browsers::lock(&folder);
+        assert!(started(&store, &mut || false).unwrap().held.is_empty());
+        assert!(!lock.exists(), "a home that keeps nothing");
+        browsers::add(
+            &folder,
+            &paired(HERE).browser,
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        let kept = Kept {
+            held: listed(&[entry(HERE)]),
+            ended: Vec::new(),
+        };
+        write(&store, &kept).unwrap();
+        let _ = std::fs::remove_file(&lock);
+        assert_eq!(started(&store, &mut || false).unwrap().held.len(), 1);
+        assert!(!lock.exists(), "a home whose browsers are all paired");
+
+        browsers::clear(&folder, &mut || false).unwrap();
+        assert!(started(&store, &mut || false).unwrap().held.is_empty());
+        assert!(read(&store).unwrap().held.is_empty());
+        // What cannot be deleted now is a failure, and stays.
+        write(&store, &kept).unwrap();
+        let held = climon2_platform::home_lock::wait(&lock).unwrap();
+        assert!(started(&store, &mut || false).is_err());
+        drop(held);
+        assert_eq!(read(&store).unwrap().held.len(), 1);
     }
 
     /// A change that changes nothing writes nothing: the file stays as it

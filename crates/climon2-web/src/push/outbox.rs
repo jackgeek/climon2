@@ -142,9 +142,8 @@ pub(super) struct Outbox {
 pub(super) struct Pairings {
     /// How long a pairing lasts without use.
     pub(super) life: Life,
-    /// The addresses the web monitor is served at now. None until it is
-    /// told: nothing is sent before.
-    pub(super) served: Option<Addresses>,
+    /// The addresses the web monitor is served at now.
+    pub(super) served: Addresses,
 }
 
 /// What waits, what is under way, and who can see it in a web view.
@@ -277,7 +276,7 @@ impl Outbox {
                 self.composer.key = None;
             }
             Told::Alone { kind, to } => self.alone(kind, &to, now),
-            Told::Serves(addresses) => self.pairings.served = Some(addresses),
+            Told::Serves(addresses) => self.pairings.served = addresses,
             // Only the clock went on.
             _ => {}
         }
@@ -503,7 +502,7 @@ mod tests {
             sends: Sends::default(),
             pairings: Pairings {
                 life: LIFE,
-                served: Some(served()),
+                served: served(),
             },
         };
         Run {
@@ -634,7 +633,7 @@ mod tests {
             .iter()
             .map(|at| Origin::parse(at).expect("an origin"));
         let origins: Vec<Origin> = origins.collect();
-        run.pairings.served = Some(Addresses::new(7280, &origins));
+        run.pairings.served = Addresses::new(7280, &origins);
         let held = Held::with_room(usize::MAX);
         logged(&held, |_| {
             run.outbox.hears(news("a"));
