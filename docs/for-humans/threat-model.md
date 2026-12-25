@@ -881,6 +881,50 @@ against, and either may keep or learn words typed into a page whatever the
 page asks. A user who does not want typed words kept turns those features off
 in the browser and in the keyboard's settings.
 
+## How clipboard copies are handled in a web view
+
+Decided in
+[ADR 0023](../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)
+and on
+[Define how a web view fetches a session's clipboard copy](https://github.com/jackgeek/climon2/issues/1263).
+A [clipboard copy](../../GLOSSARY.md#status-and-attention) is text that a
+program in a session copied. It may be a password or a key, and it is
+supplied by the session, so it is untrusted like everything else a session
+supplies.
+
+- The session's daemon alone holds a copy. Until a web view asks for it, the
+  web monitor and every browser know its number and its size and nothing
+  more. A toast that announces a copy names the session and the size, never
+  the text.
+- A copy is fetched only when a web view asks for it, which the page does
+  only on the user's own command. It is sent to that web view and to no
+  other, whatever else is connected.
+- The web monitor has room for one copy at a time, of at most
+  `monitor.limits.payload.clipboard_kib`. A larger one is refused from its
+  announced size, before any of it is fetched. A later request, in any web
+  view, takes the place of an earlier one, which is told so.
+- A web view gets the whole copy, exactly as the session copied it, or none
+  of it that it may use. A copy that is not valid text is refused and never
+  changed to make it valid. The page uses nothing of a copy before the web
+  monitor says that all of it came.
+- The web monitor drops a copy once its last part is made, and when the
+  fetch, the sending or the connection ends in any other way. A fetch that
+  a lost connection ended is not carried on by another connection.
+- No copy, and no part of one, is written to a log, to a file or to the web
+  monitor's terminal, or put in an error. An error says why in fixed words
+  and sizes.
+- Asking for a copy changes nothing else: it takes control of no session
+  and acknowledges no attention.
+
+Three limits are stated. Any web view of a paired browser may fetch the copy
+of any session that is listed, whichever session it shows and whether or not
+it controls one: a paired browser is trusted with every session
+([Who is trusted](#who-is-trusted)). While a copy is sent, its bytes are in
+the web monitor's memory and in the messages on their way to the browser,
+which the [transport](../../GLOSSARY.md#web-monitor) carries. And once a
+page has a copy, what the browser, the device's clipboard and the other
+programs on the device do with it is outside this model.
+
 ## The web monitor on Windows
 
 Decided on

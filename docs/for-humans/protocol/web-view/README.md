@@ -75,7 +75,8 @@ Use the [overview](../README.md), the
 | [annotations-set.md](annotations-set.md) | `annotations_set`: a web view saves a session's name, colour or note. |
 | [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
 | [snapshot-take.md](snapshot-take.md) | `snapshot_take`: a web view asks for the screen and history of its session as plain text. |
-| [part.md](part.md) | `part`: one part of that paste, or of that snapshot. |
+| [clipboard-pull.md](clipboard-pull.md) | `clipboard_pull`: a web view asks for the text that a session last copied. |
+| [part.md](part.md) | `part`: one part of that paste, of that snapshot, or of that copy. |
 | [part-ack.md](part-ack.md) | `part_ack`: the side that takes the parts has taken these. |
 | [input-discarded.md](input-discarded.md) | `input_discarded`: the session could not take some of a web view's input. |
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
@@ -304,8 +305,9 @@ The side that takes a run acknowledges its parts with
 too. The last part has none: what completes the run follows it. A part that
 is not the last holds text.
 
-So far a paste ([`paste`](paste.md)) and a snapshot
-([`snapshot_take`](snapshot-take.md)) travel so.
+A paste ([`paste`](paste.md)), a snapshot
+([`snapshot_take`](snapshot-take.md)) and a clipboard copy
+([`clipboard_pull`](clipboard-pull.md)) travel so.
 
 Lists have no such run. `sessions` and `relays` send each changed row on its
 own, many to a message.
@@ -390,7 +392,7 @@ Reports have no answer.
 | [`pong`](pong.md) | | Answers `ping`. |
 | [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
 | [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
-| [`part_ack`](part-ack.md) | `id`, `number` | The page has taken this part of a snapshot, and every one before it. |
+| [`part_ack`](part-ack.md) | `id`, `number` | The page has taken this part of a snapshot or of a clipboard copy, and every one before it. |
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
 | [`toast_shown`](toast-shown.md) | `toast` | The toast is fully drawn and visible. |
@@ -416,7 +418,7 @@ never sent again.
 | [`session_delete`](session-delete.md) | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
 | [`annotations_set`](annotations-set.md) | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
 | [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
-| `clipboard_pull` | `session` | Fetch the session's clipboard copy, as parts. |
+| [`clipboard_pull`](clipboard-pull.md) | `session` | Fetch the session's clipboard copy, as parts. A later one takes the place of an earlier one, in any web view. |
 | [`snapshot_take`](snapshot-take.md) | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
 | `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
 | `binding_remove` | `command`, `key` | Remove a key. |
@@ -615,7 +617,9 @@ had no web view connected for five minutes.
 ### Clipboard copies and snapshots
 
 - The web monitor fetches and checks the whole copy before it sends the first
-  part, so a copy that fails sends no part.
+  part, so a copy that fails sends no part. It sends it to the web view that
+  asked and to no other, and keeps nothing of it afterwards
+  ([`clipboard_pull`](clipboard-pull.md)).
 - The page writes to the user's clipboard only after the last part and a
   `result` without an error.
 - A snapshot holds the screen, then history from the newest row back, until
