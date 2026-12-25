@@ -11,6 +11,8 @@ import { type Field, line } from "./search";
 /** The annotations that are typed. */
 export const TYPED = ["name", "note"] as const;
 export type Typed = (typeof TYPED)[number];
+/** Any annotation: the colour is chosen, and not typed. */
+export type Annotation = Typed | "colour";
 
 const encoder = new TextEncoder();
 

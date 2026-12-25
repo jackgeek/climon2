@@ -114,7 +114,7 @@ little room for one. -->
 <section id="vacant" hidden>
 <p id="vacant-says" role="status"></p>
 </section>
-<!-- The annotations drawer of the wide layout. Its colour is #1405's. -->
+<!-- The annotations drawer of the wide layout. -->
 <section id="annotations-drawer" aria-labelledby="annotations-title annotations-label" hidden>
 <div id="annotations-edge" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the annotations"></div>
 <div class="title">
@@ -124,12 +124,18 @@ little room for one. -->
 <button type="button" id="close-annotations" title="Close" aria-label="Close annotations"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z"/></svg></button>
 </div>
 <div id="annotations-fields">
+<div class="column">
 <div class="caption"><label for="annotations-name">Name</label><button type="button" id="revert-name" class="revert" tabindex="-1" hidden>Revert</button></div>
 <input id="annotations-name" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<div class="caption"><span><span id="annotations-colour-caption">Colour</span> <span id="annotations-colour-name"></span></span><button type="button" id="revert-colour" class="revert" tabindex="-1" hidden>Revert</button></div>
+<div id="annotations-colour" class="swatches" role="listbox" tabindex="0" aria-labelledby="annotations-colour-caption"></div>
+</div>
+<div class="column">
 <div class="caption"><label for="annotations-note">Note</label><button type="button" id="revert-note" class="revert" tabindex="-1" hidden>Revert</button></div>
 <textarea id="annotations-note" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-</div>
 <p id="annotations-says" role="status"></p>
+</div>
+</div>
 </section>
 <p id="said" role="status"></p>
 <div id="toast" hidden>

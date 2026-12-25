@@ -3,20 +3,22 @@
 // and 33; WANN-01 to WANN-04 of the web monitor acceptance documents). It is
 // no panel: the session above it stays live and can be used. What it holds
 // and when that is saved is annotating.ts's, what a field takes
-// annotation-text.ts's, and its height drawer-height.ts's.
+// annotation-text.ts's, the picker of the colour colour-picker.ts's, and its
+// height drawer-height.ts's.
 //
-// To add a field, give it its place in the document beside the two that are
-// typed, and draw it in `draw`. In the phone layout the drawer is hidden, and
-// what it holds stays (#1406 has the sheet that shows it there).
+// In the phone layout the drawer is hidden, and what it holds stays (#1406
+// has the sheet that shows it there).
 import { type Around as Saving, Annotating } from "./annotating";
-import { Entry, TYPED, type Typed } from "./annotation-text";
+import { type Annotation, Entry, TYPED, type Typed } from "./annotation-text";
+import { ColourPicker } from "./colour-picker";
 import { edge } from "./colours";
 import type { DrawerHeight } from "./drawer-height";
 import { type Dragged, hearsEdge } from "./edge";
 import { STEP } from "./layout";
 import type { Result, Row } from "./messages";
+import { hearsPlain } from "./plain-keys";
 import { full } from "./rows";
-import { isTaken } from "./typing";
+import type { Colour } from "./swatches";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -50,8 +52,11 @@ export class AnnotationsDrawer {
     name: new Entry("name", this.fields.name),
     note: new Entry("note", this.fields.note),
   };
+  private readonly picker: ColourPicker;
   /** The field that had the keyboard last. */
-  private last: Typed = "name";
+  private last: Annotation = "name";
+  /** Whether the keyboard is in the picker, also while the window has lost it. */
+  private picking = false;
   /** Whether an input method is at work on a field, whose text is nobody else's until it is done. */
   private composing = false;
 
@@ -61,6 +66,7 @@ export class AnnotationsDrawer {
     signal: AbortSignal,
   ) {
     this.annotating = new Annotating(around);
+    this.picker = this.picks(signal);
     for (const field of TYPED) {
       this.hears(field, signal);
     }
@@ -90,8 +96,8 @@ export class AnnotationsDrawer {
   }
 
   /** Gives `field` the keyboard, or the one that had it last. */
-  enter(field: Typed = this.last): void {
-    this.fields[field].focus();
+  enter(field: Annotation = this.last): void {
+    (field === "colour" ? this.picker : this.fields[field]).focus();
   }
 
   /** The drawer is to close. Whether it does, at once or when all is saved. */
@@ -99,8 +105,12 @@ export class AnnotationsDrawer {
     return this.annotating.closes();
   }
 
-  /** The field with the keyboard has what is stored again. */
+  /** The field with the keyboard has what is stored again, or the colour from when the keyboard came to it. */
   reverts(): void {
+    if (this.picker.focused) {
+      this.annotating.recolours();
+      this.around.draws();
+    }
     const field = TYPED.find((field) => this.fields[field] === document.activeElement);
     if (field) {
       this.annotating.reverts(field);
@@ -144,7 +154,30 @@ export class AnnotationsDrawer {
       fields[field].readOnly = annotating.goes;
       element(`revert-${field}`).hidden = !annotating.changed(field);
     }
+    this.picker.draw(annotating.colour);
+    element("revert-colour").hidden = !annotating.recoloured;
     says(element("annotations-says"), annotating.says);
+  }
+
+  /** The picker of the colour. Has what is chosen in it heard, and its Revert. */
+  private picks(signal: AbortSignal): ColourPicker {
+    const host = element("annotations-colour");
+    const { annotating, around } = this;
+    const entered = () => {
+      this.last = "colour";
+      if (!this.picking) {
+        annotating.picks();
+      }
+      this.picking = true;
+      around.draws();
+    };
+    const chooses = (colour: Colour) => {
+      annotating.chooses(colour);
+      around.draws();
+    };
+    host.addEventListener("focus", entered, { signal });
+    element("revert-colour").addEventListener("click", () => this.reverts(), { signal });
+    return new ColourPicker(host, element("annotations-colour-name"), chooses, signal);
   }
 
   /** Has what is typed and pasted into `field` heard, and its Revert. */
@@ -181,26 +214,14 @@ export class AnnotationsDrawer {
   }
 
   private hearsKeys(signal: AbortSignal): void {
-    const keys = (host: HTMLElement, does: Record<string, (() => void) | undefined>) =>
-      host.addEventListener(
-        "keydown",
-        (event) => {
-          const { key, ctrlKey, altKey, metaKey, shiftKey } = event;
-          const run = does[key];
-          if (run && !isTaken(event) && !(ctrlKey || altKey || metaKey || shiftKey)) {
-            event.preventDefault();
-            run();
-          }
-        },
-        { signal },
-      );
-    keys(this.host, { Escape: () => this.around.closes() });
-    keys(this.fields.name, { Enter: () => this.enter("note") });
+    hearsPlain(this.host, { Escape: () => this.around.closes() }, signal);
+    hearsPlain(this.fields.name, { Enter: () => this.enter("colour") }, signal);
+    hearsPlain(element("annotations-colour"), { Enter: () => this.enter("note") }, signal);
     const grows = (by: number) => () => {
       this.height.grow(by, column());
       this.around.draws();
     };
-    keys(element("annotations-edge"), { ArrowUp: grows(STEP), ArrowDown: grows(-STEP) });
+    hearsPlain(element("annotations-edge"), { ArrowUp: grows(STEP), ArrowDown: grows(-STEP) }, signal);
   }
 
   /** Has it heard that the keyboard leaves a field, and the drawer. */
@@ -213,6 +234,7 @@ export class AnnotationsDrawer {
           // The window lost the keyboard, and the field has it again with the window.
           return;
         }
+        this.picking = false;
         const field = TYPED.find((field) => this.fields[field] === target);
         if (field) {
           annotating.saves(field);
