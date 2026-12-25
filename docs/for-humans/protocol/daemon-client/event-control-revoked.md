@@ -31,7 +31,7 @@ for [a new grant](event-control-granted.md). No old-authority
 
 [Attachment](../../../../GLOSSARY.md#attachment-and-control) membership persists;
 revocation is not detach or completion.
-A [monitor](../../../../GLOSSARY.md#sessions) shows a placeholder, not live read-only mirroring. Core metadata
+A [monitor](../../../../GLOSSARY.md#sessions) shows the [take control screen](../../../../GLOSSARY.md#attachment-and-control), not live read-only mirroring. Core metadata
 continues independently, with no automatic takeover or acknowledgement.
 Committed termination overrides [succession](README.md#membership-and-succession).
 

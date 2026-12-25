@@ -402,12 +402,15 @@ pub(crate) mod tests {
         let file = std::fs::read(folder.path().join("browsers.json")).unwrap();
         let paired = browsers::read(folder.path()).unwrap();
         assert_eq!(paired.len(), 4);
-        // Each browser holds its key, its name, its address and two
-        // dates, and nothing else.
+        // Each browser holds its key, its name, its address, two dates and
+        // the session it showed last, and nothing else.
         let read: Value = serde_json::from_slice(&file).unwrap();
         for entry in read["browsers"].as_array().unwrap() {
             let members: Vec<_> = entry.as_object().unwrap().keys().collect();
-            assert_eq!(members, ["address", "key", "name", "paired", "used"]);
+            assert_eq!(
+                members,
+                ["address", "key", "name", "paired", "shown", "used"]
+            );
         }
 
         let posed = posed_from_file(&file, &NONCE, HERE);

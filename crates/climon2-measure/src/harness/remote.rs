@@ -34,11 +34,11 @@ pub const LINK_RATE: u32 = 64 * 1024;
 const SETTLED: Duration = Duration::from_secs(1);
 const ROWS: u16 = 24;
 const COLS: u16 = 120;
-/// The name the hub monitor gives the relay, no wider than the `local` the
-/// large sessions drawer shows beside this machine's sessions: the relay
-/// suggests its host name, which can leave a row no room for its title
-/// (#1214).
-const NAME: &str = "relay";
+/// The name the hub monitor gives the relay: one letter, whose chip leaves a
+/// row of the large sessions drawer room for its whole title on 80 columns,
+/// beside the widest status (#1474). The relay suggests its host name, which
+/// leaves none (#1214).
+const NAME: &str = "r";
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 
@@ -214,9 +214,13 @@ fn listening(terminal: &mut Terminal) -> io::Result<SocketAddr> {
         .ok_or_else(|| io::Error::other(format!("no listen address:\n{}", terminal.screen())))
 }
 
-/// The listen address a relay's detail row starts with.
+/// The listen address a relay's detail row starts with, once the row has
+/// all arrived: it ends with the count of hub monitors remembered. A row
+/// cut in the middle of its port still starts with an address (#2185).
 fn listen_address(detail: &str) -> Option<SocketAddr> {
-    let address = detail.trim().split(" · ").next()?;
+    let detail = detail.trim();
+    let whole = detail.ends_with(" remembered");
+    let address = detail.split(" · ").next().filter(|_| whole)?;
     address.parse().ok()
 }
 
@@ -225,17 +229,16 @@ mod tests {
     use super::*;
 
     /// The relay's detail row starts with its address, before its first
-    /// separator; a row without one gives none.
+    /// separator; a row without one gives none, and so does a row that
+    /// has not all arrived, though what is there is an address (#2185).
     #[test]
-    fn the_listen_address_leads_the_detail_row() {
+    fn the_listen_address_leads_the_whole_detail_row() {
         assert_eq!(
-            listen_address(" 127.0.0.1:40123 · no hub monitor linked"),
+            listen_address(" 127.0.0.1:40123 · 0 hub monitors remembered"),
             Some("127.0.0.1:40123".parse().unwrap())
         );
-        assert_eq!(
-            listen_address("127.0.0.1:7222"),
-            Some("127.0.0.1:7222".parse().unwrap())
-        );
-        assert_eq!(listen_address(" Listening"), None);
+        assert_eq!(listen_address(" 127.0.0.1:4"), None);
+        assert_eq!(listen_address(" 127.0.0.1:40123 · 0 hub"), None);
+        assert_eq!(listen_address(" Listening remembered"), None);
     }
 }

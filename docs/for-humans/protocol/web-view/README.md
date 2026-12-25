@@ -13,7 +13,11 @@ monitor and its sessions, and is pinged
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)), and the rules
 that every message and every request of a web view is held to
 ([#1338](https://github.com/jackgeek/climon2/issues/1338)): [Framing](#framing)
-and [`result`](result.md). Of the messages below, those with a page of their
+and [`result`](result.md). The page holds the web monitor's messages to
+the same rules, but does not see a field that is given twice
+([#1387](https://github.com/jackgeek/climon2/issues/1387)). 4001 is sent on
+macOS and Linux
+([#1415](https://github.com/jackgeek/climon2/issues/1415)). Of the messages below, those with a page of their
 own are implemented. Any other that a web view sends closes the socket with
 code 4007 until its ticket builds it.**
 This page names every message, field and close code. A page for each message
@@ -62,17 +66,30 @@ Use the [overview](../README.md), the
 | [setup.md](setup.md) | `setup`: what does not change while a web view is connected. |
 | [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
+| [relays.md](relays.md) | `relays`: the relays, and whether the link to each is down. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
+| [bindings.md](bindings.md) | `bindings`: the commands and their keys. |
+| [availability.md](availability.md) | `availability`: the commands that cannot run now, and why. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
+| [session-acknowledge.md](session-acknowledge.md) | `session_acknowledge`: a web view says that its user came back to its session. |
 | [session-take-control.md](session-take-control.md) | `session_take_control`: a web view takes control from its take control screen. |
+| [session-delete.md](session-delete.md) | `session_delete`: a web view deletes a session, as its user confirmed it. |
 | [annotations-set.md](annotations-set.md) | `annotations_set`: a web view saves a session's name, colour or note. |
 | [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
-| [part.md](part.md) | `part`: one part of the text of that paste. |
-| [part-ack.md](part-ack.md) | `part_ack`: the web monitor has taken parts of a paste. |
+| [snapshot-take.md](snapshot-take.md) | `snapshot_take`: a web view asks for the screen and history of its session as plain text. |
+| [clipboard-pull.md](clipboard-pull.md) | `clipboard_pull`: a web view asks for the text that a session last copied. |
+| [part.md](part.md) | `part`: one part of that paste, of that snapshot, or of that copy. |
+| [part-ack.md](part-ack.md) | `part_ack`: the side that takes the parts has taken these. |
 | [input-discarded.md](input-discarded.md) | `input_discarded`: the session could not take some of a web view's input. |
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
 | [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
+| [acted.md](acted.md) | `acted`: a web view says that its user did something there. |
 | [report.md](report.md) | `report`: a web view says how it presents its session. |
+| [toast.md](toast.md) | `toast`: the toast that a web view is to show now. |
+| [toast-shown.md](toast-shown.md) | `toast_shown`: a web view shows it in full. |
+| [toast-blocked.md](toast-blocked.md) | `toast_blocked`: a web view has no clear spot for it. |
+| [toast-dismissed.md](toast-dismissed.md) | `toast_dismissed`: the user of a web view dismissed it. |
+| [notification-tap.md](notification-tap.md) | `notification_tap`: the user of an open page tapped a notification. |
 | [policy-violation.md](policy-violation.md) | `policy_violation`: a web view says that its browser refused the page something under the content security policy. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
@@ -207,7 +224,8 @@ The web monitor decides which input reaches a session:
 - A change of size restores the session again and brings a new `show`. Keys
   typed on the picture before it, or on the new one before it is
   acknowledged, are kept and reach the session in order and once when the
-  new restoration is ready. At most 64 KiB is kept. This holds only when the
+  new restoration is ready. At most 64 KiB is kept. A `size` of null and then
+  the size of before is a change of size too. This holds only when the
   picture before was acknowledged whole, and only within one
   [control period](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
 - A mouse report is never kept. It is dropped unless it was made on the
@@ -289,7 +307,9 @@ The side that takes a run acknowledges its parts with
 too. The last part has none: what completes the run follows it. A part that
 is not the last holds text.
 
-So far only a paste travels so ([`paste`](paste.md)).
+A paste ([`paste`](paste.md)), a snapshot
+([`snapshot_take`](snapshot-take.md)) and a clipboard copy
+([`clipboard_pull`](clipboard-pull.md)) travel so.
 
 Lists have no such run. `sessions` and `relays` send each changed row on its
 own, many to a message.
@@ -317,17 +337,17 @@ the web monitor keeps only the newest of each.
 | [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
-| `relays` | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. |
-| `toast` | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, session, text, detail, remaining_ms}`. |
-| `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
-| `availability` | `commands` | For the selected session, each command that cannot run now and why. |
+| [`relays`](relays.md) | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. So far it holds the whole list in `rows`, with `relay`, `name` and `down` for each, and `notice`. |
+| [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, state, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
+| [`bindings`](bindings.md) | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, where its keys act (`scope`), keys, each key's source and warnings. `notice` names a problem with the saved file. |
+| [`availability`](availability.md) | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
 | [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
 A row of `sessions` is `{session, machine, name, title, command, colour,
 note, state, letter, status, changed, order, history, copy, delete,
-annotate}`:
+delete_label, delete_error, annotate}`:
 
 - `machine` is the name of the session's relay, or null for a session of the
   serving machine.
@@ -340,22 +360,24 @@ annotate}`:
   monitor's order.
 - `copy` is null or `{number, size}`: the session's latest clipboard copy.
 - `delete` is `terminate`, `remove` or `pending`: what Delete offers.
+  `delete_label` is the same in words, or null while one is under way.
+- `delete_error` is null, or why the latest Delete did not end the session.
 - `annotate` is null, or why annotations cannot be changed now.
 
 A row of `relays` is `{relay, name, state, version, address, last_linked,
 fingerprint, paired, reason, next, commands}`. A session's relay is the first
-half of its session reference.
+half of its session reference. So far a row is `{relay, name, down}`
+([`relays`](relays.md)).
 
 ### Events
 
 | Type | Fields | Purpose |
 |---|---|---|
 | [`show`](show.md) | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
-| `part` | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
+| [`part`](part.md) | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
 | [`part_ack`](part-ack.md) | `id`, `number` | The web monitor has taken this part of a paste, and every one before it. |
 | [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
 | `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
-| `announcement` | `id`, `kind`, `browser`, `by`, `address`, `method` | A pairing, revocation, expiry or added passkey. It is never dropped or dismissed by another web view. |
 | [`notice`](notice.md) | `text` | A brief message for this web view alone. |
 | [`input_discarded`](input-discarded.md) | | The session could not take some of the web view's input. |
 
@@ -372,12 +394,13 @@ Reports have no answer.
 | [`pong`](pong.md) | | Answers `ping`. |
 | [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
 | [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
-| `part_ack` | `id`, `number` | The page has taken this part. |
+| [`part_ack`](part-ack.md) | `id`, `number` | The page has taken this part of a snapshot or of a clipboard copy, and every one before it. |
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
-| `acted` | | The user did something that sends nothing else. At most one every 10 seconds. |
-| `toast_shown` | `toast` | The toast is fully drawn and visible. |
-| `toast_blocked` | `toast` | The toast has no room or no clear spot. |
-| `toast_dismissed` | `toast` | The user dismissed it. |
+| [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
+| [`toast_shown`](toast-shown.md) | `toast` | The toast is fully drawn and visible. |
+| [`toast_blocked`](toast-blocked.md) | `toast` | The toast has no room or no clear spot. |
+| [`toast_dismissed`](toast-dismissed.md) | `toast` | The user dismissed it. |
+| [`notification_tap`](notification-tap.md) | `notification` | The user of a page that is open tapped a notification that carried this number. |
 | [`policy_violation`](policy-violation.md) | `directive`, `blocked` | The browser refused something under the content security policy. |
 
 ### Requests
@@ -393,12 +416,12 @@ never sent again.
 | [`session_select`](session-select.md) | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
 | `attention_jump` | | Select the newest session needing attention. |
 | [`session_take_control`](session-take-control.md) | `session` | Take control from the placeholder. |
-| `session_acknowledge` | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
-| `session_delete` | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
+| [`session_acknowledge`](session-acknowledge.md) | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
+| [`session_delete`](session-delete.md) | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
 | [`annotations_set`](annotations-set.md) | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
 | [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
-| `clipboard_pull` | `session` | Fetch the session's clipboard copy, as parts. |
-| `snapshot_take` | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
+| [`clipboard_pull`](clipboard-pull.md) | `session` | Fetch the session's clipboard copy, as parts. A later one takes the place of an earlier one, in any web view. |
+| [`snapshot_take`](snapshot-take.md) | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
 | `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
 | `binding_remove` | `command`, `key` | Remove a key. |
 | `binding_reset` | `command` | Restore one command's keys, or all when null. |
@@ -436,12 +459,105 @@ of a binary message, which says which of the two it carries
 
 | Value | When | Effect |
 |---|---|---|
-| `user` | The user opened or reloaded the page | Goes to the session this paired browser showed last, and takes it from another web view. At the web view cap it displaces one. |
-| `notification` | The user tapped a notification | Goes to the session of `notification`, the number after `#notification=` in the address, and takes it. |
+| `user` | The user opened or reloaded the page, or pressed Reconnect in one that [gave way or found no room](#close-codes) | Goes to the session this paired browser showed last, and takes it from another web view. With [16 web views](#how-many-web-views) open it displaces one. |
+| `notification` | The user tapped a notification, and the tap opened the page | Goes to the session of `notification`, the number after `#notification=` in the address, and takes it. With a number that stands for no session, or for one that is no longer listed, it goes nowhere and shows its sessions list. It displaces one as `user` does. |
 | `itself` | The page reconnected or reloaded itself | Resumes `session` only if nobody took it meanwhile. Displaces nobody. |
 
 `report` is the first `report`, so the web monitor knows the size before it
 sends a `show`.
+
+What a page opened by the user goes to is kept in the web monitor's record of
+the paired browser, and the page neither keeps nor sends it:
+
+- The session shown last is the last one that the user of any web view of
+  that paired browser selected with [`session_select`](session-select.md) or
+  took with [`session_take_control`](session-take-control.md), where the
+  `result` had no error. A session that came back to a web view without a
+  request changes nothing.
+- Another web view that shows the session is sent the take control screen,
+  as when a user selects the session elsewhere. A session that another client
+  controls is not taken from it: the web view is sent the `placeholder`.
+- The web view also gets the `placeholder` for a session that nobody
+  controls, when this web monitor process has not controlled it before or
+  another client has controlled it since. The web monitor then cannot ask for
+  it without the risk of taking it from another client.
+- A session that has ended or is no longer listed is not gone to, also while
+  its history can still be read. When the
+  web monitor has only just started, it finishes its first look for sessions
+  before it decides. A session that the user selects meanwhile comes first.
+- A paired browser that is revoked or expires, or is paired anew, has no
+  session shown last.
+
+A page that connects again by itself comes back to `session`:
+
+- It has the session back at once, as its user left it, when its earlier web
+  view still has it. That is so for 15 seconds after the web monitor found
+  the earlier connection lost, and before it found that. Nobody sees the
+  session change hands, and the earlier connection ends.
+- After that it has the session back if it was the last web view to have it
+  and no other client controlled it since.
+- Otherwise the session is selected and the web view gets the `placeholder`.
+  Nothing is taken from anybody.
+- `page` says which page connects again. It counts only together with the
+  paired browser that signed in: another tab, and another paired browser,
+  has no part in what the page had. Of two tabs that connect again at once
+  the one that had the session has it back, whichever comes first.
+- The web monitor remembers in memory what the latest 64 pages had. A page
+  that it does not know, as every page after the web monitor was started
+  again, had nothing.
+- A session that has ended is selected with its history. One that is no
+  longer listed leaves the web view with no session and no error.
+- The `show` starts at the newest row, and nothing that the user did during
+  the loss is sent. Coming back acknowledges no attention.
+
+### How many web views
+
+At most 16 web views are connected to a web monitor, of all its paired
+browsers together. One counts from its `hello` until its socket is closed or
+its connection is found lost. One that is lost does not count, also in the 15
+seconds for which its session is kept.
+
+- With 16 connected, a web view whose `opened` is `user` or `notification`
+  displaces one. A web view that is not `visible`, by its last
+  [`report`](report.md), goes before one that is. Of either kind the one goes
+  whose user used it longest ago.
+- Opening the page is a use, and so are typing, a mouse report, every request
+  and [`acted`](acted.md). A `report` is none, nor is anything else that a
+  page sends by itself.
+- The displaced web view is closed with code 4005. Its session goes back at
+  once, as when its user selects another one: nothing is kept for 15 seconds.
+- With 16 connected, a web view whose `opened` is `itself` is closed with code
+  4005 before it is told anything. It displaces nobody. What the web monitor
+  keeps of its page's earlier web view stays as it was.
+- A page that connects again by itself before its earlier connection was found
+  lost takes that one's place, so it is let in.
+- The newer connection of a page is the one that got its
+  [`challenge`](challenge.md) later. A `hello` that arrives on the older one
+  after the newer one was let in has no effect, and that connection ends
+  without a close code. A page therefore gives up a connection before it makes
+  another, and says `hello` on none that it gave up.
+- Coming back by itself is no use: the web view was used when its page was
+  before. The web monitor remembers that in memory for the latest 64 pages. A
+  page that it does not know counts as used longest ago.
+
+### Memory for a web view
+
+A web view also needs room in the web monitor's memory
+(`monitor.limits.memory.total_bytes`). All that the web monitor may ever hold
+for it is reserved at its `hello`, before it is told anything
+([Web views in the total](../../behaviour/monitor/operational-limits.md#web-views-in-the-total)).
+Until then the web monitor reads nothing more from it.
+
+- When there is too little, the sessions' history is shortened first, by the
+  monitor's own order.
+- When that is not enough, a web view whose `opened` is `user` or
+  `notification` displaces one, in the order above and with code 4005. It
+  displaces one at most, and only when that makes enough room.
+- Otherwise the new web view is closed with code 4006. So is one whose
+  `opened` is `itself`, which displaces nobody.
+- A lost web view needs no memory in the 15 seconds for which its session is
+  kept. Its page needs room again when it comes back, so it can be closed with
+  code 4006 then.
 
 ### Selection
 
@@ -451,9 +567,9 @@ sends a `show`.
 |---|---|
 | `none` | No session is selected. |
 | `live` | The live terminal. This is the [holding web view](../../../../GLOSSARY.md#web-monitor). |
-| `history` | Retained history, read-only. `message` says whether it reconnects. |
+| `history` | Retained history, read-only, in any number of web views at once. `message` is its banner, which says whether it reconnects. |
 | `placeholder` | Controlled elsewhere, or held by another web view. No session content. |
-| `empty` | No terminal content is available. |
+| `empty` | No terminal content is available. `message` is how the session stands. |
 | `too_large` | The screen alone is larger than the web view's limit. `message` says so. No session content. |
 
 `control` is `controlling`, `not_controlling`, `acquiring`, `restoring`,
@@ -497,9 +613,9 @@ started it, and no other's:
 | `code`, `expires_ms` | In `code`: the [pairing code](../../../../GLOSSARY.md#web-monitor) and the time it has left. |
 | `check_number`, `suggested_name` | In `check`: what to compare, and a name to start from. |
 
-How it ended arrives as an `announcement`, or as a
-[`notice`](notice.md) when nobody was paired. The `announcement` is not
-implemented yet.
+When a browser was paired, every web view is sent a [`toast`](toast.md) of
+the kind `announcement`. When nobody was paired, how it ended arrives as a
+[`notice`](notice.md).
 
 The pairing outlives the connection it was started on. It returns in any web
 view of the same paired browser, and it is cancelled when that browser has
@@ -508,7 +624,9 @@ had no web view connected for five minutes.
 ### Clipboard copies and snapshots
 
 - The web monitor fetches and checks the whole copy before it sends the first
-  part, so a copy that fails sends no part.
+  part, so a copy that fails sends no part. It sends it to the web view that
+  asked and to no other, and keeps nothing of it afterwards
+  ([`clipboard_pull`](clipboard-pull.md)).
 - The page writes to the user's clipboard only after the last part and a
   `result` without an error.
 - A snapshot holds the screen, then history from the newest row back, until
@@ -531,12 +649,12 @@ the monitor library, a relay or the serving machine.
 | `not_saved` | It applies now but could not be saved; `text` says why. | Bindings, preferences |
 | `no_room` | The web monitor has no memory for it. | `snapshot_take` |
 | `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `pairing_approve`, `passkey_begin`, `passkey_add` |
-| `push_host` | This browser's push service is not allowed. The serving machine names it. | `notifications_on` |
+| `push_host` | Notifications cannot be turned on in this browser. The web view is told no reason; `c2 web status` on the serving machine names the host. | `notifications_on` |
 | `no_copy` | The session has no copy. | `clipboard_pull` |
 | `ended` | The copy went with the session. | `clipboard_pull` |
 | `unreachable` | The session or its link cannot be reached. | `clipboard_pull` |
 | `not_arrived` | The session or link was lost during the fetch. | `clipboard_pull` |
-| `too_large` | Larger than this monitor accepts. | `clipboard_pull` |
+| `too_large` | Larger than this monitor accepts. For a snapshot, the screen alone is over the limit. | `clipboard_pull`, `snapshot_take` |
 | `not_text` | Not valid [UTF-8](../TERMS.md#unicode-and-utf-8). | `clipboard_pull` |
 | `abandoned` | Another web view's fetch replaced it, or a newer one here. | `clipboard_pull` |
 
@@ -565,6 +683,20 @@ close code after an accepted upgrade. The close reason text is always empty.
 - Any other code, and a socket that ends without one, is an uncertain loss.
   The page retries on the usual schedule: 1 second doubling to 30, with no
   end.
+- 4005 comes to a web view that gave way to another, and to one that connected
+  by itself and found [no place](#how-many-web-views). The page keeps what it
+  shows, and connects again only when its user asks.
+- 4006 comes to a web view that there was
+  [no memory](#memory-for-a-web-view) for, before it was told anything. The
+  page does as for 4005. It does not say which setting to raise: the web
+  monitor's terminal does.
+- Reconnect connects as `user` ([Hello](#hello)): another web view gives way.
+- 4004 comes to a web view whose public address the web monitor's transport
+  withdrew. A request at that address is refused from then on. A transport
+  never withdraws an address that the settings list, or `localhost`.
+- 4004 comes instead of 4001 when the web monitor restarts for an upgrade and
+  its settings no longer give the web view's public address: that address is
+  not served after the restart.
 - "Not paired" is the one answer to a key the web monitor does not know, a
   signature that does not check and a pairing that was revoked or expired.
 - A refused `Host` or `Origin` is an HTTP status, which a page cannot read. It
@@ -577,7 +709,8 @@ A web view that the user just opened, with one local session:
 ```text
 <- {"type":"challenge","nonce":"q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA"}
 -> {"type":"sign_in","key":"BF…","signature":"MX…"}
--> {"type":"hello","opened":"user","session":null,"notification":null,
+-> {"type":"hello","opened":"user",
+    "page":"9c1f04d27ab35e8860f1b2c3d4e5f607","session":null,"notification":null,
     "report":{"visible":true,"focused":true,"presence":"viewed",
     "size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}
 <- {"type":"setup",…}   and every other state message

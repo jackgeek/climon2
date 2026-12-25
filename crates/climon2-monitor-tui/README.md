@@ -33,7 +33,8 @@ sessions drawers (`src/drawer.rs`, `src/drawer/large.rs`, #857, #858), the key i
 changed value, #849, #974), the
 links dialog's table, forms and keys (`src/links/`, #512), where a
 toast sits and what it covers, painting with Ratatui at most `ui.fps` frames
-a second, writing the host attention reports, the bell (unless the saved
+a second, writing the host attention reports, the host's title with their count
+(`src/title.rs`, #1504), the bell (unless the saved
 `bell` preference is off) and each pulled clipboard
 copy's one OSC 52 write, with a notice to check a write over 600,000 bytes
 (`src/clipboard.rs`, #476, ADR 0023), the exit status,

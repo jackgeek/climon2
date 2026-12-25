@@ -32,7 +32,7 @@ impl Monitor {
     ) {
         let kind = self.registry.kind(&id);
         let handed = self.held_elsewhere(holder, &id).is_some();
-        if kind.is_none() || !self.choose(holder, &id) {
+        if kind.is_none() || !self.choose(holder, &id, now) {
             return;
         }
         self.terminal(&id).afresh();
@@ -48,10 +48,14 @@ impl Monitor {
     /// Selects `id` for `holder` as its user chose, which its consumer
     /// hears. A session selected before is yielded, one another view holds
     /// is taken from it ([`Monitor::take`]), and nothing is selected
-    /// automatically any more. False when it was refused.
-    pub(super) fn choose(&mut self, holder: HolderId, id: &SessionAt) -> bool {
+    /// automatically any more. With several views, the toast that shows
+    /// goes if it is about `id` (#1137). False when it was refused.
+    pub(super) fn choose(&mut self, holder: HolderId, id: &SessionAt, now: Instant) -> bool {
         let shown = self.take(holder, id);
         if shown {
+            if holder != HolderId::SOLE {
+                self.toasts.chosen(id, now);
+            }
             self.events.push(Event::Selected);
             self.chosen(holder);
         }
@@ -66,20 +70,64 @@ impl Monitor {
         }
     }
 
+    /// Whether `holder` may hold `id` again without its user choosing it:
+    /// it was the last of this monitor's holders to, and no other does.
+    fn may_resume(&self, holder: HolderId, id: &SessionAt) -> bool {
+        let terminal = self.terminals.get(id);
+        let last = terminal.is_some_and(|terminal| terminal.last_held(holder));
+        // One that has parted is refused as it is to be shown the session.
+        let parted = self.holders.get(holder).is_none();
+        (last || parted) && self.held_elsewhere(holder, id).is_none()
+    }
+
     /// `holder` shows `id` again without its user choosing it (ADR 0019,
-    /// #1137): a connected one this monitor held while it was shown is
-    /// retaken by its control period, which the session daemon declines if
-    /// anyone controlled it since. Nothing is acknowledged by it. One that
-    /// another view holds is taken from nobody: `holder` has it selected
-    /// and shows the placeholder ([`Monitor::defer`]). The size of a view
-    /// that the session it showed before goes back to is asked for too.
+    /// #1137). Where it was the last of this monitor's holders to hold
+    /// `id` ([`Terminal::last_held`]), and no other does, it holds it
+    /// again ([`Monitor::resume`]): a connected one is retaken by its control period, which the
+    /// session daemon declines if another client controlled it since, and
+    /// one that is not connected is retaken so as its next client opens.
+    /// Any other is taken from nobody: `holder` has it selected and shows
+    /// the take control screen ([`Monitor::defer`]), also where nobody holds it, so
+    /// that it is in the way of no holder that did. Nothing is acknowledged
+    /// by it, and `holder` keeps a session that it holds already. The size
+    /// of a view that the session it showed before goes back to is asked
+    /// for too.
     pub(super) fn come_back(&mut self, holder: HolderId, id: &SessionAt, consumer: &dyn Consumer) {
         if self.registry.kind(id).is_none() {
             return;
         }
-        if self.held_elsewhere(holder, id).is_some() {
+        if self.may_resume(holder, id) {
+            self.resume(holder, id);
+        } else if self.holders.showing(id) != Some(holder) {
             self.defer(holder, id);
-        } else if self.show(holder, id) {
+        }
+        self.resize(consumer);
+    }
+
+    /// `holder` shows `id` again, which it was the last to hold, and takes
+    /// it back. Where another holder shows it, which is so only while it is
+    /// not connected, that one keeps it, and `holder` only reads it.
+    fn resume(&mut self, holder: HolderId, id: &SessionAt) {
+        if !self.show(holder, id) {
+            return;
+        }
+        self.chosen(holder);
+        if self.live(id) {
+            self.retake(id);
+        } else {
+            self.holders.awaits(holder, id);
+        }
+    }
+
+    /// `holder` opens on `id`, where its user left off (#1370; #1137).
+    /// Between the views it is a choice: a connected session another view
+    /// holds is taken from that view ([`Monitor::take`]). Towards every
+    /// other client it is an automatic return: one this monitor does not
+    /// control is only asked for by its control period
+    /// ([`Monitor::retake`]), so nobody loses it who took it since. Like
+    /// that return it acknowledges nothing.
+    pub(super) fn reopen(&mut self, holder: HolderId, id: &SessionAt, consumer: &dyn Consumer) {
+        if self.registry.kind(id).is_some() && self.take(holder, id) {
             self.chosen(holder);
             self.retake(id);
         }
@@ -113,17 +161,30 @@ impl Monitor {
     /// Enter on its row would, whoever controls it (owner decision,
     /// 2026-12-22): a connected row is acquired, and any other is selected
     /// read-only until its client opens (#1963). Its size follows with its
-    /// grant. Any other holder only selects it (#1137). One another holder
-    /// shows is refused, and nothing is selected.
+    /// grant. It is refused one that another holder shows, and has nothing
+    /// selected then. Any other holder only selects it (#1137), and shows
+    /// the take control screen for one that another holder shows
+    /// ([`Monitor::defer`]): it takes nothing from anyone, and is not left
+    /// with nothing.
     pub(super) fn fall(&mut self, holder: HolderId, id: Option<SessionAt>) {
         self.let_go(holder);
-        let Some(id) = id.filter(|id| self.show(holder, id)) else {
+        let Some(id) = id else {
             return;
         };
         let takes = self.holders.returning(holder) == Some(Returning::TakeControl);
-        if takes && self.registry.kind(&id) == Some(Kind::Connected) {
-            let request = self.terminal(&id).acquire();
-            self.request(&id, request);
+        if !takes && self.held_elsewhere(holder, &id).is_some() {
+            self.defer(holder, &id);
+        } else if self.show(holder, &id) && takes {
+            self.control_fallen(&id);
+        }
+    }
+
+    /// Control of `id`, which the selection of a holder that takes control
+    /// of what it shows fell to: asked for afresh where it is connected.
+    fn control_fallen(&mut self, id: &SessionAt) {
+        if self.registry.kind(id) == Some(Kind::Connected) {
+            let request = self.terminal(id).acquire();
+            self.request(id, request);
         }
     }
 
@@ -133,17 +194,17 @@ impl Monitor {
         self.gives_up(id, Terminal::leave);
     }
 
-    /// `id` stops being shown: its client yields it, and it may be retaken
-    /// ([`Terminal::hidden`]).
-    pub(super) fn hide(&mut self, id: &SessionAt) {
-        self.gives_up(id, Terminal::hidden);
+    /// The view of `from` stops showing `id`: its client yields it, and it
+    /// may be retaken ([`Terminal::hidden`]).
+    pub(super) fn hide(&mut self, from: HolderId, id: &SessionAt) {
+        self.gives_up(id, |terminal| terminal.hidden(from));
     }
 
     /// Sends the Yield `id`'s terminal owes. A remote session's owes one
     /// as a local one's does, where its client opened with `yield-v1`: a
     /// hub monitor asks for that only on a link that carries Yield, and
     /// declines unsent a Yield no link carries (#1312).
-    fn gives_up(&mut self, id: &SessionAt, owes: fn(&mut Terminal) -> Option<Request>) {
+    fn gives_up(&mut self, id: &SessionAt, owes: impl FnOnce(&mut Terminal) -> Option<Request>) {
         let owed = self.terminals.get_mut(id).and_then(owes);
         self.request(id, owed);
     }
@@ -172,19 +233,22 @@ impl Monitor {
     }
 
     /// Taking control acquires the selected session while it shows
-    /// `holder` the placeholder; the monitor never takes control back by
+    /// `holder` the take control screen; the monitor never takes control back by
     /// itself. A view that only reads the session holds it from then on,
     /// taking it from the view that holds it ([`Monitor::take`]): then a
     /// session this monitor controls already is asked for nothing but its
-    /// new view's size, so asking again changes nothing.
+    /// new view's size, so asking again changes nothing. It acknowledges
+    /// the session's attention once viewed, as a choice does (STA-08;
+    /// #1137).
     pub(super) fn take_control(&mut self, holder: HolderId, consumer: &dyn Consumer) {
         let selected = self.selected_for(holder).cloned();
-        let Some(id) = selected.filter(|id| self.placeholder_for(holder, id)) else {
+        let Some(id) = selected.filter(|id| self.takes_control_for(holder, id)) else {
             return;
         };
         let handed = self.held_elsewhere(holder, &id).is_some();
         if self.take(holder, &id) {
             self.control_chosen(&id, handed, consumer);
+            self.defer_acknowledgement(holder);
         }
     }
 }
