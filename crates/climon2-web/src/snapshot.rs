@@ -182,6 +182,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// Rows that take all the room a message has for them go in one part,
+    /// and with one byte more the last goes in the next.
+    #[test]
+    fn wmsg_05_a_part_is_filled_to_the_last_byte() {
+        let beside = row("", false).to_string().len();
+        // Seven rows of 8,192 bytes, each with a comma after it.
+        let left = 65_536 - 128 - 7 * (8192 + beside + 1) - beside;
+        for (more, counts) in [(0, vec![8]), (1, vec![7, 1])] {
+            let mut rows = rows(7, &"x".repeat(8192));
+            rows.rows.push(("x".repeat(left + more), false));
+            let parts = parts(&rows);
+            let sent = parts
+                .iter()
+                .map(|(part, _)| part["rows"].as_array().unwrap().len());
+            assert_eq!(sent.collect::<Vec<_>>(), counts);
+        }
+    }
+
     /// The numbers at their largest leave the rows their room.
     #[test]
     fn wmsg_05_a_part_with_the_largest_numbers_fits() {
