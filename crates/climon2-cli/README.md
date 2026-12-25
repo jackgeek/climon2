@@ -424,7 +424,13 @@ log keeps every probe diagnostic after the extraction).
 
 An already absent stale socket is successful cleanup, not a warning. A
 trickled then stalled hello reply still observes the single two-second
-discovery deadline.
+discovery deadline. With `test-hooks` only, the probes of `list`, `attach` and
+`kill` set and check that deadline on the CLI's hook clock
+(`CLIMON2_CLI_CLOCK`, `src/deadlines.rs`), so on a clock standing still a
+daemon that a loaded machine lets answer late is still found (#2248).
+`tests/exec.rs`
+`list_waits_two_seconds_for_a_daemon_and_leaves_out_one_that_has_not_answered`
+holds a real `c2 list` to the two seconds on that clock.
 
 The list, attach and kill tests above run unchanged after discovery moved into
 `climon2-discovery`. Those that run a discovery pass are the CLI part of DSC-06:

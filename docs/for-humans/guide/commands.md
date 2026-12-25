@@ -414,6 +414,11 @@ CREATED, VERSION, STATE, CLIENTS, NAME, COMMAND and ARGS.
 - NAME is the session's [name](#naming-a-session), or `-` when it has none or
   does not report it.
 
+`c2 list` asks each session for its state and waits up to two seconds for the
+answer. On a very busy machine a running session can miss that limit. It is
+then left out of the list, but nothing happens to it: run `c2 list` again to
+see it.
+
 A monitor can watch a session without attaching to it (a **passive**
 connection). That does not count as attaching. It never adds to CLIENTS or
 changes STATE until the monitor takes control or inherits it (see
