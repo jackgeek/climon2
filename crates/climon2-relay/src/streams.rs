@@ -13,6 +13,7 @@
 //! a release's client library first loads on a thread of its own
 //! (`loading.rs`).
 mod behind;
+mod fitting;
 mod loading;
 mod parting;
 pub(crate) mod turns;
@@ -126,6 +127,8 @@ pub(crate) struct Streams<'a> {
     /// client that controls its session then yields it before it leaves
     /// when the link ends (#1312) or its stream falls behind (#2127).
     yields: bool,
+    /// The longest record the hub monitor accepts, as its Hello stated.
+    largest: u32,
 }
 
 /// One stream's client instance, from its owner thread's start until that
@@ -188,13 +191,16 @@ impl<'a> Streams<'a> {
             next: None,
             monitor: Arc::default(),
             yields: false,
+            largest: u32::MAX,
         }
     }
 
     /// The link is established with the link capabilities `shared` in
-    /// use.
-    pub(crate) fn carrying(&mut self, shared: &BTreeSet<String>) {
+    /// use, to a hub monitor that accepts records of at most `largest`
+    /// bytes.
+    pub(crate) fn carrying(&mut self, shared: &BTreeSet<String>, largest: u32) {
         self.yields = shared.contains(client::YIELD);
+        self.largest = largest;
     }
 
     /// These streams, of the connection whose Hello states `monitor`.
@@ -280,6 +286,7 @@ impl<'a> Streams<'a> {
             stream,
             live,
             generation: open.generation,
+            limits: fitting::fitted(self.embedding.limits, self.largest.min(open.credit)),
             reason: None,
         };
         if loaded {
@@ -313,11 +320,12 @@ impl<'a> Streams<'a> {
             stream,
             live,
             generation,
+            limits,
             reason,
         } = opening;
         let metadata = &live.metadata;
         let (loaded, stack) = self.admit(stream, release, &metadata.climon2_version)?;
-        let spawned = self.spawn(stream, metadata, generation, &loaded, stack);
+        let spawned = self.spawn(stream, metadata, (generation, limits), &loaded, stack);
         if spawned.is_err() {
             self.embedding.admitting.free(self.key(stream));
         }
@@ -331,7 +339,7 @@ impl<'a> Streams<'a> {
             generation,
             capabilities: loaded.capabilities,
             controlled: live.controlled,
-            largest_input: self.embedding.limits.largest_input(),
+            largest_input: limits.largest_input(),
             owner: Some(owner),
             client: None,
             pending: VecDeque::new(),
@@ -390,13 +398,14 @@ impl<'a> Streams<'a> {
         refusal_of(cause, refusal.message())
     }
 
-    /// Starts the owner thread of `stream`'s client from `loaded`, on a
-    /// stack of `stack` bytes.
+    /// Starts the owner thread of `stream`'s client, of a connection
+    /// generation and with limits of its own, from `loaded`, on a stack of
+    /// `stack` bytes.
     fn spawn(
         &self,
         stream: u32,
         metadata: &SessionMetadata,
-        generation: u64,
+        (generation, limits): (u64, native::Limits),
         loaded: &Loaded,
         stack: u64,
     ) -> Result<Owner, StreamRefused> {
@@ -406,7 +415,7 @@ impl<'a> Streams<'a> {
             runtime: &embedding.runtime,
             escape: embedding.escape,
             take_control: embedding.take_control,
-            limits: embedding.limits,
+            limits,
             filter: &embedding.filter,
         };
         let failed = |error: std::io::Error| refusal_of(Cause::ClientFailed, &error.to_string());
@@ -802,7 +811,8 @@ impl Stream {
 
     /// Sends the events waiting, in order, while the link has `room` and
     /// the stream's credit covers each; one longer than the hub monitor
-    /// accepts is dropped. A stream ended for another reason than its
+    /// accepts, which can only be a record the client cannot split
+    /// ([`fitting`]), is dropped. A stream ended for another reason than its
     /// client drops them all. The first event that cannot go, for want of
     /// room or of credit, marks, at `now`, since when the stream has
     /// waited; the wait ends only once every event drained has gone, as
@@ -1046,7 +1056,7 @@ pub(crate) mod tests {
         ) -> Streams<'a> {
             let mut streams = Streams::new(&relay.embedding, 0);
             if carries {
-                streams.carrying(&carried());
+                streams.carrying(&carried(), 1 << 20);
             }
             streams.hear(vec![open(1, last)], advertised, link);
             served(&mut streams, link, |_, link| has(link, 1));
@@ -1878,6 +1888,8 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     struct State {
+        /// The `chunk_bytes` it was created with.
+        chunk: u32,
         calls: Vec<String>,
         queue: VecDeque<Item>,
         /// Each delivery's records, kept until the process exits.
@@ -2028,6 +2040,7 @@ pub(crate) mod tests {
                 ..terminal
             },
         }));
+        fake.state().chunk = startup.limits.chunk_bytes;
         fake.state()
             .calls
             .push(format!("create generation {}", startup.generation));
@@ -2497,6 +2510,39 @@ pub(crate) mod tests {
             panic!("{:?}", link.on(1));
         };
         assert_eq!(opened.largest_input.get(), 960);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// #2203: a stream's client splits its output into records that the
+    /// hub monitor accepts and that the stream's whole credit covers,
+    /// whichever is less, and Stream opened says the Input that client
+    /// takes.
+    #[test]
+    fn a_streams_client_delivers_only_what_the_hub_monitor_can_be_sent() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        let cases = [
+            (0x44, 16_384, 1 << 20, 16_351),
+            (0x45, 1 << 20, 16_384, 16_351),
+            (0x46, 1 << 20, 1 << 20, 65_536),
+        ];
+        for (stream, (last, largest, credit, chunk)) in (1..).zip(cases) {
+            streams.carrying(&BTreeSet::new(), largest);
+            let mut opening = open(stream, last);
+            let HubStream::Open(asked) = &mut opening.record else {
+                unreachable!()
+            };
+            asked.credit = credit;
+            streams.hear(vec![opening], advertised, &mut link);
+            served(&mut streams, &mut link, |_, link| has(link, 1));
+            assert_eq!(the_fake(last).state().chunk, chunk, "{largest} {credit}");
+            let [RelayStream::Opened(opened)] = &link.on(stream)[..] else {
+                panic!("stream {stream} did not open");
+            };
+            assert_eq!(opened.largest_input.get(), chunk, "{largest} {credit}");
+        }
         streams.close();
         served(&mut streams, &mut link, |streams, _| streams.idle());
     }
