@@ -59,7 +59,7 @@ mod tests {
             "notification_retries_ms": [5_000, 30_000],
             "notifications_a_minute_most": 5,
             "notifications_at_once_most": 4,
-            "notifications_waiting_most": 7,
+            "notifications_waiting_most": 9,
             "paired_browsers_most": 32,
             "pairing_away_ms_most": 300_000,
             "passkey_challenge_ms_most": 120_000,

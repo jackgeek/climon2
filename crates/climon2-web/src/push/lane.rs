@@ -9,7 +9,8 @@
 //!   view of the browser is in front.
 //! - **A repeat.** Attention is not sent again of a session whose last
 //!   notification here said so, until the session was viewed.
-//! - **The test notification** is held back by neither, and counts as none.
+//! - **The test notification, the one of a pairing and the warning of a
+//!   pairing's end** are held back by neither, and count as none (THR-05).
 //! - **Another try.** A send that did not reach the push service, or that it
 //!   asked to wait with, is tried again after each of [`AGAIN`], unless its
 //!   session was dealt with, or something newer of it waits.
@@ -18,8 +19,11 @@
 //!   does not answer costs this browser's place alone. What waits for
 //!   another try holds nothing back.
 //!
-//! What waits is bounded by the burst: [`MOST`] events, the one that says
-//! more occurred, and the test notification.
+//! What waits is bounded by the burst: [`MOST`] events, and one of each of
+//! those that are about no session: the one that says more occurred, the
+//! test notification, the one of a pairing and the warning of a pairing's
+//! end. So browsers that are paired while the one of a pairing still waits
+//! are told by that one.
 use super::{https::LIMIT, news::Event, outcome::Outcome, text::Kind};
 use crate::pairing::Whose;
 use std::{collections::BTreeSet, time::Duration};
@@ -30,9 +34,9 @@ pub(crate) const WINDOW: Duration = Duration::from_secs(60);
 /// How long after each failure a send is tried again.
 pub(crate) const AGAIN: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 
-/// The most that waits for one browser: its events, the one that says more
-/// occurred, and the test notification.
-pub(crate) const WAITING_MOST: usize = MOST + 2;
+/// The most that waits for one browser: its events, and one of each of the
+/// four that are about no session.
+pub(crate) const WAITING_MOST: usize = MOST + 4;
 
 /// Why an event is not sent: as many were as may be.
 const TOO_MANY: &str = "too many in a minute";
@@ -268,9 +272,9 @@ impl Lane {
     /// `sent` counts from when it was handed over.
     fn counts(&mut self, sent: &Sending) {
         match sent.message.kind {
-            Kind::Test => {}
+            Kind::Test | Kind::Paired | Kind::Expiry => {}
             Kind::More => self.more = Some(sent.since),
-            _ => self.sent.push(sent.since),
+            Kind::Attention | Kind::Succeeded | Kind::Failed => self.sent.push(sent.since),
         }
     }
 
@@ -339,7 +343,7 @@ pub(super) mod tests {
     // resolution #1134, items 33 to 36.
     use super::*;
     use crate::key::PublicKey;
-    use Kind::{Attention, Failed, More, Succeeded, Test};
+    use Kind::{Attention, Expiry, Failed, More, Paired, Succeeded, Test};
     use Outcome::{Accepted, AskedToWait, Gone, Refused, TooSlow, Unreachable};
 
     pub(in crate::push) fn at(millis: u64) -> Duration {
@@ -422,8 +426,8 @@ pub(super) mod tests {
     }
 
     /// WPUSH-05 (M33): what waits and what is under way counts too, so no
-    /// more than five events, the one that says more occurred and the test
-    /// notification ever wait, however many events there are.
+    /// more than five events and one of each of the four that are about no
+    /// session ever wait, however many events and pairings there are.
     #[test]
     fn wpush_05_what_waits_is_bounded() {
         let mut lane = lane();
@@ -431,11 +435,13 @@ pub(super) mod tests {
         assert_eq!(lane.goes(at(0)), Some(about("0", Failed)));
         let taken = (1..100).filter(|event| {
             let event = about(&event.to_string(), Failed);
-            let _ = lane.takes(Message::alone(Test), at(1));
+            for alone in [Test, Paired, Expiry] {
+                assert_eq!(lane.takes(Message::alone(alone), at(1)), Ok(()));
+            }
             lane.takes(event, at(1)).is_ok()
         });
         assert_eq!(taken.count(), 4);
-        assert_eq!(lane.waiting.len(), 6);
+        assert_eq!(lane.waiting.len(), 8);
         assert_eq!(lane.ends(Refused, at(2)).unwrap().again, None);
         // One that was refused was not sent, and counts no more.
         assert_eq!(lane.takes(about("a", Failed), at(3)), Ok(()));
@@ -466,6 +472,37 @@ pub(super) mod tests {
         assert_eq!(lane.takes(test.clone(), at(0)), Ok(()));
         assert_eq!(lane.sends(at(0), Accepted), (test, None));
         assert!(lane.is_idle(at(0)));
+    }
+
+    /// WPUSH-05 (M35, THR-05): the notification of a pairing and the warning
+    /// of a pairing's end are held back by nothing, count as no event, and
+    /// each replaces only one of its own that waits.
+    #[test]
+    fn wpush_05_a_pairing_and_the_expiry_warning_are_never_held_back() {
+        let mut lane = lane();
+        for session in ["a", "b", "c", "d", "e"] {
+            lane.told(&about(session, Failed), at(0));
+        }
+        assert_eq!(lane.takes(about("f", Failed), at(0)), MANY);
+        lane.sends(at(0), Accepted);
+        let alone = [Paired, Expiry].map(Message::alone);
+        for alone in &alone {
+            (0..9).for_each(|_| lane.told(alone, at(0)));
+        }
+        for alone in &alone {
+            assert_eq!(lane.takes(alone.clone(), at(0)), Ok(()));
+            assert_eq!(lane.takes(alone.clone(), at(0)), Ok(()));
+        }
+        assert_eq!(lane.waiting.len(), 2, "one of each waits");
+        assert_eq!(lane.sends(at(0), Accepted).0.kind, Paired);
+        assert_eq!(lane.sends(at(0), Accepted).0.kind, Expiry);
+        assert!(lane.is_idle(at(0)));
+        // None of them counted: when the five are a minute old, five more go.
+        assert_eq!(lane.takes(about("g", Failed), at(59_999)), MANY);
+        for session in ["h", "i", "j", "k", "l"] {
+            lane.told(&about(session, Failed), at(60_000));
+        }
+        assert_eq!(lane.takes(about("m", Failed), at(60_000)), MANY);
     }
 
     /// WPUSH-05 (M33): a web view of the browser in front starts the count

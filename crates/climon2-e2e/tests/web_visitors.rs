@@ -566,7 +566,7 @@ fn wlim_08_the_limits_are_recorded_shown_and_counted_when_reached() {
         "notification_retries_ms": [5_000, 30_000],
         "notifications_a_minute_most": 5,
         "notifications_at_once_most": 4,
-        "notifications_waiting_most": 7,
+        "notifications_waiting_most": 9,
     });
     assert_eq!(limits, expected);
 

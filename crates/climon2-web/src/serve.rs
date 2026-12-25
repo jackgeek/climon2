@@ -38,6 +38,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
+mod following;
 mod stopping;
 mod withdrawing;
 
@@ -281,7 +283,8 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// signed in is recorded, and so is one that was displaced by another that
 /// its user opened. An address that the transport withdrew is served no
 /// more, before any request of the turn is read, and its web views are
-/// closed, one that signed in during the turn among them. What there is to say of notifications since the
+/// closed, one that signed in during the turn among them, and nothing is sent to a browser that was paired
+/// there. What there is to say of notifications since the
 /// last turn began is printed first, so that what is said of them at the
 /// start comes before anything a turn does. At the end the list of paired
 /// browsers and passkeys is made of what the files hold and of who is
@@ -295,6 +298,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     records.notifications(now, &hall.notifications.lines());
     hall.board.lines().reads(now.monotonic);
     hall.withdraws();
+    hall.notifications.serves(hall.site.addresses());
     let site = &mut hall.site;
     site.turn(now);
     let mut news = News {
@@ -340,6 +344,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     records.visitors(now, hall.site.refused());
     records.violations(now, &mut hall.violations);
     announced(hall, now, records);
+    followed(hall, now);
     listed(hall, now);
     told_status(hall, now);
     Ok(())
@@ -376,6 +381,18 @@ fn announced(hall: &mut Hall<'_>, now: Now, records: &mut Records) {
             records::not_announced();
         }
     }
+}
+
+/// The end of a turn at `now`: the notifications follow the pairings
+/// ([`crate::push`]). The subscription of each pairing that ended in the
+/// turn, or that the turn found gone, is deleted; the other subscribed
+/// browsers are told of each browser that was paired; and a browser whose
+/// pairing is close to its end is warned of it, once.
+fn followed(hall: &mut Hall<'_>, now: Now) {
+    let followed = hall.access.followed();
+    hall.notifications.ended(&followed.ended);
+    hall.notifications.paired(&followed.paired);
+    hall.notifications.warns(hall.life, now.wall);
 }
 
 /// The end of a turn at `now`: answers each command that asked how the web
@@ -527,7 +544,7 @@ pub(crate) mod tests {
         board: Board,
         setup: Setup,
         preferences: Preferences,
-        notifications: Subscribers,
+        pub(super) notifications: Subscribers,
         facts: Facts,
         /// The public addresses its web monitor is served at: none,
         /// unless a test names some.
@@ -2156,6 +2173,8 @@ pub(crate) mod tests {
             place.notifications = crate::push::tests::offered(&kept).0;
             let phone = paired_at(HERE, "Phone");
             browsers::add(&folder, &phone.browser, Duration::from_secs(5)).unwrap();
+            // A subscription is kept for a browser that is paired there.
+            browsers::add(&kept, &phone.browser, Duration::from_secs(5)).unwrap();
             let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
             let (end, stream) = connected();
             let signed = Signed {

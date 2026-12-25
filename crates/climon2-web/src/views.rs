@@ -360,6 +360,7 @@ impl Open {
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
         let message = self.notifies(message, browser, news)?;
+        let message = self.silences(message, news)?;
         let requests = &mut self.requests;
         self.passkey.keeps(message, requests, browser, news)
     }
@@ -480,6 +481,19 @@ impl Open {
             Message::NotificationsHideNames { id, hide } => {
                 let hides = || Some(notifications::hides(hide, browser, news));
                 Err(self.requests.answers(id, hides))
+            }
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it turns the notifications of a paired browser
+    /// off, which any web view may ask of any. Gives whether it was taken,
+    /// as an error, and otherwise the message back.
+    fn silences(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
+            Message::BrowserMute { id, browser } => {
+                let mutes = || Some(notifications::mutes(&browser, news));
+                Err(self.requests.answers(id, mutes))
             }
             other => Ok(other),
         }
@@ -1266,6 +1280,23 @@ mod tests {
                     ],
                 },
                 Built {
+                    kind: "browser_mute",
+                    request: |id| {
+                        let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                        json!({ "type": "browser_mute", "id": id, "browser": phone })
+                    },
+                    before: subscribed,
+                    // Nobody has that ID, not offered, and not written.
+                    fails: vec![
+                        ("gone", |hall| {
+                            let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                            browsers::remove(hall.home.path(), &phone, &mut || false).unwrap();
+                        }),
+                        ("unavailable", not_offered),
+                        ("unavailable", unwritable),
+                    ],
+                },
+                Built {
                     kind: "passkey_begin",
                     request: |id| json!({ "type": "passkey_begin", "id": id }),
                     before: |_| {},
@@ -1399,6 +1430,14 @@ mod tests {
         /// The paired browser of the one web view has notifications on.
         fn subscribed(hall: &mut Hall) {
             let phone = paired_at(HERE, "Phone").browser;
+            // A subscription is kept for a browser that is paired.
+            if !browsers::read(hall.home.path())
+                .unwrap()
+                .iter()
+                .any(|paired| paired.browser == phone)
+            {
+                browsers::add(hall.home.path(), &phone, AT).unwrap();
+            }
             let [endpoint, key, secret] = SUBSCRIPTION;
             let turned = hall.notifications.turn_on(&phone, endpoint, key, secret);
             assert_eq!(turned, Some(Ok(())));

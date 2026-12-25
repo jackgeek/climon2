@@ -16,10 +16,13 @@
 //!   says that it is not known, and never that nobody is connected.
 //! - A browser's last use is the one its file holds ([`crate::uses`]),
 //!   which is up to an hour old while the browser is connected.
-//! - A web view is also told of each browser whether its notifications
-//!   are on, and whether they hide session names, so that a browser shows
-//!   its own switches as the web monitor has them (resolution #1139, item
-//!   7). The `list` answer and `c2 web list` do not say it yet (#1423).
+//! - Each browser's row says how its notifications stand
+//!   ([`crate::push::Stands`]; resolution #927, item 23; #1142, items 11
+//!   and 12): whether they are on, whether they work, whether its push
+//!   service ended them, and whether they hide session names, so that a
+//!   browser shows its own switches as the web monitor has them
+//!   (resolution #1139, item 7). It never says where they are sent. Where
+//!   that is not known, each of the four is null.
 //! - A pairing that was not used for its days has ended, though its file
 //!   may hold it until a web monitor removes it ([`crate::uses`]). It is
 //!   not listed, unless it has a web view or what it has is not known: a
@@ -103,13 +106,18 @@ impl Live {
 /// of the web views of `paired`: what the row of that browser at that
 /// address says, and that it has none when there is no such row.
 pub(crate) fn answered(rows: &[Value], paired: &Paired) -> Live {
-    let (id, address) = (paired.id(), &paired.browser.address);
-    let its = |row: &&Value| row["id"] == id.as_str() && row["address"] == address.as_str();
-    rows.iter().find(its).map_or(Live::Away, Live::said)
+    its(rows, paired).map_or(Live::Away, Live::said)
 }
 
-/// The row of the paired browser `paired`, whose web views are `live`.
-fn browser(paired: &Paired, live: Live) -> Value {
+/// How the notifications of a paired browser stand. None when that is not
+/// known.
+pub(crate) type Notified<'a> = &'a dyn Fn(&Paired) -> Option<Stands>;
+
+/// The row of the paired browser `paired`, whose web views are `live` and
+/// whose notifications stand as `stands` says: whether they are on, whether
+/// they work, whether the push service ended them, and whether they hide
+/// session names. Only a browser whose notifications are on hides names.
+fn browser(paired: &Paired, live: Live, stands: Option<Stands>) -> Value {
     let (views, since) = live.fields();
     json!({
         "id": paired.id(),
@@ -119,23 +127,38 @@ fn browser(paired: &Paired, live: Live) -> Value {
         "last_used": paired.last_used(),
         "views": views,
         "since": since,
+        "notifications": stands.map(Stands::is_on),
+        "notifications_working": stands.map(Stands::works),
+        "notifications_ended": stands.map(|stands| stands == Stands::Ended),
+        "hide_names": stands.map(Stands::hides_names),
     })
 }
 
-/// How the notifications of a paired browser stand.
-pub(crate) type Notified<'a> = &'a dyn Fn(&Paired) -> Stands;
+/// What the row `row` of a list says of its browser's notifications: off,
+/// when it says nothing of them.
+fn stood(row: &Value) -> Stands {
+    let says = |name: &str| row[name].as_bool() == Some(true);
+    let hide_names = says("hide_names");
+    match (says("notifications"), says("notifications_working")) {
+        (true, true) => Stands::On { hide_names },
+        (true, false) => Stands::NotWorking { hide_names },
+        (false, _) if says("notifications_ended") => Stands::Ended,
+        (false, _) => Stands::Off,
+    }
+}
 
-/// The row of `paired` as a web view is told it: its row, whose web views
-/// are `live`, and how its notifications stand by `notified`: whether they
-/// are on, whether the push service ended them, and whether they hide session
-/// names. Only a browser whose notifications are on hides names.
-fn told(paired: &Paired, live: Live, notified: Notified<'_>) -> Value {
-    let stands = notified(paired);
-    let mut row = browser(paired, live);
-    row["notifications"] = json!(matches!(stands, Stands::On { .. }));
-    row["notifications_ended"] = json!(stands == Stands::Ended);
-    row["hide_names"] = json!(stands == Stands::On { hide_names: true });
-    row
+/// What `rows`, the rows of browsers in a web monitor's `list` answer, say
+/// of the notifications of `paired`: what the row of that browser at that
+/// address says, and that they are off when there is no such row.
+pub(crate) fn notified(rows: &[Value], paired: &Paired) -> Stands {
+    its(rows, paired).map_or(Stands::Off, stood)
+}
+
+/// The row of `rows` that is of `paired`: of that browser at that address.
+fn its<'a>(rows: &'a [Value], paired: &Paired) -> Option<&'a Value> {
+    let (id, address) = (paired.id(), &paired.browser.address);
+    let its = |row: &&Value| row["id"] == id.as_str() && row["address"] == address.as_str();
+    rows.iter().find(its)
 }
 
 /// The row of `passkey`. When one was last used is not kept, so none has
@@ -190,16 +213,17 @@ impl Stored {
         }
     }
 
-    /// The rows of the browsers that are listed ([`Self::listed`]). None
-    /// for a file that could not be read.
-    pub(crate) fn browsers(&self, live: impl Fn(&Paired) -> Live) -> Option<Vec<Value>> {
+    /// The rows of the browsers that are listed ([`Self::listed`]), each
+    /// with how its notifications stand by `notified`. None for a file
+    /// that could not be read.
+    pub(crate) fn browsers(
+        &self,
+        live: impl Fn(&Paired) -> Live,
+        notified: Notified<'_>,
+    ) -> Option<Vec<Value>> {
         let listed = self.listed(live)?;
-        Some(
-            listed
-                .iter()
-                .map(|(one, live)| browser(one, *live))
-                .collect(),
-        )
+        let row = |(one, live): &(&Paired, Live)| browser(one, *live, notified(one));
+        Some(listed.iter().map(row).collect())
     }
 
     /// The rows of the passkeys, in the order they were added. None for a
@@ -210,30 +234,21 @@ impl Stored {
     }
 
     /// The message of the type `kind` that a web monitor makes of the
-    /// list, where `viewing` is every web view that is connected. While a
-    /// file cannot be read it lists nothing, as nobody is signed in by it
-    /// then.
-    pub(crate) fn message(&self, kind: &str, viewing: &[Viewing<'_>]) -> String {
-        let browsers = self.browsers(|paired| Live::of(paired, viewing));
+    /// list, where `viewing` is every web view that is connected and
+    /// `notified` says how the notifications of each browser stand: the
+    /// `browsers` message that its web views are told, and the `list`
+    /// answer of its command socket. While a file cannot be read it lists
+    /// nothing, as nobody is signed in by it then.
+    pub(crate) fn message(
+        &self,
+        kind: &str,
+        viewing: &[Viewing<'_>],
+        notified: Notified<'_>,
+    ) -> String {
+        let browsers = self.browsers(|paired| Live::of(paired, viewing), notified);
         let message = json!({
             "type": kind,
             "browsers": browsers.unwrap_or_default(),
-            "passkeys": self.passkeys().unwrap_or_default(),
-        });
-        message.to_string()
-    }
-
-    /// The `browsers` message that a web monitor's web views are told,
-    /// where `viewing` is every web view that is connected: the list, and
-    /// of each browser what `notified` says of its notifications. While a
-    /// file cannot be read it lists nothing.
-    pub(crate) fn told(&self, viewing: &[Viewing<'_>], notified: Notified<'_>) -> String {
-        let listed = self.listed(|paired| Live::of(paired, viewing));
-        let rows = listed.unwrap_or_default().into_iter();
-        let rows: Vec<Value> = rows.map(|(one, live)| told(one, live, notified)).collect();
-        let message = json!({
-            "type": "browsers",
-            "browsers": rows,
             "passkeys": self.passkeys().unwrap_or_default(),
         });
         message.to_string()
@@ -274,14 +289,13 @@ impl Listing {
     /// `browsers` message of what they hold now, and the `list` answer
     /// when a command `asked` for it. The files are read only while there
     /// is somebody to tell: a web view, or such a command. `notified`
-    /// says how the notifications of each stand, which only the web views are
-    /// told.
+    /// says how the notifications of each stand.
     pub(crate) fn turn(
         &mut self,
         viewing: &[Viewing<'_>],
         asked: bool,
         now: Duration,
-        notified: Notified<'_>,
+        notified: &dyn Fn(&Paired) -> Stands,
     ) -> Option<String> {
         if viewing.is_empty() && !asked {
             return None;
@@ -291,8 +305,9 @@ impl Listing {
             now,
         };
         let stored = Stored::read(&self.folder, age);
-        self.message = stored.told(viewing, notified);
-        asked.then(|| stored.message("list", viewing))
+        let notified = |paired: &Paired| Some(notified(paired));
+        self.message = stored.message("browsers", viewing, &notified);
+        asked.then(|| stored.message("list", viewing, &notified))
     }
 }
 
@@ -376,7 +391,7 @@ pub(crate) mod tests {
             };
             let stored = Stored::read(folder.path(), age);
             let listed = stored.listed(live).unwrap();
-            assert_eq!(stored.browsers(live).unwrap().len(), listed.len());
+            assert_eq!(stored.browsers(live, &UNKNOWN).unwrap().len(), listed.len());
             let names = listed
                 .iter()
                 .map(|(one, _)| one.browser.name.text().to_owned());
@@ -419,6 +434,10 @@ pub(crate) mod tests {
 
     /// No browser has notifications on.
     const OFF: fn(&Paired) -> Stands = |_| Stands::Off;
+    /// Notifications are off in every browser.
+    const NONE_ON: fn(&Paired) -> Option<Stands> = |_| Some(Stands::Off);
+    /// How notifications stand is not known.
+    const UNKNOWN: fn(&Paired) -> Option<Stands> = |_| None;
 
     fn viewing(browser: &Paired, since: u64) -> Viewing<'_> {
         Viewing { browser, since }
@@ -488,9 +507,10 @@ pub(crate) mod tests {
         assert_eq!(answered(&named, &laptop), Live::Away, "its ID is text");
     }
 
-    /// WREV-05 (P15, D4, D15, D16): a browser's row holds its browser ID,
-    /// its name, its address, when it was paired and last used, how many
-    /// web views it has and since when, and nothing else. A passkey's
+    /// WREV-05 (P15, D4, D15, D16, N23): a browser's row holds its browser
+    /// ID, its name, its address, when it was paired and last used, how many
+    /// web views it has and since when, how its notifications stand, with
+    /// nulls where that is not known, and nothing else. A passkey's
     /// holds its passkey ID, its name and when it was added, and no last
     /// use yet. The rows are in the order of the files, and a name is
     /// plain data.
@@ -514,25 +534,36 @@ pub(crate) mod tests {
             {
                 "id": ID_OF_BASE, "name": "Phone", "address": HERE, "paired": then,
                 "last_used": then, "views": 2, "since": 1_797_500_000_u64,
+                "notifications": true, "notifications_working": true,
+                "notifications_ended": false, "hide_names": true,
             },
             {
                 "id": ID_OF_DOUBLED, "name": "Laptop", "address": HERE,
                 "paired": then + 86_400, "last_used": then + 86_400, "views": 0, "since": null,
+                "notifications": true, "notifications_working": false,
+                "notifications_ended": false, "hide_names": false,
             },
             {
                 "id": ID_OF_BASE, "name": "Phone, away", "address": THERE,
                 "paired": then + 172_800, "last_used": then + 259_200, "views": null,
-                "since": null,
+                "since": null, "notifications": null, "notifications_working": null,
+                "notifications_ended": null, "hide_names": null,
             },
         ]);
-        assert_eq!(json!(stored.browsers(live)), browsers);
+        let notified = |paired: &Paired| match paired.browser.name.text() {
+            "Phone" => Some(Stands::On { hide_names: true }),
+            "Laptop" => Some(Stands::NotWorking { hide_names: false }),
+            _ => None,
+        };
+        assert_eq!(json!(stored.browsers(live, &notified)), browsers);
         let passkeys = json!([
             { "id": PASSKEY_OF_DOUBLED, "name": "Key", "added": then, "last_used": null },
         ]);
         assert_eq!(json!(stored.passkeys()), passkeys);
 
         let connected = [viewing(&phone, 7), viewing(&phone, 5)];
-        let message: Value = serde_json::from_str(&stored.message("browsers", &connected)).unwrap();
+        let message: Value =
+            serde_json::from_str(&stored.message("browsers", &connected, &NONE_ON)).unwrap();
         assert_eq!(message["type"], "browsers");
         assert_eq!(message["passkeys"], passkeys);
         let lives: Vec<_> = message["browsers"].as_array().unwrap().iter().collect();
@@ -543,7 +574,8 @@ pub(crate) mod tests {
         let none = (&json!(0), &json!(null));
         assert_eq!(lives, [(&json!(2), &json!(5)), none, none]);
         assert_eq!(message.as_object().unwrap().len(), 3);
-        let list: Value = serde_json::from_str(&stored.message("list", &connected)).unwrap();
+        let list: Value =
+            serde_json::from_str(&stored.message("list", &connected, &NONE_ON)).unwrap();
         assert_eq!(list["type"], "list");
         assert_eq!(list["browsers"], message["browsers"]);
         assert_eq!(list["passkeys"], message["passkeys"]);
@@ -559,7 +591,7 @@ pub(crate) mod tests {
             passkeys: Ok(vec![passkey(&[1], name)]),
             age: age(),
         };
-        let text = stored.message("browsers", &[]);
+        let text = stored.message("browsers", &[], &NONE_ON);
         assert_eq!(text.lines().count(), 1);
         let message: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(message["browsers"][0]["name"], name);
@@ -576,13 +608,13 @@ pub(crate) mod tests {
         let parent = tempfile::tempdir().unwrap();
         let missing = parent.path().join("web");
         let stored = Stored::read(&missing, age());
-        assert_eq!(stored.browsers(|_| Live::Away), Some(Vec::new()));
+        assert_eq!(stored.browsers(|_| Live::Away, &UNKNOWN), Some(Vec::new()));
         assert_eq!(stored.passkeys(), Some(Vec::new()));
         assert!(!missing.exists(), "no folder is made for the asking");
         let empty = Folder::new();
         let nobody = "{\"browsers\":[],\"passkeys\":[],\"type\":\"list\"}";
         assert_eq!(
-            Stored::read(empty.path(), age()).message("list", &[]),
+            Stored::read(empty.path(), age()).message("list", &[], &NONE_ON),
             nobody
         );
         assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
@@ -590,9 +622,10 @@ pub(crate) mod tests {
         let folder = home();
         fs::write(folder.path().join("browsers.json"), "{").unwrap();
         let stored = Stored::read(folder.path(), age());
-        assert_eq!(stored.browsers(|_| Live::Away), None);
+        assert_eq!(stored.browsers(|_| Live::Away, &UNKNOWN), None);
         assert_eq!(stored.passkeys().unwrap().len(), 1);
-        let message: Value = serde_json::from_str(&stored.message("browsers", &[])).unwrap();
+        let message: Value =
+            serde_json::from_str(&stored.message("browsers", &[], &NONE_ON)).unwrap();
         assert_eq!(message["browsers"], json!([]));
         assert_eq!(message["passkeys"].as_array().unwrap().len(), 1);
 
@@ -600,9 +633,10 @@ pub(crate) mod tests {
         let store = climon2_platform::key_storage::KeyStore::open(folder.path()).unwrap();
         store.store("passkeys.json", b"{").unwrap();
         let stored = Stored::read(folder.path(), age());
-        assert_eq!(stored.browsers(|_| Live::Away).unwrap().len(), 3);
+        assert_eq!(stored.browsers(|_| Live::Away, &UNKNOWN).unwrap().len(), 3);
         assert_eq!(stored.passkeys(), None);
-        let message: Value = serde_json::from_str(&stored.message("browsers", &[])).unwrap();
+        let message: Value =
+            serde_json::from_str(&stored.message("browsers", &[], &NONE_ON)).unwrap();
         assert_eq!(message["browsers"].as_array().unwrap().len(), 3);
         assert_eq!(message["passkeys"], json!([]));
     }
@@ -627,7 +661,7 @@ pub(crate) mod tests {
             age: age(),
         };
         let connected = vec![viewing(&longest, u64::MAX); 64];
-        let message = stored.message("browsers", &connected);
+        let message = stored.message("browsers", &connected, &NONE_ON);
         let rows: Value = serde_json::from_str(&message).unwrap();
         assert_eq!(rows["browsers"].as_array().unwrap().len(), 32);
         assert_eq!(rows["browsers"][31]["views"], 64);
@@ -655,7 +689,7 @@ pub(crate) mod tests {
             "no command asked"
         );
         let stored = Stored::read(folder.path(), age());
-        let first = stored.told(&connected, &OFF);
+        let first = stored.message("browsers", &connected, &NONE_ON);
         assert_eq!(listing.message(), first);
         assert!(first.contains("\"views\":1"), "{first}");
 
@@ -666,17 +700,21 @@ pub(crate) mod tests {
 
         let asked = listing.turn(&[], true, age().now, &OFF).unwrap();
         let stored = Stored::read(folder.path(), age());
-        assert_eq!(asked, stored.message("list", &[]));
-        assert_eq!(listing.message(), stored.told(&[], &OFF));
+        assert_eq!(asked, stored.message("list", &[], &NONE_ON));
+        assert_eq!(listing.message(), stored.message("browsers", &[], &NONE_ON));
         assert!(asked.contains("\"name\":\"Desk\""), "{asked}");
         assert!(!asked.contains("\"views\":1"), "{asked}");
 
         let both = [viewing(&phone, 3), viewing(&laptop, 9)];
         let asked = listing.turn(&both, true, age().now, &OFF).unwrap();
-        assert_eq!(asked, stored.message("list", &both));
-        assert_eq!(listing.message(), stored.told(&both, &OFF));
+        assert_eq!(asked, stored.message("list", &both, &NONE_ON));
+        assert_eq!(
+            listing.message(),
+            stored.message("browsers", &both, &NONE_ON)
+        );
 
-        // What the web views are told of notifications is as the turn has it.
+        // What is said of notifications is as the turn has it, for the web
+        // views and for a command alike.
         let hidden = |paired: &Paired| {
             if paired.is(&phone) {
                 Stands::On { hide_names: true }
@@ -684,67 +722,78 @@ pub(crate) mod tests {
                 Stands::Off
             }
         };
+        let said = |paired: &Paired| Some(hidden(paired));
         let asked = listing.turn(&both, true, age().now, &hidden).unwrap();
-        assert_eq!(
-            asked,
-            stored.message("list", &both),
-            "a command is told none of it"
+        assert_eq!(asked, stored.message("list", &both, &said));
+        assert_eq!(listing.message(), stored.message("browsers", &both, &said));
+        assert_ne!(
+            listing.message(),
+            stored.message("browsers", &both, &NONE_ON)
         );
-        assert_eq!(listing.message(), stored.told(&both, &hidden));
-        assert_ne!(listing.message(), stored.told(&both, &OFF));
     }
 
-    /// N23, LK7: a web view is told of each paired browser whether its
-    /// notifications are on, and whether they hide session names, which
-    /// only a browser whose notifications are on can. A browser is its key
-    /// at its address: the same key at another address is another. The
-    /// `list` answer of the command socket says none of it.
+    /// N23, LK7, C12: a web view and a command are told of each paired
+    /// browser whether its notifications are on, whether they work, whether
+    /// its push service ended them, and whether they hide session names,
+    /// which only a browser whose notifications are on can. A browser is its
+    /// key at its address: the same key at another address is another. What
+    /// a row says is read back as it was said.
     #[test]
-    fn a_web_view_is_told_which_browsers_have_notifications_on() {
+    fn wcmd_04_the_list_says_how_the_notifications_of_each_browser_stand() {
         let folder = home();
         let [phone, laptop, away] = pairings();
         let stored = Stored::read(folder.path(), age());
         let connected = [viewing(&phone, 5)];
-        let told = |notified: Notified<'_>| -> Vec<[bool; 3]> {
-            let message: Value = serde_json::from_str(&stored.told(&connected, notified)).unwrap();
+        let told = |notified: Notified<'_>| -> Vec<[bool; 4]> {
+            let message = stored.message("browsers", &connected, notified);
+            let message: Value = serde_json::from_str(&message).unwrap();
             assert_eq!(message["type"], "browsers");
             assert_eq!(message.as_object().unwrap().len(), 3);
-            let list: Value = serde_json::from_str(&stored.message("list", &connected)).unwrap();
+            let list = stored.message("list", &connected, notified);
+            let list: Value = serde_json::from_str(&list).unwrap();
             assert_eq!(message["passkeys"], list["passkeys"]);
+            assert_eq!(message["browsers"], list["browsers"]);
             let rows = message["browsers"].as_array().unwrap();
-            // The rest of each row is the row of the list.
-            for (row, listed) in rows.iter().zip(list["browsers"].as_array().unwrap()) {
-                assert_eq!(row.as_object().unwrap().len(), 10, "{row}");
-                assert!(listed.get("notifications_ended").is_none(), "{listed}");
-                assert!(listed.get("notifications").is_none(), "{listed}");
-                assert!(listed.get("hide_names").is_none(), "{listed}");
-                for (name, value) in listed.as_object().unwrap() {
-                    assert_eq!(&row[name], value, "{name}");
-                }
+            for (row, paired) in rows.iter().zip([&phone, &laptop, &away]) {
+                assert_eq!(row.as_object().unwrap().len(), 11, "{row}");
+                assert_eq!(Some(super::notified(rows, paired)), notified(paired));
             }
             let fields = |row: &Value| {
-                ["notifications", "notifications_ended", "hide_names"]
-                    .map(|field| row[field].as_bool().unwrap())
+                [
+                    "notifications",
+                    "notifications_working",
+                    "notifications_ended",
+                    "hide_names",
+                ]
+                .map(|field| row[field].as_bool().unwrap())
             };
             rows.iter().map(fields).collect()
         };
-        let (off, on, hidden) = (
-            [false, false, false],
-            [true, false, false],
-            [true, false, true],
-        );
-        let ended = [false, true, false];
-        assert_eq!(told(&OFF), [off, off, off]);
+        let off = [false, false, false, false];
+        let (on, hidden) = ([true, true, false, false], [true, true, false, true]);
+        let ended = [false, false, true, false];
+        assert_eq!(told(&NONE_ON), [off, off, off]);
         let stands = |paired: &Paired| {
-            if paired.is(&laptop) {
+            Some(if paired.is(&laptop) {
                 Stands::On { hide_names: false }
             } else if paired.is(&away) {
                 Stands::On { hide_names: true }
             } else {
                 Stands::Ended
-            }
+            })
         };
         assert_eq!(told(&stands), [ended, on, hidden]);
+        let not_working = |paired: &Paired| {
+            Some(Stands::NotWorking {
+                hide_names: paired.is(&away),
+            })
+        };
+        let (silent, hiding) = ([true, false, false, false], [true, false, false, true]);
+        assert_eq!(told(&not_working), [silent, silent, hiding]);
+        // A browser that the rows do not hold has them off.
+        let rows = stored.browsers(|_| Live::Away, &stands).unwrap();
+        assert_eq!(super::notified(&rows[1..], &phone), Stands::Off);
+        assert_eq!(super::notified(&rows, &phone), Stands::Ended);
         // While the file of paired browsers cannot be read nothing is listed.
         let unread = Stored {
             browsers: Err(io::Error::other("unreadable")),
@@ -752,6 +801,6 @@ pub(crate) mod tests {
             age: age(),
         };
         let nothing = r#"{"browsers":[],"passkeys":[],"type":"browsers"}"#;
-        assert_eq!(unread.told(&connected, &OFF), nothing);
+        assert_eq!(unread.message("browsers", &connected, &NONE_ON), nothing);
     }
 }

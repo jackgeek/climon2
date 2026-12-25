@@ -1,6 +1,8 @@
 //! The requests of a web view about notifications: each acts for the
 //! paired browser of the web view that sent it, and for no other, and
-//! its answer is what [`crate::push::Subscribers`] came to.
+//! its answer is what [`crate::push::Subscribers`] came to. One request
+//! names another browser: it turns that browser's notifications off
+//! ([`mutes`]), and none turns them on (resolution #927, item 23).
 use super::{Member, News};
 use crate::{
     asked::{Answer, Code, Refusal},
@@ -48,6 +50,21 @@ pub(super) fn turns_on(
 pub(super) fn turns_off(browser: &Member, news: &mut News<'_>) -> Answer {
     let turned = news.notifications.turn_off(&browser.paired.browser);
     turned.map_err(refusal)
+}
+
+/// Turns off the notifications of the paired browser with the browser ID
+/// `id`, in the turn of `news`, at every address it was paired at. Refused
+/// with `gone` when no paired browser has that ID. One whose notifications
+/// were off is left as it is, which is no refusal.
+pub(super) fn mutes(id: &str, news: &mut News<'_>) -> Answer {
+    match news.notifications.mute(id) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Refusal {
+            code: Code::Gone,
+            text: None,
+        }),
+        Err(refused) => Err(refusal(refused)),
+    }
 }
 
 /// Chooses whether the notifications of `browser` `hide` session names,

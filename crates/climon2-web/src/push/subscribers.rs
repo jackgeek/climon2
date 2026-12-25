@@ -5,9 +5,16 @@
 //! it is given, which is the browser of the signed-in connection that
 //! asked.
 //!
-//! Each change is written to the home's file of subscriptions before it
-//! counts, and is then told to the thread that sends. A change that
-//! cannot be written is not made.
+//! Each change is made to the home's file of subscriptions as it is at
+//! that moment, under the lock of the file of paired browsers
+//! ([`subscriptions::changed`]), before it counts, and is then told to the
+//! thread that sends. A change that cannot be written is not made. A turn
+//! waits for that lock only a moment ([`crate::lock::briefly`]).
+//!
+//! What follows a pairing is in [`pairing`]: its end, by whatever means,
+//! ends its subscription, another browser's notifications can be turned
+//! off and never on, the other browsers are told of a pairing, and a
+//! browser is warned once before its pairing ends.
 //!
 //! The home's notification key is made here, the first time a browser
 //! asks for it or turns notifications on. Until then the home has none.
@@ -26,17 +33,20 @@ use super::{
     outbox::Told,
     post::Endpoint,
     sealed::Receiver,
+    stands::Stands,
     subscriptions::{self, Kept, Subscription},
     tags::Tags,
     token::{Key, Random},
     working::{Refusals, Working},
 };
-use crate::{browsers, pairing::Browser};
+use crate::{browsers, lock, pairing::Browser, request::Addresses};
 use climon2_platform::key_storage::KeyStore;
 use std::sync::{
     Arc,
     mpsc::{Receiver as Gone, Sender},
 };
+
+mod pairing;
 
 /// Why nothing is offered with the setting off.
 pub(crate) const TURNED_OFF: &str = "Notifications are turned off on the serving machine.";
@@ -57,18 +67,6 @@ impl Refused {
     fn unavailable(why: impl ToString) -> Self {
         Self::Unavailable(why.to_string())
     }
-}
-
-/// How the notifications of a paired browser stand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Stands {
-    Off,
-    /// They were on, and the push service ended the browser's subscription:
-    /// the browser is to make another.
-    Ended,
-    On {
-        hide_names: bool,
-    },
 }
 
 /// Where the thread that sends is told things, and where it says which
@@ -95,20 +93,32 @@ struct Offered {
     lines: Vec<String>,
     /// The push hosts that were refused, which `c2 web status` names.
     refused: Refusals,
+    /// The addresses the web monitor is served at, as the thread that sends
+    /// was told last. None before the first turn.
+    served: Option<Addresses>,
+    /// The second of the date at which the pairings were last judged for
+    /// the warning of their end.
+    judged: Option<u64>,
 }
 
 impl Offered {
-    /// Makes `changed` what is kept: written first, then told to the
-    /// thread that sends, with the one that is to get the test
-    /// notification. When it cannot be written nothing changes.
-    fn keep(&mut self, changed: Kept, test: Option<Subscription>) -> Answer {
-        subscriptions::write(&self.store, &changed).map_err(Refused::unavailable)?;
-        let all = changed.held.clone();
-        self.kept = changed;
-        // The thread that sends ends only with the web monitor.
+    /// Changes what is kept as `change` does, on the file as it is now:
+    /// written first, and held from then on. What `change` made of it. When
+    /// it cannot be read or written nothing changes.
+    fn keep<T>(&mut self, change: impl FnOnce(&mut Kept) -> T) -> Result<T, Refused> {
+        let changed = subscriptions::changed(&self.store, &mut lock::briefly(), change);
+        let (made, kept) = changed.map_err(Refused::unavailable)?;
+        self.kept = kept;
+        Ok(made)
+    }
+
+    /// Tells the thread that sends who is subscribed now, and the one that
+    /// is to get the test notification.
+    fn tells(&self, test: Option<Subscription>) {
+        let all = self.kept.held.clone();
         let test = test.map(Box::new);
+        // The thread that sends ends only with the web monitor.
         let _ = self.outbox.send(Told::Subscribed { all, test });
-        Ok(())
     }
 
     /// The address `endpoint` that `browser` gave, when it is one that is
@@ -155,57 +165,66 @@ impl Offered {
         let endpoint = self.sent_to(browser, endpoint)?;
         // The home has its key before it has a subscription.
         Key::of(&self.store, self.random).map_err(Refused::unavailable)?;
-        let (changed, subscription) = self.with(browser, endpoint, to);
+        let subscription = self.keep(|kept| with(kept, browser, endpoint, to))?;
         let host = subscription.endpoint.host().to_owned();
-        self.keep(changed, Some(subscription))?;
+        // One whose browser is paired no more was not kept, and is not sent
+        // to.
+        let kept = self.place(browser).map(|_| subscription);
+        self.tells(kept);
         tracing::info!(browser = id, host, "notifications turned on");
         Ok(())
     }
 
-    /// The subscriptions as they are once `browser` is subscribed at
-    /// `endpoint` with the keys `to`, and that subscription: it takes the
-    /// place of the one the browser had, also of one that ended, and keeps
-    /// its choice of names.
-    fn with(&self, browser: &Browser, endpoint: Endpoint, to: Receiver) -> (Kept, Subscription) {
-        let place = self.place(browser);
-        let mut changed = self.kept.clone();
-        let ended = changed.takes_ended(&browser.whose());
-        let subscription = Subscription {
-            browser: browser.key,
-            address: browser.address.clone(),
-            endpoint,
-            to,
-            hide_names: place.map_or(ended == Some(true), |place| changed.held[place].hide_names),
-        };
-        match place {
-            Some(place) => changed.held[place] = subscription.clone(),
-            None => changed.held.push(subscription.clone()),
-        }
-        (changed, subscription)
-    }
-
     /// Where the subscription of `browser` is among those held.
     fn place(&self, browser: &Browser) -> Option<usize> {
-        let same = |held: &Subscription| held.is_of(&browser.key, &browser.address);
-        self.kept.held.iter().position(same)
+        place(&self.kept, browser)
     }
 
     /// The push service said that `gone` is gone: it is deleted, unless its
     /// browser has made another since. When that cannot be written the next
     /// notification finds it gone again.
     fn ends(&mut self, gone: &Subscription) {
-        let mut changed = self.kept.clone();
-        if !changed.ends(gone) {
-            return;
-        }
         let browser = gone.browser.browser_id();
-        match self.keep(changed, None) {
-            Ok(()) => tracing::info!(browser, "subscription gone and removed"),
+        match self.keep(|kept| kept.ends(gone)) {
+            Ok(true) => {
+                self.tells(None);
+                tracing::info!(browser, "subscription gone and removed");
+            }
+            Ok(false) => {}
             Err(error) => {
                 tracing::warn!(browser, ?error, "subscription gone and not removed");
             }
         }
     }
+}
+
+/// Where the subscription of `browser` is among those that `kept` holds.
+fn place(kept: &Kept, browser: &Browser) -> Option<usize> {
+    let same = |held: &Subscription| held.is_of(&browser.key, &browser.address);
+    kept.held.iter().position(same)
+}
+
+/// Subscribes `browser` at `endpoint` with the keys `to` in `kept`, and
+/// gives that subscription: it takes the place of the one the browser had,
+/// also of one that ended, and keeps its choice of names and what its
+/// browser was warned of.
+fn with(kept: &mut Kept, browser: &Browser, endpoint: Endpoint, to: Receiver) -> Subscription {
+    let place = place(kept, browser);
+    let ended = kept.takes_ended(&browser.whose());
+    let had = place.map(|place| &kept.held[place]);
+    let subscription = Subscription {
+        browser: browser.key,
+        address: browser.address.clone(),
+        endpoint,
+        to,
+        hide_names: had.map_or(ended == Some(true), |had| had.hide_names),
+        warned: had.and_then(|had| had.warned),
+    };
+    match place {
+        Some(place) => kept.held[place] = subscription.clone(),
+        None => kept.held.push(subscription.clone()),
+    }
+    subscription
 }
 
 /// What a request came to.
@@ -241,6 +260,8 @@ impl Subscribers {
             hosts,
             lines: Vec::new(),
             refused: Refusals::default(),
+            served: None,
+            judged: None,
         }))
     }
 
@@ -250,13 +271,7 @@ impl Subscribers {
         let Ok(offered) = &self.0 else {
             return Stands::Off;
         };
-        match offered.place(browser) {
-            Some(place) => Stands::On {
-                hide_names: offered.kept.held[place].hide_names,
-            },
-            None if offered.kept.has_ended(&browser.whose()) => Stands::Ended,
-            None => Stands::Off,
-        }
+        Stands::of(&offered.kept, &offered.hosts, browser)
     }
 
     /// Deletes each subscription that a push service said is gone since this
@@ -353,11 +368,11 @@ impl Subscribers {
     /// One that has none stays as it is.
     pub(crate) fn turn_off(&mut self, browser: &Browser) -> Answer {
         let offered = self.open()?;
-        let mut changed = offered.kept.clone();
-        if !changed.forgets(&browser.whose()) {
+        let whose = browser.whose();
+        if !offered.keep(|kept| kept.forgets(&whose))? {
             return Ok(());
         }
-        offered.keep(changed, None)?;
+        offered.tells(None);
         let browser = browser.key.browser_id();
         tracing::info!(browser, "notifications turned off");
         Ok(())
@@ -374,6 +389,10 @@ impl Subscribers {
         let Ok(offered) = &mut self.0 else {
             return;
         };
+        // What is of a browser that is paired no more goes first.
+        if let Err(error) = offered.keep(|_| ()) {
+            tracing::debug!(?error, "the file of subscriptions is taken as it is");
+        }
         let read = subscriptions::read(&offered.store);
         offered.kept = read.as_ref().map_or_else(|_| Kept::default(), Clone::clone);
         // The thread that sends ends only with the web monitor.
@@ -390,12 +409,16 @@ impl Subscribers {
     /// the choice.
     pub(crate) fn hide_names(&mut self, browser: &Browser, hide: bool) -> Answer {
         let offered = self.open()?;
-        let place = offered
-            .place(browser)
+        let hides = |kept: &mut Kept| {
+            let place = place(kept, browser)?;
+            kept.held[place].hide_names = hide;
+            Some(())
+        };
+        offered
+            .keep(hides)?
             .ok_or_else(|| Refused::unavailable(NOT_ON))?;
-        let mut changed = offered.kept.clone();
-        changed.held[place].hide_names = hide;
-        offered.keep(changed, None)
+        offered.tells(None);
+        Ok(())
     }
 }
 
@@ -423,7 +446,7 @@ mod tests {
             token::{self, tests::store},
         },
     };
-    use climon2_platform::randomness;
+    use climon2_platform::{home_lock, randomness};
     use serde_json::{Value, json};
     use std::{
         fs, io,
@@ -431,18 +454,20 @@ mod tests {
         sync::mpsc::{self, Receiver as Told_},
     };
 
-    const THERE: &str = "https://c2.example.org";
-    const OTHER: &str = "https://push.example.net/push/two";
+    pub(super) const THERE: &str = "https://c2.example.org";
+    /// When the browsers of these tests were paired.
+    const PAIRED: std::time::Duration = std::time::Duration::from_secs(5);
+    pub(super) const OTHER: &str = "https://push.example.net/push/two";
     /// The hosts that the setting lists in these tests.
     const LISTED: [&str; 1] = ["push.example.net"];
 
     /// A home, who is subscribed in it as `entries` say, and what the
     /// thread that sends is told.
-    struct Home {
+    pub(super) struct Home {
         _folder: tempfile::TempDir,
-        web: PathBuf,
-        subscribers: Subscribers,
-        told: Told_<Told>,
+        pub(super) web: PathBuf,
+        pub(super) subscribers: Subscribers,
+        pub(super) told: Told_<Told>,
         /// Where the thread that sends says what is gone.
         gone: Sender<Subscription>,
     }
@@ -450,6 +475,9 @@ mod tests {
     fn home_with(entries: &[Value], random: Random) -> Home {
         let (folder, store) = store();
         let web = store.directory().to_owned();
+        for address in [HERE, THERE] {
+            browsers::add(&web, &paired(address).browser, PAIRED).unwrap();
+        }
         if !entries.is_empty() {
             store.store(subscriptions::FILE, &file(entries)).unwrap();
         }
@@ -471,7 +499,7 @@ mod tests {
         }
     }
 
-    fn home(entries: &[Value]) -> Home {
+    pub(super) fn home(entries: &[Value]) -> Home {
         home_with(entries, randomness::fill)
     }
 
@@ -484,7 +512,7 @@ mod tests {
 
         /// The entries of the file of subscriptions, which holds nothing
         /// else. None without a file.
-        fn file(&self) -> Option<Value> {
+        pub(super) fn file(&self) -> Option<Value> {
             let file = self.whole()?;
             assert_eq!(file["version"], 1);
             assert_eq!(file.as_object().unwrap().len(), 2);
@@ -498,7 +526,7 @@ mod tests {
         /// What the thread that sends was told once and no more: the
         /// address each subscription is sent to with what it hides, and
         /// the address of the one to test.
-        fn told(&self) -> (Vec<(String, bool)>, Option<String>) {
+        pub(super) fn told(&self) -> (Vec<(String, bool)>, Option<String>) {
             let Ok(Told::Subscribed { all, test }) = self.told.try_recv() else {
                 panic!("the thread was not told who is subscribed");
             };
@@ -508,7 +536,7 @@ mod tests {
             (all.collect(), test.as_deref().map(sent))
         }
 
-        fn untold(&self) -> bool {
+        pub(super) fn untold(&self) -> bool {
             self.told.try_recv().is_err()
         }
 
@@ -519,7 +547,7 @@ mod tests {
         }
     }
 
-    fn sent_to(address: &str, endpoint: &str, hide: bool) -> Value {
+    pub(super) fn sent_to(address: &str, endpoint: &str, hide: bool) -> Value {
         let mut entry = entry(address);
         entry["endpoint"] = json!(endpoint);
         entry["hide_names"] = json!(hide);
@@ -739,9 +767,8 @@ mod tests {
         let mut home = home(&[entry(HERE)]);
         let store = &home.subscribers.0.as_ref().ok().unwrap().store;
         let gone = subscriptions::read(store).unwrap().held[0].clone();
-        let file = home.web.join(subscriptions::FILE);
-        fs::remove_file(&file).unwrap();
-        fs::create_dir(&file).unwrap();
+        // Somebody else changes the files meanwhile, and does not let go.
+        let alone = home_lock::wait(&browsers::lock(&home.web)).unwrap();
         home.gone.send(gone.clone()).unwrap();
         let held = Held::with_room(usize::MAX);
         logged(&held, |_| home.subscribers.settles());
@@ -751,7 +778,8 @@ mod tests {
             home.subscribers.stands(&here),
             Stands::On { hide_names: false }
         );
-        fs::remove_dir(&file).unwrap();
+        assert!(home.untold());
+        drop(alone);
         home.gone.send(gone).unwrap();
         home.subscribers.settles();
         assert_eq!(home.subscribers.stands(&here), Stands::Ended);
@@ -985,6 +1013,8 @@ mod tests {
             entry("http://localhost:1"),
         ];
         let mut home = home(&entries);
+        let id = PublicKey::nobody().browser_id();
+        browsers::remove(&home.web, &id, &mut || false).unwrap();
         let standing = |home: &Home| serde_json::to_value(home.subscribers.working()).unwrap();
         assert_eq!(standing(&home)["on"], 0, "nobody is paired");
         assert_eq!(standing(&home)["not_working"], json!([]));
@@ -996,7 +1026,6 @@ mod tests {
             )
             .unwrap();
         }
-        let id = PublicKey::nobody().browser_id();
         let expected = json!({
             "offered": true, "why": null, "on": 1,
             "not_working": [{ "browser": id, "host": "gone.example.org" }],
@@ -1045,16 +1074,19 @@ mod tests {
         assert_eq!(home.subscribers.turn_off(&here), Ok(()));
         assert_eq!(home.file(), Some(json!([sent_to(THERE, OTHER, true)])));
         assert_eq!(home.told(), (vec![(OTHER.to_owned(), true)], None));
-        // Again: it has none.
-        fs::remove_file(home.web.join(subscriptions::FILE)).unwrap();
+        // Again: it has none. Nothing is written: a file that nothing can
+        // be renamed over stays as it is.
+        let file = home.web.join(subscriptions::FILE);
+        let written = fs::metadata(&file).unwrap().modified().unwrap();
         assert_eq!(home.subscribers.turn_off(&here), Ok(()));
-        assert_eq!(home.file(), None, "nothing is written");
         assert!(home.untold());
         // The same address under another key is another browser.
         let mut other = there.clone();
         other.key = PublicKey::read(BROWSER_PUBLIC).unwrap();
         assert_eq!(home.subscribers.turn_off(&other), Ok(()));
         assert!(home.untold());
+        assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written);
+        assert_eq!(home.file(), Some(json!([sent_to(THERE, OTHER, true)])));
         assert_eq!(home.subscribers.turn_off(&there), Ok(()));
         assert_eq!(home.file(), Some(json!([])));
         assert_eq!(home.told(), (Vec::new(), None));
@@ -1093,11 +1125,8 @@ mod tests {
     fn a_change_that_cannot_be_written_is_not_made() {
         let mut home = home(&[entry(HERE)]);
         let here = paired(HERE).browser;
-        // A folder in the file's place, which nothing is renamed over.
-        let file = home.web.join(subscriptions::FILE);
-        fs::remove_file(&file).unwrap();
-        fs::create_dir(&file).unwrap();
-        fs::write(file.join("kept"), "x").unwrap();
+        // Somebody else changes the files meanwhile, and does not let go.
+        let alone = home_lock::wait(&browsers::lock(&home.web)).unwrap();
         let refused = |answer: Answer| {
             let Err(Refused::Unavailable(why)) = answer else {
                 panic!("{answer:?}");
@@ -1109,7 +1138,8 @@ mod tests {
         refused(home.subscribers.turn_off(&here));
         assert!(home.untold());
         // What is held is what it was: the one subscription, unhidden.
-        fs::remove_dir_all(&file).unwrap();
+        drop(alone);
+        assert_eq!(home.file(), Some(json!([entry(HERE)])));
         assert_eq!(home.subscribers.hide_names(&here, false), Ok(()));
         assert_eq!(home.file(), Some(json!([entry(HERE)])));
     }

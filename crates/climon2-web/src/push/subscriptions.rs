@@ -11,11 +11,30 @@
 //! gone ([`Ended`]; resolution #927, item 32): not the subscription, which is
 //! deleted, but that the browser had one and is to make another.
 //!
+//! The file is changed by the web monitor and by `c2 web edit` and `c2 web
+//! revoke`, which work whether a web monitor runs or not. So whoever
+//! changes it reads it, changes it and writes it back under the lock of the
+//! file of paired browsers ([`changed`]), and no change of one is lost to
+//! another's. Each change leaves only what is of a browser that file holds:
+//! a subscription never outlives its pairing in a file that was changed
+//! since (THR-18).
+//!
+//! A subscription also holds for which last use of its pairing the browser
+//! was warned that the pairing ends ([`Subscription::warned`]; resolution
+//! #927, item 13), so that a web monitor that starts again does not warn
+//! twice.
+//!
 //! A file that is missing means that no browser subscribed. One that is
 //! not a whole, valid file is damage: an error, never read as empty and
 //! never repaired.
 use super::{post::Endpoint, sealed::Receiver};
-use crate::{browsers::Paired, json, key::PublicKey, pairing::Whose};
+use crate::{
+    browsers::{self, Paired},
+    json,
+    key::PublicKey,
+    lock,
+    pairing::Whose,
+};
 use climon2_platform::key_storage::KeyStore;
 use serde_json::{Value, json};
 use std::io;
@@ -39,6 +58,10 @@ pub(crate) struct Subscription {
     pub(crate) to: Receiver,
     /// Whether its notifications say fixed words and no session's name.
     pub(crate) hide_names: bool,
+    /// The last use of its pairing, in seconds since the Unix epoch, for
+    /// which its browser was warned that the pairing ends. None when it was
+    /// never warned.
+    pub(crate) warned: Option<u64>,
 }
 
 impl Subscription {
@@ -68,14 +91,18 @@ impl Subscription {
     /// It as the file holds it.
     fn written(&self) -> Value {
         let (key, secret) = self.to.texts();
-        json!({
+        let mut written = json!({
             "browser": self.browser.text(),
             "address": self.address,
             "endpoint": self.endpoint.text(),
             "key": key,
             "secret": secret,
             "hide_names": self.hide_names,
-        })
+        });
+        if let Some(warned) = self.warned {
+            written["warned"] = warned.into();
+        }
+        written
     }
 }
 
@@ -127,7 +154,17 @@ fn subscription(entry: &Value) -> Option<Subscription> {
         endpoint,
         to,
         hide_names: hidden(entry)?,
+        warned: warned(entry)?,
     })
+}
+
+/// For which last use `entry` says its browser was warned: none when it
+/// says nothing of it. None when what it says is no number.
+fn warned(entry: &Value) -> Option<Option<u64>> {
+    match entry.get("warned") {
+        Some(_) => json::number(entry, "warned").map(Some),
+        None => Some(None),
+    }
 }
 
 /// The key of the browser `entry` is for, and the address it was paired
@@ -182,6 +219,14 @@ impl Kept {
         self.held.retain(|held| held.whose() != *whose);
         self.takes_ended(whose).is_some() || self.held.len() < held
     }
+
+    /// Keeps only what is of a browser among `paired`, at the address it
+    /// was paired at.
+    pub(crate) fn follows(&mut self, paired: &[Paired]) {
+        let paired: Vec<Whose> = paired.iter().map(|one| one.browser.whose()).collect();
+        self.held.retain(|held| paired.contains(&held.whose()));
+        self.ended.retain(|ended| paired.contains(&ended.whose));
+    }
 }
 
 /// What each entry of the list `entries` holds, by `read`.
@@ -216,16 +261,53 @@ pub(crate) fn read(store: &KeyStore) -> io::Result<Kept> {
     parsed(&bytes).ok_or_else(damaged)
 }
 
-/// Makes `kept` what the home whose key files `store` keeps has: the file is
-/// replaced whole, owner-only.
-pub(crate) fn write(store: &KeyStore, kept: &Kept) -> io::Result<()> {
+/// The file's content that holds `kept`.
+fn text(kept: &Kept) -> String {
     let held: Vec<Value> = kept.held.iter().map(Subscription::written).collect();
     let ended: Vec<Value> = kept.ended.iter().map(Ended::written).collect();
     let mut file = json!({ "version": VERSION, "subscriptions": held });
     if !ended.is_empty() {
         file["ended"] = ended.into();
     }
-    store.store(FILE, file.to_string().as_bytes())
+    file.to_string()
+}
+
+/// Makes `kept` what the home whose key files `store` keeps has: the file is
+/// replaced whole, owner-only.
+pub(crate) fn write(store: &KeyStore, kept: &Kept) -> io::Result<()> {
+    store.store(FILE, text(kept).as_bytes())
+}
+
+/// Changes what the home whose key files `store` keeps of subscriptions as
+/// `change` does, and gives what `change` made of it and what is kept from
+/// now on.
+///
+/// - Only one process at a time is here: it holds the lock of the file of
+///   paired browsers, which is waited for as `waits` says
+///   ([`lock::had`]). Nothing is read or changed without it.
+/// - What `change` is given is what the file holds now, so no change of
+///   another process is lost.
+/// - Whatever `change` did, nothing is kept of a browser that the file of
+///   paired browsers does not hold at that moment.
+/// - The file is written only when it would hold something else than
+///   before. A file that cannot be read, of subscriptions or of paired
+///   browsers, is a failure, and nothing is changed.
+pub(crate) fn changed<T>(
+    store: &KeyStore,
+    waits: &mut dyn FnMut() -> bool,
+    change: impl FnOnce(&mut Kept) -> T,
+) -> io::Result<(T, Kept)> {
+    let folder = store.directory();
+    let _alone = lock::had(&browsers::lock(folder), waits)?;
+    let paired = browsers::read(folder)?;
+    let were = read(store)?;
+    let mut kept = were.clone();
+    let made = change(&mut kept);
+    kept.follows(&paired);
+    if text(&kept) != text(&were) {
+        write(store, &kept)?;
+    }
+    Ok((made, kept))
 }
 
 #[cfg(test)]
@@ -454,5 +536,142 @@ pub(crate) mod tests {
         assert_eq!(kept.takes_ended(&there.whose()), None);
         assert!(!kept.forgets(&there.whose()));
         assert!(kept.forgets(&here.whose()) && kept.held.is_empty());
+    }
+
+    /// The file of `store` as it is on disk. None without one.
+    fn on_disk(store: &KeyStore) -> Option<Vec<u8>> {
+        std::fs::read(store.directory().join(FILE)).ok()
+    }
+
+    /// N13: for which last use a browser was warned is kept with its
+    /// subscription, and is not in the file of one that was not warned.
+    /// What is no number makes the file damaged.
+    #[test]
+    fn what_a_browser_was_warned_for_is_kept_with_its_subscription() {
+        let (_folder, store) = store();
+        let mut warned = entry(HERE);
+        warned["warned"] = json!(7);
+        store
+            .store(
+                FILE,
+                &file(&[warned.clone(), entry("https://c2.example.org")]),
+            )
+            .unwrap();
+        let kept = read(&store).unwrap();
+        assert_eq!((kept.held[0].warned, kept.held[1].warned), (Some(7), None));
+        write(&store, &kept).unwrap();
+        let written: Value = serde_json::from_slice(&on_disk(&store).unwrap()).unwrap();
+        let both = json!([warned, entry("https://c2.example.org")]);
+        assert_eq!(written["subscriptions"], both);
+        for wrong in [json!("7"), json!(-1), json!(null), json!(1.5)] {
+            let mut entry = entry(HERE);
+            entry["warned"] = wrong.clone();
+            store.store(FILE, &file(&[entry])).unwrap();
+            assert!(read(&store).is_err(), "{wrong}");
+        }
+    }
+
+    /// WPUSH-07 (N22): every change keeps only what is of a browser that
+    /// is paired at that moment, at the address it was paired at, whatever
+    /// the change did, and gives what is kept from then on.
+    #[test]
+    fn wpush_07_every_change_keeps_only_what_is_of_a_paired_browser() {
+        let (_folder, store) = store();
+        let folder = store.directory().to_owned();
+        let there = "https://c2.example.org";
+        browsers::add(
+            &folder,
+            &paired(HERE).browser,
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        let mut ended = Kept {
+            held: listed(&[entry(HERE), entry(there)]),
+            ended: Vec::new(),
+        };
+        let gone = ended.held[1].clone();
+        assert!(ended.ends(&gone));
+        ended.held.push(gone.clone());
+        write(&store, &ended).unwrap();
+        let (made, kept) = changed(&store, &mut || false, |kept| kept.held.len()).unwrap();
+        assert_eq!(made, 2, "the change is given what the file holds");
+        assert_eq!(kept.held.len(), 1);
+        assert_eq!(kept.held[0].address, HERE);
+        assert!(kept.ended.is_empty(), "of a browser that is not paired");
+        let read = read(&store).unwrap();
+        assert_eq!((read.held.len(), read.ended.len()), (1, 0));
+
+        // What a change adds for a browser that is not paired is not kept.
+        let (_, kept) = changed(&store, &mut || false, |kept| kept.held.push(gone)).unwrap();
+        assert_eq!(kept.held.len(), 1);
+        // With nobody paired nothing is kept.
+        browsers::clear(&folder, &mut || false).unwrap();
+        let (_, kept) = changed(&store, &mut || false, |_| ()).unwrap();
+        assert!(kept.held.is_empty());
+        assert!(super::read(&store).unwrap().held.is_empty());
+    }
+
+    /// A change that changes nothing writes nothing: the file stays as it
+    /// is to the byte, and a home with none gets none.
+    #[test]
+    fn a_change_that_changes_nothing_writes_nothing() {
+        let (_folder, store) = store();
+        let folder = store.directory().to_owned();
+        changed(&store, &mut || false, |_| ()).unwrap();
+        assert_eq!(on_disk(&store), None);
+        browsers::add(
+            &folder,
+            &paired(HERE).browser,
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        // The same content, laid out as this program would not write it.
+        let spaced = String::from_utf8(file(&[entry(HERE)]))
+            .unwrap()
+            .replace(',', ", ");
+        store.store(FILE, spaced.as_bytes()).unwrap();
+        let (_, kept) = changed(&store, &mut || false, |_| ()).unwrap();
+        assert_eq!(kept.held.len(), 1);
+        assert_eq!(on_disk(&store), Some(spaced.into_bytes()));
+    }
+
+    /// Nothing is changed without the lock of the file of paired browsers,
+    /// nor when either file cannot be read: the change is not even made.
+    #[test]
+    fn nothing_is_changed_without_the_lock_or_what_the_files_hold() {
+        let (_folder, store) = store();
+        let folder = store.directory().to_owned();
+        browsers::add(
+            &folder,
+            &paired(HERE).browser,
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        store.store(FILE, &file(&[entry(HERE)])).unwrap();
+        let before = on_disk(&store);
+        let forgets = |kept: &mut Kept| -> () { panic!("changed {}", kept.held.len()) };
+
+        let alone = climon2_platform::home_lock::wait(&browsers::lock(&folder)).unwrap();
+        let mut waited = 0;
+        let mut waits = || {
+            waited += 1;
+            waited < 3
+        };
+        let failed = changed(&store, &mut waits, forgets)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(lock::late(&failed).is_some(), "{failed}");
+        assert_eq!(waited, 3);
+        drop(alone);
+
+        let pairings = std::fs::read(folder.join("browsers.json")).unwrap();
+        std::fs::write(folder.join("browsers.json"), "{").unwrap();
+        assert!(changed(&store, &mut || false, forgets).is_err());
+        std::fs::write(folder.join("browsers.json"), pairings).unwrap();
+        assert_eq!(on_disk(&store), before);
+
+        store.store(FILE, b"{").unwrap();
+        assert!(changed(&store, &mut || false, forgets).is_err());
+        assert_eq!(on_disk(&store), Some(b"{".to_vec()));
     }
 }

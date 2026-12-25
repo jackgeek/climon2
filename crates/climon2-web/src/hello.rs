@@ -3,7 +3,7 @@
 //! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
 //! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
-//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
+//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `browser_mute`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `toast_shown`, `toast_blocked`, `toast_dismissed`, `notification_tap`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -145,6 +145,13 @@ pub(crate) enum Message {
     /// A request to revoke the paired browser with the browser ID
     /// `browser`, which may be the web view's own.
     BrowserRevoke {
+        id: u64,
+        browser: String,
+    },
+    /// A request to turn off the notifications of the paired browser with
+    /// the browser ID `browser`, which may be the web view's own. No
+    /// request turns another browser's notifications on.
+    BrowserMute {
         id: u64,
         browser: String,
     },
@@ -443,6 +450,7 @@ pub(crate) mod tests {
             "pairing_cancel",
             "browser_rename",
             "browser_revoke",
+            "browser_mute",
             "session_acknowledge",
             "notifications_key",
             "notifications_on",
@@ -707,6 +715,33 @@ pub(crate) mod tests {
             ("\"5f2c91ab\"", "1"),
             ("\"5f2c91ab\"", "\"5f2c91ab\",\"browser\":\"5f2c91ab\""),
             ("\"5f2c91ab\"", "\"5f2c91ab\",\"all\":true"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// A request to turn a browser's notifications off has a number and a
+    /// browser ID, each once and nothing else: nothing in it says on.
+    #[test]
+    fn a_browser_mute_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"browser_mute","id":7,"browser":"5f2c91ab"}"#;
+        let mute = Message::BrowserMute {
+            id: 7,
+            browser: "5f2c91ab".to_owned(),
+        };
+        assert_eq!(read(text), Some(mute));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"browser\":\"5f2c91ab\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"5f2c91ab\"", "null"),
+            ("\"5f2c91ab\"", "1"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"browser\":\"5f2c91ab\""),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"on\":true"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"notifications\":true"),
         ] {
             let changed = text.replacen(part, wrong, 1);
             assert_ne!(changed, text);

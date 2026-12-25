@@ -21,7 +21,13 @@
 //! browser is no longer paired is sent nothing, which is recorded at the
 //! most detailed level alone. The same holds for a subscription whose push
 //! host is neither known nor listed at that moment ([`Hosts`]), which is
-//! kept, and for a browser with a web view that can be seen by then.
+//! kept, and for a browser with a web view that can be seen by then. A
+//! pairing that was not used for its days is paired no more from that
+//! moment, whether or not its file still holds it.
+//!
+//! A browser that was paired at an address the web monitor is not served
+//! at now is sent nothing, and nothing waits for it meanwhile (resolution
+//! #927, item 24): what would be told to it is dropped (`pairing`).
 //!
 //! A subscription that the push service says is gone is used no more, and
 //! the web monitor's loop is told to delete it
@@ -43,8 +49,9 @@ use super::{
     text::Kind,
 };
 use crate::{
-    browsers::{self, Paired},
+    browsers::{self, Life, Paired},
     pairing::Whose,
+    request::Addresses,
 };
 use climon2_platform::key_storage::KeyStore;
 use std::{
@@ -57,6 +64,8 @@ use std::{
     thread,
     time::Duration,
 };
+
+mod pairing;
 
 /// What the thread that sends is told.
 pub(super) enum Told {
@@ -82,6 +91,11 @@ pub(super) enum Told {
     Reread(Vec<Subscription>),
     /// The send to this browser is over, and came to this.
     Sent(Whose, Outcome),
+    /// Each of these browsers is to be told this, which is about no
+    /// session: that a browser was paired, or that its own pairing ends.
+    Alone { kind: Kind, to: Vec<Whose> },
+    /// The addresses the web monitor is served at from now on.
+    Serves(Addresses),
     /// The web monitor's clock may have gone on.
     Turned,
 }
@@ -119,6 +133,18 @@ pub(super) struct Outbox {
     pub(super) hosts: Hosts,
     pub(super) links: Links,
     pub(super) sends: Sends,
+    /// What follows the pairings: how long one lasts, and where the web
+    /// monitor is served.
+    pub(super) pairings: Pairings,
+}
+
+/// What a send is judged by beside the file of paired browsers.
+pub(super) struct Pairings {
+    /// How long a pairing lasts without use.
+    pub(super) life: Life,
+    /// The addresses the web monitor is served at now. None until it is
+    /// told: nothing is sent before.
+    pub(super) served: Option<Addresses>,
 }
 
 /// What waits, what is under way, and who can see it in a web view.
@@ -147,13 +173,16 @@ impl Sends {
     }
 }
 
-/// The paired browsers of the home whose key files `store` keeps: nobody when
-/// they cannot be read, which is recorded.
-fn paired(store: &KeyStore) -> Vec<Paired> {
-    browsers::read(store.directory()).unwrap_or_else(|error| {
+/// The paired browsers of the home whose key files `store` keeps, at the
+/// date `now`, where a pairing lasts `life` without use: nobody when they
+/// cannot be read, which is recorded.
+fn paired(store: &KeyStore, life: Life, now: Duration) -> Vec<Paired> {
+    let mut paired = browsers::read(store.directory()).unwrap_or_else(|error| {
         tracing::warn!(%error, "notifications not sent: who is paired is not known");
         Vec::new()
-    })
+    });
+    paired.retain(|paired| !paired.ended(life, now));
+    paired
 }
 
 impl Outbox {
@@ -169,6 +198,9 @@ impl Outbox {
         if !to.of(paired) {
             return Some(NOT_PAIRED);
         }
+        if self.is_unserved(to) {
+            return Some(NOT_SERVED);
+        }
         if !self.hosts.allow(to.endpoint.host()) {
             return Some(HOST_NOT_KNOWN);
         }
@@ -183,6 +215,8 @@ impl Outbox {
             let (whose, message) = (to.whose(), Message::of(event));
             let taken = if but.contains(&whose) {
                 Err(SAID_THERE)
+            } else if self.is_unserved(to) {
+                Err(NOT_SERVED)
             } else {
                 self.sends.queue.takes(&whose, message.clone(), now)
             };
@@ -242,6 +276,8 @@ impl Outbox {
                 // The next notification reads the home's key anew.
                 self.composer.key = None;
             }
+            Told::Alone { kind, to } => self.alone(kind, &to, now),
+            Told::Serves(addresses) => self.pairings.served = Some(addresses),
             // Only the clock went on.
             _ => {}
         }
@@ -261,7 +297,10 @@ impl Outbox {
         self.sends.cuts(now);
         let mut known = None;
         while let Some((whose, message)) = self.sends.queue.next(now) {
-            let paired = known.get_or_insert_with(|| paired(&self.composer.store));
+            let paired = known.get_or_insert_with(|| {
+                let (life, date) = (self.pairings.life, (self.composer.wall)());
+                paired(&self.composer.store, life, date)
+            });
             match self.subscribed(&whose) {
                 Some(to) => self.send(to, &message, paired, now),
                 None => self.sends.queue.withholds(&whose),
@@ -339,6 +378,9 @@ impl Outbox {
 /// Why a notification is withheld from a subscription whose browser is
 /// not paired.
 const NOT_PAIRED: &str = "not paired";
+/// Why a notification is withheld from a subscription whose browser was
+/// paired at an address that is not served now.
+const NOT_SERVED: &str = "address not served";
 /// Why a notification is withheld from a subscription whose browser has a
 /// web view that can be seen, or that showed the toast.
 const SAID_THERE: &str = "web view open";
@@ -371,13 +413,13 @@ mod tests {
             hosts::tests::listing,
             news::Event,
             queue::AT_ONCE,
-            subscribed,
             subscriptions::tests::{HERE, entry, paired},
             tags::Tags,
-            tests::{Kept, THERE, home, hosts, pairs, read, wall},
+            tests::{Kept, LIFE, THERE, home, hosts, pairs, read, served, wall},
             token::{self, Key, Random},
         },
     };
+    use climon2_core::config::web::Origin;
     use climon2_platform::randomness;
     use climon2_test_term::give_up;
     use serde_json::{Value, json};
@@ -388,8 +430,8 @@ mod tests {
 
     /// An outbox that a test runs itself, on a clock that the test moves,
     /// with what its sends say of themselves.
-    struct Run {
-        outbox: Outbox,
+    pub(super) struct Run {
+        pub(super) outbox: Outbox,
         news: Arc<Sender<Told>>,
         told: Receiver<Told>,
         gone: Receiver<Subscription>,
@@ -411,7 +453,7 @@ mod tests {
 
     impl Run {
         /// It is told `told`, and every send that follows is over.
-        fn hears(&mut self, told: Told) {
+        pub(super) fn hears(&mut self, told: Told) {
             self.outbox.hears(told);
             while !self.sends.going.is_empty() {
                 self.ends_one();
@@ -432,7 +474,10 @@ mod tests {
     }
 
     fn outbox_by(web: &Path, carriers: Carriers, random: Random) -> Run {
-        let (store, kept, _) = subscribed(web).unwrap();
+        // The file as it is: these tests also give it subscriptions that a
+        // web monitor would not have begun with.
+        let store = KeyStore::open(web).unwrap();
+        let kept = crate::push::subscriptions::read(&store).unwrap();
         let (news, told) = mpsc::channel();
         let (gone, ended) = mpsc::channel();
         let news = Arc::new(news);
@@ -456,6 +501,10 @@ mod tests {
                 wake: Arc::default(),
             },
             sends: Sends::default(),
+            pairings: Pairings {
+                life: LIFE,
+                served: Some(served()),
+            },
         };
         Run {
             outbox,
@@ -466,7 +515,7 @@ mod tests {
         }
     }
 
-    fn outbox(web: &Path, kept: &Kept, random: Random) -> Run {
+    pub(super) fn outbox(web: &Path, kept: &Kept, random: Random) -> Run {
         outbox_by(web, kept.carriers().0, random)
     }
 
@@ -491,7 +540,7 @@ mod tests {
         }
     }
 
-    fn news(session: &str) -> Told {
+    pub(super) fn news(session: &str) -> Told {
         let event = Event {
             session: session.to_owned(),
             kind: Kind::Failed,
@@ -570,7 +619,9 @@ mod tests {
     /// be told that the clock went on.
     #[test]
     fn wpush_06_a_send_that_hangs_is_given_up_after_its_time() {
-        let addresses: Vec<String> = (1..=6).map(|at| format!("http://localhost:{at}")).collect();
+        let addresses: Vec<String> = (1..=6)
+            .map(|at| format!("https://c{at}.example.org"))
+            .collect();
         let entries: Vec<Value> = addresses.iter().map(|at| entry(at)).collect();
         let (_folder, web) = home(&entries);
         addresses.iter().for_each(|at| pairs(&web, at));
@@ -579,6 +630,11 @@ mod tests {
             Box::new(|| Arc::new(Hanging::new())),
             randomness::fill,
         );
+        let origins = addresses
+            .iter()
+            .map(|at| Origin::parse(at).expect("an origin"));
+        let origins: Vec<Origin> = origins.collect();
+        run.pairings.served = Some(Addresses::new(7280, &origins));
         let held = Held::with_room(usize::MAX);
         logged(&held, |_| {
             run.outbox.hears(news("a"));
@@ -775,7 +831,10 @@ mod tests {
     /// cannot be read, nobody is sent anything.
     #[test]
     fn thr_18_only_a_browser_that_is_paired_now_is_sent_a_notification() {
-        let elsewhere = sent_to("http://localhost:1", "https://push.example.net/push/two");
+        let elsewhere = sent_to(
+            "https://c2.example.org",
+            "https://push.example.net/push/two",
+        );
         let (_folder, web) = home(&[entry(HERE), elsewhere]);
         let kept = Kept::answering(Some(201));
         let mut outbox = outbox(&web, &kept, randomness::fill);
@@ -789,7 +848,7 @@ mod tests {
         );
 
         // The other address is paired too, later.
-        let later = paired("http://localhost:1").browser;
+        let later = paired("https://c2.example.org").browser;
         browsers::add(&web, &later, Duration::from_secs(9)).unwrap();
         outbox.hears(news("a"));
         assert_eq!(kept.posts().len(), 3);
@@ -847,7 +906,7 @@ mod tests {
     /// `status` and whose random bytes come from `random`, for the
     /// records that pass `filter`.
     fn recorded(filter: &str, status: Option<u16>, random: Random, told: Vec<Told>) -> String {
-        let elsewhere = sent_to("http://localhost:1", "https://other.example.org/x");
+        let elsewhere = sent_to("https://c2.example.org", "https://other.example.org/x");
         let (_folder, web) = home(&[entry(HERE), elsewhere]);
         let mut outbox = outbox(&web, &Kept::answering(status), random);
         let held = Held::with_room(usize::MAX);
@@ -895,7 +954,8 @@ mod tests {
         }
         // The test notification is about no session.
         let (_folder, web) = home(&[entry(HERE)]);
-        let all = subscribed(&web).unwrap().1.held;
+        let store = KeyStore::open(&web).unwrap();
+        let all = crate::push::subscriptions::read(&store).unwrap().held;
         let test = Some(Box::new(all[0].clone()));
         let told = vec![Told::Subscribed { all, test }];
         let log = recorded("info", Some(201), fill, told);
