@@ -39,7 +39,8 @@ body {
 }
 
 /* The load screen: the logo on black over the whole page, held for a second
-   and then faded. No script has a part in it. */
+   and then faded. No script has a part in it. It takes no click: WebKit can
+   leave the fade unended, and then it still lies there, unseen (#2287). */
 #load-screen {
   position: fixed;
   z-index: 1000;
@@ -48,6 +49,7 @@ body {
   align-items: center;
   justify-content: center;
   background: #000;
+  pointer-events: none;
   animation: load-screen-fade 0.6s ease 1s forwards;
 }
 
