@@ -114,6 +114,17 @@ impl Extent {
         });
     }
 
+    /// Heads for `to` from `now`: sliding in or out over `duration`, or
+    /// changing width so while it `folds`, otherwise at once. Already
+    /// heading there, it goes on as it was.
+    fn head(&mut self, to: u16, now: Instant, (duration, folds): (Duration, bool)) {
+        if slides(self.to, to) {
+            self.slide(to, now, duration);
+        } else if self.to != to {
+            self.fold(to, now, [Duration::ZERO, duration][usize::from(folds)]);
+        }
+    }
+
     /// Slides in from nothing to where it is heading, the session already
     /// sized for it: start-up, which never resizes the session.
     pub(crate) fn arrive(&mut self, now: Instant, duration: Duration) {
@@ -193,12 +204,9 @@ impl super::Screen {
         let duration = self.slide_time;
         let extents = [&mut self.status_slide, &mut self.drawer_slide];
         for (extent, (to, folds)) in extents.into_iter().zip(targets) {
-            let unchanged = extent.to() == to;
             match now {
-                Some(now) if slides(extent.to(), to) => extent.slide(to, now, duration),
-                Some(_) if unchanged => {}
-                Some(now) if folds => extent.fold(to, now, duration),
-                _ => *extent = Extent::rest(to),
+                Some(now) => extent.head(to, now, (duration, folds)),
+                None => *extent = Extent::rest(to),
             }
         }
     }
@@ -210,7 +218,7 @@ impl super::Screen {
     }
 
     /// [`Screen::sessions`](super::Screen::sessions), the drawer sliding
-    /// from `now` as it opens or closes.
+    /// from `now` as it opens, closes, collapses or is restored.
     pub(crate) fn sessions_at(&mut self, beside: Option<crate::drawer::Beside>, now: Instant) {
         self.resessioned(beside, Some(now));
     }
