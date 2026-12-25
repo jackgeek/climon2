@@ -5,7 +5,7 @@
 // monitor makes of it is held at the Web layer (`tests/web_sixteen.rs`).
 import type { Page } from "@playwright/test";
 import { connected, cut, waits, watched } from "../attempts";
-import { shows } from "../drawn";
+import { drawing, shows } from "../drawn";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { resizeWindow, settles } from "../room";
@@ -55,7 +55,12 @@ test("scrolling back, selecting text and opening a panel are each said, and outp
   await resizeWindow(page, 1000, 600);
   await settles(page, clocks);
   await expect.poll(() => frames.sizes.length).toBe(sizes + 1);
-  await shows(page, clocks, "row 200.");
+  // The picture of before has the same rows, and one that came later would end the scrolling back below.
+  await drawing(clocks, "the session at its new size", async () =>
+    frames.latest.columns === frames.sizes[sizes].columns && frames.latest.rows === frames.sizes[sizes].rows && frames.drew("row 200.")
+      ? true
+      : undefined,
+  );
   await passes(clocks, OFTEN);
 
   await wheel(page, -400);
