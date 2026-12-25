@@ -217,9 +217,14 @@ export class Layout {
     return this.panel ? "panel" : this.home;
   }
 
-  /** The user chose a session, in a panel that closes or beside the session. Returns where the keyboard goes. */
+  /**
+   * The user chose a session, in a panel, which closes, or beside the
+   * session. Returns where the keyboard goes: on a touch device the
+   * on-screen one is down until the user asks for it.
+   */
   chose(): Place {
-    return this.panels.close() ? this.home : "session";
+    this.panels.close();
+    return this.home;
   }
 
   /** The user drags the sidebar's edge, which is at `width` now. */

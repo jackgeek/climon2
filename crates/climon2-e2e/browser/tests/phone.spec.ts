@@ -146,6 +146,34 @@ test("WUI-01: a finger as the first pointer adds the key row, whatever the width
   expect(await parts(page)).toEqual(["sidebar", "header"]);
 });
 
+test("#2211: on a touch device in the wide layout a session is chosen with the on-screen keyboard down, until the user asks for it", async ({ page, web }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha", "beta")), selection("beta")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  expect(await parts(page)).toEqual(["sidebar", "header", "key-row"]);
+  // The page began with a mouse, whose session has the keyboard at once.
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await touch.taps(await middle(page, '#sessions [data-session="alpha"]'));
+  await expect.poll(() => selected(page)).toEqual(["alpha"]);
+  expect(await takesText(page)).toBe(false);
+  await tell(page, [selection("alpha")]);
+  await expect(page.locator("#label .label")).toHaveText("alpha");
+  expect(await takesText(page)).toBe(false);
+  // From a row that has the keyboard, as with keys of the device's own.
+  await page.locator('#sessions [data-session="beta"]').focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => selected(page)).toEqual(["alpha", "beta"]);
+  expect(await focus(page)).toBe("key-sessions");
+  await tell(page, [selection("beta")]);
+  // The user asks for it, and it goes with the next choice.
+  await tapsSession(page, touch);
+  await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+  await touch.taps(await middle(page, '#sessions [data-session="alpha"]'));
+  await expect.poll(() => selected(page)).toEqual(["alpha", "beta", "alpha"]);
+  expect(await takesText(page)).toBe(false);
+});
+
 test.describe("with web.wide_from_px set", () => {
   test.use({ settings: ["web.wide_from_px = 901"] });
 
