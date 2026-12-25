@@ -87,7 +87,7 @@ impl Monitor {
     /// session daemon declines if another client controlled it since, and
     /// one that is not connected is retaken so as its next client opens.
     /// Any other is taken from nobody: `holder` has it selected and shows
-    /// the placeholder ([`Monitor::defer`]), also where nobody holds it, so
+    /// the take control screen ([`Monitor::defer`]), also where nobody holds it, so
     /// that it is in the way of no holder that did. Nothing is acknowledged
     /// by it, and `holder` keeps a session that it holds already. The size
     /// of a view that the session it showed before goes back to is asked
@@ -163,7 +163,7 @@ impl Monitor {
     /// read-only until its client opens (#1963). Its size follows with its
     /// grant. It is refused one that another holder shows, and has nothing
     /// selected then. Any other holder only selects it (#1137), and shows
-    /// the placeholder for one that another holder shows
+    /// the take control screen for one that another holder shows
     /// ([`Monitor::defer`]): it takes nothing from anyone, and is not left
     /// with nothing.
     pub(super) fn fall(&mut self, holder: HolderId, id: Option<SessionAt>) {
@@ -233,7 +233,7 @@ impl Monitor {
     }
 
     /// Taking control acquires the selected session while it shows
-    /// `holder` the placeholder; the monitor never takes control back by
+    /// `holder` the take control screen; the monitor never takes control back by
     /// itself. A view that only reads the session holds it from then on,
     /// taking it from the view that holds it ([`Monitor::take`]): then a
     /// session this monitor controls already is asked for nothing but its
@@ -242,7 +242,7 @@ impl Monitor {
     /// #1137).
     pub(super) fn take_control(&mut self, holder: HolderId, consumer: &dyn Consumer) {
         let selected = self.selected_for(holder).cloned();
-        let Some(id) = selected.filter(|id| self.placeholder_for(holder, id)) else {
+        let Some(id) = selected.filter(|id| self.takes_control_for(holder, id)) else {
             return;
         };
         let handed = self.held_elsewhere(holder, &id).is_some();
@@ -262,6 +262,7 @@ pub(super) mod tests {
     use crate::{Presence, toast::Toast};
     use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
     use climon2_embed::load;
+    use climon2_test_home::{TempHome, temp_home};
 
     pub(in crate::monitor) const AT: SystemTime = SystemTime::UNIX_EPOCH;
     pub(in crate::monitor) const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
@@ -336,8 +337,8 @@ pub(super) mod tests {
     }
 
     /// A monitor that is never stepped, in a home of its own.
-    pub(in crate::monitor) fn monitor() -> (tempfile::TempDir, Monitor) {
-        let directory = tempfile::tempdir().unwrap();
+    pub(in crate::monitor) fn monitor() -> (TempHome, Monitor) {
+        let directory = temp_home();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let executables = home.join("executables");
         std::fs::create_dir_all(&executables).unwrap();

@@ -504,7 +504,7 @@ impl Terminal {
     }
 
     /// Whether another client took control from this monitor (#400): only
-    /// then does its placeholder say the session is viewed elsewhere.
+    /// then does its take control screen say the session is viewed elsewhere.
     pub(crate) fn taken_over(&self) -> bool {
         self.taken
     }

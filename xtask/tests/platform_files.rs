@@ -29,7 +29,7 @@ use std::{
 /// The packages under `crates` the rules do not cover: the launcher and the
 /// installer, which keep their own layout (ADR 0003), and the crates that
 /// exist only for tests. `xtask` is not under `crates`.
-const OUT_OF_SCOPE: [&str; 10] = [
+const OUT_OF_SCOPE: [&str; 11] = [
     "climon2-e2e",
     "climon2-fixtures",
     "climon2-install",
@@ -37,6 +37,7 @@ const OUT_OF_SCOPE: [&str; 10] = [
     "climon2-link-peers",
     "climon2-measure",
     "climon2-second-release",
+    "climon2-test-home",
     "climon2-test-net",
     "climon2-test-term",
     "climon2-transport-stand-in",

@@ -594,14 +594,14 @@ impl Retaking {
         self.monitor.taking_for(self.holder, &Shown).map(|_| ())
     }
 
-    /// That its view shows the placeholder of a connected session it does
+    /// That its view shows the take control screen of a connected session it does
     /// not control, and awaits no answer about control of it.
-    fn shows_the_placeholder(&self) -> Option<()> {
+    fn shows_the_take_control_screen(&self) -> Option<()> {
         let rows = self.monitor.rows();
         let session = self.monitor.session_for(self.holder, &rows)?;
-        let placeholder = matches!(session.canvas, Canvas::Placeholder(_));
+        let take_control = matches!(session.canvas, Canvas::TakeControlScreen(_));
         let without = session.control == Control::NotControlling.label();
-        (placeholder && without).then_some(())
+        (take_control && without).then_some(())
     }
 
     /// How many times the library has scheduled a new start of a client.
@@ -647,7 +647,7 @@ impl Retaking {
 /// The stream falls behind a second time. This time the local monitor
 /// takes control of Flood before the hub monitor processes anything. The
 /// session daemon declines the hub monitor's Retake: the local monitor
-/// keeps control, and the holder shows the placeholder until its user
+/// keeps control, and the holder shows the take control screen until its user
 /// takes control.
 #[test]
 fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_control() {
@@ -695,7 +695,10 @@ fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_contro
     enter(&mut local, "Flood");
     state_is(&relay.package, &flooded, &controlled());
     retaking.reopens(before);
-    retaking.until("the Retake declined", Retaking::shows_the_placeholder);
+    retaking.until(
+        "the Retake declined",
+        Retaking::shows_the_take_control_screen,
+    );
     state_is(&relay.package, &flooded, &controlled());
     assert!(retaking.controls().is_none(), "the local monitor keeps it");
 

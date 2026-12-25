@@ -22,7 +22,8 @@ use std::{
 };
 
 /// The variable naming the hook file of the clock the CLI's own deadlines are set
-/// and checked on: a new daemon's readiness and `c2 kill`'s wait for its client.
+/// and checked on: a new daemon's readiness, `c2 kill`'s wait for its client and
+/// the hello of each session it probes.
 const CLI_CLOCK: &str = "CLIMON2_CLI_CLOCK";
 /// The variable naming the hook file of the client's clock.
 const CLIENT_CLOCK: &str = "CLIMON2_CLIENT_CLOCK";
@@ -1115,6 +1116,60 @@ fn kill_spawned(mut cli: Command, layout: &Layout, selector: &str) -> std::proce
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap()
+}
+
+/// ADR 0001, #2248: `c2 list` shows a session whose daemon answers its probe just short of
+/// two seconds, and leaves out, without deleting anything, one that has not answered at two
+/// seconds. The daemon is stopped, so it answers only when the test lets it, and the two
+/// seconds pass only on the CLI's clock, which the test moves.
+#[test]
+fn list_waits_two_seconds_for_a_daemon_and_leaves_out_one_that_has_not_answered() {
+    let layout = Layout::new();
+    let (mut terminal, metadata) = held_session(&layout, "hold");
+    let daemon = metadata.daemon_pid as i32;
+    let id = metadata.session_id.as_str();
+
+    let (listing, _) = list_of_a_stopped_daemon(&layout, daemon);
+    assert_eq!(unsafe { libc::kill(daemon, libc::SIGCONT) }, 0);
+    let table = listed(listing);
+    assert!(table.contains(id), "{table}");
+
+    let (listing, clock) = list_of_a_stopped_daemon(&layout, daemon);
+    clock.set(2_000);
+    assert_eq!(listed(listing), "No climon2 sessions running.\n");
+    assert_eq!(unsafe { libc::kill(daemon, libc::SIGCONT) }, 0);
+    assert_eq!(only_metadata(&layout).session_id, metadata.session_id);
+
+    assert_eq!(kill_session(&layout, id), (0, String::new(), String::new()));
+    terminal.wait_exit().unwrap();
+    layout.clean();
+}
+
+/// Stops the process `daemon` and starts `c2 list`, which has found its probe's deadline
+/// not yet passed 1 ms short of two seconds, on the clock it runs on, and still runs.
+fn list_of_a_stopped_daemon(layout: &Layout, daemon: i32) -> (std::process::Child, StillClock) {
+    assert_eq!(unsafe { libc::kill(daemon, libc::SIGSTOP) }, 0);
+    // The logs say what an earlier list kept, so each has its own.
+    let _ = fs::remove_dir_all(layout.home().join("logs/general"));
+    let clock = layout.cli_clock();
+    let mut listing = layout
+        .process()
+        .env(CLI_CLOCK, clock.file())
+        .arg("list")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    layout.kept(&clock, "session probe", 0);
+    layout.kept(&clock, "session probe", 1_999);
+    assert!(listing.try_wait().unwrap().is_none(), "ended early");
+    (listing, clock)
+}
+
+/// What `listing` printed, once it ended well.
+fn listed(listing: std::process::Child) -> String {
+    let output = listing.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
 }
 
 /// DSC-06 (CLI part): kill selects a detached live session by prefix and succeeds silently,

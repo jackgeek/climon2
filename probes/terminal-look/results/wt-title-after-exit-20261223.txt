@@ -1,0 +1,24 @@
+Title after exit in Windows Terminal 1.25.3551.0, 2026-12-23 (#1471)
+
+Each run opened a new Windows Terminal window with one command line, and a
+script outside it read the window's title every 100 ms for 22 seconds. The
+times are seconds from starting wt.exe. <probe> is
+probes\terminal-look\target\release\probe.exe; <out> is a scratch file.
+
+== cmd:  wt -w new cmd /k "<probe> --out <out> --hold 1500 title"
+  0.7s  cmd - <probe>  --out <out> --hold 1500 title
+  1.0s  c2probe title A
+  2.3s  🔗 climon2 (2)
+  3.9s  🔗 climon2
+ 10.0s  cmd
+ 10.2s  Administrator: cmd
+probe started at 0.7s and ended at 9.9s
+
+== pwsh: wt -w new pwsh -NoProfile -NoExit -Command "& '<probe>' --out '<out>' --hold 1500 title"
+  0.5s  pwsh
+  0.7s  Administrator: pwsh
+  1.3s  c2probe title A
+  2.8s  🔗 climon2 (2)
+  4.4s  🔗 climon2
+ 10.4s  Administrator: pwsh
+probe started at 1.2s and ended at 10.4s
