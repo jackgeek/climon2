@@ -111,10 +111,16 @@ impl Watch {
     fn went_down(&self, relay: &RelayView) -> Option<SessionState> {
         let (_, before) = self.0.iter().find(|(key, _)| *key == relay.relay)?;
         let now = relay.value?;
-        let lost = before.is_none() && !ASKED.contains(&now);
-        let marked = now == SessionState::PairAgain && *before != Some(now);
-        (lost || marked).then_some(now)
+        fell(*before, now).then_some(now)
     }
+}
+
+/// Whether a link whose state was `before`, none for linked, and is `now`
+/// went down by itself or has just been marked `Pair again`.
+fn fell(before: Option<SessionState>, now: SessionState) -> bool {
+    let lost = before.is_none() && !ASKED.contains(&now);
+    let marked = now == SessionState::PairAgain && before != Some(now);
+    lost || marked
 }
 
 impl Stepped {
