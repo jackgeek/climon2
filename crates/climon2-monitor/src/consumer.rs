@@ -55,6 +55,11 @@ pub enum Presence {
     /// its toasts are eligible as under a menu, and its history is not
     /// offered.
     Covered,
+    /// The consumer has not painted the canvas yet, and nothing of its own
+    /// hides it: a browser still draws what it was sent (#1371). As
+    /// [`Self::Covered`], but an acknowledgement that waits for the session
+    /// to be viewed goes on waiting.
+    Undrawn,
     /// The canvas is painted and takes input, but the user's focus is
     /// elsewhere in the consumer. The session is not viewed, its
     /// application has focus-out, its toasts are eligible as under a menu,
@@ -70,7 +75,13 @@ impl Presence {
     /// Whether the canvas is painted: it may take input, and its history
     /// is offered.
     pub(crate) fn painted(self) -> bool {
-        self != Self::Covered
+        self != Self::Covered && self != Self::Undrawn
+    }
+
+    /// Whether something of the consumer's hides the canvas: that ends an
+    /// acknowledgement which waits for the session to be viewed.
+    pub(crate) fn hidden(self) -> bool {
+        self == Self::Covered
     }
 
     /// Whether the user's focus is on the canvas: only then is the session
@@ -85,13 +96,16 @@ impl Presence {
 mod tests {
     use super::Presence::{self, *};
 
-    /// #847: only a covered canvas is unpainted, and only a viewed one has
-    /// the user's focus; a glanced one is painted without it.
+    /// #847, #1371: a covered canvas and one not drawn yet are unpainted,
+    /// and only the first is hidden; only a viewed one has the user's
+    /// focus, and a glanced one is painted without it.
     #[test]
     fn a_glanced_canvas_is_painted_but_not_attended() {
-        let rules = |presence: Presence| (presence.painted(), presence.attended());
-        assert_eq!(rules(Covered), (false, false));
-        assert_eq!(rules(Glanced), (true, false));
-        assert_eq!(rules(Viewed), (true, true));
+        let rules =
+            |presence: Presence| (presence.painted(), presence.attended(), presence.hidden());
+        assert_eq!(rules(Covered), (false, false, true));
+        assert_eq!(rules(Undrawn), (false, false, false));
+        assert_eq!(rules(Glanced), (true, false, false));
+        assert_eq!(rules(Viewed), (true, true, false));
     }
 }

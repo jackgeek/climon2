@@ -53,6 +53,11 @@ test("WTERM-06: a paste of 1 MiB is sent whole, and nothing of one a byte over",
   for (const unit of ["x", "é"]) {
     const text = unit.repeat(MIB / new TextEncoder().encode(unit).length);
     const { pasting: made, sent, said } = pasting();
+    // Whether one can go is asked without sending it, and is said the same.
+    expect(made.takes(text)).toBe(true);
+    expect(said()).toEqual([]);
+    expect(made.takes(`${text}x`)).toBe(false);
+    expect(said()).toEqual(["Paste not sent: it is over the limit of 1 MiB"]);
     made.pastes(seen, `${text}x`);
     expect(sent()).toEqual([]);
     expect(said()).toEqual(["Paste not sent: it is over the limit of 1 MiB"]);
@@ -79,6 +84,8 @@ test("WTERM-06: nothing is typed or pasted while a paste still has to go", () =>
   expect(made.types()).toBe(false);
   expect(said()).toEqual(["Input not sent: a paste is under way"]);
   made.pastes(seen, "more");
+  expect(said()).toEqual(["Paste not sent: another paste is under way"]);
+  expect(made.takes("")).toBe(false);
   expect(said()).toEqual(["Paste not sent: another paste is under way"]);
   expect(sent()).toEqual([]);
   made.acknowledged(ack(3, 0));

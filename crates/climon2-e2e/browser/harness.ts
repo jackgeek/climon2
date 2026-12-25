@@ -1,9 +1,11 @@
 // What a page test gets besides Playwright's own `page`: a web monitor of its
 // own, and the clocks of both, which stand still until the test moves them.
-// Every test ends with the two blanket checks (blanket.ts).
+// Every test ends with the two blanket checks (blanket.ts), and one that
+// fails keeps what its web monitor printed and its connections (kept.ts).
 import { type Page, test as base, expect } from "@playwright/test";
 import { Requests, Used, found } from "./blanket";
 import { Crashes } from "./crashes";
+import { keep } from "./kept";
 import { WebMonitor } from "./web-monitor";
 
 export { expect } from "@playwright/test";
@@ -19,20 +21,32 @@ export const START = Date.UTC(2030, 0, 1, 12);
  */
 export class Clocks {
   private passed = 0;
+  private readonly pages: Page[];
 
   constructor(
-    private readonly page: Page,
+    page: Page,
     private readonly web: WebMonitor,
-  ) {}
+  ) {
+    this.pages = [page];
+  }
+
+  /**
+   * Stops the clock of `page` too, which is of another browser and has
+   * loaded nothing yet, where the others stand, and moves it with them.
+   */
+  async joins(page: Page): Promise<void> {
+    await page.clock.pauseAt(START + this.passed);
+    this.pages.push(page);
+  }
 
   /**
    * Lets `millis` pass on both clocks: first on the web monitor's, then on
-   * the page's. Returns once each has done what was due by then.
+   * each page's. Returns once each has done what was due by then.
    */
   async advance(millis: number): Promise<void> {
     this.passed += millis;
     await this.web.moveClock(this.passed);
-    await this.page.clock.runFor(millis);
+    await Promise.all(this.pages.map((page) => page.clock.runFor(millis)));
   }
 }
 
@@ -49,6 +63,11 @@ interface Fixtures {
    * whole path. None, unless a file's `test.use` says otherwise.
    */
   settings: string[];
+  /**
+   * The public addresses that the web monitor's transport reports. None,
+   * unless a file's `test.extend` says otherwise.
+   */
+  reported: string[];
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -96,10 +115,18 @@ function scenarios(judge: (faults: string[]) => void) {
     ],
     addresses: [[], { option: true }],
     settings: [[], { option: true }],
-    web: async ({ addresses, settings }, use) => {
-      const web = await WebMonitor.start(addresses, settings);
+    reported: [[], { option: true }],
+    web: async ({ addresses, settings, reported, used }, use, info) => {
+      const web = await WebMonitor.start(addresses, settings, reported);
       await use(web);
-      await web.stop();
+      try {
+        // It still runs, unless the blanket checks stopped it.
+        if (info.errors.length > 0) {
+          await keep(web, used, info);
+        }
+      } finally {
+        await web.stop();
+      }
       await web.remove();
     },
     // Every test's clocks are stopped, whether or not it moves them.

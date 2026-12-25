@@ -42,7 +42,7 @@ use support::{
     library::archive,
     remote::{finish, listed, report_state, watched},
     scripted, scripted_with,
-    web::{c2, config, next, pair, paired, quiet, shown_code, terminal, unhurried},
+    web::{announced, c2, config, next, pair, paired, quiet, shown_code, terminal, unhurried},
 };
 
 /// The one frame a browser that is not paired gets: a close with code
@@ -505,6 +505,13 @@ fn wcmd_06_a_c2_of_another_version_revokes_and_stops_nothing() {
     let said = format!("Revoked \"Phone\" (browser ID {}).\n", phone.browser_id());
     assert_eq!(String::from_utf8_lossy(&revoked.stdout), said);
     assert_closed(&mut phone_view, "revoked by another version's command");
+    // The web view that stays is told of it (WTOAST-03).
+    let gone = format!(
+        "Revoked \"Phone\" ({}) at {}, on this machine",
+        phone.browser_id(),
+        phone.origin()
+    );
+    announced(&mut laptop_view, &gone);
     assert!(quiet(&mut laptop_view));
 
     let listed = other_version(&package, &["web", "list"]);

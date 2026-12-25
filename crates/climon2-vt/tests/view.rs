@@ -929,6 +929,30 @@ fn a_history_full_at_its_limit_reports_truncation_once_output_could_push_a_row_o
     assert!(!complete(&model));
 }
 
+/// A row's text as a part of one that goes on in the next row (#1380): a
+/// row that wraps keeps its trailing blanks, but for the last column when a
+/// wide character had no room there, and a row that does not wrap is as its
+/// plain text.
+#[test]
+fn a_row_that_wraps_keeps_its_trailing_blanks_in_running_text() {
+    for (bytes, first) in [
+        ("ab cdef", "ab c"),
+        ("abc def", "abc "),
+        ("a   def", "a   "),
+        ("abc\u{4e2d}", "abc"),
+        ("ab \u{4e2d}", "ab "),
+        ("ab  \r\nd", "ab"),
+        ("ab  ", "ab"),
+    ] {
+        let model = fed(4, 2, bytes);
+        let view = model.view();
+        let Screen::Normal { rows, .. } = view.screen() else {
+            panic!("the normal screen is active");
+        };
+        assert_eq!(rows.get(0).unwrap().running_text(), first, "{bytes:?}");
+    }
+}
+
 /// Each row's plain text and whether it wraps (#1318): the text printed on
 /// a row that goes on past its last column wraps onto the next row; a line
 /// ended by CR LF does not wrap, nor does one whose last column is filled

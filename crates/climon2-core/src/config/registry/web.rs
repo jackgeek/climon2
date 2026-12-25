@@ -81,7 +81,7 @@ pub(super) const WEB: [Setting; 11] = [
         "web.notifications.hold_seconds",
         HOLD_SECONDS,
         15,
-        "Seconds a notification waits while a web view of its browser is focused.",
+        "Seconds a notification waits while a web view is focused in any browser.",
     )
     .to(WEB_MONITOR),
     Setting::new(

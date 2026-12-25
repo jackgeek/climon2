@@ -7,8 +7,8 @@ import type { Selection, Show } from "../src/messages";
 import { Showing } from "../src/showing";
 import { KEYS, POINTER } from "../src/typed";
 
-/** A web view's session, what it sent, and its screen. */
-function view() {
+/** A web view's session, what it sent, and its screen, which still has the picture of a lost connection when it is `stale`, and is too `small` for a session or not. */
+function view(stale?: boolean, small?: boolean) {
   const sent: unknown[] = [];
   const asked: string[] = [];
   const waiting: (() => void)[] = [];
@@ -22,6 +22,13 @@ function view() {
       waiting.push(drawn);
     },
     blank: () => asked.push("blank"),
+    freeze(frozen: boolean) {
+      if (frozen !== screen.frozen) {
+        screen.frozen = frozen;
+        asked.push(frozen ? "freeze" : "thaw");
+      }
+    },
+    frozen: stale ?? false,
   };
   /** Whether a paste is under way, and what was pasted. */
   const pasting = {
@@ -33,6 +40,8 @@ function view() {
     (message) => sent.push(typeof message === "string" ? JSON.parse(message) : [...message]),
     screen,
     pasting,
+    stale,
+    small,
   );
   return {
     showing,
@@ -127,7 +136,7 @@ test("a picture that is no longer the live session's is gone, and takes no input
     selection("b"),
     selection(null, "none"),
     selection("a", "placeholder"),
-    selection("a", "history"),
+    selection("a", "empty"),
     selection("a", "too_large"),
   ];
   for (const other of others) {
@@ -195,6 +204,30 @@ test("a paste is for the picture that is seen, and none where no session is", ()
   expect(sent()).toEqual([]);
 });
 
+test("WLOSS-04: a session is driven while its live picture is on the screen, and at no other time", () => {
+  for (const stale of [false, true]) {
+    const { showing, does } = view(stale);
+    expect(showing.drives).toBe(false);
+    showing.told(selection("a"));
+    showing.told(show(1));
+    expect(showing.drives).toBe(false);
+    does();
+    expect(showing.drives).toBe(true);
+    // Another size of it is still to be drawn.
+    showing.told(show(2));
+    expect(showing.drives).toBe(true);
+    does();
+    for (const next of [selection("a", "placeholder"), selection("a", "history"), selection("b"), selection(null, "none")]) {
+      const other = view(stale);
+      other.showing.told(selection("a"));
+      other.showing.told(show(1));
+      other.does();
+      other.showing.told(next);
+      expect(other.showing.drives).toBe(false);
+    }
+  }
+});
+
 test("WTERM-06: what is typed in the middle of a paste goes nowhere", () => {
   const { showing, pasting, sent, does } = view();
   showing.told(selection("a"));
@@ -205,6 +238,161 @@ test("WTERM-06: what is typed in the middle of a paste goes nowhere", () => {
   showing.typed(KEYS, input);
   expect(sent()).toEqual([]);
   pasting.under = false;
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
+});
+
+test("the picture of a session stays as its history, on which nothing is typed", () => {
+  const { showing, sent, asked, does } = view();
+  showing.told(selection("a"));
+  showing.told(show(1));
+  does();
+  showing.typed(KEYS, input);
+  sent();
+  asked();
+  showing.told(selection("a", "history"));
+  // It stays when the words over it change.
+  showing.told(selection("a", "history"));
+  expect(asked()).toEqual(["freeze"]);
+  // What still comes of it is drawn.
+  showing.bytes(new Uint8Array(3));
+  does();
+  expect(asked()).toEqual(["draw 3"]);
+  expect(sent()).toEqual([ack(1, 3)]);
+  showing.typed(KEYS, input);
+  showing.typed(POINTER, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+});
+
+test("history that is shown anew takes no input either", () => {
+  const { showing, sent, asked, does } = view();
+  showing.told(selection("a", "history"));
+  showing.told(show(1));
+  does();
+  expect(asked()).toEqual(["freeze", "begin 80x24"]);
+  expect(sent()).toEqual([ack(1, 0)]);
+  showing.typed(KEYS, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+});
+
+test("history goes once its session is live again, is shown elsewhere, or another is selected", () => {
+  for (const next of [
+    selection("a"),
+    selection("a", "placeholder"),
+    selection("a", "empty"),
+    selection("a", "too_large"),
+    selection("b", "history"),
+    selection(null, "none"),
+  ]) {
+    for (const first of ["live", "history"] as const) {
+      const { showing, sent, asked, does } = view();
+      showing.told(selection("a", first));
+      showing.told(show(1));
+      showing.told(selection("a", "history"));
+      does();
+      asked();
+      sent();
+      showing.told(next);
+      expect(asked()).toEqual(next.view === "history" ? ["blank"] : ["thaw", "blank"]);
+      showing.typed(KEYS, input);
+      expect(sent()).toEqual([]);
+      // The live session that is shown then takes input again.
+      showing.told(selection("a"));
+      showing.told(show(2));
+      does();
+      sent();
+      showing.typed(KEYS, input);
+      expect(sent()).toEqual([[0, 0, 0, 2, 0, 0x61]]);
+    }
+  }
+});
+
+test("wloss_03: after a lost connection the terminal takes input again with the first picture of the new one", () => {
+  const { showing, sent, asked, does } = view(true);
+  showing.told(selection(null, "none"));
+  showing.told(selection("a"));
+  showing.told(show(1));
+  expect(asked()).toEqual(["begin 80x24"]);
+  showing.typed(KEYS, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+  does();
+  expect(asked()).toEqual(["thaw"]);
+  expect(sent()).toEqual([ack(1, 0)]);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
+  // From then on it is as with any connection.
+  showing.told(selection("b"));
+  showing.told(show(2, "b"));
+  expect(asked()).toEqual(["blank", "begin 80x24"]);
+});
+
+test("wloss_03: a new connection that shows history leaves the terminal without input", () => {
+  const { showing, asked, does } = view(true);
+  showing.told(selection("a", "history"));
+  showing.told(show(1));
+  does();
+  expect(asked()).toEqual(["begin 80x24"]);
+});
+
+test("WTERM-09: with too little room nothing typed, pasted or done with the mouse is sent, and the picture stays", () => {
+  const { showing, sent, asked, does } = view();
+  showing.told(selection("a"));
+  showing.told(show(1));
+  does();
+  sent();
+  asked();
+  showing.fits(false);
+  expect(asked()).toEqual(["freeze"]);
+  expect(showing.drives).toBe(false);
+  showing.typed(KEYS, input);
+  showing.typed(POINTER, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+  // What comes of the session is drawn, and nothing that comes thaws it.
+  showing.bytes(new Uint8Array(3));
+  does();
+  showing.told({ ...selection("a"), control: "restoring" });
+  showing.told(show(2));
+  does();
+  expect(asked()).toEqual(["draw 3", "begin 80x24"]);
+  expect(sent()).toEqual([ack(1, 3), ack(2, 0)]);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([]);
+  showing.fits(true);
+  expect(asked()).toEqual(["thaw"]);
+  expect(showing.drives).toBe(true);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([[0, 0, 0, 2, 0, 0x61]]);
+});
+
+test("WTERM-09: room alone does not have history or a stale picture take input", () => {
+  const { showing, asked, does } = view();
+  showing.told(selection("a", "history"));
+  showing.told(show(1));
+  does();
+  asked();
+  showing.fits(false);
+  showing.fits(true);
+  expect(asked()).toEqual([]);
+  expect(showing.drives).toBe(false);
+  const stale = view(true);
+  stale.showing.fits(true);
+  expect(stale.asked()).toEqual([]);
+});
+
+test("WTERM-09: a connection that begins with too little room takes no input until there is some", () => {
+  const { showing, sent, asked, does } = view(false, true);
+  showing.told(selection("a"));
+  showing.told(show(1));
+  does();
+  expect(asked()).toEqual(["freeze", "begin 80x24"]);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([ack(1, 0)]);
+  showing.fits(true);
+  expect(asked()).toEqual(["thaw"]);
   showing.typed(KEYS, input);
   expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
 });

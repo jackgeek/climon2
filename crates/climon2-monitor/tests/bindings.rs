@@ -9,7 +9,7 @@ use climon2_core::{
     layout::{HomeLayout, KEYBINDINGS},
 };
 use climon2_monitor::command::{
-    Bindings, Command, Group, Key, Mark, Refusal, Source, Taken, marks,
+    Bindings, Command, Group, Key, KeyMode, Mark, Refusal, Resolved, Source, Taken, marks,
 };
 use climon2_monitor::saved::{self, Opened};
 use climon2_platform::patience::Patience;
@@ -91,7 +91,7 @@ fn saved_entries_replace_the_defaults() {
     assert_eq!(problem, None);
     assert_eq!(
         shown(&bindings, "palette"),
-        keys(&["Ctrl+P", "P"], Source::Default)
+        keys(&["Ctrl+P"], Source::Default)
     );
     assert!(!home.layout.keybindings().exists());
     home.write(
@@ -106,7 +106,7 @@ fn saved_entries_replace_the_defaults() {
     );
     assert_eq!(
         shown(&bindings, "sessions.large"),
-        keys(&["G"], Source::Default)
+        keys(&[], Source::Default)
     );
     assert_eq!(shown(&bindings, "session.delete"), keys(&[], Source::Saved));
     assert_eq!(
@@ -126,6 +126,50 @@ fn saved_entries_replace_the_defaults() {
         "saved",
         "the key bindings screen's source column"
     );
+}
+
+/// SET-04 and SET-08 (#1498, ADR 0022): a file saved while commands had a
+/// second default key means what it meant: each entry's command has
+/// exactly the keys the file gives it, a former default included, and no
+/// other command has them; a command the file leaves out has the default
+/// keys of this release, less a key the file gives another command. Loading
+/// says nothing and leaves the file as it was.
+#[test]
+fn set08_a_file_saved_before_the_defaults_changed_keeps_its_meaning() {
+    let home = home();
+    let text = "version = 1\n\n[bindings]\npalette = [\"Ctrl+P\", \"P\"]\n\
+                \"attention.jump\" = [\"J\", \"Ctrl+E\"]\n\"keys.list\" = [\"?\"]\n\
+                \"links.open\" = []\n\"session.note\" = [\"N\", \"D\"]\n";
+    home.write(text);
+    let bindings = home.load();
+    for (id, expected) in [
+        ("palette", &["Ctrl+P", "P"][..]),
+        ("attention.jump", &["J", "Ctrl+E"]),
+        ("keys.list", &["?"]),
+        ("links.open", &[]),
+        ("session.note", &["N", "D"]),
+    ] {
+        assert_eq!(shown(&bindings, id), keys(expected, Source::Saved), "{id}");
+        for typed in expected {
+            let modified = typed.starts_with("Ctrl+");
+            let resolved = bindings
+                .keymap()
+                .resolve(KeyMode::Direct, !modified, key(typed));
+            assert_eq!(resolved, Resolved::Run(command(id)), "{typed}");
+        }
+    }
+    for (id, expected) in [
+        ("session.rename", &["Ctrl+R"][..]),
+        ("drawers.toggle", &["Ctrl+O"]),
+        ("session.annotations", &[]),
+    ] {
+        assert_eq!(
+            shown(&bindings, id),
+            keys(expected, Source::Default),
+            "{id}"
+        );
+    }
+    assert_eq!(home.text(), text);
 }
 
 /// SET-08: each bad entry falls back, its command keeping its default
@@ -161,6 +205,19 @@ fn set08_bad_entries_fall_back_with_one_notice() {
              using defaults for session.take_control",
         ),
         (
+            "\"exit\" = [\"Q\", \"tab\"]",
+            "exit: Tab cannot be bound: Tab moves between areas; using defaults for exit",
+        ),
+        (
+            "\"exit\" = \"Shift+Tab\"",
+            "exit: Shift+Tab cannot be bound: Shift+Tab moves between areas; \
+             using defaults for exit",
+        ),
+        (
+            "\"focus.next\" = \"Ctrl+N\"",
+            "focus.next: its key is fixed; using defaults for focus.next",
+        ),
+        (
             "\"exit\" = [\"Ctrl+O\"]\n\"palette\" = [\"ctrl+o\"]",
             "exit and palette both use Ctrl+O; using defaults for exit and palette",
         ),
@@ -179,28 +236,25 @@ fn set08_bad_entries_fall_back_with_one_notice() {
         );
         assert_eq!(
             shown(&bindings, "palette"),
-            keys(&["Ctrl+P", "P"], Source::Default)
+            keys(&["Ctrl+P"], Source::Default)
         );
         assert_eq!(
             shown(&bindings, "session.take_control"),
             keys(&["T"], Source::Default)
         );
     }
-    // The links dialog's D and the prefix command D act in different
+    // The links dialog's X and the prefix command X act in different
     // places, so two entries may share them.
     home.write(
-        "version = 1\n[bindings]\n\"links.disconnect\" = [\"D\"]\n\"session.note\" = [\"d\"]\n",
+        "version = 1\n[bindings]\n\"links.disconnect\" = [\"X\"]\n\"session.note\" = [\"x\"]\n",
     );
     let (bindings, notice) = home.load_with("Ctrl+]");
     assert_eq!(notice, None);
     assert_eq!(
         shown(&bindings, "session.note"),
-        keys(&["D"], Source::Saved)
+        keys(&["X"], Source::Saved)
     );
-    assert_eq!(
-        shown(&bindings, "session.annotations"),
-        keys(&[], Source::Default)
-    );
+    assert_eq!(shown(&bindings, "exit"), keys(&[], Source::Default));
     home.write("version = 1\n[bindings]\n\"exit\" = [\"Ctrl+B\", \"Q\"]\n");
     let (bindings, notice) = home.load_with("Ctrl+B");
     assert_eq!(notice, None);
@@ -285,10 +339,10 @@ fn key_08_changes_are_saved_and_survive_a_restart() {
          \"clipboard.copy\" = [\"Ctrl+Y\"]\n\"some.later\" = [\"Q\"]\n",
     );
     let mut bindings = home.load();
-    bindings.remove(command("palette")).unwrap();
+    bindings.remove(command("sessions.next")).unwrap();
     assert_eq!(
-        shown(&bindings, "palette"),
-        keys(&["Ctrl+P"], Source::Saved)
+        shown(&bindings, "sessions.next"),
+        keys(&["Alt+Down"], Source::Saved)
     );
     bindings.reset(command("clipboard.copy")).unwrap();
     assert_eq!(
@@ -298,17 +352,17 @@ fn key_08_changes_are_saved_and_survive_a_restart() {
     assert_eq!(
         home.text(),
         "# mine\nversion = 1\nlater = \"kept\"\n\n[bindings]\n# copy\n\"some.later\" = [\"Q\"]\n\
-         palette = [\"Ctrl+P\"]\n"
+         \"sessions.next\" = [\"Alt+Down\"]\n"
     );
     let restarted = home.load();
     assert_eq!(
-        shown(&restarted, "palette"),
-        keys(&["Ctrl+P"], Source::Saved)
+        shown(&restarted, "sessions.next"),
+        keys(&["Alt+Down"], Source::Saved)
     );
     bindings.reset_all().unwrap();
     assert_eq!(
-        shown(&bindings, "palette"),
-        keys(&["Ctrl+P", "P"], Source::Default)
+        shown(&bindings, "sessions.next"),
+        keys(&["Alt+Down", "Down"], Source::Default)
     );
     assert_eq!(
         home.text(),
@@ -434,6 +488,16 @@ fn key_09_captured_keys_are_refused_with_their_reasons_or_noted() {
         take.unwrap_err().to_string(),
         "Set client.take_control_key instead"
     );
+    for (shift, why) in [
+        (false, "Tab moves between areas"),
+        (true, "Shift+Tab moves between areas"),
+    ] {
+        assert_eq!(refused(decoded(Code::Tab, false, false, shift)), why);
+    }
+    assert_eq!(
+        refused(decoded(Code::Tab, true, false, false)),
+        "The monitor cannot bind this key"
+    );
     let noted = |text: &str, enhanced: bool| {
         bindings
             .check(exit, Some(key(text)), enhanced)
@@ -451,6 +515,47 @@ fn key_09_captured_keys_are_refused_with_their_reasons_or_noted() {
     assert_eq!(noted("Shift+Q", false), Vec::<String>::new());
     let shifted = bindings.check(exit, Some(key("Shift+Q")), false).unwrap();
     assert_eq!(shifted.key.to_string(), "Shift+Q");
+}
+
+/// KEY-14, KEY-09 and SET-03 (Library, #1499): the focus commands' keys are
+/// fixed: no key is captured for them, none is removed, and a saved entry
+/// for one is ignored, takes its key from no other command and stays in the
+/// file until a reset. An entry that binds `Tab` is ignored alone: the other
+/// entries mean what they say.
+#[test]
+fn key_14_the_focus_commands_keys_are_fixed() {
+    let home = home();
+    let mut bindings = home.load();
+    let fixed = [("focus.next", "Tab"), ("focus.previous", "Shift+Tab")];
+    for (id, shown_key) in fixed {
+        let refused = bindings.check(command(id), Some(key("Q")), false);
+        assert_eq!(refused, Err(Refusal::FIXED));
+        assert_eq!(refused.unwrap_err().to_string(), "Its key is fixed");
+        bindings.remove(command(id)).unwrap();
+        bindings.reset(command(id)).unwrap();
+        assert_eq!(shown(&bindings, id), keys(&[shown_key], Source::Fixed));
+    }
+    assert_eq!(Source::Fixed.name(), "fixed");
+    assert!(!home.layout.keybindings().exists(), "nothing to save");
+    let text = "version = 1\n\n[bindings]\n\"focus.next\" = [\"Ctrl+O\"]\n\
+                exit = [\"Q\", \"Tab\"]\n\"palette\" = [\"Ctrl+G\"]\n";
+    home.write(text);
+    let (mut bindings, problem) = home.load_with("Ctrl+]");
+    let said = "Saved key bindings: focus.next: its key is fixed; using defaults for focus.next";
+    assert_eq!(problem.as_deref(), Some(said));
+    for (id, expected) in [
+        ("focus.next", keys(&["Tab"], Source::Fixed)),
+        ("drawers.toggle", keys(&["Ctrl+O"], Source::Default)),
+        ("exit", keys(&["X"], Source::Default)),
+        ("palette", keys(&["Ctrl+G"], Source::Saved)),
+        ("sessions.large", keys(&[], Source::Default)),
+    ] {
+        assert_eq!(shown(&bindings, id), expected, "{id}");
+    }
+    assert_eq!(home.text(), text);
+    bindings.reset(command("focus.next")).unwrap();
+    let reset = text.replace("\"focus.next\" = [\"Ctrl+O\"]\n", "");
+    assert_eq!(home.text(), reset);
 }
 
 /// WKEY-03 (Library supplement, #1320): a key a web view names in the
@@ -475,6 +580,9 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
     assert_eq!(refused("Ctrl+C"), "Ctrl+C is interrupt");
     assert_eq!(refused("Ctrl+Alt+T"), "Ctrl+Alt is AltGr on Windows");
     assert_eq!(refused("Ctrl+]"), "This is the prefix");
+    assert_eq!(refused("Tab"), "Tab moves between areas");
+    assert_eq!(refused("Shift+Tab"), "Shift+Tab moves between areas");
+    assert_eq!(refused("Ctrl+I"), "Ctrl+I is Tab");
     let take = bindings.check_named(command("session.take_control"), "U", true);
     assert_eq!(take, Err(Refusal::TakeControl));
     let taken = bindings.check_named(exit, "Ctrl+S", true).unwrap();
@@ -531,29 +639,76 @@ fn key_08_keys_that_may_not_work_everywhere_are_marked() {
     );
 }
 
-/// KEY-08: the screen lists every command under its group, the relay
-/// commands under `Links dialog`.
+/// KEY-08 (#1501): the commands fall into six groups, in the order the key
+/// bindings screen lists them.
 #[test]
-fn key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog() {
-    let names: Vec<&str> = Group::ALL.iter().map(|group| group.name()).collect();
-    assert_eq!(
-        names,
-        ["General", "Sessions", "Annotations", "Links dialog"]
-    );
-    for (id, group) in [
-        ("palette", Group::General),
-        ("links.open", Group::General),
-        ("exit", Group::General),
-        ("sessions.next", Group::Sessions),
-        ("session.take_control", Group::Sessions),
-        ("session.send_key", Group::Sessions),
-        ("session.note", Group::Annotations),
-        ("session.revert_field", Group::Annotations),
-        ("links.pair", Group::LinksDialog),
-        ("links.forget", Group::LinksDialog),
-    ] {
-        assert_eq!(command(id).group(), group, "{id}");
-    }
+fn key_08_the_commands_fall_into_six_groups() {
+    let grouped = Group::ALL.map(|group| {
+        let within = Command::all().filter(|each| each.group() == group);
+        (group.name(), within.map(Command::id).collect::<Vec<_>>())
+    });
+    let expected: [(&str, &[&str]); 6] = [
+        (
+            "Monitor",
+            &[
+                "palette",
+                "mode.direct",
+                "mode.prefixed",
+                "keys.list",
+                "exit",
+            ],
+        ),
+        (
+            "Sessions",
+            &[
+                "sessions.focus",
+                "sessions.large",
+                "sessions.collapse",
+                "sessions.next",
+                "sessions.previous",
+                "attention.jump",
+            ],
+        ),
+        (
+            "Session",
+            &[
+                "clipboard.copy",
+                "selection.copy",
+                "session.snapshot",
+                "session.take_control",
+                "session.delete",
+                "session.annotations",
+                "session.rename",
+                "session.colour",
+                "session.note",
+                "session.revert_field",
+                "session.send_prefix",
+                "session.send_key",
+            ],
+        ),
+        (
+            "Screen",
+            &[
+                "drawers.toggle",
+                "focus.next",
+                "focus.previous",
+                "chrome.toggle",
+                "bell.toggle",
+            ],
+        ),
+        ("Links", &["links.open"]),
+        (
+            "Links dialog",
+            &[
+                "links.pair",
+                "links.edit",
+                "links.disconnect",
+                "links.reconnect",
+                "links.forget",
+            ],
+        ),
+    ];
+    assert_eq!(grouped, expected.map(|(name, ids)| (name, ids.to_vec())));
 }
 
 /// A later release's file: a higher version, fields and a table this
@@ -610,8 +765,8 @@ fn set07_a_later_releases_file_survives_a_write_byte_for_byte() {
             ],
         ),
         (
-            |bindings| bindings.remove(command("palette")),
-            [EXIT, COPY, "palette = [\"Ctrl+P\"]\n"],
+            |bindings| bindings.remove(command("sessions.next")),
+            [EXIT, COPY, "\"sessions.next\" = [\"Alt+Down\"]\n"],
         ),
         (
             |bindings| bindings.reset(command("clipboard.copy")),
@@ -810,8 +965,11 @@ fn set08_a_file_a_save_cannot_read_is_not_replaced() {
     drop(unreadable);
     assert_eq!(home.text(), theirs);
     assert_eq!(beside(&home), Vec::<String>::new());
-    bindings.remove(command("palette")).unwrap();
-    assert_eq!(home.text(), format!("{theirs}palette = [\"Ctrl+P\"]\n"));
+    bindings.remove(command("sessions.next")).unwrap();
+    assert_eq!(
+        home.text(),
+        format!("{theirs}\"sessions.next\" = [\"Alt+Down\"]\n")
+    );
 }
 
 /// SET-07: a file whose `bindings` or entry is not written as the monitor

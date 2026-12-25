@@ -1,0 +1,135 @@
+/* The toast (resolutions #241, #1137 and #1139). The script gives it its
+   place and its width: what it lies over is in placing.ts and toast-box.ts.
+   It comes and goes without moving. */
+#toast {
+  display: flex;
+  position: fixed;
+  z-index: 3;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1.5px solid var(--kind);
+  border-radius: 8px;
+  background: #14161b;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 67%);
+  --kind: #8d94a3;
+}
+
+/* What was begun beside it, such as a selection in the session, is not its. */
+#toast.passed {
+  pointer-events: none;
+}
+
+#toast[data-kind="attention"] {
+  --kind: #e5c07b;
+}
+
+#toast[data-kind="failed"] {
+  --kind: #e06c75;
+}
+
+#toast[data-kind="succeeded"] {
+  --kind: #98c379;
+}
+
+#toast[data-kind="copy"] {
+  --kind: #56b6c2;
+}
+
+#toast[data-kind="hint"] {
+  --kind: #c678dd;
+}
+
+/* A change to who can get in. No other kind has this colour, and no text
+   of a toast can give it one. */
+#toast[data-kind="announcement"] {
+  --kind: #61afef;
+}
+
+#view #toast button {
+  border-radius: 0;
+}
+
+#view #toast-go {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 4px 9px 12px;
+  text-align: start;
+}
+
+/* One line each, cut where there is no room for more. */
+#toast-line {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+#toast bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An announcement is read whole: its words wrap, and none is cut. */
+#toast[data-kind="announcement"] bdi {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+#toast :is(bdi, #toast-dot):empty {
+  display: none;
+}
+
+#toast-name {
+  flex-shrink: 0;
+  max-width: 50%;
+  font-weight: 600;
+}
+
+#toast-rest {
+  min-width: 0;
+}
+
+#toast-detail {
+  color: #a9aebb;
+  font-size: 12px;
+}
+
+#view #toast-dismiss {
+  width: 36px;
+}
+
+.phone #toast-line {
+  justify-content: center;
+}
+
+.phone #toast-detail {
+  text-align: center;
+}
+
+.phone #toast-go {
+  min-height: 44px;
+}
+
+#view.phone #toast-dismiss {
+  width: 44px;
+}
+
+/* For a screen reader alone. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The connection is lost, and what the toast says may be past. */
+#view.stale #toast {
+  opacity: 0.6;
+}
