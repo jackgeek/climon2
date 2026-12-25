@@ -338,8 +338,7 @@ fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
     let relay = TestRelay::answering(Streams::Withhold);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, std::slice::from_ref(&stored));
-    let config = "monitor.limits.deadlines.shutdown_ms = 1500";
-    let mut monitor = started_with(&root, config);
+    let mut monitor = started(&root);
     let served = relay.serve(own.public());
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
@@ -352,14 +351,13 @@ fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
 }
 
 /// A monitor holding one session of a relay that never answers Close
-/// stream, so an exit that judges the session fails; the relay, and the
-/// link it serves.
+/// stream, so an exit that waits for the session never ends; the relay,
+/// and the link it serves.
 fn holding_one(root: &std::path::Path) -> (Monitor, TestRelay, Served) {
     let relay = TestRelay::answering(Streams::Withhold);
     let (stored, own) = record(&relay, "buildbox");
     remember(root, std::slice::from_ref(&stored));
-    let config = "monitor.limits.deadlines.shutdown_ms = 1500";
-    let mut monitor = started_with(root, config);
+    let mut monitor = started(root);
     let served = relay.serve(own.public());
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Running|buildbox|remote-title"]);

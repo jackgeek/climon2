@@ -3495,7 +3495,10 @@ mod tests {
     };
 
     /// A supervisor over `load` in its own climon2 home, logging to that
-    /// home's monitor log; it schedules retries but never starts one.
+    /// home's monitor log; it schedules retries but never starts one. Its
+    /// shutdown's deadline runs on a clock that stands still, so it never
+    /// passes, however slowly the machine runs (#2238); a test of the
+    /// deadline moves a clock of its own ([`on_deadlines`]).
     fn supervisor(starts: u32, shutdown_ms: u64, load: Load) -> Supervised {
         let limits = climon2_core::config::Limits::default().library();
         limited(starts, shutdown_ms, load, limits)
@@ -3541,6 +3544,45 @@ mod tests {
         configured(starts, 20_000, load, (limits, NEVER), first, adjust)
     }
 
+    /// [`supervisor`], its shutdown's deadline and its rounds' bounds on
+    /// `deadlines`.
+    fn on_deadlines(
+        starts: u32,
+        shutdown_ms: u64,
+        load: Load,
+        deadlines: &Arc<impl crate::Clock + Send + Sync + 'static>,
+    ) -> Supervised {
+        let deadlines = Arc::clone(deadlines);
+        let limits = climon2_core::config::Limits::default().library();
+        let first = Identifiers::default();
+        configured(
+            starts,
+            shutdown_ms,
+            load,
+            (limits, NEVER),
+            first,
+            |context| {
+                context.deadlines = deadlines;
+            },
+        )
+    }
+
+    /// Shuts `supervisor` down, waits until it waits for `left` alone, and
+    /// then for what it proved once `bound`, its deadline on `clock`, has
+    /// passed: whatever else ends has ended first.
+    fn stopped_without(
+        supervisor: &mut Supervisor,
+        clock: &Still,
+        left: &[SessionAt],
+        bound: Duration,
+    ) -> shutdown::Report {
+        supervisor.shut_down();
+        crate::give_up::wait_for("only what stalls to be waited for", || {
+            (supervisor.waiting()? == left).then_some(())
+        });
+        waited_out(supervisor, clock, bound)
+    }
+
     /// A supervisor with one start slot, `shutdown_ms` to shut down in and
     /// the instance limits `limits`, whose shutdown deadline runs on
     /// `clock`.
@@ -3570,7 +3612,19 @@ mod tests {
         supervisor.rounds_pass(2);
         assert!(supervisor.report().is_none(), "it ended before {bound:?}");
         clock.advance(Duration::from_millis(2));
-        crate::give_up::wait_for("the supervisor to finish", || supervisor.report())
+        finished(supervisor)
+    }
+
+    /// What `supervisor`'s shutdown proved, waited for: one that hangs is
+    /// given up on with whom it last waited for.
+    fn finished(supervisor: &mut Supervisor) -> shutdown::Report {
+        let report = crate::give_up::poll_for(|| supervisor.report());
+        report.unwrap_or_else(|| {
+            panic!(
+                "gave up on a shutdown that waits for {:?}",
+                supervisor.waiting()
+            )
+        })
     }
 
     /// [`starting_at`], its context changed by `adjust`.
@@ -3629,7 +3683,7 @@ mod tests {
             relays: Relays::default(),
             links: crate::remote::Links::new(Amount::default()),
             clock: Arc::new(crate::System),
-            deadlines: Arc::new(shutdown::Shutdown),
+            deadlines: Still::new(),
         }
     }
 
@@ -3709,7 +3763,7 @@ mod tests {
         /// Shuts down and waits for what that proved.
         fn stop(&mut self) -> shutdown::Report {
             self.shut_down();
-            crate::give_up::wait_for("the supervisor to finish", || self.report())
+            finished(self)
         }
     }
 
@@ -4043,7 +4097,8 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(1, 200, fake_library());
+        let ticking = Arc::new(Ticking::new(FLOOD_STEP));
+        let mut supervised = on_deadlines(1, 200, fake_library(), &ticking);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&flooding, "2026-11-13T10:00:00.000Z"));
         assert_eq!(
@@ -4085,7 +4140,8 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(1, 200, fake_library());
+        let ticking = Arc::new(Ticking::new(FLOOD_STEP));
+        let mut supervised = on_deadlines(1, 200, fake_library(), &ticking);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&flooding, "2026-11-13T10:00:00.000Z"));
         assert_eq!(
@@ -4141,14 +4197,19 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(2, 1_000, fake_library());
+        let ticking = Arc::new(Ticking::new(FLOOD_STEP));
+        let mut supervised = on_deadlines(2, HOUR_MS, fake_library(), &ticking);
         let _let_go = LetGo(vec![guid(&flooding)]);
         let supervisor = &mut supervised.supervisor;
         for id in [&flooding, &healthy] {
             supervisor.start_client(metadata(id, "2026-11-13T10:00:00.000Z"));
         }
         all_opened(supervisor, &[flooding.clone(), healthy.clone()]);
-        let report = supervisor.stop();
+        supervisor.shut_down();
+        // Only once the healthy one has ended does the deadline pass.
+        until(|world| world.seen.contains(&(guid(&healthy), Seen::OwnerExited)));
+        ticking.advance(Duration::from_millis(HOUR_MS));
+        let report = finished(supervisor);
         let [(first, flooded), (second, ended)] = &report.instances[..] else {
             panic!("{report:?}");
         };
@@ -4192,14 +4253,8 @@ mod tests {
         // Each reading of the shutdown's clock, which bounds a round's
         // drains, moves it on by a step: a round's drains end after about
         // a tick's worth of steps, however slowly the machine runs them.
-        let step = Duration::from_micros(100);
-        let ticking = Arc::new(Ticking::new(step));
-        let first = Identifiers::default();
-        let limits = climon2_core::config::Limits::default().library();
-        let retry = (limits, NEVER);
-        let mut supervised = configured(49, 10_000, fake_library(), retry, first, |context| {
-            context.deadlines = ticking;
-        });
+        let ticking = Arc::new(Ticking::new(FLOOD_STEP));
+        let mut supervised = on_deadlines(49, HOUR_MS, fake_library(), &ticking);
         let all: Vec<_> = flooding.iter().chain([&idle]).cloned().collect();
         let let_go = LetGo(all.iter().map(guid).collect());
         let supervisor = &mut supervised.supervisor;
@@ -4224,7 +4279,7 @@ mod tests {
         // Every instance once a round, and the floods no further than the
         // round's bound, a tick of steps on; a tick for each flood would
         // be 48 ticks of them.
-        let ticks = usize::try_from(TICK.as_micros() / step.as_micros()).unwrap();
+        let ticks = usize::try_from(TICK.as_micros() / FLOOD_STEP.as_micros()).unwrap();
         let drained = floods_after - floods_before;
         assert!(
             drained <= (rounds + 1) * (all.len() + 2 * ticks),
@@ -4278,7 +4333,8 @@ mod tests {
                 },
             );
         }
-        let mut supervised = supervisor(3, 200, fake_library());
+        let ticking = Arc::new(Ticking::new(FLOOD_STEP));
+        let mut supervised = on_deadlines(3, 200, fake_library(), &ticking);
         let _let_go = LetGo(vec![guid(&flooding), guid(&busy)]);
         let supervisor = &mut supervised.supervisor;
         let all = [flooding.clone(), busy.clone(), idle.clone()];
@@ -4304,7 +4360,8 @@ mod tests {
     /// wakes every round.
     #[test]
     fn only_a_raised_descriptor_wakes_a_round() {
-        let mut supervised = supervisor(1, 20_000, fake_library());
+        let ticking = Arc::new(Ticking::new(FLOOD_STEP));
+        let mut supervised = on_deadlines(1, HOUR_MS, fake_library(), &ticking);
         let supervisor = &mut supervised.supervisor;
         supervisor.rounds_pass(3);
         assert_eq!(supervisor.woken(), 0, "no instance, nothing to wake it");
@@ -4371,7 +4428,8 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(2, 1_000, fake_library());
+        let clock = Still::new();
+        let mut supervised = on_deadlines(2, 1_000, fake_library(), &clock);
         let _let_go = LetGo(vec![sibling_id, late_id]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&sibling, "2026-11-13T10:00:00.000Z"));
@@ -4381,7 +4439,12 @@ mod tests {
         );
         supervisor.start_client(metadata(&late, "2026-11-13T10:00:00.000Z"));
         until(|world| world.seen.contains(&(late_id, Seen::Created)));
-        let report = supervisor.stop();
+        let report = stopped_without(
+            supervisor,
+            &clock,
+            std::slice::from_ref(&sibling),
+            Duration::from_secs(1),
+        );
         let asks = world().first_asks.clone();
         assert_eq!(
             asks[&late_id].get(&sibling_id),
@@ -4444,7 +4507,8 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(6, 1_000, fake_library());
+        let clock = Still::new();
+        let mut supervised = on_deadlines(6, 1_000, fake_library(), &clock);
         let supervisor = &mut supervised.supervisor;
         let all = [&passive, &partial, &lost, &unclean, &stalled, &unreleased];
         for (index, id) in all.iter().enumerate() {
@@ -4462,7 +4526,12 @@ mod tests {
         });
         assert!(!opened.contains_key(&partial), "{opened:?}");
         until(|world| world.looked_up.contains(&guid(&partial)));
-        let report = supervisor.stop();
+        let report = stopped_without(
+            supervisor,
+            &clock,
+            std::slice::from_ref(&stalled),
+            Duration::from_secs(1),
+        );
         let confirmed = Departed {
             failed: None,
             leave: Leave::Confirmed,
@@ -4559,14 +4628,15 @@ mod tests {
             Ok(FAKE_LIBRARY)
         });
         let id = session(49, 1);
+        let clock = Still::new();
         let Supervised {
             mut supervisor,
             directory: _home,
             ..
-        } = supervisor(1, 200, stalls);
+        } = on_deadlines(1, 200, stalls, &clock);
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         crate::give_up::received("the start", &started);
-        let report = supervisor.stop();
+        let report = stopped_without(&mut supervisor, &clock, &[], Duration::from_millis(200));
         assert!(report.instances.is_empty(), "{report:?}");
         assert_eq!(report.unfinished, ["release 0.1.0 load"]);
         assert_eq!(
@@ -6612,6 +6682,15 @@ mod tests {
         }
     }
 
+    /// How far a [`Ticking`] clock moves on each time it is read, for
+    /// instances with deliveries without end: each round's drains end only
+    /// as its clock moves.
+    const FLOOD_STEP: Duration = Duration::from_micros(100);
+
+    /// A shutdown bound that no [`Ticking`] clock reaches by its readings,
+    /// in milliseconds.
+    const HOUR_MS: u64 = 3_600_000;
+
     /// A clock that moves on by a step each time it is read.
     struct Ticking {
         at: std::sync::Mutex<Instant>,
@@ -6622,6 +6701,10 @@ mod tests {
         fn new(step: Duration) -> Self {
             let at = std::sync::Mutex::new(climon2_platform::clock::epoch());
             Self { at, step }
+        }
+
+        fn advance(&self, by: Duration) {
+            *self.at.lock().unwrap() += by;
         }
     }
 
