@@ -23,3 +23,4 @@ src/strip.ts
 src/toast-box.ts
 src/view.ts
 src/web-view.ts
+src/worker.ts

@@ -9,11 +9,14 @@
 //   site/          every file the web monitor serves, each at its path, and
 //                  beside a text file its Brotli (.br) and gzip (.gz) copies.
 //                  The document states the integrity hash of the script and
-//                  of the stylesheet
+//                  of the stylesheet. The notification worker is a file of
+//                  its own, at one fixed path, with nothing of the script in
+//                  it
 //   files.txt      the served paths, one a line; the document is `/`
 //   build.txt      the build: a hash of the served files
 //   inputs.txt     every file that went into the script and the stylesheet
-//   maps/          the script's source map, which is never served
+//   maps/          the source maps of the script and of the notification
+//                  worker, which are never served
 //
 // The same sources give the same bytes wherever and whenever it runs.
 import { createHash } from "node:crypto";
@@ -29,6 +32,8 @@ const STATIC = [
   "src/icons/icon-512.png",
   "src/icons/logo.png",
 ];
+/** The one path that the notification worker is served at. Its folder holds nothing else. */
+export const WORKER = "/notify/worker.js";
 /** The served files that are text, which get compressed copies. */
 const TEXT = [".html", ".js", ".css", ".webmanifest"];
 /** Where the document states the build. */
@@ -170,13 +175,19 @@ async function licence(name: string, pins: Map<string, string>): Promise<string>
   return `${name} ${version}\n\n${new TextDecoder().decode(text)}`;
 }
 
-/** Bundles `entry` and everything it imports into one minified file. */
-async function bundle(entry: string, banner: string): Promise<Bundle> {
+/** The comment that heads the notification worker, which holds climon2's own code alone. */
+const WORKER_NOTICE = "/*! climon2's notification worker: https://github.com/jackgeek/climon2 */\n";
+
+/**
+ * Bundles `entry` and everything it imports into one minified file: a
+ * module, or with `format` a script that is none, as a worker is.
+ */
+async function bundle(entry: string, banner: string, format: "esm" | "iife" = "esm"): Promise<Bundle> {
   const script = entry.endsWith(".ts");
   const built = await Bun.build({
     entrypoints: [entry],
     target: "browser",
-    format: "esm",
+    format,
     minify: true,
     sourcemap: script ? "external" : "none",
     banner: script ? banner : undefined,
@@ -243,7 +254,8 @@ async function main(): Promise<void> {
   ]);
   const script = await bundle("src/main.ts", banner);
   const sheet = await bundle("src/main.css", banner);
-  const inputs = [...script.inputs, ...sheet.inputs].sort();
+  const worker = await bundle("src/worker.ts", WORKER_NOTICE, "iife");
+  const inputs = [...new Set([...script.inputs, ...sheet.inputs, ...worker.inputs])].sort();
   for (const input of inputs) {
     vouch(input, await readFile(input), pins);
   }
@@ -268,6 +280,7 @@ async function main(): Promise<void> {
     code.set(hashedPath(name, bytes), bytes);
   }
   served.set("/manifest.webmanifest", await text("src/manifest.webmanifest"));
+  served.set(WORKER, worker.bytes);
   // The build is a hash of the document as written here, before it states
   // the build itself.
   const document = vouched(new TextDecoder().decode(await text("src/index.html")), code);
@@ -288,8 +301,13 @@ async function main(): Promise<void> {
   await write(join(out, "files.txt"), `${paths.join("\n")}\n`);
   await write(join(out, "build.txt"), `${build}\n`);
   await write(join(out, "inputs.txt"), `${inputs.join("\n")}\n`);
-  if (script.map) {
-    await write(join(out, "maps", "main.js.map"), script.map);
+  for (const [name, { map }] of [
+    ["main.js.map", script],
+    ["worker.js.map", worker],
+  ] as const) {
+    if (map) {
+      await write(join(out, "maps", name), map);
+    }
   }
 }
 

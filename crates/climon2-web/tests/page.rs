@@ -209,6 +209,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/messages.ts",
             "src/modal.ts",
             "src/name.ts",
+            "src/notified.ts",
             "src/pair-dialog.ts",
             "src/paired.ts",
             "src/pairing-page.ts",
@@ -258,6 +259,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/viewing.ts",
             "src/violations.ts",
             "src/web-view.ts",
+            "src/worker.ts",
         ]
     );
     assert_eq!(
@@ -483,12 +485,14 @@ fn a_document_without_its_script_or_its_stylesheet_fails_the_build() {
     }
 }
 
-/// WREQ-18 (A6): the script's source map is a build output that is not
-/// among the served files, and no served file points at one.
+/// WREQ-18 (A6): the source maps of the script and of the notification
+/// worker are build outputs that are not among the served files, and no
+/// served file points at one.
 #[test]
 fn wreq_18_the_source_map_is_built_and_not_served() {
     let built = built("maps");
     assert!(built.folder.join("maps/main.js.map").is_file());
+    assert!(built.folder.join("maps/worker.js.map").is_file());
     for (file, _) in tree(&built.folder.join("site")) {
         assert!(!file.contains(".map"), "{file}");
         let bytes = fs::read(built.folder.join("site").join(&file)).unwrap();
@@ -498,6 +502,54 @@ fn wreq_18_the_source_map_is_built_and_not_served() {
         assert!(!points, "{file} points at a source map");
     }
     assert!(built.paths.iter().all(|path| !path.contains(".map")));
+}
+
+/// WPUSH-10 (N34, A23): the notification worker is one file of its own at
+/// its one path, whose folder holds nothing else. It is climon2's own
+/// code alone, with nothing of the page's script or of xterm.js in it. It
+/// names nothing that answers a page's request, keeps anything in the
+/// browser, loads more code or asks any address for anything.
+#[test]
+fn wpush_10_the_notification_worker_is_a_small_file_of_its_own_that_keeps_nothing() {
+    let built = built("worker");
+    let below: Vec<_> = built
+        .paths
+        .iter()
+        .filter(|path| path.starts_with("/notify"))
+        .collect();
+    assert_eq!(below, ["/notify/worker.js"]);
+    let worker = fs::read_to_string(built.file("/notify/worker.js")).unwrap();
+    let notice = "/*! climon2's notification worker: https://github.com/jackgeek/climon2 */\n";
+    assert!(worker.starts_with(notice), "{worker}");
+    assert!(worker.len() < 4096, "{} bytes", worker.len());
+    for used in ["\"push\"", "\"notificationclick\"", "showNotification"] {
+        assert!(worker.contains(used), "{used}");
+    }
+    for never in [
+        "fetch",
+        "caches",
+        "indexedDB",
+        "Storage",
+        "cookie",
+        "importScripts",
+        "import(",
+        "XMLHttpRequest",
+        "WebSocket",
+        "EventSource",
+        "sendBeacon",
+        "BroadcastChannel",
+        "eval",
+        "Function(",
+        "xterm",
+        "subtle",
+    ] {
+        assert!(!worker.contains(never), "the worker names {never}");
+    }
+    // The page's script does not hold it, and it holds none of the page's.
+    let script = built.paths.iter().find(|path| path.ends_with(".js"));
+    let script = fs::read_to_string(built.file(script.unwrap())).unwrap();
+    assert!(!script.contains("showNotification"));
+    assert!(!worker.contains("sign_in"));
 }
 
 /// WREQ-18 (A6, LK12): the notices hold the licence of each package in
@@ -717,7 +769,7 @@ fn wreq_18_the_program_answers_with_the_page_that_was_built() {
         WebMonitor::start_on_free_port(&home, &command, |port| format!("[web]\nport = {port}\n"))
             .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
     let address = web.addresses()[0];
-    assert_eq!(built.paths.len(), 9);
+    assert_eq!(built.paths.len(), 10);
     let mut copies = 0;
     for path in &built.paths {
         let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
@@ -740,7 +792,7 @@ fn wreq_18_the_program_answers_with_the_page_that_was_built() {
             assert_eq!(answer.body, copy, "{path} as {coding}");
         }
     }
-    assert_eq!(copies, 8, "the four text files, each in both codings");
+    assert_eq!(copies, 10, "the five text files, each in both codings");
     let stopped = web.stop(Signal::SIGTERM);
     assert_eq!(stopped.status.code(), Some(143));
     home.assert_clean();
