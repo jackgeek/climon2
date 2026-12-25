@@ -155,6 +155,15 @@ impl Drop for Left {
     }
 }
 
+/// The clock the relays' links run on: the system's, or in a test build
+/// the one a packaged scenario moves on, as in the terminal monitor (#504).
+fn link_clock() -> Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::link_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    Arc::new(System)
+}
+
 fn inputs(
     home: HomeLayout,
     executables: ExecutableHome,
@@ -169,7 +178,7 @@ fn inputs(
         own: library::own_session(),
         filter,
         dispatch,
-        link_clock: Arc::new(System),
+        link_clock: link_clock(),
         look_clock: Arc::new(System),
         schedule_clock: Arc::new(System),
         shutdown_clock: Arc::new(library::Shutdown),
@@ -883,8 +892,8 @@ pub(crate) mod tests {
     /// executable home.
     pub(super) fn home(
         prepare: impl FnOnce(&Path),
-    ) -> (tempfile::TempDir, HomeLayout, ExecutableHome) {
-        let folder = tempfile::tempdir().unwrap();
+    ) -> (climon2_test_home::TempHome, HomeLayout, ExecutableHome) {
+        let folder = climon2_test_home::temp_home();
         let root = fs::canonicalize(folder.path()).unwrap();
         prepare(&root);
         let executables = root.join("executables");
@@ -895,7 +904,7 @@ pub(crate) mod tests {
 
     /// A monitor on a home of its own, which `prepare` filled, as the
     /// library's thread starts it.
-    pub(super) fn monitor(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Monitor) {
+    pub(super) fn monitor(prepare: impl FnOnce(&Path)) -> (climon2_test_home::TempHome, Monitor) {
         let (folder, layout, executables) = home(prepare);
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
         let config = WebConfig::parse(b"").unwrap();
@@ -905,7 +914,7 @@ pub(crate) mod tests {
     }
 
     /// A library on a home of its own, its board, and that home.
-    fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+    fn started(prepare: impl FnOnce(&Path)) -> (climon2_test_home::TempHome, Board, Library) {
         recalling(prepare, Remembered::default())
     }
 
@@ -913,7 +922,7 @@ pub(crate) mod tests {
     fn recalling(
         prepare: impl FnOnce(&Path),
         recalled: Remembered,
-    ) -> (tempfile::TempDir, Board, Library) {
+    ) -> (climon2_test_home::TempHome, Board, Library) {
         let (folder, layout, executables) = home(prepare);
         let board = Board::default();
         let config = WebConfig::parse(b"").unwrap();

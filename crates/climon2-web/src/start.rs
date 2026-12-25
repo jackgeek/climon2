@@ -576,7 +576,7 @@ pub(crate) mod tests {
 
     /// A climon2 home of a test's own, whose runtime directory goes when
     /// it does.
-    pub(crate) struct Home(tempfile::TempDir);
+    pub(crate) struct Home(climon2_test_home::TempHome);
 
     impl Home {
         pub(crate) fn path(&self) -> &Path {
@@ -590,14 +590,8 @@ pub(crate) mod tests {
         }
     }
 
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(self.runtime());
-        }
-    }
-
     pub(crate) fn home() -> Home {
-        Home(tempfile::tempdir().unwrap())
+        Home(climon2_test_home::temp_home())
     }
 
     fn configured(home: &Home, text: &str) {

@@ -528,7 +528,7 @@ pub(super) mod tests {
     /// A monitor that lists its one session, its web views, and where they
     /// ask.
     pub(in crate::library) struct Stood {
-        _folder: tempfile::TempDir,
+        _folder: climon2_test_home::TempHome,
         pub(in crate::library) stepped: Stepped,
         pub(in crate::library) views: Viewers<HolderId>,
         pub(in crate::library) exchange: Exchange,

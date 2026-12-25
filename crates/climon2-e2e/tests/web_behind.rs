@@ -33,6 +33,9 @@ use support::{
     web::{self, config, unhurried_command},
 };
 
+/// The words for a session that nobody took from the page: it was yielded
+/// before another client took control of it.
+const NOT_CONTROLLED: &str = "This session is not controlled here.";
 /// The size of the page.
 const SIZE: (u16, u16) = (120, 40);
 
@@ -44,6 +47,19 @@ fn linked(hub: &Package, links: &StillLinks) -> WebMonitor {
     }
     WebMonitor::start_on_free_port(&hub.isolation, &command, |port| config(port, ""))
         .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"))
+}
+
+/// Reads until `page` drew `text`, saying what it drew as a page does,
+/// for the scrollback of a flood is more than it is sent unasked. It is in
+/// the `show` with the number `restoration`, which is of `session`.
+fn shown_again(page: &mut Page, restoration: u64, session: &str, text: &str) {
+    page.draws(text);
+    let show = json!({
+        "type": "show", "restoration": restoration, "session": session,
+        "columns": SIZE.0, "rows": SIZE.1,
+    });
+    assert_eq!(page.show, show);
+    page.acks();
 }
 
 /// WSEL-05, LIM-15 (H6, PS12, Y7). A page shows and controls a session on
@@ -97,8 +113,7 @@ fn wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it
 
     falls(0);
     kill(process, Signal::SIGCONT).unwrap();
-    page.shown(2, &session, SIZE, "FLOODED 0");
-    page.acks();
+    shown_again(&mut page, 2, &session, "FLOODED 0");
     page.controls();
     state_is(&relay.package, &flooded, &controlled());
 
@@ -106,15 +121,14 @@ fn wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it
     enter(&mut local, "Flood");
     state_is(&relay.package, &flooded, &controlled());
     kill(process, Signal::SIGCONT).unwrap();
-    assert_eq!(page.loses(&session), VIEWED_ELSEWHERE);
+    assert_eq!(page.loses(&session), NOT_CONTROLLED);
     page.caught_up();
     assert_eq!(page.show["restoration"], 2, "nothing more of it is shown");
     shows(&mut local, "FLOODED 1");
     assert!(!local.screen().contains(VIEWED_ELSEWHERE));
 
     assert_eq!(page.takes(2, &session), Value::Null);
-    page.shown(3, &session, SIZE, "FLOODED 1");
-    page.acks();
+    shown_again(&mut page, 3, &session, "FLOODED 1");
     page.controls();
     shows(&mut local, VIEWED_ELSEWHERE);
 

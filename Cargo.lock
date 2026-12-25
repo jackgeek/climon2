@@ -738,6 +738,7 @@ dependencies = [
  "climon2-core",
  "climon2-monitor",
  "climon2-platform",
+ "climon2-test-home",
  "climon2-test-term",
  "climon2-web",
  "coset",
