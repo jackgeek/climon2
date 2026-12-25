@@ -2,7 +2,7 @@
 // edge in the wide layout and a sheet of one height on a phone. Its
 // expectations are written from that row, from resolution #1139, items 6, 7
 // and 16, and from resolution #1141, item 15. The notification switches, and
-// what is said in a browser that refuses them, are #1424's.
+// what is said in a browser that refuses them, are in notifications.spec.ts.
 import type { Page } from "@playwright/test";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { expect, test } from "../harness";
@@ -132,9 +132,12 @@ test("WUI-09: the keyboard opens Settings, walks it and has its place back @all"
   await expect(page.locator("#tab-this-browser")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await shows(page, "Notifications");
-  // The five tabs are one stop.
-  await page.keyboard.press("Tab");
-  await expect(page.locator("#close-settings")).toBeFocused();
+  // The five tabs are one stop, and each switch of the tab is one, also
+  // the second, which cannot be changed while the first is off.
+  for (const stop of ["#notifications-on", "#notifications-hide", "#close-settings"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.locator(stop)).toBeFocused();
+  }
   await page.keyboard.press("Tab");
   await expect(page.locator("#tab-notifications")).toBeFocused();
   // No command of the page runs under it.
@@ -185,25 +188,12 @@ test("WUI-09: the sessions list holds nothing while Settings is open", async ({ 
   await expect(page.locator("#list-rows li")).toHaveCount(2);
 });
 
-for (const on of [true, false]) {
-  test.describe(`web.notifications.enabled = ${on}`, () => {
-    test.use({ settings: [`web.notifications.enabled = ${on}`] });
-
-    test(`WUI-09: Settings says which browser this is, and what of notifications there is: ${on ? "on" : "off"} @all`, async ({ page, web, clocks, used }) => {
-      await pair(page, web, clocks, used);
-      await page.locator("#settings").click();
-      const id = page.locator("#browser-id");
-      await expect(id).toHaveText(/^[0-9a-f]{8}$/);
-      // It is the one that the serving machine lists.
-      await web.terminal(["web", "list"]).shows((await id.textContent()) as string);
-      await expect(page.locator("#browser-address")).toHaveText(new URL(web.address).origin);
-      await page.getByRole("tab", { name: "Notifications" }).click();
-      // One message, and no switch that does nothing.
-      await expect(page.getByRole("tabpanel", { name: "Notifications" })).toHaveText(
-        on ? "Notifications cannot be turned on from this page yet." : "Notifications are off on the serving machine.",
-        { useInnerText: true },
-      );
-      await expect(page.locator(PANEL).getByRole("switch")).toHaveCount(0);
-    });
-  });
-}
+test("WUI-09: Settings says which browser this is @all", async ({ page, web, clocks, used }) => {
+  await pair(page, web, clocks, used);
+  await page.locator("#settings").click();
+  const id = page.locator("#browser-id");
+  await expect(id).toHaveText(/^[0-9a-f]{8}$/);
+  // It is the one that the serving machine lists.
+  await web.terminal(["web", "list"]).shows((await id.textContent()) as string);
+  await expect(page.locator("#browser-address")).toHaveText(new URL(web.address).origin);
+});

@@ -133,7 +133,10 @@ test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and on
   await page.reload();
   await expect(page.locator("#pairing-said")).toHaveText(NO_LONGER_PAIRED);
   expect(await keptKey(page)).toBe(first);
-  expect(did).toEqual([]);
+  // A page that signed in and was told that its notifications are off
+  // removed the worker once already (notifications.spec.ts).
+  await expect.poll(() => did).toEqual(["unregistered /notify/"]);
+  did.length = 0;
 
   // Forget this browser, by the keyboard: the key is gone, and the notification worker with it.
   await forget.focus();
@@ -174,7 +177,8 @@ test("WSIGN-13 a refusal leaves the key, a completed pairing replaces it, and on
   expect(third).toBeDefined();
   expect([first, second]).not.toContain(third);
   expect(await keptRecords(page)).toBe(1);
-  expect(did).toEqual(["unregistered /notify/"]);
+  // Forgetting removed it once, and so did the page each time it signed in since, with its notifications off.
+  await expect.poll(() => did).toEqual(Array(3).fill("unregistered /notify/"));
   await other.context().close();
 });
 
@@ -203,6 +207,8 @@ for (const from of ["This browser", "Paired browsers"] as const) {
       sockets += 1;
     });
 
+    await expect.poll(() => did).toEqual(["unregistered /notify/"]);
+    did.length = 0;
     await settings(page, from);
     if (from === "Paired browsers") {
       await cards(page, SUGGESTED[browserName]).first().locator(".card").click();
@@ -243,6 +249,8 @@ test("WSIGN-13 Forget this browser deletes the key while the connection is lost,
   const did = await workers(page);
   await watched(page);
   await pair(page, web, clocks, used);
+  await expect.poll(() => did).toEqual(["unregistered /notify/"]);
+  did.length = 0;
   await settings(page, "This browser");
   await context.setOffline(true);
   await cut(page);
