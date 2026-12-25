@@ -356,6 +356,8 @@ const BROWSER = {
   last_used: 1_890_000_000,
   views: 1,
   since: 1_890_000_000,
+  notifications: false,
+  hide_names: false,
 };
 
 const TITLE = "This page cannot draw.";

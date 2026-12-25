@@ -872,7 +872,7 @@ impl<H: Copy + Eq> Viewers<H> {
                     .into_iter()
                     .for_each(|answer| exchange.answer(view, answer));
             }
-            ask => self.drives(view, holder, ask, sessions),
+            ask => self.drives(view, holder, ask, sessions, exchange),
         }
     }
 
@@ -897,18 +897,25 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// The web view `view`, the library's `holder`, did `ask` with the
     /// screen it shows: its user typed there, it drew some of it, or a toast
-    /// is over it.
+    /// is over it. Or its user tapped a notification, and it goes to that
+    /// notification's session.
     fn drives<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
         holder: H,
         ask: Ask,
         sessions: &mut S,
+        exchange: &Exchange,
     ) {
         if let Ask::Typed(typed) = ask {
             self.typed(view, holder, typed, sessions);
         } else if let Ask::Drew(drew) = ask {
             self.drew(view, drew, sessions);
+        } else if let Ask::Taps(session) = ask {
+            // A choice that nobody waits for an answer to: a session
+            // that is not listed is not gone to.
+            drop(self.selected(view, holder, &session, sessions));
+            self.releases(sessions, exchange);
         } else {
             self.toasts(view, holder, ask, sessions);
         }

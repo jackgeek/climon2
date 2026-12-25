@@ -162,6 +162,11 @@ pub(crate) enum Ask {
     /// with this session reference last: it goes there, if it can. It has
     /// no answer.
     Opens(String),
+    /// Its user tapped a notification of the session with this session
+    /// reference: it is chosen as `session_select` chooses it, and so
+    /// taken. A session that is not listed is no session to go to. It has
+    /// no answer.
+    Taps(String),
     /// It is this page. It has no answer.
     Page(Page),
     /// Its page connected again by itself, and showed the session with this

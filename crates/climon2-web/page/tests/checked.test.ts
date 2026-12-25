@@ -35,6 +35,8 @@ const BROWSER = {
   last_used: 1797498720,
   views: 1,
   since: 1797498720,
+  notifications: true,
+  hide_names: false,
 };
 const RELAY = { relay: "9f3a", name: "desk", down: false };
 const TEXT_ROW = { text: "one", wrapped: false };
@@ -115,6 +117,27 @@ test("wmsg_02: a message that lacks a field, or has one more, is not taken", () 
   }
 });
 
+test("wmsg_02: the answer to a notifications_key holds the key as text, and nothing more", () => {
+  // notifications-key.md's own example.
+  const keyed = {
+    type: "result",
+    id: 1,
+    error: null,
+    key: "BA1Hxzyi1RUM1b5wjxsn7nGxAszw2u61m164i3MrAIxHF6YK5h4SDYic-dRuU_RCPCfA5aq9ojSwk5Y2EmClBPs",
+  };
+  expect(checked(JSON.stringify(keyed))).toEqual(keyed as never);
+  expect(takes({ ...keyed, key: "" })).toBe(true);
+  for (const key of [null, 1, {}, ["BA"], true]) {
+    expect(takes({ ...keyed, key }), JSON.stringify(key)).toBe(false);
+  }
+  // A refusal has no key, and no key comes with what another answer holds.
+  expect(takes({ ...keyed, error: { code: "unavailable", text: "why" } })).toBe(false);
+  expect(takes({ ...keyed, more: 1 })).toBe(false);
+  expect(takes({ ...keyed, challenge: "AQ", user: "AQ", exclude: [] })).toBe(false);
+  expect(takes({ ...keyed, id: -1 })).toBe(false);
+  expect(takes({ ...keyed, type: 1 })).toBe(false);
+});
+
 test("wmsg_02: so is each thing that a message holds", () => {
   const holds: [string, object, (held: unknown) => object][] = [
     ["row", ROW, (held) => ({ ...plain("sessions"), rows: [ROW, held] })],
@@ -170,6 +193,12 @@ test("wmsg_02: a value is taken only within its range", () => {
     ["preferences", "bell", [true], [1, "true", null]],
     ["notice", "text", ["", "a"], [1, null]],
   ];
+  const browser = (field: string, value: unknown) =>
+    takes({ ...plain("browsers"), browsers: [{ ...BROWSER, [field]: value }] });
+  for (const field of ["notifications", "hide_names"]) {
+    expect([browser(field, true), browser(field, false)], field).toEqual([true, true]);
+    expect([browser(field, null), browser(field, 1), browser(field, "true")], field).toEqual([false, false, false]);
+  }
   for (const [type, field, good, bad] of cases) {
     for (const value of good) {
       expect(takes({ ...plain(type), [field]: value }), `${type} ${field} ${JSON.stringify(value)}`).toBe(true);

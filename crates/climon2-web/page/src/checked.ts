@@ -13,7 +13,7 @@
 // Two limits. A field that is given twice is not seen: the browser's own
 // reader takes the last one. And a text is only seen to be text: whatever
 // it says is shown as text and never as markup.
-import type { Begun, Browser, Copied, Invited, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
+import type { Begun, Browser, Copied, Invited, Keyed, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
 
 /** The most bytes of one message, in either direction. */
 const MOST = 65_536;
@@ -100,6 +100,8 @@ const browser = object<Browser>({
   last_used: count,
   views: count,
   since: maybe(count),
+  notifications: flag,
+  hide_names: flag,
 });
 
 const invited = either(
@@ -170,7 +172,8 @@ const TYPES: {
     older_omitted: flag,
   },
   show: { restoration: whole(1), session: text, columns: whole(2, 500), rows: whole(1, 200) },
-  // The answers to a `passkey_begin` and a `snapshot_take` have fields of their own: `BEGUN` and `COPIED`.
+  // The answers to a `passkey_begin`, a `snapshot_take` and a `notifications_key`
+  // have fields of their own: `BEGUN`, `COPIED` and `KEYED`.
   result: { id: count, error: maybe(refusal) },
   part_ack: { id: count, number: count },
   part: { id: count, number: count, rows: list(textRow), last: flag },
@@ -215,11 +218,14 @@ const BEGUN = object<Begun>({
 /** The answer to a `snapshot_take` that was done, whole. */
 const COPIED = object<Copied>({ type: text, id: count, error: nothing, older_omitted: flag });
 
+/** The answer to a `notifications_key` that was not refused, whole. */
+const KEYED = object<Keyed>({ type: text, id: count, error: nothing, key: text });
+
 /** What checks a message of each type whole. */
 const MESSAGES = new Map(
   Object.entries(TYPES).map(([type, fields]) => [type, object({ ...fields, type: text })]),
 );
-MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN, COPIED));
+MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN, COPIED, KEYED));
 
 /** Whether `data`, a text message or terminal bytes, is no longer than a message may be. */
 export function fits(data: string | ArrayBuffer): boolean {

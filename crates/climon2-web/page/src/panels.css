@@ -551,3 +551,68 @@
 .facts code {
   font-family: "JetBrains Mono", monospace;
 }
+
+/* The notification switches: each is its name with a track beside it, over
+   the full width, with a line under it that says what it does. One that
+   cannot be changed now is dimmed and keeps the keyboard. */
+#pane-notifications {
+  padding: 16px;
+}
+
+#pane-notifications p {
+  margin: 0;
+  color: #a9aebb;
+}
+
+.switch {
+  margin-bottom: 16px;
+}
+
+#view .switch button {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  color: #d8dbe2;
+  text-align: left;
+}
+
+.switch button::after {
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: radial-gradient(circle at 11px 11px, #d8dbe2 8px, transparent 9px) #5b6270;
+  content: "";
+}
+
+.switch button[aria-checked="true"]::after {
+  background: radial-gradient(circle at 29px 11px, #14161b 8px, transparent 9px) #7aa2f7;
+}
+
+.switch button[aria-disabled="true"] {
+  opacity: 0.55;
+}
+
+#notification-preview {
+  max-width: 360px;
+  margin: 8px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid #3a3f4b;
+  border-radius: 8px;
+}
+
+#pane-notifications #notification-title {
+  overflow: hidden;
+  color: #d8dbe2;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#notifications-says:empty {
+  display: none;
+}

@@ -134,6 +134,15 @@ fn entry(browser: &Browser, [name, address]: [&str; 2], file: &Value, live: (u64
     })
 }
 
+/// `entry` as a web view is told it: with what the web monitor holds of
+/// the browser's notifications, which nobody turned on here. The command
+/// socket's list does not say it (#1423).
+fn in_view(mut entry: Value) -> Value {
+    entry["notifications"] = json!(false);
+    entry["hide_names"] = json!(false);
+    entry
+}
+
 /// The rows of the table that `c2 web list` printed under the header
 /// `header`, each as its cells, which two or more spaces part.
 fn table(printed: &str, header: &[&str]) -> Vec<Vec<String>> {
@@ -369,20 +378,18 @@ fn wrev_05_a_web_view_and_the_command_list_the_same_browsers_live() {
     let file = paired(&package);
     let since = row(&first, "Phone")["since"].clone();
     assert!(since.as_u64().is_some_and(|since| since > 0), "{first}");
+    let rows = [
+        entry(&phone, ["Phone", &here], &file[0], (1, since)),
+        entry(&laptop, ["Laptop", &here], &file[1], (0, Value::Null)),
+    ];
     let alone = json!({
         "type": "browsers",
-        "browsers": [
-            entry(&phone, ["Phone", &here], &file[0], (1, since)),
-            entry(&laptop, ["Laptop", &here], &file[1], (0, Value::Null)),
-        ],
+        "browsers": rows.clone().map(in_view),
         "passkeys": [],
     });
     assert_eq!(first, alone);
     let by_command = json_list(&package);
-    assert_eq!(
-        by_command["browsers"], first["browsers"],
-        "one list for both"
-    );
+    assert_eq!(by_command["browsers"], json!(rows), "one list for both");
     assert_eq!(by_command["passkeys"], first["passkeys"]);
 
     // Another browser connects, with two web views, and leaves.
@@ -534,9 +541,11 @@ fn wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast() {
         fields,
         [
             "address",
+            "hide_names",
             "id",
             "last_used",
             "name",
+            "notifications",
             "paired",
             "since",
             "views"

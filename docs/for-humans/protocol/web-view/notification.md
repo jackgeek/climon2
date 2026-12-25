@@ -12,7 +12,9 @@ device. See the [shared rules](README.md), the
 **Status: the payload, its encryption and the request are implemented
 ([#1418](https://github.com/jackgeek/climon2/issues/1418)), and so are the
 test notification and the record of each send
-([#1419](https://github.com/jackgeek/climon2/issues/1419)). It is sent
+([#1419](https://github.com/jackgeek/climon2/issues/1419)), and what a
+tap brings
+([#1424](https://github.com/jackgeek/climon2/issues/1424)). It is sent
 over HTTPS by a web monitor that
 [offers notifications](notifications-key.md#where-notifications-are-offered).**
 
@@ -49,7 +51,17 @@ for no session.
 - **The number** is drawn at random when a session is first told of, and
   stays the same while the web monitor runs. It means nothing to anybody
   else. A page that was opened by a tap gives it back in
-  [`hello`](hello.md).
+  [`hello`](hello.md), and a page that was open already in
+  [`notification_tap`](notification-tap.md).
+- **In the browser.** A browser that shows a declared payload itself
+  needs no worker, and gets none. In any other, the page registers the
+  notification worker of [`/notify/worker.js`](http.md) when its user
+  turns notifications on, and unregisters it when they are off. The
+  worker shows the title, the body and the tag of a payload that is
+  exactly as above, and fixed words that name no session for anything
+  else. On a tap it opens or focuses the page at the page's own address,
+  with the number when `navigate` is exactly that address and a number,
+  and never any other address. It keeps nothing and answers no request.
 - **Encryption.** The payload is encrypted to the subscription's key as
   [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) says, with a new
   sender key and salt each time, as one record of the `aes128gcm` content

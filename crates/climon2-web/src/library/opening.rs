@@ -12,6 +12,14 @@
 //!   view then shows none, and is told nothing of it. One that ended stays
 //!   so while it is listed with its history (`super::history`), which a
 //!   user reads by choosing it.
+//! - A page that a tap on a notification opened goes to that
+//!   notification's session, which the loop names too
+//!   ([`crate::showing::Ask::Taps`]; #1424; resolution #927, item 26). The
+//!   tap is its user's choice, as a tap on a toast is: the session is
+//!   chosen as `session_select` chooses it, taken, and shown with its
+//!   history when it has ended. Nobody is answered, and a session that is
+//!   not listed is not gone to. The notification itself proves nothing:
+//!   only a web view that signed in comes here.
 //! - A web monitor that has just started may not have found the session
 //!   yet. The page goes to it once the monitor's first look for sessions
 //!   is over, unless its user chose a session meanwhile, or the user of
@@ -83,7 +91,10 @@ mod tests {
         },
     };
     use super::*;
-    use crate::showing::{Ask, Exchange, Request, Said, tests::VIEWED};
+    use crate::{
+        asked::Code,
+        showing::{Ask, Exchange, Request, Said, tests::VIEWED},
+    };
     use climon2_test_term::give_up;
 
     fn opens(session: &str) -> Ask {
@@ -138,6 +149,66 @@ mod tests {
         assert_eq!(message, show(1, SESSION, SIZE));
         shown.turn();
         assert_eq!(shown.played.asked(), [""; 0], "it goes there once");
+    }
+
+    /// WPUSH-09 (N26): a tap on a notification chooses its session as a
+    /// choice of its user does, so the web view is told its `selection`
+    /// and sent a `show`. It was no request, and has no answer.
+    #[test]
+    fn wpush_09_a_tap_chooses_its_session_as_a_choice_does_and_has_no_answer() {
+        let mut shown = Shown::new();
+        assert_eq!(
+            shown.asks([Ask::Taps(SESSION.to_owned())]),
+            ["select 1 0b7c"]
+        );
+        assert_eq!(shown.line.answer(), None, "it was no request");
+        shown.stands(SESSION, (1, 1), SIZE, "restored");
+        shown.turn();
+        assert_eq!(shown.played.asked(), [format!("restoration 1 {BUDGET}")]);
+        assert_eq!(selection(&shown.line)["session"], SESSION);
+        assert_eq!(
+            shown.said(),
+            [show(1, SESSION, SIZE), "restored".to_owned()]
+        );
+    }
+
+    /// WPUSH-09 (N27): a tap on a notification of a session that is gone
+    /// goes nowhere: the web view shows what it showed, nobody is
+    /// answered, and nothing is asked for.
+    #[test]
+    fn wpush_09_a_tap_for_a_session_that_is_gone_goes_nowhere() {
+        let mut shown = Shown::painted();
+        shown.played.refuses = Some(Code::Gone);
+        assert_eq!(shown.asks([Ask::Taps(OTHER.to_owned())]), ["select 1 0b7d"]);
+        assert_eq!(shown.line.answer(), None, "it was no request");
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0]);
+        assert_eq!(selection(&shown.line)["session"], SESSION);
+        assert_eq!(shown.said(), [""; 0]);
+    }
+
+    /// WPUSH-09 (N26-27), with the monitor library itself: a tap for a
+    /// session that is listed has it selected, and one for a session that
+    /// is not listed selects nothing. Neither is answered.
+    #[test]
+    fn wpush_09_a_tap_goes_to_a_listed_session_and_to_none_that_is_not_listed() {
+        for (session, selected) in [(LOCAL, true), (SESSION, false)] {
+            let (_folder, monitor) = monitor(uncertain);
+            let mut stepped = Stepped::new(monitor);
+            let mut views = Viewers::<HolderId>::new(BUDGET);
+            let exchange = Exchange::default();
+            give_up::wait_for("the first look for sessions to end", || {
+                views.turn(&mut stepped, &exchange);
+                stepped.monitor.starting().is_none().then_some(())
+            });
+            let line = exchange.line(VIEWED);
+            line.ask(Ask::Taps(session.to_owned()));
+            views.turn(&mut stepped, &exchange);
+            let told = selection(&line);
+            assert_eq!(told["session"] == LOCAL, selected, "{told}");
+            assert_eq!(told["view"] == "none", !selected, "{told}");
+            assert_eq!(line.answer(), None, "it was no request");
+        }
     }
 
     /// WSEL-03: a session that another client controls is not asked for:

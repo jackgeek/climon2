@@ -26,6 +26,11 @@
 //! push service stand-in that a test names, and no real push service
 //! (`stand_in`).
 //!
+//! A notification names its session by a number alone ([`tags`]), which
+//! a page that a tap opened gives back once it has signed in
+//! ([`Subscribers::tapped`]). The notification itself proves nothing and
+//! grants nothing (THR-16).
+//!
 //! **What is not here yet.** When a notification is withheld because
 //! somebody is looking, limits, retries and what follows a pairing's end
 //! come with their own tickets.
@@ -39,6 +44,7 @@ mod sealed;
 mod stand_in;
 mod subscribers;
 mod subscriptions;
+mod tags;
 mod text;
 mod token;
 
@@ -54,7 +60,6 @@ use news::Watch;
 use outbox::{Outbox, Told};
 use post::Carrier;
 use std::{
-    collections::BTreeMap,
     fs, io,
     path::Path,
     sync::mpsc::{self, Sender},
@@ -62,6 +67,7 @@ use std::{
     time::Duration,
 };
 use subscriptions::Subscription;
+use tags::Tags;
 use token::Random;
 
 /// The bytes of every request's body, whatever the notification says.
@@ -177,6 +183,7 @@ fn started(
         }
     };
     tracing::info!(browsers = counting.len(), through, "notifications offered");
+    let tags = Tags::default();
     let outbox = Outbox {
         store: KeyStore::open(folder)?,
         subscriptions: subscriptions.clone(),
@@ -184,7 +191,7 @@ fn started(
         random,
         wall,
         key: None,
-        tags: BTreeMap::new(),
+        tags: tags.clone(),
         hosts: hosts.clone(),
     };
     let (news, told) = mpsc::channel();
@@ -194,7 +201,8 @@ fn started(
         .name("notifications".into())
         .spawn(run)?;
     let said = opening(&hosts, &counting);
-    let mut subscribers = Subscribers::offered(store, random, subscriptions, news.clone(), hosts);
+    let told = (news.clone(), tags);
+    let mut subscribers = Subscribers::offered(store, random, subscriptions, told, hosts);
     subscribers.say(said);
     let notifier = Notifier {
         watch: Watch::default(),

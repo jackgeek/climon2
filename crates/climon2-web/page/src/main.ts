@@ -29,10 +29,12 @@ import { Bar } from "./bar";
 import type { Live, Wire } from "./connection";
 import { credential, made } from "./credential";
 import { Failing } from "./failing";
-import { forget, removed, withdrawn } from "./foreign";
+import { forget, removed } from "./foreign";
 import { forgotten } from "./forgetting";
 import { Once, scanned } from "./link";
 import { Outage } from "./loss";
+import { withdraw } from "./notifications-panel";
+import { taken } from "./notified";
 import { suggested } from "./name";
 import { Pairing, type Said as Unpaired } from "./pairing";
 import { able, request, used } from "./passkey";
@@ -83,6 +85,29 @@ const outage = new Outage(
   },
 );
 
+/**
+ * The number of the notification whose tap opened the page, until the page
+ * has said it to the web monitor once. A page that is not signed in says
+ * it to nobody.
+ */
+let tap = new Once<number>(null);
+
+/** The page's address, for a notification's number to be taken out of. */
+const address = () => ({
+  hash: location.hash,
+  path: location.pathname + location.search,
+  replace: (path: string) => history.replaceState(history.state, "", path),
+});
+
+// A browser may put a notification's number in the address of a page that
+// is open. A web view hands it to the web monitor (notifications-panel.ts).
+// A page that shows none takes it out and says it to nobody.
+window.addEventListener("hashchange", () => {
+  if (!shown) {
+    taken(address());
+  }
+});
+
 /** Discards the web view, with everything it holds, and the bar. */
 function discard(): void {
   failing.draws(false);
@@ -108,7 +133,7 @@ export function signedIn(
   element("pairing").hidden = true;
   failing.draws(true);
   try {
-    shown ??= webView({ bar, outage, violations, forgets });
+    shown ??= webView({ bar, outage, violations, forgets, tapped: () => tap.take() });
     return shown.begins(wire, asked);
   } catch (error) {
     // What signs the page in waits for it, and the browser would not tell of it.
@@ -211,6 +236,8 @@ function page(): Page {
       replace: (path) => history.replaceState(history.state, "", path),
     }),
   );
+  // So does the number of a notification whose tap opened the page.
+  tap = new Once(taken(address()));
   const build = document.documentElement.dataset.build;
   const section = element("pairing");
   const reload = () => location.reload();
@@ -226,8 +253,8 @@ function page(): Page {
   let held = false;
   let forgetting = false;
   /**
-   * "Forget this browser": deletes the browser's key and unregisters the
-   * notification worker, then has `revoke` ask the web monitor to revoke
+   * "Forget this browser": deletes the browser's key, ends its subscription
+   * to notifications and unregisters the notification worker, then has `revoke` ask the web monitor to revoke
    * this browser, where a web view asks, ends the page's connection for
    * good and shows the pairing page. It is the one place that deletes the
    * key.
@@ -239,7 +266,7 @@ function page(): Page {
     forgetting = true;
     const said = await forgotten({
       drop: () => drop(indexedDB),
-      withdraw: () => withdrawn(location.origin, navigator.serviceWorker),
+      withdraw,
     });
     revoke();
     // What was sent is sent before the socket closes. The page connects no more.
@@ -257,8 +284,10 @@ function page(): Page {
   );
   /** Shows the pairing page and nothing else, which says `said`, in a browser that has `kept` a key or has none. */
   const pairs = (said: Unpaired | null, kept: boolean) => {
-    // Nothing of a session stays on a page that is not signed in.
+    // Nothing of a session stays on a page that is not signed in, and the
+    // number of a notification is said by no page that had to pair first.
     discard();
+    tap.take();
     held = kept;
     pairing = new Pairing({
       make: made,

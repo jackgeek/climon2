@@ -208,7 +208,7 @@ test("WLOSS-05, WLOSS-04: the user's draft and earlier inserts outlive the ten m
 });
 
 /** A browser that the web monitor lists as paired. */
-const TABLET = { id: "77aa01bc", name: "Kitchen tablet", address: "http://localhost:7280", paired: 1_893_456_000, last_used: 1_893_456_000, views: 0, since: null };
+const TABLET = { id: "77aa01bc", name: "Kitchen tablet", address: "http://localhost:7280", paired: 1_893_456_000, last_used: 1_893_456_000, views: 0, since: null, notifications: false, hide_names: false };
 
 /** What a part of the page holds, and how the test brings it there. */
 const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<void> }[] = [

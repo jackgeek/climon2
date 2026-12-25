@@ -4,7 +4,7 @@
 //! visitor and no command holds up another or the stop.
 use crate::{
     board::Board,
-    browsers::{self, Life},
+    browsers::{self, Life, Paired},
     clock::{Clock, Now},
     control::{Asked, Control},
     listing::Listing,
@@ -294,7 +294,9 @@ fn told_status(hall: &mut Hall<'_>, now: Now) {
 /// passkeys for the web views, and answers each command that asked for it.
 fn listed(hall: &mut Hall<'_>, now: Now) {
     let asked = hall.control.asks(Asked::List);
-    if let Some(list) = hall.listing.turn(&hall.views.viewing(), asked, now.wall) {
+    let notifications = &*hall.notifications;
+    let hides = |paired: &Paired| notifications.hides(&paired.browser);
+    if let Some(list) = (hall.listing).turn(&hall.views.viewing(), asked, now.wall, &hides) {
         hall.control.answer(Asked::List, &list);
     }
 }
@@ -1844,7 +1846,9 @@ pub(crate) mod tests {
             assert_eq!(both["browsers"][0]["since"], 0);
             assert_eq!(both["browsers"][1]["since"], serde_json::Value::Null);
 
-            // A web view is told the list that a command is.
+            // A web view is told the list that a command is, and of each
+            // browser that its notifications are off: none has turned them
+            // on, and here none can.
             let mut view = &ends[0];
             view.set_nonblocking(true).unwrap();
             view.write_all(&framed(vec![Message::text(HELLO)])).unwrap();
@@ -1855,6 +1859,10 @@ pub(crate) mod tests {
             }
             let mut message = both.clone();
             message["type"] = "browsers".into();
+            for row in message["browsers"].as_array_mut().unwrap() {
+                row["notifications"] = false.into();
+                row["hide_names"] = false.into();
+            }
             let message = framed_by_the_monitor(&message.to_string());
             let found = told.windows(message.len()).filter(|part| *part == message);
             assert_eq!(found.count(), 1, "{}", String::from_utf8_lossy(&told));
@@ -1877,6 +1885,73 @@ pub(crate) mod tests {
             assert_eq!(done, serde_json::json!({ "type": "reread_done" }));
             assert_eq!(known(&hall), ["Mine", "Mine"]);
             assert_eq!(hall.views.len(), 2);
+        }
+
+        /// N23, LK7: every web view is told, at the end of the turn that
+        /// changed it, whether a browser's notifications are on and
+        /// whether they hide session names, as the web monitor holds it.
+        #[test]
+        fn wui_09_a_web_view_is_told_how_its_browsers_notifications_stand() {
+            use crate::{
+                browsers,
+                hello::tests::HELLO,
+                push::tests::SUBSCRIPTION,
+                signin::tests::{HERE, paired_at},
+                socket::{Socket, tests::connected},
+                visitors::Signed,
+            };
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let folder = place.folder().to_owned();
+            // The subscriptions are kept where only their user can reach.
+            let kept = folder.join("kept");
+            climon2_platform::private::private_directory(&kept).unwrap();
+            place.notifications = crate::push::tests::offered(&kept).0;
+            let phone = paired_at(HERE, "Phone");
+            browsers::add(&folder, &phone.browser, Duration::from_secs(5)).unwrap();
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let (end, stream) = connected();
+            let signed = Signed {
+                stream,
+                socket: Socket::after(Vec::new()),
+                browser: phone.clone(),
+                since: START.monotonic,
+            };
+            hall.views.admit(vec![signed], START);
+            let mut view = &end;
+            view.set_nonblocking(true).unwrap();
+            view.write_all(&framed(vec![Message::text(HELLO)])).unwrap();
+            // What the web view is told of its browser's notifications
+            // since it was last read: each `browsers` message says it once.
+            let told = |hall: &mut Hall<'_>| -> Vec<(bool, bool)> {
+                let mut sent = sent_to(hall, view, 1);
+                for _ in 0..3 {
+                    turn_of(hall);
+                    sent.extend(taken(view));
+                }
+                let sent = String::from_utf8_lossy(&sent).into_owned();
+                let rows = sent.match_indices("\"hide_names\":").map(|(at, _)| {
+                    let row = &sent[at..];
+                    let row = &row[..row.find('}').expect("the row's end")];
+                    let says = |field: &str| match () {
+                        () if row.contains(&format!("\"{field}\":true")) => true,
+                        () if row.contains(&format!("\"{field}\":false")) => false,
+                        () => panic!("{row} lacks {field}"),
+                    };
+                    (says("notifications"), says("hide_names"))
+                });
+                rows.collect()
+            };
+            assert_eq!(told(&mut hall), [(false, false)]);
+            let [endpoint, key, secret] = SUBSCRIPTION;
+            let browser = &phone.browser;
+            let on = hall.notifications.turn_on(browser, endpoint, key, secret);
+            assert_eq!(on, Some(Ok(())));
+            assert_eq!(told(&mut hall), [(true, false)]);
+            assert_eq!(hall.notifications.hide_names(browser, true), Ok(()));
+            assert_eq!(told(&mut hall), [(true, true)]);
+            assert_eq!(hall.notifications.turn_off(browser), Ok(()));
+            assert_eq!(told(&mut hall), [(false, false)]);
         }
 
         /// The one frame in which the web monitor sends the text `text`.

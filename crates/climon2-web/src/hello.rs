@@ -5,16 +5,18 @@
 //! `annotations_set`, `session_delete`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
-//! `toast_shown`, `toast_blocked`, `toast_dismissed`,
+//! `toast_shown`, `toast_blocked`, `toast_dismissed`, `notification_tap`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
 //! that is not exactly what the protocol says of its fields, is a protocol
 //! violation.
 //!
 //! Of what a `hello` says, its report is acted on
 //! ([`crate::showing`]), and so are why the page connected, which page it
-//! is and the session it says it showed last (`views::remembering`). That a
-//! notification opened the page is read and checked here, and acted on by
-//! the ticket that brings such a page to its session.
+//! is and the session it says it showed last (`views::remembering`), and
+//! the number of the notification whose tap opened it. That number is
+//! read here as a number and nothing more: it proves nothing, and which
+//! session it stands for is known to the web monitor alone
+//! (`push::Subscribers::tapped`).
 use crate::{annotating::AnnotationsSet, deleting::Offered, showing};
 use serde::Deserialize;
 use serde_json::Value;
@@ -107,6 +109,11 @@ pub(crate) enum Message {
     /// `toast`.
     ToastDismissed {
         toast: u64,
+    },
+    /// The user of the web view tapped the notification that carried the
+    /// number `notification`, while its page was open.
+    NotificationTap {
+        notification: u64,
     },
     /// A request to start pairing another browser, for `address`.
     PairingStart {
@@ -242,6 +249,14 @@ impl Hello {
     /// The identifier that the page made for itself.
     pub(crate) fn page(&self) -> &str {
         &self.page.0
+    }
+
+    /// The number of the notification whose tap opened the page, when
+    /// the page says that one did. A number that comes with any other
+    /// reason to connect is not acted on.
+    pub(crate) fn tapped(&self) -> Option<u64> {
+        self.notification
+            .filter(|_| self.opened == Opened::Notification)
     }
 
     /// The session that the page showed last, when it connected again by
@@ -432,6 +447,7 @@ pub(crate) mod tests {
             "toast_shown",
             "toast_blocked",
             "toast_dismissed",
+            "notification_tap",
         ];
         for kind in read {
             assert!(knows(kind), "{kind}");
@@ -509,6 +525,55 @@ pub(crate) mod tests {
             };
             assert_eq!(hello.returns_to(), back, "{opened} {session}");
             assert_eq!(hello.page(), "00112233445566778899aabbccddeeff");
+        }
+    }
+
+    /// A `notification_tap` has the notification's number and nothing
+    /// else: a whole number from 0.
+    #[test]
+    fn a_notification_tap_is_read_as_the_protocol_says() {
+        let tap =
+            |number: &str| format!(r#"{{"type":"notification_tap","notification":{number}}}"#);
+        let read = |text: &str| serde_json::from_str::<Message>(text).ok();
+        for number in [0, 7, 9_007_199_254_740_991] {
+            let tapped = Message::NotificationTap {
+                notification: number,
+            };
+            assert_eq!(read(&tap(&number.to_string())), Some(tapped));
+        }
+        for number in ["null", "-1", "1.5", "\"7\"", "[7]", "true"] {
+            assert_eq!(read(&tap(number)), None, "{number}");
+        }
+        assert_eq!(read(r#"{"type":"notification_tap"}"#), None);
+        let more = r#"{"type":"notification_tap","notification":7,"session":"0b7c"}"#;
+        assert_eq!(read(more), None);
+    }
+
+    /// The number of a notification is acted on only when the page says
+    /// that a tap on one opened it.
+    #[test]
+    fn a_notifications_number_counts_only_for_a_page_that_a_tap_opened() {
+        for (opened, number, tapped) in [
+            ("notification", "7", Some(7)),
+            ("notification", "0", Some(0)),
+            (
+                "notification",
+                "9007199254740991",
+                Some(9_007_199_254_740_991),
+            ),
+            ("notification", "null", None),
+            ("user", "7", None),
+            ("itself", "7", None),
+            ("user", "null", None),
+        ] {
+            let hello = HELLO.replace("\"user\"", &format!("\"{opened}\"")).replace(
+                "\"notification\":null",
+                &format!("\"notification\":{number}"),
+            );
+            let Some(Message::Hello(hello)) = read(&hello) else {
+                panic!("no hello: {hello}");
+            };
+            assert_eq!(hello.tapped(), tapped, "{opened} {number}");
         }
     }
 

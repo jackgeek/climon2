@@ -13,9 +13,9 @@ acted on as every [`report`](report.md) is
 that is `user` is acted on
 ([#1370](https://github.com/jackgeek/climon2/issues/1370)), and so is one
 that is `itself`, with `page` and `session`
-([#1388](https://github.com/jackgeek/climon2/issues/1388)). An `opened` that
-is `notification`, and the field `notification`, are not acted on yet: such a
-web view shows a session only once its user selects one.**
+([#1388](https://github.com/jackgeek/climon2/issues/1388)), and one that
+is `notification`, with `notification`
+([#1424](https://github.com/jackgeek/climon2/issues/1424)).**
 
 ## The web view sends
 
@@ -72,6 +72,22 @@ From then on it sends one of them again only when it changes.
   stands. A [`show`](show.md) follows when this web view has it. There is no
   `result`. The answers may wait for a moment until the web monitor knows
   how the session stands.
+- When `opened` is `notification` and `notification` is the number of a
+  [notification](notification.md) that this web monitor sent, the web view
+  goes to that notification's session and takes it, as
+  [`session_select`](session-select.md) does, whatever its paired browser
+  showed last. A second [`selection`](selection.md) names the session, and
+  a [`show`](show.md) follows once this web view has it. A session that has
+  ended shows its history. There is no `result`.
+- A number that stands for no session, a session that is no longer listed,
+  and a `notification` that is null leave the first `selection`, whose
+  `session` is null. The web view is not told which it was. The page then
+  shows its sessions list.
+- The number proves nothing. It is acted on only in the `hello` of a web
+  view that has signed in, and only when `opened` is `notification`. The
+  session is not kept as the one that the paired browser showed last.
+- A page that is already open when its user taps a notification sends
+  [`notification_tap`](notification-tap.md).
 - `opened` is `user` also when the user pressed Reconnect. `session` is then
   null, though the page has shown one.
 - When `opened` is `user`, the web monitor does not act on `session`.

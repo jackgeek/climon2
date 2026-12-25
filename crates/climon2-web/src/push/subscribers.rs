@@ -22,6 +22,7 @@ use super::{
     post::Endpoint,
     sealed::Receiver,
     subscriptions::{self, Subscription},
+    tags::Tags,
     token::{Key, Random},
 };
 use crate::pairing::Browser;
@@ -57,6 +58,9 @@ struct Offered {
     held: Vec<Subscription>,
     /// Where the thread that sends is told who is subscribed.
     outbox: Sender<Told>,
+    /// The number that stands for each session in its notifications, as
+    /// the thread that sends drew them. They are only read here.
+    tags: Tags,
     /// The hosts a subscription may name.
     hosts: Hosts,
     /// What the serving machine's terminal is still to say.
@@ -172,12 +176,13 @@ impl Subscribers {
     }
 
     /// Notifications are offered: `held` are the subscriptions of the
-    /// file in `store`, and `outbox` is told of each change.
+    /// file in `store`, and `outbox` is told of each change. `tags` are
+    /// the numbers that the thread that sends draws for the sessions.
     pub(super) fn offered(
         store: KeyStore,
         random: Random,
         held: Vec<Subscription>,
-        outbox: Sender<Told>,
+        (outbox, tags): (Sender<Told>, Tags),
         hosts: Hosts,
     ) -> Self {
         Self(Ok(Offered {
@@ -185,9 +190,30 @@ impl Subscribers {
             random,
             held,
             outbox,
+            tags,
             hosts,
             lines: Vec::new(),
         }))
+    }
+
+    /// Whether the notifications of `browser` hide session names: none
+    /// when it has no subscription, and where notifications are not
+    /// offered.
+    pub(crate) fn hides(&self, browser: &Browser) -> Option<bool> {
+        let offered = self.0.as_ref().ok()?;
+        let place = offered.place(browser)?;
+        Some(offered.held[place].hide_names)
+    }
+
+    /// The session reference of the session whose notification carried
+    /// `number`, which a page that a tap opened gives back (resolution
+    /// #927, item 27). None for a number that stands for no session of
+    /// this run of the web monitor, and where notifications are not
+    /// offered. Whether that session is still there, and who may go to
+    /// it, is judged where the sessions are.
+    pub(crate) fn tapped(&self, number: u64) -> Option<String> {
+        let offered = self.0.as_ref().ok()?;
+        offered.tags.session(number)
     }
 
     /// What the serving machine's terminal is to say of notifications
@@ -295,6 +321,16 @@ impl Subscribers {
 }
 
 #[cfg(test)]
+impl Subscribers {
+    /// Has `number` stand for `session`, as the thread that sends does
+    /// when it first tells of that session.
+    pub(crate) fn stands(&self, session: &str, number: u64) {
+        let offered = self.0.as_ref().expect("notifications are offered");
+        offered.tags.of(session, || Ok(number)).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
@@ -341,7 +377,13 @@ mod tests {
         Home {
             _folder: folder,
             web,
-            subscribers: Subscribers::offered(store, random, held, outbox, listing(&LISTED)),
+            subscribers: Subscribers::offered(
+                store,
+                random,
+                held,
+                (outbox, Tags::default()),
+                listing(&LISTED),
+            ),
             told,
         }
     }
@@ -509,6 +551,28 @@ mod tests {
         assert!(home.untold(), "nothing is offered, so nothing is read");
     }
 
+    /// N23, LK7: a browser's notifications are on while it has a
+    /// subscription, and hide session names when it chose so. A browser
+    /// is its key at its address. Where notifications are not offered
+    /// they are on for nobody.
+    #[test]
+    fn a_browser_has_notifications_on_while_it_is_subscribed() {
+        let (here, there) = (paired(HERE).browser, paired(THERE).browser);
+        let mut home = home(&[sent_to(THERE, OTHER, true)]);
+        assert_eq!(home.subscribers.hides(&here), None);
+        assert_eq!(home.subscribers.hides(&there), Some(true));
+        assert_eq!(home.on(HERE, ENDPOINT), Some(Ok(())));
+        assert_eq!(home.subscribers.hides(&here), Some(false));
+        assert_eq!(home.subscribers.hide_names(&here, true), Ok(()));
+        assert_eq!(home.subscribers.hides(&here), Some(true));
+        assert_eq!(home.subscribers.hide_names(&there, false), Ok(()));
+        assert_eq!(home.subscribers.hides(&there), Some(false));
+        assert_eq!(home.subscribers.turn_off(&here), Ok(()));
+        assert_eq!(home.subscribers.hides(&here), None);
+        assert_eq!(home.subscribers.hides(&there), Some(false));
+        assert_eq!(Subscribers::none("off").hides(&there), None);
+    }
+
     /// A subscription that takes another's place keeps what that one
     /// chose to hide.
     #[test]
@@ -566,6 +630,27 @@ mod tests {
         assert!(!home.has_key());
         assert_eq!(home.file(), None);
         assert!(home.untold());
+    }
+
+    /// WPUSH-09 (N27): the number that a tap gives back is read as the
+    /// session it was drawn for, and as no other. A number that was never
+    /// drawn is no session, and where notifications are not offered no
+    /// number is.
+    #[test]
+    fn wpush_09_a_tapped_number_is_the_session_it_was_drawn_for_and_no_other() {
+        let home = home(&[]);
+        assert_eq!(home.subscribers.tapped(7), None);
+        home.subscribers.stands("0b7c", 7);
+        home.subscribers.stands("0b7d", 9_007_199_254_740_991);
+        assert_eq!(home.subscribers.tapped(7).as_deref(), Some("0b7c"));
+        let other = home.subscribers.tapped(9_007_199_254_740_991);
+        assert_eq!(other.as_deref(), Some("0b7d"));
+        for made_up in [0, 6, 8, u64::MAX] {
+            assert_eq!(home.subscribers.tapped(made_up), None, "{made_up}");
+        }
+        assert!(home.untold(), "reading a number tells the sender nothing");
+        assert!(!home.has_key(), "and makes no key");
+        assert_eq!(Subscribers::none("off").tapped(7), None);
     }
 
     /// WPUSH-03 (N30; K7, K10-13): a subscription is taken only at a

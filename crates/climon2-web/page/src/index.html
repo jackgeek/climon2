@@ -182,7 +182,8 @@ screen (#1395) are there. -->
 </div>
 </section>
 <!-- Settings. A tab whose ticket is still to come holds one line that says
-so: the notification switches are #1424's and the key row's editor #1394's.
+so: the key row's editor is #1394's. One message takes the place of the
+notification switches, or follows them (notifications-panel.ts).
 The script makes a card for each paired browser, what is done to this browser
 beside its facts, and a line for each passkey. -->
 <section id="settings-panel" class="docked right" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" hidden>
@@ -206,9 +207,23 @@ beside its facts, and a line for each passkey. -->
 </dl>
 <div id="browser-acts" class="acts"></div>
 </div>
-<div id="pane-notifications" class="later" hidden>
-<p id="notifications-off">Notifications are off on the serving machine.</p>
-<p id="notifications-later">Notifications cannot be turned on from this page yet.</p>
+<div id="pane-notifications" hidden>
+<div id="notification-switches" hidden>
+<div class="switch">
+<button type="button" id="notifications-on" role="switch" aria-checked="false" aria-disabled="true" aria-describedby="notifications-about">Notifications in this browser</button>
+<p id="notifications-about">A notification tells you that a session needs attention, succeeded or failed while you were not looking at it.</p>
+</div>
+<div class="switch">
+<button type="button" id="notifications-hide" role="switch" aria-checked="false" aria-disabled="true" aria-describedby="notifications-hide-about">Hide session names in notifications</button>
+<p id="notifications-hide-about">A notification then says fixed words and nothing of the session.</p>
+</div>
+<p id="notification-preview-label">What a notification says:</p>
+<div id="notification-preview" role="group" aria-labelledby="notification-preview-label">
+<p id="notification-title"></p>
+<p id="notification-body"></p>
+</div>
+</div>
+<p id="notifications-says" role="status"></p>
 </div>
 <div id="pane-key-row" class="later" hidden>
 <p>The key row cannot be changed on this page yet.</p>

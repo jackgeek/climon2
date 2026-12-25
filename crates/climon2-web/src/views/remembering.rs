@@ -15,10 +15,13 @@
 //! - Only a `hello` that says that the user opened the page brings it
 //!   back. Whether the session is still there, and who it may be taken
 //!   from, is judged where the sessions are (`library::opening`).
-use super::{Member, News, Revoking};
+//! - A page that a tap on a notification opened goes to that
+//!   notification's session instead (#1424; resolution #927, items 26 and
+//!   27). The tap changes nothing of what is remembered here.
+use super::{Member, News, Open, Revoking};
 use crate::{
     browsers::{self, Paired},
-    hello::Hello,
+    hello::{Hello, Message},
     records,
     showing::{Ask, Line, Page},
 };
@@ -38,7 +41,10 @@ impl Revoking {
 /// the page goes to the session that its browser showed last. With none, or
 /// while the file cannot be read, it goes nowhere. When the page connected
 /// again by itself, it comes back to the session that it names
-/// (`library::resuming`).
+/// (`library::resuming`). When a tap on a notification opened it, it goes
+/// to the session that the notification's number stands for, and nowhere
+/// when the number stands for none: the notification proved nothing, and
+/// this web view signed in as every one does (THR-16).
 pub(super) fn opens(hello: &Hello, line: &Line, browser: &Member, news: &News<'_>) {
     line.ask(Ask::Page(Page::of(&browser.paired.browser, hello.page())));
     if let Some(session) = hello.returns_to() {
@@ -50,6 +56,32 @@ pub(super) fn opens(hello: &Hello, line: &Line, browser: &Member, news: &News<'_
     session
         .into_iter()
         .for_each(|session| line.ask(Ask::Opens(session)));
+    tapped(hello.tapped(), line, news);
+}
+
+/// The web view of `line` goes to the session that the notification with
+/// the number `number` was about, when its user tapped one and the number
+/// stands for a session. Any other number changes nothing: nobody is told
+/// that it stands for none.
+fn tapped(number: Option<u64>, line: &Line, news: &News<'_>) {
+    let session = number.and_then(|number| news.notifications.tapped(number));
+    session
+        .into_iter()
+        .for_each(|session| line.ask(Ask::Taps(session)));
+}
+
+impl Open {
+    /// Takes `message` when it says that the user of a page that is open
+    /// tapped a notification (web view protocol, `notification_tap`).
+    /// Gives that it was taken, as an error, and otherwise the message
+    /// back.
+    pub(super) fn taps(&mut self, message: Message, news: &News<'_>) -> Result<Message, bool> {
+        let Message::NotificationTap { notification } = message else {
+            return Ok(message);
+        };
+        tapped(Some(notification), self.shows.line(), news);
+        Err(true)
+    }
 }
 
 #[cfg(test)]
@@ -144,7 +176,8 @@ mod tests {
     /// its paired browser showed last, as the file has it when the page says
     /// `hello`. One that connected again by itself comes back to the session
     /// that it names itself, whatever its browser showed last, and to none
-    /// when it names none. One that a notification opened does neither, nor
+    /// when it names none. One that a notification opened does neither
+    /// (`wpush_09_…` has where it goes), nor
     /// does one that was opened whose browser showed none. Each says which
     /// page of which browser it is.
     #[test]
@@ -180,6 +213,78 @@ mod tests {
             assert_eq!(asked[1], Ask::Page(page));
             let expected = Vec::from_iter(asks);
             assert_eq!(asked[2..], *expected, "{opened} {session} {shown:?}");
+        }
+    }
+
+    /// WPUSH-09 (N26-27; THR-16): a page that a tap on a notification
+    /// opened goes to the session that the notification's number stands
+    /// for, whatever its browser showed last and whatever session the page
+    /// names. A number that stands for no session, as a made-up one does,
+    /// brings it nowhere, and so does a tap without a number. A number is
+    /// acted on only when the page says that a notification opened it.
+    #[test]
+    fn wpush_09_a_tapped_page_goes_to_its_notifications_session_and_a_made_up_one_nowhere() {
+        let taps = || Some(Ask::Taps("0b7e".to_owned()));
+        let opens = || Some(Ask::Opens("0b7c".to_owned()));
+        let returns = || Some(Ask::Returns("0b7d".to_owned()));
+        for (opened, number, asks) in [
+            ("notification", "41", taps()),
+            ("notification", "42", None),
+            ("notification", "0", None),
+            ("notification", "9007199254740991", None),
+            ("notification", "null", None),
+            ("user", "41", opens()),
+            ("itself", "41", returns()),
+        ] {
+            let (mut hall, paired) = hall();
+            hall.notifications.stands("0b7e", 41);
+            let stream = hall.signs_in();
+            browsers::shows(hall.home.path(), &paired, "0b7c").unwrap();
+            let hello = HELLO.replacen("\"user\"", &format!("\"{opened}\""), 1);
+            let hello = hello.replacen("\"session\":null", "\"session\":\"0b7d\"", 1);
+            let number = format!("\"notification\":{number}");
+            let hello = hello.replacen("\"notification\":null", &number, 1);
+            hall.sent(&stream, vec![Frame::text(hello)], AT);
+            let asked = hall.lines.asked().remove(0).asks;
+            let expected = Vec::from_iter(asks);
+            assert_eq!(asked[2..], *expected, "{opened} {number}");
+            // The tap is no choice that the browser's record keeps.
+            assert_eq!(last(&hall, &paired).as_deref(), Some("0b7c"));
+        }
+        // Where notifications are not offered no number is a session.
+        let (mut hall, _) = hall();
+        hall.notifications = crate::push::Subscribers::none("They are not offered here.");
+        let stream = hall.signs_in();
+        let hello = HELLO.replacen("\"user\"", "\"notification\"", 1);
+        let hello = hello.replacen("\"notification\":null", "\"notification\":41", 1);
+        hall.sent(&stream, vec![Frame::text(hello)], AT);
+        assert_eq!(hall.lines.asked().remove(0).asks.len(), 2);
+    }
+
+    /// WPUSH-09 (N26-27; THR-16): a page that is open says that its user
+    /// tapped a notification, and goes to the session that the
+    /// notification's number stands for. A number that stands for none
+    /// changes nothing, and the web view stays connected.
+    #[test]
+    fn wpush_09_an_open_page_goes_to_the_session_of_a_notification_its_user_tapped() {
+        let (mut hall, _) = hall();
+        hall.notifications.stands("0b7e", 41);
+        let stream = hall.signs_in();
+        hall.sent(&stream, vec![Frame::text(HELLO)], AT);
+        // What it asked before is taken.
+        assert_eq!(hall.lines.asked().len(), 1);
+        let tap = |number: u64| {
+            Frame::text(json!({ "type": "notification_tap", "notification": number }).to_string())
+        };
+        for (number, asks) in [
+            (41, vec![Ask::Taps("0b7e".to_owned())]),
+            (42, vec![]),
+            (0, vec![]),
+            (9_007_199_254_740_991, vec![]),
+        ] {
+            hall.sent(&stream, vec![tap(number)], AT);
+            assert_eq!(hall.lines.asked().remove(0).asks, asks, "{number}");
+            assert_eq!(hall.views.len(), 1, "{number}");
         }
     }
 
