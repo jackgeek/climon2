@@ -136,6 +136,14 @@ impl Wanting {
     pub(crate) fn with(room: usize) -> Self {
         [Self::Credit, Self::Room][usize::from(room == 0)]
     }
+
+    /// What a kept line calls it.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Credit => "credit",
+            Self::Room => "room",
+        }
+    }
 }
 
 /// What a stream's last kept line said: the clock's reading, the reading
@@ -164,10 +172,7 @@ pub(crate) fn stream_kept(
         return None;
     }
     let (at, since, _) = said;
-    let what = match wanting {
-        Wanting::Credit => "credit",
-        Wanting::Room => "room",
-    };
+    let what = wanting.word();
     Some(format!(
         "test hook: session stream kept at {at} ms, waiting for {what} since {since} ms, \
          on a clock standing still"
@@ -181,8 +186,8 @@ mod tests {
     const SECOND: Duration = Duration::from_secs(1);
 
     /// A stream kept at a reading of a clock standing still is said once
-    /// for each reading, start of its wait and thing waited for; nothing is said of a stream
-    /// that waits for nothing or of a clock that runs.
+    /// for each reading, start of its wait and thing waited for; nothing is
+    /// said of a stream that waits for nothing or of a clock that runs.
     #[test]
     fn a_kept_stream_is_said_once_for_each_reading_and_start_of_its_wait() {
         let (clock, _folder) = holding("=1499");
