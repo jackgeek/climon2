@@ -15,6 +15,9 @@ import type { Mark, Slot } from "./relays";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
+/** The marks that each slot shows, as they were drawn. */
+const shown = new WeakMap<HTMLElement, string>();
+
 /** What this machine is called in the slot. */
 const LOCAL = "local";
 
@@ -41,7 +44,14 @@ export function draw(slot: Slot | null, wanted: boolean): void {
   host.hidden = !wanted || slot === null;
   // Nobody is told of the marks one by one: the slot says them in words.
   host.setAttribute("aria-label", slot?.says ?? "");
-  element("links-marks").replaceChildren(...(slot?.marks ?? []).map(mark));
-  element("links-names").replaceChildren(...(slot?.marks ?? []).map(named));
   element("links-notice").hidden = !slot?.notice;
+  const marks = slot?.marks ?? [];
+  const now = JSON.stringify(marks);
+  if (now === (shown.get(host) ?? "[]")) {
+    // Nothing of the marks is made again while they are the same.
+    return;
+  }
+  shown.set(host, now);
+  element("links-marks").replaceChildren(...marks.map(mark));
+  element("links-names").replaceChildren(...marks.map(named));
 }
