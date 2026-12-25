@@ -4178,7 +4178,9 @@ on that toast's relay.
   web view asked for is one record in the general log, done or not, with the
   browser's name and browser ID and the relay's name and fingerprint. A
   relay that was paired with or forgotten is one line on the terminal too.
-  Every web view is told the change in `relays`, with no toast.
+  Every web view is told the change in `relays`, with no toast. One request
+  leaves no record: a second pairing from the web view whose own pairing
+  runs. Its connection refuses it and asks the web monitor nothing.
 
 The requests are [`relay_pair`](../../docs/for-humans/protocol/web-view/relay-pair.md),
 [`relay_edit`](../../docs/for-humans/protocol/web-view/relay-edit.md),

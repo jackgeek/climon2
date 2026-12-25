@@ -67,6 +67,8 @@ with exactly these fields:
   paired or not, with the browser ID and the name of the
   [paired browser](../../../../GLOSSARY.md#web-monitor) that asked. A relay
   that was paired with is also one line on the serving machine's terminal.
+  A request that is refused as `busy` while a pairing of the same web view
+  runs is not recorded.
 - Every web view is sent the new row in `relays`. No toast is raised.
 - Like every request, it is never sent again.
 - Both `relay` and `address` given closes the socket with code 4007, as does
