@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import { tell } from "../fed";
 import { Frames } from "../frames";
 import { browserLeaves, enters, full, leaves } from "../full-screen";
-import { given } from "../given";
+import { given, input } from "../given";
 import { expect, test } from "../harness";
 import { Touch, middle } from "../phone";
 import { long, resizesOnce } from "../resizing";
@@ -109,10 +109,82 @@ test("#1934: on a phone the key row has the button, for a finger", async ({ page
   await taps();
   await expect.poll(() => full(page)).toBe(true);
   await says(page, true, "#key-row");
+  // Such a device may have no Escape.
+  await expect(page.locator("#said")).toHaveText(AGAIN);
   await taps();
   await expect.poll(() => full(page)).toBe(false);
   await says(page, false, "#key-row");
   expect(frames.shows.length).toBeGreaterThan(0);
+});
+
+/** What the page says of the way out: where the browser has a keyboard lock, and where it has none. */
+const HOLD = "Hold Escape to leave full screen";
+const PRESS = "Press Escape to leave full screen";
+const AGAIN = "Press the Full screen button again to leave full screen";
+
+/** Keeps what the page asks of the browser's keyboard lock, if the browser of `page` has one. With `refuses` it gets none. */
+async function watchesLock(page: Page, refuses = false): Promise<void> {
+  await page.addInitScript((refuses) => {
+    globalThis.keyLocks = [];
+    const { keyboard } = navigator as Navigator & { keyboard?: Lock };
+    if (keyboard) {
+      const [lock, unlock] = [keyboard.lock, keyboard.unlock];
+      keyboard.lock = async (keys) => {
+        keyLocks.push(`lock ${keys}`);
+        if (refuses) {
+          throw new DOMException("no", "InvalidStateError");
+        }
+        await lock.call(keyboard, keys);
+      };
+      keyboard.unlock = () => {
+        keyLocks.push("unlock");
+        unlock.call(keyboard);
+      };
+    }
+  }, refuses);
+}
+
+test("#2211: where the browser has a keyboard lock Escape is the session's in full screen, and elsewhere it leaves, and the page says which @all", async ({ page, web, browserName }) => {
+  await page.setViewportSize(WIDE);
+  await watchesLock(page);
+  await given(page, web, "text");
+  const locks = () => page.evaluate(() => globalThis.keyLocks);
+  const said = page.locator("#said");
+  expect(await locks()).toEqual([]);
+  await enters(page, () => button(page).click());
+  await page.locator("#terminal").click();
+  if (browserName === "chromium") {
+    await expect(said).toHaveText(HOLD);
+    expect(await locks()).toEqual(["lock Escape"]);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => input(page)).toEqual(["input \x1b"]);
+    // An open panel gets it too, as with no full screen.
+    await page.locator("#settings").click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#settings-panel")).toBeHidden();
+    expect(await full(page)).toBe(true);
+    // The browser's way out, which holding the key is, ends the lock too.
+    await leaves(page, () => browserLeaves(page), WIDE);
+    expect(await locks()).toEqual(["lock Escape", "unlock"]);
+  } else {
+    // Neither browser has the lock.
+    expect(await page.evaluate(() => "keyboard" in navigator)).toBe(false);
+    await expect(said).toHaveText(PRESS);
+    await leaves(page, () => page.keyboard.press("Escape"), WIDE);
+    expect(await input(page)).toEqual([]);
+  }
+  // It is the session's again, as before.
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await input(page)).at(-1)).toBe("input \x1b");
+});
+
+test("#2211: a browser that refuses the keyboard lock leaves full screen by Escape, and the page says so", async ({ page, web }) => {
+  await page.setViewportSize(WIDE);
+  await watchesLock(page, true);
+  await given(page, web, "text");
+  await enters(page, () => button(page).click());
+  await expect(page.locator("#said")).toHaveText(PRESS);
+  expect(await page.evaluate(() => globalThis.keyLocks)).toEqual(["lock Escape"]);
 });
 
 for (const enabled of [false, undefined]) {
@@ -150,4 +222,9 @@ test("#1934: a browser that refuses full screen changes nothing, and nothing is 
 declare global {
   /** Whether the stand-in was asked for full screen, which it refused. */
   var refused: boolean | undefined;
+  /** What the page asked of the browser's keyboard lock, in order. */
+  var keyLocks: string[];
 }
+
+/** The browser's keyboard lock, which TypeScript's own types do not have. */
+type Lock = { lock(keys: string[]): Promise<void>; unlock(): void };

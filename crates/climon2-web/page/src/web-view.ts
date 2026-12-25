@@ -366,6 +366,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         asks.ask("pairing_cancel", {});
       }
     },
+    says: (text: string) => parts.said.say(text),
     focus: () => parts.emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {

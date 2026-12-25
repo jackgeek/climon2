@@ -38,13 +38,40 @@ class Browser extends EventTarget {
   }
 }
 
-function drawn(browser = new Browser()) {
+/** A keyboard whose lock the browser gives once `settles` is called, or refuses. */
+class Keyboard {
+  readonly asked: string[] = [];
+  settles: (() => void)[] = [];
+  refuses = false;
+  lock = (keys: string[]) => {
+    this.asked.push(`lock ${keys}`);
+    return new Promise<void>((given, refused) => {
+      this.settles.push(() => (this.refuses ? refused(new DOMException("no", "AbortError")) : given()));
+    });
+  };
+  unlock = () => void this.asked.push("unlock");
+}
+
+function drawn(browser = new Browser(), keyboard?: Keyboard, touch = false) {
   const buttons = [new Button(), new Button()];
   const heard = new AbortController();
-  fullScreen(browser as unknown as Document, buttons as unknown as HTMLElement[], heard.signal);
+  const said: string[] = [];
+  fullScreen(
+    {
+      document: browser as unknown as Document,
+      keyboard,
+      buttons: buttons as unknown as HTMLElement[],
+      touch: () => touch,
+      says: (text) => said.push(text),
+    },
+    heard.signal,
+  );
   const states = () => buttons.map(({ hidden, pressed }) => [hidden, pressed]);
-  return { browser, buttons, heard, states };
+  return { browser, buttons, heard, states, said };
 }
+
+/** Everything that was settled has been heard. */
+const heardAll = () => new Promise<void>((done) => setImmediate(done));
 
 const each = (pressed: string) => [
   [false, pressed],
@@ -104,4 +131,80 @@ test("a view that is closed hears nothing more", () => {
   browser.now(browser.documentElement);
   expect(browser.asked).toEqual([]);
   expect(states()).toEqual(each("false"));
+});
+
+test("#2211: without a keyboard lock the page says that Escape leaves, each time it fills the screen", async () => {
+  const { browser, said } = drawn();
+  await heardAll();
+  expect(said).toEqual([]);
+  browser.now(browser.documentElement);
+  await heardAll();
+  expect(said).toEqual(["Press Escape to leave full screen"]);
+  browser.now(null);
+  await heardAll();
+  expect(said).toHaveLength(1);
+  browser.now(browser.documentElement);
+  await heardAll();
+  expect(said).toHaveLength(2);
+});
+
+test("#2211: with a keyboard lock Escape is locked in full screen alone, and the page says how to leave once it is", async () => {
+  const keyboard = new Keyboard();
+  const { browser, said } = drawn(new Browser(), keyboard);
+  expect(keyboard.asked).toEqual([]);
+  browser.now(browser.documentElement);
+  await heardAll();
+  expect(keyboard.asked).toEqual(["lock Escape"]);
+  // Until the browser has given it, neither way is certain.
+  expect(said).toEqual([]);
+  keyboard.settles[0]();
+  await heardAll();
+  expect(said).toEqual(["Hold Escape to leave full screen"]);
+  browser.now(null);
+  await heardAll();
+  expect(keyboard.asked).toEqual(["lock Escape", "unlock"]);
+  // It is left before the lock is there: nothing is said.
+  browser.now(browser.documentElement);
+  browser.now(null);
+  keyboard.settles[1]();
+  await heardAll();
+  expect(said).toHaveLength(1);
+});
+
+test("#2211: a browser that refuses the lock leaves by Escape, and the page says so", async () => {
+  const keyboard = new Keyboard();
+  keyboard.refuses = true;
+  const { browser, said } = drawn(new Browser(), keyboard);
+  browser.now(browser.documentElement);
+  keyboard.settles[0]();
+  await heardAll();
+  expect(said).toEqual(["Press Escape to leave full screen"]);
+});
+
+test("#2211: a touch device may have no Escape, so the page names its button", async () => {
+  for (const keyboard of [undefined, new Keyboard()]) {
+    const { browser, said } = drawn(new Browser(), keyboard, true);
+    browser.now(browser.documentElement);
+    keyboard?.settles[0]();
+    await heardAll();
+    expect(said).toEqual(["Press the Full screen button again to leave full screen"]);
+  }
+});
+
+test("#2211: a view that is drawn in full screen has the lock without a word, and gives it back when it is closed", async () => {
+  const [browser, keyboard] = [new Browser(), new Keyboard()];
+  browser.now(browser.documentElement);
+  const { said, heard } = drawn(browser, keyboard);
+  expect(keyboard.asked).toEqual(["lock Escape"]);
+  keyboard.settles[0]();
+  await heardAll();
+  expect(said).toEqual([]);
+  heard.abort();
+  expect(keyboard.asked).toEqual(["lock Escape", "unlock"]);
+  // A lock that comes to a closed view is told to nobody.
+  const other = drawn(new Browser(), new Keyboard());
+  other.browser.now(other.browser.documentElement);
+  other.heard.abort();
+  await heardAll();
+  expect(other.said).toEqual([]);
 });

@@ -10,7 +10,7 @@ import { ComposePanel, type Around as Composing } from "./compose-panel";
 import { deletes } from "./delete";
 import { DeletePanel } from "./delete-panel";
 import { type Entry, HEADER } from "./fit";
-import { fullScreen } from "./full-screen";
+import { type KeyboardLock, fullScreen } from "./full-screen";
 import { fault, type Facts, header, strip } from "./header";
 import { Items } from "./items";
 import { command } from "./keys";
@@ -48,6 +48,8 @@ export type Page = Composing & {
   remove(session: string, offer: string): number;
   /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
   unpair(): void;
+  /** Tells the user `text`, over the session. */
+  says(text: string): void;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -572,7 +574,10 @@ export class View {
         element(id).addEventListener("click", presses, { signal });
       }
     }
-    fullScreen(document, ["full-screen", "key-full-screen"].map(element), signal);
+    const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };
+    const buttons = ["full-screen", "key-full-screen"].map(element);
+    const says = (text: string) => page.says(text);
+    fullScreen({ document, keyboard, buttons, touch: () => layout.touch, says }, signal);
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);
   }
