@@ -274,6 +274,10 @@ pub(super) trait Sessions {
     /// The web view of `holder`, and no other, is to say `text` in a toast.
     fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
 
+    /// The web views of `holders` are each to say `text` in an
+    /// announcement (`toasts`).
+    fn announce(&mut self, holders: &[Self::Holder], text: String, views: &Viewers<Self::Holder>);
+
     /// The screen and history of the session of `holder` as plain text, of
     /// `limit` bytes at most (`copying`).
     fn snapshot(&self, holder: Self::Holder, limit: usize) -> Result<Snapshot, Refusal>;
@@ -782,6 +786,7 @@ impl<H: Copy + Eq> Viewers<H> {
         for asked in exchange.asked() {
             self.asked(asked, sessions, exchange);
         }
+        self.announces(sessions, exchange);
         sessions.step(self);
         self.come_back(sessions, exchange);
         let views = self
@@ -1385,6 +1390,10 @@ pub(super) mod tests {
 
         fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {
             self.log.push(format!("notice {holder} {text}"));
+        }
+
+        fn announce(&mut self, holders: &[u32], text: String, _: &Viewers<u32>) {
+            self.log.push(format!("announce {holders:?} {text}"));
         }
 
         fn snapshot(&self, _: u32, limit: usize) -> Result<Snapshot, Refusal> {

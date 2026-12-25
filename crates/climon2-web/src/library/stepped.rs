@@ -308,6 +308,10 @@ impl Sessions for Stepped {
         self.notes(holder, text, views);
     }
 
+    fn announce(&mut self, holders: &[HolderId], text: String, views: &Viewers<HolderId>) {
+        self.announces(holders, text, views);
+    }
+
     fn snapshot(&self, holder: HolderId, limit: usize) -> Result<Snapshot, Refusal> {
         self.copy_of(holder, limit)
     }
