@@ -390,7 +390,7 @@ export class View {
     element("show-sessions").hidden = sidebar !== "closed";
     element("show-drawers").hidden = !shown.wayBack;
     element("strip").hidden = !shown.strip;
-    this.keyRow.draw(shown.keyRow, this.choices.now.key_row, this.told.bindings?.prefix ?? "");
+    this.keyRow.draw(shown.keyRow, this.choices.now.key_row, this.told.bindings?.prefix ?? "", this.told.lost);
     // The key row has the way to the sessions where there is one. It needs
     // no button for a keyboard that a device has by itself.
     element("strip-sessions").hidden = shown.keyRow;

@@ -198,6 +198,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/header.ts",
             "src/history-pane.ts",
             "src/history.ts",
+            "src/hold.ts",
             "src/input.ts",
             "src/items.ts",
             "src/key-row.css",
