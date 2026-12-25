@@ -563,6 +563,10 @@ fn wlim_08_the_limits_are_recorded_shown_and_counted_when_reached() {
         "paste_bytes_most": 1_048_576,
         "notification_hold_seconds_most": 3_600,
         "notification_send_ms_most": 10_000,
+        "notification_retries_ms": [5_000, 30_000],
+        "notifications_a_minute_most": 5,
+        "notifications_at_once_most": 4,
+        "notifications_waiting_most": 7,
     });
     assert_eq!(limits, expected);
 
