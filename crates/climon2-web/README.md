@@ -727,8 +727,9 @@ Built in [#1416](https://github.com/jackgeek/climon2/issues/1416).
   the restart. The web views there are closed with 4004, a request there gets
   the 421, and `state.json`, `c2 web status` and `c2 web pair` no longer name
   it. A browser that was paired there stays paired.
-- The web monitor does not read `keybindings.toml` yet. A damaged one never
-  refuses a start of a monitor, so it holds no restart back.
+- `keybindings.toml` has no part in it. What is wrong in it never refuses a
+  start of a monitor, so it holds no restart back. The restarted web monitor
+  reads it anew.
 
 Limits:
 
@@ -1423,6 +1424,7 @@ times of every climon2 log. So far it holds, at the normal level:
 | `web view displaced: no memory for another`, `web view refused: no memory for it` | The same. See [Memory for web views](#memory-for-web-views) |
 | `web monitor restarting for an upgrade` | `into`, the version that was installed |
 | `web monitor not restarting yet` | `into`, and `why`: the words with which a start would be refused. At the warning level, once for each reason. See [Which settings the restarted web monitor has](#which-settings-the-restarted-web-monitor-has) |
+| `saved key bindings not used as they are` | Nothing of the file. At the warning level. The terminal says what is wrong with it. See [Keys](#keys) |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -1907,9 +1909,8 @@ What it promises:
 
 The page's own xterm.js holds the place. `page/src/reading.ts` puts it right
 in two cases: a program that clears its history under a user who is back in
-it, and typing over the alternate screen. The commands of
-[#1391](https://github.com/jackgeek/climon2/issues/1391) are to call its
-`by(rows)` and `latest()`.
+it, and typing over the alternate screen. The monitor library has no command
+that scrolls. One that is added is to call its `by(rows)` and `latest()`.
 
 What it does not do yet:
 
@@ -2024,16 +2025,16 @@ narrower page has [the phone layout](#the-phone-layout).
 | Header | The selected session's label, status and control state, the key mode, what is wrong, [the links slot](#remote-sessions-and-links), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
 | Large sessions list | A [panel](#panels) at the left edge, 900 pixels wide or 85% of a narrower page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. |
 
-These keys work in the Direct key mode. The key table of
-[#1391](https://github.com/jackgeek/climon2/issues/1391) replaces them
-(`page/src/keys.ts`), and until then no key runs a command in the Prefixed
-mode.
+[Keys](#keys) says how a key reaches its command. These are the commands of
+the layout, with their default keys:
 
 | Key | Command |
 |---|---|
 | `Ctrl+S` | Open sessions drawer: shows the expanded sidebar with the keyboard in it, or collapses it if it has the keyboard already. It never closes it. |
 | `Ctrl+G` | Open sessions list. |
 | `Ctrl+O` | Hide all drawers: the sidebar and the header, or both back as they were. Only this hides the sidebar. |
+| Prefix `Tab`, prefix `Shift+Tab` | Focus next area and Focus previous area: the keyboard goes from the session to the sidebar and back. |
+| None | Toggle collapsed sessions drawer: collapses the sidebar or expands it. The keyboard stays where it is. |
 
 What `Ctrl+S` does in each state of the sidebar
 ([#2211](https://github.com/jackgeek/climon2/issues/2211)):
@@ -2072,13 +2073,77 @@ What it promises:
   no other, says `Could not save preferences:` and why in a
   [toast](#toasts).
 
-The sidebar's Collapse button calls `Layout.collapse()` in
-`page/src/layout.ts`. No command of the monitor library does this yet. One
-that is added later, `sessions.collapse`, is to call the same function.
+The sidebar's Collapse button and Toggle collapsed sessions drawer
+(`sessions.collapse`) both call `Layout.collapse()` in `page/src/layout.ts`.
 
 Nothing in the page closes the sidebar any more. The preference `sidebar` may
 still be `closed`: the value stays valid, and the page shows no sidebar until
 the user opens it.
+
+### Keys
+
+A key press in a web view runs a command, or goes on to the session or to the
+part of the page that has the keyboard. The page decides which, because a
+browser must hear during the press whether it may act on the key itself. The
+rules are those of
+[every monitor](../../docs/for-humans/behaviour/monitor/keys.md#routing-a-key).
+
+The web monitor tells the page two things
+(`src/library/keys.rs`):
+
+- [`bindings`](../../docs/for-humans/protocol/web-view/bindings.md): every
+  command of the monitor library with its keys. They are the library's
+  defaults with the user's `keybindings.toml` over them, and the prefix and
+  the take-control key of `config.toml`. The file is read once, when the web
+  monitor starts.
+- [`availability`](../../docs/for-humans/protocol/web-view/availability.md):
+  the commands that cannot run now, and why, for this web view and the session
+  that it selected.
+
+What it promises:
+
+- **A damaged file refuses no start.** An entry that is not valid is ignored
+  and the others hold. The web monitor says the first problem once on its
+  terminal, and the page is told it. The log says only that there is one.
+- **A key that is a command's is never typed.** The browser does not act on it
+  either. That holds too when the command cannot run now, when a panel is
+  open and when the command is not built yet. The key then does nothing.
+- **A prefix waits without end.** The header says so, `Direct · prefix…`, and
+  so does the strip of the phone layout. The prefix is dropped when the
+  session, what covers it, or control changes, and when the keyboard goes to
+  the sidebar or leaves it.
+- **A paste runs no command.** After a prefix the session gets the prefix and
+  then the text.
+- **A letter is the character that the user typed.** So a key keeps its name
+  on every keyboard layout.
+- **Text that is being composed is no key.** An input method has its keys to
+  itself.
+
+What it does not do:
+
+- The browser and the system keep some keys, such as `Ctrl+W` in a tab. The
+  page never hears of them and cannot run a command by them.
+- `Ctrl+V` stays the browser's paste, unless the user binds it. After a
+  prefix it pastes too.
+- On a Mac, Option with a letter types a character, and is that character
+  here. A key bound to `Alt` and a letter does not work there.
+- While the keyboard is in the sidebar, in a panel or in a text field, a key
+  that no command has is that part's. In the Prefixed mode this includes the
+  `Ctrl` key of a command without the prefix.
+- No command runs while a panel is open.
+- A prefix and then a key that no command has does nothing in the sidebar.
+  That it says so comes with
+  [#1957](https://github.com/jackgeek/climon2/issues/1957).
+- These commands have their keys and do nothing yet: the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)), the key bindings
+  screen ([#1395](https://github.com/jackgeek/climon2/issues/1395)), Jump to
+  attention ([#1397](https://github.com/jackgeek/climon2/issues/1397)), the
+  annotations, the links dialog, the copies and the bell.
+- `Exit the monitor` and `Toggle chrome` never run in a web view.
+
+In `page/src/`, `keys.ts` names a key press and says what a terminal sends for
+it. `routing.ts` has the library's rules, `router.ts` brings each press and
+each paste to them, and `view.ts` runs the commands (`commands`).
 
 ### The phone layout
 
@@ -2238,8 +2303,7 @@ one keeps its room if it has a width, and takes none otherwise.
 
 The buttons are outside the lists, so an empty list leaves the ways to the
 sessions and the commands. [The bar for a lost connection](#a-lost-connection)
-is outside the lists too. A pending prefix is not built, and must stay outside
-them.
+is outside the lists too, and so is [the cue of a pending prefix](#keys).
 
 `header.ts` decides what each item says, `fit.ts` which have room and how much,
 and `items.ts` draws them. The status is a pill in the colours of the
@@ -2344,8 +2408,8 @@ What it does not do yet:
 - There is no way to it without a keyboard. A row's `⋯` in the phone layout
   comes with [#1406](https://github.com/jackgeek/climon2/issues/1406) and the
   palette with [#1396](https://github.com/jackgeek/climon2/issues/1396).
-- Its key cannot be changed until
-  [#1391](https://github.com/jackgeek/climon2/issues/1391).
+- Its key can be changed only in `keybindings.toml`, until
+  [#1395](https://github.com/jackgeek/climon2/issues/1395).
 
 In `page/src/`, `delete.ts` decides what the confirmation shows and asks for,
 and `delete-panel.ts` draws it. `src/library/deleting.rs` compares the offer
@@ -3442,7 +3506,7 @@ list in `src/views/seats.rs`.
 What a web view may hold counts against the monitor's memory,
 `monitor.limits.memory.total_bytes`
 ([#1384](https://github.com/jackgeek/climon2/issues/1384)). At its `hello` each
-web view reserves all of it, 7,872,512 bytes by default
+web view reserves all of it, 8,003,584 bytes by default
 ([what that is](../../docs/for-humans/behaviour/monitor/operational-limits.md#web-views-in-the-total)).
 The monitor library keeps the one account (`Monitor::reserve`).
 
@@ -4206,9 +4270,19 @@ The licences of the packages, the font and the icons are in
   [#1395](https://github.com/jackgeek/climon2/issues/1395).
 - `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
   WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix, which
-  is not built. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
+  `keys.spec.ts` holds. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
   which items are in sight and which are cut. In Chromium a real web monitor
   reads both settings from `config.toml`.
+- `crates/climon2-e2e/browser/tests/keys.spec.ts` holds the Page layer of
+  WKEY-01, and the default keys of WKEY-02, in Chromium, Firefox and WebKit.
+  It presses every default key of the library's own table in both key modes.
+  For each it asks the browser whether its own action was prevented, and the
+  page what it sent. That a bound key replaces a browser's function by name is
+  the rest of WKEY-02, and comes with the key bindings screen
+  ([#1395](https://github.com/jackgeek/climon2/issues/1395)). WKEY-01 at the
+  Contract layer is `page/tests/routing.test.ts`: every case of
+  `climon2-monitor/key-and-search-cases.json`, which the library generates,
+  goes through the page's routing.
 - `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
   layer, with a confirmation over a panel, and WACC-04 for the panels there
   are, in Chromium, Firefox and WebKit. In both layouts each panel of
@@ -4963,6 +5037,9 @@ scenario say `supplement` there instead of a layer.
 | WPREF-02 (supplement, #1345): the same cases, each kind of mistake in each field, and a key row that is mended without a problem | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`) |
 | WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, where the web view that chose it says so in a toast, is `browser/tests/preferences.spec.ts`, above | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345, #1399): the choice that is held and tried again, its answer, its one record, and the toast in the web view that chose it alone | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`), `wpref_03_a_choice_that_was_not_saved_is_said_in_a_toast` (`src/views/toasts.rs`) |
+| WKEY-04 Web, the damaged entry: with one in `keybindings.toml` the web monitor starts, says the first problem once on its terminal, records once that there is one, and tells its web views; the command of the entry keeps its default, the other entries hold, and a default key that the user gave to another command is no longer the first one's. What the key bindings screen shows, and a file that cannot be written, come with #1395 | `wkey_04_a_damaged_entry_is_said_and_refuses_no_start` (`climon2-e2e/tests/web_keys.rs`) |
+| #1391, for the Page layer of the palette and the keys: what a web view is told of what can run. With no session selected no command about one can run; with two web views on one session, the one that lost it can take control and the one that holds it cannot; Exit the monitor and Toggle chrome never can. The palette comes with #1396 | `each_web_view_is_told_what_can_run_there` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-02, WKEY-04 and WKEY-06 (supplement, #1391), in the crate: every command of the library in its order, with where its keys act, each key, where that comes from and what may be wrong with it, but nothing that a browser does better than a terminal; the prefix and the take-control key of the settings; a damaged entry, a file that is none and an entry of 100,000 characters are each said in at most 300; a problem is one line on the terminal and one record that quotes nothing; each command that cannot run with why; both messages come before the preferences, and again only when they are others | `wkey_02_the_default_keys_are_the_librarys_table`, `wkey_02_the_users_keys_are_told_with_where_they_come_from`, `wkey_04_a_damaged_file_is_said_and_never_refused`, `wkey_06_what_cannot_run_is_told_with_why` (`src/library/keys.rs`), `wkey_04_a_damaged_key_bindings_file_is_one_record_and_one_line` (`src/records.rs`), `wkey_02_the_keys_and_what_can_run_are_told_before_the_preferences` (`src/telling.rs`) |
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WREV-01 (supplement, #1357): a lock that another program goes on holding is waited for with a limit; `c2 web revoke` and `c2 web edit` wait 5 seconds on their clock, once for both locks, change nothing under a lock they do not have, name it and fail; a lock let go in time is had; a turn of the web monitor tries 5 times more and then fails the change, with the file as it was | `a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing`, `the_locks_of_one_command_are_waited_for_5_seconds_in_all`, `a_lock_that_is_let_go_in_time_is_had` (`src/revoke.rs`), `a_lock_that_is_never_let_go_fails_the_command_and_renames_nobody` (`src/edit.rs`), `a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing` (`src/browsers.rs`, `src/passkeys.rs`), the tests of `src/lock.rs` |

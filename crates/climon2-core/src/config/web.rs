@@ -268,8 +268,9 @@ const PASTE_BYTES: u64 = 1_048_576;
 /// The most messages of a web view that wait for the monitor.
 const ASKS: u64 = 16;
 /// The state messages of which a web view's last is kept: `monitor`,
-/// `relays`, `selection`, `preferences`, `browsers` and `toast`.
-pub const WEB_VIEW_STATES: u64 = 6;
+/// `relays`, `selection`, `bindings`, `availability`, `preferences`,
+/// `browsers` and `toast`.
+pub const WEB_VIEW_STATES: u64 = 8;
 /// What a web view reserves beside its largest `show`: none of it is a
 /// setting. The web monitor holds its own limits to this.
 pub const WEB_VIEW_BESIDE_SHOW: u64 = LIVE_BYTES

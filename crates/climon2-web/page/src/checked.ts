@@ -13,7 +13,7 @@
 // Two limits. A field that is given twice is not seen: the browser's own
 // reader takes the last one. And a text is only seen to be text: whatever
 // it says is shown as text and never as markup.
-import type { Begun, Browser, Copied, Invited, Keyed, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
+import type { Availability, Begun, Bindings, Bound, Browser, Copied, Invited, Keyed, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
 
 /** The most bytes of one message, in either direction. */
 const MOST = 65_536;
@@ -91,6 +91,12 @@ const row = object<Row>({
 });
 
 const relay = object<Relay>({ relay: text, name: text, down: flag });
+
+const command = object<Bindings["commands"][number]>({
+  id: text,
+  scope: word("everywhere placeholder annotations_editor links_dialog"),
+  keys: list(object<Bound>({ key: text, source: word("default settings saved fixed"), warnings: list(text) })),
+});
 
 const browser = object<Browser>({
   id: text,
@@ -172,6 +178,8 @@ const TYPES: {
     message: maybe(text),
     older_omitted: flag,
   },
+  bindings: { prefix: text, take_control: text, commands: list(command), notice: maybe(text) },
+  availability: { commands: list(object<Availability["commands"][number]>({ id: text, reason: text })) },
   show: { restoration: whole(1), session: text, columns: whole(2, 500), rows: whole(1, 200) },
   // The answers to a `passkey_begin`, a `snapshot_take` and a `notifications_key`
   // have fields of their own: `BEGUN`, `COPIED` and `KEYED`.

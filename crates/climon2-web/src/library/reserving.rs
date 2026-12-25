@@ -57,8 +57,8 @@ mod tests {
 
     /// What one web view reserves: its `show`, 1 MiB that waits behind it,
     /// a message each way with 4 KiB of its socket's, a paste of 1 MiB, 16
-    /// messages that wait and the 5 it was told last.
-    const EACH: usize = BUDGET + 2 * 1_048_576 + 2 * (65_536 + 4096) + 22 * 65_536;
+    /// messages that wait and the 8 states it was told last.
+    const EACH: usize = BUDGET + 2 * 1_048_576 + 2 * (65_536 + 4096) + 24 * 65_536;
 
     /// WLIM-02: each web view that is there reserves all that it may hold,
     /// from its first turn until its connection is over or lost.

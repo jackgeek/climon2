@@ -6,7 +6,7 @@
 //! ([`Consumer`]); for a holder that is no web view's, nothing is
 //! painted, focused or placed.
 use super::{
-    View, history,
+    View, history, keys,
     library::{
         self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
         Monitor, Returning, SessionAt, Short, System, TakeControlScreen, toast::Toast,
@@ -27,6 +27,7 @@ use crate::{
     snapshot::Snapshot,
 };
 use climon2_core::protocol::TerminalSize;
+use climon2_monitor::command::Context;
 use climon2_platform::clock;
 use std::time::{Duration, Instant};
 
@@ -332,6 +333,10 @@ impl Sessions for Stepped {
         };
         let authority = self.monitor.authority_for(holder);
         Shape::of(&session).stands(reference(session.id), authority)
+    }
+
+    fn availability(&self, holder: HolderId) -> String {
+        keys::availability(self.monitor.availability_for(holder, &Context::default()))
     }
 
     fn now(&self) -> Duration {
@@ -670,6 +675,28 @@ pub(super) mod tests {
             stood.stepped.monitor.selected_for(holder).is_some(),
             "the second stays"
         );
+    }
+
+    /// WKEY-06: a web view that chose a session is told what can run for it,
+    /// and one beside it that chose none is told as before.
+    #[test]
+    fn wkey_06_a_web_view_is_told_what_can_run_for_the_session_it_chose() {
+        let mut stood = Stood::new();
+        let [first, other] = [(); 2].map(|()| stood.exchange.line(VIEWED));
+        stood.turn();
+        let none = keys::unselected();
+        assert_eq!(first.availability(), none);
+        assert_eq!(stood.chooses(&first, LOCAL), Ok(()));
+        let told: Value = serde_json::from_str(&first.availability()).unwrap();
+        let why = |id: &str| {
+            let mut commands = told["commands"].as_array().unwrap().iter();
+            let command = commands.find(|command| command["id"] == id);
+            command.map(|command| command["reason"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(why("session.delete"), None, "{told}");
+        let elsewhere = "Only on the take control screen".to_owned();
+        assert_eq!(why("session.take_control"), Some(elsewhere));
+        assert_eq!(other.availability(), none);
     }
 
     /// WLIM-02: what the web views may hold is reserved in the monitor's own

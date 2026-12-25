@@ -339,6 +339,45 @@ mod tests {
         assert_eq!(command(taker), None);
     }
 
+    /// WKEY-06 and WSEL-09 (#1391): every command, in the palette's order,
+    /// is judged for each view by itself. The view whose session another
+    /// view took can take control and the one that took it cannot, and a
+    /// view that selected nothing has no session to act on.
+    #[test]
+    fn the_commands_are_judged_for_each_view_by_itself() {
+        use crate::command::{Command, Unavailable};
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        two.chooses(1, &alpha);
+        let third = two.monitor.join(Returning::Retake);
+        let context = Context::default();
+        let take = Command::Library(LibraryCommand::TakeControl);
+        let copy = Command::Library(LibraryCommand::Copy);
+        let [loser, taker] = two.holders;
+        for (holder, expected) in [
+            (loser, [Ok(()), Ok(())]),
+            (taker, [Err(Unavailable::NoTakeControlScreen), Ok(())]),
+            (third, [Err(Unavailable::NoSession); 2]),
+        ] {
+            let listed = two.monitor.availability_for(holder, &context);
+            let commands: Vec<Command> = listed.iter().map(|(command, _)| *command).collect();
+            assert_eq!(commands, Command::all().collect::<Vec<_>>());
+            let found = |command| listed.iter().find(|(each, _)| *each == command).unwrap().1;
+            assert_eq!([found(take), found(copy)], expected);
+        }
+        let unselected = Monitor::availability_unselected(&context);
+        assert_eq!(unselected, two.monitor.availability_for(third, &context));
+        // A row that such a view highlights shows no take control screen.
+        let over = Context {
+            drawer_focused: true,
+            highlighted: Some(alpha),
+            ..context
+        };
+        let unselected = Monitor::availability_unselected(&over);
+        let took = unselected.iter().find(|(command, _)| *command == take);
+        assert_eq!(took.unwrap().1, Err(Unavailable::NoTakeControlScreen));
+    }
+
     /// WSEL-07 (H12, #1137) and STA-08: Take control acknowledges the
     /// session's attention, once its view has drawn it and views it, and
     /// not again. Where there is no take control screen it is nothing, and so

@@ -20,7 +20,9 @@
 //! view's acknowledged window has room for (`views::window`), so a browser
 //! that draws slowly falls behind here and slows neither thread. Once it
 //! acknowledges again the loop asks for one new `show` for it.
-use crate::{annotating::Save, asked::Answer, deleting::Delete, socket::MESSAGE_MOST};
+use crate::{
+    annotating::Save, asked::Answer, deleting::Delete, library::unselected, socket::MESSAGE_MOST,
+};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -267,6 +269,8 @@ struct Slot {
     coming: bool,
     /// The newest `selection` message.
     selection: String,
+    /// The newest `availability` message.
+    availability: String,
     /// The newest `toast` message. Empty while it had none to show: a web
     /// view begins with none.
     toast: String,
@@ -300,6 +304,7 @@ impl Slot {
             away: false,
             coming: false,
             selection: NO_SELECTION.to_owned(),
+            availability: unselected(),
             toast: String::new(),
             answer: None,
             snapshot: None,
@@ -444,6 +449,11 @@ impl Exchange {
         self.with(view, |slot| slot.selection = selection);
     }
 
+    /// `view` is told this `availability` message from now on.
+    pub(crate) fn avails(&self, view: Viewing, availability: String) {
+        self.with(view, |slot| slot.availability = availability);
+    }
+
     /// The `session_select`, `session_take_control`, `paste`,
     /// `annotations_set` or `session_delete` of `view` came to `answer`.
     pub(crate) fn answer(&self, view: Viewing, answer: Answer) {
@@ -524,6 +534,14 @@ impl Line {
     pub(crate) fn selection(&self) -> String {
         let selection = self.exchange.with(self.view, |slot| slot.selection.clone());
         selection.unwrap_or_else(|| NO_SELECTION.to_owned())
+    }
+
+    /// The newest `availability` message.
+    pub(crate) fn availability(&self) -> String {
+        let availability = self
+            .exchange
+            .with(self.view, |slot| slot.availability.clone());
+        availability.unwrap_or_else(unselected)
     }
 
     /// The answer to the web view's `session_select`,
@@ -704,6 +722,9 @@ pub(crate) mod tests {
         exchange.select(line.view, "two".to_owned());
         assert_eq!(line.selection(), "two");
         assert_eq!(line.selection(), "two");
+        assert_eq!(line.availability(), unselected());
+        exchange.avails(line.view, "newest".to_owned());
+        assert_eq!(line.availability(), "newest");
         assert_eq!(line.answer(), None);
         let refusal = || Refusal {
             code: Code::Gone,

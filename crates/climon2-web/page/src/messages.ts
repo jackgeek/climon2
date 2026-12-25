@@ -70,6 +70,35 @@ export type Relay = {
 /** Every relay that the monitor remembers, in the order of the links dialog, and whether changes to them are not followed. */
 export type Relays = { type: "relays"; rows: Relay[]; notice: boolean };
 
+/** A key of a command, by the name that the monitor library has for it, such as `Ctrl+5`. */
+export type Bound = {
+  key: string;
+  /** What gave the command this key. */
+  source: "default" | "settings" | "saved" | "fixed";
+  /** Why it may not reach the page, as the web monitor says it. */
+  warnings: string[];
+};
+
+/** The keys of every command of the monitor library. They are the same in every web view. */
+export type Bindings = {
+  type: "bindings";
+  /** The key after which another runs a command, or is sent on. */
+  prefix: string;
+  /** The key that takes control on the take control screen. */
+  take_control: string;
+  commands: {
+    id: string;
+    /** Where its keys act: everywhere, or inside this one element. */
+    scope: "everywhere" | "placeholder" | "annotations_editor" | "links_dialog";
+    keys: Bound[];
+  }[];
+  /** What is wrong with the saved key bindings file, if something is. */
+  notice: string | null;
+};
+
+/** The commands that cannot run now for the session that the web view selected, and why. */
+export type Availability = { type: "availability"; commands: { id: string; reason: string }[] };
+
 /** Rows that are new or changed, and the sessions no longer listed. */
 export type Sessions = { type: "sessions"; rows: Row[]; gone: string[]; complete: boolean };
 
@@ -254,6 +283,8 @@ export type Message =
   | Sessions
   | Relays
   | Selection
+  | Bindings
+  | Availability
   | Show
   | Result
   | PartAck

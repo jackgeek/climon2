@@ -357,6 +357,14 @@ body {
   color: #d58b91;
 }
 
+/* The cue that a prefix waits for its key, beside the items of either row. */
+.prefix {
+  flex: none;
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 #header button {
   width: 36px;
   height: 36px;

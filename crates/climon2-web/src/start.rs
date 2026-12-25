@@ -22,6 +22,7 @@ use crate::{
     browsers::Life,
     control::Control,
     described,
+    library::Keys,
     listen::{self, Bind},
     preferences::Preferences,
     push::Subscribers,
@@ -84,6 +85,8 @@ pub(crate) struct Serving {
     board: Board,
     /// What each web view is told of the configuration.
     setup: Setup,
+    /// The keys of the commands, read once the lock was held.
+    keys: Keys,
     /// The web view preferences, read once the lock was held.
     preferences: Preferences,
     /// Where it runs, for `c2 web status`.
@@ -112,6 +115,7 @@ impl Serving {
             life: Life::days(self.config.web().pairing_days),
             board: &self.board,
             setup: &self.setup,
+            keys: &self.keys,
             preferences: &mut self.preferences,
             notifications,
             facts: &self.facts,
@@ -146,6 +150,10 @@ impl Serving {
 
     pub(crate) fn config(&self) -> &WebConfig {
         &self.config
+    }
+
+    pub(crate) fn keys(&self) -> &Keys {
+        &self.keys
     }
 
     pub(crate) fn preferences(&self) -> &Preferences {
@@ -346,6 +354,7 @@ impl Serving {
             .cloned()
             .collect();
         let facts = Facts::of(running, config.web(), &reported);
+        let keys = Keys::read(home, &config);
         let state = StateFile::write(&folder, running, &served)?;
         Ok(Self {
             listeners,
@@ -357,6 +366,7 @@ impl Serving {
             folder,
             board: Board::default(),
             setup,
+            keys,
             preferences: Preferences::read(home, settings),
             facts,
             _state: state,

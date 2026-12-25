@@ -25,6 +25,8 @@ export type Facts = {
   /** Whether the user is scrolled back in the session's history. */
   back: boolean;
   mode: Preferences["key_mode"];
+  /** Whether a prefix waits for the key after it. */
+  waits: boolean;
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
   /** The relays that the monitor remembers. */
@@ -80,18 +82,24 @@ function lacking({ selection, incomplete }: Facts): string | null {
   return selection?.view === "none" ? null : incompletely(incomplete);
 }
 
+/** The cue that a prefix waits, in either row: it is no item of a list, and gives way to nothing. */
+export function cue({ mode, waits }: Pick<Facts, "mode" | "waits">): string {
+  return waits ? `${MODES[mode]} · prefix…` : "";
+}
+
 /**
  * What the header says now. Its links slot is drawn apart from its items
  * (relays.ts), and the hint of the palette comes with the palette (#1396).
  */
 export function header(facts: Facts): Texts {
-  const { row, selection, back, mode } = facts;
+  const { row, selection, back, mode, waits } = facts;
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
   return {
     label,
     status,
     control: controlled(selection, back),
-    key_mode: MODES[mode],
+    // The cue stands in its place meanwhile.
+    key_mode: waits ? "" : MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.
     error: wrong(facts) ?? lacking(facts) ?? "",
     links: "",

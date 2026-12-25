@@ -10,7 +10,7 @@ import { Typing } from "./typing";
 export function heard(host: HTMLElement, emulator: Emulator): () => void {
   const { terminal } = emulator;
   const field = terminal.textarea as HTMLTextAreaElement;
-  const typing = new Typing(field, (text) => terminal.input(text), isMac(navigator.platform));
+  const typing = new Typing(field, (text) => emulator.makes(text), isMac(navigator.platform));
   const sent = terminal.onKey(() => typing.took());
   const over = new AbortController();
   const first = { capture: true, signal: over.signal };

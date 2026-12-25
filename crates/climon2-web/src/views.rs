@@ -44,6 +44,7 @@ use crate::{
     clock::Now,
     heartbeat::Heartbeat,
     hello::{self, Hello, Message, PreferenceSet},
+    library::Keys,
     pairing::Starter,
     passkeys::Passkeys,
     policy::{Seen, Violations},
@@ -119,6 +120,8 @@ pub(crate) struct News<'a> {
     /// Where a web view asks for a session, and is told what it shows.
     pub(crate) lines: &'a Exchange,
     pub(crate) setup: &'a Setup,
+    /// The keys of the commands.
+    pub(crate) keys: &'a Keys,
     pub(crate) preferences: &'a mut Preferences,
     /// The paired browsers, of which a web view may revoke one.
     pub(crate) revoking: &'a mut Revoking,
@@ -526,9 +529,12 @@ impl Open {
         let setup = || news.setup.message(&browser.paired, offered);
         let pairing = news.site.standing(&browser.place, news.now);
         let selection = self.shows.line().selection();
+        let availability = self.shows.line().availability();
         let toast = self.shows.line().toast();
         let lists = [
             &selection,
+            news.keys.message(),
+            &availability,
             news.preferences.message(),
             news.browsers,
             &toast,
@@ -797,6 +803,7 @@ mod tests {
     use crate::{
         board::tests::{row, shown},
         hello::tests::HELLO,
+        library::keys_in,
         passkeys::tests::counted,
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
@@ -806,7 +813,7 @@ mod tests {
         site::tests::{LIFE, zeros},
         socket::{
             MESSAGE_MOST,
-            tests::{browser, closing, connected, framed, rest},
+            tests::{browser, closing, connected, framed, rest, roomy},
         },
     };
     use climon2_core::config::web::WebConfig;
@@ -1665,6 +1672,7 @@ mod tests {
         pub(super) views: Views,
         pub(super) shown: Arc<Shown>,
         pub(super) setup: Setup,
+        pub(super) keys: Keys,
         pub(super) preferences: Preferences,
         pub(super) site: Site,
         pub(super) revoking: Revoking,
@@ -1726,6 +1734,7 @@ mod tests {
                 notifications,
                 carried,
                 preferences: preferences_in(home.path()),
+                keys: keys_in(home.path()),
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
                 access: Access::default(),
@@ -1806,6 +1815,7 @@ mod tests {
                 shown: &self.shown,
                 lines: &self.lines,
                 setup: &self.setup,
+                keys: &self.keys,
                 preferences: &mut self.preferences,
                 site: &mut self.site,
                 revoking: &mut self.revoking,
@@ -1881,11 +1891,13 @@ mod tests {
     }
 
     /// What a web view is told after its `hello`, in this order.
-    pub(super) const FIRST: [&str; 7] = [
+    pub(super) const FIRST: [&str; 9] = [
         "setup",
         "monitor",
         "sessions",
         "selection",
+        "bindings",
+        "availability",
         "preferences",
         "browsers",
         "pairing",
@@ -2221,6 +2233,7 @@ mod tests {
         let mut slow = browser(slow);
         assert_eq!(FIRST.map(|_| said(&mut slow)), FIRST);
         let quick = hall.signs_in();
+        roomy(&quick);
         let mut other = &quick;
         other.write_all(&framed(vec![Frame::text(HELLO)])).unwrap();
         give_up::wait_for("the hello to arrive", || hall.arrived(1).then_some(()));
@@ -2228,7 +2241,9 @@ mod tests {
         let mut quick = browser(quick);
         assert_eq!(FIRST.map(|_| said(&mut quick)), FIRST);
 
-        let long = |says: usize| says.to_string().repeat(MESSAGE_MOST / 8);
+        // More than the system holds between the two ends: none of it goes
+        // out whole while its browser reads nothing.
+        let long = |says: usize| says.to_string().repeat(MESSAGE_MOST / 2);
         // Changes until the slow one takes no more, and three after that.
         let mut change = 0;
         let mut stuck = None;
@@ -2256,6 +2271,7 @@ mod tests {
         // It is told what it took and the one message that waited, then
         // the newest, and nothing of the two changes between.
         let last = long(change);
+        roomy(slow.get_ref());
         let reading = std::thread::spawn(move || {
             let mut counts = Vec::new();
             loop {

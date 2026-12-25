@@ -138,7 +138,7 @@ type Link = {
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
-  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "pairing" | "relays" | "unfollowed">;
+  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "pairing" | "relays" | "unfollowed" | "bindings" | "unavailable">;
   setup: Setup;
   /** The requests about the paired browsers and a pairing that wait for their result. Their numbers are this connection's. */
   answers: Answers;
@@ -198,6 +198,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     pairing: false,
     relays: [],
     unfollowed: false,
+    bindings: undefined,
+    unavailable: new Set(),
   };
 
   /** Whether what the user just did is thrown away, for there is no connection. The bar says so. */
@@ -253,6 +255,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
   const made = (): Parts => {
     const emulator = new Emulator({
       typed: (kind, input) => link?.showing.typed(kind, input),
+      made: (text) => shown?.view.typed(text) ?? true,
       pasted: (text) => link?.showing.pasted(text),
       reads(place) {
         told.back = place.back;
@@ -366,6 +369,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         // No relay is known of until this connection says so: a mark is the web monitor's alone.
         relays: [],
         unfollowed: false,
+        bindings: undefined,
+        unavailable: new Set(),
       },
       answers: new Answers(),
       browsers: undefined,
@@ -409,6 +414,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     },
     says: (text: string) => parts.said.say(text),
     unsays: (texts: string[]) => parts.said.unsay(texts),
+    types: (keys: string) => parts.emulator.types(keys),
     focus: () => parts.emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {
@@ -531,6 +537,12 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       case "relays":
         news.relays = message.rows;
         news.unfollowed = message.notice;
+        break;
+      case "bindings":
+        news.bindings = message;
+        break;
+      case "availability":
+        news.unavailable = new Set(message.commands.map(({ id }) => id));
         break;
       case "monitor":
         news.starting = message.starting;
@@ -658,6 +670,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       pairing: false,
       relays: [],
       unfollowed: false,
+      bindings: undefined,
+      unavailable: new Set(),
     });
     if (link?.over) {
       // It told all that it ever will, and nothing of that is kept.

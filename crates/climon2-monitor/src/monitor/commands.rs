@@ -50,6 +50,31 @@ impl Monitor {
         Command::all().map(each).collect()
     }
 
+    /// [`Monitor::availability`] for `holder` and the session it selected:
+    /// what a consumer with several views tells each of them. Take control
+    /// is there for the view that shows the take control screen, also when
+    /// another view of the same consumer holds the session.
+    pub fn availability_for(
+        &self,
+        holder: HolderId,
+        context: &Context,
+    ) -> Vec<(Command, Result<(), Unavailable>)> {
+        let selected = self.selected_for(holder);
+        let each = |command| (command, self.situated(holder, command, context, selected));
+        Command::all().map(each).collect()
+    }
+
+    /// [`Monitor::availability_for`] a view that has selected nothing: what
+    /// a consumer tells one that the monitor does not know yet.
+    pub fn availability_unselected(context: &Context) -> Vec<(Command, Result<(), Unavailable>)> {
+        let situation = Situation {
+            selected: None,
+            take_control_screen: &|_| false,
+        };
+        let each = |command| (command, command::availability(command, context, &situation));
+        Command::all().map(each).collect()
+    }
+
     /// Whether `command` can run for `holder` with `selected` the selected
     /// session.
     fn situated(

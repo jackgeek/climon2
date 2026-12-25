@@ -29,6 +29,10 @@ use climon2_monitor::{
     TICK, View,
 };
 use climon2_platform::home;
+#[cfg(test)]
+pub(crate) use keys::tests::keys_in;
+/// The keys of the commands, and what can run where nothing is selected.
+pub(crate) use keys::{Keys, unselected};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -43,6 +47,7 @@ mod copying;
 mod deleting;
 mod grace;
 mod history;
+mod keys;
 mod leaving;
 mod links;
 mod looking;

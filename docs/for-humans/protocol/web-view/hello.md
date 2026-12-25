@@ -47,8 +47,10 @@ A field that may be null must still be there.
 
 Each of these once, in this order: [`setup`](setup.md),
 [`monitor`](monitor.md), [`sessions`](sessions.md), [`relays`](relays.md),
-[`selection`](selection.md), [`preferences`](preferences.md),
-[`browsers`](browsers.md) and [`pairing`](pairing.md). A long list takes several `sessions` messages.
+[`selection`](selection.md), [`bindings`](bindings.md),
+[`availability`](availability.md), [`preferences`](preferences.md),
+[`browsers`](browsers.md) and [`pairing`](pairing.md). A long list takes
+several `sessions` messages.
 From then on it sends one of them again only when it changes.
 
 ## Rules
@@ -111,6 +113,8 @@ From then on it sends one of them again only when it changes.
 <- {"type":"monitor",…}
 <- {"type":"sessions",…}
 <- {"type":"selection",…}
+<- {"type":"bindings",…}
+<- {"type":"availability",…}
 <- {"type":"preferences",…}
 <- {"type":"pairing","pairing":null}
 <- {"type":"selection","session":"0b7c…",…}
@@ -128,6 +132,8 @@ session was left alone:
 <- {"type":"monitor",…}
 <- {"type":"sessions",…}
 <- {"type":"selection","session":"0b7c…","view":"live",…}
+<- {"type":"bindings",…}
+<- {"type":"availability",…}
 <- {"type":"preferences",…}
 <- {"type":"pairing","pairing":null}
 <- {"type":"show","restoration":1,"session":"0b7c…",…}
