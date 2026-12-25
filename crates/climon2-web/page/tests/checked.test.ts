@@ -42,7 +42,7 @@ const BROWSER = {
 const RELAY = { relay: "9f3a", name: "desk", down: false };
 const TEXT_ROW = { text: "one", wrapped: false };
 const BOUND = { key: "Ctrl+P", source: "default", warnings: [] };
-const COMMAND = { id: "palette", scope: "everywhere", keys: [BOUND] };
+const COMMAND = { id: "palette", name: "Command palette", session: null, scope: "everywhere", keys: [BOUND] };
 const UNAVAILABLE = { id: "exit", reason: "The web monitor does not end from a web view" };
 const PASSKEY = { id: "5f2c91ab", name: "Key", added: 1797498720, last_used: null };
 const TOAST = {
@@ -240,6 +240,10 @@ test("wmsg_02: the words of a session, a toast and an error are those of their l
   for (const scope of ["everywhere", "placeholder", "annotations_editor", "links_dialog"]) {
     expect(bound({ scope }), scope).toBe(true);
   }
+  for (const session of ["target", "selected", null]) {
+    expect(bound({ session }), `${session}`).toBe(true);
+  }
+  expect(bound({ session: "0b7c" })).toBe(false);
   for (const source of ["default", "settings", "saved", "fixed"]) {
     expect(bound({}, { source }), source).toBe(true);
   }

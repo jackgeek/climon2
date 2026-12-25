@@ -30,6 +30,8 @@ A command has exactly these fields:
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | text | The command's ID, such as `sessions.next`. |
+| `name` | text | The command's name, as the command palette shows it: `Next session`. |
+| `session` | text or null | The session the command acts on. `target` is the session of the highlighted row while a list of sessions has the keyboard, and otherwise the selected session. `selected` is always the selected session. Null when the command acts on none. |
 | `scope` | text | Where its keys act: `everywhere`, `placeholder` (the [take control screen](../../../../GLOSSARY.md#attachment-and-control)), `annotations_editor` or `links_dialog`. |
 | `keys` | list | Its keys. Empty when it has none. |
 
@@ -57,16 +59,20 @@ A key has exactly these fields:
   another command where only that screen or dialog hears it.
 - A command that the page cannot run is listed too. Its key still belongs to
   it: the page does not type it.
+- In a text field of the page, the keys that edit text there are the
+  browser's, although a command has them. [Keys](README.md#keys) says more.
 - It has no answer.
 
 ## Example
 
 ```text
 <- {"type":"bindings","prefix":"Ctrl+5","take_control":"T","commands":[
-    {"id":"sessions.next","scope":"everywhere","keys":[
+    {"id":"sessions.next","name":"Next session","session":null,
+     "scope":"everywhere","keys":[
      {"key":"Alt+Down","source":"default","warnings":[]},
      {"key":"Down","source":"default","warnings":[]}]},
-    {"id":"exit","scope":"everywhere","keys":[
+    {"id":"exit","name":"Exit the monitor","session":null,
+     "scope":"everywhere","keys":[
      {"key":"Alt+X","source":"saved",
       "warnings":["May not work on macOS unless Option sends Alt"]}]},…],
     "notice":null}

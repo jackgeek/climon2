@@ -23,8 +23,8 @@ export type Panel = {
 /** The panels there are. A ticket that adds a panel or fills one changes this list. */
 export const PANELS: readonly Panel[] = [
   { name: "Sessions", dialog: "#list", tab: "tab-sessions", shows: "#search" },
-  // The palette is #1396's, and the key bindings screen #1395's.
-  { name: "Commands", dialog: "#list", tab: "tab-commands", shows: "text=Commands cannot be run from this page yet." },
+  { name: "Commands", dialog: "#list", tab: "tab-commands", shows: "#palette-search", controls: ["palette-search"] },
+  // The key bindings screen is #1395's.
   { name: "Keys", dialog: "#list", tab: "tab-keys", shows: "text=The key bindings are not shown on this page yet." },
   ...[
     { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget"] },

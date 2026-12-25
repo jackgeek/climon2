@@ -17,12 +17,13 @@ const NOTHING: Facts = {
   incomplete: null,
   relays: [],
   unfollowed: false,
+  hint: "",
 };
 
 /** What is wrong with a list for which the web monitor says `cannot read the sessions`. */
 const LATE = "Discovery incomplete: cannot read the sessions";
 
-/** The links slot of the header is drawn apart from its items, and the hint says nothing until #1396. */
+/** The links slot of the header is drawn apart from its items, and the palette has no key that may be named. */
 const NONE = { links: "", palette_hint: "" };
 
 test("the header says what is selected, how it stands and how keys work", () => {
@@ -189,4 +190,9 @@ test("while a prefix waits the cue stands in the place of the key mode, in both 
     const facts = { ...NOTHING, mode, waits: true };
     expect([cue(facts), header(facts).key_mode, strip(facts).key_mode]).toEqual([says, "", ""]);
   }
+});
+
+test("the hint of the palette is said in either row", () => {
+  const facts = { ...NOTHING, hint: "Ctrl+P: Commands" };
+  expect([header(facts).palette_hint, strip(facts).palette_hint]).toEqual(["Ctrl+P: Commands", "Ctrl+P: Commands"]);
 });

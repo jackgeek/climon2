@@ -63,7 +63,7 @@ function runs(run: string, now: boolean): Resolved {
 }
 
 /** Whether a command's `key` runs it by itself in `mode`. */
-function alone(mode: Mode, key: string): boolean {
+export function alone(mode: Mode, key: string): boolean {
   return mode === "direct" && /(Ctrl|Alt)\+/.test(key);
 }
 

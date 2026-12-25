@@ -79,6 +79,11 @@ export class LargeList {
     );
   }
 
+  /** The session of the highlighted row, if one is. */
+  get highlighted(): string | null {
+    return this.browsing.highlighted;
+  }
+
   /** The list opens with `rows`, and with no search. */
   open(rows: Row[], selected: string | null): void {
     this.selected = selected;

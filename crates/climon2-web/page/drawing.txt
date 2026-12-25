@@ -19,6 +19,7 @@ src/main.ts
 src/notifications-panel.ts
 src/pair-dialog.ts
 src/pairing-page.ts
+src/palette-panel.ts
 src/passkeys-panel.ts
 src/row-editor.ts
 src/screen.ts

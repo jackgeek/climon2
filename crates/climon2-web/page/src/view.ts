@@ -6,6 +6,7 @@
 import { Awake } from "./awake";
 import { beside, step, stepped } from "./browsing";
 import type { Choices } from "./choices";
+import { type Aim, type Command, commands, hint, spelled, unable } from "./commands";
 import { ComposePanel, type Around as Composing } from "./compose-panel";
 import { CopyPanel, type Around as Copying } from "./copy-panel";
 import { deletes } from "./delete";
@@ -20,6 +21,7 @@ import { LargeList, inSight } from "./large-list";
 import { draw as drawSlot } from "./links-slot";
 import { draw, enter } from "./list";
 import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
+import { PalettePanel } from "./palette-panel";
 import type { Panel } from "./panels";
 import { isMac } from "./pointer";
 import { slot, trouble } from "./relays";
@@ -42,6 +44,8 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the view asks of the rest of the page. */
 export type Page = Composing & Copying & {
+  /** The IDs of the commands that the user ran from the palette, the latest first. */
+  recent: string[];
   /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
   thrown(): boolean;
   /** The user chose `session`. Whether the web monitor is asked for it. */
@@ -94,8 +98,8 @@ export type Told = Known & {
   unfollowed: boolean;
   /** The keys of the commands. */
   bindings: Bindings | undefined;
-  /** The commands that cannot run now for the selected session, by their IDs. */
-  unavailable: ReadonlySet<string>;
+  /** Why each command that cannot run now for the selected session cannot, by its ID. */
+  unavailable: ReadonlyMap<string, string>;
 };
 
 export class View {
@@ -119,10 +123,15 @@ export class View {
     },
     this.heard.signal,
   );
+  private readonly palette: PalettePanel;
+  /** What a command of the palette is run on: what its key would have been for as the palette opened. */
+  private aim: Aim = { target: null, selected: null };
   private readonly compose: ComposePanel;
   private readonly copy: CopyPanel;
   private readonly deletion: DeletePanel;
   private readonly items: Items;
+  /** Whether the header and the strip may name a key. */
+  private readonly showsHints: boolean;
   /** Whether the header is to have the links slot. */
   private slotted = false;
   private readonly strip: Strip;
@@ -138,13 +147,9 @@ export class View {
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
   private readonly router: Router;
-  /**
-   * What the page does for each command it has. A key of any other command
-   * is used up and does nothing until the ticket that builds the command
-   * names it here: Command palette (#1396), Key bindings (#1395), the jump
-   * (#1397), Monitor links and the commands of annotations and copies.
-   */
-  private readonly commands: Record<string, (() => void) | undefined> = {
+  /** What the page does for each command that can run (commands.ts), on what it is run on. */
+  private readonly commands: Record<string, ((aim: Aim) => void) | undefined> = {
+    palette: () => this.opens("commands"),
     "sessions.focus": () => this.browses(),
     "sessions.large": () => this.opens("sessions"),
     "sessions.collapse": () => this.collapses(),
@@ -153,12 +158,20 @@ export class View {
     "drawers.toggle": () => this.moved(this.layout.drawers()),
     "focus.next": () => this.crosses(),
     "focus.previous": () => this.crosses(),
-    "session.delete": () => this.asksDelete(this.aimed),
+    "session.delete": ({ target }) => this.asksDelete(target),
     "session.take_control": () => this.takeControl(),
     "session.send_prefix": () => this.page.types(this.router.prefix),
-    "session.send_key": () => this.router.sendNext(),
+    "session.send_key": () => {
+      // The keyboard may have come back from the palette since the last look, which would drop it.
+      this.looks();
+      this.router.sendNext();
+    },
     "mode.direct": () => this.keysBy("direct"),
     "mode.prefixed": () => this.keysBy("prefixed"),
+    "web.compose": () => this.opens("compose"),
+    "web.copy": () => this.opens("copy"),
+    "web.font_smaller": () => this.enlarges(-1),
+    "web.font_larger": () => this.enlarges(1),
   };
 
   constructor(
@@ -174,6 +187,21 @@ export class View {
     this.strip = new Strip((by) => this.goesOn(by), setup.strip_items, this.heard.signal);
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
+    this.palette = new PalettePanel(
+      {
+        recent: page.recent,
+        unable: (command) => this.unable(command, this.aim),
+        keys: (command) => spelled(command, choices.now.key_mode, this.told.bindings?.prefix ?? ""),
+        // The panel closes first: what a command does is done where the user was.
+        runs: ({ id }) => {
+          const { aim } = this;
+          this.closes();
+          this.commands[id]?.(aim);
+        },
+      },
+      this.heard.signal,
+    );
+    this.showsHints = setup.show_key_hints;
     this.compose = new ComposePanel(page, () => this.closes(), this.heard.signal);
     this.copy = new CopyPanel(
       page,
@@ -274,11 +302,11 @@ export class View {
 
   /**
    * Take control of the session whose take control screen is shown, as its
-   * button does: the keyboard is the session's once it is shown. Anywhere
-   * else, and while the connection is lost, it does nothing.
+   * button does: the keyboard is the session's once it is shown. With no
+   * such screen, and while the connection is lost, it does nothing.
    */
   private takeControl(): void {
-    if (this.asking && !this.page.thrown()) {
+    if (this.take.screen(this.told.selection) && !this.page.thrown()) {
       this.take.press(this.told.selection);
       this.moved("session");
     }
@@ -422,11 +450,15 @@ export class View {
       this.list.told(this.rows, selected, unlisted(this.told), deleted);
     } else {
       this.list.close();
+      this.palette.close();
+    }
+    if (panels.open.includes("commands")) {
+      this.palette.draw(commands(this.told.bindings));
     }
     const row = this.rows.find((row) => row.session === selected);
     const { relays, unfollowed } = this.told;
     const mode = this.choices.now.key_mode;
-    const facts: Facts = { row, selection, back, mode, waits: this.router.waits, incomplete, relays, unfollowed };
+    const facts: Facts = { row, selection, back, mode, waits: this.router.waits, incomplete, relays, unfollowed, hint: this.showsHints ? hint(this.told.bindings, mode) : "" };
     for (const id of ["prefix", "strip-prefix"]) {
       // Before the items, which have the room that it leaves.
       element(id).textContent = cue(facts);
@@ -471,8 +503,8 @@ export class View {
   }
 
   /** The user asks to delete `session`, in the sidebar or in a panel. The confirmation opens over it. */
-  private asksDelete(session: string | undefined): void {
-    if (session !== undefined && !this.page.thrown() && this.deletion.opens(this.rows.find((row) => row.session === session))) {
+  private asksDelete(session: string | null): void {
+    if (session !== null && !this.page.thrown() && this.deletion.opens(this.rows.find((row) => row.session === session))) {
       this.moved(this.layout.open("delete", this.spot));
     }
   }
@@ -617,7 +649,7 @@ export class View {
     element("view").addEventListener(
       "mousedown",
       (event) => {
-        if ((event.target as Element).closest("button, #strip, #key-row, #scrim")) {
+        if ((event.target as Element).closest("button, .palette_hint, #strip, #key-row, #scrim")) {
           event.preventDefault();
         }
       },
@@ -658,6 +690,18 @@ export class View {
     for (const way of ["open-list", "strip-sessions", "key-sessions"]) {
       element(way).addEventListener("click", () => this.opens("sessions"), { signal });
     }
+    element("commands").addEventListener("click", () => this.opens("commands"), { signal });
+    for (const row of ["header-items", "strip-items"]) {
+      element(row).addEventListener(
+        "click",
+        ({ target }) => {
+          if ((target as Element).closest(".palette_hint")) {
+            this.opens("commands");
+          }
+        },
+        { signal },
+      );
+    }
     element("pair-cancel").addEventListener("click", () => this.closes(), { signal });
     for (const way of ["settings", "key-settings"]) {
       element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
@@ -669,11 +713,7 @@ export class View {
     }
     for (const { ids, by } of FONTS) {
       for (const id of ids) {
-        const presses = () => {
-          layout.enlarge(by);
-          this.draw();
-        };
-        element(id).addEventListener("click", presses, { signal });
+        element(id).addEventListener("click", () => this.enlarges(by), { signal });
       }
     }
     const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };
@@ -690,7 +730,7 @@ export class View {
     if (!made && keyboard === "session" && keyRow.joins(event)) {
       return true;
     }
-    const place = made && keyboard === "elsewhere" ? "session" : keyboard;
+    const place = made && keyboard !== "sidebar" ? "session" : keyboard;
     return this.routed(() => this.router.press(event, place, this.asking, made));
   }
 
@@ -699,7 +739,10 @@ export class View {
     if (element("terminal").contains(document.activeElement)) {
       return "session";
     }
-    return this.within() ? "sidebar" : "elsewhere";
+    if (this.within()) {
+      return "sidebar";
+    }
+    return document.activeElement?.matches("textarea, input[type=text]") ? "text" : "elsewhere";
   }
 
   /** Whether the take-control key is asked for: the take control screen shows, and neither a panel nor the sidebar has the keys. */
@@ -708,10 +751,23 @@ export class View {
     return this.take.screen(this.told.selection) !== undefined && !panel && !this.within();
   }
 
-  /** The session that a command about a session is for: the highlighted row's while the sidebar has the keyboard, and else the selected one. */
-  private get aimed(): string | undefined {
+  /** What a command that is asked for now is run on: its target is the highlighted row's session while the sidebar has the keyboard. */
+  private get aimed(): Aim {
     const at = document.activeElement as HTMLElement | null;
-    return this.within() ? at?.dataset.session : (this.told.selection?.session ?? undefined);
+    const selected = this.told.selection?.session ?? null;
+    return { target: this.within() ? (at?.dataset.session ?? null) : selected, selected };
+  }
+
+  /** Why `command` cannot run on `aim` now, if it cannot. */
+  private unable(command: Command, aim: Aim): string | undefined {
+    const { layout, told } = this;
+    return unable(command, aim, {
+      told: told.unavailable,
+      selected: told.selection?.session ?? null,
+      listed: (session) => this.rows.some((row) => row.session === session),
+      wide: layout.wide,
+      enlarges: (by) => layout.enlarges(by),
+    });
   }
 
   /** The keys go by what was told and chosen last. What they are for: the selected session, what covers it, and whether this web view controls it. */
@@ -743,14 +799,29 @@ export class View {
   }
 
   /**
-   * Runs the command `id`, if it can run now. None runs under a panel. The
-   * web monitor says what cannot run for the selected session, and for a
-   * highlighted row that says nothing.
+   * Runs the command `id` by its key, if it can run now. None runs under a
+   * panel, but the palette, to which every panel but a confirmation gives way.
    */
   private runs(id: string): void {
-    const row = id === "session.delete" && this.within();
-    if (!this.layout.panel && (row || !this.told.unavailable.has(id))) {
-      this.commands[id]?.();
+    const { panel } = this.layout;
+    if (panel && id === "palette") {
+      this.gives(panel);
+      return;
+    }
+    const command = commands(this.told.bindings).find((command) => command.id === id);
+    if (!panel && command && this.unable(command, this.aimed) === undefined) {
+      this.commands[id]?.(this.aimed);
+    }
+  }
+
+  /** `panel` gives way to the palette: it turns its sheet to that tab, or closes as by its button. Closing a confirmation would answer it. */
+  private gives(panel: Panel): void {
+    if (panel === "sessions" || panel === "keys") {
+      this.turns("commands");
+      this.sheet.enter("commands", this.layout.touch);
+    } else if (!["commands", "delete", "pair"].includes(panel)) {
+      this.closes();
+      this.opens("commands");
     }
   }
 
@@ -791,24 +862,35 @@ export class View {
     this.draw();
   }
 
+  /** Makes the session's text `by` pixels larger, where it can be. */
+  private enlarges(by: number): void {
+    this.layout.enlarge(by);
+    this.draw();
+  }
+
   /** Opens `panel`, unless a panel is open. */
   private opens(panel: Panel): void {
     if (!this.layout.panel) {
+      this.aim = this.aimed;
       this.goes(this.layout.open(panel, this.spot));
     }
   }
 
-  /** A command had the keyboard go to `place`. A sessions list that it opened has a new search. */
+  /** A command had the keyboard go to `place`. A sheet of the sessions that it opened has a new search and a new query. */
   private goes(place?: Place): void {
     if (place === "panel" && this.layout.panels.has("sessions")) {
       this.draw();
       this.list.open(this.rows, this.told.selection?.session ?? null);
+      this.palette.open();
     }
     this.moved(place);
   }
 
-  /** Another tab of the open sheet. The search and the highlight of the sessions list stay. */
+  /** Another tab of the open sheet. The search and the highlight of the sessions list stay, and the palette's commands are for the highlighted session. */
   private turns(panel: Panel): void {
+    if (this.layout.panel === "sessions") {
+      this.aim = { ...this.aimed, target: this.list.highlighted };
+    }
     this.layout.open(panel, this.spot);
     this.moved();
     this.sheet.keeps(panel);

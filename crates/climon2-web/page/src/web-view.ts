@@ -98,6 +98,7 @@ const UNSAID: Setup = {
   wide_from_px: 0,
   header_items: null,
   strip_items: null,
+  show_key_hints: false,
   notifications: false,
 };
 
@@ -186,6 +187,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
   let session: string | null = null;
   /** What the user wrote to be inserted, and what they inserted. It stays when the page is emptied, for it is theirs and nothing that the web monitor told. */
   const composer = new Composer();
+  /** The commands that the user ran from the palette, by their IDs, the latest first. They stay too. */
+  const recent: string[] = [];
   let size: Size | null = null;
   const told: Told = {
     rows: undefined,
@@ -199,7 +202,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     relays: [],
     unfollowed: false,
     bindings: undefined,
-    unavailable: new Set(),
+    unavailable: new Map(),
   };
 
   /** Whether what the user just did is thrown away, for there is no connection. The bar says so. */
@@ -371,7 +374,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         relays: [],
         unfollowed: false,
         bindings: undefined,
-        unavailable: new Set(),
+        unavailable: new Map(),
       },
       answers: new Answers(),
       browsers: undefined,
@@ -386,6 +389,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
   const page = {
     thrown,
     composer,
+    recent,
     drives: () => link?.loss.there === true && link.showing.drives,
     takes: (text: string) => !thrown() && (link as Link).pasting.takes(text),
     // It goes the way of every paste.
@@ -544,7 +548,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         news.bindings = message;
         break;
       case "availability":
-        news.unavailable = new Set(message.commands.map(({ id }) => id));
+        news.unavailable = new Map(message.commands.map(({ id, reason }) => [id, reason]));
         break;
       case "monitor":
         news.starting = message.starting;
@@ -673,7 +677,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       relays: [],
       unfollowed: false,
       bindings: undefined,
-      unavailable: new Set(),
+      unavailable: new Map(),
     });
     if (link?.over) {
       // It told all that it ever will, and nothing of that is kept.

@@ -759,7 +759,9 @@ one has the strip, under it. Each row has a list of its own:
 - The strip's `control` is blank while this web view controls the session.
 - The buttons are not items, so no list hides them.
 
-`links` and `palette_hint` show nothing yet.
+`palette_hint` names the key of the command palette, and a click on it opens
+the palette. It is blank when the palette has no key, and with
+`tui.show_key_hints = false`.
 
 `c2 web` takes `--port`, `--address` and `--transport`, which each take the
 place of `web.port`, `web.addresses` and `web.transport` for one run. They

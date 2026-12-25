@@ -1607,7 +1607,8 @@ mod tests {
         /// The messages that carry an action and are still to come: the web
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
-        /// when the last request is built.
+        /// when the last request is built. Jump to attention (#1397) empties it
+        /// of the first, and Monitor links (#1409) of the others.
         const TO_COME: [Asked; 6] = [
             Asked::Request("attention_jump"),
             Asked::Request("relay_disconnect"),

@@ -44,6 +44,8 @@ export type Setup = {
   /** The status items of the header and of the strip. Null where the user set none. */
   header_items: Entry[] | null;
   strip_items: Entry[] | null;
+  /** Whether the header and the strip may name a key. */
+  show_key_hints: boolean;
   /** Whether a browser can turn notifications on. */
   notifications: boolean;
 };
@@ -88,6 +90,9 @@ export type Bindings = {
   take_control: string;
   commands: {
     id: string;
+    name: string;
+    /** The session that it acts on: the highlighted row's where a list has the keyboard, and else the selected one, or always that. */
+    session: "target" | "selected" | null;
     /** Where its keys act: everywhere, or inside this one element. */
     scope: "everywhere" | "placeholder" | "annotations_editor" | "links_dialog";
     keys: Bound[];

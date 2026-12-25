@@ -16,8 +16,8 @@
 // `DIALOGS`; a button of it with the class `close` closes it, its Cancel
 // calls `Around.close`, and `FIRST` names what gets the keyboard as it opens.
 // What a panel holds is its own file's, as the sessions list is
-// large-list.ts's, the composer compose-panel.ts's, the copy panel
-// copy-panel.ts's, the confirmation of a
+// large-list.ts's, the palette palette-panel.ts's, the composer
+// compose-panel.ts's, the copy panel copy-panel.ts's, the confirmation of a
 // Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
@@ -55,6 +55,12 @@ const FIRST: Partial<Record<Panel, string>> = {
   copy: "copy-text",
   delete: "delete-cancel",
   pair: "pair-cancel",
+};
+
+/** What has the keyboard as a panel with a search opens: its field, or its rows where the field would bring up an on-screen keyboard. */
+const SEARCHED: Partial<Record<Panel, { field: string; rows: string }>> = {
+  sessions: { field: "search", rows: "list-rows" },
+  commands: { field: "palette-search", rows: "palette-rows" },
 };
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
@@ -187,13 +193,12 @@ export class Sheet {
    * that would bring up an on-screen keyboard on a `touch` device.
    */
   enter(panel: Panel, touch: boolean): void {
-    const first = FIRST[panel];
+    const searched = SEARCHED[panel];
+    const first = searched ? searched[touch ? "rows" : "field"] : FIRST[panel];
     if (first) {
       element(first).focus();
-    } else if (panel !== "sessions") {
-      this.keeps(panel);
     } else {
-      element(touch ? "list-rows" : "search").focus();
+      this.keeps(panel);
     }
   }
 
