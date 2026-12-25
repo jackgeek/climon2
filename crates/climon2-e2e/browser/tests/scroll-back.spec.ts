@@ -55,9 +55,16 @@ const live = (page: Page) => page.getByRole("button", { name: LIVE });
 const older = (page: Page) => page.getByText(OLDER);
 const control = (page: Page) => page.locator("#control");
 
+/** Shows a program's session, and taps it: on a touch device it has the keyboard only then. */
+async function tapped(...shows: Parameters<typeof shown>): Promise<Program> {
+  const program = await shown(...shows);
+  await shows[0].locator("#terminal .xterm-screen").click();
+  return program;
+}
+
 test("WTERM-07: by the wheel, the rows stay while output arrives, and the button and typing lead back", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
-  const program = await shown(page, web, clocks, used);
+  const program = await tapped(page, web, clocks, used);
   await writesRows(clocks, frames, program, 1, 200);
   const newest = await seen(page);
   const count = newest.length;
@@ -114,7 +121,7 @@ test("WTERM-07: by the wheel, the rows stay while output arrives, and the button
 
 test("WTERM-07: the button is reached and pressed by the keyboard, which the session then has", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
-  const program = await shown(page, web, clocks, used);
+  const program = await tapped(page, web, clocks, used);
   await writesRows(clocks, frames, program, 1, 200);
   const newest = await seen(page);
   await page.keyboard.press("Shift+PageUp");
@@ -134,7 +141,7 @@ test("WTERM-07: the button is reached and pressed by the keyboard, which the ses
 
 test("WTERM-07: by one finger, the rows go with it and stay while output arrives, whatever has the mouse", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
-  const program = await shown(page, web, clocks, used);
+  const program = await tapped(page, web, clocks, used);
   await writesRows(clocks, frames, program, 1, 200);
   const count = (await seen(page)).length;
   const fingers = await Fingers.on(page);
@@ -179,7 +186,7 @@ test("WTERM-07: by one finger, the rows go with it and stay while output arrives
 
 test("WTERM-07: the alternate screen uncovers no history, and the normal one is where it was after it", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
-  const program = await shown(page, web, clocks, used);
+  const program = await tapped(page, web, clocks, used);
   await writesRows(clocks, frames, program, 1, 200);
   const newest = await seen(page);
   await wheel(page, -400);
@@ -209,7 +216,7 @@ test("WTERM-07: the alternate screen uncovers no history, and the normal one is 
 
 test("WTERM-07: after an alternate screen in which nobody typed, the same rows are there", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
-  const program = await shown(page, web, clocks, used);
+  const program = await tapped(page, web, clocks, used);
   await writesRows(clocks, frames, program, 1, 200);
   const newest = await seen(page);
   await wheel(page, -400);
@@ -231,7 +238,7 @@ test("WTERM-07: after an alternate screen in which nobody typed, the same rows a
 
 test("WTERM-07: a program that clears its history takes the user to its newest output", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
-  const program = await shown(page, web, clocks, used);
+  const program = await tapped(page, web, clocks, used);
   await writesRows(clocks, frames, program, 1, 200);
   const newest = await seen(page);
   await wheel(page, -400);

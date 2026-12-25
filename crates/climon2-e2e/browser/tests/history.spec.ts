@@ -63,6 +63,8 @@ test("WSEL-08: three pages of different sizes read a finished session, each at i
   const program = await shown(page, web, clocks, used);
   await program.writes(numbered(1, 200));
   await shows(page, clocks, "row 200.");
+  // On a touch device choosing the session did not give it the keyboard.
+  await page.locator("#terminal .xterm-screen").click();
   await page.keyboard.type("a");
   await program.gets("a");
   // The one that has the session has more room than the first and less than the last.

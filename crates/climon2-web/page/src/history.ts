@@ -36,7 +36,12 @@ export class HistoryView {
     this.over.hidden = true;
     // Before the terminal, which keeps the Tab key to itself.
     host.prepend(this.over);
-    this.live.addEventListener("click", () => emulator.reading.latest(), { signal });
+    const newest = () => {
+      emulator.reading.latest();
+      // Of a history that is larger than the room, its last rows may be out of sight still.
+      pane.newest();
+    };
+    this.live.addEventListener("click", newest, { signal });
     // The wheel turned over what lies on the session is meant for the session.
     this.over.addEventListener(
       "wheel",
