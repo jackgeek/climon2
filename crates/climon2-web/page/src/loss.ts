@@ -62,8 +62,8 @@ export function clock(at: Date): string {
     .join(":");
 }
 
-/** The keys that type nothing by themselves. */
-const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "NumLock", "ScrollLock", "Fn"];
+/** The keys that do nothing by themselves. */
+export const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "NumLock", "ScrollLock", "Fn"];
 
 /**
  * Whether `key`, pressed in a session that is only read, would have been

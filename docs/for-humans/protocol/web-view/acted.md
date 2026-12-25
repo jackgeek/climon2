@@ -5,9 +5,9 @@ scrolling. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the
 [technical terms](../TERMS.md).
 
-**Status: the web monitor reads it
-([#1383](https://github.com/jackgeek/climon2/issues/1383)). The page does not
-send it yet.**
+**Status: implemented
+([#1383](https://github.com/jackgeek/climon2/issues/1383),
+[#2181](https://github.com/jackgeek/climon2/issues/2181)).**
 
 ## The web view sends
 
@@ -24,7 +24,11 @@ many.
 ## Rules
 
 - What a user types, does with the mouse or asks for with a request counts as
-  a use without it.
+  a use without it. The page sends no `acted` within 10 seconds of one, so
+  the web monitor may take a web view as used up to 10 seconds earlier than
+  it was.
+- What the page does by itself, such as drawing output, reporting a new size
+  or connecting again, is no reason to send it.
 - It changes nothing of a session: it neither views one nor takes control.
 - A field besides `type`, or an `acted` before `hello`, closes the socket with
   code 4007.

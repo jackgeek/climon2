@@ -30,6 +30,7 @@
 // the web monitor told, is made in `made` and discarded in `discards`, or
 // it is the view's (view.ts) and discarded by its `close`. Then both ways
 // reach it. What a connection holds is its `Link`, which goes with it.
+import { Acts, hears as hearsActs } from "./acted";
 import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
@@ -119,6 +120,8 @@ type Link = {
   /** What lets the parts below send, while the connection is there. */
   loss: Loss;
   send: (message: string | Bytes) => void;
+  /** What its user does. */
+  acts: Acts;
   requests: Requests;
   reports: Reports;
   pasting: Pasting;
@@ -283,8 +286,13 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
 
   /** A new connection on `wire`, whose `hello` holds `first`. */
   const linked = (wire: Wire, first: ReturnType<typeof report>): Link => {
-    const loss = new Loss(() => Date.now());
-    const send = loss.sends((message: string | Bytes) => wire.send(message));
+    const now = () => Date.now();
+    const loss = new Loss(now);
+    const send = loss.sends((message: string | Bytes) => {
+      wire.send(message);
+      acts.sent(message);
+    });
+    const acts = new Acts(now, send);
     const requests = new Requests(send);
     const pasting = new Pasting(send, () => requests.number(), (text) => parts.said.say(text));
     // A picture of a connection that is lost may still be drawn. It does
@@ -305,6 +313,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       over: false,
       loss,
       send,
+      acts,
       requests,
       reports: new Reports(first, send),
       pasting,
@@ -600,6 +609,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   const closed = new AbortController();
   const { signal } = closed;
   element("terminal").addEventListener("paste", thrown, { capture: true, signal });
+  hearsActs(document, () => link?.acts, signal);
   document.addEventListener("visibilitychange", says, { signal });
   window.addEventListener("focus", says, { signal });
   window.addEventListener("blur", says, { signal });
