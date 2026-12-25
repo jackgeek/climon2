@@ -48,6 +48,7 @@ mod hosts;
 mod https;
 mod lane;
 mod news;
+mod notifier;
 mod outbox;
 mod outcome;
 mod past;
@@ -67,27 +68,21 @@ pub(crate) use hosts::Hosts;
 pub(crate) use https::LIMIT as SENT_WITHIN;
 pub(crate) use lane::{AGAIN, MOST, WAITING_MOST};
 pub(crate) use news::{Sighting, Standing};
+pub(crate) use notifier::Notifier;
 pub(crate) use outbox::Clock;
 pub(crate) use post::HOLD_SECONDS;
 pub(crate) use queue::AT_ONCE;
 pub(crate) use subscribers::{Refused, Stands, Subscribers};
 pub(crate) use text::Kind;
 
-use crate::{browsers, pairing::Whose, state};
+use crate::{browsers, state};
 use climon2_platform::{clock, key_storage::KeyStore, randomness};
 use composer::Composer;
-use holding::Holding;
-use news::Watch;
-use outbox::{Carriers, Links, Outbox, Sends, Told};
-use past::Past;
+use outbox::{Carriers, Links, Outbox, Sends};
 use std::{
     fs, io,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Sender},
-    },
+    sync::{Arc, atomic::AtomicBool, mpsc},
     thread,
     time::Duration,
 };
@@ -97,94 +92,6 @@ use token::Random;
 
 /// The bytes of every request's body, whatever the notification says.
 pub(crate) const BODY: usize = 2048;
-
-/// What the thread that owns the monitor library holds of notifications:
-/// it says how the sessions stand and who looks, and waits for nothing. It
-/// holds nothing when nothing is sent.
-pub(crate) struct Notifier(Option<Telling>);
-
-/// What it holds while notifications are offered.
-struct Telling {
-    watch: Watch,
-    /// What is not told yet, because somebody is looking.
-    holding: Holding,
-    /// What was told, for as long as it matters what became of it.
-    past: Past,
-    /// The paired browsers with a web view that is in front, and those with
-    /// one that can be seen, as they were told last.
-    looked: (Vec<Whose>, Vec<Whose>),
-    /// Where news goes to be sent.
-    news: Arc<Sender<Told>>,
-    /// Set by the thread that sends while something there waits for a time
-    /// to come.
-    wake: Arc<AtomicBool>,
-}
-
-impl Telling {
-    /// The thread that sends ends only with the web monitor.
-    fn says(&self, told: Told) {
-        let _ = self.news.send(told);
-    }
-
-    fn saw(&mut self, now: Duration, sightings: Vec<Sighting>) {
-        let over = self.past.lists(&sightings);
-        over.into_iter()
-            .for_each(|over| self.says(Told::Over(over)));
-        self.holding.lists(&sightings);
-        for event in self.watch.saw(sightings) {
-            self.holding.takes(event, now);
-        }
-    }
-
-    fn turn(&mut self, now: Duration, looking: &Looking) {
-        let over = self.past.looks(looking);
-        over.into_iter()
-            .for_each(|over| self.says(Told::Over(over)));
-        self.looks(looking);
-        for release in self.holding.turn(now, looking) {
-            self.past.tells(&release.event);
-            self.says(Told::News(release));
-        }
-        if self.wake.swap(false, Ordering::Acquire) {
-            self.says(Told::Turned);
-        }
-    }
-
-    /// Tells who looks, when that changed.
-    fn looks(&mut self, looking: &Looking) {
-        let looked = (looking.front.clone(), looking.visible.clone());
-        if looked == self.looked {
-            return;
-        }
-        self.looked.clone_from(&looked);
-        let (front, visible) = looked;
-        self.says(Told::Looks { front, visible });
-    }
-}
-
-impl Notifier {
-    /// One that tells nobody.
-    pub(crate) fn silent() -> Self {
-        Self(None)
-    }
-
-    /// The monitor lists `sightings` at `now` on the web monitor's clock.
-    /// What is news is told by the next [`Self::turn`], or held there.
-    pub(crate) fn saw(&mut self, now: Duration, sightings: impl FnOnce() -> Vec<Sighting>) {
-        if let Some(telling) = &mut self.0 {
-            telling.saw(now, sightings());
-        }
-    }
-
-    /// The end of a turn at `now`, with `looking` as it is then: what is to
-    /// be told is sent, and the rest stays held. Who looks is asked only
-    /// while notifications are offered.
-    pub(crate) fn turn(&mut self, now: Duration, looking: impl FnOnce() -> Looking) {
-        if let Some(telling) = &mut self.0 {
-            telling.turn(now, &looking());
-        }
-    }
-}
 
 /// Notifications that are not offered because of `why`: nobody is told
 /// anything, and no browser can turn them on.
@@ -308,15 +215,7 @@ fn started(
     let told = ((Arc::clone(&news), ended), tags);
     let mut subscribers = Subscribers::offered(store, random, kept, told, hosts);
     subscribers.say(said);
-    let telling = Telling {
-        watch: Watch::default(),
-        holding: Holding::new(hold),
-        past: Past::default(),
-        looked: Default::default(),
-        news,
-        wake,
-    };
-    Ok((Notifier(Some(telling)), subscribers))
+    Ok((Notifier::telling(hold, news, wake), subscribers))
 }
 
 /// Removes what the home whose `web` folder is `folder` keeps to send
@@ -413,7 +312,7 @@ pub(crate) mod tests {
 
     /// How long an event is held in these tests while a web view is in
     /// front.
-    const HOLD: Duration = Duration::from_secs(15);
+    pub(super) const HOLD: Duration = Duration::from_secs(15);
 
     /// What these tests give notifications that may go to `hosts`: their clock
     /// stands still.
@@ -427,7 +326,7 @@ pub(crate) mod tests {
 
     /// The monitor lists `sightings`, and nobody is looking: what is news is
     /// told at once.
-    fn tells<const COUNT: usize>(notifier: &mut Notifier, sightings: [Sighting; COUNT]) {
+    pub(super) fn tells<const COUNT: usize>(notifier: &mut Notifier, sightings: [Sighting; COUNT]) {
         notifier.saw(NOW, || sightings.into());
         notifier.turn(NOW, Looking::default);
     }
@@ -1058,70 +957,5 @@ pub(crate) mod tests {
         let (_folder, web) = home(&[]);
         let (_, subscribers) = start(&web, true, given(hosts())).unwrap();
         assert!(subscribers.is_offered());
-    }
-
-    /// WPUSH-05, WPUSH-06 (M33, M34, M36): the thread that sends is told what
-    /// became of what it was told of, who looks, once for each change, and
-    /// that the clock went on when it asked for that, each in the order the
-    /// turn found it.
-    #[test]
-    fn the_thread_that_sends_is_told_what_is_over_and_who_looks() {
-        let (news, told) = mpsc::channel();
-        let wake = Arc::<AtomicBool>::default();
-        let mut notifier = Notifier(Some(Telling {
-            watch: Watch::default(),
-            holding: Holding::new(HOLD),
-            past: Past::default(),
-            looked: Default::default(),
-            news: Arc::new(news),
-            wake: Arc::clone(&wake),
-        }));
-        let said = || -> Vec<String> {
-            let said = told.try_iter().map(|told| match told {
-                Told::News(release) => format!("news of {}", release.event.session),
-                Told::Over(over) => format!("over {} {}", over.session, over.viewed),
-                Told::Looks { front, visible } => {
-                    format!("{} in front, {} visible", front.len(), visible.len())
-                }
-                Told::Turned => "turned".to_owned(),
-                _ => panic!("the loop says the rest"),
-            });
-            said.collect()
-        };
-        let stands = |standing| [sighting("a", standing, "make")];
-        tells(&mut notifier, stands(Standing::NeedsAttention));
-        assert_eq!(said(), ["news of a"]);
-        tells(&mut notifier, stands(Standing::NeedsAttention));
-        assert!(said().is_empty());
-        tells(&mut notifier, stands(Standing::Unremarkable));
-        assert_eq!(said(), ["over a false"]);
-        tells(&mut notifier, stands(Standing::NeedsAttention));
-        assert_eq!(said(), ["news of a"]);
-        tells(&mut notifier, stands(Standing::Acknowledged));
-        assert_eq!(said(), ["over a true"]);
-
-        wake.store(true, Ordering::Release);
-        let whose = paired(HERE).browser.whose();
-        let looks = |front: &[Whose]| Looking {
-            front: front.to_vec(),
-            visible: vec![whose.clone()],
-            ..Looking::default()
-        };
-        notifier.turn(NOW, || looks(std::slice::from_ref(&whose)));
-        assert_eq!(said(), ["1 in front, 1 visible", "turned"]);
-        notifier.turn(NOW, || looks(std::slice::from_ref(&whose)));
-        assert!(said().is_empty(), "each is said once");
-        notifier.turn(NOW, || looks(&[]));
-        assert_eq!(said(), ["0 in front, 1 visible"]);
-        tells(&mut notifier, stands(Standing::Failed));
-        assert_eq!(said(), ["0 in front, 0 visible", "news of a"]);
-        notifier.turn(NOW, || Looking {
-            viewed: vec![Viewed {
-                session: "a".to_owned(),
-                drawn: true,
-            }],
-            ..Looking::default()
-        });
-        assert_eq!(said(), ["over a true"]);
     }
 }
