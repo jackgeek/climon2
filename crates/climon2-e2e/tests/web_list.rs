@@ -20,7 +20,7 @@ mod support;
 use climon2_test_term::{
     browser_pairing::Browser,
     browser_passkey::Device,
-    browser_signin::{PONG_MESSAGE, Socket},
+    browser_signin::{GREETING, PONG_MESSAGE, Socket},
     web::{WebMonitor, lines},
 };
 use nix::sys::signal::Signal;
@@ -32,17 +32,6 @@ use support::{
     scripted,
     web::{c2, pair, paired, quiet, unhurried},
 };
-
-/// What a web view is told after its `hello`, in this order.
-const FIRST: [&str; 7] = [
-    "setup",
-    "monitor",
-    "sessions",
-    "selection",
-    "preferences",
-    "browsers",
-    "pairing",
-];
 
 /// The next message of `view`, whatever it is but a `ping` on a release
 /// archive's clock, which is answered as a page does.
@@ -60,9 +49,11 @@ fn told(view: &mut Socket) -> Value {
 /// the web view, and its `browsers` message.
 fn opened(browser: &Browser) -> (Socket, Value) {
     let mut view = browser.view();
-    let first = FIRST.map(|_| told(&mut view));
-    assert_eq!(first.clone().map(|message| message["type"].clone()), FIRST);
-    (view, first[5].clone())
+    let first = GREETING.map(|_| told(&mut view));
+    let types = first.each_ref().map(|message| &message["type"]);
+    assert_eq!(types, GREETING);
+    let browsers = first.iter().find(|one| one["type"] == "browsers");
+    (view, browsers.unwrap().clone())
 }
 
 /// The next `browsers` message of `view` in which `holds`: each one

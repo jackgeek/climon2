@@ -46,9 +46,9 @@ A field that may be null must still be there.
 ## The web monitor answers
 
 Each of these once, in this order: [`setup`](setup.md),
-[`monitor`](monitor.md), [`sessions`](sessions.md),
-[`selection`](selection.md), [`preferences`](preferences.md) and
-[`pairing`](pairing.md). A long list takes several `sessions` messages.
+[`monitor`](monitor.md), [`sessions`](sessions.md), [`relays`](relays.md),
+[`selection`](selection.md), [`preferences`](preferences.md),
+[`browsers`](browsers.md) and [`pairing`](pairing.md). A long list takes several `sessions` messages.
 From then on it sends one of them again only when it changes.
 
 ## Rules

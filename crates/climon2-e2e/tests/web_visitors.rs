@@ -19,7 +19,9 @@ mod support;
 use climon2_test_term::{
     browser::{Request, Visitor},
     browser_pairing::Browser,
-    browser_signin::{Answering, CLOSE, Heard, NOT_PAIRED, PONG_MESSAGE, RELOAD, Socket, opening},
+    browser_signin::{
+        Answering, CLOSE, GREETING, Heard, NOT_PAIRED, PONG_MESSAGE, RELOAD, Socket, opening,
+    },
     give_up,
     web::{self, Answer, lines},
 };
@@ -137,16 +139,8 @@ fn answered(view: &mut Socket) -> bool {
 
 /// The first messages a web view is sent once it has said `hello`.
 fn greeted(view: &mut Socket) {
-    let first = [
-        "setup",
-        "monitor",
-        "sessions",
-        "selection",
-        "preferences",
-        "browsers",
-        "pairing",
-    ];
-    assert_eq!(first.map(|_| view.message()["type"].clone()), first);
+    let told = GREETING.map(|_| view.message()["type"].clone());
+    assert_eq!(told, GREETING);
 }
 
 /// WLIM-04 (M27, M30), evidence for THR-13: with all 64 connections that
