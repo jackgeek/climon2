@@ -93,6 +93,7 @@ test("WSIGN-10 a paired browser adds a passkey with Chromium's simulated device,
   used,
 }) => {
   const device = await Virtual.on(page, used, true);
+  const { origin } = new URL(web.address);
   await pair(page, web, clocks, used);
   const [first] = await web.paired();
   await settings(page, "Passkeys");
@@ -116,7 +117,7 @@ test("WSIGN-10 a paired browser adds a passkey with Chromium's simulated device,
   expect(others).toEqual([]);
   expect(Object.keys(kept).sort()).toEqual(["added", "address", "credential", "key", "name"]);
   expect(kept.name).toBe("Phone's key");
-  expect(kept.address).toBe(web.address);
+  expect(kept.address).toBe(origin);
   // Its public key is a point of the curve, uncompressed, as text.
   expect(Buffer.from(kept.key as string, "base64url").length).toBe(65);
   // It is recorded once, with the browser that added it.
@@ -146,7 +147,7 @@ test("WSIGN-10 a paired browser adds a passkey with Chromium's simulated device,
   expect(all[0]).toEqual(first);
   expect(all[1].key).not.toBe(first.key);
   expect(all[1].name).toBe(SUGGESTED.chromium);
-  expect(all[1].address).toBe(web.address);
+  expect(all[1].address).toBe(origin);
   // The serving machine printed it, with the passkey that was used.
   expect(web.printed()).toContain(`with the passkey "Phone's key" (${id})`);
   await settings(page, "Paired browsers");
@@ -340,16 +341,22 @@ test("WREV-05 the passkeys are listed beside the paired browsers and removed the
 test("WSIGN-10 Add a passkey in This browser leads to the tab Passkeys, in both layouts @all", async ({ page, web, clocks, used }) => {
   await StandIn.on(page, used, true);
   await pair(page, web, clocks, used);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  // Settings stays open when the layout changes.
   for (const size of [{ width: 1280, height: 720 }, PHONE]) {
     await page.setViewportSize(size);
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("tab", { name: "This browser", exact: true }).click();
     await page.getByRole("tabpanel", { name: "This browser" }).getByRole("button", { name: "Add a passkey" }).click();
     await expect(page.getByRole("tabpanel", { name: "Passkeys" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#settings-panel")).toBeHidden();
+    // WebKit lays the strip out a fraction of a pixel wider than the screen.
+    await expect(page.getByRole("tab", { name: "Passkeys", exact: true })).toBeInViewport({ ratio: 0.99 });
   }
+  // And so does the button on this browser's card.
+  await page.getByRole("tab", { name: "Paired browsers", exact: true }).click();
+  await page.locator("#browsers .card").click();
+  await page.locator("#browsers").getByRole("button", { name: "Add a passkey" }).click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
 });
 
 test("WSIGN-10 nothing of a passkey is asked while the connection is lost @all", async ({ page, context, web, clocks, used }) => {
@@ -369,6 +376,12 @@ test("WSIGN-10 nothing of a passkey is asked while the connection is lost @all",
   await expect(page.getByRole("button", { name: "Add a passkey" })).toBeDisabled();
   await expect(page.getByRole("textbox", { name: "Name" })).toBeDisabled();
   expect(device.asked.length).toBe(1);
+  // Connected again, the name that was typed is there, and can be added.
+  await context.setOffline(false);
+  await expect(page.locator("#lost")).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Tablet");
+  await expect(page.getByRole("button", { name: "Add a passkey" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Remove the passkey Phone" })).toBeEnabled();
 });
 
 test("WSIGN-10 a browser without a passkey device says so, each in its own way @all", async ({
@@ -409,6 +422,7 @@ test("WSIGN-10 a browser without a passkey device says so, each in its own way @
     await expect(page.locator("#lost")).toBeVisible();
     await expect(page.locator("#passkey-waits")).toHaveText("");
     await expect(said(page)).toHaveText("");
+    await context.setOffline(false);
   }
   expect(await web.passkeys()).toEqual([]);
 });
