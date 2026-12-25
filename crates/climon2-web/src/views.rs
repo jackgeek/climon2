@@ -807,7 +807,7 @@ mod tests {
         site::tests::{LIFE, zeros},
         socket::{
             MESSAGE_MOST,
-            tests::{browser, closing, connected, framed, rest},
+            tests::{browser, closing, connected, framed, rest, roomy},
         },
     };
     use climon2_core::config::web::WebConfig;
@@ -2198,6 +2198,7 @@ mod tests {
         let mut slow = browser(slow);
         assert_eq!(FIRST.map(|_| said(&mut slow)), FIRST);
         let quick = hall.signs_in();
+        roomy(&quick);
         let mut other = &quick;
         other.write_all(&framed(vec![Frame::text(HELLO)])).unwrap();
         give_up::wait_for("the hello to arrive", || hall.arrived(1).then_some(()));
@@ -2205,7 +2206,9 @@ mod tests {
         let mut quick = browser(quick);
         assert_eq!(FIRST.map(|_| said(&mut quick)), FIRST);
 
-        let long = |says: usize| says.to_string().repeat(MESSAGE_MOST / 8);
+        // More than the system holds between the two ends: none of it goes
+        // out whole while its browser reads nothing.
+        let long = |says: usize| says.to_string().repeat(MESSAGE_MOST / 2);
         // Changes until the slow one takes no more, and three after that.
         let mut change = 0;
         let mut stuck = None;
@@ -2233,6 +2236,7 @@ mod tests {
         // It is told what it took and the one message that waited, then
         // the newest, and nothing of the two changes between.
         let last = long(change);
+        roomy(slow.get_ref());
         let reading = std::thread::spawn(move || {
             let mut counts = Vec::new();
             loop {
