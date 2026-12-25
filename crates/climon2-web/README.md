@@ -196,9 +196,8 @@ check number, the limits and the approval are the command's. What differs:
   that signed in. Five minutes after the last turn in which it had one, on
   the web monitor's clock, the pairing is cancelled.
 - A pairing that ended with nobody paired is said in a `notice` to the web
-  views that were shown it. One that paired a browser has no message of its
-  own yet: its announcement comes with
-  [#1400](https://github.com/jackgeek/climon2/issues/1400).
+  views that were shown it. One that paired a browser is announced in
+  every web view ([Announcements](#announcements)).
 
 At most 32 browsers are paired
 ([#1362](https://github.com/jackgeek/climon2/issues/1362)). The limit is
@@ -270,10 +269,11 @@ What it promises:
   command exits 125, says that a web view may still be connected, and names
   [`c2 web revoke --all`](#revoking-everything).
 
-What it does not do yet: a revocation leaves no record and no line on the
-terminal ([#1429](https://github.com/jackgeek/climon2/issues/1429)), is not
-announced in the other web views
-([#1400](https://github.com/jackgeek/climon2/issues/1400)). The browser's
+A revocation is announced in the web views that stay, with one record and
+one line on the terminal of the web monitor that runs
+([Announcements](#announcements)). What it does not do yet: a revocation
+that is made while no web monitor runs leaves no record
+([#1429](https://github.com/jackgeek/climon2/issues/1429)). The browser's
 own key is never removed by the web monitor: a revoked browser still holds
 it, and it is refused. [Paired browsers in Settings](#paired-browsers-in-settings)
 says how a web view revokes a browser, and how a browser deletes its own
@@ -485,8 +485,8 @@ What it promises:
 - A pairing that ends leaves its subscription in `web/subscriptions.json`,
   where it counts for nothing, as a revoked one's does.
 
-What it does not do yet: an expiry is not announced in the web views
-([#1400](https://github.com/jackgeek/climon2/issues/1400)), no warning is
+An expiry is announced in the web views
+([Announcements](#announcements)). What it does not do yet: no warning is
 sent before it ([#1423](https://github.com/jackgeek/climon2/issues/1423)),
 and a passkey has no such bound.
 
@@ -884,9 +884,9 @@ key ([ADR 0018](../../docs/adr/0018-web-credential-is-a-non-exportable-signing-k
 with one ([#1362](https://github.com/jackgeek/climon2/issues/1362), see
 [Pairing with a passkey](#pairing-with-a-passkey)), and the page does both
 ([#1363](https://github.com/jackgeek/climon2/issues/1363), see
-[Passkeys in Settings](#passkeys-in-settings)).** Announcing an added
-passkey in the other web views comes with
-[#1400](https://github.com/jackgeek/climon2/issues/1400).
+[Passkeys in Settings](#passkeys-in-settings)).** An added passkey and a
+removed one are announced in every web view
+([Announcements](#announcements)).
 
 | File | What it holds |
 |---|---|
@@ -1244,7 +1244,12 @@ times of every climon2 log. So far it holds, at the normal level:
 | `web monitor still running` | `hours` |
 | `pairing started` | `address`, and `by`: `this machine`, or the name of the paired browser that started it in a web view, with `id`, its browser ID |
 | `wrong pairing code` | `address`, the one the request came to |
-| `browser paired` | `browser`, its name; `id`, its browser ID; `address`; and `method`: `a pairing code` |
+| `browser paired` | `browser`, its name; `id`, its browser ID; `address`; and `method`: `a pairing code`, or `the passkey` with its name and its passkey ID |
+| `browser revoked` | `browser`, `id` and `address` of the browser that was revoked; `by`: `this machine`, or the name of the paired browser whose web view revoked it, with `by_id`, its browser ID. Only a web monitor that runs writes it |
+| `all revoked` | `browsers` and `passkeys`, how many went; `by`: `this machine`. Written when several went at once and nobody is left |
+| `pairing expired` | `browser`, `id` and `address` of the browser whose pairing was not used |
+| `passkey added` | `passkey`, its name; `id`, its passkey ID; `by` and `browser`, the name and the browser ID of the paired browser that added it; `address` |
+| `passkey removed` | `passkey` and `id`; `by`: `this machine`, or the name of the paired browser that removed it, with `browser`, its browser ID |
 | `pairing ended` | `result`: `expired`, `cancelled`, `replaced`, `wrong_codes` or `unanswered` |
 | `pairing failed: the browser could not be saved` | `error`. This one is at the error level. |
 | `visitors refused` | `total`, and one number for each reason: `address`, `path`, `origin`, `headers`, `body`, `build`, `request`, `not_http`, `not_paired`, `no_pairing`, `displaced` and `deadline` |
@@ -2308,7 +2313,7 @@ row. It opens at its first tab.
 | Notifications | The two switches of this browser and what a notification says, or one line where there are none ([Notifications in Settings](#notifications-in-settings)). | |
 | Key row | One line that says it cannot be changed yet. | The key row's editor ([#1394](https://github.com/jackgeek/climon2/issues/1394)). |
 | Paired browsers | Pair a browser, and a card for each paired browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Whether a browser has notifications on, and turning them off ([#1423](https://github.com/jackgeek/climon2/issues/1423)). |
-| Passkeys | A line for each passkey with Remove, and a name with Add a passkey ([Passkeys in Settings](#passkeys-in-settings)). | Announcing an added passkey in the other web views ([#1400](https://github.com/jackgeek/climon2/issues/1400)). |
+| Passkeys | A line for each passkey with Remove, and a name with Add a passkey ([Passkeys in Settings](#passkeys-in-settings)). | |
 
 In the wide layout it is 880 pixels wide, or 92% of a narrower page. On a
 phone it is a sheet of one height for all five tabs, whose row of tabs goes
@@ -2441,9 +2446,9 @@ What it does not do yet:
   the pairing is for the address this browser was paired at.
 - A card does not say whether its browser has notifications on
   ([#1423](https://github.com/jackgeek/climon2/issues/1423)).
-- A pairing, a revocation and a new name are not announced in the other
-  web views beyond the list
-  ([#1400](https://github.com/jackgeek/climon2/issues/1400)).
+- A new name is not announced in the other web views beyond the list: it
+  does not change who can get in. A pairing and a revocation are
+  ([Announcements](#announcements)).
 - No browser registers a notification worker yet
   ([#1424](https://github.com/jackgeek/climon2/issues/1424)), so Forget
   this browser finds none to unregister.
@@ -2547,9 +2552,8 @@ What it does not defend:
   Safari were not tried with a passkey of their own
   ([Tests](#tests)).
 
-What it does not do yet: an added passkey is not announced in the other web
-views beyond their lists
-([#1400](https://github.com/jackgeek/climon2/issues/1400)).
+An added passkey and a removed one are announced in every web view
+([Announcements](#announcements)).
 
 In `page/src/`, `passkey.ts` holds what the browser is asked for and what
 is handed on, `passkeys.ts` the steps of adding and removing one and what
@@ -2772,6 +2776,13 @@ What it promises:
 - **A web view with no room delays nobody.** It says so, and may show what is
   left of the toast once it has room. If no web view has room, the toast goes
   back to the queue and shows for its whole time later.
+- **A web view that says nothing keeps a toast from nobody for long.** A
+  toast waits three seconds in all for a web view that is to show it and
+  says neither that it shows it, nor that it has no spot, nor that it was
+  dismissed. Then the toast is over for that web view, which has no room
+  until it answers for the toast it was sent last. A report or a request
+  is no such answer and gives no time back. Once it answers it is shown
+  what is for it again, every announcement it was not sent among it.
 - **A dismissal removes the toast in every web view.** It acknowledges
   nothing. A tap also goes to the toast's session, as choosing it in the
   sessions list does: panels close and a confirmation is cancelled. The dialog
@@ -2818,6 +2829,97 @@ What it does not do yet:
   back, for it shows for its whole time anew.
 - News that comes while no web view is connected is told in no toast later.
   The session's status in the sessions list says it.
+
+### Announcements
+
+Every change to who can get in is announced
+([#1400](https://github.com/jackgeek/climon2/issues/1400); resolutions
+[#236](https://github.com/jackgeek/climon2/issues/236), item 9,
+[#1132](https://github.com/jackgeek/climon2/issues/1132), items 14, 18 and
+20, and [#1137](https://github.com/jackgeek/climon2/issues/1137)). An
+announcement is a toast of a kind of its own, with a colour of its own. The
+protocol's page of [`toast`](../../docs/for-humans/protocol/web-view/toast.md#announcements)
+has the words of each.
+
+| What changed | Who is named |
+|---|---|
+| A browser was paired, with a pairing code or with a passkey | The browser, its address, and the passkey if one was used |
+| A paired browser was revoked, in a web view or on the serving machine | The browser, its address, and the paired browser whose web view did it, or `on this machine` |
+| A pairing ended because it was not used | The browser and its address |
+| A passkey was added | The passkey, the address it is for, and the paired browser whose web view added it |
+| A passkey was removed, in a web view or on the serving machine | The passkey, and who removed it |
+
+What it promises:
+
+- **One change is said once, in the same words everywhere.** The web monitor
+  writes one record to its log, prints one line on its terminal and raises
+  one announcement, all from one description of the change
+  (`src/access.rs`). The terminal's line begins with a small letter and the
+  announcement with a capital: nothing else differs.
+- **Every web view that is connected is shown it**, the one that made the
+  change too. A browser that was revoked is closed, and is shown nothing of
+  it.
+- **It goes ahead of every other toast**, and of a full queue. It takes the
+  place of the toast that shows, and that toast comes back afterwards for
+  its whole three seconds. Two announcements show one after the other, in
+  the order the changes were made.
+- **No web view dismisses it for one that has yet to show it.** When it is
+  dismissed or tapped, or its three seconds are over, it is gone from the
+  web views that have shown it. A web view that has not, because it is
+  hidden or has no clear spot, is shown it afterwards, for three seconds
+  of its own.
+- **A web view that is hidden is shown it when it is seen again**, as long
+  as its connection lasts.
+- **No web view keeps it from another by saying nothing.** An announcement
+  waits three seconds in all for a web view that does not answer, and no
+  later one waits for that web view until it does ([Toasts](#toasts)).
+- **A name never passes for the web monitor's own words.** The name of a
+  browser and of a passkey is text that a browser supplied. It stands in
+  double quotes, where a double quote or a backslash of its own is written
+  with a backslash before it and a character that cannot be seen is written
+  out. The page sets the announcement as text alone.
+- **It is read whole.** Its words wrap in both layouts, and none is cut,
+  however long a name is.
+- **A tap leads nowhere.** An announcement is about no session.
+
+What it does not promise:
+
+- **Nothing is kept.** A web view that connects later, or whose connection
+  was lost meanwhile, is shown nothing of a change from before: a web view
+  has no history. With no web view connected the record and the line are
+  all there is.
+- **What a command on the serving machine removed is found, not told.**
+  `c2 web revoke` has the web monitor read its files again, and what is
+  gone from them is announced as revoked `on this machine`. When several
+  went at once and nobody is left, one line and one record say how many
+  went; no web view is left to announce it in. A file that cannot be read
+  says nothing of who went.
+- **A file that is changed by other means is not watched.** An entry that
+  appears in a file though the web monitor did not put it there is not
+  announced.
+- **What happens while no web monitor runs is not said later.** A browser
+  that was revoked then has no record and no line of this web monitor.
+- **A new name is not announced.** It does not change who can get in, and
+  every web view's list has it at once.
+- **At most 64 announcements wait** for the thread that tells the web views.
+  One more is still a record and a line, and one warning in the log says
+  that it was not announced.
+- **A web view that answers too late is not shown that announcement
+  again.** It was sent it, and is taken to have passed it up, also when
+  it had no spot for it.
+- **What waits for a web view that cannot show it has no bound of its
+  own.** The announcements that a hidden web view, or one that does not
+  answer, was not sent are kept for as long as its connection lasts.
+  Only a change to who can get in adds one, and only a paired browser or
+  the serving machine makes such a change.
+- **No notification is sent** for a pairing to a browser that is not open
+  ([#1423](https://github.com/jackgeek/climon2/issues/1423)), and nothing
+  rings ([#1401](https://github.com/jackgeek/climon2/issues/1401)).
+
+How a later part joins: a new way in which who can get in changes becomes a
+case of `Change` in `src/access.rs`, noted where it happens through
+`Access`. The loop says each noted change once a turn (`announced` in
+`src/serve.rs`).
 
 ### Emptying the page
 
@@ -3812,6 +3914,9 @@ The licences of the packages, the font and the icons are in
   test's clock; a web view stays connected over days because the web
   monitor is stopped while the clock moves and finds the web view's
   message when it goes on),
+  `crates/climon2-e2e/tests/web_announced.rs` (WSIGN-09 and WTOAST-03, on
+  the test's clock, which a release archive does not have: these do not
+  run against one),
   `crates/climon2-e2e/tests/web_owner_only.rs` (WREV-07 and WCMD-07, with
   every program started under no umask; what another user is kept from is
   shown by owners and permissions, since no test can be a second user),
@@ -4055,6 +4160,26 @@ The licences of the packages, the font and the icons are in
   under the toast is read from the browser. No screen reader is run: the test
   reads the lines that one is told. `page/tests/toasts.test.ts` and
   `page/tests/placing.test.ts` hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/announced.spec.ts` holds the Page layer
+  of WSIGN-09 and, with `toasts.spec.ts` and `passkeys.spec.ts`, of
+  WTOAST-03, in the three browsers. With a real web monitor and browsers of
+  their own keys, a browser is paired while two web views of another are connected:
+  the announcement shows with the name its user chose as text and
+  nothing else, the browser ID, the address and the method, in the words
+  the terminal printed; the one that shows it dismisses it, and the other, whose tab was hidden,
+  is shown it once it is seen again; and the new browser is shown nothing
+  of it. A browser is
+  revoked in Settings: the web view that stays names both browsers, and the
+  revoked one holds the pairing page alone. `passkeys.spec.ts` holds that an
+  added passkey is announced (WSIGN-10). In `toasts.spec.ts` a page that a
+  test feeds shows an announcement in both layouts, in its own colour, in
+  place of the toast that showed, clear of every control however long it
+  is; a tap dismisses it and goes to no session. **Not held at the Page
+  layer:** an expiry and what the serving machine revokes, which the Web
+  layer holds, and the bell, which no web view rings yet
+  ([#1401](https://github.com/jackgeek/climon2/issues/1401)): that an
+  interrupted toast rings no second time is held in the monitor library's
+  own tests.
 - `crates/climon2-e2e/browser/tests/emptied.spec.ts` holds the Page layer of
   WLOSS-05 in Chromium. With a real web monitor and session, a browser that
   is offline keeps everything a second before the ten minutes and nothing at
@@ -4281,9 +4406,9 @@ The licences of the packages, the font and the icons are in
   connection is lost. Without any device, Chromium refuses at once,
   Firefox waits and the page gives the wait up when its connection is lost,
   and Playwright's WebKit has no passkeys and is offered none. **Not held:**
-  Firefox's and WebKit's own passkey support, and Safari; and that an added
-  passkey is announced, which the row asks for and
-  [#1400](https://github.com/jackgeek/climon2/issues/1400) builds.
+  Firefox's and WebKit's own passkey support, and Safari. That an added
+  passkey is announced is held where the page's own scenario adds one, in
+  the three browsers.
   `page/tests/passkey.test.ts`, `page/tests/passkeys.test.ts` and
   `page/tests/pairing.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/pairing.spec.ts` holds the Page layer
@@ -4584,7 +4709,7 @@ scenario say `supplement` there instead of a layer.
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WREV-01 (supplement, #1357): a lock that another program goes on holding is waited for with a limit; `c2 web revoke` and `c2 web edit` wait 5 seconds on their clock, once for both locks, change nothing under a lock they do not have, name it and fail; a lock let go in time is had; a turn of the web monitor tries 5 times more and then fails the change, with the file as it was | `a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing`, `the_locks_of_one_command_are_waited_for_5_seconds_in_all`, `a_lock_that_is_let_go_in_time_is_had` (`src/revoke.rs`), `a_lock_that_is_never_let_go_fails_the_command_and_renames_nobody` (`src/edit.rs`), `a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing` (`src/browsers.rs`, `src/passkeys.rs`), the tests of `src/lock.rs` |
-| WREV-03 Web: an unused pairing is there at 30 days less a second and ends at 30 days, with one record and one terminal line, and its good signature is refused from then on; a browser with a web view connected throughout stays paired at 30 and at 400 days; with `web.pairing_days = 1` the bound is a day, and it counts from the last use. That an expiry is told to the web views comes with #1400 | `wrev_03_an_unused_pairing_ends_at_30_days_and_a_connected_browsers_never`, `wrev_03_the_days_are_those_of_the_setting_and_count_from_the_last_use` (`climon2-e2e/tests/web_expiry.rs`) |
+| WREV-03 Web: an unused pairing is there at 30 days less a second and ends at 30 days, with one record and one terminal line, and its good signature is refused from then on; a browser with a web view connected throughout stays paired at 30 and at 400 days; with `web.pairing_days = 1` the bound is a day, and it counts from the last use. That an expiry is announced in the web views is WTOAST-03's, below | `wrev_03_an_unused_pairing_ends_at_30_days_and_a_connected_browsers_never`, `wrev_03_the_days_are_those_of_the_setting_and_count_from_the_last_use` (`climon2-e2e/tests/web_expiry.rs`) |
 | WREV-03 (supplement, #1358): the rule to the second, the ending of the unused and never of the connected, a date that leaps, the judging once a second, a pairing that cannot be removed, the sign-in that refuses an ended pairing the file still holds, and the record and line | `wrev_03_a_pairing_ends_when_it_was_not_used_for_its_days`, `the_pairings_that_end_go_from_the_file_and_no_other` (`src/browsers.rs`), `wrev_03_an_unused_pairing_ends_at_the_bound_and_a_connected_one_never`, `wrev_03_the_days_count_from_the_last_use`, `wrev_03_a_date_that_leaps_ends_no_pairing_in_use`, `the_pairings_are_judged_once_a_second`, `an_ended_pairing_that_cannot_be_removed_is_recorded_once_and_tried_again` (`src/uses.rs`), `wrev_03_an_ended_pairing_signs_in_no_more_though_the_file_holds_it` (`src/site.rs`), `wrev_03_an_expiry_is_one_record_and_one_line` (`src/records.rs`), `wrev_03_a_turn_ends_the_pairing_that_was_not_used_for_its_days` (`src/serve.rs`) |
 | WREV-04 Web: last used is saved when the browser connects, at the hour and not a second before, and when its last web view leaves, not when one of two does; it is in the file after a restart, and the browser signs in again. That a notification is no use comes with #1423 | `wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept` (`climon2-e2e/tests/web_expiry.rs`) |
 | WREV-04 (supplement, #1358): when a last use is saved and which time, the hour on the measuring clock, a save that fails, and the file's entry | `wrev_04_a_last_use_is_saved_on_connecting_and_once_an_hour`, `wrev_04_a_last_use_is_saved_when_the_last_web_view_has_left`, `the_hour_is_measured_and_the_date_is_saved`, `a_last_use_that_cannot_be_saved_is_recorded_and_tried_again` (`src/uses.rs`), `a_last_use_is_saved_for_the_pairings_named_and_no_other`, `a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock`, `an_entry_with_no_last_use_counts_from_its_pairing` (`src/browsers.rs`), `wrev_04_a_turn_saves_the_last_use_of_a_browser_that_connects_and_that_leaves` (`src/serve.rs`) |
@@ -4612,8 +4737,11 @@ scenario say `supplement` there instead of a layer.
 | WSIGN-11 Web, the two minutes, on the moved clock: a challenge that returns at 120,000 ms pairs its browser, and one that returns at 120,001 ms is refused as anything else is | `wsign_11_a_challenge_is_good_for_two_minutes_and_not_a_millisecond_more` (`climon2-e2e/tests/web_passkey_pairing.rs`) |
 | WSIGN-11 Web, the other bounds: a challenge returned for another browser's key, at another listed address, with a passkey of another address, without user verification, with a passkey that was never listed or was removed while it was out, or after a restart pairs nobody, and every refusal is the same answer in every byte | `wsign_11_every_refusal_is_the_same_answer_and_pairs_nobody` (`climon2-e2e/tests/web_passkey_pairing.rs`) |
 | WSIGN-11 (supplement, #1362), in the crate: the challenge's bytes against a known answer, each of its four bounds, and each check of what a browser returns for a passkey that was used; every refusal as one answer over all its reasons; the passkey removed while a challenge is out; the challenge returned twice | `wsign_11_a_challenge_is_good_for_2_minutes_to_the_millisecond`, `wsign_11_a_challenge_is_for_the_key_that_asked_at_the_address_asked`, `wsign_11_a_challenge_is_recognised_by_the_run_that_gave_it_alone` (`src/passkeys/challenge.rs`), `wsign_11_a_passkey_counts_only_when_its_device_verified_the_user` (`src/passkeys/asserted.rs`), `wsign_11_a_listed_passkey_pairs_the_browser_that_asked`, `wsign_11_a_challenge_pairs_at_2_minutes_and_not_a_millisecond_later`, `wsign_11_a_challenge_admits_only_the_key_that_asked`, `wsign_11_a_challenge_is_good_at_the_address_it_was_asked_at`, `wsign_11_a_challenge_is_good_until_a_restart`, `wsign_11_every_refusal_is_the_same_answer`, `wsign_11_a_passkey_removed_while_a_challenge_is_out_pairs_nothing`, `wsign_11_a_challenge_returned_twice_changes_nothing` (`src/site/passkey.rs`) |
-| WSIGN-10 (supplement, #1361), the packaged program and browser stand-ins: a web view is given a challenge; the passkey of a device that did not verify its user is refused and nothing is kept; the passkey of a device that did is added, and the home holds its public part alone in an owner-only file; a challenge adds one passkey and no second; every browser that begins one afterwards is told its credential ID; a passkey made at another address is refused; a connection that did not sign in begins nothing and a request that names a browser closes its socket; one record names the passkey and who added it | `wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user` (`climon2-e2e/tests/web_passkeys.rs`) |
-| WSIGN-10 (supplement, #1361), in the crate: each check of what a browser returns, and each refusal: the flags, the challenge, the address and the relying party, the client data, the attestation object, the credential ID and its sizes, the ES256 key and every other key; the challenge of a connection, its 2 minutes to the millisecond and its one use; the file; the record | `wsign_10_a_passkey_whose_device_verified_its_user_is_kept`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_refused`, `the_key_is_an_es256_key_and_no_other`, `the_attestation_object_attests_nothing_and_has_nothing_after_it`, `wsign_10_a_passkey_whose_device_verified_its_user_is_added`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_not_added`, `a_challenge_is_good_for_2_minutes`, `a_challenge_is_good_for_one_passkey_add`, `the_file_holds_the_public_part_of_each_passkey`, `an_added_passkey_is_one_record_that_holds_nothing_of_it` |
+| WSIGN-09 Web, on the test's clock: with two web views watching and the toast queue full, a browser is paired; each web view is told the pairing's announcement ahead of the queue, with the browser's name and browser ID, the address and the method; a web view that dismisses it takes it from no other, which is shown it when it is seen again, however long it was hidden, and then for three seconds to the millisecond; the interrupted toast is back for all of its own; one terminal line and one record say the same; a web view that connects later is shown nothing of it | `wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue` (`climon2-e2e/tests/web_announced.rs`) |
+| WSIGN-09 (supplement, #1400), a pairing started in a web view: the web view that approved it is told its announcement | `wsign_04_a_paired_web_view_pairs_another_browser` (`climon2-e2e/tests/web_pair_from_view.rs`) |
+| WSIGN-09 (supplement, #1400), in the crate: the words of a pairing, with a code and with a passkey; a name stays inside its quotes; an announcement is for every web view that there is and is kept for none | `wsign_09_a_pairing_names_the_browser_the_address_and_the_method`, `wsign_09_a_name_cannot_pass_for_the_words_around_it` (`src/access.rs`), `wsign_09_an_announcement_is_for_every_web_view_there_is_and_is_not_kept` (`src/library/toasts.rs`) |
+| WSIGN-10 (supplement, #1361), the packaged program and browser stand-ins: a web view is given a challenge; the passkey of a device that did not verify its user is refused and nothing is kept; the passkey of a device that did is added, and the home holds its public part alone in an owner-only file; a challenge adds one passkey and no second; every browser that begins one afterwards is told its credential ID; a passkey made at another address is refused; a connection that did not sign in begins nothing and a request that names a browser closes its socket; one record names the passkey and who added it, and the web view is told its announcement | `wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user` (`climon2-e2e/tests/web_passkeys.rs`) |
+| WSIGN-10 (supplement, #1361), in the crate: each check of what a browser returns, and each refusal: the flags, the challenge, the address and the relying party, the client data, the attestation object, the credential ID and its sizes, the ES256 key and every other key; the challenge of a connection, its 2 minutes to the millisecond and its one use; the file; the record | `wsign_10_a_passkey_whose_device_verified_its_user_is_kept`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_refused`, `the_key_is_an_es256_key_and_no_other`, `the_attestation_object_attests_nothing_and_has_nothing_after_it`, `wsign_10_a_passkey_whose_device_verified_its_user_is_added`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_not_added`, `a_challenge_is_good_for_2_minutes`, `a_challenge_is_good_for_one_passkey_add`, `the_file_holds_the_public_part_of_each_passkey`, `wsign_10_an_added_passkey_is_one_change_and_no_record_holds_anything_of_it` |
 | WCMD-03 Web, with one public address: the command uses it and asks nothing; it draws a QR code of 37 columns and 19 rows for a link of 38 bytes, black on white, with its three finder patterns, and the typed code beside its middle row; in a terminal a row too short it shows the typed code alone and says what the QR code needs; Ctrl+C, with the code out and with a browser waiting, exits 130 with the terminal as it was, the pairing cancelled and the code refused; `c2 web` itself draws no QR code and no record holds the code | `wcmd_03_pair_draws_a_qr_code_for_the_one_public_address` (`climon2-e2e/tests/web_pair_address.rs`) |
 | WCMD-03 Web, with several public addresses: the command lists them and asks for a number; a line typed before the question and an answer that is no number of the list choose nothing; the number of an address starts the pairing for it; in a terminal too small for the dialog no key approves, and enlarged it shows the dialog; Ctrl+C at the question exits 130 and input that ends there 125, and neither starts a pairing | `wcmd_03_pair_asks_which_of_several_public_addresses` (`climon2-e2e/tests/web_pair_address.rs`) |
 | WCMD-03 Web, `--address`: by its long or its short form it names the address and nothing is asked; an address the web monitor does not serve exits 125 with the addresses it does serve, and one that is no public address is a usage error; neither starts a pairing | `wcmd_03_address_skips_the_question` (`climon2-e2e/tests/web_pair_address.rs`) |
@@ -4644,6 +4772,11 @@ scenario say `supplement` there instead of a layer.
 | WTOAST-01 (supplement, #1399): the `toast` message of each kind; a web view has its newest alone and is told it once, and its end once; what a web view did with a toast reaches the library | `wtoast_01_news_names_its_session_and_the_machine_that_is_remembered` (`src/library/toasts.rs`), `wtoast_01_a_web_view_has_its_newest_toast_alone` (`src/showing/toasts.rs`), `wtoast_01_a_toast_is_told_once_and_so_is_its_end` (`src/telling.rs`), `wtoast_01_what_a_web_view_did_with_a_toast_reaches_the_library` (`src/views/toasts.rs`) |
 | WTOAST-02 Web, on the test's clock: a toast is there until three seconds after a web view first shows it in full, and not a millisecond longer; a web view with no room delays nobody; a hidden one is told of none, and once it is seen again of the one that still shows, with the time that has left; one that connects while a toast shows is told of none | `wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delays_nobody` (`climon2-e2e/tests/web_toasts.rs`) |
 | WTOAST-02 (supplement, #1399): the three seconds on the web monitor's clock; a toast that waits for a web view with room; only the toast that shows is heard of; a hidden web view, and one that is back | `wtoast_02_a_web_view_is_told_the_toast_it_is_to_show_while_it_is_seen`, `wtoast_02_the_library_hears_only_of_the_toast_that_shows`, `wtoast_02_a_page_that_is_back_is_there_again_for_toasts`, `wtoast_02_a_toast_has_three_seconds_from_its_first_full_display`, `wtoast_02_a_toast_waits_for_a_web_view_that_has_room`, `wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen` (`src/library/toasts.rs`), `wtoast_02_the_librarys_thread_has_the_web_monitors_time` (`src/showing/toasts.rs`) |
+| WTOAST-03 Web, on the test's clock: with the queue full, a revocation from a web view, an added passkey, a removed one and the expiry of an unused pairing each interrupt the toast that shows, in every web view that stays; each names what changed and the paired browser that did it; a second announcement waits behind the first; the revoked browser is closed and told nothing of it; each time the interrupted toast is back for its full three seconds and keeps its turn; each is one record and one line. The bell is not rung by any web view yet, so that it rings no second time is held in the monitor library alone | `wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_returns_in_full` (`climon2-e2e/tests/web_announced.rs`) |
+| WTOAST-03 Web, from the serving machine: a browser and a passkey that `c2 web revoke` removes are each announced as revoked on this machine in the web view that stays, with one line and one record; `c2 web revoke --all` is one line and one record that say how many went, and every web view is closed | `wtoast_03_what_the_serving_machine_revokes_is_announced_as_done_there` (`climon2-e2e/tests/web_announced.rs`), `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`), `wcmd_06_a_c2_of_another_version_revokes_and_stops_nothing` (`climon2-e2e/tests/web_revoke_all.rs`) |
+| WTOAST-03 Web, a web view that answers for no toast, on the test's clock: of two web views one says nothing of the announcement it is told; a second and a third announcement each show in the other the moment the one before is over there, with nothing else going on; the silent one is told of no other toast, and a request of its own gives it nothing back; once it says that it shows its toast, that one is over for it and it is shown the two it was never told of | `wtoast_03_a_web_view_that_says_nothing_delays_no_announcement_for_another` (`climon2-e2e/tests/web_announced.rs`) |
+| WTOAST-03 (supplement, #1400), in the crate, a web view that answers for no toast. Against the monitor library itself: three announcements with one web view silent; no spot and a report that win no time back, within one announcement and for the next; a late answer, after which the web view is shown what it was not told of, and a late answer of no spot, which brings that toast back no more. Against a library the test plays: the three seconds in all to the millisecond, the time hidden or with no spot that does not count, another toast and a report that give no time back, the one time the library hears of it, the answer that gives room again, and the three seconds anew once a toast is over, shown or dismissed | `wtoast_03_a_web_view_that_says_nothing_keeps_an_announcement_from_no_other`, `wtoast_03_no_spot_and_a_report_give_a_web_view_no_time_back`, `wtoast_03_a_web_view_that_answers_late_takes_part_again`, `wtoast_03_a_toast_waits_three_seconds_in_all_for_a_web_view`, `wtoast_03_a_web_view_that_dismissed_a_toast_has_its_time_again` (`src/library/toasts.rs`) |
+| WTOAST-03 (supplement, #1400), in the crate: the words of each change and who made it; what went from the files; everybody at once; a file that cannot be read; a change is said once; a renamed browser; one record and one line for each; at most 64 wait for the web views, and one more is a line, a record and a warning; an announcement interrupts and is dismissed for one web view alone; what a web view revokes, removes and adds is noted | `wtoast_03_each_change_a_web_monitor_makes_is_said_with_who_made_it`, `wtoast_03_what_went_from_the_files_was_revoked_on_the_serving_machine`, `wtoast_03_everybody_revoked_at_once_is_one_change`, `a_file_that_cannot_be_read_revokes_nobody`, `what_the_web_monitor_did_itself_is_said_once`, `a_renamed_browser_is_said_by_the_name_it_had_last` (`src/access.rs`), `wtoast_03_each_change_to_who_can_get_in_is_one_record_and_one_line` (`src/records.rs`), `wtoast_03_the_announcements_wait_in_order_up_to_a_bound` (`src/showing/toasts.rs`), `wtoast_03_a_change_that_cannot_wait_for_the_web_views_is_printed_and_recorded`, `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers`, `wrev_03_a_turn_ends_the_pairing_that_was_not_used_for_its_days` (`src/serve.rs`), `wtoast_03_an_announcement_interrupts_and_no_web_view_dismisses_it_for_another` (`src/library/toasts.rs`), `wtoast_03_a_removed_passkey_is_one_change_to_who_can_get_in`, `wsign_10_an_added_passkey_is_one_change_and_no_record_holds_anything_of_it` (`src/views/passkeys.rs`), `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003` (`src/views/revoking.rs`) |
 | WPUSH-01 Web: with two browsers paired and signed in and a session needing attention, the stand-in receives nothing and the home has no notification key and no subscription; the first request for the key makes it, owner-only; turning notifications on sends that browser one test notification, signed with that key, and events follow to it alone; nothing a connection sends before it signed in and nothing another browser's web view sends turns them on; with the setting off `setup` offers nothing, every request is refused and an event sends nothing. On a test build alone | `wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_itself` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-01 (supplement, #1419): the key made on first use; one subscription for each browser, written before it counts; what is no subscription; a browser's own subscription alone; where nothing is offered; the test notification; only a browser that is paired now | `wpush_01_the_key_is_made_when_a_browser_first_asks_for_it`, `wpush_01_turning_on_keeps_one_subscription_for_the_browser_and_tests_it`, `wpush_01_what_is_no_subscription_is_not_kept_and_makes_no_key`, `wpush_01_turning_off_removes_the_browsers_own_subscription_alone` (`src/push/subscribers.rs`), `wpush_01_nothing_is_sent_and_no_key_is_made_until_a_browser_turns_them_on`, `wpush_01_nothing_is_offered_made_or_sent_with_damaged_files`, `wpush_01_with_the_setting_off_nothing_is_read_offered_or_sent` (`src/push.rs`), `wpush_01_the_browser_that_turned_them_on_gets_one_test_notification`, `thr_18_only_a_browser_that_is_paired_now_is_sent_a_notification` (`src/push/outbox.rs`), `wpush_01_the_test_notification_says_that_notifications_are_on` (`src/push/text.rs`), `wpush_01_setup_says_whether_notifications_are_offered` (`src/setup.rs`), `wpush_01_a_browser_turns_its_own_notifications_on_and_gets_one_test`, `wpush_01_where_they_are_not_offered_setup_says_so_and_every_request_is_refused`, `wpush_01_what_is_no_subscription_is_refused_and_nothing_is_kept` (`src/views/notifications.rs`) |
 | WPUSH-02 Web: a named, an unnamed and a remote session need attention and end in success or failure, with a long title and a character that changes the direction of text, for a browser that shows names and one that hides them; the stand-in opens each notification with its subscription's keys alone, all are 2,048 bytes, the text is the label and status, cleaned and cut, or the fixed words, nothing outside the sealed part differs between sessions, and each asks for one hour. On a test build alone | `wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size` (`climon2-e2e/tests/web_notifications.rs`) |

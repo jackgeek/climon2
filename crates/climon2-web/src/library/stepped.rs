@@ -300,6 +300,10 @@ impl Sessions for Stepped {
         Shape::of(&session).stands(reference(session.id), authority)
     }
 
+    fn now(&self) -> Duration {
+        self.now.duration_since(clock::epoch())
+    }
+
     fn toast(&mut self, holder: HolderId) -> Option<u64> {
         self.shows(holder)
     }
@@ -314,6 +318,10 @@ impl Sessions for Stepped {
 
     fn notice(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
         self.notes(holder, text, views);
+    }
+
+    fn announce(&mut self, holders: &[HolderId], text: String, views: &Viewers<HolderId>) {
+        self.announces(holders, text, views);
     }
 
     fn snapshot(&self, holder: HolderId, limit: usize) -> Result<Snapshot, Refusal> {

@@ -3,6 +3,7 @@
 //! until it is told to stop. Nothing in it waits on one connection, so no
 //! visitor and no command holds up another or the stop.
 use crate::{
+    access::Access,
     board::Board,
     browsers::{self, Life, Paired},
     clock::{Clock, Now},
@@ -13,7 +14,7 @@ use crate::{
     policy::Violations,
     preferences::Preferences,
     push::Subscribers,
-    records::Records,
+    records::{self, Records},
     request::Addresses,
     setup::Setup,
     site::Site,
@@ -98,6 +99,8 @@ struct Hall<'a> {
     preferences: &'a mut Preferences,
     /// The paired browsers, for what revokes one.
     revoking: Revoking,
+    /// Who can get in, and each change to it that is still to be said.
+    access: Access,
     /// When each paired browser that is connected was last used.
     uses: Uses,
     /// The list of paired browsers and passkeys, as the web views are
@@ -113,6 +116,7 @@ impl<'a> Hall<'a> {
     /// The hall behind `doors`, with nobody in it yet.
     fn behind(doors: Doors<'a>) -> io::Result<Self> {
         let addresses = Addresses::new(port(doors.listeners)?, doors.addresses);
+        let passkeys = Passkeys::of(doors.folder, randomness::fill);
         Ok(Self {
             listeners: doors.listeners,
             control: doors.control,
@@ -124,7 +128,8 @@ impl<'a> Hall<'a> {
             visitors: Visitors::of(addresses.clone()),
             views: Views::default(),
             site: Site::new(doors.folder, addresses, randomness::fill, doors.life),
-            passkeys: Passkeys::of(doors.folder, randomness::fill),
+            access: Access::knowing(browsers::read(doors.folder), passkeys.all()),
+            passkeys,
             board: doors.board,
             setup: doors.setup,
             preferences: doors.preferences,
@@ -271,6 +276,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         revoking: &mut hall.revoking,
         notifications: hall.notifications,
         passkeys: &hall.passkeys,
+        access: &mut hall.access,
         browsers: hall.listing.message(),
         violations: &mut hall.violations,
     };
@@ -289,9 +295,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     hall.views.withdrawn(site.addresses(), now.monotonic);
     site.attended(hall.views.places(), now);
     hall.uses.turn(hall.views.paired(), now);
-    for ended in hall.uses.expired(now) {
-        records.expired(now, &ended);
-    }
+    hall.access.expired(&hall.uses.expired(now));
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
         let visitors = &mut hall.visitors;
@@ -299,20 +303,48 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     }
     for event in hall.control.turn(commanding, site, page::BUILD, now) {
         records.pairing(now, &event);
+        hall.access.pairing(&event);
     }
-    let (views, revoking) = (&mut hall.views, &hall.revoking);
-    let notifications = &mut *hall.notifications;
-    hall.control.reread(|| {
-        let paired = revoking.paired();
-        views.keep(&paired, now.monotonic, site);
-        views.named(&paired);
-        notifications.read_again();
-    });
-    records.visitors(now, site.refused());
+    read_again(hall, now);
+    records.visitors(now, hall.site.refused());
     records.violations(now, &mut hall.violations);
+    announced(hall, now, records);
     listed(hall, now);
     told_status(hall, now);
     Ok(())
+}
+
+/// For a command that asked for it, reads the files of paired browsers
+/// and passkeys again, at `now`, before that command is answered: the web
+/// views of every pairing that is gone from the file are closed, every
+/// other takes the name its browser has there, and whoever went is a
+/// change to who can get in, made on the serving machine
+/// ([`crate::access`]).
+fn read_again(hall: &mut Hall<'_>, now: Now) {
+    let (views, site, access) = (&mut hall.views, &mut hall.site, &mut hall.access);
+    let (folder, passkeys) = (hall.folder, &hall.passkeys);
+    let notifications = &mut *hall.notifications;
+    hall.control.reread(|| {
+        let stored = browsers::read(folder);
+        let paired = stored.as_ref().ok().cloned().unwrap_or_default();
+        views.keep(&paired, now.monotonic, site);
+        views.named(&paired);
+        notifications.read_again();
+        access.read_again(stored, passkeys.all());
+    });
+}
+
+/// The end of a turn at `now`: each change to who can get in that the
+/// turn made or found is one record and one line, and an announcement
+/// for the web views that are connected (P9, D18). One that cannot be
+/// left for them, because too many wait, is recorded as not announced.
+fn announced(hall: &mut Hall<'_>, now: Now, records: &mut Records) {
+    for change in hall.access.changes() {
+        records.changed(now, &change);
+        if !hall.board.lines().announces(change.announced()) {
+            records::not_announced();
+        }
+    }
 }
 
 /// The end of a turn at `now`: answers each command that asked how the web
@@ -1214,8 +1246,15 @@ pub(crate) mod tests {
         let (listeners, mut place) = ([listener], Place::new());
         let folder = place.folder.path().to_owned();
         let (kept, gone) = (paired_at(HERE, "Kept"), paired_at("http://gone", "Gone"));
-        browsers::add(&folder, &kept.browser, START.wall).unwrap();
+        for paired in [&kept, &gone] {
+            browsers::add(&folder, &paired.browser, START.wall).unwrap();
+        }
         let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        // The pairing goes from the file, as a command's does.
+        std::fs::remove_file(folder.join("browsers.json")).unwrap();
+        browsers::add(&folder, &kept.browser, START.wall).unwrap();
+        turn_of(&mut hall);
+        assert_eq!(hall.board.lines().announced(), [""; 0], "nobody asked yet");
         let mut browsers = Vec::new();
         for browser in [kept, gone] {
             let (end, stream) = connected();
@@ -1251,6 +1290,13 @@ pub(crate) mod tests {
         browsers[0].set_nonblocking(true).unwrap();
         assert_eq!(taken(&browsers[0]), b"", "its pairing is there");
         assert_eq!(hall.views.len(), 2);
+        // WTOAST-03 (D18): it is announced as revoked on the serving
+        // machine, once.
+        let id = paired_at(HERE, "Kept").id();
+        let revoked = format!("Revoked \"Gone\" ({id}) at http://gone, on this machine");
+        assert_eq!(hall.board.lines().announced(), [revoked]);
+        turn_of(&mut hall);
+        assert_eq!(hall.board.lines().announced(), [""; 0]);
     }
 
     /// The pongs that answer pings of one byte each, `0..count`.
@@ -1767,10 +1813,18 @@ pub(crate) mod tests {
             let _end = signed_in(&mut hall, &laptop, at(bound - SECOND));
             recorded_turn_at(&mut hall, at(bound - SECOND), &mut records);
             assert_eq!(browsers::read(&folder).unwrap().len(), 2);
+            assert_eq!(hall.board.lines().announced(), [""; 0]);
             recorded_turn_at(&mut hall, at(bound), &mut records);
             let kept = browsers::read(&folder).unwrap();
             assert_eq!(kept.len(), 1);
             assert!(kept[0].is(&laptop));
+            // WTOAST-03 (D18): the web views are to announce it, in the
+            // words of the line.
+            let announced = format!(
+                "Pairing expired: \"Phone\" ({}) at {HERE} was not used",
+                phone.id()
+            );
+            assert_eq!(hall.board.lines().announced(), [announced]);
             recorded_turn_at(&mut hall, at(bound + SECOND), &mut records);
             assert_eq!(browsers::read(&folder).unwrap().len(), 1);
             // The laptop's web view never said hello, and is let go by the next
@@ -1787,6 +1841,46 @@ pub(crate) mod tests {
                  used\n"
             );
             assert_eq!(printed.text().replace('|', ""), said);
+        }
+
+        /// WTOAST-03: when as many announcements wait for the web views as
+        /// may, a change is still one line, and that it was not announced
+        /// is one warning in the log. A change that was left for them is
+        /// no warning.
+        #[test]
+        fn wtoast_03_a_change_that_cannot_wait_for_the_web_views_is_printed_and_recorded() {
+            use crate::log::tests::{Held, logged};
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            place.life = Life::days(2);
+            let folder = place.folder().to_owned();
+            let pairings = [
+                paired_at(HERE, "Phone"),
+                paired_at("http://there", "Laptop"),
+                paired_at("http://elsewhere", "Tablet"),
+            ];
+            for paired in &pairings {
+                browsers::add(&folder, &paired.browser, THEN).unwrap();
+            }
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            for waiting in 0..62 {
+                assert!(hall.board.lines().announces(format!("Waiting {waiting}")));
+            }
+            let printed = Printed::default();
+            let held = Held::with_room(usize::MAX);
+            logged(&held, |_| {
+                let mut records = printing(at(Duration::ZERO), printed.lines(|_| 0));
+                recorded_turn_at(&mut hall, at(SECOND * 2 * 86_400), &mut records);
+            });
+            let announced = hall.board.lines().announced();
+            assert_eq!(announced.len(), 64);
+            assert!(announced[62].starts_with("Pairing expired: \"Phone\""));
+            assert!(announced[63].starts_with("Pairing expired: \"Laptop\""));
+            assert_eq!(printed.text().matches("pairing expired: ").count(), 3);
+            let log = held.text();
+            let lost = "a change to who can get in was not announced in the web views";
+            assert_eq!(log.matches(lost).count(), 1, "{log}");
+            assert_eq!(log.matches("pairing expired").count(), 3, "{log}");
         }
 
         /// WREV-03 (P13), evidence for THR-02: a pairing whose bound passed

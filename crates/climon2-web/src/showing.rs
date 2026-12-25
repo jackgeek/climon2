@@ -351,6 +351,9 @@ struct Slots {
     restarting: bool,
     /// What the web monitor's clock read last (`toasts`).
     now: Duration,
+    /// The announcements that the library's thread has not taken yet
+    /// (`toasts`).
+    announced: Vec<String>,
 }
 
 /// Where the loop and the library's thread leave each other what the web

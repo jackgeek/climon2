@@ -577,3 +577,27 @@ pub fn closed(page: &mut Page) -> u16 {
         }
     }
 }
+
+/// The web monitor's library has attended to every web view twice more, and
+/// `page` has read all that it was told until then: asking for a session
+/// that is not listed is answered by the library, after all that it did
+/// before. `ids` is the number of the page's last request.
+///
+/// # Panics
+///
+/// When the request is answered otherwise.
+pub fn settled(page: &mut Page, ids: &mut u64) {
+    let gone = json!({ "code": "gone", "text": null });
+    for _ in 0..2 {
+        *ids += 1;
+        assert_eq!(page.selects(*ids, "0000"), gone);
+    }
+    page.caught_up();
+}
+
+/// The session titled `title` asks for attention, and `page` hears of it.
+pub fn raises(package: &Package, page: &mut Page, title: &str, session: &str) {
+    page.lists(session, "title", &json!(title));
+    super::remote::report_state(package, title, "idle");
+    page.lists(session, "state", &json!("needs_attention"));
+}

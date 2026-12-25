@@ -36,7 +36,7 @@ use support::{
     Package,
     library::archive,
     scripted,
-    web::{listing, pair, pair_at, stopped_clock, stopped_clock_logging},
+    web::{announced, listing, pair, pair_at, stopped_clock, stopped_clock_logging},
 };
 
 /// The most connections that have not signed in (M30).
@@ -197,6 +197,12 @@ fn wlim_04_visitors_that_never_finish_refuse_no_paired_browser() {
     // the page loads, a new browser is paired, and both connect.
     let mut held = unfinished(&phone);
     let tablet = pair(&package, &web, "Tablet");
+    let paired = format!(
+        "Paired \"Tablet\" ({}) at {}, with a pairing code",
+        tablet.browser_id(),
+        tablet.origin()
+    );
+    announced(&mut view, &paired);
     let mut second = phone.view();
     greeted(&mut second);
     let mut third = tablet.view();

@@ -14,10 +14,22 @@
 //!   or that said it has no clear spot, has no room until it reports
 //!   itself again, and keeps the toast from no other. Without any that has
 //!   room a toast waits, however long that is.
+//! - A toast waits [`ANSWER_MOST`] in all for a web view that is to show
+//!   it and says nothing of it. Then that web view has passed it up, as
+//!   if it had dismissed it, and has no room until it says what it did
+//!   with the toast it was told of last. So no web view keeps a toast, or
+//!   the ones after it, from the others by what it leaves unsaid: each
+//!   time it has its time again a toast is over for it.
 //! - A web view that shows a toast has it in the way of its session: the
 //!   session is not viewed meanwhile.
 //! - A web view that is away is no view of the queue's (`grace`): it is
 //!   shown nothing that was raised before it was back.
+//! - An announcement is the web monitor's own toast, of a change to who
+//!   can get in ([`crate::access`]). It is for every web view that there
+//!   is when it is raised. The library shows it ahead of every other
+//!   toast and of a full queue, and keeps it until each of those web
+//!   views has shown it, whoever dismisses it meanwhile. Its words are
+//!   the web monitor's; a name in them is in quotes that it cannot end.
 //!
 //! The machine a toast names is that of its session's row, as this web
 //! monitor remembers the relay. It is never taken from a toast's text. A
@@ -51,6 +63,12 @@ pub(super) const TIMINGS: Timings = Timings {
     fade: Duration::ZERO,
 };
 
+/// How long a toast waits, in all, for a web view that is to show it and
+/// says nothing of it, on the web monitor's clock. It is the time a toast
+/// shows: a web view that says nothing keeps no other waiting any longer
+/// than one that shows the toast does.
+pub(super) const ANSWER_MOST: Duration = Duration::from_secs(3);
+
 /// The toast as one web view has it.
 #[derive(Debug, Default)]
 pub(super) struct Toasting {
@@ -62,29 +80,83 @@ pub(super) struct Toasting {
     /// It has no clear spot, and reported nothing of itself since it said
     /// so.
     blocked: bool,
+    /// Since when, on the web monitor's clock, it is to show a toast and
+    /// has not said that it does.
+    owes: Option<Duration>,
+    /// For how long it was so before that, since a toast was last over
+    /// for it.
+    waited: Duration,
+    /// It passed a toast up by saying nothing: it has no room until it
+    /// says what it did with the toast it was told of last.
+    silent: bool,
 }
 
 impl Toasting {
-    /// Its web view reported itself, so it may have a clear spot again.
+    /// Its web view reported itself, so it may have a clear spot again. A
+    /// report is no answer to a toast, and gives it no time back.
     pub(super) fn reported(&mut self) {
         self.blocked = false;
     }
 
-    /// Its web view did `how` with the toast.
-    fn does(&mut self, how: How) {
+    /// Its web view did `how` at `now` with the toast it is to show. Only
+    /// a toast that is over for it gives it its time again: one that it
+    /// dismissed here, and one that it shows once that is told another.
+    fn does(&mut self, how: How, now: Duration) {
         self.shown = how == How::Shown;
         self.blocked = how == How::Blocked;
+        self.owing(false, now);
+        if how == How::Dismissed {
+            self.waited = Duration::ZERO;
+        }
     }
 
-    /// Its web view is to show the toast with the number `toast` now, or
-    /// none. Whether it is still to be told so.
+    /// Its web view said what it did with the toast `toast`. When that is
+    /// the one it was told of last, one that was silent is so no more.
+    fn answers(&mut self, toast: u64) {
+        self.silent &= self.told != Some(toast);
+    }
+
+    /// Its web view is to show the toast with the number `toast`, or
+    /// none. Whether it is still to be told so. A toast that it showed is
+    /// over for it by then.
     fn tells(&mut self, toast: Option<u64>) -> bool {
         let new = self.told != toast;
         if new {
-            self.told = toast;
-            self.shown = false;
+            if self.shown {
+                self.waited = Duration::ZERO;
+            }
+            (self.told, self.shown) = (toast, false);
         }
         new
+    }
+
+    /// Whether its web view is, at `now`, `offered` a toast of which it
+    /// has said neither that it shows it nor that it has no spot for it:
+    /// the time it is counts.
+    fn owing(&mut self, offered: bool, now: Duration) {
+        if offered && !(self.shown || self.blocked || self.silent) {
+            self.owes.get_or_insert(now);
+        } else {
+            self.waited = self.unanswered(now);
+            self.owes = None;
+        }
+    }
+
+    /// For how long, at `now`, it was to show a toast and said nothing.
+    fn unanswered(&self, now: Duration) -> Duration {
+        let owed = self.owes.map(|since| now.saturating_sub(since));
+        self.waited + owed.unwrap_or_default()
+    }
+
+    /// Whether the toast it is to show has, at `now`, waited for it as
+    /// long as one may: it passes that one up, has its time again for
+    /// the next, and is silent from now on.
+    fn passes_up(&mut self, now: Duration) -> bool {
+        let passes = self.owes.is_some() && self.unanswered(now) >= ANSWER_MOST;
+        if passes {
+            (self.owes, self.waited, self.silent) = (None, Duration::ZERO, true);
+        }
+        passes
     }
 }
 
@@ -96,7 +168,7 @@ impl<H> Viewer<H> {
 
     /// Whether it may show the next toast.
     pub(super) fn has_room(&self) -> bool {
-        self.visible() && !self.toast.blocked
+        self.visible() && !self.toast.blocked && !self.toast.silent
     }
 }
 
@@ -118,7 +190,8 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// The web view `view`, the library's `holder`, did `toasted`. Nothing
-    /// comes of it for a toast that is not the one it is to show now.
+    /// comes of it for a toast that is not the one it is to show now, but
+    /// that a web view which was silent has answered.
     fn toasted<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -127,27 +200,62 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
     ) {
         let Toasted { toast, how } = toasted;
-        if sessions.toast(holder) != Some(toast) {
+        let Some(viewer) = self.views.get_mut(&view) else {
             return;
+        };
+        viewer.toast.answers(toast);
+        if sessions.toast(holder) == Some(toast) {
+            viewer.toast.does(how, sessions.now());
+            sessions.toasted(holder, how, self);
         }
-        let viewer = self.views.get_mut(&view);
-        viewer.into_iter().for_each(|viewer| viewer.toast.does(how));
-        sessions.toasted(holder, how, self);
+    }
+
+    /// Has every web view that there is now say each announcement that
+    /// the loop left on `exchange`, in the order they were left. With no
+    /// web view they are dropped: none is kept for one that comes later.
+    pub(super) fn announces<S: Sessions<Holder = H>>(
+        &mut self,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        let holders: Vec<H> = self.views.values().map(|viewer| viewer.holder).collect();
+        for text in exchange.announced() {
+            if !holders.is_empty() {
+                sessions.announce(&holders, text, self);
+            }
+        }
+    }
+
+    /// A toast that waited [`ANSWER_MOST`] in all for a web view that
+    /// said nothing of it is over for that one, as if it had dismissed
+    /// it, and keeps no other waiting. The web view has no room from now
+    /// on, and is told nothing more of toasts, until it says what it did
+    /// with the one it was told of last.
+    pub(super) fn gives_up<S: Sessions<Holder = H>>(&mut self, sessions: &mut S) {
+        let now = sessions.now();
+        let passes = |viewer: &mut Viewer<H>| viewer.toast.passes_up(now).then_some(viewer.holder);
+        let passed: Vec<H> = self.views.values_mut().filter_map(passes).collect();
+        for holder in passed {
+            sessions.toasted(holder, How::Dismissed, self);
+        }
     }
 
     /// Leaves for each web view the toast that it is to show now, when it
     /// is another than it was told last: none for one that cannot be seen.
+    /// One that is silent is left with the toast it has yet to answer.
     pub(super) fn tells_toasts<S: Sessions<Holder = H>>(
         &mut self,
         sessions: &mut S,
         exchange: &Exchange,
     ) {
+        let now = sessions.now();
         for (view, viewer) in &mut self.views {
             let toast = sessions.toast(viewer.holder).filter(|_| viewer.visible());
-            if viewer.toast.tells(toast) {
+            if !viewer.toast.silent && viewer.toast.tells(toast) {
                 let message = toast.map(|_| sessions.toast_message(viewer.holder));
                 exchange.toast(*view, message.unwrap_or_else(|| NO_TOAST.to_owned()));
             }
+            viewer.toast.owing(toast.is_some(), now);
         }
     }
 }
@@ -217,6 +325,23 @@ impl Stepped {
     /// `holder`'s web view, and no other, is to say `text` in a toast.
     pub(super) fn notes(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
         let events = self.acts(holder, toasting(Does::Notice(Kind::Notice, text)), views);
+        self.hears(events);
+    }
+
+    /// The web views of `holders` are each to say `text` in an
+    /// announcement: the library has it interrupt any other toast, and
+    /// keeps it until each of them that is still there has shown it.
+    pub(super) fn announces(
+        &mut self,
+        holders: &[HolderId],
+        text: String,
+        views: &Viewers<HolderId>,
+    ) {
+        let Some(first) = holders.first() else {
+            return;
+        };
+        let announce = toasting(Does::Announce(holders.to_vec(), text));
+        let events = self.acts(*first, announce, views);
         self.hears(events);
     }
 }
@@ -317,7 +442,7 @@ mod tests {
     // and from the web view protocol's `toast`.
     use super::super::{
         stepped::tests::Stood,
-        viewers::tests::{SESSION, Shown},
+        viewers::tests::{BUDGET, Played, SESSION, Shown},
     };
     use super::*;
     use crate::showing::{Line, Presence, Report, Request, coming_tests::page, tests::VIEWED};
@@ -462,17 +587,349 @@ mod tests {
             "text": "first", "detail": null, "remaining_ms": 3_000,
         });
         assert_eq!(toast(&line), first);
-        stood.at(60_000);
+        stood.at(3_999);
         assert_eq!(toast(&line), first, "nobody has shown it yet");
         assert_eq!(other.toast(), "", "it is not for another web view");
         stood.does(&line, How::Shown);
-        stood.at(62_999);
+        stood.at(6_998);
         assert_eq!(toast(&line), first);
-        stood.at(63_000);
+        stood.at(6_999);
         assert_eq!(toast(&line)["id"], 2);
         assert_eq!(toast(&line)["text"], "second");
         stood.does(&line, How::Dismissed);
         assert_eq!(line.toast(), NO_TOAST);
+    }
+
+    /// WSIGN-09, D20: an announcement is for every web view that there is
+    /// when the library's thread takes it, one that cannot be seen among
+    /// them: the library keeps it until that one has room. One that is
+    /// away and holds no session is there no more. It is asked for once.
+    /// With no web view it is dropped, and one that comes later hears
+    /// nothing of it.
+    #[test]
+    fn wsign_09_an_announcement_is_for_every_web_view_there_is_and_is_not_kept() {
+        let mut shown = Shown::new();
+        let hidden = shown.exchange.line(HIDDEN);
+        let away = shown.exchange.line(VIEWED);
+        shown.turn();
+        away.lingers();
+        shown.turn();
+        shown.played.asked();
+        assert!(shown.exchange.announces("Paired".to_owned()));
+        assert!(shown.exchange.announces("Revoked".to_owned()));
+        shown.turn();
+        assert_eq!(
+            shown.played.asked(),
+            ["announce [1, 2] Paired", "announce [1, 2] Revoked"]
+        );
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0], "once");
+        drop(hidden);
+
+        let (mut played, exchange) = (Played::default(), Exchange::default());
+        let mut views = Viewers::new(BUDGET);
+        assert!(exchange.announces("Paired".to_owned()));
+        views.turn(&mut played, &exchange);
+        assert_eq!(played.asked(), [""; 0], "there is nobody to tell");
+        let _later = exchange.line(VIEWED);
+        views.turn(&mut played, &exchange);
+        let asked = played.asked();
+        assert_eq!(asked[0], "join 1");
+        assert!(!asked.iter().any(|asked| asked.starts_with("announce")));
+    }
+
+    /// WTOAST-03, WSIGN-09 (BH, D18), with the monitor library itself: an
+    /// announcement shows at once in every web view, ahead of a queue
+    /// that is full, and takes the place of the toast that shows. A web
+    /// view that dismisses it takes it from no other that has yet to show
+    /// it. Its three seconds begin when the first shows it, and the toast
+    /// it interrupted then comes back for all of its three seconds. A web
+    /// view that comes later is shown none of it.
+    #[test]
+    fn wtoast_03_an_announcement_interrupts_and_no_web_view_dismisses_it_for_another() {
+        let mut stood = Stood::new();
+        let (line, other) = (stood.exchange.line(VIEWED), stood.exchange.line(VIEWED));
+        for text in ["first", "second", "third"] {
+            line.ask(says(text));
+        }
+        stood.at(1_000);
+        stood.does(&line, How::Shown);
+        stood.at(2_000);
+        assert_eq!(toast(&line)["text"], "first");
+        assert_eq!(other.toast(), "");
+
+        assert!(stood.exchange.announces("Paired \"Phone\"".to_owned()));
+        stood.at(2_500);
+        let announced = json!({
+            "id": 2, "kind": "announcement", "state": null, "session": null, "machine": null,
+            "text": "Paired \"Phone\"", "detail": null, "remaining_ms": 3_000,
+        });
+        assert_eq!(
+            (toast(&line), toast(&other)),
+            (announced.clone(), announced)
+        );
+        // Dismissed where it was not even shown yet: it stays in the other.
+        stood.does(&line, How::Dismissed);
+        stood.at(5_000);
+        assert_eq!(toast(&other)["id"], 2, "it waits to be shown");
+        assert_ne!(toast(&line)["id"], 2);
+        let later = stood.exchange.line(VIEWED);
+        stood.does(&other, How::Shown);
+        stood.at(7_999);
+        assert_eq!(toast(&other)["text"], "Paired \"Phone\"");
+        assert_eq!(later.toast(), "", "it was raised before this one came");
+        stood.at(8_000);
+        assert_eq!(other.toast(), NO_TOAST);
+        // The toast that it interrupted has its whole time again.
+        let back = toast(&line);
+        assert_eq!(
+            (&back["text"], &back["remaining_ms"]),
+            (&json!("first"), &json!(3_000))
+        );
+        stood.does(&line, How::Shown);
+        stood.at(10_999);
+        assert_eq!(toast(&line)["text"], "first");
+        stood.at(11_000);
+        assert_eq!(toast(&line)["text"], "second");
+    }
+
+    /// WTOAST-03, evidence for THR-05, with the monitor library itself: a
+    /// web view that is told of an announcement and says nothing of it
+    /// keeps it, and the ones after it, from no other. The second
+    /// announcement shows in the other web view as soon as the first is
+    /// over there, and the third at once. Reporting itself gives the
+    /// silent one nothing back. The one it said nothing of is over for it.
+    /// Once it says what it did with that one, it is shown the others.
+    #[test]
+    fn wtoast_03_a_web_view_that_says_nothing_keeps_an_announcement_from_no_other() {
+        let mut stood = Stood::new();
+        let (line, silent) = (stood.exchange.line(VIEWED), stood.exchange.line(VIEWED));
+        stood.at(500);
+        assert!(stood.exchange.announces("Paired".to_owned()));
+        stood.at(1_000);
+        let told = toast(&silent);
+        assert_eq!((&toast(&line), &told["text"]), (&told, &json!("Paired")));
+        stood.does(&line, How::Shown);
+        assert!(stood.exchange.announces("Revoked".to_owned()));
+        stood.at(3_999);
+        assert_eq!(toast(&line)["text"], "Paired", "one at a time");
+        stood.at(4_000);
+        assert_eq!(toast(&line)["text"], "Revoked", "it waited for nobody");
+        assert_eq!(toast(&line)["remaining_ms"], 3_000);
+        // A report is no answer: the silent one has no room still.
+        silent.ask(Ask::Report(VIEWED));
+        stood.does(&line, How::Shown);
+        assert!(stood.exchange.announces("Expired".to_owned()));
+        stood.at(6_999);
+        assert_eq!(toast(&line)["text"], "Revoked");
+        stood.at(7_000);
+        assert_eq!(toast(&line)["text"], "Expired", "and no later one waits");
+        stood.does(&line, How::Shown);
+        stood.at(10_000);
+        assert_eq!(line.toast(), NO_TOAST);
+        assert_eq!(toast(&silent), told, "it is told nothing more meanwhile");
+
+        // It answers at last, and takes part again: it is shown each one
+        // that it was not told of, and the other is shown none again.
+        stood.does(&silent, How::Shown);
+        let mut seen = Vec::new();
+        for turn in 1..=2 {
+            stood.turn();
+            let next = toast(&silent);
+            assert_ne!(next["id"], told["id"]);
+            seen.push(next["text"].as_str().unwrap().to_owned());
+            stood.does(&silent, How::Shown);
+            assert_eq!(line.toast(), NO_TOAST, "{seen:?}");
+            stood.at(10_000 + turn * 3_000);
+        }
+        seen.sort();
+        assert_eq!(seen, ["Expired", "Revoked"], "each one, once");
+        assert_eq!(silent.toast(), NO_TOAST);
+    }
+
+    /// WTOAST-03, evidence for THR-05, with the monitor library itself: a
+    /// web view wins no time back by saying that it has no spot and
+    /// reporting itself, whenever it does so. An announcement waits three
+    /// seconds in all for it and is then over for it, and the next shows
+    /// in the other web view.
+    #[test]
+    fn wtoast_03_no_spot_and_a_report_give_a_web_view_no_time_back() {
+        let mut stood = Stood::new();
+        let (line, stalls) = (stood.exchange.line(VIEWED), stood.exchange.line(VIEWED));
+        stood.at(500);
+        assert!(stood.exchange.announces("Paired".to_owned()));
+        stood.at(1_000);
+        stood.does(&line, How::Shown);
+        assert!(stood.exchange.announces("Revoked".to_owned()));
+        let stall = |stood: &mut Stood, millis: u64, text: &str| {
+            let told = toast(&stalls)["id"].as_u64().unwrap();
+            stalls.ask(did(told, How::Blocked));
+            stalls.ask(Ask::Report(VIEWED));
+            stood.at(millis);
+            assert_eq!(toast(&stalls)["text"], text, "it is to show it still");
+        };
+        stall(&mut stood, 3_900, "Paired");
+        stood.at(3_999);
+        assert_eq!(toast(&line)["text"], "Paired");
+        stood.at(4_000);
+        assert_eq!(toast(&line)["text"], "Revoked", "its time is spent");
+        stood.does(&line, How::Shown);
+        assert!(stood.exchange.announces("Expired".to_owned()));
+        // The next announcement waits three seconds in all for it too.
+        stall(&mut stood, 4_100, "Revoked");
+        stall(&mut stood, 6_998, "Revoked");
+        stood.at(7_099);
+        assert_ne!(toast(&line)["text"], "Expired");
+        stood.at(7_100);
+        assert_eq!(toast(&line)["text"], "Expired", "2.898 seconds and 0.102");
+        // It has yet to answer, so the last one waits for it at no time.
+        stood.does(&line, How::Shown);
+        stood.at(10_100);
+        assert_eq!(line.toast(), NO_TOAST);
+        assert_eq!(toast(&stalls)["text"], "Revoked", "it is told no other");
+    }
+
+    /// WTOAST-02, WTOAST-03, with the monitor library itself: a web view
+    /// that is only slow takes part again once it answers. The toast it
+    /// answered late is over for it, also when its answer is that it had
+    /// no spot. It is shown each one that it was not told of, and each
+    /// one that is raised from then on.
+    #[test]
+    fn wtoast_03_a_web_view_that_answers_late_takes_part_again() {
+        let mut stood = Stood::new();
+        let (line, slow) = (stood.exchange.line(VIEWED), stood.exchange.line(VIEWED));
+        stood.at(500);
+        assert!(stood.exchange.announces("Paired".to_owned()));
+        stood.at(1_000);
+        let told = toast(&slow)["id"].as_u64().unwrap();
+        stood.does(&line, How::Shown);
+        assert!(stood.exchange.announces("Revoked".to_owned()));
+        stood.at(4_000);
+        assert_eq!(toast(&line)["text"], "Revoked");
+        stood.does(&line, How::Shown);
+        stood.at(7_000);
+        assert_eq!(line.toast(), NO_TOAST);
+        // Its answer for the first is here at last.
+        slow.ask(did(told, How::Shown));
+        stood.at(8_000);
+        let next = toast(&slow);
+        assert_eq!(
+            (&next["text"], &next["remaining_ms"]),
+            (&json!("Revoked"), &json!(3_000))
+        );
+        stood.does(&slow, How::Shown);
+        stood.at(10_999);
+        assert_eq!(toast(&slow), next);
+        stood.at(11_000);
+        assert_eq!(slow.toast(), NO_TOAST, "the first is not shown it again");
+        assert_eq!(line.toast(), NO_TOAST, "the other is shown none again");
+        // It is late again, and had no spot this time.
+        assert!(stood.exchange.announces("Expired".to_owned()));
+        stood.at(11_500);
+        let expired = toast(&slow)["id"].as_u64().unwrap();
+        stood.does(&line, How::Shown);
+        stood.at(14_500);
+        slow.ask(did(expired, How::Blocked));
+        slow.ask(Ask::Report(VIEWED));
+        stood.at(15_000);
+        assert_eq!(slow.toast(), NO_TOAST, "it passed that one up");
+        assert!(stood.exchange.announces("Again".to_owned()));
+        stood.at(15_500);
+        assert_eq!(toast(&slow)["text"], "Again");
+        assert_eq!(toast(&line)["text"], "Again");
+    }
+
+    /// WTOAST-02, WTOAST-03: a toast waits three seconds in all for a web
+    /// view that says nothing of it, and not a millisecond more. The time
+    /// that web view cannot be seen or has no spot does not count, and
+    /// neither a report nor another toast gives any of that time back.
+    /// Then the toast is over for it, the library hears so once, and it
+    /// has no room and is told of no other toast. Only what it says of
+    /// the toast it was told of last gives it room again. It has its
+    /// three seconds again once a toast is over for it.
+    #[test]
+    fn wtoast_03_a_toast_waits_three_seconds_in_all_for_a_web_view() {
+        let mut shown = Shown::new();
+        let room = |shown: &Shown| shown.views.views.values().next().unwrap().has_room();
+        let at = |shown: &mut Shown, millis: u64| {
+            shown.played.now = Duration::from_millis(millis);
+            shown.turn();
+            shown.played.asked()
+        };
+        shown.played.toasts.insert(1, 7);
+        at(&mut shown, 1_000);
+        assert_eq!(shown.line.toast(), "toast 7");
+        // It is hidden after 2 seconds, for a long time, and seen again.
+        shown.line.ask(Ask::Report(HIDDEN));
+        assert_eq!(at(&mut shown, 3_000), ["Blocked 1"]);
+        shown.line.ask(Ask::Report(VIEWED));
+        assert_eq!(at(&mut shown, 60_000), [""; 0]);
+        assert!(room(&shown), "the time it was hidden is not counted");
+        // Another toast is another number, and no new time.
+        shown.played.toasts.insert(1, 8);
+        shown.line.ask(Ask::Report(VIEWED));
+        assert_eq!(at(&mut shown, 60_999), [""; 0]);
+        assert_eq!(shown.line.toast(), "toast 8");
+        assert!(room(&shown), "a millisecond before");
+        assert_eq!(at(&mut shown, 61_000), ["Dismissed 1"]);
+        assert!(!room(&shown));
+        // Nothing but an answer to its toast gives it room again.
+        shown.played.toasts.insert(1, 9);
+        shown.line.ask(Ask::Report(VIEWED));
+        shown.line.ask(did(7, How::Shown));
+        assert_eq!(at(&mut shown, 120_000), [""; 0], "it is passed up once");
+        assert!(!room(&shown));
+        assert_eq!(shown.line.toast(), "toast 8", "and told of no other");
+        // Its answer is for a toast that is over: the library hears
+        // nothing of it, and the web view has room and its time again.
+        shown.line.ask(did(8, How::Blocked));
+        assert_eq!(at(&mut shown, 120_001), [""; 0]);
+        assert!(room(&shown));
+        assert_eq!(shown.line.toast(), "toast 9");
+        // No spot after 2 seconds: that time is not given back.
+        shown.line.ask(did(9, How::Blocked));
+        assert_eq!(at(&mut shown, 122_001), ["Blocked 1"]);
+        assert_eq!(at(&mut shown, 180_000), [""; 0], "no spot, no count");
+        shown.line.ask(Ask::Report(VIEWED));
+        assert_eq!(at(&mut shown, 180_001), [""; 0]);
+        assert_eq!(shown.line.toast(), "toast 9");
+        assert_eq!(at(&mut shown, 181_000), [""; 0]);
+        assert!(room(&shown), "a millisecond before");
+        assert_eq!(at(&mut shown, 181_001), ["Dismissed 1"]);
+        assert!(!room(&shown));
+        // It shows the next one after 2 seconds, and has all of its time
+        // again once that one is over for it.
+        shown.played.toasts.insert(1, 10);
+        shown.line.ask(did(9, How::Dismissed));
+        assert_eq!(at(&mut shown, 190_000), [""; 0]);
+        assert_eq!(shown.line.toast(), "toast 10");
+        shown.line.ask(did(10, How::Shown));
+        assert_eq!(at(&mut shown, 192_000), ["Shown 1"]);
+        assert_eq!(at(&mut shown, 250_000), [""; 0], "it shows it");
+        shown.played.toasts.insert(1, 11);
+        assert_eq!(at(&mut shown, 250_001), [""; 0]);
+        assert_eq!(at(&mut shown, 253_000), [""; 0]);
+        assert!(room(&shown), "a millisecond before");
+        assert_eq!(at(&mut shown, 253_001), ["Dismissed 1"]);
+    }
+
+    /// WTOAST-03: a toast that a web view dismissed is over for it, so the
+    /// next one waits for it three seconds anew, from when it is to show
+    /// that one.
+    #[test]
+    fn wtoast_03_a_web_view_that_dismissed_a_toast_has_its_time_again() {
+        let mut shown = Shown::new();
+        let at = |shown: &mut Shown, millis: u64| {
+            shown.played.now = Duration::from_millis(millis);
+            shown.turn();
+            shown.played.asked()
+        };
+        shown.played.toasts.insert(1, 7);
+        at(&mut shown, 1_000);
+        shown.line.ask(did(7, How::Dismissed));
+        assert_eq!(at(&mut shown, 3_000), ["Dismissed 1"]);
+        assert_eq!(at(&mut shown, 5_999), [""; 0], "a millisecond before");
+        assert_eq!(at(&mut shown, 6_000), ["Dismissed 1"]);
     }
 
     /// WTOAST-02: a web view with no clear spot is offered nothing until it

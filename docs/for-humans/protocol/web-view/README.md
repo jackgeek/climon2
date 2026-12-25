@@ -374,7 +374,6 @@ half of its session reference. So far a row is `{relay, name, down}`
 | [`part_ack`](part-ack.md) | `id`, `number` | The web monitor has taken this part of a paste, and every one before it. |
 | [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
 | `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
-| `announcement` | `id`, `kind`, `browser`, `by`, `address`, `method` | A pairing, revocation, expiry or added passkey. It is never dropped or dismissed by another web view. |
 | [`notice`](notice.md) | `text` | A brief message for this web view alone. |
 | [`input_discarded`](input-discarded.md) | | The session could not take some of the web view's input. |
 
@@ -605,9 +604,9 @@ started it, and no other's:
 | `code`, `expires_ms` | In `code`: the [pairing code](../../../../GLOSSARY.md#web-monitor) and the time it has left. |
 | `check_number`, `suggested_name` | In `check`: what to compare, and a name to start from. |
 
-How it ended arrives as an `announcement`, or as a
-[`notice`](notice.md) when nobody was paired. The `announcement` is not
-implemented yet.
+When a browser was paired, every web view is sent a [`toast`](toast.md) of
+the kind `announcement`. When nobody was paired, how it ended arrives as a
+[`notice`](notice.md).
 
 The pairing outlives the connection it was started on. It returns in any web
 view of the same paired browser, and it is cancelled when that browser has

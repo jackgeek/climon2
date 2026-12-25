@@ -64,7 +64,7 @@ use crate::{
     snapshot::Snapshot,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// A control period of a session.
 pub(super) type Period = (u64, u64);
@@ -261,6 +261,9 @@ pub(super) trait Sessions {
     /// How the session of `holder` stands now.
     fn standing(&self, holder: Self::Holder) -> Standing;
 
+    /// What the web monitor's clock reads, as the library was last told.
+    fn now(&self) -> Duration;
+
     /// The number of the toast that the web view of `holder` is to show
     /// (`toasts`). None while there is none for it.
     fn toast(&mut self, holder: Self::Holder) -> Option<u64>;
@@ -273,6 +276,10 @@ pub(super) trait Sessions {
 
     /// The web view of `holder`, and no other, is to say `text` in a toast.
     fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
+
+    /// The web views of `holders` are each to say `text` in an
+    /// announcement (`toasts`).
+    fn announce(&mut self, holders: &[Self::Holder], text: String, views: &Viewers<Self::Holder>);
 
     /// The screen and history of the session of `holder` as plain text, of
     /// `limit` bytes at most (`copying`).
@@ -782,6 +789,8 @@ impl<H: Copy + Eq> Viewers<H> {
         for asked in exchange.asked() {
             self.asked(asked, sessions, exchange);
         }
+        self.announces(sessions, exchange);
+        self.gives_up(sessions);
         sessions.step(self);
         self.come_back(sessions, exchange);
         let views = self
@@ -1212,6 +1221,8 @@ pub(super) mod tests {
         pub(in crate::library) looks: bool,
         /// The number of the toast that is for each holder.
         pub(in crate::library) toasts: BTreeMap<u32, u64>,
+        /// What the web monitor's clock reads.
+        pub(in crate::library) now: Duration,
         /// The snapshot that any holder is given. None is refused for want
         /// of room.
         pub(in crate::library) snapshot: Option<Snapshot>,
@@ -1377,6 +1388,10 @@ pub(super) mod tests {
             self.stands.get(&holder).cloned().unwrap_or_default()
         }
 
+        fn now(&self) -> Duration {
+            self.now
+        }
+
         fn toast(&mut self, holder: u32) -> Option<u64> {
             self.toasts.get(&holder).copied()
         }
@@ -1392,6 +1407,10 @@ pub(super) mod tests {
 
         fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {
             self.log.push(format!("notice {holder} {text}"));
+        }
+
+        fn announce(&mut self, holders: &[u32], text: String, _: &Viewers<u32>) {
+            self.log.push(format!("announce {holders:?} {text}"));
         }
 
         fn snapshot(&self, _: u32, limit: usize) -> Result<Snapshot, Refusal> {

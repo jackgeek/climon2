@@ -30,7 +30,20 @@ are implemented
 draws the browsers of it
 ([#1360](https://github.com/jackgeek/climon2/issues/1360)) and the passkeys
 ([#1363](https://github.com/jackgeek/climon2/issues/1363)). Of
-[THR-10](#thr-10), the page empties itself after ten minutes without a
+[THR-05](#thr-05), the announcement on the serving machine's terminal and
+in every connected web view is implemented, for a pairing, a revocation, an
+expiry, and a passkey that is added or removed
+([#1400](https://github.com/jackgeek/climon2/issues/1400)). No connected
+web view keeps an announcement from another, whatever it sends or leaves
+unsent: an announcement waits three seconds in all for a web view that
+does not answer, and no later one waits for it until it does. It has
+stated limits: a web view that connects afterwards is shown nothing of it, a
+web view that is sent it and does not answer within those three seconds is
+not sent it again, a
+change that is made while no web monitor runs is announced nowhere, and an
+entry that reaches the web monitor's files by other means than the web
+monitor is not announced. The notification of a pairing is not implemented.
+Of [THR-10](#thr-10), the page empties itself after ten minutes without a
 connection and when its user leaves it
 ([#1389](https://github.com/jackgeek/climon2/issues/1389)). Nothing else
 here is implemented.** It comes from

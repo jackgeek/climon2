@@ -4,8 +4,17 @@
 //! loop says here what each web view did with it. The time a toast has is
 //! measured on the web monitor's clock ([`crate::clock`]), which the loop
 //! reads: it leaves its last reading here too.
+//!
+//! An announcement is the web monitor's own toast, of a change to who can
+//! get in (#1400): the loop leaves its words here, and the library's
+//! thread takes them at its next turn, for the web views that there are
+//! then. None is kept for a web view that comes later. At most
+//! [`ANNOUNCED_MOST`] wait: one more is not left, which the loop is told.
 use super::{Exchange, Line, Viewing};
 use std::time::Duration;
+
+/// The most announcements that wait for the library's thread.
+pub(crate) const ANNOUNCED_MOST: usize = 64;
 
 /// The `toast` of a web view that is to show none any more.
 pub(crate) const NO_TOAST: &str = "{\"type\":\"toast\",\"toast\":null}";
@@ -34,6 +43,17 @@ impl Exchange {
     pub(crate) fn reads(&self, now: Duration) {
         self.slots().now = now;
     }
+
+    /// Every web view is to say `text` in an announcement. Whether it
+    /// was left: not when as many wait as may.
+    pub(crate) fn announces(&self, text: String) -> bool {
+        let announced = &mut self.slots().announced;
+        let room = announced.len() < ANNOUNCED_MOST;
+        if room {
+            announced.push(text);
+        }
+        room
+    }
 }
 
 impl Line {
@@ -50,6 +70,11 @@ impl Exchange {
     /// What the web monitor's clock read last.
     pub(crate) fn now(&self) -> Duration {
         self.slots().now
+    }
+
+    /// The announcements that were left since the last call, in order.
+    pub(crate) fn announced(&self) -> Vec<String> {
+        std::mem::take(&mut self.slots().announced)
     }
 
     /// `view` is told this `toast` message from now on.
@@ -97,5 +122,22 @@ mod tests {
         assert_eq!(exchange.now(), Duration::ZERO);
         exchange.clone().reads(Duration::from_millis(2_999));
         assert_eq!(exchange.now(), Duration::from_millis(2_999));
+    }
+
+    /// WTOAST-03: the announcements wait in the order they were left, and
+    /// are taken once. At most 64 wait: one more is not left, and says so.
+    #[test]
+    fn wtoast_03_the_announcements_wait_in_order_up_to_a_bound() {
+        let exchange = Exchange::default();
+        assert_eq!(exchange.announced(), [""; 0]);
+        let texts: Vec<String> = (0..64).map(|number| format!("Paired {number}")).collect();
+        for text in &texts {
+            assert!(exchange.clone().announces(text.clone()), "{text}");
+        }
+        assert!(!exchange.announces("Paired 64".to_owned()));
+        assert_eq!(exchange.announced(), texts);
+        assert_eq!(exchange.announced(), [""; 0]);
+        assert!(exchange.announces("Revoked".to_owned()));
+        assert_eq!(exchange.announced(), ["Revoked"]);
     }
 }

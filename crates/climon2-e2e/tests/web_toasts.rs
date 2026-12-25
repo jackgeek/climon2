@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 use support::{
     Package,
     library::archive,
-    remote::{finish, report_state, watched},
-    view::Page,
+    remote::{finish, watched},
+    view::{Page, raises, settled},
     web::{pair, stopped_clock},
 };
 
@@ -31,26 +31,6 @@ const MORE: &str = "More events occurred. Check sessions list";
 /// How long a toast shows, in milliseconds of the web monitor's clock.
 const SHOWN: u64 = 3_000;
 const SIZE: (u16, u16) = (120, 40);
-
-/// The web monitor's library has attended to every web view twice more, and
-/// `page` has read all that it was told until then: asking for a session
-/// that is not listed is answered by the library, after all that it did
-/// before.
-fn settled(page: &mut Page, ids: &mut u64) {
-    let gone = json!({ "code": "gone", "text": null });
-    for _ in 0..2 {
-        *ids += 1;
-        assert_eq!(page.selects(*ids, "0000"), gone);
-    }
-    page.caught_up();
-}
-
-/// The session titled `title` asks for attention, and `page` hears of it.
-fn raises(package: &Package, page: &mut Page, title: &str, session: &str) {
-    page.lists(session, "title", &json!(title));
-    report_state(package, title, "idle");
-    page.lists(session, "state", &json!("needs_attention"));
-}
 
 /// WTOAST-01 (BH, H11), on the test's clock: three sessions and two more
 /// ask for attention with two web views open. Both are shown the same
@@ -124,7 +104,9 @@ fn wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_
     second.is_shown_toast(MORE);
     assert_eq!(first.toast["kind"], "overflow");
     assert_eq!(first.toast["session"], Value::Null);
+    first.answers_toast("toast_shown");
     second.answers_toast("toast_shown");
+    settled(&mut first, &mut ids);
     settled(&mut second, &mut others);
     web.move_clock(&clock, SHOWN);
     first.is_shown_no_toast();
@@ -178,12 +160,15 @@ fn wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delay
     seen.is_shown_toast("Amber");
     crowded.is_shown_toast("Amber");
     crowded.answers_toast("toast_blocked");
+    seen.answers_toast("toast_blocked");
+    seen.is_shown_no_toast();
     settled(&mut hidden, &mut its);
     assert_eq!(hidden.toast, Value::Null);
     // Its time has not begun: nobody showed it in full.
     web.move_clock(&clock, 5_000);
-    settled(&mut seen, &mut ids);
-    assert_eq!(seen.toast["text"], "Amber");
+    seen.reports(SIZE.0, SIZE.1);
+    seen.is_shown_toast("Amber");
+    assert_eq!(seen.toast["remaining_ms"], SHOWN);
     seen.answers_toast("toast_shown");
     settled(&mut seen, &mut ids);
     // Another that shows it later does not add to it.
