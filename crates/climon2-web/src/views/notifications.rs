@@ -32,17 +32,20 @@ pub(super) fn key(news: &mut News<'_>) -> Result<[Value; 1], Refusal> {
     Ok([Value::String(key)])
 }
 
-/// Turns the notifications of `browser` on, in the turn of `news`. None
-/// when `key` and `secret` are not the keys of a subscription.
+/// Turns the notifications of `browser` on, in the turn of `news`, with
+/// the subscription of the address `endpoint` and the keys `key` and
+/// `secret`. A `renewal` is a subscription that the page made again by
+/// itself: it gets no test notification. None when `key` and `secret` are
+/// not the keys of a subscription.
 pub(super) fn turns_on(
-    endpoint: &str,
-    key: &str,
-    secret: &str,
+    (endpoint, key, secret): (&str, &str, &str),
+    renewal: bool,
     browser: &Member,
     news: &mut News<'_>,
 ) -> Option<Answer> {
     let browser = &browser.paired.browser;
-    let turned = news.notifications.turn_on(browser, endpoint, key, secret)?;
+    let subscription = (endpoint, key, secret);
+    let turned = news.notifications.turn_on(browser, subscription, renewal)?;
     Some(turned.map_err(refusal))
 }
 
@@ -114,7 +117,7 @@ mod tests {
     fn on(id: u64, endpoint: &str) -> Value {
         let [_, key, secret] = SUBSCRIPTION;
         json!({ "type": "notifications_on", "id": id, "endpoint": endpoint, "key": key,
-            "secret": secret })
+            "secret": secret, "renewal": false })
     }
 
     fn off(id: u64) -> Value {
@@ -237,6 +240,26 @@ mod tests {
         assert_eq!(answer(&mut hall, 1, &mut laptop, &off(4)), done(4));
         assert_eq!(file(&hall), Some(Vec::new()));
         assert_eq!(hall.carried.posts().len(), 1, "no second test");
+    }
+
+    /// WPUSH-06 at Contract: a `notifications_on` that says it is a
+    /// renewal keeps the subscription as any other does. The one test
+    /// notification that follows is for the browser whose user turned
+    /// them on.
+    #[test]
+    fn wpush_06_a_renewal_keeps_the_subscription_and_a_press_is_tested() {
+        let (mut hall, [mut phone, mut laptop]) = two();
+        let [endpoint, _, _] = SUBSCRIPTION;
+        let mut renewal = on(1, endpoint);
+        renewal["renewal"] = json!(true);
+        assert_eq!(answer(&mut hall, 1, &mut laptop, &renewal), done(1));
+        let theirs = self::laptop().browser.key.text();
+        let kept = vec![(theirs, endpoint.to_owned(), false)];
+        assert_eq!(file(&hall), Some(kept));
+        let other = "https://push.example.net/push/phone";
+        assert_eq!(answer(&mut hall, 0, &mut phone, &on(1, other)), done(1));
+        let posts = hall.carried.awaited(1);
+        assert_eq!(posts[0].endpoint.text(), other, "the press alone");
     }
 
     /// WPUSH-01 (N33, C19): `setup` says whether notifications are

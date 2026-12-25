@@ -509,7 +509,7 @@ pub(crate) mod tests {
         .unwrap();
         subscribers.key().unwrap();
         let [endpoint, key, secret] = SUBSCRIPTION;
-        let turned_on = subscribers.turn_on(&browser, endpoint, key, secret);
+        let turned_on = subscribers.turn_on(&browser, (endpoint, key, secret), false);
         turned_on.expect("a subscription").expect("kept");
         let bell = Choice::of("bell", json!(true)).unwrap();
         preferences_in(home.path()).choose(bell).unwrap();
@@ -734,7 +734,7 @@ pub(crate) mod tests {
         key_files::assert_owner_only_file(&web.join(token::FILE));
         assert_eq!(subscribers.key().unwrap(), key, "one key for the home");
         let [endpoint, public, secret] = SUBSCRIPTION;
-        let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+        let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
         assert_eq!(turned, Some(Ok(())));
         key_files::assert_owner_only_file(&web.join(subscriptions::FILE));
         let posts = kept.awaited(1);
@@ -759,7 +759,7 @@ pub(crate) mod tests {
             &mut notifier,
             [sighting("c", Standing::NeedsAttention, "while off")],
         );
-        let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+        let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
         assert_eq!(turned, Some(Ok(())));
         let posts = kept.awaited(3);
         assert_eq!(posts.len(), 3);
@@ -848,7 +848,7 @@ pub(crate) mod tests {
             let unavailable = Refused::Unavailable(why.to_owned());
             assert_eq!(subscribers.key(), Err(unavailable));
             let [endpoint, public, secret] = SUBSCRIPTION;
-            let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+            let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
             assert!(matches!(turned, Some(Err(Refused::Unavailable(_)))));
             assert!(!web.join(token::FILE).exists());
             assert!(subscribers.lines().is_empty(), "nothing is said either");
@@ -992,10 +992,10 @@ pub(crate) mod tests {
         let browser = paired(HERE).browser;
         assert_eq!(subscribers.key(), Err(unavailable()));
         let [endpoint, public, secret] = SUBSCRIPTION;
-        let turned = subscribers.turn_on(&browser, endpoint, public, secret);
+        let turned = subscribers.turn_on(&browser, (endpoint, public, secret), false);
         assert_eq!(turned, Some(Err(unavailable())));
         // Not even a request that is no subscription's is looked at.
-        let turned = subscribers.turn_on(&browser, "", "", "");
+        let turned = subscribers.turn_on(&browser, ("", "", ""), false);
         assert_eq!(turned, Some(Err(unavailable())));
         assert_eq!(subscribers.turn_off(&browser), Err(unavailable()));
         assert_eq!(subscribers.hide_names(&browser, true), Err(unavailable()));

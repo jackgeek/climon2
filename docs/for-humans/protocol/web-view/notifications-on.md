@@ -26,6 +26,7 @@ At any time after [`hello`](hello.md). It is one text message that holds a
 | `endpoint` | text | Where the browser's notifications are sent: the subscription's address at its push service. An `https` address of at most 2,048 [bytes](../TERMS.md#byte), with a host name in lower case, no port, and a path of visible [ASCII](../TERMS.md#ascii) characters. |
 | `key` | text | The subscription's public key (`p256dh`): an uncompressed P-256 point of 65 bytes, as [base64url](../TERMS.md#base64url) without padding. |
 | `secret` | text | The subscription's secret (`auth`): 16 bytes, as base64url without padding. |
+| `renewal` | true or false | False when the user turned notifications on. True when the page made the subscription again by itself, for one that the push service [ended](browsers.md). |
 
 No field names a browser. The subscription is always that of the paired
 browser whose signed-in connection the message came on.
@@ -42,10 +43,11 @@ kept. Otherwise its `code` is one of:
 
 In both cases nothing is kept and nothing is sent.
 
-After a `result` without an error the web monitor sends the browser one test
-notification through its push service: the
-[payload](notification.md) with the title `climon2` and the body
-`Notifications are on`.
+After a `result` without an error to a request whose `renewal` is false, the
+web monitor sends the browser one test notification through its push
+service: the [payload](notification.md) with the title `climon2` and the
+body `Notifications are on`. A renewal is kept in the same way and gets no
+test notification: nobody pressed anything, so nothing is shown.
 
 ## Rules
 
@@ -53,6 +55,10 @@ notification through its push service: the
   serving machine and that the home has its notification key. It does not
   prove that the test notification arrived, or that the push service took
   it: what became of a send is recorded on the serving machine alone.
+- `renewal` decides only whether the test notification is sent. The web
+  monitor does not check it against what it knows of the subscription: a
+  user can turn notifications on while the earlier subscription is marked
+  as ended, and that is no renewal.
 - **One subscription for each paired browser.** A new one takes the place
   of the one the browser had, also of one that its push service
   [ended](browsers.md), and keeps that one's choice of

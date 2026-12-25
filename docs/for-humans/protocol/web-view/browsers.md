@@ -82,7 +82,8 @@ A passkey:
   [`notifications_on`](notifications-on.md), once on each connection. It does
   so only where the browser says that its user allows notifications, and it
   never asks the user for that. The new subscription keeps the choice to hide
-  names that the old one had, and gets the test notification as any does.
+  names that the old one had. The web view says that it is a renewal, so
+  no test notification is sent for it.
 - A pairing that ended because it was not used for its days is not in the
   list, from the moment it ended.
 - A file that cannot be read gives an empty list. The message does not say

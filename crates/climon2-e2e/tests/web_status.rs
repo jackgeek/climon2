@@ -194,6 +194,7 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
         let request = json!({
             "type": "notifications_on", "id": id, "endpoint": endpoint,
             "key": at.p256dh(), "secret": at.auth(),
+            "renewal": false,
         });
         view.say(&request.to_string());
         let error = json!({ "code": "push_host", "text": null });

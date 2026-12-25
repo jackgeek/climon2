@@ -159,8 +159,15 @@ impl Offered {
         Ok(endpoint)
     }
 
-    /// Subscribes `browser` at `endpoint` with the keys `to`.
-    fn subscribe(&mut self, browser: &Browser, endpoint: &str, to: Receiver) -> Answer {
+    /// Subscribes `browser` at `endpoint` with the keys `to`. It is sent
+    /// the test notification unless this is a `renewal`: a subscription
+    /// that its page made again by itself, which no user asked for.
+    fn subscribe(
+        &mut self,
+        browser: &Browser,
+        (endpoint, to): (&str, Receiver),
+        renewal: bool,
+    ) -> Answer {
         let id = browser.key.browser_id();
         let endpoint = self.sent_to(browser, endpoint)?;
         // The home has its key before it has a subscription.
@@ -170,7 +177,7 @@ impl Offered {
         // One whose browser is paired no more was not kept, and is not sent
         // to.
         let kept = self.place(browser).map(|_| subscription);
-        self.tells(kept);
+        self.tells(if renewal { None } else { kept });
         tracing::info!(browser = id, host, "notifications turned on");
         Ok(())
     }
@@ -346,22 +353,23 @@ impl Subscribers {
     /// Turns the notifications of `browser` on: they go to `endpoint`,
     /// sealed for `key` and `secret`. The subscription takes the place of
     /// the one the browser had, and keeps that one's choice of what its
-    /// notifications say. The browser is then sent one test notification.
+    /// notifications say. The browser is then sent one test notification,
+    /// unless this is a `renewal`: a subscription that its page made again
+    /// by itself for one that its push service ended.
     /// None when `key` and `secret` are not a subscription's keys: nothing
     /// is changed then.
     pub(crate) fn turn_on(
         &mut self,
         browser: &Browser,
-        endpoint: &str,
-        key: &str,
-        secret: &str,
+        (endpoint, key, secret): (&str, &str, &str),
+        renewal: bool,
     ) -> Option<Answer> {
         let offered = match self.open() {
             Ok(offered) => offered,
             Err(refused) => return Some(Err(refused)),
         };
         let to = Receiver::read(key, secret)?;
-        Some(offered.subscribe(browser, endpoint, to))
+        Some(offered.subscribe(browser, (endpoint, to), renewal))
     }
 
     /// Turns the notifications of `browser` off: its subscription goes.
@@ -543,7 +551,7 @@ mod tests {
         fn on(&mut self, address: &str, endpoint: &str) -> Option<Answer> {
             let browser = paired(address).browser;
             self.subscribers
-                .turn_on(&browser, endpoint, BROWSER_PUBLIC, BROWSER_AUTH)
+                .turn_on(&browser, (endpoint, BROWSER_PUBLIC, BROWSER_AUTH), false)
         }
     }
 
@@ -584,6 +592,22 @@ mod tests {
         );
         assert!(!dry.has_key() && dry.untold());
         assert_eq!(dry.file(), None);
+    }
+
+    /// WPUSH-06: a subscription that a page made again by itself is kept
+    /// as any other, and nobody gets a test notification for it. The same
+    /// browser is tested when its user turns notifications on.
+    #[test]
+    fn wpush_06_a_renewal_is_kept_and_is_sent_no_test_notification() {
+        let mut home = home(&[]);
+        let browser = paired(HERE).browser;
+        let renewed = (ENDPOINT, BROWSER_PUBLIC, BROWSER_AUTH);
+        let turned = home.subscribers.turn_on(&browser, renewed, true);
+        assert_eq!(turned, Some(Ok(())));
+        assert_eq!(home.file(), Some(json!([entry(HERE)])));
+        assert_eq!(home.told(), (vec![(ENDPOINT.to_owned(), false)], None));
+        assert_eq!(home.on(HERE, ENDPOINT), Some(Ok(())));
+        assert_eq!(home.told().1, Some(ENDPOINT.to_owned()));
     }
 
     /// N21: a browser that turns notifications on has one subscription,
@@ -814,7 +838,8 @@ mod tests {
         let mut home = home(&[]);
         let browser = paired(HERE).browser;
         let mut on = |endpoint: &str, key: &str, secret: &str| {
-            home.subscribers.turn_on(&browser, endpoint, key, secret)
+            home.subscribers
+                .turn_on(&browser, (endpoint, key, secret), false)
         };
         assert_eq!(on(ENDPOINT, BROWSER_AUTH, BROWSER_AUTH), None);
         assert_eq!(on(ENDPOINT, BROWSER_PUBLIC, BROWSER_PUBLIC), None);
@@ -1181,10 +1206,10 @@ mod tests {
         assert!(!none.is_offered());
         let here = paired(HERE).browser;
         assert_eq!(none.key(), Err(unavailable("why not")));
-        let turned = none.turn_on(&here, ENDPOINT, BROWSER_PUBLIC, BROWSER_AUTH);
+        let turned = none.turn_on(&here, (ENDPOINT, BROWSER_PUBLIC, BROWSER_AUTH), false);
         assert_eq!(turned, Some(Err(unavailable("why not"))));
         assert_eq!(
-            none.turn_on(&here, "", "", ""),
+            none.turn_on(&here, ("", "", ""), false),
             Some(Err(unavailable("why not")))
         );
         assert_eq!(none.turn_off(&here), Err(unavailable("why not")));

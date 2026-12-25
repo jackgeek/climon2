@@ -50,7 +50,9 @@ fn wpush_07_a_turn_has_the_notifications_follow_the_pairings() {
     place.addresses = vec![Origin::parse(THERE).expect("an origin")];
     let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
     let [endpoint, key, secret] = SUBSCRIPTION;
-    let on = hall.notifications.turn_on(&phone, endpoint, key, secret);
+    let on = hall
+        .notifications
+        .turn_on(&phone, (endpoint, key, secret), false);
     assert_eq!(on, Some(Ok(())));
     kept.awaited(1);
 

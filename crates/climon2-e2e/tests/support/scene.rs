@@ -7,7 +7,7 @@
 use super::{
     Package,
     looks::{View, hidden},
-    push::{LISTED, steer, steered, told_of, turn_on},
+    push::{LISTED, renew, steer, steered, told_of, turn_on},
     web::pair,
 };
 use climon2_test_term::{
@@ -124,6 +124,15 @@ impl Scene {
         device.view.settles();
         let at = &device.at;
         device.view.asks(|id| turn_on(id, at));
+    }
+
+    /// The browser `name` hands on a subscription that its page made again
+    /// by itself. Nothing is sent for it.
+    pub fn renews(&mut self, name: &str) {
+        let device = self.device(name);
+        device.view.settles();
+        let at = &device.at;
+        device.view.asks(|id| renew(id, at));
     }
 
     /// The next requests are a notification for each browser of `names`, in

@@ -817,6 +817,7 @@ fn turn_on_at(id: u64, endpoint: &str, subscription: &Subscription) -> Value {
     json!({
         "type": "notifications_on", "id": id, "endpoint": endpoint,
         "key": subscription.p256dh(), "secret": subscription.auth(),
+        "renewal": false,
     })
 }
 

@@ -87,10 +87,20 @@ pub fn told_of(package: &Package, service: &PushService, rest: &str) -> (WebMoni
     told(package, service.variables(), rest)
 }
 
-/// The request `id` that turns notifications on with `subscription`.
+/// The request `id` that turns notifications on with `subscription`, as
+/// a page sends it when its user turned them on.
 pub fn turn_on(id: u64, subscription: &Subscription) -> Value {
     json!({
         "type": "notifications_on", "id": id, "endpoint": subscription.endpoint(),
         "key": subscription.p256dh(), "secret": subscription.auth(),
+        "renewal": false,
     })
+}
+
+/// The request `id` that hands on `subscription` as a page does that
+/// made it again by itself, for one that its push service ended.
+pub fn renew(id: u64, subscription: &Subscription) -> Value {
+    let mut request = turn_on(id, subscription);
+    request["renewal"] = json!(true);
+    request
 }

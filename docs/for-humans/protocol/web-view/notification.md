@@ -25,7 +25,7 @@ over HTTPS by a web monitor that
 
 One payload for each subscribed browser when a session comes to need
 attention, and when a session reaches its final outcome. One more goes to a
-browser that has just turned notifications on with
+browser whose user has just turned notifications on with
 [`notifications_on`](notifications-on.md): the test notification. And when
 more happened than a browser is told of, one says so. It is a
 [JSON](../TERMS.md#json) object in the declarative format of Web Push,
@@ -137,8 +137,10 @@ on it opens the sessions list.
   most one for each browser. So one browser's notifications arrive at the push
   service in the order they were made, except one that is sent again. A push
   service that does not answer keeps no other browser waiting, unless four
-  sends are without an answer at once. At most seven wait for one browser: five of sessions,
-  the one that says that more occurred, and the test notification.
+  sends are without an answer at once. At most nine wait for one browser: five of sessions,
+  the one that says that more occurred, the test notification, the one that
+  says that a browser was paired and the one that says that the browser's
+  pairing ends.
 - **What is sent again.** A notification that did not reach the push service,
   or that it answered with status 429 or 503, is sent again 5 seconds after
   that, and once more 30 seconds after the second failure. It is encrypted

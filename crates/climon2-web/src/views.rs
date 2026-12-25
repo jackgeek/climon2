@@ -470,8 +470,10 @@ impl Open {
                 endpoint,
                 key,
                 secret,
+                renewal,
             } => {
-                let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
+                let subscription = (endpoint.as_str(), key.as_str(), secret.as_str());
+                let turns_on = || notifications::turns_on(subscription, renewal, browser, news);
                 Err(self.requests.answers(id, turns_on))
             }
             Message::NotificationsOff { id } => {
@@ -1419,7 +1421,7 @@ mod tests {
         fn subscribe(id: u64, endpoint: &str) -> Value {
             let [_, key, secret] = SUBSCRIPTION;
             json!({ "type": "notifications_on", "id": id, "endpoint": endpoint, "key": key,
-                "secret": secret })
+                "secret": secret, "renewal": false })
         }
 
         /// Notifications are not offered.
@@ -1439,7 +1441,9 @@ mod tests {
                 browsers::add(hall.home.path(), &phone, AT).unwrap();
             }
             let [endpoint, key, secret] = SUBSCRIPTION;
-            let turned = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            let turned = hall
+                .notifications
+                .turn_on(&phone, (endpoint, key, secret), false);
             assert_eq!(turned, Some(Ok(())));
         }
 

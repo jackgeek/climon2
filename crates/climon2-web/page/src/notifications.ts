@@ -328,7 +328,9 @@ export class Notifications {
     void made.then(
       ({ endpoint, key, secret }) => {
         if (this.step === mine) {
-          this.step = { ...mine, waits: "on", id: around.make("notifications_on", { endpoint, key, secret }) };
+          // A subscription that is made again with no press is a renewal: it gets no test notification.
+          const renewal = mine.quiet === true;
+          this.step = { ...mine, waits: "on", id: around.make("notifications_on", { endpoint, key, secret, renewal }) };
         } else {
           // The connection that asked is gone: nobody is told of this subscription.
           void around.withdraw();

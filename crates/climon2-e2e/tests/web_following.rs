@@ -635,3 +635,47 @@ fn wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later()
     assert_eq!(service.received().len(), 4);
     fs::write(package.isolation.home().join("finish"), "").unwrap();
 }
+
+/// WPUSH-06 (N21; owner, 2026-12-25), on the test's clock: the test
+/// notification answers a user who turned notifications on, and nothing
+/// else. A page that makes its subscription again by itself, for one that
+/// its push service ended, hands it on as a renewal: the web monitor keeps
+/// it, tells the browser of the next event at it, and sends no test
+/// notification. A user who turns notifications on where the subscription
+/// ended gets the test notification as ever.
+#[test]
+fn wpush_06_a_renewal_gets_no_test_notification_and_a_press_does() {
+    if archive() {
+        return;
+    }
+    let titles = ["Amber-heron-11", "Beryl-otter-22", "Coral-finch-33"];
+    let [amber, beryl, coral] = titles;
+    // The pairing turns them on as a press does: the test notification.
+    let mut scene = Scene::new(&titles, &["phone"]);
+
+    // Gone, and made again by the page.
+    scene.service.answer_with(410);
+    scene.raises(amber);
+    scene.sent(&["phone"], (amber, ATTENTION));
+    scene.told_that("phone", (false, true));
+    scene.service.answer_with(201);
+    scene.device("phone").at = Subscription::new("phone-renewed");
+    scene.renews("phone");
+    scene.told_that("phone", (true, false));
+    let renewed = scene.device("phone").at.path().to_owned();
+    assert!(scene.kept().contains(&renewed));
+    // The next thing that is sent is the next event, at the new address.
+    scene.raises(beryl);
+    scene.sent(&["phone"], (beryl, ATTENTION));
+
+    // Gone again, and this time the user turns them on.
+    scene.service.answer_with(410);
+    scene.raises(coral);
+    scene.sent(&["phone"], (coral, ATTENTION));
+    scene.told_that("phone", (false, true));
+    scene.service.answer_with(201);
+    scene.device("phone").at = Subscription::new("phone-pressed");
+    scene.turns_on("phone");
+    scene.told_that("phone", (true, false));
+    scene.ends();
+}

@@ -160,12 +160,14 @@ pub(crate) enum Message {
         id: u64,
     },
     /// A request to turn this browser's notifications on: where they are
-    /// sent, and the keys they are sealed for.
+    /// sent, the keys they are sealed for, and whether the page made the
+    /// subscription again by itself, for one that its push service ended.
     NotificationsOn {
         id: u64,
         endpoint: String,
         key: String,
         secret: String,
+        renewal: bool,
     },
     /// A request to turn this browser's notifications off.
     NotificationsOff {
@@ -806,7 +808,7 @@ pub(crate) mod tests {
     #[test]
     fn the_requests_of_notifications_are_read_as_the_protocol_says() {
         let key = r#"{"type":"notifications_key","id":1}"#;
-        let on = r#"{"type":"notifications_on","id":2,"endpoint":"https://a/b","key":"BA","secret":"cQ"}"#;
+        let on = r#"{"type":"notifications_on","id":2,"endpoint":"https://a/b","key":"BA","secret":"cQ","renewal":false}"#;
         let off = r#"{"type":"notifications_off","id":3}"#;
         let hide = r#"{"type":"notifications_hide_names","id":4,"hide":true}"#;
         assert_eq!(read(key), Some(Message::NotificationsKey { id: 1 }));
@@ -815,8 +817,14 @@ pub(crate) mod tests {
             endpoint: "https://a/b".to_owned(),
             key: "BA".to_owned(),
             secret: "cQ".to_owned(),
+            renewal: false,
         };
         assert_eq!(read(on), Some(turned_on));
+        let renewed = read(&on.replace("false", "true"));
+        assert!(matches!(
+            renewed,
+            Some(Message::NotificationsOn { renewal: true, .. })
+        ));
         assert_eq!(read(off), Some(Message::NotificationsOff { id: 3 }));
         let hidden = Message::NotificationsHideNames { id: 4, hide: true };
         assert_eq!(read(hide), Some(hidden));
@@ -831,6 +839,10 @@ pub(crate) mod tests {
             (on, "\"endpoint\":\"https://a/b\",", ""),
             (on, "\"key\":\"BA\",", ""),
             (on, ",\"secret\":\"cQ\"", ""),
+            (on, ",\"renewal\":false", ""),
+            (on, "false", "0"),
+            (on, "false", "\"false\""),
+            (on, "false", "null"),
             (on, "\"https://a/b\"", "null"),
             (on, "\"BA\"", "7"),
             (on, "\"cQ\"", "[\"cQ\"]"),

@@ -449,7 +449,7 @@ test("WPUSH-10: the worker is there only while notifications are on, controls no
     { did: "subscribe", options: { userVisibleOnly: true, applicationServerKey: KEY }, registered: [`${own} activated`], controlled: false },
   ]);
   expect(await asked(page, "notifications_on")).toEqual([
-    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth },
+    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth, renewal: false },
   ]);
   expect(await registered(page)).toEqual([own]);
   expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
@@ -588,6 +588,8 @@ for (const declared of [false, true]) {
     const key = await request(page, "notifications_key");
     await tell(page, [{ type: "result", id: key, error: null, key: KEY }]);
     const taken = await request(page, "notifications_on");
+    // It says that nobody pressed anything, so that the web monitor sends no test notification.
+    expect(await asked(page, "notifications_on")).toEqual([expect.objectContaining({ renewal: true })]);
     await tell(page, [{ type: "result", id: taken, error: null }, browsers(true)]);
     expect((await page.evaluate(() => pushed)).map(({ did }) => did)).toEqual(["subscribe"]);
     expect(await registered(page)).toEqual(declared ? [] : [`${origin(web)}/notify/ ${origin(web)}/notify/worker.js`]);
@@ -636,7 +638,7 @@ test("WPUSH-10: a browser that shows a declared notification by itself gets no w
     { did: "subscribe", options: { userVisibleOnly: true, applicationServerKey: KEY }, registered: [], controlled: false },
   ]);
   expect(await asked(page, "notifications_on")).toEqual([
-    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth },
+    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth, renewal: false },
   ]);
   expect(await registered(page)).toEqual([]);
   // Turned off: the subscription is ended, and there is still no worker.

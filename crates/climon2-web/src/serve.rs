@@ -2212,7 +2212,9 @@ pub(crate) mod tests {
             assert_eq!(told(&mut hall), [(false, false)]);
             let [endpoint, key, secret] = SUBSCRIPTION;
             let browser = &phone.browser;
-            let on = hall.notifications.turn_on(browser, endpoint, key, secret);
+            let on = hall
+                .notifications
+                .turn_on(browser, (endpoint, key, secret), false);
             assert_eq!(on, Some(Ok(())));
             assert_eq!(told(&mut hall), [(true, false)]);
             assert_eq!(hall.notifications.hide_names(browser, true), Ok(()));
@@ -2239,7 +2241,9 @@ pub(crate) mod tests {
             place.notifications = offered_by(&web, &Kept::answering(Some(410)));
             let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
             let [endpoint, key, secret] = SUBSCRIPTION;
-            let on = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            let on = hall
+                .notifications
+                .turn_on(&phone, (endpoint, key, secret), false);
             assert_eq!(on, Some(Ok(())));
             give_up::wait_for("the end of the subscription", || {
                 turn_of(&mut hall);
