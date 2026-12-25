@@ -454,10 +454,16 @@ and recorded in
   over HTTPS and never follows a redirect. It sends only to a host under a
   domain that Apple, Microsoft or Mozilla runs for push alone, to one of the
   hosts Google's push service is known by, or to a host the user lists by
-  its exact name.
+  its exact name. A host is compared by its exact name in one form, where a
+  subscription is taken and again for every send: lower case, with no dot
+  after it and no port, and never an address written as numbers.
 - A browser whose push service is on any other host cannot turn notifications
   on until the user lists that host. Nothing is sent there. The serving
-  machine names the host; a web view is told only whether notifications work.
+  machine names the host, in its output and in `c2 web status`; a web view
+  is told only whether notifications work. A host that the user lists is
+  sent to as a known push host is: the list is the user's own word, and the
+  web monitor does not check that a push service is there. A subscription
+  whose host the user lists no more is kept and sent nothing.
 - The web monitor accepts a push service's certificate only when it leads to
   a certificate authority in Mozilla's list. That list is compiled into the
   web monitor and is the same on Linux, macOS and Windows

@@ -23,7 +23,7 @@ At any time after [`hello`](hello.md). It is one text message that holds a
 |---|---|---|
 | `type` | text | `notifications_on` |
 | `id` | whole number from 0 | The [request's](README.md#requests) number, above that of every earlier request on the connection. |
-| `endpoint` | text | Where the browser's notifications are sent: the subscription's address at its push service. An `https` address of at most 2,048 [bytes](../TERMS.md#byte), with a host name in lower case, a port if any, and a path of visible [ASCII](../TERMS.md#ascii) characters. |
+| `endpoint` | text | Where the browser's notifications are sent: the subscription's address at its push service. An `https` address of at most 2,048 [bytes](../TERMS.md#byte), with a host name in lower case, no port, and a path of visible [ASCII](../TERMS.md#ascii) characters. |
 | `key` | text | The subscription's public key (`p256dh`): an uncompressed P-256 point of 65 bytes, as [base64url](../TERMS.md#base64url) without padding. |
 | `secret` | text | The subscription's secret (`auth`): 16 bytes, as base64url without padding. |
 
@@ -69,13 +69,22 @@ notification through its push service: the
   ([ADR 0020](../../../adr/0020-notifications-use-web-push.md)). A known
   push host is any host under `push.apple.com`, `notify.windows.com` or
   `push.services.mozilla.com`, and `fcm.googleapis.com` and
-  `jmt17.google.com` exactly. Any other host, and an address written as
-  numbers, is refused with `push_host`. The web view is told no reason. The
-  serving machine's terminal and its log name the host and the setting, and
-  nothing else of the address.
+  `jmt17.google.com` exactly. Any other host is refused with `push_host`.
+  The web view is told no reason. The serving machine's terminal, its log
+  and `c2 web status` name the host and the setting, and nothing else of
+  the address.
+- **One form of a host name.** A host is compared by its exact name as
+  `endpoint` writes it: labels of `a-z`, `0-9` and `-` joined by dots, in
+  lower case. A name with a capital letter or with a dot after it, an
+  address that names a port, the HTTPS port among them, and an address
+  written as numbers are each refused with `push_host`, at a known push
+  host as at any other. A browser writes its push service's address in
+  none of these ways.
 - The host is checked again for every notification. A subscription whose
-  host is no longer listed is kept and sent nothing, and the serving
-  machine says at its start that it is not working.
+  host is no longer listed is kept and sent nothing. The serving machine
+  says at its start that it is not working, and `c2 web status` marks it
+  `not working`. It is sent to again once the web monitor is started with
+  the host listed.
 - A `key` or `secret` that is not as the table has it, an `id` that does not
   rise, and a field that is missing, unknown or given twice close the socket
   with code 4007. Nothing is kept. Where notifications are not offered the
