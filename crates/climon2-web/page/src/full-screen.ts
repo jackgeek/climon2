@@ -36,13 +36,12 @@ function wayOut(locked: boolean, touch: boolean): string {
 
 /** Asks `keyboard` for Escape, and returns whether the page has it. */
 async function locks(keyboard: KeyboardLock | undefined): Promise<boolean> {
-  if (!keyboard) {
-    return false;
-  }
-  return keyboard.lock(["Escape"]).then(
-    () => true,
-    () => false,
-  );
+  let locked = false;
+  const given = () => {
+    locked = true;
+  };
+  await keyboard?.lock(["Escape"]).then(given, () => {});
+  return locked;
 }
 
 /** Whether a page fills the screen. */

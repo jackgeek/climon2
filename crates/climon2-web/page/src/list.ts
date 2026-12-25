@@ -154,8 +154,8 @@ export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
 }
 
 /** Of the sessions `deleted` the one whose row in the list `host` has the keyboard, if one is `drawn` and has it. */
-function held(host: HTMLElement, drawn: Map<string, Drawn>, deleted: Iterable<string> = []): string | undefined {
-  return [...deleted].find((session) => drawn.get(session)?.button === host.ownerDocument.activeElement);
+function held(host: HTMLElement, drawn: Map<string, Drawn>, deleted?: Iterable<string>): string | undefined {
+  return deleted && [...deleted].find((session) => drawn.get(session)?.button === host.ownerDocument.activeElement);
 }
 
 /** Gives the keyboard to the row of `session` in the list `host`, if it has one. */

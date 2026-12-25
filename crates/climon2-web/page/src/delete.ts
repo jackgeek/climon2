@@ -110,8 +110,11 @@ export class Deletion {
    * connection has told no sessions.
    */
   done(rows: readonly Row[] | undefined): ReadonlySet<string> {
-    const gone = new Set(rows && this.confirmed);
-    for (const { session } of rows ?? []) {
+    if (!rows) {
+      return new Set();
+    }
+    const gone = new Set(this.confirmed);
+    for (const { session } of rows) {
       gone.delete(session);
     }
     for (const session of gone) {
