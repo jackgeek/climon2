@@ -707,6 +707,9 @@ pub(crate) mod tests {
         exchange.select(line.view, "two".to_owned());
         assert_eq!(line.selection(), "two");
         assert_eq!(line.selection(), "two");
+        assert_eq!(line.availability(), unselected());
+        exchange.avails(line.view, "newest".to_owned());
+        assert_eq!(line.availability(), "newest");
         assert_eq!(line.answer(), None);
         let refusal = || Refusal {
             code: Code::Gone,

@@ -623,6 +623,28 @@ pub(super) mod tests {
         );
     }
 
+    /// WKEY-06: a web view that chose a session is told what can run for it,
+    /// and one beside it that chose none is told as before.
+    #[test]
+    fn wkey_06_a_web_view_is_told_what_can_run_for_the_session_it_chose() {
+        let mut stood = Stood::new();
+        let [first, other] = [(); 2].map(|()| stood.exchange.line(VIEWED));
+        stood.turn();
+        let none = keys::unselected();
+        assert_eq!(first.availability(), none);
+        assert_eq!(stood.chooses(&first, LOCAL), Ok(()));
+        let told: Value = serde_json::from_str(&first.availability()).unwrap();
+        let why = |id: &str| {
+            let mut commands = told["commands"].as_array().unwrap().iter();
+            let command = commands.find(|command| command["id"] == id);
+            command.map(|command| command["reason"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(why("session.delete"), None, "{told}");
+        let elsewhere = "Only on the take control screen".to_owned();
+        assert_eq!(why("session.take_control"), Some(elsewhere));
+        assert_eq!(other.availability(), none);
+    }
+
     /// WLIM-02: what the web views may hold is reserved in the monitor's own
     /// account, which refuses to the byte what it has no room for.
     #[test]
