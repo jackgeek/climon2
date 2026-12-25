@@ -11,6 +11,7 @@ use super::{
         self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
         Monitor, Returning, SessionAt, Short, System, TakeControlScreen, toast::Toast,
     },
+    linking::{Came, Linkings},
     links::Watch,
     opening,
     pulling::{self, Fetched},
@@ -23,7 +24,8 @@ use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
-    showing::{How, Kind, Presence},
+    linking::{Asked, Done},
+    showing::{How, Kind, Presence, Viewing},
     snapshot::Snapshot,
 };
 use climon2_core::protocol::TerminalSize;
@@ -44,6 +46,8 @@ pub(super) struct Stepped {
     /// What the relays were at the step before, by which link toasts are
     /// raised.
     pub(super) watch: Watch,
+    /// What the web views asked of the relays (`linking`).
+    pub(super) linking: Linkings,
     /// The control periods that the web monitor before this one
     /// remembered, each with its session's reference, until that session
     /// is listed (`restarting`).
@@ -65,6 +69,7 @@ impl Stepped {
             now: clock::epoch(),
             toast: Numbered::default(),
             watch: Watch::default(),
+            linking: Linkings::default(),
             recalled: Vec::new(),
             pulling: None,
             copied: None,
@@ -85,6 +90,7 @@ impl Stepped {
             match event {
                 Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
                 Event::Clipboard(copy) => self.copied = Some(copy),
+                Event::Link(news) => self.linking.heard(news),
                 other => self.heard.extend(of_bytes(other)),
             }
         }
@@ -299,6 +305,19 @@ impl Sessions for Stepped {
         self.saves.take()
     }
 
+    fn link(
+        &mut self,
+        asker: (Viewing, HolderId),
+        asked: Asked,
+        views: &Viewers<HolderId>,
+    ) -> Option<Answer> {
+        self.links_as(asker, asked, views)
+    }
+
+    fn linked(&mut self) -> (Vec<Came>, Vec<Done>) {
+        Stepped::linked(self)
+    }
+
     /// One step, and the frame after it. A save of a session that is
     /// listed no longer is over. A session that is listed by now is
     /// recalled as the web monitor before this one remembered it
@@ -306,6 +325,7 @@ impl Sessions for Stepped {
     fn step(&mut self, views: &Viewers<HolderId>) {
         let events = self.monitor.step(&System, views);
         self.hears(events);
+        self.paired();
         self.recalls();
         self.links(views);
         let monitor = &self.monitor;

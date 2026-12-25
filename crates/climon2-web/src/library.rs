@@ -20,6 +20,8 @@ use climon2_core::{
     config::{Limits, web::WebConfig},
     layout::{ExecutableHome, HomeLayout, VersionBinary},
 };
+/// The PIN of a relay's link invitation.
+pub(crate) use climon2_monitor::Pin;
 /// What a shutdown of the monitor proved.
 pub(crate) use climon2_monitor::Verdict;
 /// How a file that climon2 remembers choices in is read and replaced.
@@ -49,6 +51,7 @@ mod grace;
 mod history;
 mod keys;
 mod leaving;
+mod linking;
 mod links;
 mod looking;
 mod opening;

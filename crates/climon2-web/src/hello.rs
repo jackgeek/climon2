@@ -4,7 +4,8 @@
 //! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
 //! `binding_set`, `binding_remove`, `binding_reset`,
-//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `browser_mute`, `notifications_key`,
+//! `preference_set`, `relay_pair`, `relay_edit`, `relay_disconnect`,
+//! `relay_reconnect`, `relay_forget`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `browser_mute`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `toast_shown`, `toast_blocked`, `toast_dismissed`, `notification_tap`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -18,7 +19,12 @@
 //! read here as a number and nothing more: it proves nothing, and which
 //! session it stands for is known to the web monitor alone
 //! (`push::Subscribers::tapped`).
-use crate::{annotating::AnnotationsSet, deleting::Offered, showing};
+use crate::{
+    annotating::AnnotationsSet,
+    deleting::Offered,
+    linking::{Key, RelayEdit, RelayPair},
+    showing,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -125,6 +131,26 @@ pub(crate) enum Message {
         command: Option<String>,
     },
     PreferenceSet(PreferenceSet),
+    /// A request to pair with a relay.
+    RelayPair(RelayPair),
+    /// A request to change a relay's name, its address or both.
+    RelayEdit(RelayEdit),
+    /// A request to close the link of the relay with the key `relay`, and
+    /// to dial it no more.
+    RelayDisconnect {
+        id: u64,
+        relay: Key,
+    },
+    /// A request to dial the relay with the key `relay` now.
+    RelayReconnect {
+        id: u64,
+        relay: Key,
+    },
+    /// A request to forget the relay with the key `relay`.
+    RelayForget {
+        id: u64,
+        relay: Key,
+    },
     /// The web view shows the toast with the number `toast` in full.
     ToastShown {
         toast: u64,
@@ -473,6 +499,11 @@ pub(crate) mod tests {
             "binding_remove",
             "binding_reset",
             "preference_set",
+            "relay_pair",
+            "relay_edit",
+            "relay_disconnect",
+            "relay_reconnect",
+            "relay_forget",
             "pairing_start",
             "pairing_approve",
             "pairing_cancel",

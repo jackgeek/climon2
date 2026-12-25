@@ -346,6 +346,9 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         hall.access.pairing(&event);
     }
     read_again(hall, now);
+    for done in hall.board.lines().links() {
+        records.linked(now, &done);
+    }
     records.visitors(now, hall.site.refused());
     records.violations(now, &mut hall.violations);
     announced(hall, now, records);

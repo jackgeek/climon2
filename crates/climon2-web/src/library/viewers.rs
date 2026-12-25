@@ -54,6 +54,7 @@
 use super::{
     history::Of,
     library::toast::Toast,
+    linking::Came,
     pulling::{Fetched, Puller},
     resuming::Gone,
     toasts::Toasting,
@@ -63,6 +64,7 @@ use crate::{
     asked::{Answer, Code, Refusal},
     deleting::Delete,
     filter::Filter,
+    linking::Done,
     push::Answered,
     showing::{
         Ask, Asked, Drew, Exchange, How, Kind, Listed, NO_SELECTION, Page, Pasted, Presence,
@@ -252,6 +254,20 @@ pub(super) trait Sessions {
     /// What the saves that were answered since the last call came to, each
     /// with the holder that asked.
     fn saved(&mut self) -> Vec<(Self::Holder, Answer)>;
+
+    /// The web view and holder `asker` asks `asked` of the relays
+    /// (`linking`). A change has its answer at once, and a pairing has
+    /// none: what it came to is said by [`Self::linked`], once.
+    fn link(
+        &mut self,
+        asker: (Viewing, Self::Holder),
+        asked: crate::linking::Asked,
+        views: &Viewers<Self::Holder>,
+    ) -> Option<Answer>;
+
+    /// What the pairings that ended since the last call came to, each for
+    /// its web view, and what was done to the relays, for the record.
+    fn linked(&mut self) -> (Vec<Came>, Vec<Done>);
 
     /// One step of the monitor.
     fn step(&mut self, views: &Viewers<Self::Holder>);
@@ -854,6 +870,7 @@ impl<H: Copy + Eq> Viewers<H> {
             self.settles(view, sessions, exchange);
         }
         self.saved(sessions, exchange);
+        self.linked(sessions, exchange);
         self.fetched(sessions, exchange);
         self.tells_toasts(sessions, exchange);
         self.came(exchange);
@@ -995,6 +1012,7 @@ impl<H: Copy + Eq> Viewers<H> {
             Request::Listed(listed) => {
                 return self.listed((view, holder), listed, sessions, exchange);
             }
+            Request::Relay(asked) => return sessions.link((view, holder), asked, self),
         };
         Some(answer)
     }
@@ -1272,6 +1290,8 @@ pub(super) mod tests {
         pub(in crate::library) steps: Vec<(u32, Standing)>,
         /// What the library answers next to saves, each with its holder.
         pub(in crate::library) saved: Vec<(u32, Answer)>,
+        /// What [`Sessions::linked`] gives next.
+        pub(in crate::library) linked: (Vec<Came>, Vec<Done>),
         /// Whether the monitor still looks for its sessions: it is not
         /// known yet where a page can go.
         pub(in crate::library) looks: bool,
@@ -1426,6 +1446,21 @@ pub(super) mod tests {
 
         fn saved(&mut self) -> Vec<(u32, Answer)> {
             std::mem::take(&mut self.saved)
+        }
+
+        fn link(
+            &mut self,
+            (_, holder): (Viewing, u32),
+            asked: crate::linking::Asked,
+            _: &Viewers<u32>,
+        ) -> Option<Answer> {
+            let paired = matches!(asked.linking, crate::linking::Linking::Pair { .. });
+            self.log.push(format!("link {holder} {:?}", asked.linking));
+            (!paired).then_some(Ok(()))
+        }
+
+        fn linked(&mut self) -> (Vec<Came>, Vec<Done>) {
+            std::mem::take(&mut self.linked)
         }
 
         fn step(&mut self, views: &Viewers<u32>) {

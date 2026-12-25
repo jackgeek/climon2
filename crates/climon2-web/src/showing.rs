@@ -32,6 +32,7 @@ use std::{
 mod away;
 mod coming;
 mod copied;
+mod linked;
 mod pulled;
 mod room;
 mod stopping;
@@ -145,6 +146,8 @@ pub(crate) enum Request {
     /// It is about any session that is listed, whether the web view shows it
     /// or not.
     Listed(Listed),
+    /// It is about the relays that the home remembers.
+    Relay(crate::linking::Asked),
 }
 
 /// A request about a session that is listed.
@@ -283,6 +286,9 @@ struct Slot {
     /// What its `clipboard_pull` came to, until the loop has said it
     /// (`pulled`).
     pulled: Option<pulled::Came>,
+    /// What its `relay_pair` came to, until the loop has said it
+    /// (`linked`).
+    paired: Option<linked::Came>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
     discarded: Option<()>,
@@ -309,6 +315,7 @@ impl Slot {
             answer: None,
             snapshot: None,
             pulled: None,
+            paired: None,
             discarded: None,
             show: None,
             restoration: Queue::default(),
@@ -369,6 +376,9 @@ struct Slots {
     /// The announcements that the library's thread has not taken yet
     /// (`toasts`).
     announced: Vec<toasts::Announced>,
+    /// What web views did to the relays that the loop has not recorded
+    /// yet (`linked`).
+    linked: Vec<crate::linking::Done>,
 }
 
 /// Where the loop and the library's thread leave each other what the web

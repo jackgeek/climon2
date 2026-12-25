@@ -68,6 +68,7 @@ mod copying;
 mod counted;
 mod deleting;
 mod lingering;
+mod linking;
 mod memory;
 mod notifications;
 mod pairing;
@@ -191,6 +192,8 @@ struct Open {
     copying: Option<copying::Run>,
     /// Its latest request for a session's clipboard copy.
     pulling: Option<pulling::Run>,
+    /// The number of its `relay_pair` whose pairing runs (`linking`).
+    pairing: Option<u64>,
     /// The cases of a policy violation it reported.
     violations: Seen,
 }
@@ -326,6 +329,7 @@ impl Open {
             paste: None,
             copying: None,
             pulling: None,
+            pairing: None,
             violations: Seen::default(),
         }
     }
@@ -361,6 +365,7 @@ impl Open {
             .and_then(|message| self.toasts(message))
             .and_then(|message| self.taps(message, news))
             .and_then(|message| self.binds(message, news))
+            .and_then(|message| self.links(message, browser))
             .and_then(|message| self.settles(message, browser, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -560,7 +565,9 @@ impl Open {
         let told = self.told.next(news.shown, lists, &pairing, setup);
         // After everything else there is to tell: a copy and a snapshot
         // are long. The copy goes first: its user waits for it.
-        told.or_else(|| self.pulled()).or_else(|| self.copied())
+        told.or_else(|| self.paired())
+            .or_else(|| self.pulled())
+            .or_else(|| self.copied())
     }
 }
 
@@ -1109,6 +1116,14 @@ mod tests {
             hall.lines.pulled(view, id, pulled);
         }
 
+        /// The pairing with a relay that the one web view's `relay_pair`
+        /// with the number `id` asks for came to `paired`.
+        fn relay_paired(hall: &mut Hall, id: u64, paired: Result<Vec<crate::asked::Field>, Code>) {
+            let view = hall.lines.asked()[0].view;
+            let paired = paired.map_err(|code| crate::asked::Refusal { code, text: None });
+            hall.lines.paired(view, id, paired);
+        }
+
         /// Every request that is built so far. A ticket that builds one adds it
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
@@ -1242,6 +1257,63 @@ mod tests {
                     fails: vec![("not_saved", |hall| {
                         let file = hall.home.path().join(climon2_core::layout::WEB_PREFERENCES);
                         std::fs::create_dir(file).unwrap();
+                    })],
+                },
+                Built {
+                    kind: "relay_pair",
+                    request: |id| json!({ "type": "relay_pair", "id": id, "relay": null, "address": "yak.lan:7222", "pin": "1234-5678" }),
+                    before: |hall| {
+                        let paired = ["relay", "name", "suggested", "fingerprint"]
+                            .map(|field| (field, json!("x")));
+                        let known = [("known", json!(false))];
+                        relay_paired(hall, 3, Ok(paired.into_iter().chain(known).collect()));
+                    },
+                    fails: vec![
+                        ("busy", |hall| relay_paired(hall, 4, Err(Code::Busy))),
+                        ("invalid", |hall| relay_paired(hall, 5, Err(Code::Invalid))),
+                        ("unavailable", |hall| {
+                            relay_paired(hall, 6, Err(Code::Unavailable))
+                        }),
+                        ("gone", |hall| relay_paired(hall, 7, Err(Code::Gone))),
+                    ],
+                },
+                Built {
+                    kind: "relay_edit",
+                    request: |id| json!({ "type": "relay_edit", "id": id, "relay": "07".repeat(32), "name": "yak", "address": null }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("invalid", |hall| hall.answers = Some(Err(Code::Invalid))),
+                    ],
+                },
+                Built {
+                    kind: "relay_disconnect",
+                    request: |id| json!({ "type": "relay_disconnect", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "relay_reconnect",
+                    request: |id| json!({ "type": "relay_reconnect", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "relay_forget",
+                    request: |id| json!({ "type": "relay_forget", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
                     })],
                 },
                 Built {
@@ -1558,8 +1630,12 @@ mod tests {
         /// done, and those fields. The `result` of every other request,
         /// and of these when they were not done, holds its type, its
         /// number and its error, and nothing else.
-        const GIVES: [(&str, &[&str]); 3] = [
+        const GIVES: [(&str, &[&str]); 4] = [
             ("snapshot_take", &["older_omitted"]),
+            (
+                "relay_pair",
+                &["relay", "name", "suggested", "fingerprint", "known"],
+            ),
             ("passkey_begin", &["challenge", "user", "exclude"]),
             ("notifications_key", &["key"]),
         ];
@@ -1700,16 +1776,8 @@ mod tests {
         /// The messages that carry an action and are still to come: the web
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
-        /// when the last request is built. Jump to attention (#1397) empties it
-        /// of the first, and Monitor links (#1409) of the others.
-        const TO_COME: [Asked; 6] = [
-            Asked::Request("attention_jump"),
-            Asked::Request("relay_disconnect"),
-            Asked::Request("relay_edit"),
-            Asked::Request("relay_forget"),
-            Asked::Request("relay_pair"),
-            Asked::Request("relay_reconnect"),
-        ];
+        /// when the last request is built. Jump to attention (#1397) empties it.
+        const TO_COME: [Asked; 1] = [Asked::Request("attention_jump")];
 
         /// Whether the web monitor takes a binary message from a web view that
         /// said `hello`.
