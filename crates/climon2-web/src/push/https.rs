@@ -14,7 +14,8 @@
 //!   and no more than [`ANSWER_MOST`] bytes of an answer's first line and
 //!   headers are read. The answer's body is never read. A test build has
 //!   no such limit of time: it reaches only the stand-in on its own
-//!   machine, and a test never fails for being slow.
+//!   machine, and a test never fails for being slow. Whoever has it sent
+//!   can end it before that ([`Carrier::cut`]).
 //! - **One request a connection.** No connection is kept for another
 //!   request.
 //!
@@ -172,16 +173,29 @@ impl Https {
     }
 }
 
+/// `error` of a request, of the kind that says that its time was over when
+/// that is what it is.
+fn failed(error: ureq::Error) -> io::Error {
+    match error {
+        ureq::Error::Timeout(_) => io::Error::new(io::ErrorKind::TimedOut, error),
+        error => io::Error::other(error),
+    }
+}
+
 impl Carrier for Https {
-    fn carry(&mut self, post: &Post) -> io::Result<u16> {
+    fn carry(&self, post: &Post) -> io::Result<u16> {
         let mut request = self.0.post(post.endpoint.text());
         for (name, value) in post.headers() {
             request = request.header(name, value);
         }
-        let answer = request
-            .send(post.body.as_slice())
-            .map_err(io::Error::other)?;
+        let answer = request.send(post.body.as_slice()).map_err(failed)?;
         Ok(answer.status().as_u16())
+    }
+
+    /// A name that is being looked up and a connection that is being made are
+    /// not ended by this, but by [`LIMIT`].
+    fn cut(&self) {
+        self.0.clone().shutdown();
     }
 }
 
@@ -264,12 +278,40 @@ pub(super) mod tests {
     #[test]
     fn the_status_of_every_answer_comes_back() {
         let service = PushService::start();
-        let mut carrier = to(&service);
+        let carrier = to(&service);
         for status in [200, 201, 202, 400, 403, 404, 410, 413, 429, 500, 503] {
             service.answer_with(status);
             assert_eq!(carrier.carry(&post()).unwrap(), status);
         }
         assert_eq!(service.received().len(), 11);
+    }
+
+    /// WPUSH-06 (M36): a request that gets no answer ends when it is given
+    /// up, before any limit of time, and its carrier makes no other.
+    #[test]
+    fn wpush_06_a_request_that_is_given_up_ends() {
+        let service = PushService::start();
+        service.hold(None);
+        let carrier = to(&service);
+        std::thread::scope(|scope| {
+            let sent = scope.spawn(|| carrier.carry(&post()));
+            assert_eq!(service.awaited(1).len(), 1);
+            assert!(!sent.is_finished());
+            carrier.cut();
+            assert!(sent.join().unwrap().is_err());
+        });
+        service.hold_none();
+        assert!(carrier.carry(&post()).is_err());
+        assert_eq!(service.received().len(), 1);
+    }
+
+    /// Only a time that is over is said to be that.
+    #[test]
+    fn a_time_that_is_over_is_told_from_every_other_failure() {
+        let timeout = failed(ureq::Error::Timeout(ureq::Timeout::Global));
+        assert_eq!(timeout.kind(), io::ErrorKind::TimedOut);
+        let other = failed(ureq::Error::HostNotFound);
+        assert_eq!(other.kind(), io::ErrorKind::Other);
     }
 
     /// WPUSH-03 (N30): a redirect is never followed. The status of the
@@ -278,7 +320,7 @@ pub(super) mod tests {
     #[test]
     fn wpush_03_a_redirect_is_not_followed() {
         let service = PushService::start();
-        let mut carrier = to(&service);
+        let carrier = to(&service);
         for (sent, status) in (1..).zip([301, 302, 303, 307, 308]) {
             service.answer_as(status, "Location: https://push.example.net/elsewhere\r\n");
             assert_eq!(carrier.carry(&post()).unwrap(), status);
@@ -298,12 +340,12 @@ pub(super) mod tests {
     fn thr_17_a_certificate_is_always_checked_against_the_authorities_and_the_host() {
         let service = PushService::start();
         let route = || Route::Fixed(Some(service.address()));
-        let mut shipped_authorities = Https::through(RootCerts::WebPki, route(), None);
+        let shipped_authorities = Https::through(RootCerts::WebPki, route(), None);
         assert!(shipped_authorities.carry(&post()).is_err());
         let other = PushService::start();
-        let mut others = Https::through(taking(&other), route(), None);
+        let others = Https::through(taking(&other), route(), None);
         assert!(others.carry(&post()).is_err());
-        let mut none = Https::through(RootCerts::new_with_certs(&[]), route(), None);
+        let none = Https::through(RootCerts::new_with_certs(&[]), route(), None);
         assert!(none.carry(&post()).is_err());
         let unnamed = post_to("https://push.example.com/a");
         assert!(to(&service).carry(&unnamed).is_err());
@@ -330,7 +372,7 @@ pub(super) mod tests {
             sent
         });
         let service = PushService::start();
-        let mut carrier = Https::through(taking(&service), Route::Fixed(Some(address)), None);
+        let carrier = Https::through(taking(&service), Route::Fixed(Some(address)), None);
         assert!(carrier.carry(&post()).is_err());
         drop(carrier);
         let sent = plain.join().unwrap();
@@ -343,7 +385,7 @@ pub(super) mod tests {
     #[test]
     fn an_answer_is_read_up_to_8_kib_of_headers() {
         let service = PushService::start();
-        let mut carrier = to(&service);
+        let carrier = to(&service);
         let filler = |bytes: usize| format!("X-Filler: {}\r\n", "y".repeat(bytes));
         service.answer_as(201, &filler(7 * 1024));
         assert_eq!(carrier.carry(&post()).unwrap(), 201);
@@ -360,14 +402,14 @@ pub(super) mod tests {
         let service = PushService::start();
         let port = service.address().port();
         let looked = Route::Looked(DefaultResolver::default());
-        let mut carrier = Https::through(taking(&service), looked, None);
+        let carrier = Https::through(taking(&service), looked, None);
         // The stand-in listens at the port, and the name is looked up on
         // this machine alone: what comes back is that no address was
         // found, before any connection.
         let local = post_to(&format!("https://localhost:{port}/a"));
         let error = carrier.carry(&local).unwrap_err();
         assert_eq!(error.to_string(), "host not found");
-        let mut nowhere = Https::through(taking(&service), Route::Fixed(None), None);
+        let nowhere = Https::through(taking(&service), Route::Fixed(None), None);
         let error = nowhere.carry(&post()).unwrap_err();
         assert_eq!(error.to_string(), "host not found");
         assert!(service.received().is_empty());

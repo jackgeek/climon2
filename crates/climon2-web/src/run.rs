@@ -33,7 +33,7 @@ use climon2_platform::{
     terminal::{self, Signals},
     upgrade::{Restart, Watch},
 };
-use std::{ffi::OsString, io, net::TcpListener, path::Path, time::Duration};
+use std::{ffi::OsString, io, net::TcpListener, path::Path, sync::Arc, time::Duration};
 
 /// Runs a web monitor in the foreground until it is stopped. Arguments
 /// exclude argv[0]: the CLI passes on what `c2 web` was given. Returns the
@@ -223,9 +223,14 @@ fn monitor(
         let notifications = &config.web().notifications;
         let hosts = push::Hosts::with(&notifications.extra_push_hosts);
         let hold = Duration::from_secs(notifications.hold_seconds.into());
-        let (notifier, subscribers) =
-            push::start(&home.web(), notifications.enabled, (hosts, hold))?;
         let board = serving.board().clone();
+        let lines = board.lines().clone();
+        let given = push::Given {
+            hosts,
+            hold,
+            clock: Arc::new(move || lines.now()),
+        };
+        let (notifier, subscribers) = push::start(&home.web(), notifications.enabled, given)?;
         let library = Library::start(home, executables, config, (board, recalled), notifier)?;
         Ok((library, subscribers))
     }

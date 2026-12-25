@@ -84,8 +84,10 @@ impl<H> Viewers<H> {
     pub(super) fn looking(&self) -> Looking {
         let viewers = || self.views.values();
         let seen = viewers().filter(|viewer| viewer.visible());
+        let front = viewers().filter(|viewer| viewer.in_front());
         Looking {
             in_front: viewers().any(Viewer::in_front),
+            front: front.filter_map(Viewer::whose).cloned().collect(),
             visible: seen.filter_map(Viewer::whose).cloned().collect(),
             viewed: viewers().filter_map(Viewer::views).collect(),
             answered: self.answered.clone(),

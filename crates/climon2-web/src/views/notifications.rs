@@ -298,6 +298,8 @@ mod tests {
     #[test]
     fn wpush_03_only_a_known_or_listed_push_host_is_taken_and_the_web_view_learns_no_reason() {
         let mut hall = Hall::new();
+        let phone = paired_at(HERE, "Phone").browser;
+        browsers::add(hall.home.path(), &phone, Duration::from_secs(5)).unwrap();
         let mut view = hall.opened();
         let refused = [
             "https://webpush.apple.com/a",

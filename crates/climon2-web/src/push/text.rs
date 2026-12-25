@@ -18,6 +18,9 @@ pub(crate) const TITLE_MOST: usize = 100;
 const NAMELESS: &str = "climon2";
 /// What the test notification says.
 const TEST: &str = "Notifications are on";
+/// What the notification says that stands for every event there was no room
+/// for (resolution #1134, item 33).
+const MORE: &str = "More events occurred. Open climon2";
 /// The format's own number, which says that a payload is declarative.
 const DECLARATIVE: u64 = 8030;
 
@@ -30,6 +33,9 @@ pub(crate) enum Kind {
     /// Nothing: a browser turned notifications on, and is shown that they
     /// arrive (resolution #927, item 14).
     Test,
+    /// Nothing of one session: more happened in a minute than one browser is
+    /// told of (resolution #1134, item 33).
+    More,
 }
 
 impl Kind {
@@ -40,6 +46,7 @@ impl Kind {
             Self::Succeeded => "Succeeded",
             Self::Failed => "Failed",
             Self::Test => TEST,
+            Self::More => MORE,
         }
     }
 
@@ -50,7 +57,13 @@ impl Kind {
             Self::Succeeded => "A session succeeded",
             Self::Failed => "A session failed",
             Self::Test => TEST,
+            Self::More => MORE,
         }
+    }
+
+    /// Whether it is about no session.
+    fn is_of_no_session(self) -> bool {
+        matches!(self, Self::Test | Self::More)
     }
 
     /// The kind a record of a send names (resolution #1132, item 11).
@@ -59,6 +72,7 @@ impl Kind {
             Self::Attention => "attention",
             Self::Succeeded | Self::Failed => "outcome",
             Self::Test => "test",
+            Self::More => "more",
         }
     }
 }
@@ -93,9 +107,10 @@ fn title(label: &str) -> String {
 /// `kind`: JSON in the declarative format. A tap goes to `navigate`, and
 /// `tag` asks the device to replace the older notification that has the
 /// same one. With `hidden`, it holds fixed words and nothing of `label`.
-/// The test notification is about no session, and names none either way.
+/// The test notification and the one that says that more occurred are about
+/// no session, and name none either way.
 pub(crate) fn payload(kind: Kind, label: &str, hidden: bool, navigate: &str, tag: &str) -> String {
-    let title = if hidden || kind == Kind::Test {
+    let title = if hidden || kind.is_of_no_session() {
         NAMELESS.to_owned()
     } else {
         title(label)
@@ -178,14 +193,34 @@ mod tests {
         }
     }
 
-    /// D11: a record of a send names the kind: attention, an outcome or
-    /// the test.
+    /// WPUSH-05 (M33): the one that says more occurred says that, and nothing
+    /// of any session, whether or not its browser hides names.
+    #[test]
+    fn wpush_05_the_one_that_says_more_occurred_names_no_session() {
+        for hidden in [false, true] {
+            let payload = read(&payload(Kind::More, "secret-project", hidden, HERE, "0"));
+            let expected = json!({
+                "web_push": 8030,
+                "notification": {
+                    "title": "climon2",
+                    "body": "More events occurred. Open climon2",
+                    "navigate": HERE,
+                    "tag": "0",
+                },
+            });
+            assert_eq!(payload, expected);
+        }
+    }
+
+    /// D11: a record of a send names the kind: attention, an outcome,
+    /// that more occurred, or the test.
     #[test]
     fn wlog_07_each_kind_has_its_word_in_a_record() {
         let words = [
             (Kind::Attention, "attention"),
             (Kind::Succeeded, "outcome"),
             (Kind::Failed, "outcome"),
+            (Kind::More, "more"),
             (Kind::Test, "test"),
         ];
         for (kind, word) in words {

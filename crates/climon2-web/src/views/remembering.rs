@@ -237,7 +237,7 @@ mod tests {
             ("itself", "41", returns()),
         ] {
             let (mut hall, paired) = hall();
-            hall.notifications.stands("0b7e", 41);
+            hall.notifications.numbers("0b7e", 41);
             let stream = hall.signs_in();
             browsers::shows(hall.home.path(), &paired, "0b7c").unwrap();
             let hello = HELLO.replacen("\"user\"", &format!("\"{opened}\""), 1);
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn wpush_09_an_open_page_goes_to_the_session_of_a_notification_its_user_tapped() {
         let (mut hall, _) = hall();
-        hall.notifications.stands("0b7e", 41);
+        hall.notifications.numbers("0b7e", 41);
         let stream = hall.signs_in();
         hall.sent(&stream, vec![Frame::text(HELLO)], AT);
         // What it asked before is taken.
