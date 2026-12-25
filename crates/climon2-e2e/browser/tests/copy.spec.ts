@@ -11,7 +11,7 @@
 import type { Page } from "@playwright/test";
 import { connected, cut, waits, watched } from "../attempts";
 import { box, copies, copyPanel, grid, keepsCopies, opensCopy, push, snaps, text } from "../copying";
-import { shows } from "../drawn";
+import { FRAME, shows } from "../drawn";
 import { PREFERENCES, asked, tell } from "../fed";
 import { given } from "../given";
 import { expect, test } from "../harness";
@@ -117,13 +117,20 @@ test("WTERM-08: a mouse marks a rectangle from corner to corner, and Copy copies
   await page.mouse.up();
   await page.mouse.move(from.x, from.y);
   await expect(marked(page)).toHaveText("2 rows × 8 columns");
+  await expect(says(page)).toBeEmpty();
+  // The cells have their decorations only while they are not stripped, and the mark stays.
+  await expect(page.locator("#copy-rows")).not.toContainText("│");
+  await box(page, "Strip decorations").uncheck();
+  await expect(page.locator("#copy-rows")).toContainText("│");
+  await expect(marked(page)).toHaveText("2 rows × 8 columns");
+  await box(page, "Strip decorations").check();
   // The mark lies over the cells that it is of.
   const mark = await page.locator("#copy-mark").boundingBox();
   expect(Math.abs((mark?.x ?? 0) + (mark?.width ?? 0) - from.x)).toBeLessThan(8);
   await page.screenshot({ path: info.outputPath("rectangle.png") });
   await push(page, "Copy").click();
   await expect(copyPanel(page)).toBeHidden();
-  expect(await copies(page)).toEqual([" name\n size"]);
+  expect(await copies(page)).toEqual(["  name\n size"]);
 
   // The next time it opens as lines.
   await opensCopy(page);
@@ -193,7 +200,12 @@ test("WTERM-08: on a phone a finger taps two opposite corners, and drawn over th
   // Drawn over the cells, the finger scrolls and marks nothing.
   const top = await page.locator("#copy-grid").evaluate((one) => one.scrollTop);
   const { x, y } = await middle(page, "#copy-grid");
+  await page.locator("#copy-grid").evaluate((one) => {
+    one.addEventListener("scrollend", () => one.setAttribute("data-rests", ""), { once: true });
+  });
   await finger.draws({ x, y }, { x, y: y + 100 });
+  // A tap on cells that still move would only stop them.
+  await expect(page.locator("#copy-grid")).toHaveAttribute("data-rests");
   await expect.poll(() => page.locator("#copy-grid").evaluate((one) => one.scrollTop)).toBeLessThan(top);
   await expect(marked(page)).toHaveText("Tap the opposite corner");
   await page.locator("#copy-grid").evaluate((one) => one.scrollTo(0, one.scrollHeight));
@@ -220,7 +232,8 @@ test("WTERM-08: a snapshot is used once it is whole, one is asked for at a time,
   await tell(page, [{ ...part, number: 0, last: false }, { ...part, number: 1, last: true }]);
   expect(await asked(page, "part_ack")).toEqual([{ type: "part_ack", id: 1, number: 0 }]);
   await expect(text(page)).toHaveValue("");
-  await push(page, "Refresh").click();
+  // A press of Refresh asks for nothing meanwhile.
+  await push(page, "Refresh").click({ force: true });
   expect(await asked(page, "snapshot_take")).toEqual([take]);
   await tell(page, [{ type: "result", id: 1, error: null, older_omitted: false }]);
   await expect(text(page)).toHaveValue("half half");
@@ -283,7 +296,12 @@ test("WLOSS-03: while the connection is lost the snapshot can be copied and none
   await opensCopy(page);
   await expect(text(page)).toHaveValue("");
   await context.setOffline(false);
-  await page.getByRole("button", { name: "Retry now" }).click();
+  // The page connects by itself. The web monitor answers it in a turn of its clock.
+  const back = async () => {
+    await clocks.advance(FRAME);
+    return page.locator("#lost").isHidden();
+  };
+  await expect.poll(back, { intervals: [10, 50] }).toBe(true);
   await connected(page);
   await expect(text(page)).toHaveValue(/ready$/);
   await expect(says(page)).toBeEmpty();

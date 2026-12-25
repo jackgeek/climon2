@@ -10,7 +10,7 @@ import type { Choices } from "./choices";
 import { CopyGrid } from "./copy-grid";
 import { type Asks, Copying, readable } from "./copying";
 import type { Selection } from "./messages";
-import { boxed, lines } from "./plain-text";
+import { lines, texts } from "./plain-text";
 import type { Taken } from "./snapshot";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
@@ -42,7 +42,10 @@ export class CopyPanel {
     signal: AbortSignal,
   ) {
     this.copying = new Copying(around.snapshots);
-    this.grid = new CopyGrid(() => this.says(), signal);
+    this.grid = new CopyGrid(() => {
+      this.failed = "";
+      this.says();
+    }, signal);
     this.strips.addEventListener(
       "change",
       () => {
@@ -83,7 +86,7 @@ export class CopyPanel {
       this.shows();
       this.field.setSelectionRange(this.field.value.length, this.field.value.length);
       this.field.scrollTop = this.field.scrollHeight;
-      this.grid.holds(copying.rows ?? []);
+      this.grid.holds(this.texts);
     } else if (this.strips.checked !== this.choices.now.strip_decorations) {
       this.shows();
     }
@@ -103,23 +106,25 @@ export class CopyPanel {
   private shows(): void {
     this.strips.checked = this.choices.now.strip_decorations;
     this.field.value = lines(this.drawn ?? [], this.strips.checked);
+    this.grid.turns(this.texts);
+  }
+
+  /** The rows, with decorations or without, for their cells. */
+  private get texts(): string[] {
+    return texts(this.drawn ?? [], this.strips.checked);
   }
 
   /** Shows the lines, or the cells of which a rectangle can be marked. */
   private turns(): void {
     this.field.hidden = this.boxes.checked;
     element("copy-grid").hidden = !this.boxes.checked;
-    this.grid.holds(this.drawn ?? []);
+    this.grid.holds(this.texts);
   }
 
   /** What Copy copies: the rectangle that is marked, or the text that is selected, and all of it where none is. */
   private get chosen(): string {
-    const { box } = this.grid.marks;
     const { value, selectionStart, selectionEnd } = this.field;
-    if (this.boxes.checked) {
-      return box ? boxed(this.drawn ?? [], box, this.strips.checked) : "";
-    }
-    return value.slice(selectionStart, selectionEnd) || value;
+    return this.boxes.checked ? this.grid.text : value.slice(selectionStart, selectionEnd) || value;
   }
 
   /** Copies it. The panel closes once the clipboard has it. */

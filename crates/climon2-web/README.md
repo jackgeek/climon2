@@ -2112,7 +2112,7 @@ opens at the end, with the keyboard in the text.
 | Control | What it does |
 |---|---|
 | The text | Can be read and selected and not changed. A line that wrapped over several rows is one line. |
-| Strip decorations | Draws a blank for each character that programs draw frames with (U+2500 to U+25FF), and leaves out the blanks at the end of a line. It is the preference `strip_decorations`, which every web view shares. |
+| Strip decorations | Shows and copies a blank for each character that programs draw frames with (U+2500 to U+25FF), and none at the end of a line. It is the preference `strip_decorations`, which every web view shares. |
 | Rectangle selection | Shows the rows as cells, of which a rectangle can be marked. A mouse drags from corner to corner. A finger taps two opposite corners, and drawn over the cells it scrolls them. The arrow keys, `Home`, `End`, `PageUp` and `PageDown` move a cell, and mark with `Shift`. The panel says how many rows and columns are marked. |
 | Refresh | Takes a new snapshot. The old one stays until the new one is there. |
 | Copy | Copies the marked rectangle, or what is selected, or all of the text when nothing is, and closes the panel. Each row of a rectangle loses the blanks at its end. |

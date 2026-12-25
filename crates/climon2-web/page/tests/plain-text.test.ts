@@ -3,7 +3,7 @@
 // resolution #1137 (MB, AC4) and #1139 (item LK37), and from climon 1, whose
 // decorations are the ones stripped (U+2500 to U+25FF).
 import { expect, test } from "bun:test";
-import { boxed, cells, lines } from "../src/plain-text";
+import { boxed, cells, lines, texts } from "../src/plain-text";
 
 const row = (text: string, wrapped = false) => ({ text, wrapped });
 
@@ -34,10 +34,12 @@ test("WTERM-08: a character has its marks in its first cell, and a wide one a se
 test("WTERM-08: a rectangle is its cells of each row, without the blanks at the end", () => {
   const rows = [row("abcdef", true), row("a b   g"), row("a"), row("\u2502\u65e5x\u2502"), row("last")];
   const box = { top: 0, bottom: 3, left: 1, right: 4 };
-  expect(boxed(rows, box, false)).toBe("bcde\n b\n\n\u65e5x\u2502");
-  expect(boxed(rows, box, true)).toBe("bcde\n b\n\n\u65e5x");
-  expect(boxed(rows, { ...box, top: 4, bottom: 4, left: 0, right: 0 }, false)).toBe("l");
+  expect(boxed(texts(rows, false), box)).toBe("bcde\n b\n\n\u65e5x\u2502");
+  expect(boxed(texts(rows, true), box)).toBe("bcde\n b\n\n\u65e5x");
+  // A decoration leaves its column blank.
+  expect(texts(rows, true)[3]).toBe(" \u65e5x ");
+  expect(boxed(texts(rows, false), { ...box, top: 4, bottom: 4, left: 0, right: 0 })).toBe("l");
   // Half a wide character: its first half is the character, its second a blank.
-  expect(boxed(rows, { top: 3, bottom: 3, left: 0, right: 1 }, false)).toBe("\u2502\u65e5");
-  expect(boxed(rows, { top: 3, bottom: 3, left: 2, right: 3 }, false)).toBe(" x");
+  expect(boxed(texts(rows, false), { top: 3, bottom: 3, left: 0, right: 1 })).toBe("\u2502\u65e5");
+  expect(boxed(texts(rows, false), { top: 3, bottom: 3, left: 2, right: 3 })).toBe(" x");
 });

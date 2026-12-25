@@ -3,8 +3,7 @@
 // for a snapshot can have many thousands. Every character is drawn on as
 // many cells as it has, whatever the width of its picture.
 import { Marks } from "./marks";
-import type { TextRow } from "./messages";
-import { type Cell, cells } from "./plain-text";
+import { type Cell, boxed, cells } from "./plain-text";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -20,13 +19,14 @@ const NARROW = /^[ -~]$/;
 /** A row of the document that draws `text`. */
 function drawn(text: string): HTMLElement {
   const row = document.createElement("div");
-  for (const [at, one] of cells(text).entries()) {
+  const all = cells(text);
+  for (const [at, one] of all.entries()) {
     if (NARROW.test(one)) {
       row.append(one);
     } else if (one !== "") {
       const cell = document.createElement("span");
       cell.textContent = one;
-      cell.className = cells(text)[at + 1] === "" ? "wide" : "";
+      cell.className = all[at + 1] === "" ? "wide" : "";
       row.append(cell);
     }
   }
@@ -36,7 +36,7 @@ function drawn(text: string): HTMLElement {
 export class CopyGrid {
   readonly marks = new Marks();
   private readonly grid = element("copy-grid");
-  private rows: readonly TextRow[] = [];
+  private rows: readonly string[] = [];
   private columns = 0;
   /** The first row that is drawn, and how many are. */
   private seen = "";
@@ -88,10 +88,23 @@ export class CopyGrid {
     window.addEventListener("resize", () => this.draws(), { signal });
   }
 
-  /** Holds `rows` from now on, with nothing marked, and is at their end. */
-  holds(rows: readonly TextRow[]): void {
+  /** What is marked, as it is copied. Nothing when nothing is. */
+  get text(): string {
+    const { box } = this.marks;
+    return box ? boxed(this.rows, box) : "";
+  }
+
+  /** Holds `rows` from now on, in place of others with the same cells. */
+  turns(rows: readonly string[]): void {
     this.rows = rows;
-    this.columns = rows.reduce((most, { text }) => Math.max(most, cells(text).length), 1);
+    this.seen = "";
+    this.draws();
+  }
+
+  /** Holds `rows` from now on, with nothing marked, and is at their end. */
+  holds(rows: readonly string[]): void {
+    this.rows = rows;
+    this.columns = rows.reduce((most, text) => Math.max(most, cells(text).length), 1);
     this.marks.clears();
     this.seen = "";
     element("copy-cells").style.height = `${rows.length * HIGH}px`;
@@ -149,7 +162,7 @@ export class CopyGrid {
     if (this.seen !== `${first} ${last}`) {
       this.seen = `${first} ${last}`;
       element("copy-rows").style.top = `${first * HIGH}px`;
-      element("copy-rows").replaceChildren(...this.rows.slice(first, last).map(({ text }) => drawn(text)));
+      element("copy-rows").replaceChildren(...this.rows.slice(first, last).map(drawn));
     }
   }
 

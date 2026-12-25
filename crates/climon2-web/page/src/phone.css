@@ -109,6 +109,11 @@
   padding: 8px 12px 12px;
 }
 
+/* What is marked has a line of its own, above the buttons. */
+.phone #copy-marked:not(:empty) {
+  flex: 1 0 100%;
+}
+
 #view.phone #copy-panel label {
   min-height: 44px;
 }

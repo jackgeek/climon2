@@ -7,13 +7,19 @@ import type { TextRow } from "./messages";
 /** The lines, blocks and shapes that programs draw their frames with, as climon 1 had them. */
 const DECORATIONS = /[\u2500-\u25ff]/g;
 
-/** `line` with a blank for each decoration, and none at its end. */
-const stripped = (line: string) => line.replace(DECORATIONS, " ").trimEnd();
+/** `text` with a blank for each decoration. */
+const blanked = (text: string) => text.replace(DECORATIONS, " ");
 
 /** The text of `rows`: those that a program wrote as one line are one. With `strip`, without decorations. */
 export function lines(rows: readonly TextRow[], strip: boolean): string {
   const text = rows.map(({ text, wrapped }) => (wrapped ? text : `${text}\n`)).join("").replace(/\n$/, "");
-  return strip ? text.split("\n").map(stripped).join("\n") : text;
+  const stripped = () => text.split("\n").map((line) => blanked(line).trimEnd());
+  return strip ? stripped().join("\n") : text;
+}
+
+/** The text of each of `rows` by itself, whose cells stay in their columns. With `strip`, without decorations. */
+export function texts(rows: readonly TextRow[], strip: boolean): string[] {
+  return rows.map(({ text }) => (strip ? blanked(text) : text));
 }
 
 /** The table of widths that the page draws the session with (emulator.ts), which its addon hands to a terminal. */
@@ -57,11 +63,10 @@ export type Box = { top: number; bottom: number; left: number; right: number };
  * A wide character is copied when its first half is within. Where only its
  * second half is, a blank keeps the others in their columns.
  */
-export function boxed(rows: readonly TextRow[], { top, bottom, left, right }: Box, strip: boolean): string {
-  const row = ({ text }: TextRow) => {
+export function boxed(rows: readonly string[], { top, bottom, left, right }: Box): string {
+  const row = (text: string) => {
     const [first, ...others] = cells(text).slice(left, right + 1);
-    const cut = [first || " ", ...others].join("");
-    return strip ? stripped(cut) : cut.trimEnd();
+    return [first || " ", ...others].join("").trimEnd();
   };
   return rows.slice(top, bottom + 1).map(row).join("\n");
 }
