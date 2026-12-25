@@ -5,6 +5,8 @@
 #[path = "common/give_up.rs"]
 #[allow(dead_code)]
 mod give_up;
+#[path = "common/leaving.rs"]
+mod leaving;
 
 use climon2_core::{
     SessionId,
@@ -17,6 +19,7 @@ use climon2_monitor::{
     Action, Canvas, Choice, Consumer, Drive, Event, Inputs, Look, Monitor, NO_ATTENTION, Paste,
     Presence, SessionAt, System, Toasting, Verdict, load, toast::Toast,
 };
+use leaving::leave;
 use std::{
     fs, io,
     path::Path,
@@ -77,7 +80,7 @@ fn started_with(root: &Path, config: &str) -> io::Result<Monitor> {
         link_clock: std::sync::Arc::new(climon2_monitor::System),
         look_clock: std::sync::Arc::new(climon2_monitor::System),
         schedule_clock: std::sync::Arc::new(climon2_monitor::System),
-        shutdown_clock: std::sync::Arc::new(climon2_monitor::Shutdown),
+        shutdown_clock: std::sync::Arc::new(leaving::Standing),
         toasts: climon2_monitor::toast::Timings::default(),
     })
 }
@@ -92,17 +95,6 @@ fn home() -> (tempfile::TempDir, std::path::PathBuf) {
 /// The time on the monitor's own clock, which these monitors run on.
 fn now() -> Instant {
     climon2_monitor::Clock::now(&System)
-}
-
-/// Shuts `monitor` down, a round at a time, and returns its verdict.
-fn leave(monitor: &mut Monitor) -> Verdict {
-    monitor.shut_down();
-    give_up::wait_for("the monitor to leave", || {
-        let left = monitor.waiting(now()).is_none();
-        monitor.waited();
-        left.then_some(())
-    });
-    monitor.left()
 }
 
 /// Steps `monitor` until `done` holds of it, gathering the events each
