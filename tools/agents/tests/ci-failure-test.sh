@@ -341,16 +341,17 @@ run_script "$d"
 check "a real failure is reported before a missing run" "$((code != 1))" "exit $code"
 rm -rf "$d"
 
-# The TUI look feature's ticket branches select no gate on a push by design.
+# No branch lands without a gate, whatever its name: the TUI look's ticket
+# branches once did (#1455, landed as #2153).
 passed
 no_gate 3
 into feature/tui-look tui-look/1460-drawers
 runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
 run_script "$d"
-check "a tui-look/* branch lands without a gate" "$((code != 0))" "exit $code"
+check "a tui-look/* branch does not land in a feature branch without a gate" "$((code != 5))" "exit $code"
 into main tui-look/1460-drawers
 run_script "$d"
-check "but not into main" "$((code != 5))" "exit $code"
+check "nor into main" "$((code != 5))" "exit $code"
 into main feature/tui-look
 runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
 run_script "$d"
