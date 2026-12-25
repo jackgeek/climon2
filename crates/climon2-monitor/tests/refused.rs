@@ -13,8 +13,8 @@ use climon2_monitor::{
     Action, Clock, Consumer, Drive, Monitor, Presence, SessionAt, Verdict, annotations::Change,
     toast::Toast,
 };
-use common::{give_up::wait_for, *};
-use std::{cell::Cell, sync::Arc};
+use common::{give_up::wait_for, leaving::left_on, *};
+use std::cell::Cell;
 
 /// A consumer whose window has focus, presenting the selected session and
 /// giving it room as the test sets them.
@@ -51,9 +51,7 @@ impl Consumer for Presenting {
 }
 
 /// A monitor, on a clock that stands still, that remembers one relay whose
-/// played client holds its answers. Its shutdown's deadline runs on that
-/// clock too: how long a loaded machine takes to leave never makes the
-/// shutdown unconfirmed (#2234).
+/// played client holds its answers.
 struct Held {
     /// The monitor's home, which must outlive it.
     _directory: tempfile::TempDir,
@@ -78,14 +76,7 @@ impl Held {
         let (stored, own) = record(&relay, "buildbox");
         remember(&root, &[stored]);
         let served = relay.serve(own.public());
-        let clock = Manual::new();
-        let clocks = Clocks {
-            link: Arc::new(climon2_monitor::System),
-            look: Arc::new(climon2_monitor::System),
-            schedule: Arc::new(climon2_monitor::System),
-            shutdown: Arc::new(clock.clone()),
-        };
-        let monitor = started_clocked(&root, CONFIG, clocks, "info");
+        let monitor = started_with(&root, CONFIG);
         served.say(session(1, "vim"));
         Self {
             _directory: directory,
@@ -94,7 +85,7 @@ impl Held {
                 presence: Cell::new(Presence::Viewed),
                 size: Cell::new((80, 24)),
             },
-            clock,
+            clock: Manual::new(),
             remote: SessionAt::remote(relay.identity.public(), id(1)),
             relay,
             own: own.public(),
@@ -278,7 +269,7 @@ impl Held {
     /// here no time passes that would end that wait: the test has given
     /// each such answer.
     fn leave(mut self) {
-        assert_eq!(leave_on(&mut self.monitor, &self.clock), Verdict::Clean);
+        assert_eq!(leave(&mut self.monitor), Verdict::Clean);
     }
 
     fn act(&mut self, action: Action) {
@@ -565,7 +556,7 @@ fn a_shutdown_waits_for_a_keys_late_answer_and_is_clean() {
     let key = held.next("Input a");
     held.monitor.shut_down();
     wait_for("the session waited for", || {
-        (held.monitor.waiting(held.clock.now()) == Some(1)).then_some(())
+        (held.monitor.waiting(Standing.now()) == Some(1)).then_some(())
     });
     // A closed stream grants no credit, so each credit is a round of the
     // shutdown that still waited for the key's answer.
@@ -578,7 +569,7 @@ fn a_shutdown_waits_for_a_keys_late_answer_and_is_clean() {
     }
     held.accept(&key);
     assert_eq!(
-        left_on(&mut held.monitor, &held.clock),
+        left_on(&mut held.monitor, &Standing),
         Verdict::Clean,
         "the key was answered"
     );
