@@ -45,7 +45,7 @@ A page for each message is written with the code that sends it.
 | [cancel.md](cancel.md) | Cancel the pairing. |
 | [reread.md](reread.md) | The file of paired browsers changed: read it again. |
 | [list.md](list.md) | Which paired browsers are connected now. |
-| [status.md](status.md) | Where the web monitor runs, and how full it is. |
+| [status.md](status.md) | Where the web monitor runs, how its notifications stand, and how full it is. |
 
 ## The socket
 
@@ -83,7 +83,7 @@ no later version adds a field to them or takes one away.
 
 | Command sends | Web monitor answers | Purpose |
 |---|---|---|
-| [`status`](status.md) | `status`: its process, port and addresses, and web views and paired browsers counted. Still to come: a transport's state and the push hosts refused | All that `c2 web status` shows. |
+| [`status`](status.md) | `status`: its process, port and addresses, how notifications stand with the push hosts refused, and web views and paired browsers counted. Still to come: a transport's state | All that `c2 web status` shows. |
 | [`list`](list.md) | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
 | [`reread`](reread.md) | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
 | `pair` with `address` | `code`, then `check`, then `ended` | Pair a browser. |

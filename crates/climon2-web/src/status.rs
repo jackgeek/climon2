@@ -1,6 +1,7 @@
-//! `c2 web status [-j]` (resolution #1142, items 7, 11 and 13; resolution
-//! #1134, item 40): whether the web monitor of the climon2 home runs,
-//! where, and how many web views and paired browsers it has against the
+//! `c2 web status [-j]` (resolution #1142, items 7 and 11 to 13;
+//! resolution #1134, item 40; resolution #1130, items 13 and 14): whether
+//! the web monitor of the climon2 home runs, where, how notifications
+//! stand, and how many web views and paired browsers it has against the
 //! limits of both.
 //!
 //! - The state file says where a web monitor's command socket is, and only
@@ -25,6 +26,7 @@ use crate::{
     clock::{self, Clock},
     described::{ADDRESS, SENTENCE, TAG},
     list::{minute, other},
+    push::Working,
     question::{self, Reply},
     revoke::failure,
     state::{self, Found, Running},
@@ -80,6 +82,8 @@ pub(crate) struct Facts {
 pub(crate) struct Status {
     #[serde(flatten)]
     facts: Facts,
+    /// How notifications stand, with each push host that is not known.
+    notifications: Working,
     web_views: usize,
     web_views_most: usize,
     /// None when the file of paired browsers cannot be read.
@@ -164,10 +168,17 @@ impl Facts {
     }
 
     /// The `status` message of that web monitor while it has `web_views`
-    /// web views and `paired_browsers` paired browsers.
-    pub(crate) fn message(&self, web_views: usize, paired_browsers: Option<usize>) -> String {
+    /// web views and `paired_browsers` paired browsers, and its
+    /// notifications stand as `notifications` says.
+    pub(crate) fn message(
+        &self,
+        web_views: usize,
+        paired_browsers: Option<usize>,
+        notifications: Working,
+    ) -> String {
         let status = Status {
             facts: self.clone(),
+            notifications,
             web_views,
             web_views_most: WEB_VIEWS_MOST,
             paired_browsers,
@@ -218,12 +229,13 @@ impl Status {
     fn text(&self, offset: fn(u64) -> i64) -> String {
         let facts = &self.facts;
         format!(
-            "running: process {}, since {}\nport: {}\n{}transport: {}\n{}\n",
+            "running: process {}, since {}\nport: {}\n{}transport: {}\n{}{}\n",
             facts.pid,
             minute(facts.since, offset),
             facts.port,
             facts.served(),
             facts.transport,
+            self.notifications.lines(),
             self.gauges()
         )
     }
@@ -341,6 +353,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         page,
+        push::{Subscribers, tests::none},
         revoke::tests::{Folder, HELLO, Monitor, SECOND, Stepping, THEN, monitor},
     };
     use climon2_core::config::web::{PluginName, Transport};
@@ -477,6 +490,8 @@ pub(crate) mod tests {
                 format!(
                     "running: process {pid}, since 2026-12-17 {}\nport: 7280\n  \
                      http://localhost:7280\ntransport: none\n\
+                     notifications: not offered. Notifications are turned off on the serving \
+                     machine.\n\
                      3 of 16 web views · 5 of 32 paired browsers\n",
                     &minute(THEN.as_secs(), ahead)[11..]
                 ),
@@ -485,7 +500,11 @@ pub(crate) mod tests {
                 true,
                 format!(
                     "{{\"addresses\":[{{\"address\":\"http://localhost:7280\",\"reach\":null,\
-                     \"reads\":null,\"transport\":null}}],\"paired_browsers\":5,\
+                     \"reads\":null,\"transport\":null}}],\"notifications\":{{\"not_working\":[],\
+                     \"offered\":false,\"on\":0,\"refused\":[],\
+                     \"setting\":\"web.notifications.extra_push_hosts\",\
+                     \"why\":\"Notifications are turned off on the serving machine.\"}},\
+                     \"paired_browsers\":5,\
                      \"paired_browsers_most\":32,\"pid\":{pid},\"port\":7280,\"running\":true,\
                      \"since\":{},\"transport\":\"none\",\"web_views\":3,\
                      \"web_views_most\":16}}\n",
@@ -493,7 +512,8 @@ pub(crate) mod tests {
                 ),
             ),
         ] {
-            let web = answering(&folder, plain().message(3, Some(5)));
+            let off = Subscribers::none("Notifications are turned off on the serving machine.");
+            let web = answering(&folder, plain().message(3, Some(5), off.working()));
             assert_eq!(run(&folder, json, &mut clock), (Ok(0), expected));
             let asked = format!(
                 "{{\"build\":\"{}\",\"type\":\"hello\"}}\n{{\"type\":\"status\"}}\n",
@@ -508,7 +528,7 @@ pub(crate) mod tests {
     /// is no address is not served, so it is not named.
     #[test]
     fn an_address_says_who_reads_and_who_reaches_it() {
-        let answer = serde_json::from_str(&served().message(0, None)).unwrap();
+        let answer = serde_json::from_str(&served().message(0, None, none())).unwrap();
         let status = Status::said(&answer).unwrap();
         assert_eq!(answer["type"], "status");
         assert_eq!(
@@ -524,6 +544,7 @@ pub(crate) mod tests {
              https://quiet.example.net        transport tailscale\n      \
              treat as readable by a third party · not known who can reach it\n\
              transport: tailscale\n\
+             notifications: not offered. not in this test\n\
              0 of 16 web views · paired browsers not known: their file cannot be read\n"
         );
         let line: Value = serde_json::from_str(&status.line()).unwrap();
@@ -561,7 +582,7 @@ pub(crate) mod tests {
             },
         ] {
             let facts = Facts::of(&another, &WebSettings::default(), &[]);
-            let web = answering(&folder, facts.message(0, Some(0)));
+            let web = answering(&folder, facts.message(0, Some(0), none()));
             let none = (Ok(1), NONE.0.to_owned());
             assert_eq!(run(&folder, false, &mut clock), none);
             web.asked();

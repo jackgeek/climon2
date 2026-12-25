@@ -264,12 +264,12 @@ pub(super) mod tests {
             .map(|(name, value)| (name.as_str(), *value))
             .collect();
         assert_eq!(headers, expected);
-        // A port and a query are part of the address, and are sent.
-        let far = post_to("https://web.push.apple.com:8443/a/b?c=d");
+        // A query is part of the address, and is sent.
+        let far = post_to("https://web.push.apple.com/a/b?c=d");
         assert_eq!(to(&service).carry(&far).unwrap(), 201);
         let request = &service.received()[1];
         assert_eq!(request.path, "/a/b?c=d");
-        assert_eq!(request.header("host"), Some("web.push.apple.com:8443"));
+        assert_eq!(request.header("host"), Some("web.push.apple.com"));
     }
 
     /// Whatever the push service answers, its status comes back: an
@@ -395,18 +395,17 @@ pub(super) mod tests {
     }
 
     /// N30, K10: a push host whose name leads to this machine is not
-    /// contacted, though a push service that would be taken listens
-    /// there. With nowhere to go nothing is sent either.
+    /// contacted: no connection is tried. With nowhere to go nothing is
+    /// sent either.
     #[test]
     fn wpush_03_a_name_that_leads_to_a_loopback_address_is_not_contacted() {
         let service = PushService::start();
-        let port = service.address().port();
         let looked = Route::Looked(DefaultResolver::default());
         let carrier = Https::through(taking(&service), looked, None);
-        // The stand-in listens at the port, and the name is looked up on
-        // this machine alone: what comes back is that no address was
-        // found, before any connection.
-        let local = post_to(&format!("https://localhost:{port}/a"));
+        // The name is looked up on this machine alone: what comes back is
+        // that no address was found, before any connection, and not that
+        // a connection failed.
+        let local = post_to("https://localhost/a");
         let error = carrier.carry(&local).unwrap_err();
         assert_eq!(error.to_string(), "host not found");
         let nowhere = Https::through(taking(&service), Route::Fixed(None), None);

@@ -157,8 +157,10 @@ impl Scene {
 
     fn ends(self) {
         self.web.check_contacts();
-        // The sessions end once nobody can be told of it.
-        assert_eq!(self.web.stop(Signal::SIGTERM).status.code(), Some(143));
+        let stopped = self.web.stop(Signal::SIGTERM);
+        assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+        // Only now: a session that ends while the web monitor leaves it
+        // does not confirm that.
         fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
         assert_eq!(self.service.received().len(), self.received);
     }

@@ -9,7 +9,9 @@
 //! Nothing here needs time to pass.
 //!
 //! What `c2 web status` says of notifications and of a push host that was
-//! refused comes with #1420, and turning a browser's notifications off
+//! refused is #1420's: it is here for a web monitor with nothing listed,
+//! and in `web_notifications.rs` (WPUSH-03) with a listed host that is
+//! removed and listed again. Turning a browser's notifications off comes
 //! with #1423.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -18,6 +20,7 @@ mod support;
 
 use climon2_test_term::{
     browser_pairing::Browser,
+    push_service::Subscription,
     web::{WebMonitor, state_file},
 };
 use nix::sys::signal::Signal;
@@ -83,11 +86,25 @@ fn is_minute(text: &str) -> bool {
     text.chars().map(shape).collect::<String>() == "0000-00-00 00:00"
 }
 
+/// The setting that lists more push hosts.
+const PUSH_HOSTS: &str = "web.notifications.extra_push_hosts";
+
 /// What both forms say of `web`, which serves [`LISTED`] and has `views`
-/// web views and `browsers` paired browsers.
-fn assert_running(package: &Package, web: &WebMonitor, views: u64, browsers: u64) {
+/// web views and `browsers` paired browsers, none of which has
+/// notifications on. `refused` are the browser IDs and the push hosts
+/// that it refused.
+fn assert_running(
+    package: &Package,
+    web: &WebMonitor,
+    (views, browsers): (u64, u64),
+    refused: &[(&str, &str)],
+) {
     let (text, json) = status(package, 0);
     let (pid, port) = (web.pid(), web.port());
+    let named: Vec<Value> = refused
+        .iter()
+        .map(|(browser, host)| json!({ "browser": browser, "host": host }))
+        .collect();
     let address = |address: &str| json!({ "address": address, "transport": null, "reads": null, "reach": null });
     let expected = json!({
         "running": true,
@@ -96,6 +113,10 @@ fn assert_running(package: &Package, web: &WebMonitor, views: u64, browsers: u64
         "port": port,
         "addresses": [address(&format!("http://localhost:{port}")), address(LISTED)],
         "transport": "none",
+        "notifications": {
+            "offered": true, "why": null, "on": 0, "not_working": [], "refused": named,
+            "setting": PUSH_HOSTS,
+        },
         "web_views": views,
         "web_views_most": 16,
         "paired_browsers": browsers,
@@ -106,23 +127,40 @@ fn assert_running(package: &Package, web: &WebMonitor, views: u64, browsers: u64
     let (first, rest) = text.split_once('\n').expect("more than one line");
     let since = first.strip_prefix(&format!("running: process {pid}, since "));
     assert!(since.is_some_and(is_minute), "{text}");
+    let mut hosts: String = refused
+        .iter()
+        .map(|(browser, host)| {
+            format!("  browser {browser}: not turned on, its push host {host} is not known\n")
+        })
+        .collect();
+    if !refused.is_empty() {
+        hosts +=
+            &format!("  To allow a push host, add it to {PUSH_HOSTS} and start c2 web again.\n");
+    }
     let expected = format!(
         "port: {port}\n  \
            http://localhost:{port}\n  \
            {LISTED}\n      \
                treat as readable by a third party · not known who can reach it\n\
          transport: none\n\
+         notifications: on in 0 browsers\n\
+         {hosts}\
          {views} of 16 web views · {browsers} of 32 paired browsers\n"
     );
     assert_eq!(rest, expected);
 }
 
-/// WCMD-02 (PS5, C7, C11, C13, M40), without notifications: `c2 web
-/// status` exits 0 for a web monitor that runs, 1 where none does and
-/// where one was killed outright and left its state file behind, and 125
-/// for a state file that cannot be read. Both forms give the same facts. A
-/// web view counts from its `hello` until it is gone. A process that has
-/// the killed one's process ID is not taken for a web monitor.
+/// WCMD-02 (PS5, C7, C11-13, K13, M40): `c2 web status` exits 0 for a web
+/// monitor that runs, 1 where none does and where one was killed outright
+/// and left its state file behind, and 125 for a state file that cannot be
+/// read. Both forms give the same facts, how notifications stand among
+/// them. A web view counts from its `hello` until it is gone. A push host
+/// that was refused when a browser tried to turn notifications on is
+/// named with that browser and with the setting that would allow it,
+/// though the web view was told no reason, and nothing else of the address
+/// is said; an address that names no host to list is not named. The next
+/// web monitor remembers none of it. A process that has the killed one's
+/// process ID is not taken for a web monitor.
 #[test]
 fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
     let package = Package::new();
@@ -131,21 +169,57 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
     assert!(!home.join("web").exists(), "it makes nothing");
 
     let web = unhurried(&package, &listing(&[LISTED.to_owned()]));
-    assert_running(&package, &web, 0, 0);
+    assert_running(&package, &web, (0, 0), &[]);
     let phone = pair(&package, &web, "Phone");
-    assert_running(&package, &web, 0, 1);
+    assert_running(&package, &web, (0, 1), &[]);
     let mut view = phone.view();
     while next(&mut view)["type"] != "pairing" {}
     assert!(quiet(&mut view));
     let mut silent = phone.sign_in();
     assert!(silent.is_open_and_quiet(), "it said no hello");
-    assert_running(&package, &web, 1, 1);
+    assert_running(&package, &web, (1, 1), &[]);
+
+    // The browser tries to turn notifications on at push hosts that are
+    // not known, and at addresses that name no host. The web view learns
+    // only that it did not work; the status names each host.
+    let at = Subscription::new("phone");
+    let addresses = [
+        "https://unlisted.example.org/secret-path",
+        "https://127.0.0.1/secret-path",
+        "https://fcm.googleapis.com:8443/secret-path",
+        "http://fcm.googleapis.com/secret-path",
+        "https://webpush.apple.com/secret-path",
+    ];
+    for (id, endpoint) in (1..).zip(addresses) {
+        let request = json!({
+            "type": "notifications_on", "id": id, "endpoint": endpoint,
+            "key": at.p256dh(), "secret": at.auth(),
+        });
+        view.say(&request.to_string());
+        let error = json!({ "code": "push_host", "text": null });
+        let refused = json!({ "type": "result", "id": id, "error": error });
+        let result = loop {
+            let message = next(&mut view);
+            if message["type"] == "result" {
+                break message;
+            }
+        };
+        assert_eq!(result, refused, "{endpoint}");
+    }
+    let id = phone.browser_id();
+    let refused = [
+        (id.as_str(), "unlisted.example.org"),
+        (id.as_str(), "webpush.apple.com"),
+    ];
+    assert_running(&package, &web, (1, 1), &refused);
+    let (text, json) = status(&package, 0);
+    assert!(!text.contains("secret-path") && !json.to_string().contains("secret-path"));
 
     // It needs no config.toml, so a mistake there hides nothing.
     let config = home.join("config.toml");
     let good = fs::read_to_string(&config).expect("config.toml");
     fs::write(&config, "web.port = 0\n").expect("write config.toml");
-    assert_running(&package, &web, 1, 1);
+    assert_running(&package, &web, (1, 1), &refused);
     fs::write(&config, good).expect("write config.toml");
 
     // A state file that cannot be read says nothing, whoever runs.
@@ -158,7 +232,7 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
     fs::write(&file, "{").expect("write the state file");
     assert_cannot_tell(&package, &damaged);
     fs::write(&file, &kept).expect("write the state file");
-    assert_running(&package, &web, 1, 1);
+    assert_running(&package, &web, (1, 1), &refused);
 
     // Killed outright, it leaves its state file.
     web.signal(Signal::SIGKILL);
@@ -174,7 +248,7 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
 
     // The next one takes its place, and is gone when it is stopped.
     let web = unhurried(&package, &listing(&[LISTED.to_owned()]));
-    assert_running(&package, &web, 0, 1);
+    assert_running(&package, &web, (0, 1), &[]);
     web.stop(Signal::SIGTERM);
     assert_not_running(&package);
     package.isolation.assert_clean();

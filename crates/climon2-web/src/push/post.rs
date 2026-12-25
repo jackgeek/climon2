@@ -10,6 +10,7 @@
 //! A [`Carrier`] takes a request to the push service and brings back the
 //! status of the answer. The one carrier speaks HTTPS (`https`): nothing
 //! in the web monitor writes a request as plain HTTP.
+use super::hosts;
 use std::io;
 
 /// How many seconds a push service may hold a notification that it cannot
@@ -20,8 +21,8 @@ pub(crate) const HOLD_SECONDS: u32 = 60 * 60;
 /// push service, checked when it is read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Endpoint {
-    /// The host, and its port when the address names one.
-    authority: String,
+    /// The host: a name in the one form of [`hosts::named`].
+    host: String,
     /// The path and the query, from the first `/`.
     path: String,
 }
@@ -29,38 +30,21 @@ pub(crate) struct Endpoint {
 impl Endpoint {
     /// The most bytes of an address.
     const MOST: usize = 2048;
-    /// The most bytes of a host name.
-    const HOST_MOST: usize = 253;
 
-    /// The address `text` holds: `https://`, a host name in lower case,
-    /// a port if any, and a path of visible ASCII characters. None for
-    /// anything else, such as another scheme or an address with a user
-    /// name in it.
+    /// The address `text` holds: `https://`, a host name in the one form
+    /// that push hosts are compared in ([`hosts::named`]), and a path of
+    /// visible ASCII characters. None for anything else, such as another
+    /// scheme, an address written as numbers, one that names a port or
+    /// one with a user name in it.
     pub(crate) fn read(text: &str) -> Option<Self> {
         let rest = text
             .strip_prefix("https://")
             .filter(|_| text.len() <= Self::MOST)?;
-        let (authority, _) = rest.split_once('/')?;
-        let path = &rest[authority.len()..];
-        let (host, port) = authority.split_once(':').unwrap_or((authority, "0"));
-        let fits = Self::is_host(host) && Self::is_port(port) && Self::is_path(path);
-        fits.then(|| Self {
-            authority: authority.to_owned(),
-            path: path.to_owned(),
-        })
-    }
-
-    /// Whether `host` is a host name: lower-case letters, digits, dots and
-    /// hyphens, and not too many.
-    fn is_host(host: &str) -> bool {
-        let named =
-            |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte);
-        !host.is_empty() && host.len() <= Self::HOST_MOST && host.bytes().all(named)
-    }
-
-    /// Whether `port` is a port: digits that make a number of 16 bits.
-    fn is_port(port: &str) -> bool {
-        port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok()
+        let (host, _) = rest.split_once('/')?;
+        let path = &rest[host.len()..];
+        let host = hosts::named(host)?.to_string();
+        let path = Some(path.to_owned()).filter(|path| Self::is_path(path))?;
+        Some(Self { host, path })
     }
 
     /// Whether `path` is visible ASCII alone.
@@ -70,21 +54,17 @@ impl Endpoint {
 
     /// The push host: the host name alone, which a record of a send names.
     pub(crate) fn host(&self) -> &str {
-        let (host, _) = self
-            .authority
-            .split_once(':')
-            .unwrap_or((&self.authority, ""));
-        host
+        &self.host
     }
 
     /// The whole address, as it was read.
     pub(crate) fn text(&self) -> String {
-        format!("https://{}{}", self.authority, self.path)
+        format!("https://{}{}", self.host, self.path)
     }
 
     /// The push service's origin, which a token is made for.
     pub(crate) fn origin(&self) -> String {
-        format!("https://{}", self.authority)
+        format!("https://{}", self.host)
     }
 }
 
@@ -161,6 +141,9 @@ pub(crate) mod tests {
         assert_eq!(HOLD_SECONDS, 3600);
     }
 
+    /// WPUSH-03 (N30; K10): an address is taken only as `https://`, a
+    /// host name in the one form of [`hosts::named`] and a path. One that
+    /// names a port is not taken, the HTTPS port among them.
     #[test]
     fn an_endpoint_is_an_https_address_with_a_plain_host_name() {
         let read =
@@ -170,12 +153,11 @@ pub(crate) mod tests {
             read("https://fcm.googleapis.com/fcm/send/a_b-c:d?e=f"),
             both("https://fcm.googleapis.com", "/fcm/send/a_b-c:d?e=f")
         );
-        assert_eq!(
-            read("https://web.push.apple.com:443/Q"),
-            both("https://web.push.apple.com:443", "/Q")
-        );
         assert_eq!(read("https://a/"), both("https://a", "/"));
-        assert_eq!(read("https://a:65535/"), both("https://a:65535", "/"));
+        let whole = "https://web.push.apple.com/Q?a=b";
+        let endpoint = Endpoint::read(whole).unwrap();
+        assert_eq!(endpoint.host(), "web.push.apple.com");
+        assert_eq!(endpoint.text(), whole);
         for refused in [
             "http://push.example.net/a",
             "https://push.example.net",
@@ -183,10 +165,15 @@ pub(crate) mod tests {
             "https://user@push.example.net/a",
             "https://user:secret@push.example.net/a",
             "https://Push.example.net/a",
-            "https://push.example.net:/a x",
+            "https://push.example.net./a",
+            "https://push.example.net:443/a",
+            "https://push.example.net:8443/a",
+            "https://push.example.net:/a",
             "https://push.example.net:65536/a",
             "https://push.example.net:1:2/a",
             "https://push.example.net:+1/a",
+            "https://127.0.0.1/a",
+            "https://192.168.1.5/a",
             "https://[::1]/a",
             "https://push.example.net/a b",
             "https://push.example.net/a\r\nTopic: x",
@@ -197,7 +184,9 @@ pub(crate) mod tests {
         ] {
             assert_eq!(Endpoint::read(refused), None, "{refused}");
         }
-        let host = "a".repeat(253);
+        let label = "a".repeat(63);
+        let host = format!("{label}.{label}.{label}.{}", "a".repeat(61));
+        assert_eq!(host.len(), 253);
         assert!(Endpoint::read(&format!("https://{host}/")).is_some());
         assert!(Endpoint::read(&format!("https://{host}a/")).is_none());
         let fits = format!("https://a/{}", "x".repeat(2048 - 10));

@@ -314,6 +314,10 @@ mod tests {
             "https://[::1]/a",
             "https://192.168.1.5/a",
             "https://10.0.0.1:8443/a",
+            "https://fcm.googleapis.com:8443/a",
+            "https://push.example.net:443/a",
+            "https://web.push.apple.com./a",
+            "https://Web.push.apple.com/a",
         ];
         let mut id = 0;
         for endpoint in refused {

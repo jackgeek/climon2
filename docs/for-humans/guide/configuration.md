@@ -699,7 +699,12 @@ once, when it starts, and again when it restarts for
   plugins, so [`c2 web`](commands.md#the-web-monitor) stops when the setting
   names one.
 - `web.notifications.extra_push_hosts` lists host names exactly, with no
-  wildcard, scheme or port, such as `"push.example.com"`.
+  wildcard, scheme or port, such as `"push.example.com"`. Capitals are read
+  as lower case. A name with a dot after it and an address given as numbers
+  are refused. The web monitor sends notifications to a listed host as it
+  does to a known push service, so list only the push service of a browser
+  you use; [`c2 web status`](commands.md#whether-it-runs) names a host that
+  a browser needed. The list is read when `c2 web` starts.
 - `web.header.items` and `web.strip.items` take the seven items of
   `tui.status_bar.items` (see [the status bar items](#the-status-bar-items)),
   each once. A `width` is CSS pixels, 1 to 65535, or `"1%"` to `"100%"`. An

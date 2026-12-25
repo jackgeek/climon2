@@ -835,17 +835,42 @@ fn not_known(name: &str, id: &str, host: &str) -> String {
     )
 }
 
-/// WPUSH-03 at Web (N30; K7, K10-16; C17; THR-18): a paired browser
-/// gives subscriptions at a name that only resembles a known push host,
-/// at a host over plain HTTP, at a loopback and a private address, and at
-/// a host nobody listed: each is refused with nothing stored or sent,
-/// the web view learns only that it did not work, and the serving
-/// machine's terminal names the host and the setting that would allow
+/// What `c2 web status` says of notifications: the lines of its text
+/// from `notifications:` to the counts, and the member of its JSON. Both
+/// forms exit with 0.
+fn standing(package: &Package) -> (String, Value) {
+    let said = |args: &[&str]| {
+        let output = support::scripted(package, "c2", args);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+    let text = said(&["web", "status"]);
+    let from = text
+        .find("notifications: ")
+        .expect("the line of notifications");
+    let to = text.rfind('\n').and_then(|end| text[..end].rfind('\n'));
+    let lines = text[from..=to.expect("the line of the counts")].to_owned();
+    let json: Value = serde_json::from_str(&said(&["web", "status", "-j"])).expect("JSON");
+    (lines, json["notifications"].clone())
+}
+
+/// What `c2 web status` says under its line of notifications of how a
+/// push host is allowed.
+const ALLOWING: &str = "  To allow a push host, add it to web.notifications.extra_push_hosts and start c2 web again.\n";
+
+/// WPUSH-03 at Web, and WCMD-02 for the refused host (N30; K7, K10-16;
+/// C12, C17; THR-18): a paired browser gives subscriptions at a name that
+/// only resembles a known push host, at a host over plain HTTP, at a
+/// loopback and a private address, at a known and a listed host with a
+/// port, a dot after the name or a capital in it, and at a host nobody
+/// listed: each is refused with nothing stored or sent, the web view
+/// learns only that it did not work, and the serving machine's terminal
+/// and `c2 web status` name the host and the setting that would allow
 /// it. At each known push host and at a host the setting lists, the
 /// subscription is taken and its test notification is sent. An answer
 /// that redirects is not followed. With the listed host removed from the
-/// setting later, its subscription is kept, named as not working and
-/// sent nothing.
+/// setting later, its subscription is kept, marked `not working` and
+/// sent nothing. With the host listed again it is sent to as before.
 ///
 /// A release archive sends to real push services alone and has no way
 /// to be told of the stand-in, which only a test build is
@@ -881,11 +906,18 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
         ),
         ("https://unlisted.example.org", Some("unlisted.example.org")),
         ("https://localhost", Some("localhost")),
-        ("https://127.0.0.1", Some("127.0.0.1")),
-        ("https://192.168.1.5:8443", Some("192.168.1.5")),
+        ("https://127.0.0.1", None),
+        ("https://192.168.1.5", None),
+        ("https://192.168.1.5:8443", None),
         ("http://web.push.apple.com", None),
         ("http://listed.example.org", None),
         ("https://[::1]", None),
+        ("https://fcm.googleapis.com:8443", None),
+        ("https://listed.example.org:443", None),
+        ("https://web.push.apple.com.", None),
+        ("https://listed.example.org.", None),
+        ("https://Web.push.apple.com", None),
+        ("https://LISTED.example.org", None),
     ];
     let mut id = 0;
     for (origin, _) in refused {
@@ -899,6 +931,36 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     assert!(!web_folder(&hub).join("notification.key").exists());
     assert!(service.received().is_empty(), "nothing is sent");
     web.check_contacts();
+
+    // `c2 web status` names each refused host that the setting would
+    // allow, with the browser and the setting, and nothing else of an
+    // address.
+    let browser = phone.browser_id();
+    let hosts: Vec<&str> = refused.iter().filter_map(|(_, host)| *host).collect();
+    assert_eq!(hosts.len(), 6);
+    let named: String = hosts
+        .iter()
+        .map(|host| {
+            format!("  browser {browser}: not turned on, its push host {host} is not known\n")
+        })
+        .collect();
+    let refused_hosts: Vec<Value> = hosts
+        .iter()
+        .map(|host| json!({ "browser": browser, "host": host }))
+        .collect();
+    let stands = |on: u64, not_working: Value| {
+        json!({
+            "offered": true, "why": null, "on": on, "not_working": not_working,
+            "refused": refused_hosts, "setting": "web.notifications.extra_push_hosts",
+        })
+    };
+    let (text, member) = standing(&hub);
+    assert_eq!(
+        text,
+        format!("notifications: on in 0 browsers\n{named}{ALLOWING}")
+    );
+    assert_eq!(member, stands(0, json!([])));
+    assert!(!text.contains(&path) && !member.to_string().contains(&path));
 
     // Each known push host, and each listed one, is taken.
     let taken = [
@@ -929,6 +991,12 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     let kept = subscriptions(&hub).expect("the subscription");
     assert_eq!(kept.as_array().map(Vec::len), Some(1));
     assert_eq!(kept[0]["endpoint"], at.endpoint_at("listed.example.org"));
+    let (text, member) = standing(&hub);
+    assert_eq!(
+        text,
+        format!("notifications: on in 1 browser\n{named}{ALLOWING}")
+    );
+    assert_eq!(member, stands(1, json!([])));
 
     // The push service answers with a redirect: it is not followed. The
     // one request is recorded as refused, and nothing goes to the address
@@ -957,21 +1025,22 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     // The terminal named each refused host with the setting, and at the
     // start the companies and the listed hosts. It never said the rest
     // of an address.
-    let browser = phone.browser_id();
     let lines = printed(web);
     let start = "c2 web: notifications: browsers that have them on: 0. They go only to the push \
                  services of Apple, Google, Microsoft and Mozilla and to the hosts that \
                  web.notifications.extra_push_hosts lists: push.example.net, listed.example.org.";
     assert!(lines.iter().any(|line| line == start), "{lines:?}");
-    let hosts = refused.iter().filter_map(|(_, host)| *host);
     let mut said: Vec<String> = hosts
+        .iter()
         .map(|host| not_known("phone", &browser, host))
         .collect();
     let no_address = format!(
         "c2 web: notifications not turned on in \"phone\" ({browser}): its push address is not \
-         an https address of a host name."
+         an https address of a host name with no port."
     );
-    said.extend([no_address.clone(), no_address.clone(), no_address]);
+    let unnamed = refused.iter().filter(|(_, host)| host.is_none()).count();
+    assert_eq!(unnamed, 12);
+    said.extend(vec![no_address; unnamed]);
     let about: Vec<&String> = lines
         .iter()
         .filter(|line| line.contains("notifications not turned on"))
@@ -980,10 +1049,10 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     assert!(lines.iter().all(|line| !line.contains(&path)), "{lines:?}");
 
     // The host is removed from the setting: the subscription is kept,
-    // named as not working, and sent nothing, though its session still
+    // marked `not working`, and sent nothing, though its session still
     // needs attention, which a web monitor tells of when it first sees it.
     let config_file = hub.isolation.climon2_home().join("config.toml");
-    fs::write(config_file, config(port, LISTED)).unwrap();
+    fs::write(&config_file, config(port, LISTED)).unwrap();
     let (web, _clock) = started_again(&hub, &service);
     let withheld = format!(
         "notification withheld browser=\"{browser}\" host=\"listed.example.org\" \
@@ -1009,8 +1078,25 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
         taken.len() + 1,
         "nothing more is sent"
     );
-    assert_eq!(subscriptions(&hub), Some(kept), "it is kept");
+    assert_eq!(subscriptions(&hub), Some(kept.clone()), "it is kept");
     web.check_contacts();
+    // `c2 web status` marks it, with its host and the setting. What an
+    // earlier web monitor refused is not remembered.
+    let (text, member) = standing(&hub);
+    assert_eq!(
+        text,
+        format!(
+            "notifications: on in 0 browsers\n  \
+               browser {browser}: not working, its push host listed.example.org is not known\n\
+             {ALLOWING}"
+        )
+    );
+    let expected = json!({
+        "offered": true, "why": null, "on": 0,
+        "not_working": [{ "browser": browser, "host": "listed.example.org" }],
+        "refused": [], "setting": "web.notifications.extra_push_hosts",
+    });
+    assert_eq!(member, expected);
     let lines = printed(web);
     let line = format!(
         "c2 web: notifications of browser {browser} are not working: its push host \
@@ -1018,6 +1104,35 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
          web.notifications.extra_push_hosts and start c2 web again."
     );
     assert!(lines.contains(&line), "{lines:?}");
+
+    // The host is listed again: the same subscription works as before.
+    // The session still needs attention, and its notification is sent.
+    fs::write(&config_file, config(port, both)).unwrap();
+    let (web, _clock) = started_again(&hub, &service);
+    let received = service.awaited(taken.len() + 2);
+    assert_eq!(received.len(), taken.len() + 2, "one notification");
+    let last = &received[taken.len() + 1];
+    assert_eq!(last.header("host"), Some("listed.example.org"));
+    assert_eq!(last.path, path);
+    at.open(&last.body).expect("its browser opens it");
+    assert_eq!(
+        subscriptions(&hub),
+        Some(kept),
+        "it is the one that was kept"
+    );
+    let (text, member) = standing(&hub);
+    assert_eq!(text, "notifications: on in 1 browser\n");
+    let expected = json!({
+        "offered": true, "why": null, "on": 1, "not_working": [], "refused": [],
+        "setting": "web.notifications.extra_push_hosts",
+    });
+    assert_eq!(member, expected);
+    web.check_contacts();
+    let lines = printed(web);
+    assert!(
+        lines.iter().all(|line| !line.contains("not working")),
+        "{lines:?}"
+    );
     fs::write(hub.isolation.home().join("finish"), "").unwrap();
 }
 

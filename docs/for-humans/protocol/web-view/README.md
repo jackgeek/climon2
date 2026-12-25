@@ -527,6 +527,11 @@ seconds for which its session is kept.
   keeps of its page's earlier web view stays as it was.
 - A page that connects again by itself before its earlier connection was found
   lost takes that one's place, so it is let in.
+- The newer connection of a page is the one that got its
+  [`challenge`](challenge.md) later. A `hello` that arrives on the older one
+  after the newer one was let in has no effect, and that connection ends
+  without a close code. A page therefore gives up a connection before it makes
+  another, and says `hello` on none that it gave up.
 - Coming back by itself is no use: the web view was used when its page was
   before. The web monitor remembers that in memory for the latest 64 pages. A
   page that it does not know counts as used longest ago.
@@ -638,7 +643,7 @@ the monitor library, a relay or the serving machine.
 | `not_saved` | It applies now but could not be saved; `text` says why. | Bindings, preferences |
 | `no_room` | The web monitor has no memory for it. | `snapshot_take` |
 | `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `pairing_approve`, `passkey_begin`, `passkey_add` |
-| `push_host` | This browser's push service is not allowed. The serving machine names it. | `notifications_on` |
+| `push_host` | Notifications cannot be turned on in this browser. The web view is told no reason; `c2 web status` on the serving machine names the host. | `notifications_on` |
 | `no_copy` | The session has no copy. | `clipboard_pull` |
 | `ended` | The copy went with the session. | `clipboard_pull` |
 | `unreachable` | The session or its link cannot be reached. | `clipboard_pull` |

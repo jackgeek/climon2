@@ -61,7 +61,7 @@ const REFUSED =
 const UNABLE =
   "This browser cannot show notifications here. On an iPhone or iPad, add climon2 to the Home Screen and open it from there.";
 const OFF = "Notifications are off on the serving machine.";
-const HOST = "Notifications cannot be sent to this browser's push service. See the output of c2 web on the serving machine.";
+const HOST = "Notifications cannot be turned on in this browser. Run c2 web status on the serving machine to see why.";
 
 /**
  * Stands in for the push service of the browser of `page`, from its next

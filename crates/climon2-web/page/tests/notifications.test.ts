@@ -323,12 +323,12 @@ test("wpush_10: a subscription that the web monitor refuses is ended, and the wo
   const cases: [Result, string][] = [
     [
       refused(2, "push_host", null),
-      "Notifications cannot be sent to this browser's push service. See the output of c2 web on the serving machine.",
+      "Notifications cannot be turned on in this browser. Run c2 web status on the serving machine to see why.",
     ],
     // The web monitor names no host to a web view, whatever it says.
     [
       refused(2, "push_host", "push.example.net"),
-      "Notifications cannot be sent to this browser's push service. See the output of c2 web on the serving machine.",
+      "Notifications cannot be turned on in this browser. Run c2 web status on the serving machine to see why.",
     ],
     [refused(2, "unavailable", "The subscription could not be saved."), "The subscription could not be saved."],
   ];
