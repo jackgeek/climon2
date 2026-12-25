@@ -493,9 +493,9 @@ fn wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404() {
         .filter(|(_, answer)| answer.status == OK)
         .collect();
     let listeners = served.visitors().len();
-    // Each of the page's nine files, by `GET` and by `HEAD`, with an
-    // `Origin` and without one.
-    assert_eq!(found.len(), 9 * 2 * 2 * listeners);
+    // Each of the page's nine files and the notification worker's
+    // script, by `GET` and by `HEAD`, with an `Origin` and without one.
+    assert_eq!(found.len(), 10 * 2 * 2 * listeners);
     // What is not HTTP gets no answer at all.
     for visitor in served.visitors() {
         assert_eq!(visitor.send(b"\x16\x03\x01\x00\x05hello"), b"");

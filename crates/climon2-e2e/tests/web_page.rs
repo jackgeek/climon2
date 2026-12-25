@@ -295,8 +295,8 @@ fn wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it() {
         }
     }
     assert_eq!(
-        text, 4,
-        "the document, the manifest, the script and the stylesheet"
+        text, 5,
+        "the document, the manifest, the script, the stylesheet and the notification worker"
     );
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     package.isolation.assert_clean();
