@@ -100,9 +100,8 @@ pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)
         machine: toast.machine.as_deref().or(machine).map(str::to_owned),
         first,
         named: name.map_or(0, |name| name.width()),
-        name_colour: None,
         second: toast.detail.clone(),
-        wraps: false,
+        ..Lines::default()
     }
 }
 

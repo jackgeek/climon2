@@ -19,7 +19,7 @@ impl Editor {
                 let shown = (self.note_rows.get(), self.note_width.get());
                 noted(note, press, paste, shown)
             }
-            None => false,
+            None => return Step::default(),
         };
         paste.cut(cut);
         Step::default()

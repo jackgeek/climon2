@@ -635,6 +635,35 @@ mod tests {
         interface.show().unwrap();
     }
 
+    /// Owner decision on #109 (Monitor supplement): the Escape that closes
+    /// the last modal paints what it covered at once, with no other frame
+    /// asked for, and that frame is whole: the next has nothing to add.
+    /// One that leaves a modal open paints nothing yet.
+    #[test]
+    fn closing_the_last_modal_paints_what_it_covered_at_once() {
+        on_a_host(|interface| {
+            let handed = |interface: &mut super::Interface| {
+                interface.output = crate::host::Output::default();
+                interface.hand_on().unwrap();
+                String::from_utf8_lossy(interface.output.pending()).into_owned()
+            };
+            for (keys, open) in [(&b"\x10"[..], 1), (b"\x0c", 1), (b"\x0c\x10", 2)] {
+                interface.input(keys).unwrap();
+                shown(interface);
+                handed(interface);
+                assert_eq!(handed(interface), "", "{keys:x?}: all is shown");
+                for left in (0..open).rev() {
+                    interface.input(b"\x1b\x1b[I").unwrap();
+                    assert_eq!(interface.device.covered(), left > 0, "{keys:x?}");
+                    let painted = !handed(interface).is_empty();
+                    assert_eq!(painted, left == 0, "{keys:x?}: {left} left");
+                }
+                shown(interface);
+                assert_eq!(handed(interface), "", "{keys:x?}: it was whole");
+            }
+        });
+    }
+
     /// Owner decision on #109 (pure supplement): only a key that closes the
     /// last modal uncovers the canvas and paints before the rest of the read;
     /// one that opens a modal, or leaves the canvas as it was, does not.
