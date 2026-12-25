@@ -69,13 +69,7 @@ impl Playing {
 
     /// Shuts the monitor down, and gives what its shutdown proved.
     fn leave(&mut self) -> Verdict {
-        let Self { monitor, clock, .. } = self;
-        monitor.shut_down();
-        wait_for("the shutdown", || {
-            monitor.waited();
-            monitor.waiting(clock.now()).is_none().then_some(())
-        });
-        monitor.left()
+        leave(&mut self.monitor)
     }
 }
 
