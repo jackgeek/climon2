@@ -224,8 +224,15 @@ fn wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue() {
     assert_eq!(second.toast, announcement, "it is not gone from the other");
     // However long the other cannot be seen, it is shown it when it is
     // seen again, and it is not over before that.
+    // The first has no spot meanwhile for what it is to show, and says so:
+    // a toast waits three seconds for one that says nothing.
     second.presents(SIZE.0, SIZE.1, &json!({ "visible": false }));
     settled(&mut second, &mut others);
+    settled(&mut first, &mut ids);
+    if first.toast != Value::Null {
+        first.answers_toast("toast_blocked");
+        settled(&mut first, &mut ids);
+    }
     let mut now = 1_000;
     for _ in 0..3 {
         now += SHOWN;
@@ -240,6 +247,8 @@ fn wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue() {
     web.move_clock(&clock, now + SHOWN - 1);
     settled(&mut second, &mut others);
     assert_eq!(second.toast, seen, "a millisecond before");
+    first.reports(SIZE.0, SIZE.1);
+    settled(&mut first, &mut ids);
     web.move_clock(&clock, now + SHOWN);
     is_back(&mut [&mut first, &mut second], &interrupted);
 
@@ -488,13 +497,14 @@ fn wtoast_03_what_the_serving_machine_revokes_is_announced_as_done_there() {
 }
 
 /// WTOAST-03, evidence for THR-05, on the test's clock: of two web views
-/// one is told of each toast and says nothing. A browser is paired, one is
-/// revoked and another is paired. The web view that answers is shown the
-/// second announcement the moment the first is over there, three seconds
-/// after it showed it, with nothing else going on, and the third the
-/// moment the second is over. The silent one is told of no other toast
+/// one is told of an announcement and says nothing. A browser is paired,
+/// one is revoked and another is paired. The web view that answers is
+/// shown the second announcement the moment the first is over there, three
+/// seconds after it showed it, with nothing else going on, and the third
+/// the moment the second is over. The silent one is told of no other toast
 /// meanwhile, and a request of its own is no answer. When it does say that
-/// it shows its toast it is shown each one once more or for the first time.
+/// it shows its toast, that one is over for it, and it is shown the two
+/// that it was never told of.
 #[test]
 fn wtoast_03_a_web_view_that_says_nothing_delays_no_announcement_for_another() {
     if archive() {
@@ -548,10 +558,10 @@ fn wtoast_03_a_web_view_that_says_nothing_delays_no_announcement_for_another() {
     settled(&mut silent, &mut others);
     assert_eq!(silent.toast, told, "it is told of no other meanwhile");
 
-    // It answers, and is shown what it has yet to see: the two that it
-    // was never told of, and the one that was over before it answered.
+    // It answers, and takes part again: the one it said nothing of is
+    // over for it, and it is shown the two that it was never told of.
     let (mut seen, mut numbers) = (Vec::new(), vec![told["id"].clone()]);
-    for round in 4..7 {
+    for round in 4..6 {
         show(&mut [(&mut silent, &mut others)]);
         silent.until("the next announcement", |page| {
             page.toast["kind"] == "announcement" && !numbers.contains(&page.toast["id"])
@@ -562,7 +572,9 @@ fn wtoast_03_a_web_view_that_says_nothing_delays_no_announcement_for_another() {
         web.move_clock(&clock, round * SHOWN);
     }
     seen.sort();
-    assert_eq!(seen, [paired, again, revoked], "each one, once");
+    assert_eq!(seen, [again, revoked], "each one, once");
+    settled(&mut silent, &mut others);
+    assert_eq!(silent.toast, Value::Null);
     settled(&mut first, &mut ids);
     assert_eq!(first.toast, Value::Null, "the other is shown none again");
     web.stop(Signal::SIGTERM);

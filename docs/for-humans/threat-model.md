@@ -35,9 +35,11 @@ in every connected web view is implemented, for a pairing, a revocation, an
 expiry, and a passkey that is added or removed
 ([#1400](https://github.com/jackgeek/climon2/issues/1400)). No connected
 web view keeps an announcement from another, whatever it sends or leaves
-unsent: one that does not answer for a toast is passed over after three
-seconds, once. It has stated
-limits: a web view that connects afterwards is shown nothing of it, a
+unsent: an announcement waits three seconds in all for a web view that
+does not answer, and no later one waits for it until it does. It has
+stated limits: a web view that connects afterwards is shown nothing of it, a
+web view that is sent it and does not answer within those three seconds is
+not sent it again, a
 change that is made while no web monitor runs is announced nowhere, and an
 entry that reaches the web monitor's files by other means than the web
 monitor is not announced. The notification of a pairing is not implemented.

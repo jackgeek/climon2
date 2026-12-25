@@ -51,24 +51,27 @@ none any more. A web view begins with none, so none is said after
 [`toast_blocked`](toast-blocked.md) when it has no room or no clear spot for
 it, and [`toast_dismissed`](toast-dismissed.md) when its user dismissed it.
 
-A web view has three seconds in all, on the web monitor's clock, in which
-toasts that it was sent may go without any of these answers. The time in
-which it is not `visible`, and is sent null, does not count. After that it
-is treated as a web view with no room:
+A toast waits three seconds in all, on the web monitor's clock, for a web
+view that was sent it and gives none of these answers. The time in which
+that web view is not `visible`, or has said `toast_blocked` and not reported
+itself since, does not count. Nothing else gives any of that time back: no
+[`report`](report.md), no other request, and no later toast. Then:
 
-- No toast waits for it, the one it was sent or any later one. Every other
-  web view is sent each toast when it would have been sent it with that web
-  view gone.
-- It is sent no other `toast` message, and keeps the one it has not
-  answered.
-- Only one of the three answers, for the toast it was sent last, gives it
-  room and its three seconds again. A [`report`](report.md), a request or
-  any other message does not. It is then sent the toast that is for it now,
-  and each `announcement` that it has yet to show, in no promised order.
+- The toast is over for that web view, as if it had answered
+  `toast_dismissed`. It is not sent that toast again.
+- That web view is treated as one with no room. No later toast waits for
+  it, and it is sent no other `toast` message.
+- One of the three answers, for the toast it was sent last, gives it room
+  again. It is then sent the toast that is for it now. An `announcement`
+  that was raised meanwhile is kept for it, as for a web view that is not
+  `visible`.
+- It has three seconds again whenever a toast is over for it.
 
-Three seconds is the time a toast shows. So a web view that says nothing
-keeps the next toast from the others no longer than one that shows the
-toast does.
+So a web view that says nothing keeps a toast from the others for at most
+three seconds, once for each toast that is for it, and a web view that
+never answers does so once. Three seconds is the time a toast shows: the
+others wait no longer for a web view that says nothing than for one that
+shows the toast.
 
 ## Rules
 
@@ -137,7 +140,9 @@ one for each of these, in the turn in which it happens:
   web views that have shown it, and in the one that dismissed it. A web view
   it is for that has not answered `toast_shown` yet keeps being sent it, and
   it has three seconds there once that web view shows it. So no web view
-  dismisses it for one that has yet to show it.
+  dismisses it for one that has yet to show it. A web view that was sent it
+  and answered nothing for three seconds has passed it up itself
+  ([The web view answers](#the-web-view-answers)).
 - One `announcement` shows at a time. The next is sent once the one before
   it is over, or waits only for web views that cannot show it now.
 - A web view that is not `visible` is sent the `announcement` once it can be
