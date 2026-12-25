@@ -21,8 +21,8 @@ test.describe("with the shared settings", () => {
   test("WCMD-10: the prefix, the key mode, the take-control key and the key hints are the configuration's @all", async ({ page, context, web, clocks, used }) => {
     const program = await shown(page, web, clocks, used);
     await expect(page.locator("#key_mode")).toHaveText("Prefixed");
-    // Nothing names a key.
-    await expect(page.locator("#palette_hint")).toBeHidden();
+    // Nothing names a key, though the user's list asks for the hint.
+    await expect(page.locator("#header-items .palette_hint")).toBeHidden();
 
     // The default prefix is a key like any other now, and so is a command's alone.
     await page.keyboard.press("Control+5");
@@ -66,12 +66,15 @@ test.describe("with settings of the TUI's alone", () => {
       "tui.chrome_dimensions.session_drawer.small.width = 60",
       'tui.status_bar.items = [{ item = "error" }]',
       'tui.theme.status.idle = { color = "#123456" }',
+      'web.header.items = [{ item = "label" }, { item = "status" }, { item = "control" }, { item = "key_mode" }, { item = "palette_hint" }]',
     ],
   });
 
   test("WCMD-10: the web view is as it is without them @all", async ({ page, web, clocks, used }) => {
     await shown(page, web, clocks, used);
-    // The header's own default items, and the sidebar's own default width.
+    // Key hints are on unless a setting says otherwise.
+    await expect(page.locator("#header-items .palette_hint")).toHaveText("Ctrl+P: Commands");
+    // The header's own items, and the sidebar's own default width.
     for (const id of ["label", "status", "control", "key_mode"]) {
       await expect(page.locator(`#header-items #${id}`)).toBeVisible();
     }
