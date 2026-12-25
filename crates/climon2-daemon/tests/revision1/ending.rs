@@ -16,7 +16,7 @@ const GRACE_LAST: u64 = HANGUP_GRACE.as_millis() as u64 - 1;
 use climon2_core::{
     hello::{HelloExtensions, Lifecycle},
     protocol::{HANGUP_GRACE, PTY_DRAIN_CAP, PTY_DRAIN_IDLE, read_frame},
-    wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
+    wire::{self, CommandResult, ControlRecord, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
 use climon2_test_term::{give_up, hook_clock::StillClock};
@@ -354,6 +354,24 @@ fn the_session_ends_only_after_its_controller_confirms_ready() {
     assert_eq!(crate::count(&attached.display, b"early-final"), 1);
     attached.confirm_ready();
     attached.session_ended();
+    session.finish();
+}
+
+/// #2229: a controller that left while it was behind on its output, and
+/// reads none of it, does not hold the session: the command's exit ends it
+/// at once. The session's clock stands still, so the five seconds after
+/// which such a connection is lost never pass.
+#[test]
+fn a_controller_that_left_unread_output_does_not_hold_the_sessions_end() {
+    let mut session = clocked("script");
+    let mut attached = ready_attachment(&session, &[]);
+    crate::script(&session, "long-titles 1 1000");
+    attached.send(|request_id| Leave { request_id }.to_frame());
+    assert_eq!(
+        crate::advertised_state(&session),
+        (Lifecycle::Detached, 0, false)
+    );
+    crate::issue(&session, "exit");
     session.finish();
 }
 

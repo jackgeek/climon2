@@ -3,8 +3,10 @@
 //! Peers encode and decode with `climon2-core`'s codec, which has its own
 //! tests; expectations are written out by hand from the wire reference.
 mod annotations;
+mod behind;
 mod clipboard;
 mod ending;
+mod final_flush;
 mod idle;
 mod interactive;
 mod kept;

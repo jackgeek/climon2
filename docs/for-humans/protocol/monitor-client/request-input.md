@@ -47,7 +47,7 @@ owns key/mouse/paste encoding and stale-gesture draining.
 
 The monitor sends keys again only after an explicit rejection, which had no
 effect, and only under a newer restoration of the same control period: a
-resize overtook them ([#1919](https://github.com/jackgeek/climon2/issues/1919)).
+resize, or the restoration of a client that fell behind, overtook them ([#1919](https://github.com/jackgeek/climon2/issues/1919)).
 It never sends a mouse report or a paste again.
 
 Local acceptance copies bytes but does not clear [attention](../../../../GLOSSARY.md#status-and-attention).
