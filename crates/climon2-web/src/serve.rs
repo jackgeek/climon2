@@ -168,14 +168,17 @@ pub(crate) fn until_ended(
     mut due: impl FnMut(Now) -> Option<Upgrading>,
 ) -> io::Result<Ended> {
     let mut hall = Hall::behind(doors)?;
-    match turns(&mut hall, clock, records, &mut stopped, &mut due)? {
-        Left::Stopped(signal) => {
-            stopping::stop(&mut hall, clock)?;
-            Ok(Ended::Stopped(signal))
-        }
+    let left = turns(&mut hall, clock, records, &mut stopped, &mut due)?;
+    closed(&mut hall, clock, left)
+}
+
+/// Closes the web views of `hall`, whose turns are over because of `left`:
+/// how the loop ended.
+fn closed(hall: &mut Hall<'_>, clock: &mut dyn Clock, left: Left) -> io::Result<Ended> {
+    match left {
+        Left::Stopped(signal) => stopping::stop(hall, clock).map(|()| Ended::Stopped(signal)),
         Left::Due(Due { restart, serves }) => {
-            stopping::restart(&mut hall, clock, &serves)?;
-            Ok(Ended::Restarting(restart))
+            stopping::restart(hall, clock, &serves).map(|()| Ended::Restarting(restart))
         }
     }
 }
@@ -202,13 +205,23 @@ fn turns(
             return Ok(Left::Stopped(signal));
         }
         let now = timed(hall, clock, records)?;
-        match due(now) {
-            None => {}
-            Some(Upgrading::Waits(waits)) => records.restart_waits(now, &waits),
-            Some(Upgrading::Due(due)) => {
-                records.restarting(now, &due.restart.into);
-                return Ok(Left::Due(due));
-            }
+        if let Some(due) = due(now).and_then(|upgrading| told(upgrading, now, records)) {
+            return Ok(Left::Due(due));
+        }
+    }
+}
+
+/// Records at `now` what there is to do about a new version: the restart,
+/// when it is due, and otherwise why it waits.
+fn told(upgrading: Upgrading, now: Now, records: &mut Records) -> Option<Due> {
+    match upgrading {
+        Upgrading::Waits(waits) => {
+            records.restart_waits(now, &waits);
+            None
+        }
+        Upgrading::Due(due) => {
+            records.restarting(now, &due.restart.into);
+            Some(due)
         }
     }
 }
