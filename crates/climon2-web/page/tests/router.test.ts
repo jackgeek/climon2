@@ -108,7 +108,9 @@ test("a new table and another mode hold for the next key", () => {
 
 test("with no table every key goes on", () => {
   const none = new Router("direct", false);
-  expect(presses(none, [ctrl("s"), PREFIX, press("x")])).toEqual([ON, ON, ON]);
+  // The first was held down already as the page began to hear.
+  expect(presses(none, [press("x", { repeat: true }), ctrl("s"), PREFIX, press("x")])).toEqual([ON, ON, ON, ON]);
+  expect(none.prefix).toBe("");
 });
 
 test("in the sidebar a key that is sent on goes to the session, and no other does", () => {
@@ -159,6 +161,8 @@ test("the key by which the browser pastes stays the browser's, unless a command 
     USED,
     { used: true, types: "\x16" },
   ]);
+  const prefix = router("direct", { ...BINDINGS, prefix: "Ctrl+V" });
+  expect(presses(prefix, [paste, paste])).toEqual([USED, { used: true, types: "\x16" }]);
   // On a Mac the command key pastes, and this is a key as any other.
   expect(presses(router("direct", BINDINGS, true), [PREFIX, paste])).toEqual([USED, { used: false, types: "\x1d" }]);
 });

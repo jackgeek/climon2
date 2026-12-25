@@ -39,7 +39,7 @@ export class Keymap {
 
   /** The command whose key `key` is in `scope`. */
   command(scope: Scope, key: string | undefined): string | undefined {
-    return key === undefined ? undefined : this.bound.get(scope)?.get(key);
+    return this.bound.get(scope)?.get(key as string);
   }
 
   /** What `key` does in `mode`, with a prefix `pending` before it or not. */
@@ -64,7 +64,7 @@ function runs(run: string, now: boolean): Resolved {
 
 /** Whether a command's `key` runs it by itself in `mode`. */
 function alone(mode: Mode, key: string): boolean {
-  return mode === "direct" && /^(Ctrl|Alt)\+/.test(key);
+  return mode === "direct" && /(Ctrl|Alt)\+/.test(key);
 }
 
 /** Where routing stands between two keys. */

@@ -4,7 +4,7 @@
 // those of the terminal monitor's hosts (docs/tui/keyboard.md, "Default
 // keys") and of xterm's documents on control sequences.
 import { expect, test } from "bun:test";
-import { counts, named, sent } from "../src/keys";
+import { character, counts, named, sent } from "../src/keys";
 import type { Key } from "../src/typing";
 
 type Held = Partial<Pick<Key, "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "keyCode" | "isComposing">>;
@@ -30,18 +30,21 @@ test("a key with Ctrl is named by its letter, whatever Caps Lock and the layout 
     ctrl("ы", { keyCode: 83 }),
     // A letter of the layout's own, on a key that has no Latin letter.
     ctrl("ö", { keyCode: 192 }),
+    // Characters that are no letters, on keys that have one elsewhere.
+    ctrl(";", { keyCode: 83 }),
+    ctrl("~", { keyCode: 83 }),
   ];
-  expect(names.map((key) => named(key, false))).toEqual(["Ctrl+S", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+S", undefined]);
+  expect(names.map((key) => named(key, false))).toEqual(["Ctrl+S", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+S", undefined, undefined, undefined]);
 });
 
 test("keys that send one control byte have one name", () => {
   const same: [string, Key[]][] = [
     ["Ctrl+5", [ctrl("]"), ctrl("5"), ctrl("(", { keyCode: 53 }), ctrl("+", { keyCode: 221 })]],
-    ["Ctrl+6", [ctrl("6"), ctrl("^", { shiftKey: true })]],
-    ["Ctrl+7", [ctrl("7"), ctrl("_", { shiftKey: true })]],
+    ["Ctrl+6", [ctrl("6"), ctrl("^", { shiftKey: true }), ctrl("-", { keyCode: 54 })]],
+    ["Ctrl+7", [ctrl("7"), ctrl("_", { shiftKey: true }), ctrl("(", { keyCode: 55 })]],
     ["Ctrl+Space", [ctrl(" "), ctrl("@", { shiftKey: true })]],
-    ["Ctrl+[", [ctrl("["), ctrl("3")]],
-    ["Ctrl+\\", [ctrl("\\"), ctrl("4")]],
+    ["Ctrl+[", [ctrl("["), ctrl("3"), ctrl("#", { keyCode: 51 }), ctrl("´", { keyCode: 219 })]],
+    ["Ctrl+\\", [ctrl("\\"), ctrl("4"), ctrl("'", { keyCode: 52 }), ctrl("*", { keyCode: 220 })]],
   ];
   for (const [name, keys] of same) {
     expect(keys.map((key) => named(key, false))).toEqual(keys.map(() => name));
@@ -57,7 +60,11 @@ test("a key that has a name takes Ctrl or Alt, and Tab takes Shift", () => {
     [alt("ArrowDown"), "Alt+Down"],
     [alt("ArrowUp"), "Alt+Up"],
     [ctrl("ArrowRight"), "Ctrl+Right"],
+    [press("ArrowLeft"), "Left"],
     [press("PageUp"), "PageUp"],
+    [press("PageDown"), "PageDown"],
+    [press("Home"), "Home"],
+    [press("End"), "End"],
     [press("Delete"), "Delete"],
     [press("ArrowDown", { shiftKey: true }), undefined],
     [ctrl("ArrowDown", { altKey: true }), undefined],
@@ -84,6 +91,10 @@ test("a character that Alt helps to type is that character", () => {
   // Option.
   expect(named(alt("≈"), true)).toBe("≈");
   expect(named(alt("ArrowDown"), true)).toBe("Alt+Down");
+});
+
+test("a text of more than one character is no key", () => {
+  expect(["x", "é", "xy", "x ", "\r", " ", ""].map(character)).toEqual(["X", "é", ...Array(5).fill(undefined)]);
 });
 
 test("what only changes another key, or is the browser's or an input method's, is no key", () => {
@@ -120,11 +131,20 @@ test("a key that is sent on has the bytes that a terminal gives it", () => {
     ["ArrowDown", "Alt+Down", "\x1b[1;3B"],
     ["ArrowRight", "Ctrl+Right", "\x1b[1;5C"],
     ["PageUp", "Ctrl+PageUp", "\x1b[5;5~"],
+    ["PageDown", "PageDown", "\x1b[6~"],
     ["Delete", "Delete", "\x1b[3~"],
+    ["ArrowLeft", "Left", "\x1b[D"],
+    ["Home", "Home", "\x1b[H"],
+    ["End", "End", "\x1b[F"],
     ["ArrowUp", "Up", "\x1b[A"],
     ["Tab", "Tab", "\t"],
     ["Tab", "Shift+Tab", "\x1b[Z"],
     ["Enter", undefined, "\r"],
+    ["Escape", undefined, "\x1b"],
+    ["Backspace", undefined, "\x7f"],
+    [" ", undefined, " "],
+    // No terminal has a byte for it.
+    ["!", "Ctrl+!", ""],
     ["F5", undefined, ""],
   ];
   for (const [key, name, given] of all) {

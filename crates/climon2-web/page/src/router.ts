@@ -12,7 +12,7 @@
 // A key that is no key press, as one of the key row (#1393), joins `press`
 // with an event of its own making, so that a prefix and the key modes hold
 // for it too.
-import { character, counts, named, sent } from "./keys";
+import { bytes, character, counts, named, sent } from "./keys";
 import type { Bindings } from "./messages";
 import { Keymap, type Mode, type Resolved, Routing } from "./routing";
 import { type Key, pastes } from "./typing";
@@ -42,10 +42,8 @@ const NOTHING = { prefix: "", commands: [] };
 export class Router {
   private keymap = new Keymap(NOTHING);
   private readonly routing: Routing;
-  /** The table that the keys go by. */
-  private bindings: Bindings | undefined;
   /** What the keys were for at the last look: a session, what covers it and who controls it. */
-  private target = "";
+  private target: string | undefined;
   /** Whether the key that is held down was used up. */
   private used = false;
 
@@ -58,11 +56,8 @@ export class Router {
 
   /** The keys go by `bindings` and `mode` from now on, and are for `target`. A prefix that waited for another one is dropped. */
   at(bindings: Bindings | undefined, mode: Mode, target: string): void {
-    if (bindings !== this.bindings) {
-      this.bindings = bindings;
-      this.keymap = new Keymap(bindings ?? NOTHING);
-      this.routing.rebind(this.keymap);
-    }
+    this.keymap = new Keymap(bindings ?? NOTHING);
+    this.routing.rebind(this.keymap);
     this.routing.switch(mode);
     if (target !== this.target) {
       this.target = target;
@@ -77,7 +72,7 @@ export class Router {
 
   /** What the prefix sends. */
   get prefix(): string {
-    return sent({ key: "" }, this.keymap.prefix);
+    return bytes(this.keymap.prefix);
   }
 
   /** The next key goes to the session, whatever it is bound to. */
@@ -168,7 +163,7 @@ export class Router {
       return { used: false, types: this.prefix };
     }
     const key = named(press, this.mac);
-    return key === this.keymap.prefix || this.pastes(press) ? { used: true, types: sent({ key: "" }, key) } : ON;
+    return key === this.keymap.prefix || this.pastes(press) ? { used: true, types: sent(press, key) } : ON;
   }
 
   /**
@@ -177,9 +172,6 @@ export class Router {
    * more are no command's.
    */
   text(text: string): Does {
-    if (!this.sentOn) {
-      return ON;
-    }
     const resolved = this.routing.press(character(text));
     if (typeof resolved === "object") {
       return { used: true, ...resolved };

@@ -374,11 +374,15 @@ test("a frozen picture keeps the user's place, and takes nothing typed or pasted
 });
 
 test("a text that no key made is typed, unless a command had it, and so are keys that the page read", () => {
-  const { emulator, said } = started();
+  const { emulator, terminal, said } = started();
+  const textarea = { value: "typed before" };
+  Object.defineProperty(terminal, "textarea", { value: textarea });
   emulator.makes("used up");
   expect(said()).toEqual([]);
   emulator.makes("é");
+  expect(textarea.value).toBe("typed before");
   emulator.types("\x1d");
+  expect(textarea.value).toBe("");
   // The characters of its bytes.
   expect(said()).toEqual([
     [KEYS, "\xc3\xa9"],

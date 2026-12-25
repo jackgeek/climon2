@@ -99,7 +99,7 @@ export function character(character: string): string | undefined {
     const capital = character.toUpperCase();
     return character === capital ? `Shift+${capital}` : capital;
   }
-  return [...character].length === 1 && /^[^\s\p{C}]$/u.test(character) ? character : undefined;
+  return /^[^\s\p{C}]$/u.test(character) ? character : undefined;
 }
 
 /** The letter on the key of `press`: that of its place where the layout has no Latin one. */
@@ -108,7 +108,7 @@ function letter({ key, keyCode }: Key): string | undefined {
     return key.toUpperCase();
   }
   const place = String.fromCharCode(keyCode);
-  return key.length === 1 && key > "\x7f" && /^[A-Z]$/.test(place) ? place : undefined;
+  return key > "~" && /[A-Z]/.test(place) ? place : undefined;
 }
 
 /** The modifiers of `press`, in the library's order. */
@@ -139,7 +139,7 @@ function held(press: Key): string | undefined {
 /** The name of the key of `press`, which has a name of its own. It takes one modifier at most, and `Tab` takes others than the rest. */
 function own(press: Key): string | undefined {
   const name = NAMED[press.key];
-  const held = modifiers(press).join("+");
+  const held = modifiers(press).join();
   const taken = name === "Tab" ? ["", "Shift"] : ["", "Ctrl", "Alt"];
   if (!name || !taken.includes(held)) {
     return undefined;
@@ -181,8 +181,8 @@ export function sent({ key: raw }: Pick<Press, "key">, name: string | undefined)
 }
 
 /** What a terminal sends for the key that the library calls `name`. */
-function bytes(name: string): string {
-  if (name.length === 1) {
+export function bytes(name: string): string {
+  if (name.length < 2) {
     return name.toLowerCase();
   }
   const held = name.split("+");

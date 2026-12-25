@@ -76,13 +76,15 @@ fn wkey_04_a_damaged_entry_is_said_and_refuses_no_start() {
     assert_eq!(log.matches("saved key bindings not used").count(), 1);
 }
 
-/// The latest `availability` that `page` was told.
+/// The latest `availability` that `page` was told, once it was told one: a
+/// ping can be answered before a new web view is told its state.
 fn latest(page: &mut Page) -> Value {
-    page.caught_up();
-    let told = page.texts.iter().rev();
-    let mut told = told.map(|text| serde_json::from_str::<Value>(text).unwrap());
-    told.find(|message| message["type"] == "availability")
-        .expect("it was told what can run")
+    give_up::wait_for("the page to be told what can run", || {
+        page.caught_up();
+        let told = page.texts.iter().rev();
+        let mut told = told.map(|text| serde_json::from_str::<Value>(text).unwrap());
+        told.find(|message| message["type"] == "availability")
+    })
 }
 
 /// Waits until `page` is told that Take control cannot run for `reason`:

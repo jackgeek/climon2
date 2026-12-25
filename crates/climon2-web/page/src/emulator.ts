@@ -140,9 +140,7 @@ export class Emulator implements Screen {
   /** Sends `keys`, which the page read in place of the terminal. What was typed before them can be corrected no more. */
   types(keys: string): void {
     const { terminal } = this;
-    if (terminal.textarea) {
-      terminal.textarea.value = "";
-    }
+    (terminal.textarea as HTMLTextAreaElement).value = "";
     terminal.input(keys);
   }
 
