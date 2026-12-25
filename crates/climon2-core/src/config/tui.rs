@@ -1,9 +1,10 @@
 //! The `tui` section of `config.toml` (#849; docs/for-humans/guide/configuration.md,
 //! "Settings for the redesigned interface"): the terminal interface's own
 //! settings, its theme included, as a typed value only that interface
-//! reads. A missing field takes its default and a name climon2 does not
-//! know is ignored; anything else wrong is refused with the listed message,
-//! naming the setting by its full path, the first error only.
+//! reads, but for the two that the web monitor shares. A missing field takes
+//! its default and a name climon2 does not know is ignored; anything else
+//! wrong is refused with the listed message, naming the setting by its full
+//! path, the first error only.
 mod keys;
 mod report;
 mod status_bar;
@@ -64,6 +65,17 @@ impl TuiSettings {
         Section::root("tui", value)
             .and_then(|tui| Self::read(&tui))
             .map_err(ConfigError::Invalid)
+    }
+
+    /// What the web monitor is given of the section: the key hints and the
+    /// starting key mode (#1142, items 23 and 24). Every other setting is at
+    /// its default, whatever the file holds.
+    pub(super) fn shared(self) -> Self {
+        Self {
+            show_key_hints: self.show_key_hints,
+            keys: self.keys,
+            ..Self::default()
+        }
     }
 
     fn read(tui: &Section<'_>) -> Result<Self, String> {

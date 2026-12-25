@@ -2081,6 +2081,26 @@ Nothing in the page closes the sidebar any more. The preference `sidebar` may
 still be `closed`: the value stays valid, and the page shows no sidebar until
 the user opens it.
 
+### Settings shared with the terminal monitor
+
+The web monitor follows five things of `config.toml` that the terminal monitor
+follows too ([#1392](https://github.com/jackgeek/climon2/issues/1392)). It
+reads them when it starts:
+
+| Setting | In a web view |
+|---|---|
+| `client.escape_prefix` | The prefix |
+| `client.take_control_key` | The key of Take control on the take control screen |
+| `tui.keys.mode` | The key mode until the user chooses one. The choice is a [preference](#preferences) and holds from then on, whatever the setting says. |
+| `tui.show_key_hints` | Whether the page may name keys as a reminder. Nothing on the page does so yet: the hints come with [#1396](https://github.com/jackgeek/climon2/issues/1396) and [#1402](https://github.com/jackgeek/climon2/issues/1402). |
+| `monitor.limits`, with `payload.clipboard_kib` | What the web monitor may hold, and the largest [copy](#a-sessions-clipboard-copy) it fetches |
+
+**No other `tui` setting changes a web view.** The web monitor's read of the
+file, `WebConfig` of `climon2-core`, checks all of `tui` and keeps those two.
+So no code of this crate can come to depend on another. A test of
+`climon2-core` goes through the registry of settings and fails when a value
+of one gets through, also of a setting that is added later.
+
 ### Keys
 
 A key press in a web view runs a command, or goes on to the session or to the
@@ -4292,6 +4312,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_close_codes.rs` (WMSG-07 and WLOSS-13),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
+  `crates/climon2-e2e/tests/web_settings.rs` (WCMD-10),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04, WLIM-08 and WLOG-03),
   `crates/climon2-e2e/tests/web_status.rs` (WCMD-01 and WCMD-02),
   `crates/climon2-e2e/tests/web_passkey_pairing.rs` (WSIGN-11 and the
@@ -4381,6 +4402,11 @@ The licences of the packages, the font and the icons are in
   Contract layer is `page/tests/routing.test.ts`: every case of
   `climon2-monitor/key-and-search-cases.json`, which the library generates,
   goes through the page's routing.
+- `crates/climon2-e2e/browser/tests/shared-settings.spec.ts` holds WCMD-10 at
+  the Page layer in Chromium, Firefox and WebKit, but for the clipboard limit,
+  which is WCLIP-05's. A real web monitor reads each setting from
+  `config.toml`. That key hints are off can be seen only once the page has one
+  to show ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 - `crates/climon2-e2e/browser/tests/key-row.spec.ts` holds the Page layer of
   WKEY-05 in Chromium, Firefox and WebKit, and of WLOSS-03 for a tap on the
   row. It reads what each key sends, alone and with each modifier, from the
@@ -5043,6 +5069,8 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-04 and WLIFE-05 (supplement, #1416), in the crate: valid settings hold nothing back and are read only once another version is current; invalid ones hold the restart back without end, are read every 500 milliseconds to the millisecond and said once each; a version that is taken back is forgotten; the settings are judged with the words of a start, with the flags over them, and a transport's addresses stay while it is named; one record and one line; the web views at an address that goes get 4004 | `wlife_05_valid_settings_hold_nothing_back`, `wlife_05_settings_that_a_start_refuses_hold_the_restart_back`, `wlife_05_a_version_that_was_taken_back_is_forgotten` (`src/upgrade.rs`), `wlife_05_the_next_start_is_judged_as_a_start_is`, `wlife_05_an_unsafe_runtime_directory_refuses_the_next_start_too` (`src/start.rs`), `wlife_05_a_restart_that_waits_is_one_record_and_one_line_that_say_why` (`src/records.rs`), `wlife_04_a_restart_closes_the_web_views_at_an_address_that_goes_with_4004` (`src/serve/stopping.rs`), `wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn` (`src/serve.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WCMD-08 Web, `c2 exec`'s part: a mistake in the `web` table stops `c2 exec` with 125 and the registry's message, and no session starts | `wcmd_08_a_mistake_in_the_web_table_stops_c2_exec_too` (`climon2-e2e/tests/web.rs`) |
+| WCMD-10 Web: the prefix, the take-control key, the key mode, the key hints and the clipboard limit of `config.toml` each reach a web view; with other `tui` settings, of each of its tables, it is told exactly what it is told with none; a key mode that the user chose holds over the setting after a restart. What the limit does to a copy is WCLIP-05's, and the Page layer is in the prose above | `wcmd_10_a_web_view_follows_the_shared_settings_and_no_other_of_the_tui`, `wcmd_10_a_chosen_key_mode_outlives_the_setting` (`climon2-e2e/tests/web_settings.rs`) |
+| WCMD-10 (supplement, #1392): of every setting there is, the web monitor's read of the file holds exactly those that the registry says it is given, so of `tui` the key mode and the key hints alone; the start record holds each of them | `every_setting_is_given_to_exactly_the_artefacts_it_lists` (`climon2-core/tests/config_registry.rs`), `every_setting_the_registry_hands_to_the_web_monitor_is_recorded` (`src/settings.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
 | WREQ-02 Web, the `localhost` cases: `localhost` on any port is served; the two numeric addresses are redirected with 307 to the root of `localhost` on the web monitor's own port, whatever path was asked for; anything else, a missing or repeated `Host` included, gets 421 and the one fixed line; asked again afterwards, each address is answered as before | `wreq_02_localhost_is_served_the_numeric_addresses_redirected_and_the_rest_refused` (`climon2-e2e/tests/web_requests.rs`) |

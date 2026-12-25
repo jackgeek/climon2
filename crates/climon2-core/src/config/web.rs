@@ -7,8 +7,8 @@
 //!
 //! [`WebConfig`] is the web monitor's read of the file. It checks every
 //! table, so a mistake anywhere stops `c2 web` at start (user story 13 of
-//! #1300; WCMD-08), and keeps `client`, `runtime`, `monitor` and `tui` as
-//! the monitor reads them, and `web`.
+//! #1300; WCMD-08), and keeps `client`, `runtime` and `monitor` as the
+//! monitor reads them, the two settings of `tui` that both use, and `web`.
 mod names;
 
 pub use names::{HostName, Origin, PluginName, Transport, port};
@@ -22,8 +22,9 @@ use serde_json::{Value as Json, json};
 use std::fmt;
 use toml::Value;
 
-/// The web monitor's read of `config.toml`: everything the monitor reads,
-/// and the `web` section. It is read once, at start.
+/// The web monitor's read of `config.toml`: what the monitor reads, but of
+/// `tui` only what the two share, and the `web` section. It is read once, at
+/// start.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebConfig {
     monitor: MonitorConfig,
@@ -35,14 +36,18 @@ impl WebConfig {
     /// tables first, then `relay`.
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         ExecConfig::parse(text).and_then(|_| RelayConfig::parse(text))?;
-        let monitor = MonitorConfig::parse(text)?;
+        let read = MonitorConfig::parse(text)?;
+        let monitor = MonitorConfig {
+            tui: read.tui.shared(),
+            ..read
+        };
         let file = super::parse::<WebFile>(text)?;
         WebSettings::parse(file.web.as_ref()).map(|web| Self { monitor, web })
     }
 
     /// What the monitor library is given: `client`, `runtime`, `monitor`
-    /// and `tui`, of which the web monitor uses the keys, the key mode and
-    /// the key hints.
+    /// and `tui`. Of `tui` it holds the starting key mode and the key hints;
+    /// every other setting there is at its default.
     pub fn monitor(&self) -> &MonitorConfig {
         &self.monitor
     }
