@@ -29,7 +29,7 @@ import { draw as drawSlot } from "./links-slot";
 import { draw, enter } from "./list";
 import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
 import { PalettePanel } from "./palette-panel";
-import type { Panel } from "./panels";
+import { cleared, type Panel } from "./panels";
 import { isMac } from "./pointer";
 import type { Change } from "./rebinding";
 import { slot, trouble } from "./relays";
@@ -397,10 +397,8 @@ export class View {
     }
     // With nothing to close, a touch device keeps its keyboard as it is.
     let place = layout.touch && !this.drawer.at ? undefined : layout.home;
-    this.drawer.closes();
-    while (layout.panel && layout.panel !== "pair") {
+    if (cleared(layout, this.drawer)) {
       place = layout.home;
-      layout.close();
     }
     if (there || layout.panel) {
       this.moved(layout.panel ? undefined : place);
@@ -411,8 +409,8 @@ export class View {
 
   /** Monitor links (`links.open`). From a toast it opens on the relay called `name`, in place of every panel but the dialog of a pairing. */
   linked(name?: string): void {
-    while (name !== undefined && this.layout.panel && this.layout.panel !== "pair") {
-      this.closes();
+    if (name !== undefined) {
+      cleared(this.layout, this.drawer);
     }
     this.links.opens(name);
     this.opens("links");

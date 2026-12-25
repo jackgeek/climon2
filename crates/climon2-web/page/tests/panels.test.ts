@@ -1,7 +1,7 @@
 // Which panels are open, how they share a sheet, and how a row of tabs is
 // walked by the keyboard.
 import { expect, test } from "bun:test";
-import { ALL, Panels, SHEETS, turned } from "../src/panels";
+import { ALL, cleared, Panels, SHEETS, turned } from "../src/panels";
 
 /** Panels of a page whose first sheet has three tabs. */
 function panels() {
@@ -97,4 +97,21 @@ test("the arrow keys walk the tabs round, and Home and End go to an end", () => 
   for (const key of ["ArrowDown", "ArrowUp", "Enter", "x"]) {
     expect(turned(tabs, "b", key)).toBeUndefined();
   }
+});
+
+test("making room closes the annotations and every panel but the dialog of a pairing, whatever a panel waits for", () => {
+  const room = (open: string[]) => {
+    const log: string[] = [];
+    const layout = {
+      get panel() {
+        return open.at(-1);
+      },
+      close: () => void log.push(`close ${open.pop()}`),
+    };
+    const closed = cleared(layout, { closes: () => void log.push("annotations") });
+    return { closed, log, open };
+  };
+  expect(room(["sessions", "links", "forget"])).toEqual({ closed: true, log: ["annotations", "close forget", "close links", "close sessions"], open: [] });
+  expect(room(["links", "pair"])).toEqual({ closed: false, log: ["annotations"], open: ["links", "pair"] });
+  expect(room([])).toEqual({ closed: false, log: ["annotations"], open: [] });
 });
