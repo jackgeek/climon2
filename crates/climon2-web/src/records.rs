@@ -126,7 +126,8 @@ impl Records {
             self.preferences_problem(now, problem);
         }
         if let Some(problem) = serving.keys().problem() {
-            tracing::warn!(problem, "saved key bindings not used as they are");
+            // It may quote the file, which no record does.
+            tracing::warn!("saved key bindings not used as they are");
             self.say(now, problem);
         }
         self.tell_trouble(now);
@@ -850,6 +851,32 @@ pub(crate) mod tests {
         let expected = format!("web view preferences: sidebar {must}; using defaults");
         assert_eq!(line, format!("2026-12-23 00:05:09 c2 web: {expected}"));
         assert!(!log.contains("secret") && !printed.contains("secret"));
+    }
+
+    /// WKEY-04: a saved key bindings file with a damaged entry leaves one
+    /// more record and one more line. The line says what is wrong with it,
+    /// and the record holds nothing of the file.
+    #[test]
+    fn wkey_04_a_damaged_key_bindings_file_is_one_record_and_one_line() {
+        let home = start::tests::home();
+        let text = "version = 1\n[bindings]\nexit = \"Hyper+X\"\n";
+        fs::write(home.path().join("keybindings.toml"), text).unwrap();
+        let serving = start::tests::plain(home.path());
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.started(after(0), &serving).unwrap();
+        });
+        let [_, record] = log.lines().collect::<Vec<_>>()[..] else {
+            panic!("{log}");
+        };
+        let expected = " WARN climon2_web::records: saved key bindings not used as they are";
+        assert!(record.ends_with(expected), "{record}");
+        let [_, _, _, _, line] = printed.lines().collect::<Vec<_>>()[..] else {
+            panic!("{printed}");
+        };
+        let expected =
+            "Saved key bindings: exit: invalid key string \"Hyper+X\"; using defaults for exit";
+        assert_eq!(line, format!("2026-12-23 00:05:09 c2 web: {expected}"));
+        assert!(!log.contains("Hyper"), "{log}");
     }
 
     /// WPREF-03 (F19): a choice that cannot be saved is one record, with

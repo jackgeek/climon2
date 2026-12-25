@@ -34,8 +34,9 @@ Each has exactly these fields:
   how that session stands in this web view. Two web views that selected one
   session can be told different things: only the one that lost the session
   can take control.
-- What the page alone knows is not in it, such as an open panel, a text
-  selection or a highlighted row. The page judges that itself.
+- It does not count what the page alone knows, such as an open panel, a text
+  selection or a highlighted row or relay. The commands that need one of
+  those are listed as if there were none. The page judges them itself.
 - `exit` and `chrome.toggle` are always in it. A user leaves a web view by
   closing its page, and a web view has no chrome to turn off.
 - A web view does not run a command that is listed, and its key is not typed.

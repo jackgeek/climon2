@@ -52,7 +52,7 @@ A key has exactly these fields:
 - What is wrong in the file never refuses a start or a restart for an upgrade.
   An entry that is not valid is ignored and its command keeps its defaults.
   The other entries hold. The web monitor says the first problem on its
-  terminal, in its log and in `notice`.
+  terminal and in `notice`. Its log says only that there is one.
 - One key never has two commands in one `scope`. The same key may have
   another command where only that screen or dialog hears it.
 - A command that the page cannot run is listed too. Its key still belongs to

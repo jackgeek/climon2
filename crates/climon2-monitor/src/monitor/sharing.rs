@@ -367,6 +367,15 @@ mod tests {
         }
         let unselected = Monitor::availability_unselected(&context);
         assert_eq!(unselected, two.monitor.availability_for(third, &context));
+        // A row that such a view highlights shows no take control screen.
+        let over = Context {
+            drawer_focused: true,
+            highlighted: Some(alpha),
+            ..context
+        };
+        let unselected = Monitor::availability_unselected(&over);
+        let took = unselected.iter().find(|(command, _)| *command == take);
+        assert_eq!(took.unwrap().1, Err(Unavailable::NoTakeControlScreen));
     }
 
     /// WSEL-07 (H12, #1137) and STA-08: Take control acknowledges the
