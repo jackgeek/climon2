@@ -138,8 +138,8 @@ impl Default for WebSettings {
 pub struct NotificationSettings {
     /// Whether a paired browser may turn notifications on.
     pub enabled: bool,
-    /// Seconds a notification waits while a web view of its browser is
-    /// focused.
+    /// Seconds a notification waits while a web view is focused in any
+    /// browser.
     pub hold_seconds: u16,
     /// Push service hosts allowed besides the known ones.
     pub extra_push_hosts: Vec<HostName>,
