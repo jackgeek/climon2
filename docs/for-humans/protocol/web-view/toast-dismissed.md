@@ -24,7 +24,9 @@ The next `toast`, or one that is null, for every web view that had it.
 ## Rules
 
 - A dismissal removes the toast in every web view. It acknowledges nothing: a
-  session that needs attention still does.
+  session that needs attention still does. A
+  [notification](notification.md) of the same event that is still held is
+  not sent.
 - A tap on a toast about a session goes to that session. The web view sends
   [`session_select`](session-select.md) after this message.
 - It counts as a use of the web view, as a request does.
