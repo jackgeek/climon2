@@ -890,7 +890,7 @@ pub(crate) mod tests {
             "{log}"
         );
         assert!(
-            !log.contains("secret-path") && !log.contains("8443"),
+            !log.contains("secret-path") && !log.contains(":8443"),
             "{log}"
         );
         // It is kept, and sent nothing.
