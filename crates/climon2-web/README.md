@@ -1831,6 +1831,8 @@ What a ticket that puts something over the session does:
 - **A page that connects again** acknowledges nothing by that. It gives the
   keyboard its place with `moved`, and a return that the user made while the
   connection was lost is thrown away.
+- **A part of the page beside the session that takes the keyboard** joins
+  `Between` in `viewing.ts`, as the sidebar and the annotations drawer do.
 - **A new way back to the session** from browsing the sessions calls
   `returns` in `view.ts`. Closing anything else calls `moved`.
 
@@ -2023,6 +2025,7 @@ narrower page has [the phone layout](#the-phone-layout).
 |---|---|
 | Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
+| [Annotations drawer](#the-annotations-drawer) | Under the session, while it is open: the session's name and note, to be edited. |
 | Header | The selected session's label, status and control state, the key mode, what is wrong, [the links slot](#remote-sessions-and-links), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
 | Large sessions list | A [panel](#panels) at the left edge, 900 pixels wide or 85% of a narrower page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. |
 
@@ -2034,7 +2037,7 @@ the layout, with their default keys:
 | `Ctrl+S` | Open sessions drawer: shows the expanded sidebar with the keyboard in it, or collapses it if it has the keyboard already. It never closes it. |
 | `Ctrl+G` | Open sessions list. |
 | `Ctrl+O` | Hide all drawers: the sidebar and the header, or both back as they were. Only this hides the sidebar. |
-| Prefix `Tab`, prefix `Shift+Tab` | Focus next area and Focus previous area: the keyboard goes from the session to the sidebar and back. |
+| Prefix `Tab`, prefix `Shift+Tab` | Focus next area and Focus previous area: the keyboard goes from the session to the sidebar and back, by way of the annotations drawer while that is open. |
 | None | Toggle collapsed sessions drawer: collapses the sidebar or expands it. The keyboard stays where it is. |
 
 What `Ctrl+S` does in each state of the sidebar
@@ -2080,6 +2083,81 @@ The sidebar's Collapse button and Toggle collapsed sessions drawer
 Nothing in the page closes the sidebar any more. The preference `sidebar` may
 still be `closed`: the value stays valid, and the page shows no sidebar until
 the user opens it.
+
+### The annotations drawer
+
+The **annotations drawer** is where the wide layout edits a session's name and
+note, two of its [annotations](../../GLOSSARY.md#annotations)
+([#1404](https://github.com/jackgeek/climon2/issues/1404)). It lies under the
+session, beside the sidebar, and makes the session shorter. It is no
+[panel](#panels): the session stays live and controlled above it, and can be
+typed into while the drawer is open.
+
+| Way in, with its default key | Where the keyboard goes |
+|---|---|
+| Edit annotations, `Ctrl+E`, or a click on the header's label | The name |
+| Rename session, `Ctrl+R` | The name |
+| Edit session note, prefix `N` | The note |
+
+`Escape`, the Close button and Hide all drawers close it. After `Escape` and
+Close the keyboard is where it was before the drawer opened.
+
+What it promises:
+
+- **There is no Save button.** A field is saved when the keyboard leaves it
+  for another place of the page, and when the drawer closes. Only a field that
+  was changed is sent. Leaving the window or hiding the tab saves nothing, and
+  the text stays in its field.
+- **Revert gives a field its stored text back.** While the field that has the
+  keyboard is changed, Revert stands at the right of its caption. Its default
+  key is `Ctrl+R`, which is not Rename session while the drawer has the
+  keyboard.
+- **It names its session**, in that session's colour, and follows the
+  selection. Next session, pressed in a field, leaves the keyboard in the same
+  field of the next session. A tap on a toast closes the drawer instead.
+- **On a row that is not selected it is there for that row alone.** It selects
+  nothing, and closes when the keyboard leaves it.
+- **A save that fails holds up no switch.** The session above changes at once.
+  The drawer stays on the old one, with the text and a line that names the
+  field and says why, until the text is saved or reverted. Then it follows.
+- **Every command runs from a field.** Any other key is text for the field,
+  the take-control key too. A panel that opens over the drawer has the field
+  saved first, and gives it the keyboard back.
+- **The session is viewed only while the session has the keyboard.** A click
+  in the session brings the keyboard there and is used up by that: the program
+  hears nothing of it. Losing control of the session changes nothing in the
+  drawer.
+- **The limits are the session daemon's**: 64 characters for a name and 4,096
+  bytes for a note. A key past the limit is ignored, and so is an input
+  method's text that does not fit. A paste is cut to the longest start that
+  fits, on whole characters. The page says nothing of any of these.
+- **Its height is a preference.** The top edge is dragged, or moved with the
+  up and down arrow keys. It is at least 180 pixels high and at most half the
+  height of the web view, and the session is resized once. Whether it was open
+  is not kept.
+
+A change that another web view or a TUI monitor saved shows at once, also in
+the place of a text that was not saved.
+
+What it does not do yet:
+
+- The colour is not in it ([#1405](https://github.com/jackgeek/climon2/issues/1405)).
+- The phone layout has no editor
+  ([#1406](https://github.com/jackgeek/climon2/issues/1406)). A drawer that is
+  open while the window gets narrow is hidden, and is there again with its
+  texts in a wide one.
+- While the connection is lost, a changed text stays in its field and the
+  drawer does not close over it. The page marks no text as `Not saved`, and
+  [emptying the page](#emptying-the-page) discards it
+  ([#1407](https://github.com/jackgeek/climon2/issues/1407)).
+- The web monitor reads nothing more from a web view that waits for a save. A
+  session that is selected right after a field was left is asked for once that
+  save is answered.
+
+In `page/src/`, `annotating.ts` decides which session the drawer is on and
+what is saved when, `annotation-text.ts` holds the limits, and
+`drawer-height.ts` the height. `annotations-drawer.ts` draws them, with the
+styles in `annotations.css`.
 
 ### Settings shared with the terminal monitor
 
@@ -3444,6 +3522,7 @@ that the web monitor told, and what removes it:
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
 | The text in the composer's field | `compose-panel.ts` | The view's `close`, which leaves the field empty. What the composer holds stays, as said below. |
+| The texts of the annotations drawer, saved or not | `annotations-drawer.ts`, `annotating.ts` | The view's `close`, which closes the drawer and leaves its fields empty. |
 | A snapshot in the copy panel, as lines and as cells | `copy-panel.ts`, `copy-grid.ts` | The view's `close`, which closes the panel. What had come of one on its way goes as the connection is lost. |
 | The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
 | What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
@@ -4508,6 +4587,18 @@ The licences of the packages, the font and the icons are in
   for the connection. The finger and the on-screen keyboard are simulated, in
   Chromium alone. `page/tests/composer.test.ts` holds what is remembered in
   the page's logic.
+- `crates/climon2-e2e/browser/tests/annotations.spec.ts` holds WANN-01 to
+  WANN-04, WANN-06 and WANN-12 at the Page layer in Chromium, Firefox and
+  WebKit. With real sessions the drawer opens, closes and is dragged, a click
+  that the program does not hear saves a name, and a second web view takes
+  control. The other tests feed the page, so that a save fails or is answered
+  late when the test says so. The jump of WANN-02 is a tap on a toast: the
+  attention jump comes with
+  [#1397](https://github.com/jackgeek/climon2/issues/1397). No headless browser
+  loses its window's focus, so the test gives the page the events that a
+  browser sends then. `page/tests/annotating.test.ts`,
+  `page/tests/annotation-text.test.ts` and `page/tests/drawer-height.test.ts`
+  hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/copy.spec.ts` holds WTERM-08 at the Page
   layer, and what WLOSS-03 says of an open snapshot. A real session of several
   hundred rows is read, copied and refreshed. A rectangle is marked by mouse
