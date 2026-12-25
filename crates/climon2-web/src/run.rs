@@ -175,30 +175,24 @@ impl Begun<'_> {
         };
         let monitor = monitor(home, executables, recalled);
         served(serving, monitor, serve, |restart, sockets, remembered| {
-            self.restarts(&restart, sockets, &remembered)
+            left(self.signals.termination_signal(), || {
+                restart::restarted(&restart, self.replaced, sockets, &remembered)
+            })
         })
     }
+}
 
-    /// Restarts in place into the version `restart` names, handing
-    /// `sockets` over and passing `remembered`, and returns only the
-    /// reason when that fails. A signal that came meanwhile stops the web
-    /// monitor instead: its number.
-    fn restarts(
-        &self,
-        restart: &Restart,
-        sockets: Sockets,
-        remembered: &Remembered,
-    ) -> io::Result<u32> {
-        if let Some(signal) = self.signals.termination_signal() {
+/// What a web monitor that gave its place up ends with: a signal that
+/// came meanwhile, `stopped`, stops it instead, with its number. Otherwise
+/// `restart` runs the new version in its place, and returns only the
+/// reason when that fails.
+fn left(stopped: Option<u32>, restart: impl FnOnce() -> io::Error) -> io::Result<u32> {
+    match stopped {
+        Some(signal) => {
             tracing::info!(signal, "web monitor stopped during its upgrade restart");
-            return Ok(signal);
+            Ok(signal)
         }
-        Err(restart::restarted(
-            restart,
-            self.replaced,
-            sockets,
-            remembered,
-        ))
+        None => Err(restart()),
     }
 }
 
@@ -379,6 +373,17 @@ mod tests {
         let ended = served(serving, library(&root), failed, never);
         assert_eq!(ended.unwrap_err().to_string(), "no turn");
         drop(start::tests::plain(&root));
+    }
+
+    /// WLIFE-03: a signal that came while the web monitor gave its place
+    /// up stops it, and nothing is restarted. Without one the restart is
+    /// made, and its failure is the run's.
+    #[test]
+    fn wlife_03_a_signal_that_came_meanwhile_stops_the_web_monitor_instead() {
+        let never = || panic!("a web monitor that is stopped restarts nothing");
+        assert_eq!(left(Some(15), never).unwrap(), 15);
+        let failed = left(None, || io::Error::other("no launcher"));
+        assert_eq!(failed.unwrap_err().to_string(), "no launcher");
     }
 
     /// Where climon2 does not serve yet, the run is refused before

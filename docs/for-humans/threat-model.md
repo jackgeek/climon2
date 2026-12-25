@@ -616,6 +616,57 @@ view connects again by itself.
 One limit is stated: a phone keeps its own picture of a page for its app
 switcher, and the web view cannot clear it.
 
+## How the web monitor restarts for an upgrade
+
+Built by
+[The web monitor restarts itself in place when a new version is installed](https://github.com/jackgeek/climon2/issues/1415).
+When a new version of climon2 is installed, a running web monitor starts
+that version's web monitor in its own place, at once. This is on macOS and
+Linux; the web monitor does not run on Windows yet.
+
+- The port never closes and the home stays locked. The new web monitor is
+  handed the two listeners and the lock of the old one, and no other
+  program gets them. So no other program and no other OS user can take the
+  port during a restart, and no second web monitor can start.
+- The new web monitor checks what it is handed. The lock must be the one on
+  its own home's lock file, and each listener must listen on a loopback
+  address of the machine, all on one port. If not, it does not start, and
+  nothing falls back to the old version.
+- Every web view is closed and signs in again, as after any lost
+  connection. The new web monitor reads its files again, so every pairing
+  is as it was, and a browser that was revoked stays revoked.
+- Every session that the web monitor controlled is yielded at once.
+- One thing of a session passes to the new web monitor: which control
+  period the web monitor had, with the session's reference. With it the
+  new web monitor asks for control again when a web view shows the
+  session, and the session daemon grants that only if nobody controlled
+  the session since. Nothing else of a session passes: no content, nothing
+  that was typed, no credential and no pairing code.
+- What passes stays in the operating system's memory between the two
+  programs. It is never in a file, a command line or the value of an
+  environment variable.
+- The web monitor believes its own environment as it believes its own
+  command line. Whoever can set either already acts as the user
+  ([Who is trusted](#who-is-trusted)). A control period that is wrong gains
+  nothing, because the session daemon decides.
+
+A user must accept these limits:
+
+- The new web monitor does not know which page had a session. The first
+  web view of any paired browser that comes back to the session, or is
+  opened on it, has it again without a request, if nobody controlled it
+  since. Every paired browser is the user's own
+  ([Who is trusted](#who-is-trusted)).
+- A pairing code that is out ends with the restart, and so does a pairing
+  that waits for its approval. The user starts it again.
+- What `c2 web status` counts starts again from nothing.
+- For a moment during the restart the commands of `c2 web` find no web
+  monitor, though the home stays locked.
+- A web monitor that is stopped or killed remembers nothing. After it, the
+  user takes control of a session again.
+- The control periods of at least 100 sessions pass. A web monitor that
+  controlled more may leave the rest to the user to take again.
+
 ## What the web monitor records
 
 Decided on

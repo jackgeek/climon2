@@ -635,6 +635,80 @@ a browser.
   125 and the session is named. If a client library cannot be shown to have
   stopped, the whole process ends at once with status 125.
 
+### Restarting for an upgrade
+
+When a new version of climon2 is installed, the web monitor restarts into it
+in place, on macOS and Linux
+([#1415](https://github.com/jackgeek/climon2/issues/1415)). It looks at the
+installation's `current` every 500 milliseconds of its clock, at the end of
+a turn, and restarts at once when that names another version. Nothing holds
+the restart back.
+
+What it promises:
+
+- The process stays the same, in the same terminal, and the new version's
+  web monitor runs in it with the flags that `c2 web` was given. The terminal
+  says `restarting into climon2 <version> for an upgrade`, and then what any
+  start says.
+- The port never closes. The new web monitor is handed the listeners, still
+  bound, and serves on their port whatever `web.port` says by then. A
+  connection made meanwhile waits and is answered by the new one.
+- The home stays locked, so a second `c2 web` is refused at every moment.
+- Every web view is closed with 4001
+  ([close codes](../../docs/for-humans/protocol/web-view/README.md#close-codes)),
+  and has the 2 seconds of a [stop](#stopping) to answer.
+- What the web views had given is handed over as at a stop.
+- Every session that the web monitor controls is then yielded at once, also
+  one that is kept for a web view in its 15 seconds of grace. Control passes
+  to nobody by that. The sessions are then left as at a stop, so an ordinary
+  session runs on.
+- The new web monitor is passed the control period that the old one
+  remembers for each session, and nothing else of a session. A session is
+  retaken without a request when a web view comes back to it or is opened on
+  it, if nobody controlled it since. Otherwise the web view shows the take
+  control screen.
+- The control periods pass in the system's memory
+  (`climon2_platform::memo`). They are never in a file, an argument or the
+  value of an environment variable.
+- The pairings, the passkeys and the preferences are read again from their
+  files, so they are as they were.
+- A termination signal that comes while the sessions are given up stops the
+  web monitor instead, with that signal's status.
+- A new version that cannot start says why, and the process ends with its
+  status. Nothing falls back to the old version.
+
+What does not pass, and starts as in any web monitor that was just started:
+
+- Who is signed in. Each page signs in again.
+- A pairing code that is out and a pairing that waits for approval. The
+  `c2 web pair` that waits loses its web monitor, as when one stops.
+- Toasts that were shown.
+- What `c2 web status` counts, and since when the web monitor runs.
+- Which page had which session. The first web view that comes back to a
+  session, of any paired browser, has it again.
+
+Limits:
+
+- For a moment the state file and the command socket are gone, and a
+  `c2 web` command says that no web monitor runs.
+- The control periods of at least 100 sessions pass. Any further session is
+  not retaken by itself.
+- A web monitor that is stopped or killed passes nothing. After a start by
+  hand, a page that comes back shows the take control screen.
+- The settings are read again without a check before the restart, and a
+  changed `web.port` is not used
+  ([#1416](https://github.com/jackgeek/climon2/issues/1416)).
+- The page does not yet come back to its session by itself after the reload
+  that follows ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
+- On Windows the web monitor does not run yet, and its restart there is
+  [#1438](https://github.com/jackgeek/climon2/issues/1438).
+
+In `src/`: `restart.rs` (the command, what is passed and taken),
+`remembered.rs` (the control periods as a memo holds them),
+`library/restarting.rs` (giving the sessions up, and recalling),
+`start.rs` and `listen.rs` (taking what is handed over),
+`serve/stopping.rs` and `views/stopping.rs` (the close).
+
 ### Showing a session
 
 A web view draws the session its user selected, from a `show` on: a
@@ -3607,6 +3681,7 @@ The licences of the packages, the font and the icons are in
   the test loses and mends, `crates/climon2-e2e/tests/support/between.rs`),
   `crates/climon2-e2e/tests/web_delete.rs` (WSEL-11),
   `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
+  `crates/climon2-e2e/tests/web_restart.rs` (WLIFE-03),
   `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
   WANN-11, the last with a session daemon stand-in,
   `crates/climon2-e2e/tests/support/session_daemon.rs`),
@@ -4284,6 +4359,9 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-02 Web: stopped by SIGINT, SIGTERM, SIGHUP and Ctrl+C while it controls a kept session, an ordinary one and one it took from a terminal, with a web view on each, one that shows none and one that said no `hello`: every web view is closed with 4002, the exit status is 130, 143 or 129, what was typed just before reached each session, the terminal controls its session again and the others run on with no controller, and the next web monitor shows them; the state file, the command socket and the port are gone, `c2 web list` works and `c2 web pair` says that none runs; no session text is in the log | `wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_termination_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002` (`climon2-e2e/tests/web_stop.rs`) |
 | WLIFE-02 Web, on the test's clocks: web views that never answer keep the web monitor for 2 seconds and no longer, while its sessions are left, and further signals change nothing; a session kept for a web view that lost its connection is left as any other; a paste that was taken is handed over whole, and so are the keys of a session that answers late; a session whose daemon does not answer holds up no web view and no other session, no second web monitor starts meanwhile, and at the monitor's own deadline, not a millisecond before, the status is 125 with that session named; web views that read the history of a session that ended and of one that waits for its next retry are closed as any other, and neither session is waited for. That a web monitor which is killed leaves its sessions to the same rules is WSEL-06 | `wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2_seconds`, `wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other`, `wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop`, `wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_session`, `wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for` (`climon2-e2e/tests/web_stop.rs`) |
 | WLIFE-02 (supplement, #1414), in the crate: every web view is closed with 4002 once, one closed before keeps its code, and each is let go once it answers; what comes after the close is read and not done; a browser that reads late finds the close behind the rest; the 2 seconds to the millisecond, and the last use that is saved; what was typed, pasted and saved before the stop is handed over in order, and no session is taken; the wait for what is still to be sent, and its bound; no web view is gone or away for the library's thread once the web monitor stops | `wlife_02_every_web_view_is_closed_with_4002_and_let_go_once_it_answers`, `wlife_02_what_a_browser_sends_after_the_close_is_read_and_not_done`, `wlife_02_a_browser_that_reads_late_finds_the_close_behind_what_it_was_sent` (`src/views/stopping.rs`), `wlife_02_a_browser_that_never_answers_holds_the_stop_for_2_seconds`, `wlife_02_a_stop_is_over_once_every_browser_answered`, `only_an_interrupted_wait_is_no_failure` (`src/serve/stopping.rs`), `wlife_02_what_was_typed_before_the_stop_is_still_handed_over`, `wlife_02_no_session_is_taken_once_the_web_monitor_stops`, `wlife_02_a_save_before_the_stop_is_handed_over`, `wlife_02_the_monitor_is_stepped_until_nothing_is_owed_or_the_time_is_over` (`src/library/leaving.rs`), `wlife_02_no_web_view_goes_or_is_away_once_the_web_monitor_stops` (`src/showing/stopping.rs`) |
+| WLIFE-03 Web: a new version is installed while web views show a kept session, another kept one and an ordinary one, and one shows none: the same process runs the new version's web monitor with its flags, on the same port, which answers a connection made meanwhile; a second `c2 web` is refused during and after; every web view is closed with 4001; every session is yielded at once; a page that is back by itself and one reloaded by hand have their session without a request, and one whose session a terminal controlled meanwhile shows the take control screen; the pairings are as they were, nothing more is in the `web` folder, the log has one restart record and two starts, and the terminal names the version once | `wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views` (`climon2-e2e/tests/web_restart.rs`) |
+| WLIFE-03 Web, with nobody connected: the same, a session that a terminal controls stays the terminal's, a browser paired before signs in and controls a session it chooses, and a later look restarts nothing | `wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connected` (`climon2-e2e/tests/web_restart.rs`) |
+| WLIFE-03 (supplement, #1415), in the crate: a due restart ends the loop after its turn and is recorded once; every web view is closed with 4001 within the 2 seconds of a stop; the library's thread parts every holder and says what its monitor remembers, and a recalled period waits until its session is listed; the web monitor gives up its listeners and its lock with the state file gone; the restart's command has the same flags and passes the periods outside its arguments and environment; a memo that holds anything else is nothing remembered, what does not fit is left out and nothing stale is passed on; a start takes the listeners and the lock that it is handed, serves on their port and writes its files anew, and refuses what does not listen on loopback at one port | `wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn` (`src/serve.rs`), `wlife_03_an_upgrade_restart_is_one_record_and_one_line_that_name_the_version` (`src/records.rs`), `wlife_03_every_web_view_is_closed_with_4001` (`src/views/stopping.rs`), `wlife_03_a_restart_closes_with_4001_and_stays_2_seconds_at_most` (`src/serve/stopping.rs`), `wlife_03_a_web_monitor_that_restarts_stops_too` (`src/showing/stopping.rs`), `wlife_03_every_holder_parts_and_what_is_remembered_is_said`, `wlife_03_a_period_is_recalled_once_its_session_is_listed` (`src/library/restarting.rs`), `wlife_03_a_library_that_restarts_says_what_its_monitor_remembers` (`src/library.rs`), `wlife_03_a_web_monitor_that_restarts_gives_up_its_sockets_and_its_lock` (`src/run.rs`), `wlife_03_the_restart_runs_web_with_the_same_arguments_and_passes_what_is_remembered`, `wlife_03_a_memo_that_holds_anything_else_is_nothing_remembered`, `wlife_03_what_does_not_fit_is_left_out_and_nothing_stale_is_passed_on`, `wlife_03_a_restart_that_fails_says_why` (`src/restart.rs`), `wlife_03_a_start_takes_the_listeners_and_the_lock_it_is_handed`, `wlife_03_a_start_that_cannot_take_what_it_is_handed_is_refused` (`src/start.rs`), `handed_listeners_are_on_loopback_at_one_port_or_refused` (`src/listen.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WCMD-08 Web, `c2 exec`'s part: a mistake in the `web` table stops `c2 exec` with 125 and the registry's message, and no session starts | `wcmd_08_a_mistake_in_the_web_table_stops_c2_exec_too` (`climon2-e2e/tests/web.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
