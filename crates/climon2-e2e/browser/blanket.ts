@@ -186,14 +186,17 @@ async function storedIn(page: Page): Promise<string[]> {
 /**
  * Everything that the browser has stored for the pages of `context`, as
  * text: its cookies, and what each open page can read of its origin's
- * storage. While `web` runs, a page that the harness opens at an address
- * of `web` with no document reads the storage of the web monitor's origin
- * too, so it is read even when the test's page has gone elsewhere.
+ * storage. Where none of them is of the web monitor's origin, as when the
+ * test's page has gone elsewhere, and `web` runs, the harness opens one at an
+ * address of `web` with no document, which reads that origin's storage. It
+ * opens none otherwise: every page of an origin reads the same storage, and
+ * each load is one more that WebKit may hang in (#2166).
  */
 export async function stored(context: BrowserContext, web: WebMonitor): Promise<string[]> {
   const found: string[] = [];
   const pages = context.pages().filter((page) => /^https?:/.test(page.url()));
-  if (web.runs()) {
+  const { origin } = new URL(web.address);
+  if (web.runs() && !pages.some((page) => new URL(page.url()).origin === origin)) {
     const reader = await context.newPage();
     await reader.goto(`${web.address}blanket-check`);
     pages.push(reader);
