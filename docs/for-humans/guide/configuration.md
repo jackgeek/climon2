@@ -729,6 +729,8 @@ one has the strip, under it. Each row has a list of its own:
 - When the row is too narrow, a `label` without a `width` is cut first, down
   to 64 pixels. Then items are dropped from the end of the list, one at a
   time. In the header's own list, `error` is cut before anything is dropped.
+- The strip shows what is wrong with the session only when its list has
+  `error`. Without it, the session's row in the sessions list says so.
 - The strip's `control` is blank while this web view controls the session.
 - The buttons are not items, so no list hides them.
 

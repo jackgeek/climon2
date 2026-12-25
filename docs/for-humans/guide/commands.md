@@ -464,7 +464,8 @@ support an action fail with 125 and are left alone. `list` needs no client.
 [web monitor](../../../GLOSSARY.md#web-monitor): the program that will show
 your sessions in your own browsers. It is still being built. Today it starts,
 listens, serves its page, [pairs a browser](#pairing-a-browser), lets a
-paired browser sign in and stops. Its page does not show your sessions yet.
+paired browser sign in and stops. [Its page](#using-its-page) shows your
+sessions in part.
 
 ```text
 $ c2 web
@@ -538,6 +539,36 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   running.
 
 On Windows the web monitor is not available yet, and `c2 web` fails there.
+
+### Using its page
+
+The page is still being built, and shows your sessions in part. In a window at
+least `web.wide_from_px` wide, the list of sessions stands beside the session,
+in the **sidebar**. A narrower one, such as a phone's, has the list in a sheet
+that opens from the bottom.
+
+- **`Ctrl+S`** moves the keyboard into the sidebar. Pressed there, it shrinks
+  the sidebar to one circle for each session and goes back to the session. The
+  next press widens it again. Only `Ctrl+O`, which hides everything around
+  the session, hides the sidebar.
+- **After you delete a session**, the next one in the list is highlighted, or
+  the one before it if you deleted the last.
+- **Scrolled back**, a button takes you to the newest row: `↓ Live` in a
+  running session, and `↓ End` in the history of a finished one or of one that
+  is not connected.
+- **In full screen** the page says how to leave as it starts. In a browser
+  that lets a page have the Escape key, such as Chrome or Edge, Escape goes to
+  the session and holding it leaves full screen. In any other, such as Firefox
+  or Safari, Escape leaves full screen.
+- **On a tablet or a phone** choosing a session leaves the on-screen keyboard
+  down. Tap the session to bring it up.
+- **On a phone** the row of a session in the list says what is wrong with it.
+  To have it on the strip under the session too, add `error` to
+  [`web.strip.items`](configuration.md#the-items-of-the-web-view).
+- **Letters that join**, such as those of Arabic, are wider or narrower than
+  their cells in some fonts. Text after them on the same row may then stand
+  slightly out of place. Only the drawing is affected, and not what the
+  program wrote.
 
 ### Whether it runs
 
