@@ -30,6 +30,7 @@ use std::{
 mod away;
 mod coming;
 mod copied;
+mod pulled;
 mod room;
 mod stopping;
 mod toasts;
@@ -38,6 +39,7 @@ mod waiting;
 pub(crate) use coming::Page;
 #[cfg(test)]
 pub(crate) use coming::tests as coming_tests;
+pub(crate) use pulled::Pulled;
 pub(crate) use room::Room;
 pub(crate) use toasts::{How, NO_TOAST, Toasted};
 
@@ -138,6 +140,10 @@ pub(crate) enum Request {
     OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
+    /// `clipboard_pull`: the clipboard copy of the session with this
+    /// session reference, whether the web view shows it or not. What it
+    /// came to is there later ([`Line::pulled`]), under its number.
+    Pull { id: u64, session: String },
     /// It is about any session that is listed, whether the web view shows it
     /// or not.
     Listed(Listed),
@@ -270,6 +276,9 @@ struct Slot {
     answer: Option<Answer>,
     /// The snapshot that the loop sends it (`copied`).
     snapshot: Option<copied::Copied>,
+    /// What its `clipboard_pull` came to, until the loop has said it
+    /// (`pulled`).
+    pulled: Option<pulled::Came>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
     discarded: Option<()>,
@@ -294,6 +303,7 @@ impl Slot {
             toast: String::new(),
             answer: None,
             snapshot: None,
+            pulled: None,
             discarded: None,
             show: None,
             restoration: Queue::default(),
@@ -551,7 +561,12 @@ impl Line {
 
 impl Drop for Line {
     fn drop(&mut self) {
-        self.exchange.with(self.view, |slot| slot.gone = true);
+        self.exchange.with(self.view, |slot| {
+            slot.gone = true;
+            // At once, and not when the library's thread next looks: a
+            // copy is held for no connection that is over.
+            slot.pulled = None;
+        });
     }
 }
 

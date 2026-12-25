@@ -53,7 +53,6 @@ pub mod toast;
 
 pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
 pub use attention::NO_ATTENTION;
-pub use clipboard::Uncopied;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
 pub use climon2_core::failure::Failure as Error;
@@ -65,6 +64,7 @@ pub use climon2_link::{Pin, PublicKey};
 /// Read-only views of a session's terminal model: all of `climon2-vt` a
 /// consumer sees (ADR 0011, rule 4).
 pub use climon2_vt::view;
+pub use clipboard::Uncopied;
 pub use consumer::{Consumer, Presence};
 pub use delete::fallback;
 pub use greeting::Greeting;

@@ -46,6 +46,7 @@ mod history;
 mod leaving;
 mod links;
 mod opening;
+mod pulling;
 mod reserving;
 mod restarting;
 mod resuming;
@@ -224,6 +225,8 @@ struct Listed {
     undeleted: Option<String>,
     /// Why its annotations cannot be changed now, if they cannot.
     read_only: Option<String>,
+    /// The number and size of the newest clipboard copy it gave notice of.
+    copy: Option<(u64, u64)>,
 }
 
 /// What the monitor says that web views are told of.
@@ -244,6 +247,7 @@ impl Seen {
             Some(Listed {
                 undeleted: monitor.undeleted(&view.id).map(str::to_owned),
                 read_only: annotatable.err().map(|why| why.to_string()),
+                copy: monitor.copy_held(&view.id),
                 view,
                 detail,
                 offer,
@@ -316,8 +320,9 @@ impl Listed {
             // The library does not say of a row whether it keeps history. The
             // `selection` of a web view says it of the session it shows.
             "history": false,
-            // Copies come with #1411.
-            "copy": null,
+            // Never more of a copy than this: its bytes come to the one
+            // web view that asks for them (`pulling`).
+            "copy": self.copy.map(|(number, size)| json!({ "number": number, "size": size })),
             "delete": offered(self.offer),
             // One source for the words of every monitor: the library's.
             "delete_label": self.offer.map(Offer::label),
@@ -617,6 +622,7 @@ pub(crate) mod tests {
             offer: Some(Offer::TerminateAndRemove),
             undeleted: None,
             read_only: None,
+            copy: Some((3, 1_048_576)),
         }
     }
 
@@ -632,6 +638,7 @@ pub(crate) mod tests {
         row.offer = None;
         row.undeleted = Some("Termination not confirmed: lost".to_owned());
         row.read_only = Some("Not connected".to_owned());
+        row.copy = None;
         row
     }
 
@@ -650,7 +657,8 @@ pub(crate) mod tests {
                 "command": "cargo build", "colour": "bright-blue",
                 "note": "look <b>here</b>", "state": "needs_attention",
                 "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
-                "order": 0, "history": false, "copy": null,
+                "order": 0, "history": false,
+                "copy": { "number": 3, "size": 1_048_576 },
                 "delete": "terminate",
                 "delete_label": "Terminate and remove", "delete_error": null,
                 "annotate": null,

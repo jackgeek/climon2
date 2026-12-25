@@ -14,8 +14,8 @@ use crate::machine::SessionAt;
 use climon2_core::native;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use pull::{Ended, FETCHING, Reach};
 pub use pull::Uncopied;
+pub(crate) use pull::{Ended, FETCHING, Reach};
 
 const PREVIOUS: &str = "the previous copy is still available";
 

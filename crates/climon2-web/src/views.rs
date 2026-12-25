@@ -72,6 +72,7 @@ mod pairing;
 mod passkeys;
 mod pasting;
 mod policy;
+mod pulling;
 mod remembering;
 mod revoking;
 mod seats;
@@ -184,6 +185,8 @@ struct Open {
     paste: Option<pasting::Begun>,
     /// The latest snapshot that it asked for.
     copying: Option<copying::Run>,
+    /// Its latest request for a session's clipboard copy.
+    pulling: Option<pulling::Run>,
     /// The cases of a policy violation it reported.
     violations: Seen,
 }
@@ -316,6 +319,7 @@ impl Open {
             shows: showing::Shows::on(line),
             paste: None,
             copying: None,
+            pulling: None,
             violations: Seen::default(),
         }
     }
@@ -344,6 +348,7 @@ impl Open {
             .shows(message)
             .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
+            .and_then(|message| self.pulls(message))
             .and_then(|message| self.copies(message))
             .and_then(|message| self.annotates(message))
             .and_then(|message| self.deletes(message))
@@ -527,8 +532,9 @@ impl Open {
             &toast,
         ];
         let told = self.told.next(news.shown, lists, &pairing, setup);
-        // After everything else there is to tell: a snapshot is long.
-        told.or_else(|| self.copied())
+        // After everything else there is to tell: a copy and a snapshot
+        // are long. The copy goes first: its user waits for it.
+        told.or_else(|| self.pulled()).or_else(|| self.copied())
     }
 }
 
@@ -1561,9 +1567,8 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 7] = [
+        const TO_COME: [Asked; 6] = [
             Asked::Request("attention_jump"),
-            Asked::Request("clipboard_pull"),
             Asked::Request("relay_disconnect"),
             Asked::Request("relay_edit"),
             Asked::Request("relay_forget"),

@@ -51,7 +51,12 @@
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
-use super::{history::Of, resuming::Gone, toasts::Toasting};
+use super::{
+    history::Of,
+    pulling::{Fetched, Puller},
+    resuming::Gone,
+    toasts::Toasting,
+};
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
@@ -281,6 +286,21 @@ pub(super) trait Sessions {
     /// announcement (`toasts`).
     fn announce(&mut self, holders: &[Self::Holder], text: String, views: &Viewers<Self::Holder>);
 
+    /// The user of `holder` asks for the clipboard copy of the session
+    /// with the reference `session` (`pulling`): the library fetches it, in
+    /// place of any copy it was fetching, unless the same session's is
+    /// being fetched. A session that is not listed is gone.
+    fn pull(
+        &mut self,
+        holder: Self::Holder,
+        session: &str,
+        views: &Viewers<Self::Holder>,
+    ) -> Answer;
+
+    /// What the library's fetch of a copy came to, once, when it has
+    /// ended.
+    fn pulled(&mut self) -> Option<Fetched>;
+
     /// The screen and history of the session of `holder` as plain text, of
     /// `limit` bytes at most (`copying`).
     fn snapshot(&self, holder: Self::Holder, limit: usize) -> Result<Snapshot, Refusal>;
@@ -446,6 +466,9 @@ pub(super) struct Viewer<H> {
     pub(super) away: bool,
     /// The toast, as it has it (`toasts`).
     pub(super) toast: Toasting,
+    /// The session reference of the session whose clipboard copy it asks
+    /// the library for, while it asks (`pulling`).
+    pub(super) pulling: Option<String>,
 }
 
 impl<H> Viewer<H> {
@@ -476,6 +499,7 @@ impl<H> Viewer<H> {
             told: NO_SELECTION.to_owned(),
             away: false,
             toast: Toasting::default(),
+            pulling: None,
         }
     }
 
@@ -766,6 +790,9 @@ pub(super) struct Viewers<H> {
     pub(super) views: BTreeMap<Viewing, Viewer<H>>,
     /// The pages whose web views are gone (`resuming`).
     pub(super) gone: Gone<H>,
+    /// The web view that the library fetches a clipboard copy for
+    /// (`pulling`).
+    pub(super) puller: Option<Puller>,
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -775,6 +802,7 @@ impl<H: Copy + Eq> Viewers<H> {
             budget,
             views: BTreeMap::new(),
             gone: Gone::default(),
+            puller: None,
         }
     }
 
@@ -810,6 +838,7 @@ impl<H: Copy + Eq> Viewers<H> {
             self.settles(view, sessions, exchange);
         }
         self.saved(sessions, exchange);
+        self.fetched(sessions, exchange);
         self.tells_toasts(sessions, exchange);
         self.came(exchange);
     }
@@ -946,6 +975,10 @@ impl<H: Copy + Eq> Viewers<H> {
                 self.acts(view, holder, act, &session, sessions, exchange)
             }
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
+            Request::Pull { id, session } => {
+                self.pulls((view, holder), (id, session), sessions, exchange);
+                return None;
+            }
             Request::Listed(listed) => return self.listed(holder, listed, sessions),
         };
         Some(answer)
@@ -1226,6 +1259,9 @@ pub(super) mod tests {
         /// The snapshot that any holder is given. None is refused for want
         /// of room.
         pub(in crate::library) snapshot: Option<Snapshot>,
+        /// What the fetch of a clipboard copy came to, until it is asked
+        /// for.
+        pub(in crate::library) pulled: Option<Fetched>,
     }
 
     impl Played {
@@ -1411,6 +1447,22 @@ pub(super) mod tests {
 
         fn announce(&mut self, holders: &[u32], text: String, _: &Viewers<u32>) {
             self.log.push(format!("announce {holders:?} {text}"));
+        }
+
+        /// Says for which session the web view of `holder` has its copy
+        /// command, as the library would ask it.
+        fn pull(&mut self, holder: u32, session: &str, views: &Viewers<u32>) -> Answer {
+            let mut viewers = views.views.values();
+            let viewer = viewers.find(|viewer| viewer.holder == holder).unwrap();
+            let pulling = viewer.pulling.as_deref().unwrap_or("none");
+            self.log.push(format!("pull {holder} {session}: {pulling}"));
+            self.refuses
+                .take()
+                .map_or(Ok(()), |code| Err(Refusal { code, text: None }))
+        }
+
+        fn pulled(&mut self) -> Option<Fetched> {
+            self.pulled.take()
         }
 
         fn snapshot(&self, _: u32, limit: usize) -> Result<Snapshot, Refusal> {

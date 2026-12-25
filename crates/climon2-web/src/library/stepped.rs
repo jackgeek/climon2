@@ -12,7 +12,9 @@ use super::{
         Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
     },
     links::Watch,
-    opening, reference,
+    opening,
+    pulling::{self, Fetched},
+    reference,
     saving::Saves,
     toasts::Numbered,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
@@ -45,6 +47,12 @@ pub(super) struct Stepped {
     /// remembered, each with its session's reference, until that session
     /// is listed (`restarting`).
     pub(super) recalled: Vec<(String, u64)>,
+    /// The session whose clipboard copy the monitor fetches for a web view
+    /// (`pulling`), until that has ended.
+    pub(super) pulling: Option<SessionAt>,
+    /// The copy that the monitor handed over, until the web views take it
+    /// in the same turn.
+    copied: Option<Box<[u8]>>,
 }
 
 impl Stepped {
@@ -57,6 +65,8 @@ impl Stepped {
             toast: Numbered::default(),
             watch: Watch::default(),
             recalled: Vec::new(),
+            pulling: None,
+            copied: None,
         }
     }
 
@@ -65,13 +75,15 @@ impl Stepped {
         self.now = clock::epoch() + now;
     }
 
-    /// Keeps what `events` say of a session's bytes, and what they answer
-    /// to a save of annotations. The other events are about what no web
-    /// view has yet: a toast, a bell, a copy.
+    /// Keeps what `events` say of a session's bytes, what they answer to a
+    /// save of annotations, and the clipboard copy that a web view asked
+    /// for (`pulling`). The other events are about what no web view has
+    /// yet: a toast, a bell.
     pub(super) fn hears(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
                 Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+                Event::Clipboard(copy) => self.copied = Some(copy),
                 other => self.heard.extend(of_bytes(other)),
             }
         }
@@ -91,6 +103,28 @@ impl Stepped {
         views: &Viewers<HolderId>,
     ) -> Vec<Event> {
         self.monitor.act_for(holder, action, self.now, views)
+    }
+}
+
+impl Stepped {
+    /// What the monitor's fetch of a copy came to, if it ended: its copy,
+    /// why it handed none over, or that its session is listed no longer,
+    /// of which the monitor says nothing more.
+    fn fetched(&mut self) -> Option<Fetched> {
+        if let Some(copy) = self.copied.take() {
+            return Some(Ok(copy));
+        }
+        if let Some((why, said)) = self.monitor.uncopied() {
+            let code = pulling::code(why);
+            return Some(Err(Refusal {
+                code,
+                text: Some(said),
+            }));
+        }
+        let rows = self.monitor.rows();
+        let listed = |id: &SessionAt| rows.iter().any(|row| row.id == *id);
+        let gone = self.pulling.as_ref().is_some_and(|id| !listed(id));
+        gone.then(|| Err(refusal(Code::Gone)))
     }
 }
 
@@ -324,6 +358,24 @@ impl Sessions for Stepped {
         self.announces(holders, text, views);
     }
 
+    /// The library's copy command, which is for the session that the web
+    /// view of `holder` answers with ([`Consumer::highlighted`]).
+    fn pull(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> Answer {
+        let id = self.listed(session).ok_or(refusal(Code::Gone))?;
+        self.pulling = Some(id);
+        let events = self.acts(holder, Action::Choose(Choice::Copy), views);
+        self.hears(events);
+        Ok(())
+    }
+
+    fn pulled(&mut self) -> Option<Fetched> {
+        let fetched = self.fetched();
+        if fetched.is_some() {
+            self.pulling = None;
+        }
+        fetched
+    }
+
     fn snapshot(&self, holder: HolderId, limit: usize) -> Result<Snapshot, Refusal> {
         self.copy_of(holder, limit)
     }
@@ -449,8 +501,10 @@ impl Consumer for Viewer<HolderId> {
         presence(Viewer::presence(self))
     }
 
-    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
-        None
+    /// The library asks this for its copy command alone: the session that
+    /// the web view's `clipboard_pull` names (`pulling`).
+    fn highlighted(&self, rows: &[View]) -> Option<Option<SessionAt>> {
+        pulling::highlighted(self.pulling.as_deref(), rows)
     }
 
     fn focused(&self) -> bool {

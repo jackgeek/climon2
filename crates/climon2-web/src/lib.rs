@@ -36,6 +36,7 @@ mod browsers;
 mod clock;
 mod code;
 mod control;
+mod copy;
 mod deleting;
 mod described;
 mod edit;
