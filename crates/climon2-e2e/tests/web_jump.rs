@@ -15,7 +15,7 @@ use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
-    remote::{finish, report_state, watched},
+    remote::{finish, report_state, watched, watched_later},
     view::Page,
     web::{pair, unhurried},
 };
@@ -45,7 +45,7 @@ fn raises(package: &Package, page: &mut Page, (title, session): (&str, &str), st
 #[test]
 fn wkey_07_a_jump_goes_to_the_session_that_asked_last_until_none_is_left() {
     let package = Package::new();
-    let alpha = watched(&package, "Alpha");
+    let alpha = watched_later(&package, "Alpha", 1000);
     let beta = watched(&package, "Beta");
     let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");

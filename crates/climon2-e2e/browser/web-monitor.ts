@@ -262,11 +262,13 @@ export class WebMonitor {
   /**
    * Starts a session of its home that runs `script` in a shell, detached,
    * and returns its session ID. When the web monitor stops, `end` has the
-   * script end: `c2 kill` would first give it the grace of a hang-up.
+   * script end: `c2 kill` would first give it the grace of a hang-up. The
+   * clock of its daemon stands `later` ms after that of the others, so what
+   * changes there is newer than what changes in them.
    */
-  async session(script: string, end: () => Promise<void>): Promise<string> {
-    const clock = join(this.folder, "sessions-clock");
-    await writeFile(clock, `${SESSIONS_CLOCK}`);
+  async session(script: string, end: () => Promise<void>, later = 0): Promise<string> {
+    const clock = join(this.folder, `sessions-clock-${later}`);
+    await writeFile(clock, `${SESSIONS_CLOCK + later}`);
     const session = await this.c2(["exec", "--detached", "/bin/bash", "-c", script], {
       CLIMON2_DAEMON_CLOCK: clock,
     });

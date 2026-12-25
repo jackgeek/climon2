@@ -230,7 +230,8 @@ test("WKEY-07, WUI-14: with real sessions the jump goes to the newest attention 
   const frames = new Frames(page);
   const fixture = await shown(page, web, clocks, used);
   await expect(page.locator("#load-screen")).toBeHidden();
-  const [amber, beryl] = [await Program.start(web, "Amber", used), await Program.start(web, "Beryl", used)];
+  // Nothing moves the clocks of the sessions, so the one that is to ask last has a later one.
+  const [amber, beryl] = [await Program.start(web, "Amber", used, 1000), await Program.start(web, "Beryl", used)];
   for (const program of [amber, beryl]) {
     await program.writes(`${program.title} drawn`);
     await expect(inSidebar(page, program.session)).toContainText(program.title);
