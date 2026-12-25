@@ -53,6 +53,7 @@ pub mod toast;
 
 pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
 pub use attention::NO_ATTENTION;
+pub use clipboard::Uncopied;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
 pub use climon2_core::failure::Failure as Error;
