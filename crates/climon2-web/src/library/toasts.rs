@@ -22,20 +22,22 @@
 //! The machine a toast names is that of its session's row, as this web
 //! monitor remembers the relay. It is never taken from a toast's text. A
 //! copy's text says in the library's own words where it was made, so its
-//! machine is said there alone. A toast about a relay and no session comes
-//! with #1408, which gives it its machine here ([`machine`]).
+//! machine is said there alone. A link toast is about a relay and no
+//! session: its machine is the relay that the library names with it, and
+//! it says the state of the link by its word ([`beside`], [`linked`]).
 use super::{
     View,
     library::{
-        Action, HolderId, Look, Machine, Toasting as Does,
+        Action, HolderId, Look, Machine, SessionState, Toasting as Does,
         toast::{Kind, Timings, Toast},
     },
+    links::NAME_MOST,
     reference,
     stepped::Stepped,
     viewers::{Sessions, Viewer, Viewers},
 };
 use crate::{
-    board::fitted,
+    board::{fitted, within},
     showing::{Ask, Exchange, How, NO_TOAST, Toasted, Viewing},
 };
 use serde_json::json;
@@ -223,8 +225,8 @@ fn toasting(does: Does) -> Action {
     Action::Look(Look::Toast(does))
 }
 
-/// The protocol's word for each kind of toast. A kind that is not here is a
-/// `notice`.
+/// The protocol's word for each kind of toast but a link toast's, which
+/// is `link`. A kind that is not here is a `notice`.
 const WORDS: [(Kind, &str); 7] = [
     (Kind::Announcement, "announcement"),
     (Kind::Attention, "attention"),
@@ -236,8 +238,20 @@ const WORDS: [(Kind, &str); 7] = [
 ];
 
 fn word(kind: Kind) -> &'static str {
+    if linked(kind).is_some() {
+        return "link";
+    }
     let known = WORDS.iter().find(|(known, _)| *known == kind);
     known.map_or("notice", |(_, word)| word)
+}
+
+/// The state of the link that a toast of `kind` is about, if it is a link
+/// toast.
+fn linked(kind: Kind) -> Option<SessionState> {
+    match kind {
+        Kind::Link(state) => Some(state),
+        _ => None,
+    }
 }
 
 /// Whether a toast of `kind` says what became of its session, so that its
@@ -252,6 +266,16 @@ fn machine(row: &View) -> Option<&str> {
     match row.id.machine {
         Machine::Relay(_) => row.machine.as_deref(),
         Machine::Local => None,
+    }
+}
+
+/// The machine to say beside `toast`, whose session's row is `row` if it
+/// is news of a listed session: the relay that a link toast is about, cut
+/// as in `relays`, or else that row's.
+fn beside(toast: &Toast, row: Option<&View>) -> Option<String> {
+    match linked(toast.kind) {
+        Some(_) => toast.machine.as_deref().map(|name| within(name, NAME_MOST)),
+        None => row.and_then(machine).map(str::to_owned),
     }
 }
 
@@ -271,8 +295,9 @@ fn message(number: u64, toast: &Toast, rows: &[View], remaining: Duration) -> St
         "toast": {
             "id": number,
             "kind": word(toast.kind),
+            "state": linked(toast.kind).map(super::word),
             "session": toast.session.as_ref().map(reference),
-            "machine": row.and_then(machine),
+            "machine": beside(toast, row),
             "text": fitted(&text),
             "detail": toast.detail.as_deref().map(fitted),
             "remaining_ms": remaining.as_millis() as u64,
@@ -297,7 +322,7 @@ mod tests {
     use super::*;
     use crate::showing::{Line, Presence, Report, Request, coming_tests::page, tests::VIEWED};
     use climon2_core::wire::Name;
-    use climon2_monitor::{PublicKey, SessionAt, SessionState, annotations::Annotations};
+    use climon2_monitor::{PublicKey, SessionAt, annotations::Annotations};
     use serde_json::Value;
     use std::time::UNIX_EPOCH;
 
@@ -433,7 +458,7 @@ mod tests {
         line.ask(says("second"));
         stood.at(1_000);
         let first = json!({
-            "id": 1, "kind": "notice", "session": null, "machine": null,
+            "id": 1, "kind": "notice", "state": null, "session": null, "machine": null,
             "text": "first", "detail": null, "remaining_ms": 3_000,
         });
         assert_eq!(toast(&line), first);
@@ -491,6 +516,7 @@ mod tests {
         let toast = |label: &str| Toast {
             kind: Kind::Notice,
             session: None,
+            machine: None,
             label: label.to_owned(),
             detail: None,
         };
@@ -532,6 +558,7 @@ mod tests {
         let toast = Toast {
             kind,
             session: Some(id.clone()),
+            machine: None,
             label: "laptop: build".to_owned(),
             detail: Some("too large".to_owned()),
         };
@@ -591,6 +618,46 @@ mod tests {
         }
     }
 
+    /// WLINK-02: a link toast names its relay as the library gives it, apart
+    /// from its text, which is the label of the state alone, and says that
+    /// state by its word, in which the page draws it. No other toast has a
+    /// state. Its relay is cut as in `relays`.
+    #[test]
+    fn wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link() {
+        let link = |state: SessionState, machine: &str| Toast {
+            kind: Kind::Link(state),
+            session: None,
+            machine: Some(machine.to_owned()),
+            label: "Relay full".to_owned(),
+            detail: None,
+        };
+        let said = |toast: &Toast| {
+            let told = message(4, toast, &[], Duration::from_millis(2_000));
+            serde_json::from_str::<Value>(&told).unwrap()["toast"].take()
+        };
+        assert_eq!(
+            said(&link(SessionState::RelayFull, "desk: api")),
+            json!({
+                "id": 4, "kind": "link", "state": "relay_full", "session": null,
+                "machine": "desk: api", "text": "Relay full", "detail": null,
+                "remaining_ms": 2_000,
+            })
+        );
+        let lost = said(&link(SessionState::LinkLost, &"m".repeat(300)));
+        assert_eq!(lost["state"], "link_lost");
+        assert_eq!(lost["machine"], format!("{}…", "m".repeat(253)));
+        let plain = Toast {
+            kind: Kind::Notice,
+            ..link(SessionState::LinkLost, "desk")
+        };
+        assert_eq!(said(&plain)["state"], Value::Null);
+        assert_eq!(
+            said(&plain)["machine"],
+            Value::Null,
+            "only a link toast names a relay itself"
+        );
+    }
+
     /// Each kind has the protocol's word for it.
     #[test]
     fn each_kind_of_toast_has_its_word() {
@@ -603,6 +670,8 @@ mod tests {
             Kind::Overflow,
             Kind::Notice,
             Kind::Hint,
+            Kind::Link(SessionState::LinkLost),
+            Kind::Link(SessionState::PairAgain),
         ];
         let words = [
             "announcement",
@@ -613,6 +682,8 @@ mod tests {
             "overflow",
             "notice",
             "hint",
+            "link",
+            "link",
         ];
         assert_eq!(kinds.map(word), words);
     }
@@ -624,6 +695,7 @@ mod tests {
         let toast = Toast {
             kind: Kind::Copy,
             session: None,
+            machine: None,
             label: long.clone(),
             detail: Some(long),
         };

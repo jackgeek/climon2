@@ -42,6 +42,11 @@ pub enum Toasting {
     /// again in full later without a second bell, and it is over only once
     /// each of the views still there has shown it.
     Announce(Vec<crate::HolderId>, String),
+    /// A notice about the relay named first, saying the label of the state
+    /// its link is now in: a link toast (#1474), for every view. Its
+    /// consumer shows the relay apart from the label, and the toast in the
+    /// label's colour (#1492).
+    Link(String, crate::SessionState),
 }
 
 /// Which row is chosen, or removed.

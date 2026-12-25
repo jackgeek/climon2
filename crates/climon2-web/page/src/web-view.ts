@@ -125,7 +125,7 @@ type Link = {
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
-  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "pairing">;
+  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "pairing" | "relays" | "unfollowed">;
   setup: Setup;
   /** The requests about the paired browsers and a pairing that wait for their result. Their numbers are this connection's. */
   answers: Answers;
@@ -177,6 +177,8 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     incomplete: null,
     lost: false,
     pairing: false,
+    relays: [],
+    unfollowed: false,
   };
 
   /** Whether what the user just did is thrown away, for there is no connection. The bar says so. */
@@ -305,7 +307,16 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       showing: new Showing(send, screen, pasting, told.lost),
       rows: new Rows(),
       // The dialog of a pairing stays as it is until this connection says how the pairing stands.
-      news: { rows: undefined, selection: undefined, starting: null, incomplete: null, pairing: told.pairing },
+      news: {
+        rows: undefined,
+        selection: undefined,
+        starting: null,
+        incomplete: null,
+        pairing: told.pairing,
+        // No relay is known of until this connection says so: a mark is the web monitor's alone.
+        relays: [],
+        unfollowed: false,
+      },
       answers: new Answers(),
       browsers: undefined,
       pairing: undefined,
@@ -454,6 +465,10 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         link.rows.take(message);
         news.rows = link.rows.listed();
         break;
+      case "relays":
+        news.relays = message.rows;
+        news.unfollowed = message.notice;
+        break;
       case "monitor":
         news.starting = message.starting;
         news.incomplete = message.discovery_error;
@@ -557,7 +572,16 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     discards();
     shown = undefined;
     size = null;
-    Object.assign(told, { rows: undefined, selection: undefined, back: false, starting: null, incomplete: null, pairing: false });
+    Object.assign(told, {
+      rows: undefined,
+      selection: undefined,
+      back: false,
+      starting: null,
+      incomplete: null,
+      pairing: false,
+      relays: [],
+      unfollowed: false,
+    });
     if (link?.over) {
       // It told all that it ever will, and nothing of that is kept.
       link = undefined;

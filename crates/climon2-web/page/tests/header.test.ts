@@ -8,12 +8,20 @@ function selection(rest: Partial<Selection> = {}): Selection {
   return { type: "selection", ...live, message: null, older_omitted: false, ...rest };
 }
 
-const NOTHING: Facts = { row: undefined, selection: undefined, back: false, mode: "direct", incomplete: null };
+const NOTHING: Facts = {
+  row: undefined,
+  selection: undefined,
+  back: false,
+  mode: "direct",
+  incomplete: null,
+  relays: [],
+  unfollowed: false,
+};
 
 /** What is wrong with a list for which the web monitor says `cannot read the sessions`. */
 const LATE = "Discovery incomplete: cannot read the sessions";
 
-/** The two items that say nothing until #1408 and #1396. */
+/** The links slot of the header is drawn apart from its items, and the hint says nothing until #1396. */
 const NONE = { links: "", palette_hint: "" };
 
 test("the header says what is selected, how it stands and how keys work", () => {
@@ -145,4 +153,15 @@ test("the strip says the same, but not that the web view controls the session", 
   expect(said({ back: true })).toBe("History");
   expect(said({ selection: selection({ control: "acquiring" }) })).toBe("Acquiring");
   expect(strip(NOTHING)).toEqual(header(NOTHING));
+});
+
+test("the strip has the mark of the relays whose links are down, and the header's items have none", () => {
+  const relays = [
+    { relay: "aa", name: "yak", down: true },
+    { relay: "bb", name: "laptop", down: false },
+  ];
+  expect(strip({ ...NOTHING, relays }).links).toBe("○ 1");
+  expect(header({ ...NOTHING, relays }).links).toBe("");
+  expect(strip({ ...NOTHING, relays: relays.slice(1) }).links).toBe("");
+  expect(strip({ ...NOTHING, relays: relays.slice(1), unfollowed: true }).links).toBe("○ 0");
 });

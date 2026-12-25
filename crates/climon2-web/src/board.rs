@@ -32,6 +32,8 @@ pub(crate) struct Shown {
     pub(crate) monitor: String,
     /// The rows in the monitor's order.
     pub(crate) rows: Vec<Arc<Row>>,
+    /// The whole `relays` message: empty where nothing is said of relays.
+    pub(crate) relays: String,
 }
 
 impl Shown {
@@ -55,7 +57,13 @@ impl Shown {
         Self {
             monitor: monitor.to_string(),
             rows,
+            relays: String::new(),
         }
+    }
+
+    /// It, with `relays` as the `relays` message.
+    pub(crate) fn linked(self, relays: String) -> Self {
+        Self { relays, ..self }
     }
 }
 

@@ -11,6 +11,7 @@ use super::{
         self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
         Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
     },
+    links::Watch,
     opening, reference,
     saving::Saves,
     toasts::Numbered,
@@ -36,6 +37,9 @@ pub(super) struct Stepped {
     /// The time on the web monitor's clock, by which toasts are timed.
     pub(super) now: Instant,
     pub(super) toast: Numbered,
+    /// What the relays were at the step before, by which link toasts are
+    /// raised.
+    pub(super) watch: Watch,
 }
 
 impl Stepped {
@@ -46,6 +50,7 @@ impl Stepped {
             saves: Saves::default(),
             now: clock::epoch(),
             toast: Numbered::default(),
+            watch: Watch::default(),
         }
     }
 
@@ -258,6 +263,7 @@ impl Sessions for Stepped {
     fn step(&mut self, views: &Viewers<HolderId>) {
         let events = self.monitor.step(&System, views);
         self.hears(events);
+        self.links(views);
         let monitor = &self.monitor;
         let listed = || monitor.rows().into_iter().map(|row| row.id).collect();
         self.saves.lists(listed);
@@ -497,13 +503,18 @@ pub(super) mod tests {
     pub(in crate::library) struct Stood {
         _folder: tempfile::TempDir,
         pub(in crate::library) stepped: Stepped,
-        views: Viewers<HolderId>,
+        pub(in crate::library) views: Viewers<HolderId>,
         pub(in crate::library) exchange: Exchange,
     }
 
     impl Stood {
         pub(in crate::library) fn new() -> Self {
-            let (folder, monitor) = monitor(uncertain);
+            Self::on(uncertain)
+        }
+
+        /// One on a home that `prepare` filled, which lists a session.
+        pub(in crate::library) fn on(prepare: impl FnOnce(&std::path::Path)) -> Self {
+            let (folder, monitor) = monitor(prepare);
             let mut stood = Self {
                 _folder: folder,
                 stepped: Stepped::new(monitor),
@@ -520,6 +531,11 @@ pub(super) mod tests {
 
         pub(in crate::library) fn turn(&mut self) {
             self.views.turn(&mut self.stepped, &self.exchange);
+        }
+
+        /// The home of its monitor.
+        pub(in crate::library) fn home(&self) -> &std::path::Path {
+            self._folder.path()
         }
 
         /// What the web view of `holder` answers about `toast`: whether it
@@ -603,6 +619,7 @@ pub(super) mod tests {
         let toast = Toast {
             kind: climon2_monitor::toast::Kind::Notice,
             session: None,
+            machine: None,
             label: "A notice".to_owned(),
             detail: None,
         };

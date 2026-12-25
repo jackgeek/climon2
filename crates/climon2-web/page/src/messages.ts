@@ -57,6 +57,19 @@ export type Monitor = {
   attention: number;
 };
 
+/** One relay that the monitor remembers. Its name is plain text. */
+export type Relay = {
+  /** Its public key in hexadecimal, with which the session reference of each of its sessions begins. */
+  relay: string;
+  /** The name that the web monitor remembers it by. */
+  name: string;
+  /** Whether its link is down, other than by its user's disconnect. */
+  down: boolean;
+};
+
+/** Every relay that the monitor remembers, in the order of the links dialog, and whether changes to them are not followed. */
+export type Relays = { type: "relays"; rows: Relay[]; notice: boolean };
+
 /** Rows that are new or changed, and the sessions no longer listed. */
 export type Sessions = { type: "sessions"; rows: Row[]; gone: string[]; complete: boolean };
 
@@ -155,7 +168,8 @@ export type Kind =
   | "overflow"
   | "notice"
   | "hint"
-  | "announcement";
+  | "announcement"
+  | "link";
 
 /** A toast, as every web view is told it. */
 export type Toast = {
@@ -163,8 +177,10 @@ export type Toast = {
   kind: Kind;
   /** The session it is about, to which a tap goes. */
   session: string | null;
-  /** The name of the session's relay, as the web monitor remembers it. */
+  /** The name of the session's relay, or of the relay that a `link` toast is about, as the web monitor remembers it. */
   machine: string | null;
+  /** For a `link` toast, the status of the relay's link as one word of the closed set of a row's `state`. */
+  state: string | null;
   text: string;
   detail: string | null;
   /** How much of its time is left. */
@@ -179,6 +195,7 @@ export type Message =
   | Setup
   | Monitor
   | Sessions
+  | Relays
   | Selection
   | Show
   | Result

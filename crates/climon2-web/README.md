@@ -1742,7 +1742,7 @@ narrower page has [the phone layout](#the-phone-layout).
 |---|---|
 | Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
-| Header | The selected session's label, status and control state, the key mode, what is wrong, a slot for the links ([#1408](https://github.com/jackgeek/climon2/issues/1408)), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
+| Header | The selected session's label, status and control state, the key mode, what is wrong, [the links slot](#remote-sessions-and-links), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
 | Large sessions list | A [panel](#panels) at the left edge, 900 pixels wide or 85% of a narrower page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. |
 
 These keys work in the Direct key mode. The key table of
@@ -1944,10 +1944,9 @@ and `items.ts` draws them. The status is a pill in the colours of the
 
 What it does not do yet:
 
-- `links` has nothing to show until
-  [#1408](https://github.com/jackgeek/climon2/issues/1408). In the header its
-  slot stays beside the toolbar, with which it folds, so the list decides only
-  whether it shows and not its place or width.
+- In the header [the links slot](#remote-sessions-and-links) stays beside the
+  toolbar, with which it folds, so the list decides only whether it shows and
+  not its place or width. On the strip `links` is an item like the others.
 - `palette_hint` has nothing to show until there is a palette for it to open
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 
@@ -2414,10 +2413,9 @@ How a later part joins:
   `toasts.css`, and an entry in `urgent` of `toasts.ts` if it interrupts.
 - **A confirmation** that must be clear as a whole joins `WHOLE` in
   `toast-box.ts`. Every button and field is found by itself.
-- **The machine** that the library's toasts come to name replaces `machine`
-  in `src/library/toasts.rs`
-  ([#1408](https://github.com/jackgeek/climon2/issues/1408)), and a tap on a
-  link's toast opens the links dialog from `goes` in `web-view.ts`.
+- **A tap on a link's toast** opens the links dialog from `goes` in
+  `web-view.ts` ([#1409](https://github.com/jackgeek/climon2/issues/1409)).
+  Until then it dismisses the toast.
 
 What it does not do yet:
 
@@ -2801,6 +2799,63 @@ What it does not do yet:
 - The web monitor is not told which row is highlighted.
 - Deleting and annotating the highlighted session come with their own
   tickets.
+
+### Remote sessions and links
+
+A hub's web monitor lists the sessions of its
+[relays](../../GLOSSARY.md#monitor-links) beside its own
+([#1408](https://github.com/jackgeek/climon2/issues/1408)). The page shows
+which machine a session is on, and whether the link to that machine is up.
+Typing goes to the selected session, so this is what tells the user which
+machine they type into.
+
+- **A machine's name is the web monitor's own.** It is the name that the hub
+  remembers the relay by. No session and no relay can set or change it. A
+  session reference begins with its relay's key, and the page tells a relay's
+  session from a local one by that and by `machine` being null, never by a
+  name. A relay may be called `local`.
+- **A machine is a chip.** Everywhere but the sidebar the name is drawn in an
+  element of its own, on a ground that no session text has: in the header and
+  on the strip before the label, in the large list, in a toast and in the
+  Delete confirmation. The page writes session text beside it, in another
+  element, and never inside it. In the sidebar the machine is plain text in a
+  place of its own. A local session has no chip.
+- **The links slot** in the header has one mark for this machine and one for
+  each relay, in the order of the links dialog. The mark of the selected
+  session's machine is filled. After the marks comes that machine's name: a
+  chip for a relay, and the plain word `local` for this machine. The slot is
+  as wide whichever is named. It shows only while there is a relay. Its
+  accessible name says the same in words.
+- **A link that is down** has a red mark with a dashed outline, and the
+  accessible name says which link is down. On the strip one mark shows with
+  the count of links that are down, `○ 2`, and only while one is down or
+  changes are not followed.
+- **Changes not followed.** While the web monitor cannot follow changes to
+  the relays, the slot says `changes not followed`.
+- **A link toast.** When a link goes down by itself, or its relay asks to be
+  paired again, every web view shows one toast with the relay's chip and the
+  label that its sessions now show, in that label's colour. A link that comes
+  back raises none, nor does one that the user disconnected. No notification
+  is sent for it.
+- **One monitor to a relay.** The web monitor has one link to each relay,
+  whatever the number of its web views.
+
+The sessions of a link that is down show their retained history, read-only,
+as [a session that is not connected](#reading-a-session-that-ended-or-is-not-connected)
+does.
+
+`src/library/links.rs` tells the web views of the relays
+([`relays`](../../docs/for-humans/protocol/web-view/relays.md)) and raises
+the link toast. In `page/src/`, `relays.ts` decides what the slot and the
+strip say, and `links-slot.ts` draws the slot.
+
+What it does not do yet:
+
+- The links dialog, and with it pairing, renaming and disconnecting, come
+  with [#1409](https://github.com/jackgeek/climon2/issues/1409). The slot
+  opens nothing.
+- No toast says that changes are not followed. The slot says it.
+- A header with very many relays shows the first marks alone. The name stays.
 
 ### What the document shows by itself
 
@@ -3348,8 +3403,7 @@ The licences of the packages, the font and the icons are in
   none. The circles are compared with colours and letters written by hand.
   For WUI-03 the window goes from 1200 to 860 pixels and back, a pixel at a
   time: the header folds at one width, the same in both directions. The test
-  fills the links slot itself until
-  [#1408](https://github.com/jackgeek/climon2/issues/1408).
+  slot holds one relay.
 - `crates/climon2-e2e/browser/tests/phone.spec.ts` holds the Page layer of
   WUI-01 and WUI-04, in Chromium, and what needs no finger in Firefox and
   WebKit too. The window crosses the threshold a pixel at a time with a search
@@ -3481,6 +3535,16 @@ The licences of the packages, the font and the icons are in
   snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)). `page/tests/loss.test.ts`,
   `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
   page's side without a browser.
+- `crates/climon2-e2e/browser/tests/links.spec.ts` holds the Page layer of
+  WLINK-01 and WLINK-02, in Chromium. The test feeds the page a local session
+  whose name and title are written like a machine's, a session of each of two
+  relays and one of a relay called `local`. What is a chip is read from the
+  browser, by its ground: the chips in sight are exactly the machines that
+  the web monitor named. A link goes down and comes back in both layouts,
+  with a second one down and changes not followed between. A machine name
+  that is longer than the page is cut and leaves the label in sight.
+  `page/tests/relays.test.ts`, `page/tests/header.test.ts` and
+  `page/tests/toasts.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/toasts.spec.ts` holds the Page layer of
   WTOAST-01 and WTOAST-02 in the three browsers. With a real web monitor, five
   sessions ask for attention with two web views open: one toast is dismissed,
@@ -4030,7 +4094,10 @@ scenario say `supplement` there instead of a layer.
 | WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
 | WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The other reasons to withhold, the pairing kind and a subscription that is gone come with their tickets. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
 | WLOG-07 (supplement, #1419): each result and each kind in its record, and the level of a withheld one | `wlog_07_each_send_is_one_record_with_browser_host_kind_session_and_result`, `wlog_07_a_withheld_notification_is_recorded_only_at_the_most_detailed_level` (`src/push/outbox.rs`), `wlog_07_each_kind_has_its_word_in_a_record` (`src/push/text.rs`) |
-| WTOAST-01 Web: three sessions need attention and two more after them, with two web views open; both are shown one toast at a time from one queue of three, and then one `More events occurred. Check sessions list`; a dismissal in one is one in both and acknowledges nothing; a session that is gone to or viewed has its toast cleared. The tap itself is the page's (`browser/tests/toasts.spec.ts`, above); a link toast and the links dialog come with #1408 | `wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both` (`climon2-e2e/tests/web_toasts.rs`) |
+| WLINK-01, WLINK-02 (supplement, #1408), with the packaged programs: beside a packaged relay with a real session, two web views are told the relay by its key and the name the hub remembers; the relay is killed, and each is told that its link is down, lists its session as `Link lost` and is shown one `link` toast that names the relay apart from its text; the one that showed the session shows its history, read-only, under the banner of a lost link; the relay is back, the link is up, and no second toast is raised. What a page draws of it is the page's (`browser/tests/links.spec.ts`, above) | `wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast` (`climon2-e2e/tests/web_links.rs`) |
+| WLINK-01, WLINK-02 (supplement, #1408), in the crate: the `relays` message, which always fits a message, and that it is told when it is another; which links are down; the toast of a link that goes down and of a relay that forgot this home, once for all web views and none with no web view; the `toast` message of a link; a damaged pairing store | `wlink_02_web_views_are_told_each_relay_and_whether_its_link_is_down`, `the_relays_always_fit_a_message`, `lnk_08_a_link_going_down_raises_a_toast`, `wlink_02_a_relay_that_forgot_this_home_is_one_toast_in_every_web_view`, `a_link_toast_names_its_relay_within_the_limit_and_needs_a_web_view`, `a_damaged_pairing_store_is_told_as_changes_not_followed` (`src/library/links.rs`), `wlink_01_the_relays_are_told_whenever_they_are_others` (`src/telling.rs`), `wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link` (`src/library/toasts.rs`) |
+| WLINK-05 Web: 16 web views of a web monitor that is linked to one packaged relay each list the relay's session as connected and select it; the relay has logged one link | `wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it_has` (`climon2-e2e/tests/web_links.rs`) |
+| WTOAST-01 Web: three sessions need attention and two more after them, with two web views open; both are shown one toast at a time from one queue of three, and then one `More events occurred. Check sessions list`; a dismissal in one is one in both and acknowledges nothing; a session that is gone to or viewed has its toast cleared. The tap itself is the page's (`browser/tests/toasts.spec.ts`, above); a link toast is WLINK-02's, below, and the links dialog comes with #1409 | `wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both` (`climon2-e2e/tests/web_toasts.rs`) |
 | WTOAST-01 (supplement, #1399): the `toast` message of each kind; a web view has its newest alone and is told it once, and its end once; what a web view did with a toast reaches the library | `wtoast_01_news_names_its_session_and_the_machine_that_is_remembered` (`src/library/toasts.rs`), `wtoast_01_a_web_view_has_its_newest_toast_alone` (`src/showing/toasts.rs`), `wtoast_01_a_toast_is_told_once_and_so_is_its_end` (`src/telling.rs`), `wtoast_01_what_a_web_view_did_with_a_toast_reaches_the_library` (`src/views/toasts.rs`) |
 | WTOAST-02 Web, on the test's clock: a toast is there until three seconds after a web view first shows it in full, and not a millisecond longer; a web view with no room delays nobody; a hidden one is told of none, and once it is seen again of the one that still shows, with the time that has left; one that connects while a toast shows is told of none | `wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delays_nobody` (`climon2-e2e/tests/web_toasts.rs`) |
 | WTOAST-02 (supplement, #1399): the three seconds on the web monitor's clock; a toast that waits for a web view with room; only the toast that shows is heard of; a hidden web view, and one that is back | `wtoast_02_a_web_view_is_told_the_toast_it_is_to_show_while_it_is_seen`, `wtoast_02_the_library_hears_only_of_the_toast_that_shows`, `wtoast_02_a_page_that_is_back_is_there_again_for_toasts`, `wtoast_02_a_toast_has_three_seconds_from_its_first_full_display`, `wtoast_02_a_toast_waits_for_a_web_view_that_has_room`, `wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen` (`src/library/toasts.rs`), `wtoast_02_the_librarys_thread_has_the_web_monitors_time` (`src/showing/toasts.rs`) |

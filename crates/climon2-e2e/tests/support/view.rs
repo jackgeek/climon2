@@ -51,6 +51,8 @@ pub struct Page {
     pongs: usize,
     /// The toast it was told to show last: null for none.
     pub toast: Value,
+    /// The latest `relays`: null before the first.
+    pub relays: Value,
     /// How often it was told that its session could not take input.
     pub discarded: usize,
     /// The number of each `part_ack` it was sent.
@@ -113,6 +115,7 @@ impl Page {
             pings: 0,
             pongs: 0,
             toast: Value::Null,
+            relays: Value::Null,
             discarded: 0,
             acknowledged: Vec::new(),
         }
@@ -179,6 +182,7 @@ impl Page {
             }
             "pong" => self.pongs += 1,
             "toast" => self.toast = message["toast"].clone(),
+            "relays" => self.relays = message,
             "input_discarded" => self.discarded += 1,
             "part_ack" => self.acknowledged.push(message["number"].as_u64().unwrap()),
             "result" => self.results.push(message),

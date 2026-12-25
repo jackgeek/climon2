@@ -42,6 +42,7 @@ mod deleting;
 mod grace;
 mod history;
 mod leaving;
+mod links;
 mod opening;
 mod reserving;
 mod resuming;
@@ -199,6 +200,7 @@ struct Seen {
     starting: Option<(usize, usize)>,
     incomplete: Option<String>,
     rows: Vec<Listed>,
+    links: links::Links,
 }
 
 impl Seen {
@@ -219,6 +221,7 @@ impl Seen {
             starting: monitor.starting(),
             incomplete: monitor.incomplete().map(str::to_owned),
             rows: monitor.rows().into_iter().filter_map(listed).collect(),
+            links: links::Links::of(monitor),
         }
     }
 
@@ -227,7 +230,8 @@ impl Seen {
         let needing = self.rows.iter().filter(|row| row.detail.needs_attention);
         let rows = self.rows.iter().map(Listed::row).map(Arc::new).collect();
         let incomplete = self.incomplete.as_deref();
-        Shown::new(self.starting, incomplete, needing.count(), rows)
+        let shown = Shown::new(self.starting, incomplete, needing.count(), rows);
+        shown.linked(self.links.message())
     }
 }
 
@@ -300,14 +304,7 @@ impl Listed {
 fn reference(id: &SessionAt) -> String {
     match id.machine {
         Machine::Local => id.id.to_string(),
-        Machine::Relay(relay) => {
-            let key: String = relay
-                .as_bytes()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            format!("{key}/{}", id.id)
-        }
+        Machine::Relay(relay) => format!("{}/{}", links::key(&relay), id.id),
     }
 }
 
@@ -410,6 +407,8 @@ pub(crate) mod tests {
                 Action::Look(Look::Toast(Toasting::Notice(..))) => Asked::Never,
                 // The web monitor announces a pairing or a revocation itself.
                 Action::Look(Look::Toast(Toasting::Announce(..))) => Asked::Never,
+                // The web monitor raises a link toast itself, when a link goes down.
+                Action::Look(Look::Toast(Toasting::Link(..))) => Asked::Never,
                 Action::Look(Look::Acknowledge) => Asked::Request("session_acknowledge"),
                 Action::Link(Linking::Pair { .. }) => Asked::Request("relay_pair"),
                 Action::Link(Linking::Relay(_, Change::Edit { .. })) => {
@@ -448,6 +447,7 @@ pub(crate) mod tests {
                 Toasting::Dismiss,
                 Toasting::Notice(Kind::Notice, String::new()),
                 Toasting::Announce(Vec::new(), String::new()),
+                Toasting::Link(String::new(), climon2_monitor::SessionState::LinkLost),
                 Toasting::Requeue,
             ];
             let changes = [edit, Change::Disconnect, Change::Reconnect, Change::Forget];
@@ -502,17 +502,18 @@ pub(crate) mod tests {
         /// one message of the protocol, and no two share one, except scrolling
         /// and a change of size, which are part of `report`, and keys and mouse
         /// reports, which are both the session's own bytes. A notice, an
-        /// announcement, the return to a session and the opening of a page on
-        /// one are asked for by no message: the web monitor asks for them
+        /// announcement, a link toast, the return to a session and the opening
+        /// of a page on one are asked for by no message: the web monitor asks for them
         /// itself. Nor is one part of a paste: the library is given a paste
         /// whole.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 24);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 25);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
             let announcement = Toasting::Announce(Vec::new(), String::new());
+            let link = Toasting::Link(String::new(), climon2_monitor::SessionState::LinkLost);
             let returned =
                 SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
             let part = Paste {
@@ -526,6 +527,7 @@ pub(crate) mod tests {
                 Action::Drive(Drive::Paste(part)),
                 Action::Look(Look::Toast(notice)),
                 Action::Look(Look::Toast(announcement)),
+                Action::Look(Look::Toast(link)),
             ];
             let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
             for (asked, actions) in &carried {
@@ -718,7 +720,7 @@ pub(crate) mod tests {
     }
 
     /// The monitor's attention is a count of the rows that need it, and
-    /// the rows keep the monitor's order.
+    /// the rows keep the monitor's order. Its relays are told beside them.
     #[test]
     fn the_attention_is_a_count_and_the_rows_keep_their_order() {
         let mut other = bare();
@@ -727,8 +729,10 @@ pub(crate) mod tests {
             starting: Some((2, 1)),
             incomplete: Some("cannot list sessions".to_owned()),
             rows: vec![full(), full(), other.clone()],
+            links: links::Links::default(),
         };
         let shown = seen.shown();
+        assert_eq!(shown.relays, links::Links::default().message());
         let monitor: Value = serde_json::from_str(&shown.monitor).unwrap();
         assert_eq!(monitor["attention"], 2);
         assert_eq!(monitor["starting"], json!({ "total": 2, "ready": 1 }));

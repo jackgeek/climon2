@@ -58,6 +58,7 @@ const KNOWN = [
   "setup",
   "monitor",
   "sessions",
+  "relays",
   "selection",
   "show",
   "result",

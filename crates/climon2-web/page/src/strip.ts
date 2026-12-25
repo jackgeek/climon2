@@ -4,8 +4,7 @@
 import { edge } from "./colours";
 import { type Entry, STRIP } from "./fit";
 import type { Texts } from "./header";
-import { Items } from "./items";
-import type { Row } from "./messages";
+import { type Beside, Items } from "./items";
 import { Swipe } from "./swipe";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
@@ -44,9 +43,9 @@ export class Strip {
     document.addEventListener("pointercancel", () => swipe.cancels(), { signal });
   }
 
-  /** Says `texts` of the selected session, which is that of `row` if it is listed. */
-  draw(texts: Texts, row: Row | undefined): void {
-    this.items.draw(texts, row);
-    element("strip").style.setProperty("--edge", edge(row?.colour ?? null));
+  /** Says `texts` of the selected session, and what else `beside` has of it. */
+  draw(texts: Texts, beside: Beside): void {
+    this.items.draw(texts, beside);
+    element("strip").style.setProperty("--edge", edge(beside.row?.colour ?? null));
   }
 }

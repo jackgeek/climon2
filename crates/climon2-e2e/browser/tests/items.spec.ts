@@ -40,7 +40,8 @@ function drawn(page: Page, host: string) {
       .filter((item) => item.getClientRects().length > 0)
       .map((item) => {
         const { left, width, right } = item.getBoundingClientRect();
-        const text = item.firstElementChild as HTMLElement;
+        // The text is the last part: a label has its machine before it.
+        const text = item.lastElementChild as HTMLElement;
         return {
           id: item.id,
           text: text.textContent,
@@ -66,13 +67,13 @@ test("WUI-07: unset, each layout shows its default items in order @all", async (
   const said = ["api • vim", "Needs attention", "Not controlling", "Direct", "Connection lost"];
   expect(await texts(page, HEADER)).toEqual(said);
   // The label has the session's colour, and the status the pill of its row.
-  await expect(page.locator("#label bdi")).toHaveCSS("color", "rgb(140, 200, 255)");
+  await expect(page.locator("#label .label")).toHaveCSS("color", "rgb(140, 200, 255)");
   const pill = page.locator("#status bdi");
   await expect(pill).toHaveCSS("color", "rgb(27, 21, 3)");
   await expect(pill).toHaveCSS("background-color", "rgb(217, 180, 95)");
   await tell(page, [session({ colour: null, state: "running", status: "Running" }), selection()]);
   await expect(pill).toHaveCSS("background-color", "rgb(34, 61, 39)");
-  await expect(page.locator("#label bdi")).toHaveCSS("color", "rgb(216, 219, 226)");
+  await expect(page.locator("#label .label")).toHaveCSS("color", "rgb(216, 219, 226)");
   // What has nothing to show takes no room.
   expect(await texts(page, HEADER)).toEqual(["api • vim", "Running", "Controlling", "Direct"]);
 
@@ -194,7 +195,7 @@ test("WUI-07: a text that is written from the right is cut at its end", async ({
   await fed(page, web, [setup(list), PREFERENCES, session({ name: "שלום", title: "עולם ".repeat(20) }), selection()]);
   await resizeWindow(page, 1200, 600);
   expect(await drawn(page, HEADER)).toMatchObject([{ width: 100, cut: true }]);
-  const text = page.locator("#label bdi");
+  const text = page.locator("#label .label");
   // Its beginning, at the right, is in sight.
   const first = await text.evaluate((text) => {
     const range = document.createRange();

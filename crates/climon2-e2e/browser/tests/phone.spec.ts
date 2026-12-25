@@ -389,7 +389,9 @@ test("WUI-04: what a finger presses is large enough, and a session's texts are t
   const named = { name: `${markup}${"n".repeat(80)}`, title: markup, colour: "bright-blue", machine: markup };
   await fed(page, web, [PREFERENCES, sessions([row("1", named), row("2", {})]), selection("1")]);
   await resizeWindow(page, 320, 480);
-  await expect(page.locator("#strip-label")).toHaveText(`${named.name} • ${markup}`);
+  // The machine is a chip before the label, and each is text.
+  await expect(page.locator("#strip-label .machine")).toHaveText(markup);
+  await expect(page.locator("#strip-label .label")).toHaveText(`${named.name} • ${markup}`);
   await expect(page.locator("#strip")).toHaveCSS("border-top-color", "rgb(140, 200, 255)");
   const pressed = async (selector: string) => {
     for (const button of await page.locator(selector).all()) {

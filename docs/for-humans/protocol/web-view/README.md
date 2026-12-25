@@ -62,6 +62,7 @@ Use the [overview](../README.md), the
 | [setup.md](setup.md) | `setup`: what does not change while a web view is connected. |
 | [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
+| [relays.md](relays.md) | `relays`: the relays, and whether the link to each is down. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
 | [session-acknowledge.md](session-acknowledge.md) | `session_acknowledge`: a web view says that its user came back to its session. |
@@ -324,8 +325,8 @@ the web monitor keeps only the newest of each.
 | [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
-| `relays` | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. |
-| [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
+| [`relays`](relays.md) | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. So far it holds the whole list in `rows`, with `relay`, `name` and `down` for each, and `notice`. |
+| [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, state, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
 | `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | `availability` | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
@@ -353,7 +354,8 @@ delete_label, delete_error, annotate}`:
 
 A row of `relays` is `{relay, name, state, version, address, last_linked,
 fingerprint, paired, reason, next, commands}`. A session's relay is the first
-half of its session reference.
+half of its session reference. So far a row is `{relay, name, down}`
+([`relays`](relays.md)).
 
 ### Events
 

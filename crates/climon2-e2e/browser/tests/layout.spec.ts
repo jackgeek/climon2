@@ -236,13 +236,10 @@ test("WUI-03: the links slot and the buttons fold together, once, and the headin
   const selection = { type: "selection", session: "1", view: "live", control: "controlling" };
   const chosen = { ...selection, message: null, older_omitted: false };
   const listed = (rest: object) => sessions([row("1", { title: "vim", ...rest })]);
-  await fed(page, web, [PREFERENCES, listed({}), chosen]);
-  // What the slot holds comes with #1408. The place it has is this ticket's.
-  const fills = () =>
-    page.evaluate(() => {
-      (document.querySelector("#links") as HTMLElement).textContent = "● ○ local";
-    });
-  await fills();
+  // The slot holds a mark for this machine and one for a relay, and names where the session comes from.
+  const relays = { type: "relays", rows: [{ relay: "aa".repeat(32), name: "yak", down: false }], notice: false };
+  await fed(page, web, [PREFERENCES, relays, listed({}), chosen]);
+  await expect(page.locator("#links")).toBeVisible();
 
   const [least, most] = [860, 1200];
   const down = Array.from({ length: most - least + 1 }, (_, at) => most - at);
@@ -275,10 +272,11 @@ test("WUI-03: the links slot and the buttons fold together, once, and the headin
   await resizeWindow(page, edge, 600);
   await feed(page, [
     PREFERENCES,
+    relays,
     listed({ name: "n".repeat(200), status: "Awaiting resources" }),
     { ...chosen, message: "m".repeat(200) },
   ]);
-  await fills();
+  await expect(page.locator("#links")).toBeVisible();
   expect(await band(page)).toMatchObject({ folded: [false, false], heights: [52, 52] });
 
   // The heading of the large list grows too.

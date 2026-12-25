@@ -51,6 +51,8 @@ pub(crate) struct Told {
     rows: BTreeMap<String, Arc<Row>>,
     /// The state whose list the web view has whole.
     listed: Option<Arc<Shown>>,
+    /// The last `relays` message: empty before the first.
+    relays: String,
     /// The last `selection` message.
     selection: String,
     /// The last `preferences` message.
@@ -98,6 +100,7 @@ impl Told {
         }
         newer(&mut self.monitor, &shown.monitor)
             .or_else(|| self.sessions(shown))
+            .or_else(|| newer(&mut self.relays, &shown.relays))
             .or_else(|| newer(&mut self.selection, selection))
             .or_else(|| newer(&mut self.preferences, preferences))
             .or_else(|| newer(&mut self.browsers, browsers))
@@ -316,6 +319,37 @@ mod tests {
             assert_eq!(tells(toast), [toast]);
             assert!(tells(toast).is_empty(), "it is told once");
         }
+    }
+
+    /// WLINK-01: the relays are told after the sessions and before the
+    /// selection, once, and again whenever they are others. Where nothing
+    /// is said of relays, no message is.
+    #[test]
+    fn wlink_01_the_relays_are_told_whenever_they_are_others() {
+        let mut told = Told::default();
+        let linked = |relays: &str| {
+            let rows = Vec::new();
+            Arc::new(Shown::new(None, None, 0, rows).linked(relays.to_owned()))
+        };
+        let (one, other) = (
+            json!({ "type": "relays", "rows": [], "notice": false }),
+            json!({ "type": "relays", "rows": [], "notice": true }),
+        );
+        let first = all(&mut told, &linked(&one.to_string()));
+        let types: Vec<_> = first
+            .iter()
+            .map(|message| message["type"].clone())
+            .collect();
+        assert_eq!(
+            types[..5],
+            ["setup", "monitor", "sessions", "relays", "selection"]
+        );
+        assert_eq!(first[3], one);
+        assert_eq!(all(&mut told, &linked(&one.to_string())), [Value::Null; 0]);
+        assert_eq!(all(&mut told, &linked(&other.to_string())), [other]);
+        let mut silent = Told::default();
+        let said = all(&mut silent, &shown(0, &[]));
+        assert!(said.iter().all(|message| message["type"] != "relays"));
     }
 
     /// WREV-05 (P15, D15): the list of paired browsers is told once, and

@@ -17,8 +17,7 @@
 //! (ADR 0011): the queue asks, and never places one. A consumer whose
 //! layout no longer has room for the shown toast hands it back
 //! ([`Toasts::requeue`]), to show again later without a second bell.
-use crate::machine::SessionAt;
-use crate::registry::News;
+use crate::{SessionState, machine::SessionAt, registry::News};
 use std::{
     collections::{BTreeSet, VecDeque},
     time::{Duration, Instant},
@@ -55,6 +54,9 @@ pub enum Kind {
     Notice,
     /// The first-run toast.
     Hint,
+    /// A link toast: a relay's link is now in this state, whose label the
+    /// toast says (#1492).
+    Link(SessionState),
 }
 
 impl Kind {
@@ -81,6 +83,11 @@ impl Kind {
 pub struct Toast {
     pub kind: Kind,
     pub session: Option<SessionAt>,
+    /// The relay a link toast names, by the name this monitor remembers
+    /// it by (#1474). Its consumer shows it apart from the label, never as
+    /// part of that text; the machine of a toast about a session is its
+    /// row's.
+    pub machine: Option<String>,
     pub label: String,
     pub detail: Option<String>,
 }
@@ -164,6 +171,7 @@ impl Toasts {
             let toast = Toast {
                 kind,
                 session: Some(id.clone()),
+                machine: None,
                 label,
                 detail: None,
             };
@@ -178,6 +186,7 @@ impl Toasts {
         self.queue(Toast {
             kind: Kind::Copy,
             session: Some(id.clone()),
+            machine: None,
             label,
             detail,
         });
@@ -188,9 +197,21 @@ impl Toasts {
     pub fn notice(&mut self, kind: Kind, text: String) {
         let toast = Toast {
             kind,
-            session: None,
             label: text,
-            detail: None,
+            ..more()
+        };
+        self.merge(toast, self.views.clone());
+    }
+
+    /// A notice saying the label of `state`, the state the link of the relay
+    /// this monitor remembers as `machine` is now in (toasts.md, "Link
+    /// toasts"): for every view, and merged as any notice is.
+    pub fn link(&mut self, machine: String, state: SessionState) {
+        let toast = Toast {
+            kind: Kind::Link(state),
+            machine: Some(machine),
+            label: state.text().to_owned(),
+            ..more()
         };
         self.merge(toast, self.views.clone());
     }
@@ -225,6 +246,7 @@ fn more() -> Toast {
     Toast {
         kind: Kind::Overflow,
         session: None,
+        machine: None,
         label: MORE.to_owned(),
         detail: None,
     }
@@ -303,6 +325,7 @@ mod tests {
         let attention = |label: &str, id: &SessionAt| Toast {
             kind: Kind::Attention,
             session: Some(id.clone()),
+            machine: None,
             label: label.to_owned(),
             detail: None,
         };
@@ -592,6 +615,61 @@ mod tests {
                 (Kind::Notice, false),
             ]
         );
+    }
+
+    /// LNK-08 (pure supplement; toasts.md, "Link toasts"): a link toast
+    /// names its relay apart from its text, which is the label of the state
+    /// its link is in and never holds the relay's name. It is for every
+    /// view, merges with one the same, and not with a notice that says the
+    /// same of no relay, nor with one of another relay or another state.
+    #[test]
+    fn lnk_08_a_link_toast_names_its_relay_apart_from_its_text() {
+        let mut toasts = Toasts::default();
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.notice(Kind::Notice, "Link lost".to_owned());
+        toasts.link("yak".to_owned(), SessionState::LinkLost);
+        let queued = toasts.waiting.iter().map(|queued| {
+            let Toast {
+                kind,
+                session,
+                machine,
+                label,
+                detail,
+            } = queued.toast.clone();
+            assert_eq!((session, detail), (None, None));
+            assert_eq!(queued.views, toasts.views, "it is for every view");
+            (kind, machine, label)
+        });
+        let link = |machine: &str, state, label: &str| {
+            (
+                Kind::Link(state),
+                Some(machine.to_owned()),
+                label.to_owned(),
+            )
+        };
+        assert_eq!(
+            queued.collect::<Vec<_>>(),
+            [
+                link("laptop", SessionState::LinkLost, "Link lost"),
+                (Kind::Notice, None, "Link lost".to_owned()),
+                link("yak", SessionState::LinkLost, "Link lost"),
+            ]
+        );
+        let mut states = Toasts::default();
+        states.link("yak".to_owned(), SessionState::LinkLost);
+        states.link("yak".to_owned(), SessionState::RelayFull);
+        let said = states
+            .waiting()
+            .map(|toast| (toast.kind, toast.label.as_str()));
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [
+                (Kind::Link(SessionState::LinkLost), "Link lost"),
+                (Kind::Link(SessionState::RelayFull), "Relay full"),
+            ]
+        );
+        assert!(!Kind::Link(SessionState::LinkLost).rings());
     }
 
     /// TST-06 (Library, #859): a notice with the kind and text of one

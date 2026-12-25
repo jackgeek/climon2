@@ -5,7 +5,8 @@ The [toast](../../../../GLOSSARY.md#status-and-attention) that a
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1399](https://github.com/jackgeek/climon2/issues/1399)).**
+([#1399](https://github.com/jackgeek/climon2/issues/1399),
+[#1408](https://github.com/jackgeek/climon2/issues/1408)).**
 
 ## The web monitor sends
 
@@ -25,8 +26,9 @@ none any more. A web view begins with none, so none is said after
 |---|---|---|
 | `id` | whole number from 1 | The toast's number. Every web view has the same one for it. No other toast of this run of the web monitor has it. |
 | `kind` | text | One of the kinds below. |
-| `session` | text or null | The session reference of the session it is about. |
-| `machine` | text or null | The name of that session's relay, as this web monitor remembers it, for a toast that says what became of the session. Null for a session of the serving machine. Null too when `text` says the machine itself. |
+| `state` | text or null | For the kind `link`, the state of the link as a word of `state` in [`sessions`](sessions.md), such as `link_lost` or `pair_again`. Null for every other kind. |
+| `session` | text or null | The session reference of the session it is about. Null for the kind `link`. |
+| `machine` | text or null | The name of a relay, as this web monitor remembers it: the session's relay for a toast that says what became of a session, and the relay itself for the kind `link`. Null for a session of the serving machine. |
 | `text` | text | What it says. |
 | `detail` | text or null | A second line. |
 | `remaining_ms` | whole number from 0 | How much of its time was left when the message was made: 3,000 while no web view has shown it in full. |
@@ -35,6 +37,7 @@ none any more. A web view begins with none, so none is said after
 |---|---|
 | `attention` | A session needs attention. |
 | `failed`, `succeeded` | A session ended. |
+| `link` | The link to a relay went down by itself, or the relay asks to be paired again. `text` is the label that the relay's sessions now show, such as `Link lost`. |
 | `copy` | A program in a session copied to the clipboard. |
 | `overflow` | `More events occurred. Check sessions list`: it stands for those that found the queue full. |
 | `notice` | Something about what the user of this web view did, such as a preference that could not be saved. |
@@ -61,6 +64,10 @@ itself and for every other.
   none of the earlier ones, whether they still show or not.
 - Attention, and the end of a session, are no toast for the web view that
   viewed the session at that moment. A `notice` is for one web view alone.
+- A `link` toast is for every web view, whatever each one shows. A link that
+  comes back raises none, and neither does one that the user disconnected.
+  A web view draws it in the colour of its `state`, with `machine` as the
+  relay's name apart from `text`.
 - A web view whose last [`report`](report.md) says that it is not `visible` is
   sent null. When it can be seen again while the toast still shows elsewhere,
   it is sent the toast, for what is left of its time.

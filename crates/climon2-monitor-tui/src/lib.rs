@@ -456,6 +456,8 @@ const _: fn(&library::Action) = |action| match action {
     // Bell on and off, the first-run toast and the notices shown while the
     // drawers are hidden (#859).
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
+    // A link toast (#1474).
+    | library::Action::Look(Look::Toast(library::Toasting::Link(..)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
     // Never asked for: this interface pairs and revokes nobody, so it has

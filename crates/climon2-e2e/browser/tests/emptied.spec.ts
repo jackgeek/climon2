@@ -302,7 +302,7 @@ for (const part of PARTS) {
 test("WLOSS-05: nothing is left of the toast that showed as the connection was lost, nor of one that waited for room", async ({ page, web, used, browserName }) => {
   const texts = ["Peridot shows", "Zircon waits"];
   texts.forEach((text) => used.sessionText(text));
-  const about = { kind: "attention", session: "9", machine: null, detail: null, remaining_ms: 3000 };
+  const about = { kind: "attention", state: null, session: "9", machine: null, detail: null, remaining_ms: 3000 };
   const held = () => (browserName === "chromium" ? remembered(page, texts) : written(page, texts));
   for (const [at, text] of texts.entries()) {
     // The second is told to a page as low as its own confirmation, where it has no room.

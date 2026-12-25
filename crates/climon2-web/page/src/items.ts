@@ -6,8 +6,16 @@ import type { Texts } from "./header";
 import { painted } from "./list";
 import type { Row } from "./messages";
 
-/** A drawn item: its place in the row, and its text in that. */
-type Drawn = { entry: Entry; box: HTMLElement; text: HTMLElement };
+/** A drawn item: its place in the row, its text in that, and before the label the machine of its session. */
+type Drawn = { entry: Entry; box: HTMLElement; text: HTMLElement; machine?: HTMLElement };
+
+/** What is said of the selected session beside its row. */
+export type Beside = {
+  /** The row of the selected session, if it is listed. */
+  row: Row | undefined;
+  /** What the mark of the relays says in words, where the row has one. */
+  links: string;
+};
 
 export class Items {
   private readonly drawn: Drawn[];
@@ -25,16 +33,33 @@ export class Items {
       box.id = `${prefix}${entry.item}`;
       text.className = entry.item;
       box.append(text);
-      return { entry, box, text };
+      if (entry.item !== "label") {
+        return { entry, box, text };
+      }
+      // The machine of a relay's session is a chip before its label, which
+      // no text of a session looks like, and comes from the web monitor alone.
+      const machine = document.createElement("bdi");
+      machine.className = "machine";
+      box.prepend(machine);
+      return { entry, box, text, machine };
     });
     host.replaceChildren(...this.drawn.map(({ box }) => box));
   }
 
-  /** Says `texts` of the selected session, which is that of `row` if it is listed. */
-  draw(texts: Texts, row: Row | undefined): void {
-    for (const { entry, box, text } of this.drawn) {
+  /** Says `texts` of the selected session, and what else `beside` has of it. */
+  draw(texts: Texts, { row, links }: Beside): void {
+    for (const { entry, box, text, machine } of this.drawn) {
       const said = texts[entry.item];
       text.textContent = said;
+      if (machine) {
+        machine.textContent = row?.machine ?? "";
+      }
+      if (entry.item === "links") {
+        // The mark is a sign, and says in words what it stands for.
+        text.setAttribute("role", "img");
+        text.setAttribute("aria-label", links);
+        text.title = links;
+      }
       box.hidden = !takes(entry, said);
       // As wide as its text, until it is measured.
       box.style.width = "";

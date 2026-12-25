@@ -70,6 +70,7 @@ test("a state message is told, a ping is answered and a pong is not", () => {
     "setup",
     "monitor",
     "sessions",
+    "relays",
     "selection",
     "show",
     "result",

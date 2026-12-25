@@ -368,6 +368,98 @@ body {
 #view .full-screen[aria-pressed="true"] svg:first-child {
   display: none;
 }
+/* The links slot: a mark for this machine and one for each relay, and the
+   name of the machine that the selected session comes from. Every name lies
+   in one place, and only that of the filled mark is seen, so that the slot
+   is as wide for one session as for another. */
+#links {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  align-self: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+
+#links-marks {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 180px;
+  overflow: hidden;
+}
+
+#links .mark {
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentcolor;
+  border-radius: 50%;
+  color: #c8ccd6;
+}
+
+#links .mark[data-source="true"] {
+  background: currentcolor;
+}
+
+/* A link that is down: red, and with a broken outline, which says it where
+   the colour does not. */
+#links .mark[data-down="true"] {
+  border-style: dashed;
+  border-width: 2px;
+  color: #e06c75;
+}
+
+#links-names {
+  display: grid;
+  justify-items: start;
+}
+
+#links-names > * {
+  grid-area: 1 / 1;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  visibility: hidden;
+}
+
+#links-names > [data-source="true"] {
+  visibility: visible;
+}
+
+#links-names .local,
+#links-notice {
+  color: #a9aebb;
+  font-size: 12px;
+}
+
+/* The machine of the selected session before its label, in the header and
+   in the strip. Both are cut before either is gone. */
+.status-items > :has(> .machine:not(:empty)) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.status-items .machine {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.status-items .machine + .label {
+  flex: 0 9999 auto;
+  min-width: 22px;
+}
+
+/* The one mark of the phone's strip, which shows only while a link is down
+   or changes are not followed. */
+.status-items .links {
+  color: #e06c75;
+  font-weight: 600;
+}
+
 /* At the right, whether or not the links slot shows. */
 #toolbar {
   display: flex;

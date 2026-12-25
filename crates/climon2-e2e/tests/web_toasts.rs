@@ -82,7 +82,7 @@ fn wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_
     second.is_shown_toast("Amber");
     assert_eq!(first.toast, second.toast);
     let toast = json!({
-        "id": first.toast["id"], "kind": "attention", "session": sessions[0],
+        "id": first.toast["id"], "kind": "attention", "state": null, "session": sessions[0],
         "machine": null, "text": "Amber", "detail": null, "remaining_ms": SHOWN,
     });
     assert_eq!(first.toast, toast);
