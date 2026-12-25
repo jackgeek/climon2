@@ -238,6 +238,8 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/report.ts",
             "src/requests.ts",
             "src/retained.ts",
+            "src/router.ts",
+            "src/routing.ts",
             "src/rows.css",
             "src/rows.ts",
             "src/said.ts",

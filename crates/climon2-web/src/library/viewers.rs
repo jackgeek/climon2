@@ -262,6 +262,9 @@ pub(super) trait Sessions {
     /// How the session of `holder` stands now.
     fn standing(&self, holder: Self::Holder) -> Standing;
 
+    /// The `availability` message for `holder` and its session (`keys`).
+    fn availability(&self, holder: Self::Holder) -> String;
+
     /// What the web monitor's clock reads, as the library was last told.
     fn now(&self) -> Duration;
 
@@ -1173,10 +1176,11 @@ impl<H: Copy + Eq> Viewers<H> {
             show.into_iter().for_each(|show| exchange.show(view, show));
         }
         viewer.rests(view, exchange);
-        let selection = viewer.tells(&standing);
-        selection
-            .into_iter()
-            .for_each(|selection| exchange.select(view, selection));
+        if let Some(selection) = viewer.tells(&standing) {
+            exchange.select(view, selection);
+            // What can run rests on the session and how it stands alone.
+            exchange.avails(view, sessions.availability(holder));
+        }
     }
 }
 
@@ -1397,6 +1401,11 @@ pub(super) mod tests {
 
         fn heard(&mut self) -> Vec<Heard> {
             std::mem::take(&mut self.heard)
+        }
+
+        fn availability(&self, holder: u32) -> String {
+            let stands = self.stands.get(&holder);
+            format!("{holder} {}", stands.map_or("none", |stands| stands.view))
         }
 
         fn standing(&self, holder: u32) -> Standing {

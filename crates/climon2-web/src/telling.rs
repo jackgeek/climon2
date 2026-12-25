@@ -55,6 +55,10 @@ pub(crate) struct Told {
     relays: String,
     /// The last `selection` message.
     selection: String,
+    /// The last `bindings` message.
+    bindings: String,
+    /// The last `availability` message.
+    availability: String,
     /// The last `preferences` message.
     preferences: String,
     /// The last `browsers` message.
@@ -83,14 +87,22 @@ impl Room {
 
 impl Told {
     /// The next message for the web view, given the newest state `shown`,
-    /// its newest `selection`, the newest `preferences` and `browsers`
+    /// its newest `selection`, the newest `bindings`, its newest
+    /// `availability`, the newest `preferences` and `browsers`
     /// messages and its newest `toast`, how the pairing
     /// of its paired browser stands and what makes the web view's `setup`.
     /// None when it has been told everything.
     pub(crate) fn next(
         &mut self,
         shown: &Arc<Shown>,
-        [selection, preferences, browsers, toast]: [&str; 4],
+        [
+            selection,
+            bindings,
+            availability,
+            preferences,
+            browsers,
+            toast,
+        ]: [&str; 6],
         pairing: &Standing,
         setup: impl FnOnce() -> String,
     ) -> Option<String> {
@@ -102,6 +114,8 @@ impl Told {
             .or_else(|| self.sessions(shown))
             .or_else(|| newer(&mut self.relays, &shown.relays))
             .or_else(|| newer(&mut self.selection, selection))
+            .or_else(|| newer(&mut self.bindings, bindings))
+            .or_else(|| newer(&mut self.availability, availability))
             .or_else(|| newer(&mut self.preferences, preferences))
             .or_else(|| newer(&mut self.browsers, browsers))
             .or_else(|| newer(&mut self.toast, toast))
@@ -252,7 +266,7 @@ mod tests {
         preferences: &str,
         pairing: &Standing,
     ) -> Vec<Value> {
-        let lists = [NO_SELECTION, preferences, LISTED, ""];
+        let lists = [NO_SELECTION, "", "", preferences, LISTED, ""];
         let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
         let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
         assert!(messages.len() <= TOLD_MOST, "it is told without end");
@@ -308,7 +322,7 @@ mod tests {
         let mut told = Told::default();
         let shown = shown(0, &[]);
         let mut tells = |toast: &str| {
-            let lists = [NO_SELECTION, PREFERENCES, LISTED, toast];
+            let lists = [NO_SELECTION, "", "", PREFERENCES, LISTED, toast];
             let mut next = || told.next(&shown, lists, &NO_PAIRING, || SETUP.to_owned());
             let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
             messages
@@ -319,6 +333,33 @@ mod tests {
             assert_eq!(tells(toast), [toast]);
             assert!(tells(toast).is_empty(), "it is told once");
         }
+    }
+
+    /// WKEY-02 and WKEY-06: the keys and what can run are told after the
+    /// selection and before the preferences, by which a page knows that it
+    /// has the whole state. Each is told once, and again when it is another.
+    #[test]
+    fn wkey_02_the_keys_and_what_can_run_are_told_before_the_preferences() {
+        let mut told = Told::default();
+        let shown = shown(0, &[]);
+        let mut tells = |bindings: &str, availability: &str| {
+            let lists = [
+                NO_SELECTION,
+                bindings,
+                availability,
+                PREFERENCES,
+                LISTED,
+                "",
+            ];
+            let mut next = || told.next(&shown, lists, &NO_PAIRING, || SETUP.to_owned());
+            let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+            messages
+        };
+        let first = tells("keys", "none");
+        assert_eq!(first[3..7], [NO_SELECTION, "keys", "none", PREFERENCES]);
+        assert_eq!(tells("keys", "none"), [""; 0]);
+        assert_eq!(tells("keys", "all"), ["all"]);
+        assert_eq!(tells("others", "all"), ["others"]);
     }
 
     /// WLINK-01: the relays are told after the sessions and before the
@@ -361,7 +402,7 @@ mod tests {
         let shown = shown(0, &[]);
         let pairing = &NO_PAIRING;
         let with = |told: &mut Told, shown: &Arc<Shown>, browsers: &str| {
-            let lists = [NO_SELECTION, PREFERENCES, browsers, ""];
+            let lists = [NO_SELECTION, "", "", PREFERENCES, browsers, ""];
             let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
             let messages: Vec<String> = (0..=TOLD_MOST).map_while(|_| next()).collect();
             assert!(messages.len() <= TOLD_MOST, "it is told without end");

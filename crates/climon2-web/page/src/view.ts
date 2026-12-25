@@ -12,16 +12,18 @@ import { deletes } from "./delete";
 import { DeletePanel } from "./delete-panel";
 import { type Entry, HEADER } from "./fit";
 import { type KeyboardLock, fullScreen } from "./full-screen";
-import { fault, type Facts, header, strip } from "./header";
+import { cue, fault, type Facts, header, strip } from "./header";
 import { Items } from "./items";
-import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
 import { draw as drawSlot } from "./links-slot";
 import { draw, enter } from "./list";
-import type { Relay, Result, Row, Selection, Setup } from "./messages";
+import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
 import type { Panel } from "./panels";
+import { isMac } from "./pointer";
 import { slot, trouble } from "./relays";
+import { type Does, type Place as Keyboard, Router } from "./router";
+import type { Mode } from "./routing";
 import { lines } from "./rows";
 import { settings } from "./settings";
 import { Sheet } from "./sheet";
@@ -54,6 +56,8 @@ export type Page = Composing & Copying & {
   says(this: void, text: string): void;
   /** Tells the user none of `texts` any more. */
   unsays(this: void, texts: string[]): void;
+  /** Sends the session `keys`, as if they were typed. */
+  types(keys: string): void;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -84,6 +88,10 @@ export type Told = Known & {
   /** The relays that the monitor remembers, and whether changes to them are not followed. */
   relays: Relay[];
   unfollowed: boolean;
+  /** The keys of the commands. */
+  bindings: Bindings | undefined;
+  /** The commands that cannot run now for the selected session, by their IDs. */
+  unavailable: ReadonlySet<string>;
 };
 
 export class View {
@@ -117,6 +125,29 @@ export class View {
   private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
+  private readonly router: Router;
+  /**
+   * What the page does for each command it has. A key of any other command
+   * is used up and does nothing until the ticket that builds the command
+   * names it here: Command palette (#1396), Key bindings (#1395), the jump
+   * (#1397), Monitor links and the commands of annotations and copies.
+   */
+  private readonly commands: Record<string, (() => void) | undefined> = {
+    "sessions.focus": () => this.browses(),
+    "sessions.large": () => this.opens("sessions"),
+    "sessions.collapse": () => this.collapses(),
+    "sessions.next": () => this.goesOn(1),
+    "sessions.previous": () => this.goesOn(-1),
+    "drawers.toggle": () => this.moved(this.layout.drawers()),
+    "focus.next": () => this.crosses(),
+    "focus.previous": () => this.crosses(),
+    "session.delete": () => this.asksDelete(this.aimed),
+    "session.take_control": () => this.takeControl(),
+    "session.send_prefix": () => this.page.types(this.router.prefix),
+    "session.send_key": () => this.router.sendNext(),
+    "mode.direct": () => this.keysBy("direct"),
+    "mode.prefixed": () => this.keysBy("prefixed"),
+  };
 
   constructor(
     private readonly layout: Layout,
@@ -125,9 +156,10 @@ export class View {
     private told: Readonly<Told>,
     setup: Setup,
   ) {
+    this.router = new Router(choices.now.key_mode, isMac(navigator.platform));
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
     this.items = this.headed(setup.header_items ?? HEADER);
-    this.strip = new Strip((by) => this.swiped(by), setup.strip_items, this.heard.signal);
+    this.strip = new Strip((by) => this.goesOn(by), setup.strip_items, this.heard.signal);
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
     this.compose = new ComposePanel(page, () => this.closes(), this.heard.signal);
@@ -198,12 +230,23 @@ export class View {
   }
 
   /**
-   * Take control of the session whose take control screen is shown, as its
-   * button does. Anywhere else it does nothing.
+   * `text` came for the session with no key press. Whether it is typed: not
+   * where a prefix waited for it and it is a command's key.
    */
-  takeControl(): void {
-    this.take.press(this.told.selection);
-    this.draw();
+  typed(text: string): boolean {
+    return !this.routed(() => this.router.text(text));
+  }
+
+  /**
+   * Take control of the session whose take control screen is shown, as its
+   * button does: the keyboard is the session's once it is shown. Anywhere
+   * else, and while the connection is lost, it does nothing.
+   */
+  private takeControl(): void {
+    if (this.asking && !this.page.thrown()) {
+      this.take.press(this.told.selection);
+      this.moved("session");
+    }
   }
 
   /**
@@ -320,6 +363,7 @@ export class View {
     for (const way of ["compose", "copy"]) {
       element(`key-${way}`).hidden = !this.choices.now.key_row.includes(`web.${way}`);
     }
+    this.looks();
     const deleting = panels.has("delete");
     if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
       // Its session is gone, or is being deleted from elsewhere.
@@ -347,7 +391,13 @@ export class View {
     }
     const row = this.rows.find((row) => row.session === selected);
     const { relays, unfollowed } = this.told;
-    const facts: Facts = { row, selection, back, mode: this.choices.now.key_mode, incomplete, relays, unfollowed };
+    const mode = this.choices.now.key_mode;
+    const facts: Facts = { row, selection, back, mode, waits: this.router.waits, incomplete, relays, unfollowed };
+    for (const id of ["prefix", "strip-prefix"]) {
+      // Before the items, which have the room that it leaves.
+      element(id).textContent = cue(facts);
+      element(id).hidden = !facts.waits;
+    }
     this.items.draw(header(facts), { row, links: "" });
     drawSlot(slot(relays, selected, unfollowed), this.slotted);
     this.strip.draw(strip(facts), { row, links: trouble(relays, unfollowed)?.says ?? "" });
@@ -389,14 +439,14 @@ export class View {
   }
 
   /** The user asks to delete `session`, in the sidebar or in a panel. The confirmation opens over it. */
-  private asksDelete(session: string): void {
-    if (!this.page.thrown() && this.deletion.opens(this.rows.find((row) => row.session === session))) {
+  private asksDelete(session: string | undefined): void {
+    if (session !== undefined && !this.page.thrown() && this.deletion.opens(this.rows.find((row) => row.session === session))) {
       this.moved(this.layout.open("delete", this.spot));
     }
   }
 
-  /** The user swiped along the strip. The keyboard stays where it is. */
-  private swiped(by: 1 | -1): void {
+  /** The user goes to the session `by` rows on, by a swipe along the strip or a key. The keyboard stays where it is. */
+  private goesOn(by: 1 | -1): void {
     const session = beside(this.rows, this.told.selection?.session ?? null, by);
     if (session !== null) {
       this.page.choose(session);
@@ -499,30 +549,21 @@ export class View {
   private hears(): void {
     const { layout, page } = this;
     const { signal } = this.heard;
-    const commands = {
-      "sessions.focus": () => {
-        const place = layout.sessions(this.within(), this.spot);
-        if (place === "session") {
-          this.returns(place);
-        } else {
-          this.goes(place);
-        }
-      },
-      "sessions.large": () => this.opens("sessions"),
-      "drawers.toggle": () => this.moved(layout.drawers()),
-    };
     document.addEventListener(
       "keydown",
       (event) => {
-        const run = command(event, this.choices.now.key_mode);
-        if (run) {
-          // Neither the session nor the browser gets the key of a command.
+        if (this.routed(() => this.router.press(event, this.keyboard, this.asking))) {
           event.preventDefault();
           event.stopPropagation();
-          if (!event.repeat) {
-            commands[run]();
-          }
         }
+      },
+      { capture: true, signal },
+    );
+    // Before the paste itself is sent.
+    document.addEventListener(
+      "paste",
+      () => {
+        this.routed(() => ({ used: false, types: this.router.pasted(this.keyboard) }));
       },
       { capture: true, signal },
     );
@@ -608,6 +649,101 @@ export class View {
     fullScreen({ document, keyboard, buttons, touch: () => layout.touch, says: page.says, unsays: page.unsays }, signal);
     element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
     this.hearsEdge(signal);
+  }
+
+  /** Where the keyboard is, for the keys. */
+  private get keyboard(): Keyboard {
+    if (element("terminal").contains(document.activeElement)) {
+      return "session";
+    }
+    return this.within() ? "sidebar" : "elsewhere";
+  }
+
+  /** Whether the take-control key is asked for: the take control screen shows, and neither a panel nor the sidebar has the keys. */
+  private get asking(): boolean {
+    const { panel } = this.layout;
+    return this.take.screen(this.told.selection) !== undefined && !panel && !this.within();
+  }
+
+  /** The session that a command about a session is for: the highlighted row's while the sidebar has the keyboard, and else the selected one. */
+  private get aimed(): string | undefined {
+    const at = document.activeElement as HTMLElement | null;
+    return this.within() ? at?.dataset.session : (this.told.selection?.session ?? undefined);
+  }
+
+  /** The keys go by what was told and chosen last. What they are for: the selected session, what covers it, and whether this web view controls it. */
+  private looks(): void {
+    const { session, view, control } = this.told.selection ?? {};
+    // A session that is drawn anew at another size is controlled all the while.
+    const held = control === "restoring" ? "controlling" : control;
+    const target = [session, view, held, this.layout.panel, this.within()].join(" ");
+    this.router.at(this.told.bindings, this.choices.now.key_mode, target);
+  }
+
+  /** Does what `router` says becomes of what the user did. Whether that is used up. */
+  private routed(router: () => Does): boolean {
+    this.looks();
+    const { waits } = this.router;
+    const { used, run, types } = router();
+    if (types) {
+      this.page.types(types);
+    }
+    if (run !== undefined) {
+      this.runs(run);
+    }
+    if (this.router.waits !== waits) {
+      this.draw();
+    }
+    return used;
+  }
+
+  /**
+   * Runs the command `id`, if it can run now. None runs under a panel. The
+   * web monitor says what cannot run for the selected session, and for a
+   * highlighted row that says nothing.
+   */
+  private runs(id: string): void {
+    const row = id === "session.delete" && this.within();
+    if (!this.layout.panel && (row || !this.told.unavailable.has(id))) {
+      this.commands[id]?.();
+    }
+  }
+
+  /** Open sessions drawer (`sessions.focus`). */
+  private browses(): void {
+    const place = this.layout.sessions(this.within(), this.spot);
+    if (place === "session") {
+      this.returns(place);
+    } else {
+      this.goes(place);
+    }
+  }
+
+  /**
+   * Focus next area and Focus previous area, of which there are two so far,
+   * the session and the sidebar. The annotations drawer (#1404) is to come
+   * between them.
+   */
+  private crosses(): void {
+    if (this.within()) {
+      this.returns("session");
+    } else {
+      this.goes(this.layout.sessions(false, this.spot));
+    }
+  }
+
+  /** Toggle collapsed sessions drawer, which the phone layout has not. The keyboard stays where it is. */
+  private collapses(): void {
+    if (this.layout.wide) {
+      this.layout.collapse();
+      this.moved();
+    }
+  }
+
+  /** The keys go by `mode` from the next one on. */
+  private keysBy(mode: Mode): void {
+    this.choices.choose("key_mode", mode);
+    this.draw();
   }
 
   /** Opens `panel`, unless a panel is open. */

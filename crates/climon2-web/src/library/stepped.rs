@@ -6,7 +6,7 @@
 //! ([`Consumer`]); for a holder that is no web view's, nothing is
 //! painted, focused or placed.
 use super::{
-    View, history,
+    View, history, keys,
     library::{
         self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
         Monitor, Returning, SessionAt, Short, System, TakeControlScreen, toast::Toast,
@@ -25,6 +25,7 @@ use crate::{
     snapshot::Snapshot,
 };
 use climon2_core::protocol::TerminalSize;
+use climon2_monitor::command::Context;
 use climon2_platform::clock;
 use std::time::{Duration, Instant};
 
@@ -298,6 +299,10 @@ impl Sessions for Stepped {
         };
         let authority = self.monitor.authority_for(holder);
         Shape::of(&session).stands(reference(session.id), authority)
+    }
+
+    fn availability(&self, holder: HolderId) -> String {
+        keys::availability(self.monitor.availability_for(holder, &Context::default()))
     }
 
     fn now(&self) -> Duration {

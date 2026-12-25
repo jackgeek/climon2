@@ -44,6 +44,7 @@ use crate::{
     clock::Now,
     heartbeat::Heartbeat,
     hello::{self, Hello, Message, PreferenceSet},
+    library::Keys,
     pairing::Starter,
     passkeys::Passkeys,
     policy::{Seen, Violations},
@@ -118,6 +119,8 @@ pub(crate) struct News<'a> {
     /// Where a web view asks for a session, and is told what it shows.
     pub(crate) lines: &'a Exchange,
     pub(crate) setup: &'a Setup,
+    /// The keys of the commands.
+    pub(crate) keys: &'a Keys,
     pub(crate) preferences: &'a mut Preferences,
     /// The paired browsers, of which a web view may revoke one.
     pub(crate) revoking: &'a mut Revoking,
@@ -519,9 +522,12 @@ impl Open {
         let setup = || news.setup.message(&browser.paired, offered);
         let pairing = news.site.standing(&browser.place, news.now);
         let selection = self.shows.line().selection();
+        let availability = self.shows.line().availability();
         let toast = self.shows.line().toast();
         let lists = [
             &selection,
+            news.keys.message(),
+            &availability,
             news.preferences.message(),
             news.browsers,
             &toast,
@@ -787,6 +793,7 @@ mod tests {
     use crate::{
         board::tests::{row, shown},
         hello::tests::HELLO,
+        library::keys_in,
         passkeys::tests::counted,
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
@@ -1626,6 +1633,7 @@ mod tests {
         pub(super) views: Views,
         pub(super) shown: Arc<Shown>,
         pub(super) setup: Setup,
+        pub(super) keys: Keys,
         pub(super) preferences: Preferences,
         pub(super) site: Site,
         pub(super) revoking: Revoking,
@@ -1687,6 +1695,7 @@ mod tests {
                 notifications,
                 carried,
                 preferences: preferences_in(home.path()),
+                keys: keys_in(home.path()),
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
                 access: Access::default(),
@@ -1755,6 +1764,7 @@ mod tests {
                 shown: &self.shown,
                 lines: &self.lines,
                 setup: &self.setup,
+                keys: &self.keys,
                 preferences: &mut self.preferences,
                 site: &mut self.site,
                 revoking: &mut self.revoking,
@@ -1830,11 +1840,13 @@ mod tests {
     }
 
     /// What a web view is told after its `hello`, in this order.
-    pub(super) const FIRST: [&str; 7] = [
+    pub(super) const FIRST: [&str; 9] = [
         "setup",
         "monitor",
         "sessions",
         "selection",
+        "bindings",
+        "availability",
         "preferences",
         "browsers",
         "pairing",

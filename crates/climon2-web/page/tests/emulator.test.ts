@@ -23,6 +23,7 @@ function started() {
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
+    made: (text) => text !== "used up",
     pasted: (text) => said.push(["pasted", text]),
     reads: ({ back, older }) => said.push(older ? "older" : back),
   });
@@ -370,4 +371,17 @@ test("a frozen picture keeps the user's place, and takes nothing typed or pasted
   terminal.input("k");
   emulator.pastes("text");
   expect(said()).toEqual([false, [KEYS, "k"], ["pasted", "text"]]);
+});
+
+test("a text that no key made is typed, unless a command had it, and so are keys that the page read", () => {
+  const { emulator, said } = started();
+  emulator.makes("used up");
+  expect(said()).toEqual([]);
+  emulator.makes("é");
+  emulator.types("\x1d");
+  // The characters of its bytes.
+  expect(said()).toEqual([
+    [KEYS, "\xc3\xa9"],
+    [KEYS, "\x1d"],
+  ]);
 });

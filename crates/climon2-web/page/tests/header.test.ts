@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Facts, fault, header, strip } from "../src/header";
+import { type Facts, cue, fault, header, strip } from "../src/header";
 import type { Selection } from "../src/messages";
 import { row } from "./row";
 
@@ -13,6 +13,7 @@ const NOTHING: Facts = {
   selection: undefined,
   back: false,
   mode: "direct",
+  waits: false,
   incomplete: null,
   relays: [],
   unfollowed: false,
@@ -177,4 +178,15 @@ test("#2211: what is wrong with a session is told of its own row", () => {
   const failed = { delete_error: "Termination refused" };
   expect(fault(row("1", failed), lost)).toBe("Termination refused");
   expect(fault(row("2", failed), lost)).toBe("Termination refused");
+});
+
+test("while a prefix waits the cue stands in the place of the key mode, in both modes (KEY-15)", () => {
+  expect(cue({ mode: "direct", waits: false })).toBe("");
+  for (const [mode, says] of [
+    ["direct", "Direct · prefix…"],
+    ["prefixed", "Prefixed · prefix…"],
+  ] as const) {
+    const facts = { ...NOTHING, mode, waits: true };
+    expect([cue(facts), header(facts).key_mode, strip(facts).key_mode]).toEqual([says, "", ""]);
+  }
 });

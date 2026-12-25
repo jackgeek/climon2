@@ -410,7 +410,7 @@ fn fitted_total(text: &str) -> (u64, String) {
 fn wlim_02_the_web_monitors_total_holds_a_session_and_a_web_view() {
     let session = 1000 + 200 + 30 + 3_407_872 + 2_097_152;
     let shared = 67_108_864 + 2392 * 1024 + 8;
-    let beside = 2 * 1_048_576 + 2 * (65_536 + 4096) + 22 * 65_536;
+    let beside = 2 * 1_048_576 + 2 * (65_536 + 4096) + 24 * 65_536;
     for (setting, show) in [
         ("", 4_194_304),
         ("web.limits.show_bytes = 1048576\n", 1_048_576),

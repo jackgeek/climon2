@@ -8,6 +8,7 @@ use crate::{
     browsers::{self, Life, Paired},
     clock::{Clock, Now},
     control::{Asked, Control},
+    library::Keys,
     listing::Listing,
     page,
     passkeys::Passkeys,
@@ -67,6 +68,8 @@ pub(crate) struct Doors<'a> {
     pub(crate) board: &'a Board,
     /// What each web view is told of the configuration.
     pub(crate) setup: &'a Setup,
+    /// The keys of the commands.
+    pub(crate) keys: &'a Keys,
     /// The web view preferences, which a web view may change.
     pub(crate) preferences: &'a mut Preferences,
     /// Who is subscribed to notifications, which a web view may change
@@ -97,6 +100,7 @@ struct Hall<'a> {
     passkeys: Passkeys,
     board: &'a Board,
     setup: &'a Setup,
+    keys: &'a Keys,
     preferences: &'a mut Preferences,
     /// The paired browsers, for what revokes one.
     revoking: Revoking,
@@ -133,6 +137,7 @@ impl<'a> Hall<'a> {
             passkeys,
             board: doors.board,
             setup: doors.setup,
+            keys: doors.keys,
             preferences: doors.preferences,
             revoking: Revoking::of(doors.folder),
             uses: Uses::of(doors.folder, doors.life),
@@ -302,6 +307,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         shown: &hall.board.newest(),
         lines: hall.board.lines(),
         setup: hall.setup,
+        keys: hall.keys,
         preferences: hall.preferences,
         site,
         revoking: &mut hall.revoking,
@@ -484,6 +490,7 @@ pub(crate) mod tests {
     use crate::{
         answers::{self, Refusal},
         clock::Now,
+        library::keys_in,
         preferences::tests::preferences_in,
         records::tests::{printing, unread},
         socket::{
@@ -523,6 +530,7 @@ pub(crate) mod tests {
         control: Control,
         board: Board,
         setup: Setup,
+        keys: Keys,
         preferences: Preferences,
         notifications: Subscribers,
         facts: Facts,
@@ -544,6 +552,7 @@ pub(crate) mod tests {
             let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
             Self {
                 preferences: preferences_in(folder.path()),
+                keys: keys_in(folder.path()),
                 notifications: Subscribers::none("not in this test"),
                 folder,
                 control,
@@ -573,6 +582,7 @@ pub(crate) mod tests {
                 life: self.life,
                 board: &self.board,
                 setup: &self.setup,
+                keys: &self.keys,
                 preferences: &mut self.preferences,
                 notifications: &mut self.notifications,
                 facts: &self.facts,
@@ -1406,8 +1416,16 @@ pub(crate) mod tests {
                 sent += &String::from_utf8_lossy(&taken(stream));
                 sent.contains("phone_zoom").then_some(())
             });
-            let at = ["setup", "monitor", "sessions", "selection", "preferences"]
-                .map(|kind| sent.find(&format!("\"type\":\"{kind}\"")).expect(kind));
+            let at = [
+                "setup",
+                "monitor",
+                "sessions",
+                "selection",
+                "bindings",
+                "availability",
+                "preferences",
+            ]
+            .map(|kind| sent.find(&format!("\"type\":\"{kind}\"")).expect(kind));
             assert!(at.is_sorted(), "{sent}");
             assert!(sent.contains("\"attention\":3") && sent.contains("\"name\":\"A\""));
         });

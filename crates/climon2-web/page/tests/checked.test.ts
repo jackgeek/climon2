@@ -40,6 +40,9 @@ const BROWSER = {
 };
 const RELAY = { relay: "9f3a", name: "desk", down: false };
 const TEXT_ROW = { text: "one", wrapped: false };
+const BOUND = { key: "Ctrl+P", source: "default", warnings: [] };
+const COMMAND = { id: "palette", scope: "everywhere", keys: [BOUND] };
+const UNAVAILABLE = { id: "exit", reason: "The web monitor does not end from a web view" };
 const PASSKEY = { id: "5f2c91ab", name: "Key", added: 1797498720, last_used: null };
 const TOAST = {
   id: 1,
@@ -71,6 +74,8 @@ const PLAIN: Record<string, unknown>[] = [
   { type: "sessions", rows: [ROW], gone: ["0b7d"], complete: true },
   { type: "relays", rows: [RELAY], notice: false },
   { type: "selection", session: null, view: "none", control: null, message: null, older_omitted: false },
+  { type: "bindings", prefix: "Ctrl+5", take_control: "T", commands: [COMMAND], notice: null },
+  { type: "availability", commands: [UNAVAILABLE] },
   { type: "show", restoration: 1, session: "0b7c", columns: 120, rows: 40 },
   { type: "result", id: 0, error: null },
   // The answer to a `passkey_begin` that was not refused (passkey-begin.md).
@@ -142,6 +147,9 @@ test("wmsg_02: so is each thing that a message holds", () => {
   const holds: [string, object, (held: unknown) => object][] = [
     ["row", ROW, (held) => ({ ...plain("sessions"), rows: [ROW, held] })],
     ["relay", RELAY, (held) => ({ ...plain("relays"), rows: [RELAY, held] })],
+    ["command", COMMAND, (held) => ({ ...plain("bindings"), commands: [COMMAND, held] })],
+    ["key", BOUND, (held) => ({ ...plain("bindings"), commands: [{ ...COMMAND, keys: [held] }] })],
+    ["unavailable", UNAVAILABLE, (held) => ({ ...plain("availability"), commands: [held] })],
     ["text row", TEXT_ROW, (held) => ({ ...plain("part"), rows: [TEXT_ROW, held] })],
     ["copy", { number: 1, size: 5 }, (held) => ({ ...plain("sessions"), rows: [{ ...ROW, copy: held }] })],
     ["limits", { clipboard_bytes: 1 }, (held) => ({ ...plain("setup"), limits: held })],
@@ -177,6 +185,9 @@ test("wmsg_02: a value is taken only within its range", () => {
     ["selection", "control", ["controlling", "not_controlling", "acquiring", "restoring", "history", null], ["mine", ""]],
     ["selection", "older_omitted", [true, false], [null, 0]],
     ["selection", "message", ["Reconnecting...", null], [1]],
+    ["bindings", "commands", [[]], [null, "palette"]],
+    ["bindings", "notice", ["Saved key bindings: not TOML", null], [1]],
+    ["availability", "commands", [[]], [null, "exit"]],
     ["monitor", "attention", [0, 9], [-1, 0.5, null, "0"]],
     ["result", "id", [0, Number.MAX_SAFE_INTEGER], [-1, Number.MAX_SAFE_INTEGER + 1, 0.5, null]],
     ["part_ack", "number", [0, 7], [-1, null]],
@@ -222,6 +233,18 @@ test("wmsg_02: the words of a session, a toast and an error are those of their l
   }
   expect([row({ state: "asleep" }), row({ delete: "keep" }), row({ changed: -1 }), row({ order: -1 })]).toEqual(
     Array(4).fill(false),
+  );
+  const bound = (of: object, key: object = {}) =>
+    takes({ ...plain("bindings"), commands: [{ ...COMMAND, ...of, keys: [{ ...BOUND, ...key }] }] });
+  for (const scope of ["everywhere", "placeholder", "annotations_editor", "links_dialog"]) {
+    expect(bound({ scope }), scope).toBe(true);
+  }
+  for (const source of ["default", "settings", "saved", "fixed"]) {
+    expect(bound({}, { source }), source).toBe(true);
+  }
+  expect(bound({}, { warnings: ["This key may not reach the web monitor"] })).toBe(true);
+  expect([bound({ scope: "sidebar" }), bound({}, { source: "user" }), bound({}, { warnings: [1] })]).toEqual(
+    Array(3).fill(false),
   );
   const toast = (kind: string) => takes({ type: "toast", toast: { ...TOAST, kind } });
   for (const kind of "attention failed succeeded copy overflow notice hint announcement link".split(" ")) {

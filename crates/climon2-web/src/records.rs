@@ -125,6 +125,10 @@ impl Records {
         if let Some(problem) = serving.preferences().problem() {
             self.preferences_problem(now, problem);
         }
+        if let Some(problem) = serving.keys().problem() {
+            tracing::warn!(problem, "saved key bindings not used as they are");
+            self.say(now, problem);
+        }
         self.tell_trouble(now);
         Ok(())
     }
@@ -704,7 +708,7 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "visitor_ms_most"), "10000");
         assert_eq!(field(&log, "visitors_summary_ms"), "60000");
         assert_eq!(field(&log, "web_views_most"), "16");
-        assert_eq!(field(&log, "web_view_bytes"), "7872512");
+        assert_eq!(field(&log, "web_view_bytes"), "8003584");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
         assert_eq!(field(&log, "silence_ms_most"), "15000");
