@@ -35,7 +35,7 @@ macOS 15 or newer, x86_64 Linux with glibc 2.39 or newer, and x86_64
 Windows 11 (build 26100 or newer).
 
 You need [rustup](https://rustup.rs), which fetches the right Rust version by
-itself, a C compiler and libclang. On macOS, first add
+itself, and a C compiler. On macOS, first add
 [both Rust targets](docs/for-humans/development.md#what-you-need).
 
 ```sh
