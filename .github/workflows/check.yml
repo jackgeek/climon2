@@ -230,14 +230,14 @@ jobs:
       # the acceptance document says (docs/for-humans/behaviour/web-monitor/
       # acceptance.md, "What runs where"). WebKit's page process sometimes
       # crashes as a test closes it, and a dump of its memory is nearly 7 GB:
-      # they filled the runner's disk, so none is kept.
+      # they filled the runner's disk, so none is made. The runner's handler of
+      # dumps takes no notice of a limit of 0, which Linux leaves to it. With a
+      # limit of 1 byte Linux itself does not call it (core(5)).
       - name: Test the web monitor's page in real browsers
         if: runner.os == 'Linux'
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: |
-          ulimit -c 0
-          cargo xtask page-tests
+        run: prlimit --core=1 cargo xtask page-tests
       # A daemon test whose readiness wait fails keeps its evidence there (#158).
       - name: Upload failed tests' evidence
         if: failure()
