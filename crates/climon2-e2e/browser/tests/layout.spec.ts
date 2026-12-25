@@ -4,12 +4,13 @@
 // the test feeds it.
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { FRAME, choose, drawing, shows } from "../drawn";
+import { FRAME, choose, shows } from "../drawn";
 import { PREFERENCES, fed, feed, row, sessions } from "../fed";
 import { Frames } from "../frames";
-import { type Clocks, expect, test } from "../harness";
+import { expect, test } from "../harness";
 import { Program } from "../program";
-import { REST, noticed, resizeWindow } from "../room";
+import { keepsSize, long, resizesOnce } from "../resizing";
+import { resizeWindow } from "../room";
 import { shown } from "../shown";
 import { contents, waitFor } from "../web-monitor";
 
@@ -35,44 +36,7 @@ function holdsKeyboard(page: Page, selector: string): Promise<boolean> {
   );
 }
 
-/** Lets a long time pass, in which nothing may still be waiting to be reported. */
-async function long(page: Page, clocks: Clocks): Promise<void> {
-  await noticed(page);
-  await clocks.advance(10 * REST);
-}
-
-/**
- * Does `act`, which changes the room of the session, and holds that the
- * session is given one new size: none until the room has kept its size for
- * `REST`, one then, and none later.
- */
-async function resizesOnce(page: Page, clocks: Clocks, frames: Frames, act: () => Promise<void>) {
-  await long(page, clocks);
-  const [sizes, pictures] = [frames.sizes.length, frames.shows.length];
-  await act();
-  await noticed(page);
-  await clocks.advance(REST - 1);
-  expect(frames.sizes.length, "no size before it settled").toBe(sizes);
-  await clocks.advance(1);
-  await drawing(clocks, "the session to come at its new size", async () =>
-    frames.shows.length > pictures ? true : undefined,
-  );
-  await long(page, clocks);
-  expect(frames.sizes.length, "one new size").toBe(sizes + 1);
-  expect(frames.shows.length, "one new picture").toBe(pictures + 1);
-  expect(frames.latest).toMatchObject(frames.sizes[sizes]);
-}
-
-/** Does `act`, and holds that the session keeps its size. */
-async function keepsSize(page: Page, clocks: Clocks, frames: Frames, act: () => Promise<void>) {
-  await long(page, clocks);
-  const [sizes, pictures] = [frames.sizes.length, frames.shows.length];
-  await act();
-  await long(page, clocks);
-  expect([frames.sizes.length, frames.shows.length]).toEqual([sizes, pictures]);
-}
-
-test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the session is resized once each time @all", async ({ page, web, clocks, used }) => {
+test("WUI-02: the sidebar collapses, expands and is dragged, and the session is resized once each time @all", async ({ page, web, clocks, used }) => {
   const frames = new Frames(page);
   const other = await Program.start(web, "Other", used);
   await other.writes("other");
@@ -126,7 +90,7 @@ test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the ses
       : undefined,
   );
 
-  // Open sessions drawer: into it, then closed, then open, never collapsed.
+  // Open sessions drawer: into it, then collapsed, then expanded, and never closed.
   await page.keyboard.type("c");
   await program.gets("ac");
   await same(() => page.keyboard.press("Control+s"));
@@ -137,9 +101,11 @@ test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the ses
   expect(frames.presence).toBe("viewed");
   await page.keyboard.type("d");
   await program.gets("acd");
+  // Pressed with the keyboard in it, it shrinks the sidebar to its circles, and the session has the keyboard.
   await page.keyboard.press("Control+s");
   await once(() => page.keyboard.press("Control+s"));
-  await expect(sidebar).toBeHidden();
+  await expect(sidebar).toHaveClass(/collapsed/);
+  await expect(sidebar).toBeVisible();
   await page.keyboard.type("e");
   await program.gets("acde");
   await once(() => page.keyboard.press("Control+s"));
@@ -149,10 +115,13 @@ test("WUI-02: the sidebar collapses, expands, is dragged and closes, and the ses
   await once(() => page.keyboard.press("-"));
   expect((await box(page, "#sidebar")).width).toBe(384);
 
-  // Closed, it leaves a button in the header.
+  // Among its circles the command widens it too, and the keyboard stays in it.
+  await once(() => page.getByRole("button", { name: "Collapse sessions" }).click());
+  await page.locator('#sessions [aria-current="true"]').focus();
   await once(() => page.keyboard.press("Control+s"));
-  await once(() => page.getByRole("button", { name: "Show sessions" }).click());
-  await expect(sidebar).toBeVisible();
+  await expect(sidebar).not.toHaveClass(/collapsed/);
+  await expect(page.locator('#sessions [aria-current="true"]')).toBeFocused();
+  await page.keyboard.press("Escape");
   await page.keyboard.type("f");
   await program.gets("acdef");
   await program.writes("\r\n");
@@ -170,7 +139,9 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   const same = (act: () => Promise<void>) => keepsSize(page, clocks, frames, act);
 
   await same(() => page.keyboard.press("Control+g"));
-  expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
+  // It is the sidebar grown wide. The scrim covers what it leaves of the page.
+  expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 900, height: 720 });
+  expect(await page.locator("#scrim").boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
   expect(frames.presence).toBe("covered");
   await expect(page.getByRole("combobox", { name: "Search sessions" })).toBeFocused();
   // No other command acts under it, and nothing typed reaches the session.
@@ -223,8 +194,25 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   await once(() => page.keyboard.press("Control+o"));
   await once(() => page.keyboard.press("Control+s"));
   expect(await holdsKeyboard(page, "#sidebar")).toBe(true);
-  await expect(page.locator("#sidebar")).toHaveClass(/collapsed/);
+  await expect(page.locator("#sidebar")).not.toHaveClass(/collapsed/);
   await other.gets("c");
+});
+
+test("WUI-02: a sidebar that was closed before opens expanded, by its button and by Open sessions drawer @all", async ({ page, web }) => {
+  const closed = { ...PREFERENCES, sidebar: "closed" };
+  const list = sessions([row("1", { title: "vim" })]);
+  const live = { type: "selection", session: "1", view: "live", control: "controlling", message: null, older_omitted: false };
+  for (const by of [
+    () => page.getByRole("button", { name: "Show sessions" }).click(),
+    () => page.keyboard.press("Control+s"),
+  ]) {
+    await fed(page, web, [closed, list, live]);
+    await expect(page.locator("#load-screen")).toBeHidden();
+    await expect(page.locator("#sidebar")).toBeHidden();
+    await by();
+    await expect(page.locator("#sidebar")).toBeVisible();
+    await expect(page.locator("#sidebar")).not.toHaveClass(/collapsed/);
+  }
 });
 
 /** Statuses and colours of rows, with the fill and the letter's colour of their circles. */
@@ -267,16 +255,13 @@ function band(page: Page) {
 }
 
 test("WUI-03: the links slot and the buttons fold together, once, and the headings grow with them @all", async ({ page, web, clocks }) => {
-  const selection = { type: "selection", session: "1", view: "live", control: "controlling" };
+  const selection = { type: "selection", session: "1", view: "live", control: "controlling", message: null, older_omitted: false };
   const chosen = { ...selection, message: null, older_omitted: false };
   const listed = (rest: object) => sessions([row("1", { title: "vim", ...rest })]);
-  await fed(page, web, [PREFERENCES, listed({}), chosen]);
-  // What the slot holds comes with #1408. The place it has is this ticket's.
-  const fills = () =>
-    page.evaluate(() => {
-      (document.querySelector("#links") as HTMLElement).textContent = "● ○ local";
-    });
-  await fills();
+  // The slot holds a mark for this machine and one for a relay, and names where the session comes from.
+  const relays = { type: "relays", rows: [{ relay: "aa".repeat(32), name: "yak", down: false }], notice: false };
+  await fed(page, web, [PREFERENCES, relays, listed({}), chosen]);
+  await expect(page.locator("#links")).toBeVisible();
 
   const [least, most] = [860, 1200];
   const down = Array.from({ length: most - least + 1 }, (_, at) => most - at);
@@ -309,10 +294,11 @@ test("WUI-03: the links slot and the buttons fold together, once, and the headin
   await resizeWindow(page, edge, 600);
   await feed(page, [
     PREFERENCES,
+    relays,
     listed({ name: "n".repeat(200), status: "Awaiting resources" }),
     { ...chosen, message: "m".repeat(200) },
   ]);
-  await fills();
+  await expect(page.locator("#links")).toBeVisible();
   expect(await band(page)).toMatchObject({ folded: [false, false], heights: [52, 52] });
 
   // The heading of the large list grows too.

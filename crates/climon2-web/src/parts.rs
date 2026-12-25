@@ -4,8 +4,9 @@
 //! bounded: no more text than its limit, however long it goes on.
 //!
 //! A run says which of its parts were taken, so that no more than
-//! [`UNACKNOWLEDGED_MOST`] are on their way. So far only a paste comes so
-//! (`views::pasting`).
+//! [`UNACKNOWLEDGED_MOST`] are on their way. Only a paste comes so
+//! (`views::pasting`). A snapshot goes the other way (`views::copying`),
+//! held to the same number of parts.
 use crate::hello::Part;
 
 /// The most parts of a run that were not acknowledged.

@@ -247,7 +247,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   - `config::tui::TuiSettings` (spec #845 SET-01, SET-02, #849): every `tui`
     setting with its documented default, read by a hand-written walker so
     each fault gets the message the configuration guide lists:
-    `show_key_hints`, `animations`, `color` (`ColorSetting::colours` applies
+    `show_key_hints`, `show_tips`, `animations`, `color` (`ColorSetting::colours` applies
     `NO_COLOR`), the sessions drawer widths, `animation_ms`, `toast`, the
     status bar items, the `theme` (`theme.rs`: colours, styles merged field
     by field) and the `keys` mode (`keys.rs`). No command's keys are a
@@ -369,7 +369,8 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
 - `keys`: `Key` (`key.rs`) is a device-neutral key with Ctrl, Alt and Shift,
   parsed from strings such as `Ctrl+G`, `Shift+Tab` or `Ctrl+Up` and shown
   in one canonical spelling; `KeyError` says why a string is no key or a key
-  cannot be bound. `ControlKey` is one C0 control byte named in the `Ctrl+` vocabulary.
+  cannot be bound. `ControlKey` is one C0 control byte named in the `Ctrl+` vocabulary, where
+  `Ctrl+5`, `Ctrl+6` and `Ctrl+7` also name `Ctrl+]`, `Ctrl+^` and `Ctrl+_`.
   `ClientSettings` holds the escape prefix (default `Ctrl+]`) and take-control
   key (default `Ctrl+T`); either may be disabled, take-control may not be
   `Ctrl+[` (Escape), and enabled bindings may not share a byte.
@@ -465,7 +466,7 @@ Integration tests call only these public boundaries:
 | #974 one value of any TOML file changed or added, every other byte kept | `put_changes_or_adds_one_value_of_any_file`, `put_refuses_what_is_not_one_value` (`tests/config_edit.rs`) |
 | #975 the command ID registry: every command ID ever added is kept, live or retired, and never reused | `tests/command_registry.rs` |
 | #975 one value of any TOML file removed with its line, every other byte kept | `remove_takes_one_value_out_of_any_file`, `remove_refuses_what_is_not_a_line_of_its_own` (`tests/config_edit.rs`) |
-| #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
+| #74 `monitor`/`m` start the monitor and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_start_the_monitor_and_mon_is_gone` |
 | commands and verbs: full name or explicit shortcut, never a prefix; shortcuts distinct at each level | `tests/cli_names.rs` |
 | #287 shortcuts are pure synonyms, unique and named in help; `-h` alone is help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
 | any other flag before exec's command is a usage error | `exec_rejects_any_other_flag_before_the_command` |
@@ -482,8 +483,11 @@ Integration tests call only these public boundaries:
 | INP-01 (Contract, amended by #644): the monitor shares the client bindings and their rules, and neither the escape prefix nor the take-control key can be turned off | `inp01_the_monitor_shares_the_client_keys_and_neither_can_be_turned_off` |
 | CFG-01 (Docs): the [configuration guide](../../docs/for-humans/guide/configuration.md)'s settings block, uncommented, spells out every client and monitor default, and its prose keeps the Escape/Alt warning about a `Ctrl+[` escape prefix | `cfg01_the_guide_documents_every_default_and_the_escape_warning` |
 | Generated guide (#1057): the configuration guide's settings block is the `c2 config --defaults` text after its header and its "Settings no longer used" table lists every retired setting, both rendered from the config registry; `CLIMON2_CONFIG_GUIDE=write` rewrites them (`tests/config_guide.rs`) | `the_guide_shows_every_setting_and_every_retired_one_as_the_registry_renders_them`, `the_settings_block_is_every_default_and_no_retired_setting`, `the_retired_table_has_a_row_for_each_retired_setting`, `rewriting_replaces_only_the_text_between_the_markers` |
-| SET-01 (Contract, #849): every `tui` setting at its limits; each listed fault refused with its message, the first error only | `set01_every_setting_accepts_its_limits`, `set01_each_fault_is_refused_with_the_listed_message`, `set01_only_the_first_error_is_reported`, `the_status_bar_items_are_read_in_order`, `the_status_bar_items_refuse_bad_entries_by_position` |
+| SET-01 (Contract, #849, #1473, #1477): every `tui` setting at its limits, `fill` and `brighten` on any style included; each listed fault refused with its message, the first error only; a style without `fill` keeps its default's, and `inverted` wins over `fill`; one without `brighten` keeps its default's, on for the two highlights alone | `set01_every_setting_accepts_its_limits`, `set01_each_fault_is_refused_with_the_listed_message`, `set01_only_the_first_error_is_reported`, `set01_fill_keeps_its_default_when_missing_and_inverted_wins_over_it`, `set01_brighten_keeps_its_default_when_missing_and_is_read_on_any_style`, `the_status_bar_items_are_read_in_order`, `the_status_bar_items_refuse_bad_entries_by_position` |
+| SET-01 and DRW-09 (Contract, #1480): `small.min_width` at its limits and beyond, refused with its message; a file without it takes 30 and keeps its width; no pair of drawer widths is refused | `set01_every_setting_accepts_its_limits`, `set01_each_fault_is_refused_with_the_listed_message`, `set01_the_small_drawers_floor_may_be_left_out_and_fits_any_width` |
+| SET-01 (Contract, #1474): `tui.theme.machine` is a style, `{ inverted = true }` unless set; a file without it keeps working; a part of the wrong type is refused with its message | `set01_the_machine_chip_is_inverted_unless_set`, `set01_each_fault_is_refused_with_the_listed_message` |
 | SET-02 (Contract and Docs, #849): every default is the documented one and the guide's settings block spells them out; unknown names, a `tui.keys.bindings` table included, are ignored and styles merge field by field; `NO_COLOR` means never but an invalid `color` still fails | `set02_every_default_is_the_documented_one`, `set02_the_guide_documents_every_tui_default`, `set02_unknown_names_are_ignored_and_styles_merge_field_by_field`, `set02_no_color_means_never_but_an_invalid_color_still_fails` |
+| KEY-12 (Contract supplement, #2071): `client.escape_prefix` takes `Ctrl+5`, `Ctrl+6` and `Ctrl+7` as `Ctrl+]`, `Ctrl+^` and `Ctrl+_`, the same key as the take-control key in either spelling | `key_12_a_digit_names_the_control_key_that_it_sends` (`tests/keys.rs`), `missing_tables_and_fields_mean_defaults`, `known_tables_reject_wrong_types_bad_keys_and_conflicts` (`tests/config.rs`) |
 | #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_a_nested_session_is_one_deeper_and_replaces_empty_term`, `enclosing::tests::a_missing_or_malformed_depth_is_one`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |
 | #681 a process is inside the session its environment names only on that session's terminal; the inherited depth counts the others | `src/enclosing.rs` unit tests, `only_the_inherited_depth_counts_a_session_the_process_is_outside` |
 | #139 `--nested`/`-n` beside `--keep` and `--detached`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_keep_and_detached`, `only_a_warned_nested_start_warns_and_only_one_that_attaches_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |

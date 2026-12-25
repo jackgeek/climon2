@@ -46,12 +46,12 @@ export function scanned(address: Address): string | null {
   return CODE.test(code) ? code : null;
 }
 
-/** A pairing code that is entered once. */
-export class Once {
-  constructor(private code: string | null) {}
+/** What an address carried, which is used once: a pairing code, or the number of a notification. */
+export class Once<Carried = string> {
+  constructor(private code: Carried | null) {}
 
-  /** The code, the first time it is asked for. Null from then on, and when there is none. */
-  take(): string | null {
+  /** What it carried, the first time it is asked for. Null from then on, and when there is none. */
+  take(): Carried | null {
     const code = this.code;
     this.code = null;
     return code;

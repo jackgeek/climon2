@@ -8,26 +8,36 @@ use crate::{
 use climon2_core::config::tui::{ToastColors, ToastSettings};
 use climon2_core::protocol::TerminalSize;
 use climon2_monitor::SessionAt;
-use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap, LibraryCommand};
+use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap};
 use climon2_monitor::view::{self as vt, Content, CursorShape, Modes, MouseReporting, Underline};
-pub(crate) use climon2_monitor::{Canvas, Placeholder, Session};
-use climon2_monitor::{GONE, Recovery, View, toast::Toasts, truncate};
+pub(crate) use climon2_monitor::{Canvas, Session, TakeControlScreen};
+use climon2_monitor::{
+    GONE, Recovery, View,
+    toast::{Kind, Toast, Toasts},
+    truncate,
+};
 use ratatui::{
     buffer::{Buffer, CellDiffOption},
     layout::{Constraint, Rect},
     style::{Color, Modifier, Style},
-    text::Line,
+    text::{Line, Span},
     widgets::{Paragraph, Widget},
 };
 use std::{io, num::NonZeroU16, time::Instant};
 use unicode_width::UnicodeWidthStr;
 
+mod band;
 mod canvas;
 mod covering;
+mod cue;
 mod editing;
 mod fade;
 mod frame;
-mod growing;
+mod frozen;
+mod history;
+mod layout;
+mod over;
+mod selected;
 mod slide;
 mod status;
 mod top;
@@ -35,42 +45,44 @@ mod top;
 use canvas::*;
 pub(crate) use editing::Editing;
 use frame::*;
+pub(crate) use frozen::{Freeze, Frozen, Stretch, Subject};
+use layout::inset;
 use slide::shifted;
 pub(crate) use status::Spot;
 use status::Status;
 use top::*;
-pub(crate) use top::{error, labelled, named};
+pub(crate) use top::{error, named};
 
-/// The status drawer's height: a top border, one inside row and a bottom
-/// border.
-const DRAWER_ROWS: u16 = 3;
-/// The status bar's height.
-const BAR_ROWS: u16 = 1;
-/// The least host height that shows the status drawer with chrome on;
-/// below it the status bar shows instead.
-const DRAWER_HOST_ROWS: u16 = 8;
+/// The band's height, and the status bar's (chrome.md, "The band").
+const BAND_ROWS: u16 = 1;
+/// The session frame and its padding, on each side of the session
+/// (chrome.md, "The session frame").
+const FRAME: u16 = 2;
+/// The least host height that shows the session frame with chrome on;
+/// below it the status bar shows, with no frame.
+const FRAME_HOST_ROWS: u16 = 8;
 /// The monitor's own host mouse tracking: button events (DEC 1002), as it
 /// entered the host.
 const OWN_TRACKING: u16 = 1002;
 const NO_SELECTION: &str = "No session selected";
-const EMPTY: &str = "No sessions to show.";
+pub(crate) const EMPTY: &str = "No sessions to show.";
 /// The body once rows exist, while nothing is selected (#107).
 const UNSELECTED: &str = "No session selected.";
 /// The list is incomplete: initial collection ended with sessions still
 /// starting (#266).
 const LATE_INCOMPLETE: &str = "Discovery incomplete: some sessions are still starting";
 const TOO_SMALL: &str = "Terminal too small";
-/// The non-controller placeholder once another client took control, as
+/// The take control screen once another client took control, as
 /// the client executable words it.
 const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
-/// The non-controller placeholder while no other client is known to have
+/// The take control screen while no other client is known to have
 /// taken control: a session selected without acquiring it (#400).
 const NOT_CONTROLLED: &str = "This session is not controlled here.";
 /// A selected session with no terminal content to show (spec #73,
 /// "Placeholders and states").
 const NO_CONTENT: &str = "No terminal content is available.";
-/// Over a lost session's retained history while a passive retry is
-/// scheduled or running (spec #73, "Placeholders and states").
+/// Of a lost session while a passive retry is scheduled or running (spec
+/// #73, "Placeholders and states").
 const RECONNECTING: &str = "Reconnecting...";
 /// The smallest host that shows a session (owner decision, 2026-11-14):
 /// any host under four rows or five columns is too small.
@@ -84,6 +96,9 @@ const CONTROL_SLOT: u16 = 15;
 /// The control slot while the canvas is scrolled back into the session's
 /// history (owner decision on #112, 2026-11-16).
 const HISTORY: &str = "History";
+/// The control slot over a session's retained history (chrome.md, "The
+/// band"), scrolled back or not.
+const READ_ONLY: &str = "Read-only";
 /// The glossary's truncation notice, above the oldest history row kept
 /// once older rows were discarded (owner decision on #112, 2026-11-16).
 const NOTICE: &str = "[climon2: older session scrollback was discarded]";
@@ -96,17 +111,17 @@ const UNDERLINES: [(Underline, u8); 4] = [
     (Underline::Dashed, 5),
 ];
 
-/// What the non-controller placeholder says of who controls the session.
-fn says(placeholder: Placeholder) -> &'static str {
-    match placeholder {
-        Placeholder::TakenOver => VIEWED_ELSEWHERE,
-        Placeholder::NotControlled => NOT_CONTROLLED,
+/// What the take control screen says of who controls the session.
+fn says(screen: TakeControlScreen) -> &'static str {
+    match screen {
+        TakeControlScreen::TakenOver => VIEWED_ELSEWHERE,
+        TakeControlScreen::NotControlled => NOT_CONTROLLED,
     }
 }
 
-/// The overlay over a lost session's retained history or its no-content
-/// state: exactly `Reconnecting...` while a retry is scheduled or running,
-/// otherwise why recovery stopped.
+/// What a lost session's read-only history tab or its no-content state says
+/// of its recovery: exactly `Reconnecting...` while a retry is scheduled or
+/// running, otherwise why recovery stopped.
 fn overlay(recovery: &Recovery) -> String {
     match recovery {
         Recovery::Retrying(_) => RECONNECTING.to_owned(),
@@ -115,19 +130,20 @@ fn overlay(recovery: &Recovery) -> String {
     }
 }
 
-/// How the monitor draws its chrome (chrome.md): `on` draws the status
-/// drawer, off the status bar, and `hidden` hides every drawer, giving the
-/// session the whole host.
+/// How the monitor draws its chrome (chrome.md): `on` draws the band and
+/// the session frame, off the status bar, and `hidden` hides every drawer,
+/// giving the session the whole host.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Chrome {
     pub(crate) on: bool,
     pub(crate) hidden: bool,
 }
 
-/// What shows above the session.
+/// What shows round the session: the band with the session frame, the
+/// status bar alone, or nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Top {
-    Drawer,
+    Band,
     Bar,
     Hidden,
 }
@@ -150,6 +166,8 @@ pub(crate) struct Scene<'a> {
     /// A hub monitor's status strip for the large sessions drawer's
     /// highlight (#511).
     pub(crate) strip: Option<String>,
+    /// Whether that highlight's daemon lacks `annotations-v1` (#1491).
+    pub(crate) unsupported: bool,
     /// The open Delete confirmation, over the sessions drawer (#117).
     pub(crate) asking: Option<crate::delete::Asking<'a>>,
     /// Why the latest discovery pass was incomplete, if it was.
@@ -158,26 +176,34 @@ pub(crate) struct Scene<'a> {
     pub(crate) progress: Option<String>,
     /// Whether the initial collection ended with sessions still starting.
     pub(crate) late: bool,
-    /// Prefix+j's notice that no session needs attention, while it shows.
+    /// The attention jump's notice that no session needs attention, while it shows.
     pub(crate) notice: Option<&'a str>,
     /// The toasts, over everything else, as they look at `now`.
     pub(crate) toasts: &'a Toasts,
     /// The host's colours, which a toast's text fades toward (#859).
     pub(crate) colours: &'a Colours,
     pub(crate) now: Instant,
+    /// Whether a dropped key is flashing the reason on screen (#1503).
+    pub(crate) flash: bool,
     pub(crate) session: Option<Session<'a>>,
+    /// The text selection on that session, if there is one (#1505).
+    pub(crate) selection: Option<&'a crate::selection::TextSelection>,
     /// How the monitor colours its own cells (#848).
     pub(crate) theme: Theme,
     /// The key mode, which the status drawer shows (#851).
     pub(crate) mode: KeyMode,
-    /// The selected session's machine, while it is remote.
-    pub(crate) machine: Option<&'a str>,
+    /// Whether the prefix was pressed and the next key is awaited, which
+    /// the key mode's slot says (KEY-15).
+    pub(crate) waiting: bool,
     /// Whether the store notice holds, which the links slot says.
     pub(crate) store_notice: bool,
     /// The drawers' background with chrome off, if it can be made.
     pub(crate) tint: Option<Color>,
     /// The annotations editor, while it is open (#861).
     pub(crate) editing: Option<Editing<'a>>,
+    /// Snapshot mode, while it is on (#1508): the frame shows its frozen
+    /// one in place of everything above but the palette.
+    pub(crate) freeze: Option<Freeze<'a>>,
 }
 
 /// Whether modal or overlaid UI covers the canvas: the large sessions
@@ -195,7 +221,7 @@ pub(crate) fn covered(
 impl Scene<'_> {
     fn covered(&self) -> bool {
         let covering = (self.drawer.is_large(), self.links, self.bindings);
-        self.palette.is_open() || self.editing.is_some() || covered(covering)
+        self.palette.is_open() || self.edits() || covered(covering)
     }
 }
 
@@ -205,19 +231,17 @@ impl Scene<'_> {
 pub(crate) struct Screen {
     /// Whether key hints are on.
     hints: bool,
-    /// The empty state's key hint, unless key hints are off.
-    hint: Option<String>,
     /// The command palette's hint, in Direct and in Prefixed mode, unless
     /// key hints are off.
     palette_hint: Option<[String; 2]>,
-    /// The placeholder's takeover hint, while a take-control key is bound
-    /// and key hints are on.
-    takeover: Option<String>,
+    /// The annotations editor's Revert cue: the command's name, after its
+    /// key unless key hints are off or it has none.
+    revert_cue: String,
     size: TerminalSize,
     chrome: Chrome,
-    /// The small sessions drawer's width while it is open (#857): the
-    /// session gives it its columns.
-    sessions: Option<climon2_core::config::tui::Width>,
+    /// The drawer beside the session while it is open (#857): the session
+    /// gives it its columns.
+    sessions: Option<crate::drawer::Beside>,
     /// `tui.status_bar.items`, or `None` for the default layout.
     items: Option<Vec<climon2_core::config::tui::StatusItem>>,
     /// Where the last frame drew the parts of the status drawer or bar
@@ -243,12 +267,17 @@ pub(crate) struct Screen {
     /// `tui.theme.toast`, #859).
     toast_settings: ToastSettings,
     toast_colours: ToastColors,
+    /// What the start's tip says, if it shares one: the toast that says it
+    /// may take more than one line (#2082).
+    tip: Option<String>,
     /// What the last frame drawn kept toasts clear of: a confirmation, the
     /// palette's query line and the capture prompt (toasts.md, "Keeping
     /// clear").
     clear: Vec<Rect>,
     /// Where the last frame drawn showed the shown toast, if it did.
     toasted: Option<Rect>,
+    /// Where the last frame drew the topmost dialog, if one was open.
+    topmost: Option<Rect>,
     /// The last frame drawn had a toast to show and no room or clear spot
     /// for it.
     unplaced: bool,
@@ -258,15 +287,16 @@ pub(crate) struct Screen {
     drawer_slide: slide::Extent,
     /// How long a drawer takes to slide: none with animations off.
     slide_time: std::time::Duration,
+    /// What the open annotations editor shows, which decides the rows it
+    /// takes from the session (#1493).
+    editing: Option<crate::annotations::Shown>,
     /// Where the last frame drew the annotations editor, while it is open.
     edited: Option<crate::annotations::Layout>,
-    /// How long the drawer's text takes to fade out and in between small
-    /// and large: none with animations off (#911).
+    /// How long the large drawer's text takes to fade out and in: none with
+    /// animations off (#911).
     text_fades: (std::time::Duration, std::time::Duration),
     /// The sessions drawer's changes to and from large (#911).
     covering: covering::Covering,
-    /// The annotations editor's opening and closing slides (#911).
-    growing: growing::Growing,
     /// A frame took longer than the frame interval during a fade: fades are
     /// skipped until every change is over (#911).
     overran: bool,
@@ -285,16 +315,14 @@ struct Coherent {
 }
 
 impl Screen {
-    /// The empty state names the exit command's key in its key hint, the
-    /// status drawer the command palette's, spelled for the key mode, and
-    /// the placeholder the take-control key, as `keymap` gives them, unless
-    /// `hints` is off or the command has no key.
+    /// The status drawer names the command palette's key in its hint,
+    /// spelled for the key mode as `keymap` gives it, unless `hints` is off
+    /// or the command has no key.
     pub(crate) fn new(size: TerminalSize, keymap: &Keymap, hints: bool) -> Self {
         let mut screen = Self {
             hints,
-            hint: None,
             palette_hint: None,
-            takeover: None,
+            revert_cue: String::new(),
             size,
             // The saved preferences give it at once ([`Screen::chrome`]).
             chrome: Chrome::default(),
@@ -310,8 +338,10 @@ impl Screen {
             coherent: None,
             toast_settings: ToastSettings::default(),
             toast_colours: ToastColors::default(),
+            tip: None,
             clear: Vec::new(),
             toasted: None,
+            topmost: None,
             // No toast left out yet. Spelled without a literal, as `true` is
             // equivalent: every frame resets it before it is read, and with
             // no frame yet no toast shows for a requeue to move.
@@ -320,10 +350,10 @@ impl Screen {
             status_slide: slide::Extent::rest(u16::default()),
             drawer_slide: slide::Extent::rest(u16::default()),
             slide_time: std::time::Duration::ZERO,
+            editing: None,
             edited: None,
             text_fades: (std::time::Duration::ZERO, std::time::Duration::ZERO),
             covering: covering::Covering::default(),
-            growing: growing::Growing::default(),
             // No change can be under way yet.
             overran: bool::default(),
         };
@@ -338,13 +368,25 @@ impl Screen {
         self.toast_colours = colours;
     }
 
-    /// Where a toast saying `lines` would sit now: in the session's area,
-    /// clear of what the last frame kept clear; nowhere while the host is
-    /// too small.
+    /// The hint toast that says `text` is a tip.
+    pub(crate) fn tip(&mut self, text: String) {
+        self.tip = Some(text);
+    }
+
+    /// What `toast` says, about a session on `machine` with `name`, if any.
+    pub(crate) fn says(&self, toast: &Toast, about: (Option<&str>, Option<&str>)) -> toast::Lines {
+        toast::Lines {
+            wraps: toast.kind == Kind::Hint && self.tip.as_ref() == Some(&toast.label),
+            ..toast::lines(toast, about)
+        }
+    }
+
+    /// Where a toast saying `lines` would sit now: in its viewport, clear of
+    /// what the last frame kept clear; nowhere while the host is too small.
     pub(crate) fn place(&self, lines: &toast::Lines) -> Option<Rect> {
         self.desire()?;
         let room = Room {
-            viewport: self.overlay(),
+            viewport: self.viewport(),
             settings: self.toast_settings,
             clear: &self.clear,
         };
@@ -362,25 +404,23 @@ impl Screen {
         std::mem::take(&mut self.unplaced)
     }
 
-    /// The hints name the keys `keymap` gives, from now on (#853).
+    /// The palette's hint and the Revert cue name the keys `keymap` gives,
+    /// from now on (#853, #1496).
     pub(crate) fn rehint(&mut self, keymap: &Keymap) {
         let hints = self.hints;
         let first = |command, mode| keymap.spelled(command, mode).into_iter().next();
-        let exit = Command::Consumer(ConsumerCommand::Exit);
         let palette = Command::Consumer(ConsumerCommand::Palette);
-        let take = Command::Library(LibraryCommand::TakeControl);
         let top = [KeyMode::Direct, KeyMode::Prefixed]
-            .map(|mode| first(palette, mode).map(|key| format!("{key}: commands")));
+            .map(|mode| first(palette, mode).map(|key| format!("{key}: Commands")));
         self.palette_hint = match top {
             [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
             _ => None,
         };
-        self.hint = first(exit, KeyMode::Direct)
-            .filter(|_| hints)
-            .map(|key| format!("Press {key} to exit."));
-        self.takeover = first(take, KeyMode::Direct)
-            .filter(|_| hints)
-            .map(|key| format!("Press {key} to take control"));
+        let revert = Command::Consumer(ConsumerCommand::RevertField);
+        // Its key acts only in the editor, so it is the same in both modes.
+        let key = first(revert, KeyMode::Direct).filter(|_| hints);
+        let key = key.map_or_else(String::new, |key| format!("{key}: "));
+        self.revert_cue = format!("{key}{}", revert.name());
     }
 
     /// The next frame is painted whole, as if the host showed nothing: its
@@ -407,7 +447,6 @@ impl Screen {
         self.size = size;
         self.retarget(None);
         self.covering.rest();
-        self.growing.rest();
         self.repaint();
     }
 
@@ -427,113 +466,22 @@ impl Screen {
         self.coherent = None;
     }
 
-    /// The next frame gives the small sessions drawer the columns `width`
+    /// The next frame gives the drawer `beside` the session the columns it
     /// takes while it is open, and none while it is hidden; a change is
     /// painted whole, and a canvas held for other columns is dropped.
-    pub(crate) fn sessions(&mut self, width: Option<climon2_core::config::tui::Width>) {
-        self.resessioned(width, None);
+    pub(crate) fn sessions(&mut self, beside: Option<crate::drawer::Beside>) {
+        self.resessioned(beside, None);
     }
 
     /// [`Screen::sessions`], the drawer sliding from `now`, if given, as it
     /// opens or closes (#860).
-    fn resessioned(
-        &mut self,
-        width: Option<climon2_core::config::tui::Width>,
-        now: Option<Instant>,
-    ) {
-        if width != self.sessions {
-            self.sessions = width;
+    fn resessioned(&mut self, beside: Option<crate::drawer::Beside>, now: Option<Instant>) {
+        if beside != self.sessions {
+            self.sessions = beside;
             self.retarget(now);
             self.repaint();
             self.coherent = None;
         }
-    }
-
-    /// The host columns the small sessions drawer takes from the session:
-    /// none while it or every drawer is hidden.
-    pub(crate) fn left(&self) -> u16 {
-        let width = self.sessions.filter(|_| self.top() != Top::Hidden);
-        width.map_or(0, |width| crate::drawer::clamped(width, self.size.cols))
-    }
-
-    /// Where the sessions drawer is drawn `shown` columns wide: from
-    /// below the status drawer or bar to the bottom of the host, with a
-    /// border while chrome is on; nowhere while it takes no columns and is
-    /// not `large`, which covers the session without taking any (#858).
-    pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
-        let below = self.overlay();
-        let placed = large || self.left() != 0;
-        (placed && self.desire().is_some()).then_some(crate::drawer::Place {
-            area: Rect {
-                width: shown.min(below.width),
-                ..below
-            },
-            bordered: self.chrome.on,
-        })
-    }
-
-    /// The session's area: the overlay less the small sessions drawer's
-    /// columns.
-    pub(crate) fn session_area(&self) -> Rect {
-        let overlay = self.overlay();
-        let left = self.left().min(overlay.width);
-        Rect {
-            x: left,
-            width: overlay.width - left,
-            ..overlay
-        }
-    }
-
-    /// What shows above the session: nothing while the drawers are hidden,
-    /// the status drawer with chrome on and room for it, otherwise the
-    /// status bar (chrome.md, "Status drawer or status bar").
-    pub(crate) fn top(&self) -> Top {
-        if self.chrome.hidden {
-            Top::Hidden
-        } else if self.chrome.on && self.size.rows >= DRAWER_HOST_ROWS {
-            Top::Drawer
-        } else {
-            Top::Bar
-        }
-    }
-
-    /// The host row the session's area starts at: below the status drawer
-    /// or bar, if either shows.
-    pub(crate) fn origin(&self) -> u16 {
-        match self.top() {
-            Top::Drawer => DRAWER_ROWS,
-            Top::Bar => BAR_ROWS,
-            Top::Hidden => 0,
-        }
-    }
-
-    /// Whether host cell `(column, row)`, from 0, is on the status drawer
-    /// or bar, and the part of it a click there acts on, if any.
-    pub(crate) fn on_status(&self, (column, row): (u16, u16)) -> Option<Option<Spot>> {
-        let spot = self
-            .spots
-            .iter()
-            .find(|(_, area)| area.contains(ratatui::layout::Position::new(column, row)));
-        (row < self.origin()).then(|| spot.map(|(spot, _)| *spot))
-    }
-
-    /// The application area a selected controller should have: the host
-    /// width less the small sessions drawer by its height less the status
-    /// drawer or bar, or none when the
-    /// host is too small to show a session. While a drawer slides in, the
-    /// session keeps the room it had until it stops (#860).
-    pub(crate) fn desire(&self) -> Option<TerminalSize> {
-        let TerminalSize { cols, rows } = self.size;
-        (cols >= MIN_HOST_COLS && rows >= MIN_HOST_ROWS).then(|| TerminalSize {
-            cols: cols.saturating_sub(self.drawer_slide.sized()),
-            rows: rows.saturating_sub(self.status_slide.sized()),
-        })
-    }
-
-    /// Where overlays are drawn: every row of the session's area.
-    pub(crate) fn overlay(&self) -> Rect {
-        let top = self.origin().min(self.size.rows);
-        Rect::new(0, top, self.size.cols, self.size.rows - top)
     }
 
     /// Whether a frame shows the selected session's canvas: nothing
@@ -562,7 +510,7 @@ impl Screen {
     fn exit_frame(&self, waiting: usize) -> Frame {
         let area = Rect::new(0, 0, self.size.cols, self.size.rows);
         let mut buffer = Buffer::empty(area);
-        centred(&[&exiting(waiting)], &mut buffer, area);
+        centred(vec![exiting(waiting).into()], &mut buffer, area);
         Frame {
             buffer,
             ..Frame::default()
@@ -710,7 +658,8 @@ mod tests {
         };
         screen.present(mirrored, None).unwrap();
         screen.commit().unwrap();
-        screen.sessions(Some(climon2_core::config::tui::Width::Cells(12)));
+        let width = climon2_core::config::tui::Width::Cells(12);
+        screen.sessions(crate::drawer::SessionsDrawer::new(true, width).committed());
         screen.resize(TerminalSize { cols: 40, rows: 9 });
         screen.present(screen.exit_frame(1), None).unwrap();
         let painted = painted_text(&screen.commit().unwrap());
@@ -750,15 +699,16 @@ mod tests {
     };
 
     /// TRM-03, TRM-04 and CHR-03 (pure supplement; chrome.md, "The
-    /// session's area"): the session's area is the host less the status
-    /// drawer's 3 rows with chrome on, the status bar's 1 row with chrome
-    /// off or on a host under 8 rows, and nothing while the drawers are
-    /// hidden; a host under four rows or five columns is too small, at
-    /// each limit and one below it.
+    /// session's area"): the session's area is the host less the band's
+    /// row and the session frame's and padding's four rows and four
+    /// columns with chrome on, the status bar's 1 row with chrome off or
+    /// on a host under 8 rows, and nothing while the drawers are hidden; a
+    /// host under four rows or five columns is too small, at each limit
+    /// and one below it.
     #[test]
-    fn the_sessions_area_is_the_host_less_the_drawer_or_bar_unless_too_small() {
-        assert_eq!(desire(120, 30, ON), Some((120, 27)));
-        assert_eq!(desire(120, 8, ON), Some((120, 5)));
+    fn the_sessions_area_is_the_host_less_the_band_and_frame_or_bar_unless_too_small() {
+        assert_eq!(desire(120, 30, ON), Some((116, 25)));
+        assert_eq!(desire(120, 8, ON), Some((116, 3)));
         assert_eq!(desire(120, 7, ON), Some((120, 6)));
         assert_eq!(desire(120, 30, OFF), Some((120, 29)));
         assert_eq!(desire(120, 30, HIDDEN), Some((120, 30)));
@@ -771,35 +721,95 @@ mod tests {
         }
     }
 
-    /// DRW-01 and TRM-03 (pure supplement, #857): the open small sessions
-    /// drawer lies left of the session's area, the two filling every column
-    /// below the status drawer or bar; shut, hidden or with no room for it
-    /// on a narrow host, it lies nowhere and the session has every column.
-    /// On a host too small for a session even the large drawer lies
-    /// nowhere.
+    /// TST-01 and TST-04 (pure supplement, #2070): a toast is placed in the
+    /// host's columns right of the drawer beside the session, small or
+    /// collapsed, and is at most 40% of them wide; closing the drawer or
+    /// hiding them all gives it every column at once.
+    #[test]
+    fn tst_01_a_toast_is_placed_beside_the_small_drawer() {
+        use climon2_core::config::tui::{Horizontal, ToastColors, ToastSettings, Vertical, Width};
+        let settings = ToastSettings {
+            position: (Vertical::Top, Horizontal::Left),
+            ..ToastSettings::default()
+        };
+        let placed = |open, cols, chrome, text: &str| {
+            let mut screen = Screen::new(TerminalSize { cols, rows: 12 }, &keymap("t"), true);
+            screen.toasts(settings, ToastColors::default());
+            screen.chrome(chrome);
+            let drawer = crate::drawer::SessionsDrawer::new(open, Width::Cells(12));
+            screen.sessions(drawer.committed());
+            let lines = toast::Lines {
+                first: text.to_owned(),
+                ..toast::Lines::default()
+            };
+            screen.place(&lines).map(|rect| (rect.x, rect.width))
+        };
+        let long = "a toast that has more to say than it has room for";
+        assert_eq!(placed(true, 72, ON, "Build"), Some((14, 9)));
+        assert_eq!(placed(true, 72, ON, long), Some((14, 24)));
+        assert_eq!(placed(false, 72, ON, long), Some((2, 28)));
+        assert_eq!(placed(true, 72, HIDDEN, long), Some((2, 28)));
+        assert_eq!(placed(true, 40, ON, long), Some((7, 14)), "collapsed");
+    }
+
+    /// TST-09 (pure supplement, #2082): only the start's tip wraps: not
+    /// another hint, nor another kind of toast that says the same.
+    #[test]
+    fn tst_09_only_the_starts_tip_wraps() {
+        let mut screen = Screen::new(TerminalSize { cols: 80, rows: 12 }, &keymap("t"), true);
+        let wraps = |screen: &Screen, kind, label: &str| {
+            let toast = toast::tests::toast(kind, label);
+            screen.says(&toast, (None, None)).wraps
+        };
+        assert!(!wraps(&screen, Kind::Hint, "a tip"), "before one is shared");
+        screen.tip("a tip".to_owned());
+        assert!(wraps(&screen, Kind::Hint, "a tip"));
+        assert!(!wraps(&screen, Kind::Hint, "the first-run toast"));
+        assert!(!wraps(&screen, Kind::Notice, "a tip"));
+    }
+
+    /// DRW-01, CHR-03 and TRM-03 (pure supplement, #857): the open small
+    /// sessions drawer lies left of the session frame, from under the band
+    /// to the bottom, and the session's area inside the frame and its
+    /// padding; on a narrow host it is the collapsed one's width; shut,
+    /// hidden or with no room for that either, it lies nowhere and the frame
+    /// has every column. With chrome off there
+    /// is no frame. On a host too small for a session even the large
+    /// drawer lies nowhere.
     #[test]
     fn drw_01_the_small_drawer_and_the_session_share_the_hosts_columns() {
-        let small = Some(climon2_core::config::tui::Width::Cells(12));
-        let placed = |(cols, rows), chrome, width, shown| {
+        use crate::drawer::SessionsDrawer;
+        use climon2_core::config::tui::Width;
+        let drawer = |open| SessionsDrawer::new(open, Width::Cells(12));
+        let (small, shut) = (drawer(true), drawer(false));
+        let mut list = drawer(false).with_large(Width::Cells(50), 64);
+        list.enlarge(&[], None);
+        let placed = |(cols, rows), chrome, drawer: &SessionsDrawer| {
             let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
             screen.chrome(chrome);
-            screen.sessions(width);
-            let drawer = screen.drawer(shown).map(|place| place.area);
+            screen.sessions(drawer.committed());
+            let drawer = screen.drawer(drawer).map(|place| place.area);
             (drawer, screen.session_area())
         };
-        let host = (60, 12);
-        let beside = (Some(Rect::new(0, 3, 12, 9)), Rect::new(12, 3, 48, 9));
-        assert_eq!(placed(host, ON, small, (12, false)), beside);
-        let alone = (None, Rect::new(0, 3, 60, 9));
-        assert_eq!(placed(host, ON, None, (12, false)), alone);
-        let whole = (None, Rect::new(0, 0, 60, 12));
-        assert_eq!(placed(host, HIDDEN, small, (12, false)), whole);
-        let narrow = (None, Rect::new(0, 3, 17, 9));
-        assert_eq!(placed((17, 12), ON, small, (12, false)), narrow);
-        let large = (Some(Rect::new(0, 3, 60, 9)), Rect::new(0, 3, 60, 9));
-        assert_eq!(placed(host, ON, None, (60, true)), large);
+        let host = (72, 12);
+        let beside = (Some(Rect::new(0, 1, 12, 11)), Rect::new(14, 3, 56, 7));
+        assert_eq!(placed(host, ON, &small), beside);
+        let unframed = (Some(Rect::new(0, 1, 12, 11)), Rect::new(12, 1, 60, 11));
+        assert_eq!(placed(host, OFF, &small), unframed);
+        let alone = (None, Rect::new(2, 3, 68, 7));
+        assert_eq!(placed(host, ON, &shut), alone);
+        let whole = (None, Rect::new(0, 0, 72, 12));
+        assert_eq!(placed(host, HIDDEN, &small), whole);
+        let narrow = (Some(Rect::new(0, 1, 5, 11)), Rect::new(7, 3, 62, 7));
+        assert_eq!(placed((71, 12), ON, &small), narrow, "collapsed");
+        let least = (None, Rect::new(2, 3, 10, 7));
+        assert_eq!(placed((14, 12), ON, &small), least);
+        let large = (Some(Rect::new(11, 1, 50, 10)), Rect::new(2, 3, 68, 7));
+        assert_eq!(placed(host, ON, &list), large);
+        let bare = (Some(Rect::new(11, 1, 50, 10)), Rect::new(0, 0, 72, 12));
+        assert_eq!(placed(host, HIDDEN, &list), bare, "no band");
         for size in [(60, 3), (4, 12)] {
-            assert_eq!(placed(size, ON, None, (60, true)).0, None, "{size:?}");
+            assert_eq!(placed(size, ON, &list).0, None, "{size:?}");
         }
     }
 

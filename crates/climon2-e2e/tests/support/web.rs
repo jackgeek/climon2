@@ -10,7 +10,7 @@ use climon2_test_term::{
     web::{WebClock, WebMonitor},
 };
 use portable_pty::CommandBuilder;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, process::Output};
 
 /// `c2 <args>` of the package's executable home, for its test home.
@@ -106,9 +106,14 @@ pub fn unhurried_command(package: &Package, args: &[&str]) -> CommandBuilder {
 const PASSED: u32 = 60;
 
 /// The next message of `view`, a web view of an [`unhurried`] web monitor,
-/// that is no `browsers` message. The list of paired browsers is told
-/// again whenever a browser connects or leaves, which a test of something
-/// else does not wait for; `web_list.rs` reads those messages itself. On a
+/// that is no `browsers`, `relays`, `bindings` or `availability` message.
+/// The list of paired
+/// browsers is told again whenever a browser connects or leaves, which a
+/// test of something else does not wait for; `web_list.rs` reads those
+/// messages itself. The relays are told whenever a link changes, and
+/// `web_links.rs` reads them itself. The keys are told once, and what can
+/// run whenever the session or how it stands is another: `web_keys.rs`
+/// reads both. On a
 /// release archive's clock a `ping` comes every 5 seconds: it is answered
 /// as a page does, and the message after it is the next one. On the
 /// test's clock none is due, so one that comes is the next message.
@@ -120,7 +125,8 @@ const PASSED: u32 = 60;
 pub fn next(view: &mut Socket) -> Value {
     for _ in 0..PASSED {
         let message = view.message();
-        if message["type"] == "browsers" {
+        let passed = ["browsers", "relays", "bindings", "availability"];
+        if passed.iter().any(|kind| message["type"] == *kind) {
             continue;
         }
         if !archive() || message["type"] != "ping" {
@@ -128,7 +134,25 @@ pub fn next(view: &mut Socket) -> Value {
         }
         view.say(PONG_MESSAGE);
     }
-    panic!("nothing but pings and lists of browsers came");
+    panic!("nothing but pings and what is passed over came");
+}
+
+/// Holds that the next message of `view` has it show the announcement
+/// that says `text`: who can get in changed (WTOAST-03). The web view
+/// dismisses it, and is then told that there is no toast: no other
+/// announcement waits for it.
+///
+/// # Panics
+///
+/// When either message is anything else.
+pub fn announced(view: &mut Socket, text: &str) {
+    let told = next(view);
+    let toast = &told["toast"];
+    let about = [&told["type"], &toast["kind"], &toast["text"]];
+    assert_eq!(about, ["toast", "announcement", text], "{told}");
+    let dismissed = json!({ "type": "toast_dismissed", "toast": toast["id"] });
+    view.say(&dismissed.to_string());
+    assert_eq!(next(view), json!({ "type": "toast", "toast": null }));
 }
 
 /// Whether the web monitor holds `view`'s socket and had nothing to tell it
@@ -248,7 +272,16 @@ fn pairing_for(package: &Package, used: &str) -> Terminal {
 ///
 /// When the pairing does not go as WSIGN-04 has it.
 pub fn pair_at(package: &Package, browser: &Browser, name: &str, used: &str) {
-    let mut command = pairing_for(package, used);
+    pair_with(pairing_for(package, used), browser, name, used);
+}
+
+/// As [`pair_at`], with `command` as the `c2 web pair` that runs in its
+/// terminal: it has its address, and shows its code next.
+///
+/// # Panics
+///
+/// When the pairing does not go as WSIGN-04 has it.
+pub fn pair_with(mut command: Terminal, browser: &Browser, name: &str, used: &str) {
     let code = shown_code(&mut command);
     assert_eq!(browser.enter(&code, name)["result"], "waiting");
     command.wait_for_text("[> Cancel <]").expect("the dialog");

@@ -20,9 +20,8 @@ import { type Place, Reading } from "./reading";
 import type { Screen } from "./showing";
 import { KEYS, type Kind, POINTER } from "./typed";
 
-/** The font of the page's stylesheet, and its size in CSS pixels. */
+/** The font of the page's stylesheet. Its size is the user's to choose (`sizes`). */
 export const FONT = '"JetBrains Mono"';
-export const FONT_SIZE = 15;
 
 /**
  * How many rows of history it holds: the most that `history.max_rows` can
@@ -61,6 +60,8 @@ const REPORT = /^\x1b\[<\d+;\d+;\d+[Mm]$/;
 export type User = {
   /** The user typed `input`, or the mouse reported it. */
   typed(kind: Kind, input: Uint8Array): void;
+  /** The user made `text` with no key press. Whether it is for the session. */
+  made(text: string): boolean;
   /** The user pasted `text`, which has at least one character. */
   pasted(text: string): void;
   /** The user is at another place of the session. */
@@ -81,7 +82,6 @@ export class Emulator implements Screen {
       altClickMovesCursor: false,
       drawBoldTextInBrightColors: false,
       fontFamily: `${FONT}, monospace`,
-      fontSize: FONT_SIZE,
       linkHandler: NO_LINKS,
       scrollback: HISTORY,
       theme: { background: "#14161b" },
@@ -130,12 +130,27 @@ export class Emulator implements Screen {
     this.user.typed(kind, input);
   }
 
+  /** The user made `text` with no key press, as with an on-screen keyboard. */
+  makes(text: string): void {
+    if (this.user.made(text)) {
+      this.terminal.input(text);
+    }
+  }
+
+  /** Sends `keys`, which the page read in place of the terminal. What was typed before them can be corrected no more. */
+  types(keys: string): void {
+    const { terminal } = this;
+    (terminal.textarea as HTMLTextAreaElement).value = "";
+    terminal.input(keys);
+  }
+
   /**
    * The user pasted `text`. xterm.js would bracket it by itself, so it is
-   * told nothing. As typing does, this shows the newest output again.
+   * told nothing. As typing does, this shows the newest output again. In a
+   * picture that takes no input it does nothing.
    */
   pastes(text: string): void {
-    if (text) {
+    if (text && !this.terminal.options.disableStdin) {
       this.reading.typed();
       this.reading.latest();
       this.user.pasted(text);
@@ -168,6 +183,18 @@ export class Emulator implements Screen {
       this.reading.draws();
       drawn();
     });
+  }
+
+  /** Draws the text `pixels` CSS pixels large. The cells stay as many as they are, and the user where they read. */
+  sizes(pixels: number): void {
+    this.reading.keeps(() => {
+      this.terminal.options.fontSize = pixels;
+    });
+  }
+
+  freeze(frozen: boolean): void {
+    // What is typed then goes nowhere, and leaves the user where they read.
+    this.terminal.options.disableStdin = frozen;
   }
 
   blank(): void {

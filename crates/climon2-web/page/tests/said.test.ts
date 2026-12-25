@@ -9,7 +9,7 @@ afterEach(() => jest.useRealTimers());
 test("a line is shown for 3 seconds from the last thing told", () => {
   expect(SHOWN).toBe(3000);
   const line = { textContent: "" };
-  const said = new Said(line);
+  const said = new Said(line, () => {});
   said.say("one");
   expect(line.textContent).toBe("one");
   jest.advanceTimersByTime(2999);
@@ -23,7 +23,7 @@ test("a line is shown for 3 seconds from the last thing told", () => {
 
 test("nothing is told any more once it is cleared", () => {
   const line = { textContent: "" };
-  const said = new Said(line);
+  const said = new Said(line, () => {});
   said.say("one");
   said.clear();
   expect(line.textContent).toBe("");
@@ -31,4 +31,37 @@ test("nothing is told any more once it is cleared", () => {
   line.textContent = "another's";
   jest.advanceTimersByTime(3000);
   expect(line.textContent).toBe("another's");
+});
+
+test("#2211: a line that is true no longer is taken back, and no other", () => {
+  const line = { textContent: "" };
+  let changed = 0;
+  const said = new Said(line, () => (changed += 1));
+  said.say("one");
+  said.unsay(["two", "three"]);
+  expect([line.textContent, changed]).toEqual(["one", 1]);
+  said.unsay(["two", "one"]);
+  expect([line.textContent, changed]).toEqual(["", 2]);
+  // Its time is over with it.
+  jest.advanceTimersByTime(3000);
+  expect(changed).toBe(2);
+});
+
+test("WSEL-07: it says when it comes over the session and when it goes", () => {
+  const line = { textContent: "" };
+  const told: boolean[] = [];
+  const said: Said = new Said(line, () => told.push(said.shown));
+  expect(said.shown).toBe(false);
+  said.say("one");
+  expect(told).toEqual([true]);
+  jest.advanceTimersByTime(2999);
+  expect(told).toEqual([true]);
+  jest.advanceTimersByTime(1);
+  expect(told).toEqual([true, false]);
+  // Cleared with the page's web view, it has nobody to tell.
+  said.say("two");
+  said.clear();
+  jest.advanceTimersByTime(3000);
+  expect(said.shown).toBe(false);
+  expect(told).toEqual([true, false, true]);
 });

@@ -53,8 +53,8 @@ use std::{
 use support::{
     Package,
     falling::{
-        Dialled, STALL_MS, Seeded, asking, dialling_listing, falls_behind_again, monitor_process,
-        relay_limits,
+        Dialled, Reader, STALL_MS, Seeded, asking, dialling_listing, falls_behind_again,
+        monitor_process, relay_limits,
     },
     kill_session,
     pair::{RelayHome, StillLinks, hub_monitor_in, leave, pair, rename, says, times},
@@ -121,15 +121,20 @@ fn controlled() -> Value {
 }
 
 /// In a test build, moves the still `clock` of the relay in the home
-/// `relay` until the `nth`
-/// stream of `flood` has fallen behind, at the millisecond its events
-/// have waited three quarters of `deadlines.delivery_stall_ms`
+/// `relay` until the `nth` stream of `flood` has fallen behind, at the
+/// millisecond its events have waited three quarters of
+/// `deadlines.delivery_stall_ms` in a wait that lasts with such a `reader`
 /// ([`falls_behind_again`]). Then, and against a release archive in real
 /// time, waits until the relay has ended that stream: it has left the
 /// session by then.
-fn left_behind(relay: &Package, clock: Option<&StillClock>, flood: &str, nth: usize) {
+fn left_behind(
+    relay: &Package,
+    clock: Option<&StillClock>,
+    (flood, nth): (&str, usize),
+    reader: Reader,
+) {
     if let Some(clock) = clock {
-        falls_behind_again(relay, clock, flood, nth);
+        falls_behind_again(relay, clock, (flood, nth), reader);
     }
     let ended = format!("session stream ended session={flood} ");
     says(relay, "relay-", &ended, nth);
@@ -180,7 +185,12 @@ fn lim_15_a_controlled_stream_that_falls_behind_is_yielded_before_it_is_left() {
         kill(process, Signal::SIGSTOP).unwrap();
     }
     flood(&relay, 0);
-    left_behind(&relay.package, links.relay_clock(), &flooded, 1);
+    left_behind(
+        &relay.package,
+        links.relay_clock(),
+        (&flooded, 1),
+        Reader::Stalls,
+    );
     state_is(&relay.package, &flooded, &free());
     assert_eq!(times(&relay.package, "relay-", YIELDED), 1);
 
@@ -334,7 +344,7 @@ fn starved(
     let nth = usize::try_from(generation).unwrap();
     let package = &link.1.package;
     thread::scope(|scope| {
-        scope.spawn(move || left_behind(package, clock, flooded, nth));
+        scope.spawn(move || left_behind(package, clock, (flooded, nth), Reader::Reads));
         stand_in(link, (session, generation), listed, (control, nth - 1))
     })
 }
@@ -584,14 +594,14 @@ impl Retaking {
         self.monitor.taking_for(self.holder, &Shown).map(|_| ())
     }
 
-    /// That its view shows the placeholder of a connected session it does
+    /// That its view shows the take control screen of a connected session it does
     /// not control, and awaits no answer about control of it.
-    fn shows_the_placeholder(&self) -> Option<()> {
+    fn shows_the_take_control_screen(&self) -> Option<()> {
         let rows = self.monitor.rows();
         let session = self.monitor.session_for(self.holder, &rows)?;
-        let placeholder = matches!(session.canvas, Canvas::Placeholder(_));
+        let take_control = matches!(session.canvas, Canvas::TakeControlScreen(_));
         let without = session.control == Control::NotControlling.label();
-        (placeholder && without).then_some(())
+        (take_control && without).then_some(())
     }
 
     /// How many times the library has scheduled a new start of a client.
@@ -637,7 +647,7 @@ impl Retaking {
 /// The stream falls behind a second time. This time the local monitor
 /// takes control of Flood before the hub monitor processes anything. The
 /// session daemon declines the hub monitor's Retake: the local monitor
-/// keeps control, and the holder shows the placeholder until its user
+/// keeps control, and the holder shows the take control screen until its user
 /// takes control.
 #[test]
 fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_control() {
@@ -660,7 +670,12 @@ fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_contro
 
     let before = retaking.scheduled();
     flood(&relay, 0);
-    left_behind(&relay.package, links.relay_clock(), &flooded, 1);
+    left_behind(
+        &relay.package,
+        links.relay_clock(),
+        (&flooded, 1),
+        Reader::Reads,
+    );
     state_is(&relay.package, &flooded, &free());
     assert_eq!(yields(), 1);
     retaking.reopens(before);
@@ -669,13 +684,21 @@ fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_contro
 
     let before = retaking.scheduled();
     flood(&relay, 1);
-    left_behind(&relay.package, links.relay_clock(), &flooded, 2);
+    left_behind(
+        &relay.package,
+        links.relay_clock(),
+        (&flooded, 2),
+        Reader::Reads,
+    );
     state_is(&relay.package, &flooded, &free());
     assert_eq!(yields(), 2);
     enter(&mut local, "Flood");
     state_is(&relay.package, &flooded, &controlled());
     retaking.reopens(before);
-    retaking.until("the Retake declined", Retaking::shows_the_placeholder);
+    retaking.until(
+        "the Retake declined",
+        Retaking::shows_the_take_control_screen,
+    );
     state_is(&relay.package, &flooded, &controlled());
     assert!(retaking.controls().is_none(), "the local monitor keeps it");
 

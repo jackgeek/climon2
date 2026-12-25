@@ -69,12 +69,13 @@ pub use delete::fallback;
 pub use greeting::Greeting;
 pub use machine::{Machine, SessionAt};
 pub use monitor::{
-    Clock, Event, HolderId, Inputs, LinkNews, Monitor, Returning, System, TICK, Taking, Target,
+    Clock, Event, HolderId, Inputs, LinkNews, Monitor, Returning, Short, System, TICK, Taking,
+    Target,
 };
 pub use registry::{Detail, LOCAL, News, Offer, Recovery, View, truncate};
 pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
-pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
+pub use session::{Canvas, GONE, Session, TakeControlScreen, diagnostic};
 pub use shutdown::{Shutdown, Verdict, now as shutdown_now};
 pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};

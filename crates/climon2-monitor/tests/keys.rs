@@ -60,6 +60,7 @@ fn vocabulary() -> Vec<Key> {
     let named = [
         "Up", "Down", "Left", "Right", "PageUp", "PageDown", "Home", "End", "Delete",
     ];
+    let reserved = ["Tab", "Shift+Tab"].map(str::to_owned);
     for letter in 'a'..='z' {
         for modifiers in ["", "Shift+", "Ctrl+", "Ctrl+Shift+", "Alt+", "Alt+Shift+"] {
             texts.push(format!("{modifiers}{letter}"));
@@ -74,10 +75,8 @@ fn vocabulary() -> Vec<Key> {
         }
     }
     texts.extend(["Ctrl+]", "Ctrl+^", "Ctrl+_", "Ctrl+Space"].map(str::to_owned));
-    texts
-        .iter()
-        .filter_map(|text| Key::parse(text).ok())
-        .collect()
+    texts.extend(reserved);
+    texts.iter().filter_map(|text| Key::named(text)).collect()
 }
 
 /// KEY-13: every command is in the palette's list, once, with the ID
@@ -112,34 +111,78 @@ fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
 }
 
 /// KEY-13 (#975): the keyboard documentation's table lists exactly the
-/// registered commands, in order, with each one's ID, name and default
-/// keys.
+/// registered commands, in order, with each one's ID, name, group and
+/// default keys.
 #[test]
 fn key_13_the_keyboard_documentation_lists_every_command() {
     let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/tui/keyboard.md");
     let page = std::fs::read_to_string(page).unwrap();
     let mut lines = page.lines();
-    let heading = "| ID | Name | Default keys |";
+    let heading = "| ID | Name | Group | Default keys |";
     assert!(lines.any(|line| line == heading), "no {heading}");
     let rows = lines.skip(1).take_while(|line| line.starts_with('|'));
-    let documented: Vec<(String, String, Vec<String>)> = rows
+    let documented: Vec<(String, String, String, Vec<String>)> = rows
         .map(|row| {
             let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
-            let [id, name, keys] = cells[..] else {
+            let [id, name, group, keys] = cells[..] else {
                 panic!("{row}")
             };
             let keys = keys.split('`').skip(1).step_by(2).map(str::to_owned);
-            (id.replace('`', ""), name.to_owned(), keys.collect())
+            (
+                id.replace('`', ""),
+                name.to_owned(),
+                group.to_owned(),
+                keys.collect(),
+            )
         })
         .collect();
     let keymap = keymap();
     let registered: Vec<_> = Command::all()
         .map(|each| {
             let keys = shown(&keymap, each.id());
-            (each.id().to_owned(), each.name().to_owned(), keys)
+            (
+                each.id().to_owned(),
+                each.name().to_owned(),
+                each.group().name().to_owned(),
+                keys,
+            )
         })
         .collect();
     assert_eq!(documented, registered);
+}
+
+/// KEY-11: a command has one default key at most; Next and Previous
+/// session alone have two, prefix `Down` and `Up` beside `Alt+Down` and
+/// `Alt+Up`. Toggle collapsed sessions drawer, Toggle chrome, Toggle bell,
+/// Copy selection (#1507) and Toggle snapshot mode (#1508) have none, nor
+/// do Send prefix and Send next key to session, whose keys are the
+/// routing's.
+#[test]
+fn key_11_a_command_has_one_default_key() {
+    let keymap = keymap();
+    for each in Command::all() {
+        let expected = match each.id() {
+            "sessions.next" | "sessions.previous" => 2,
+            "sessions.collapse" | "chrome.toggle" | "bell.toggle" | "selection.copy"
+            | "session.snapshot" => 0,
+            "session.send_prefix" | "session.send_key" => 0,
+            _ => 1,
+        };
+        assert_eq!(keymap.keys(each).len(), expected, "{}", each.id());
+    }
+}
+
+/// KEY-11 and INP-01: the second defaults a command had before #1498 are
+/// no command's keys: after the prefix each goes to the session with it.
+#[test]
+fn key_11_the_dropped_second_defaults_run_nothing() {
+    let keymap = keymap();
+    for dropped in ["P", "G", "J", "K", "D", "R", "C", "H", "?", "L"] {
+        for mode in [DIRECT, PREFIXED] {
+            let after_prefix = keymap.resolve(mode, true, key(dropped));
+            assert_eq!(after_prefix, Resolved::SendPrefixed, "{dropped}");
+        }
+    }
 }
 
 /// KEY-11: every default Ctrl key is on the browser-safe list; the other
@@ -155,7 +198,8 @@ fn key_11_every_default_key_is_browser_safe() {
     let keymap = keymap();
     for each in Command::all() {
         for (typed, source) in keymap.keys(each) {
-            assert_eq!(*source, Source::Default, "{}", each.id());
+            let table = [Source::Default, Source::Fixed][usize::from(each.fixed())];
+            assert_eq!(*source, table, "{}", each.id());
             let text = typed.to_string();
             if typed.ctrl() {
                 assert!(safe.contains(&text.as_str()), "{}: {text}", each.id());
@@ -171,29 +215,34 @@ fn key_11_every_default_key_is_browser_safe() {
 fn the_default_keys_are_the_keyboard_designs() {
     let keymap = keymap();
     for (id, keys) in [
-        ("palette", &["Ctrl+P", "P"][..]),
+        ("palette", &["Ctrl+P"][..]),
         ("mode.direct", &["1"]),
         ("mode.prefixed", &["2"]),
         ("sessions.focus", &["Ctrl+S"]),
-        ("sessions.large", &["Ctrl+G", "G"]),
+        ("sessions.large", &["Ctrl+G"]),
+        ("sessions.collapse", &[]),
         ("sessions.next", &["Alt+Down", "Down"]),
         ("sessions.previous", &["Alt+Up", "Up"]),
-        ("attention.jump", &["J"]),
+        ("attention.jump", &["Ctrl+F"]),
         ("clipboard.copy", &["Ctrl+Y"]),
+        ("selection.copy", &[]),
+        ("session.snapshot", &[]),
         ("session.take_control", &["T"]),
-        ("session.delete", &["K"]),
-        ("session.annotations", &["D"]),
-        ("session.rename", &["R"]),
-        ("session.colour", &["C"]),
+        ("session.delete", &["Ctrl+K"]),
+        ("session.annotations", &["Ctrl+E"]),
+        ("session.rename", &["Ctrl+R"]),
+        ("session.colour", &["Ctrl+U"]),
         ("session.note", &["N"]),
         ("session.revert_field", &["Ctrl+R"]),
         ("session.send_prefix", &[]),
         ("session.send_key", &[]),
-        ("drawers.toggle", &["H"]),
+        ("drawers.toggle", &["Ctrl+O"]),
+        ("focus.next", &["Tab"]),
+        ("focus.previous", &["Shift+Tab"]),
         ("chrome.toggle", &[]),
         ("bell.toggle", &[]),
-        ("keys.list", &["?"]),
-        ("links.open", &["L"]),
+        ("keys.list", &["Ctrl+B"]),
+        ("links.open", &["Ctrl+L"]),
         ("links.pair", &["P"]),
         ("links.edit", &["E"]),
         ("links.disconnect", &["D"]),
@@ -216,7 +265,8 @@ fn the_default_keys_are_the_keyboard_designs() {
 /// Prefixed mode; after the prefix it goes alone to the session in Direct
 /// mode and runs in Prefixed mode; a bound plain key after the prefix runs
 /// in both; an unbound one after the prefix is sent with the prefix; the
-/// prefix twice sends one; a lone prefix waits; any other key goes to the
+/// prefix twice sends one; `Tab` and `Shift+Tab` after the prefix are the
+/// focus commands in both and alone go to the session; a lone prefix waits; any other key goes to the
 /// session.
 #[test]
 fn key_01_each_mode_follows_the_routing_table() {
@@ -231,6 +281,10 @@ fn key_01_each_mode_follows_the_routing_table() {
         (DIRECT, true, "Alt+Up", Resolved::Send),
         (PREFIXED, true, "Ctrl+S", run("sessions.focus")),
         (PREFIXED, true, "Alt+Up", run("sessions.previous")),
+        (DIRECT, false, "Ctrl+R", run("session.rename")),
+        (DIRECT, true, "Ctrl+R", Resolved::Send),
+        (PREFIXED, false, "Ctrl+R", Resolved::Send),
+        (PREFIXED, true, "Ctrl+R", run("session.rename")),
         (DIRECT, true, "x", run("exit")),
         (PREFIXED, true, "x", run("exit")),
         (DIRECT, true, "Down", run("sessions.next")),
@@ -242,12 +296,18 @@ fn key_01_each_mode_follows_the_routing_table() {
         (DIRECT, false, "Ctrl+]", Resolved::Await),
         (PREFIXED, false, "Ctrl+]", Resolved::Await),
         (DIRECT, true, "Ctrl+]", Resolved::Send),
+        (DIRECT, false, "Tab", Resolved::Send),
+        (PREFIXED, false, "Shift+Tab", Resolved::Send),
+        (DIRECT, true, "Tab", run("focus.next")),
+        (PREFIXED, true, "Tab", run("focus.next")),
+        (DIRECT, true, "Shift+Tab", run("focus.previous")),
+        (PREFIXED, true, "Shift+Tab", run("focus.previous")),
         (PREFIXED, true, "Ctrl+]", Resolved::Send),
     ] {
         let typed = if typed == "Ctrl+]" {
             prefix
         } else {
-            key(typed)
+            Key::named(typed).unwrap()
         };
         assert_eq!(
             keymap.resolve(mode, pending, typed),
@@ -266,7 +326,7 @@ fn key_01_a_custom_prefix_awaits_and_a_default_equal_to_it_is_dropped() {
     assert_eq!(escape.resolve(DIRECT, false, typed), Resolved::Await);
     assert_eq!(escape.prefix(), typed);
     let palette = keymap_with("Ctrl+P", &[]);
-    assert_eq!(shown(&palette, "palette"), ["P"]);
+    assert!(shown(&palette, "palette").is_empty());
     assert_eq!(
         palette.resolve(DIRECT, false, key("Ctrl+P")),
         Resolved::Await
@@ -274,13 +334,17 @@ fn key_01_a_custom_prefix_awaits_and_a_default_equal_to_it_is_dropped() {
 }
 
 /// KEY-02: a letter names its key, so `r` and `R` are one binding and
-/// `Shift+R` another; after the prefix, `j` runs the jump and `Shift+J`,
+/// `Shift+R` another; after the prefix, `j` runs the command bound to `J` and `Shift+J`,
 /// bound to nothing, is sent with the prefix.
 #[test]
 fn key_02_a_letter_names_its_key_and_shift_is_another_binding() {
     let keymap = keymap_with(
         "Ctrl+]",
-        &[("exit", &["r"]), ("session.rename", &["Shift+R"])],
+        &[
+            ("exit", &["r"]),
+            ("session.rename", &["Shift+R"]),
+            ("attention.jump", &["J"]),
+        ],
     );
     assert_eq!(keymap.resolve(DIRECT, true, key("R")), run("exit"));
     assert_eq!(
@@ -306,13 +370,13 @@ fn a_saved_entry_takes_its_key_from_a_default() {
     let keymap = keymap_with("Ctrl+]", &[("bell.toggle", &["Ctrl+G", "B"])]);
     assert_eq!(shown(&keymap, "bell.toggle"), ["Ctrl+G", "B"]);
     assert_eq!(keymap.keys(command("bell.toggle"))[0].1, Source::Saved);
-    assert_eq!(shown(&keymap, "sessions.large"), ["G"]);
+    assert!(shown(&keymap, "sessions.large").is_empty());
     assert_eq!(
         keymap.resolve(DIRECT, false, key("Ctrl+G")),
         run("bell.toggle")
     );
     let relay = keymap_with("Ctrl+]", &[("links.reconnect", &["Ctrl+P", "X"])]);
-    assert_eq!(shown(&relay, "palette"), ["P"]);
+    assert!(shown(&relay, "palette").is_empty());
     assert_eq!(shown(&relay, "exit"), ["X"]);
     assert_eq!(shown(&relay, "links.pair"), ["P"]);
 }
@@ -327,7 +391,7 @@ fn an_elements_own_keys_act_only_inside_it() {
         (Scope::LinksDialog, "D", "links.disconnect"),
         (Scope::LinksDialog, "Delete", "links.forget"),
         (Scope::AnnotationsEditor, "Ctrl+R", "session.revert_field"),
-        (Scope::Placeholder, "t", "session.take_control"),
+        (Scope::TakeControlScreen, "t", "session.take_control"),
     ] {
         assert_eq!(
             keymap.local(scope, key(typed)),
@@ -343,7 +407,7 @@ fn an_elements_own_keys_act_only_inside_it() {
         }
     }
     assert_eq!(keymap.local(Scope::LinksDialog, key("x")), None);
-    assert_eq!(keymap.local(Scope::Placeholder, key("Shift+T")), None);
+    assert_eq!(keymap.local(Scope::TakeControlScreen, key("Shift+T")), None);
     let shifted = Keymap::new(
         ControlKey::from_name("Ctrl+]").unwrap(),
         TakeControlKey::from_name("Ctrl+T").unwrap(),
@@ -362,19 +426,39 @@ fn an_elements_own_keys_act_only_inside_it() {
 fn keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit() {
     let keymap = keymap();
     let spelled = |id: &str, mode| keymap.spelled(command(id), mode);
+    assert_eq!(spelled("sessions.large", DIRECT), ["Ctrl+G"]);
+    assert_eq!(spelled("sessions.large", PREFIXED), ["Ctrl+5 then Ctrl+G"]);
     assert_eq!(
-        spelled("sessions.large", DIRECT),
-        ["Ctrl+G", "Ctrl+5 then G"]
+        spelled("sessions.next", DIRECT),
+        ["Alt+Down", "Ctrl+5 then Down"]
     );
     assert_eq!(
-        spelled("sessions.large", PREFIXED),
-        ["Ctrl+5 then G", "Ctrl+5 then Ctrl+G"]
+        spelled("sessions.next", PREFIXED),
+        ["Ctrl+5 then Alt+Down", "Ctrl+5 then Down"]
     );
     assert_eq!(spelled("links.forget", PREFIXED), ["Delete"]);
+    // LNK-03 and KEY-07 (#1502): a palette over a closed links dialog says
+    // where a relay command's key acts; over the open dialog, and for any
+    // other command, the key is as it is.
+    let over = |id: &str, modal| keymap.spelled_over(command(id), PREFIXED, modal);
+    for closed in [None, Some(Modal::KeyBindings)] {
+        assert_eq!(over("links.pair", closed), ["P in the dialog"]);
+        assert_eq!(over("links.forget", closed), ["Delete in the dialog"]);
+        assert_eq!(over("sessions.large", closed), ["Ctrl+5 then Ctrl+G"]);
+        assert_eq!(over("session.revert_field", closed), ["Ctrl+R"]);
+        assert_eq!(over("chrome.toggle", closed), [""; 0]);
+    }
+    let open = Some(Modal::LinksDialog);
+    assert_eq!(over("links.pair", open), ["P"]);
+    assert_eq!(over("sessions.large", open), ["Ctrl+5 then Ctrl+G"]);
     assert_eq!(
         spelled("session.send_prefix", DIRECT),
         ["Ctrl+5 then Ctrl+5"]
     );
+    for mode in [DIRECT, PREFIXED] {
+        assert_eq!(spelled("focus.next", mode), ["Ctrl+5 then Tab"]);
+        assert_eq!(spelled("focus.previous", mode), ["Ctrl+5 then Shift+Tab"]);
+    }
     for (prefix, shown) in [("Ctrl+^", "Ctrl+6"), ("Ctrl+_", "Ctrl+7")] {
         let keymap = keymap_with(prefix, &[]);
         assert_eq!(
@@ -413,6 +497,135 @@ fn key_05_with_no_session_a_session_command_is_unavailable() {
         monitor.available(command("palette"), &covered),
         Err(Unavailable::Covered)
     );
+}
+
+/// CLP-04 and KEY-11 (Library, #1507): Copy selection is `selection.copy`,
+/// a command its consumer carries out, beside Copy session clipboard, which
+/// keeps its ID, name and key. It has no default key and takes one from the
+/// saved key bindings. It is available only while its consumer says it
+/// holds a text selection, whichever session the consumer names, and
+/// otherwise unavailable with `No text selected`; under a modal element it
+/// is covered like any other command. The library lists it so.
+#[test]
+fn clp_04_copy_selection_is_available_only_with_a_text_selection() {
+    let copy = command("selection.copy");
+    assert_eq!(copy, Command::Consumer(ConsumerCommand::CopySelection));
+    assert_eq!(copy.name(), "Copy selection");
+    assert_eq!(copy.scope(), Scope::Everywhere);
+    let session_copy = command("clipboard.copy");
+    assert_eq!(session_copy, Command::Library(LibraryCommand::Copy));
+    assert_eq!(shown(&keymap(), "clipboard.copy"), ["Ctrl+Y"]);
+    let all: Vec<Command> = Command::all().collect();
+    let place = all.iter().position(|each| *each == copy).unwrap();
+    assert_eq!(all[place - 1], session_copy);
+
+    assert!(keymap().keys(copy).is_empty());
+    let bound = keymap_with("Ctrl+]", &[("selection.copy", &["Ctrl+T"])]);
+    assert_eq!(shown(&bound, "selection.copy"), ["Ctrl+T"]);
+    let ran = Resolved::Run(copy);
+    assert_eq!(bound.resolve(DIRECT, false, key("Ctrl+T")), ran);
+    assert_eq!(bound.resolve(PREFIXED, true, key("Ctrl+T")), ran);
+    assert_eq!(
+        keymap().resolve(DIRECT, false, key("Ctrl+T")),
+        Resolved::Send
+    );
+
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    let one = SessionAt::local(id(1));
+    let mut monitor = started(&root);
+    listing(&mut monitor, &[&one]);
+    let nothing = Context::default();
+    let selected = Context {
+        text_selected: true,
+        ..Context::default()
+    };
+    let covered = Context {
+        modal: Some(Modal::Palette),
+        ..selected.clone()
+    };
+    let none = Err(Unavailable::NoTextSelected);
+    let reason = Unavailable::NoTextSelected.to_string();
+    assert_eq!(reason, "No text selected");
+    assert_eq!(monitor.available(copy, &nothing), none);
+    assert_eq!(monitor.available(copy, &selected), Ok(()));
+    assert_eq!(monitor.available(copy, &covered), Err(Unavailable::Covered));
+    for session in [None, Some(&one)] {
+        assert_eq!(monitor.available_on(copy, &nothing, session), none);
+        assert_eq!(monitor.available_on(copy, &selected, session), Ok(()));
+        for (context, expected) in [(&nothing, none), (&selected, Ok(()))] {
+            let listed = monitor.availability(context, session);
+            assert_eq!(listed[place], (copy, expected));
+        }
+    }
+}
+
+/// CLP-05 and KEY-11 (Library, #1508): Toggle snapshot mode is
+/// `session.snapshot`, a command its consumer carries out, after Copy
+/// selection. It has no default key and takes one from the saved key
+/// bindings. It is always available, and covered under a modal element
+/// like any other command. While its consumer says it is in Snapshot mode,
+/// Copy selection is available with no text selection, whichever session
+/// the consumer names, and no other command's availability changes. The
+/// library lists both so.
+#[test]
+fn clp_05_toggle_snapshot_mode_is_always_available_and_the_mode_offers_copy_selection() {
+    let toggle = command("session.snapshot");
+    assert_eq!(toggle, Command::Consumer(ConsumerCommand::Snapshot));
+    assert_eq!(toggle.name(), "Toggle snapshot mode");
+    assert_eq!(toggle.scope(), Scope::Everywhere);
+    let copy = command("selection.copy");
+    let all: Vec<Command> = Command::all().collect();
+    let place = all.iter().position(|each| *each == toggle).unwrap();
+    assert_eq!(all[place - 1], copy);
+
+    assert!(keymap().keys(toggle).is_empty());
+    let bound = keymap_with("Ctrl+]", &[("session.snapshot", &["Ctrl+T"])]);
+    assert_eq!(shown(&bound, "session.snapshot"), ["Ctrl+T"]);
+    let ran = Resolved::Run(toggle);
+    assert_eq!(bound.resolve(DIRECT, false, key("Ctrl+T")), ran);
+    assert_eq!(bound.resolve(PREFIXED, true, key("Ctrl+T")), ran);
+
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    let one = SessionAt::local(id(1));
+    let mut monitor = started(&root);
+    listing(&mut monitor, &[&one]);
+    let nothing = Context::default();
+    let frozen = Context {
+        snapshot: true,
+        ..Context::default()
+    };
+    let covered = Context {
+        modal: Some(Modal::Palette),
+        ..frozen.clone()
+    };
+    let none = Err(Unavailable::NoTextSelected);
+    assert_eq!(monitor.available(toggle, &nothing), Ok(()));
+    assert_eq!(monitor.available(toggle, &frozen), Ok(()));
+    assert_eq!(
+        monitor.available(toggle, &covered),
+        Err(Unavailable::Covered)
+    );
+    assert_eq!(monitor.available(copy, &nothing), none);
+    assert_eq!(monitor.available(copy, &frozen), Ok(()));
+    assert_eq!(monitor.available(copy, &covered), Err(Unavailable::Covered));
+    for session in [None, Some(&one)] {
+        assert_eq!(monitor.available_on(toggle, &nothing, session), Ok(()));
+        assert_eq!(monitor.available_on(copy, &frozen, session), Ok(()));
+        let listed = monitor.availability(&frozen, session);
+        assert_eq!(listed[place], (toggle, Ok(())));
+        assert_eq!(listed[place - 1], (copy, Ok(())));
+        let listed = monitor.availability(&nothing, session);
+        assert_eq!(listed[place], (toggle, Ok(())));
+        assert_eq!(listed[place - 1], (copy, none));
+        // Snapshot mode changes no other command's availability.
+        for command in Command::all().filter(|each| *each != copy) {
+            let without = monitor.available_on(command, &nothing, session);
+            let within = monitor.available_on(command, &frozen, session);
+            assert_eq!(within, without, "{}", command.id());
+        }
+    }
 }
 
 /// Next and previous session select the neighbouring row in the rows'
@@ -461,7 +674,7 @@ fn listing(monitor: &mut Monitor, ids: &[&SessionAt]) {
 /// on, asks whether each command can run for that session, not the
 /// monitor's selected one. A session the monitor no longer lists counts as
 /// none, so a session command does not run; take control needs that
-/// session to show the placeholder; the drawer's highlighted row is still
+/// session to show the take control screen; the drawer's highlighted row is still
 /// the target while the drawer has the focus.
 #[test]
 fn wkey_06_a_command_is_available_for_the_session_a_consumer_names() {
@@ -491,7 +704,7 @@ fn wkey_06_a_command_is_available_for_the_session_a_consumer_names() {
     );
     assert_eq!(
         monitor.available_on(take, &nowhere, Some(&one)),
-        Err(Unavailable::NoPlaceholder)
+        Err(Unavailable::NoTakeControlScreen)
     );
     let focused = Context {
         drawer_focused: true,
@@ -549,16 +762,6 @@ fn wkey_06_the_library_lists_every_command_with_why_it_cannot_run() {
         };
         [find("clipboard.copy"), find("links.pair"), find("exit")]
     };
-    assert_eq!(
-        reasons(Some(&one)),
-        [Ok(()), Err(Unavailable::InLinksDialogOnly), Ok(())]
-    );
-    assert_eq!(
-        reasons(None),
-        [
-            Err(Unavailable::NoSession),
-            Err(Unavailable::InLinksDialogOnly),
-            Ok(())
-        ]
-    );
+    assert_eq!(reasons(Some(&one)), [Ok(()), Ok(()), Ok(())]);
+    assert_eq!(reasons(None), [Err(Unavailable::NoSession), Ok(()), Ok(())]);
 }

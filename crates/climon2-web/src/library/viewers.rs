@@ -14,8 +14,8 @@
 //!
 //! - Input names the `show` it was made on. Input for the current `show`
 //!   is taken once the web view has drawn that restoration whole. Until
-//!   then the web view covers its session for the library, so the session
-//!   is not viewed either.
+//!   then the session is undrawn for the library, so it is not viewed
+//!   either.
 //! - A change of size restores the session again, within one control
 //!   period. Keys typed from the picture that was whole before it, until
 //!   the new one is drawn, are for that same session and are handed to the
@@ -31,9 +31,18 @@
 //!   writes faster than their browser draws (owner's decision, 2026-12-24).
 //! - A paste is taken as a mouse report is, but for that size: it names no
 //!   cell. One that is not taken is refused, since it is a request.
+//! - Attention is acknowledged by the library once the session is viewed,
+//!   after its user chose it, took control of it or came back to it.
+//!   Until the picture is drawn that waits, and a panel that opens over
+//!   the session meanwhile ends it ([`Presence`]).
 //! - Any other new `show`, of another session, of another control period
-//!   or of the same size again, begins anew: input for an older `show` is
-//!   dropped and reaches no session.
+//!   or with no change of size, begins anew: input for an older `show` is
+//!   dropped and reaches no session. A web view that had no room for a
+//!   while and has its size of before again did change its size.
+//!
+//! What was kept of a session that is not connected, or that ended, is
+//! drawn by the same rules, but for its size and that it takes no input
+//! (`history`).
 //!
 //! One web view at a time shows a session (`shared`). A web view whose
 //! session another web view took has no screen from that moment: nothing
@@ -42,17 +51,21 @@
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
+use super::{history::Of, library::toast::Toast, resuming::Gone, toasts::Toasting};
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
+    deleting::Delete,
     filter::Filter,
+    push::Answered,
     showing::{
-        Ask, Asked, Drew, Exchange, Kind, NO_SELECTION, Pasted, Presence, Report, Request, Show,
-        Typed, Viewing,
+        Ask, Asked, Drew, Exchange, How, Kind, Listed, NO_SELECTION, Page, Pasted, Presence,
+        Report, Request, Show, Typed, Viewing,
     },
+    snapshot::Snapshot,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// A control period of a session.
 pub(super) type Period = (u64, u64);
@@ -76,12 +89,6 @@ pub(super) struct Standing {
 }
 
 impl Standing {
-    /// Whether what was made of its session in `period` still counts: the
-    /// session is in that control period, or is being restored.
-    fn keeps(&self, period: Period) -> bool {
-        self.restoring || self.period == Some(period)
-    }
-
     /// Whether a session that its user chose may still come to be taken:
     /// it is not connected yet, so it has no control state.
     fn waits(&self) -> bool {
@@ -139,6 +146,12 @@ pub(super) trait Sessions {
     /// One holder of the library's.
     type Holder: Copy + Eq;
 
+    /// The web views may hold `bytes` of the monitor's memory from now on,
+    /// in place of what was reserved for them before. When that is more
+    /// than there is, once history has yielded, what was reserved stays,
+    /// and the error is by how many bytes it falls short.
+    fn reserve(&mut self, bytes: usize) -> Result<(), usize>;
+
     /// A new holder, which selected nothing.
     fn join(&mut self) -> Self::Holder;
 
@@ -160,11 +173,40 @@ pub(super) trait Sessions {
         views: &Viewers<Self::Holder>,
     ) -> Answer;
 
+    /// The user of `holder` opened its page, which goes to the session
+    /// with the reference `session` (`opening`). False while it is not
+    /// known yet whether it can: it is asked again then.
+    fn reopen(
+        &mut self,
+        holder: Self::Holder,
+        session: &str,
+        views: &Viewers<Self::Holder>,
+    ) -> bool;
+
+    /// The page of `holder`, which parted, is there again: it is the same
+    /// holder, and has selected nothing.
+    fn rejoin(&mut self, holder: Self::Holder);
+
+    /// The page of `holder` connected again by itself, and comes back to
+    /// the session with the reference `session` (`resuming`): that is
+    /// taken from nobody. False while it is not known yet whether it can:
+    /// it is asked again then.
+    fn come_back(
+        &mut self,
+        holder: Self::Holder,
+        session: &str,
+        views: &Viewers<Self::Holder>,
+    ) -> bool;
+
     /// `holder` takes control of the session it selected, which shows the
     /// placeholder: its user chose the session, and it could not be taken
     /// at that moment, or its user asks for it on the take control screen.
     /// Asked where there is no placeholder, it changes nothing.
     fn take(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
+
+    /// The user of `holder` came back to the session it selected: its
+    /// attention is acknowledged once it is viewed.
+    fn acknowledge(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
 
     /// The size that `holder` reports changed, or the session it holds:
     /// the library hears the sizes of the web views anew.
@@ -192,6 +234,15 @@ pub(super) trait Sessions {
     /// annotations. What it came to is said by [`Self::saved`], once.
     fn save(&mut self, holder: Self::Holder, save: Save, views: &Viewers<Self::Holder>);
 
+    /// The user of `holder` confirmed `delete`: it is begun when it is
+    /// still what is offered for its session (`deleting`).
+    fn delete(
+        &mut self,
+        holder: Self::Holder,
+        delete: Delete,
+        views: &Viewers<Self::Holder>,
+    ) -> Answer;
+
     /// What the saves that were answered since the last call came to, each
     /// with the holder that asked.
     fn saved(&mut self) -> Vec<(Self::Holder, Answer)>;
@@ -199,9 +250,10 @@ pub(super) trait Sessions {
     /// One step of the monitor.
     fn step(&mut self, views: &Viewers<Self::Holder>);
 
-    /// A web view has drawn its picture whole: the library hears how the
-    /// web views present their sessions now, so that what is typed next
-    /// is typed on a session that is seen.
+    /// A web view shows its session now: it has drawn its picture whole, or
+    /// reports that nothing covers it any more. The library hears how the
+    /// web views present their sessions now, so that what is typed or
+    /// pasted next is for a session that is seen.
     fn seen(&mut self, views: &Viewers<Self::Holder>);
 
     /// What was said of the sessions since the last call, in order.
@@ -210,15 +262,44 @@ pub(super) trait Sessions {
     /// How the session of `holder` stands now.
     fn standing(&self, holder: Self::Holder) -> Standing;
 
+    /// The `availability` message for `holder` and its session (`keys`).
+    fn availability(&self, holder: Self::Holder) -> String;
+
+    /// What the web monitor's clock reads, as the library was last told.
+    fn now(&self) -> Duration;
+
+    /// The number of the toast that the web view of `holder` is to show
+    /// (`toasts`). None while there is none for it.
+    fn toast(&mut self, holder: Self::Holder) -> Option<u64>;
+
+    /// That toast itself.
+    fn toast_said(&self, holder: Self::Holder) -> Option<Toast>;
+
+    /// The `toast` message of that toast, as it is now.
+    fn toast_message(&self, holder: Self::Holder) -> String;
+
+    /// The web view of `holder` did `how` with that toast.
+    fn toasted(&mut self, holder: Self::Holder, how: How, views: &Viewers<Self::Holder>);
+
+    /// The web view of `holder`, and no other, is to say `text` in a toast.
+    fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
+
+    /// The web views of `holders` are each to say `text` in an
+    /// announcement (`toasts`).
+    fn announce(&mut self, holders: &[Self::Holder], text: String, views: &Viewers<Self::Holder>);
+
+    /// The screen and history of the session of `holder` as plain text, of
+    /// `limit` bytes at most (`copying`).
+    fn snapshot(&self, holder: Self::Holder, limit: usize) -> Result<Snapshot, Refusal>;
+
     /// A restoration of the session of `holder` in `budget` bytes at
     /// most. What the session takes from now on is [`Heard`] after it.
     fn restoration(&mut self, holder: Self::Holder, budget: usize) -> Result<Restored, Unrestored>;
 }
 
-/// What one web view draws: the screen of its latest `show`.
 /// What comes after the restoration of a screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Course {
+pub(super) enum Course {
     /// What its session writes.
     Followed,
     /// Nothing any more: the web view fell behind.
@@ -227,16 +308,23 @@ enum Course {
     Superseded,
 }
 
+/// What one web view draws: the screen of its latest `show`.
 #[derive(Debug)]
 pub(super) struct Screen {
-    session: String,
-    period: Period,
+    pub(super) session: String,
+    pub(super) of: Of,
+    /// It is history, and what turns its mouse and cursor off was sent
+    /// after it.
+    pub(super) rested: bool,
     size: (u16, u16),
     /// The restoration number of its `show`.
     number: u32,
     /// The web view has drawn its restoration whole.
     painted: bool,
-    course: Course,
+    pub(super) course: Course,
+    /// The web view reported another size, or that it has no room, since
+    /// this `show`. It may have reported the size of before again.
+    resized: bool,
     /// The oldest `show` whose picture this one continues, by changes of
     /// size and falling behind alone, when that one was drawn whole.
     since: Option<u32>,
@@ -279,13 +367,13 @@ impl Screen {
         }
     }
 
-    /// What the next `show`, at `size`, continues of this screen: the
-    /// `show` its keys count from, when that is made for another size or
-    /// because the web view fell behind. Anything else begins anew. A
+    /// What the next `show` continues of this screen: the `show` its keys
+    /// count from, when that is made for a change of size or because the
+    /// web view fell behind. Anything else begins anew. A
     /// screen of another session or control period is there no longer when
     /// a `show` is made ([`Viewer::keeps`]).
-    fn continued(&self, size: (u16, u16)) -> Option<u32> {
-        let continues = self.size != size || self.course == Course::Behind;
+    fn continued(&self) -> Option<u32> {
+        let continues = self.resized || self.course == Course::Behind;
         self.keys_from().filter(|_| continues)
     }
 }
@@ -302,8 +390,8 @@ const AGAIN: u32 = 64;
 /// A session's screen was too large when it was last asked for.
 #[derive(Debug)]
 struct TooLarge {
-    /// The control period it was asked for in.
-    period: Period,
+    /// What was asked for.
+    of: Of,
     /// The turns since then.
     turns: u32,
     /// The session wrote something since then, so it may fit now.
@@ -311,9 +399,9 @@ struct TooLarge {
 }
 
 impl TooLarge {
-    fn new(period: Period) -> Self {
+    fn new(of: Of) -> Self {
         Self {
-            period,
+            of,
             turns: 0,
             wrote: false,
         }
@@ -332,14 +420,29 @@ pub(super) struct Viewer<H> {
     pub(super) holder: H,
     pub(super) report: Report,
     /// The session it selected, as the library last said.
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
+    /// Nothing was kept of that session and it is not connected, so there is
+    /// only how it stands to see.
+    pub(super) empty: bool,
     /// The restoration number of its last `show`.
     numbered: u32,
     /// It needs a `show`, once its session can give one.
     due: bool,
-    /// Its user chose its session, which this web monitor has not asked
-    /// for control of yet.
-    pub(super) choosing: bool,
+    /// The session that its user chose and that this web monitor has not
+    /// asked for control of yet. When that one goes, and the selection
+    /// falls to another, the choice was not made for the other.
+    pub(super) choosing: Option<String>,
+    /// The session that its page, which its user opened, is still to go to
+    /// (`opening`).
+    pub(super) opening: Option<String>,
+    /// Which page it is, once its `hello` said so.
+    pub(super) page: Option<Page>,
+    /// The session that its page, which connected again by itself, is
+    /// still to come back to (`resuming`).
+    pub(super) returning: Option<String>,
+    /// The loop waits to hear how its session stands, now that its page is
+    /// back.
+    pub(super) coming: bool,
     /// The screen of its session was too large for a `show`.
     too_large: Option<TooLarge>,
     pub(super) screen: Option<Screen>,
@@ -351,6 +454,8 @@ pub(super) struct Viewer<H> {
     /// Its connection was lost, and its holder is kept for a while
     /// (`grace`).
     pub(super) away: bool,
+    /// The toast, as it has it (`toasts`).
+    pub(super) toast: Toasting,
 }
 
 impl<H> Viewer<H> {
@@ -361,24 +466,34 @@ impl<H> Viewer<H> {
                 presence: Presence::Covered,
                 focused: false,
                 size: None,
+                visible: false,
             },
             selected: None,
             numbered: 0,
             // Whatever it begins as: no `show` is made before a size is
             // reported, and the first size makes one due.
             due: bool::default(),
-            choosing: false,
+            choosing: None,
+            opening: None,
+            page: None,
+            returning: None,
+            // Whatever it begins as: the loop waits only for one that it
+            // said is coming.
+            coming: bool::default(),
             too_large: None,
             screen: None,
             behind: false,
+            empty: false,
             told: NO_SELECTION.to_owned(),
             away: false,
+            toast: Toasting::default(),
         }
     }
 
     /// How it presents its session to the library. A session whose
-    /// picture is not drawn whole is covered, so it is not viewed and
-    /// takes no input. While a picture that was whole is made anew, for a
+    /// picture is not drawn whole is undrawn, or covered when the web view
+    /// covers it, so it is not viewed and takes no input: what waits for it
+    /// to be viewed goes on waiting only where nothing hides it. While a picture that was whole is made anew, for a
     /// change of size or because the web view is behind, the session is
     /// seen at most: keys are still for it, and it is not viewed.
     pub(super) fn presence(&self) -> Presence {
@@ -387,8 +502,14 @@ impl<H> Viewer<H> {
             Some(screen) if screen.keys_from().is_some() => {
                 self.report.presence.min(Presence::Glanced)
             }
-            _ => Presence::Covered,
+            _ => self.report.presence.min(Presence::Undrawn),
         }
+    }
+
+    /// Whether its session is seen: its picture is whole, and nothing
+    /// hides it.
+    fn seen(&self) -> bool {
+        self.presence() >= Presence::Glanced
     }
 
     pub(super) fn focused(&self) -> bool {
@@ -404,12 +525,15 @@ impl<H> Viewer<H> {
     fn reports(&mut self, report: Report) -> bool {
         let resized = self.report.size != report.size;
         self.report = report;
+        self.toast.reported();
+        let screen = self.screen.iter_mut();
+        screen.for_each(|screen| screen.resized |= resized);
         self.due |= resized;
         resized
     }
 
     /// It fell behind: what it drew is a picture of what is past.
-    fn fell_behind(&mut self) {
+    pub(super) fn fell_behind(&mut self) {
         self.behind = true;
         let screen = self.screen.as_mut();
         screen
@@ -423,12 +547,18 @@ impl<H> Viewer<H> {
         self.due = true;
     }
 
-    /// Its user chose a session: what it drew is of no use any more.
-    fn chose(&mut self) {
-        self.screen = None;
+    /// Its user chose `session`: what it drew is of no use any more, unless
+    /// it is the history of that session. A panel that they chose it in is
+    /// no cover of it: it closes with the choice, or the web view reports
+    /// that it is covered again.
+    fn chose(&mut self, session: &str) {
+        self.screen = self.screen.take().filter(|screen| screen.reads(session));
+        self.report.presence = self.report.presence.max(Presence::Undrawn);
         self.too_large = None;
         self.due = true;
-        self.choosing = true;
+        self.choosing = Some(session.to_owned());
+        self.opening = None;
+        self.returning = None;
     }
 
     /// Whether control of its session is to be taken now, as it `stands`:
@@ -437,15 +567,17 @@ impl<H> Viewer<H> {
     /// A session that is being taken, is controlled or has ended needs
     /// nothing more, and one that is not connected yet is waited for.
     fn takes_control(&mut self, standing: &Standing) -> bool {
-        let takes = self.choosing && standing.view == "placeholder";
-        self.choosing = self.choosing && standing.waits();
+        self.choosing
+            .take_if(|chosen| standing.session.as_ref() != Some(chosen));
+        let takes = self.choosing.is_some() && standing.view == "placeholder";
+        self.choosing.take_if(|_| !standing.waits());
         takes
     }
 
     /// Whether input of `kind` made on the `show` with the number
     /// `restoration` is for the session it shows.
     fn takes(&self, restoration: u32, kind: Kind) -> bool {
-        self.screen.as_ref().is_some_and(|screen| {
+        self.driven().is_some_and(|screen| {
             // A mouse report names cells of the picture, which is at the
             // size the web view has only until that size changes.
             let placed = kind == Kind::Keys || Some(screen.size) == self.report.size;
@@ -455,8 +587,7 @@ impl<H> Viewer<H> {
 
     /// Whether `pasted` is for the session it shows.
     fn pastes(&self, pasted: &Pasted) -> bool {
-        self.screen
-            .as_ref()
+        self.driven()
             .is_some_and(|screen| screen.session == pasted.session && screen.is(pasted.restoration))
     }
 
@@ -510,14 +641,16 @@ impl<H> Viewer<H> {
     /// Lets go of a screen that is no picture of how its session `stands`
     /// now: another session is selected, or this web monitor controls it
     /// no longer, or in another control period. A `show` is due then. A
-    /// session that was too large is asked for again then too.
+    /// session that was too large is asked for again then too. The screen
+    /// of a session that ended or was lost is its history from then on.
     fn keeps(&mut self, standing: &Standing) {
+        self.freezes(standing);
         let kept = |screen: &Screen| {
             let selected = standing.session.as_ref() == Some(&screen.session);
-            selected && standing.keeps(screen.period)
+            selected && standing.keeps(screen.of)
         };
         let refused = self.too_large.as_ref();
-        if refused.is_some_and(|refused| !standing.keeps(refused.period)) {
+        if refused.is_some_and(|refused| !standing.keeps(refused.of)) {
             self.too_large = None;
             self.due = true;
         }
@@ -527,13 +660,13 @@ impl<H> Viewer<H> {
         }
     }
 
-    /// The `show` of `restored`, a restoration of the session that
-    /// `stands` so in `period`: the screen is the web view's from now on.
-    fn shows(&mut self, standing: &Standing, period: Period, restored: Restored) -> Show {
+    /// The `show` of `restored`, a restoration `of` the session that
+    /// `stands` so: the screen is the web view's from now on.
+    fn shows(&mut self, standing: &Standing, of: Of, restored: Restored) -> Show {
         let session = standing.session.clone().unwrap_or_default();
         let (columns, rows) = restored.size;
         let before = self.screen.as_ref();
-        let since = before.and_then(|screen| screen.continued(restored.size));
+        let since = before.and_then(Screen::continued);
         // No run reaches the last number: none is ever used twice.
         self.numbered = self.numbered.saturating_add(1);
         let mut filter = Filter::default();
@@ -545,11 +678,13 @@ impl<H> Viewer<H> {
         self.too_large = None;
         self.screen = Some(Screen {
             session,
-            period,
+            of,
+            rested: false,
             size: restored.size,
             number: self.numbered,
             painted: false,
             course: Course::Followed,
+            resized: false,
             since,
             older_omitted: restored.older_omitted,
             filter,
@@ -561,38 +696,40 @@ impl<H> Viewer<H> {
         }
     }
 
-    /// The control period to make its `show` in, when one is due and can
-    /// be made as its session `stands`: this web monitor controls the
-    /// session, and the web view reported a size and is not behind. It is
+    /// What its `show` is to be of, when one is due and can be made as its
+    /// session `stands`: this web monitor controls the session, or it has
+    /// history, and the web view reported a size and is not behind. It is
     /// due no longer. One is due again for a session that was too large,
-    /// once it wrote something and was left alone for long enough.
-    fn owed(&mut self, standing: &Standing) -> Option<Period> {
+    /// once it wrote something and was left alone for long enough. History
+    /// that the web view has a good picture of is not made again.
+    fn owed(&mut self, standing: &Standing) -> Option<Of> {
         self.due |= self.too_large.as_mut().is_some_and(TooLarge::passed);
         let ready = self.due && !self.behind && self.report.size.is_some();
-        let period = standing.period.filter(|_| ready)?;
+        let of = standing.draws().filter(|_| ready)?;
         self.due = false;
-        Some(period)
+        Some(of).filter(|_| !self.reads_on())
     }
 
-    /// The `show` of what its session `restored` to in `period`, when
-    /// that is at the size it reported. A restoration at another size is
-    /// not shown: the one that brings the session to its size supersedes
-    /// it, and the `show` is due again then. A screen too large for a
-    /// `show` leaves it with no picture.
+    /// The `show` `of` its session as that `restored`, when that is at the
+    /// size it reported or is history, which is shown at the size it has. A
+    /// restoration of a live session at another size is not shown: the one
+    /// that brings the session to its size supersedes it, and the `show` is
+    /// due again then. A screen too large for a `show` leaves it with no
+    /// picture.
     fn restored(
         &mut self,
         standing: &Standing,
-        period: Period,
+        of: Of,
         restored: Result<Restored, Unrestored>,
     ) -> Option<Show> {
         match restored {
-            Ok(restored) if Some(restored.size) == self.report.size => {
-                Some(self.shows(standing, period, restored))
+            Ok(restored) if of.fits(restored.size, self.report.size) => {
+                Some(self.shows(standing, of, restored))
             }
             Ok(_) | Err(Unrestored::Nothing) => None,
             Err(Unrestored::TooLarge) => {
                 self.screen = None;
-                self.too_large = Some(TooLarge::new(period));
+                self.too_large = Some(TooLarge::new(of));
                 None
             }
         }
@@ -612,7 +749,7 @@ impl<H> Viewer<H> {
     /// The `selection` message for a session that `stands` so.
     fn selection(&self, standing: &Standing) -> String {
         let (view, message) = match (standing.view, &self.too_large) {
-            ("live", Some(_)) => ("too_large", Some(TOO_LARGE)),
+            ("live" | "history", Some(_)) => ("too_large", Some(TOO_LARGE)),
             (view, _) => (view, standing.message.as_deref()),
         };
         let older = self
@@ -636,8 +773,12 @@ impl<H> Viewer<H> {
 #[derive(Debug)]
 pub(super) struct Viewers<H> {
     /// The most bytes of one restoration.
-    budget: usize,
+    pub(super) budget: usize,
     pub(super) views: BTreeMap<Viewing, Viewer<H>>,
+    /// The pages whose web views are gone (`resuming`).
+    pub(super) gone: Gone<H>,
+    /// What they did in this turn with toasts about a session (`looking`).
+    pub(super) answered: Vec<Answered>,
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -646,25 +787,34 @@ impl<H: Copy + Eq> Viewers<H> {
         Self {
             budget,
             views: BTreeMap::new(),
+            gone: Gone::default(),
+            answered: Vec::new(),
         }
     }
 
-    /// One turn of the library's thread: does what the web views asked on
+    /// One turn of the library's thread: finds room for the web views that
+    /// are new (`reserving`), does what the web views asked on
     /// `exchange`, steps the monitor, and leaves there what each web view
     /// is told and draws. A web view that has no picture of its session
     /// any more lets go of it before anyone hears what the sessions said
     /// ([`Self::releases`]).
     pub(super) fn turn<S: Sessions<Holder = H>>(&mut self, sessions: &mut S, exchange: &Exchange) {
+        self.reserves(sessions, exchange);
+        self.answered.clear();
         for asked in exchange.asked() {
             self.asked(asked, sessions, exchange);
         }
+        self.announces(sessions, exchange);
+        self.gives_up(sessions);
         sessions.step(self);
+        self.come_back(sessions, exchange);
         let views = self
             .views
             .iter()
             .map(|(view, viewer)| (*view, viewer.holder));
         let views = views.collect::<Vec<_>>();
         for (view, holder) in &views {
+            self.goes(*view, *holder, sessions);
             self.honours(*view, *holder, sessions);
         }
         self.releases(sessions, exchange);
@@ -675,6 +825,8 @@ impl<H: Copy + Eq> Viewers<H> {
             self.settles(view, sessions, exchange);
         }
         self.saved(sessions, exchange);
+        self.tells_toasts(sessions, exchange);
+        self.came(exchange);
     }
 
     /// Each web view lets go of a screen that is no picture of how its
@@ -687,10 +839,12 @@ impl<H: Copy + Eq> Viewers<H> {
         for (view, viewer) in &mut self.views {
             let standing = sessions.standing(viewer.holder);
             viewer.selected.clone_from(&standing.session);
+            viewer.empty = standing.view == "empty";
             viewer.keeps(&standing);
             if viewer.screen.is_none() {
                 exchange.withdraw(*view);
             }
+            exchange.copies_of(*view, standing.copied());
         }
     }
 
@@ -733,38 +887,101 @@ impl<H: Copy + Eq> Viewers<H> {
     ) {
         match ask {
             Ask::Report(report) => self.reported(view, holder, report, sessions),
+            ask @ (Ask::Page(_) | Ask::Opens(_) | Ask::Returns(_)) => {
+                self.connects(view, ask, sessions, exchange);
+            }
             Ask::Request(request) => {
-                let answer = self.requested(view, holder, request, sessions);
+                let answer = self.requested(view, holder, request, sessions, exchange);
                 self.releases(sessions, exchange);
                 answer
                     .into_iter()
                     .for_each(|answer| exchange.answer(view, answer));
             }
-            Ask::Typed(typed) => self.typed(view, holder, typed, sessions),
-            Ask::Drew(drew) => self.drew(view, drew, sessions),
+            ask => self.drives(view, holder, ask, sessions, exchange),
+        }
+    }
+
+    /// The page of the web view `view` connected, and `ask` is what its
+    /// `hello` says of it: which page it is, or the session that it opens
+    /// on or comes back to.
+    fn connects<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        ask: Ask,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        if let Ask::Page(page) = ask {
+            self.is(view, page);
+        } else if let Ask::Opens(session) = ask {
+            self.opens(view, session);
+        } else if let Ask::Returns(session) = ask {
+            self.returns(view, session, sessions, exchange);
+        }
+    }
+
+    /// The web view `view`, the library's `holder`, did `ask` with the
+    /// screen it shows: its user typed there, it drew some of it, or a toast
+    /// is over it. Or its user tapped a notification, and it goes to that
+    /// notification's session.
+    fn drives<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        ask: Ask,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        if let Ask::Typed(typed) = ask {
+            self.typed(view, holder, typed, sessions);
+        } else if let Ask::Drew(drew) = ask {
+            self.drew(view, drew, sessions);
+        } else if let Ask::Taps(session) = ask {
+            // A choice that nobody waits for an answer to: a session
+            // that is not listed is not gone to.
+            drop(self.selected(view, holder, &session, sessions));
+            self.releases(sessions, exchange);
+        } else {
+            self.toasts(view, holder, ask, sessions);
         }
     }
 
     /// The web view `view`, the library's `holder`, made `request`, which
-    /// came to this. A save has no answer yet: the session's daemon gives
-    /// it later (`saving`).
+    /// came to this, if it has its answer already.
     fn requested<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
         holder: H,
         request: Request,
         sessions: &mut S,
+        exchange: &Exchange,
     ) -> Option<Answer> {
         let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
-            Request::TakeControl(session) => self.takes_control(view, holder, &session, sessions),
-            Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-            Request::Save(save) => {
-                sessions.save(holder, save, self);
-                return None;
+            Request::OfSelected(act, session) => {
+                self.acts(view, holder, act, &session, sessions, exchange)
             }
+            Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
+            Request::Listed(listed) => return self.listed(holder, listed, sessions),
         };
         Some(answer)
+    }
+
+    /// The user of the library's `holder` made the request `listed`. A save
+    /// has no answer yet: the session's daemon gives it later (`saving`).
+    fn listed<S: Sessions<Holder = H>>(
+        &self,
+        holder: H,
+        listed: Listed,
+        sessions: &mut S,
+    ) -> Option<Answer> {
+        match listed {
+            Listed::Delete(delete) => Some(sessions.delete(holder, delete, self)),
+            Listed::Save(save) => {
+                sessions.save(holder, save, self);
+                None
+            }
+        }
     }
 
     /// The acknowledgements of the web view `view` came to `drew`.
@@ -812,7 +1029,7 @@ impl<H: Copy + Eq> Viewers<H> {
         let answer = sessions.select(holder, session, self);
         if answer.is_ok() {
             let chosen = self.views.get_mut(&view);
-            chosen.into_iter().for_each(Viewer::chose);
+            chosen.into_iter().for_each(|viewer| viewer.chose(session));
             self.outranks(view, session);
             // How the choice stands is judged now: once it needs nothing
             // more it is over, whatever becomes of the session later in
@@ -824,13 +1041,14 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// The user of `view` chose `session`, or asked for control of it.
     /// That is the last word on who shows it: the choice of any other web
-    /// view that still waited to take that session is over, so no web
-    /// view takes a session back by a choice made before another's.
+    /// view that still waited to take that session is over, and so is the
+    /// opening of a page that was still to go to it. So no web view takes a
+    /// session back by a choice made before another's.
     pub(super) fn outranks(&mut self, view: Viewing, session: &str) {
         let others = self.views.iter_mut().filter(|(other, _)| **other != view);
         for (_, viewer) in others {
-            let waits = viewer.selected.as_deref() == Some(session);
-            viewer.choosing = viewer.choosing && !waits;
+            viewer.choosing.take_if(|chosen| chosen == session);
+            viewer.opening.take_if(|opening| opening == session);
         }
     }
 
@@ -878,7 +1096,9 @@ impl<H: Copy + Eq> Viewers<H> {
     }
 
     /// The web view `view`, the library's `holder`, reports `report`. A
-    /// changed size is the session's from now on.
+    /// changed size is the session's from now on. When the session is seen
+    /// by it and was not before, the library hears that at once: what a
+    /// panel pastes as it closes comes right after it (#1398).
     fn reported<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -886,8 +1106,15 @@ impl<H: Copy + Eq> Viewers<H> {
         report: Report,
         sessions: &mut S,
     ) {
+        let hidden = self.change(view, |viewer| !viewer.seen());
         if self.change(view, |viewer| viewer.reports(report)) {
             sessions.resize(holder, self);
+        }
+        if !report.visible {
+            sessions.toasted(holder, How::Blocked, self);
+        }
+        if hidden && self.change(view, |viewer| viewer.seen()) {
+            sessions.seen(self);
         }
     }
 
@@ -943,15 +1170,17 @@ impl<H: Copy + Eq> Viewers<H> {
         let Some(viewer) = self.views.get_mut(&view) else {
             return;
         };
-        if let Some(period) = viewer.owed(&standing) {
+        if let Some(of) = viewer.owed(&standing) {
             let restored = sessions.restoration(holder, budget);
-            let show = viewer.restored(&standing, period, restored);
+            let show = viewer.restored(&standing, of, restored);
             show.into_iter().for_each(|show| exchange.show(view, show));
         }
-        let selection = viewer.tells(&standing);
-        selection
-            .into_iter()
-            .for_each(|selection| exchange.select(view, selection));
+        viewer.rests(view, exchange);
+        if let Some(selection) = viewer.tells(&standing) {
+            exchange.select(view, selection);
+            // What can run rests on the session and how it stands alone.
+            exchange.avails(view, sessions.availability(holder));
+        }
     }
 }
 
@@ -964,7 +1193,7 @@ pub(super) mod tests {
     // `show`, `selection` and Terminal bytes, and the owner's decision on
     // #1339 that keys typed over a change of size are kept.
     use super::*;
-    use crate::showing::{Line, Said, tests::VIEWED};
+    use crate::showing::{Line, NO_TOAST, Said, tests::VIEWED};
     use serde_json::json;
 
     pub(in crate::library) const SESSION: &str = "0b7c";
@@ -976,6 +1205,10 @@ pub(super) mod tests {
     /// The monitor library, as a test plays it.
     #[derive(Default)]
     pub(in crate::library) struct Played {
+        /// What is reserved for the web views, and the most that may be.
+        /// None is no bound.
+        pub(in crate::library) reserved: usize,
+        pub(in crate::library) most: Option<usize>,
         pub(in crate::library) joined: u32,
         /// Everything that was asked of it, in order.
         pub(in crate::library) log: Vec<String>,
@@ -985,8 +1218,14 @@ pub(super) mod tests {
         /// What the next `select` is refused with.
         pub(in crate::library) refuses: Option<Code>,
         /// How the web views presented their sessions each time the library
-        /// was told that one of them drew its picture whole.
+        /// was told that one of them shows its session now.
         pub(in crate::library) seen: Vec<String>,
+        /// The holders whose sessions were seen when the library last heard
+        /// how they are presented: only those take a paste, as in the
+        /// library, and only while they are seen still.
+        framed: Vec<u32>,
+        /// How the web views presented their sessions in the last step.
+        pub(in crate::library) stepped: String,
         /// How holders stand from each next choice or take on, in turn:
         /// the sessions that pass between web views by it.
         pub(in crate::library) passes: std::collections::VecDeque<Vec<(u32, Standing)>>,
@@ -994,11 +1233,28 @@ pub(super) mod tests {
         pub(in crate::library) steps: Vec<(u32, Standing)>,
         /// What the library answers next to saves, each with its holder.
         pub(in crate::library) saved: Vec<(u32, Answer)>,
+        /// Whether the monitor still looks for its sessions: it is not
+        /// known yet where a page can go.
+        pub(in crate::library) looks: bool,
+        /// The number of the toast that is for each holder.
+        pub(in crate::library) toasts: BTreeMap<u32, u64>,
+        /// What the web monitor's clock reads.
+        pub(in crate::library) now: Duration,
+        /// That toast itself, for every holder that has one.
+        pub(in crate::library) said: Option<Toast>,
+        /// The snapshot that any holder is given. None is refused for want
+        /// of room.
+        pub(in crate::library) snapshot: Option<Snapshot>,
     }
 
     impl Played {
         pub(in crate::library) fn asked(&mut self) -> Vec<String> {
             std::mem::take(&mut self.log)
+        }
+
+        fn frames(&mut self, views: &Viewers<u32>) {
+            let seen = views.views.values().filter(|viewer| viewer.seen());
+            self.framed = seen.map(|viewer| viewer.holder).collect();
         }
 
         /// The sessions pass as the test said they do by this choice.
@@ -1022,6 +1278,17 @@ pub(super) mod tests {
 
     impl Sessions for Played {
         type Holder = u32;
+
+        fn reserve(&mut self, bytes: usize) -> Result<(), usize> {
+            let most = self.most.unwrap_or(usize::MAX).max(self.reserved);
+            match bytes.saturating_sub(most) {
+                0 => {
+                    self.reserved = bytes;
+                    Ok(())
+                }
+                _ => Err(bytes - self.most.unwrap_or_default()),
+            }
+        }
 
         fn join(&mut self) -> u32 {
             self.joined += 1;
@@ -1049,9 +1316,34 @@ pub(super) mod tests {
             }
         }
 
+        fn reopen(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> bool {
+            self.log.push(format!("reopen {holder} {session}"));
+            if !self.looks {
+                self.passed();
+            }
+            !self.looks
+        }
+
+        fn rejoin(&mut self, holder: u32) {
+            self.log.push(format!("rejoin {holder}"));
+        }
+
+        fn come_back(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> bool {
+            self.log.push(format!("come back {holder} {session}"));
+            if !self.looks {
+                self.passed();
+            }
+            !self.looks
+        }
+
         fn take(&mut self, holder: u32, _: &Viewers<u32>) {
             self.log.push(format!("take {holder}"));
             self.passed();
+        }
+
+        fn acknowledge(&mut self, holder: u32, views: &Viewers<u32>) {
+            let answered = answered(views, holder);
+            self.log.push(format!("acknowledge {holder}: {answered}"));
         }
 
         fn resize(&mut self, holder: u32, views: &Viewers<u32>) {
@@ -1066,10 +1358,14 @@ pub(super) mod tests {
                 .push(format!("{kind:?} {holder} {bytes}: {answered}"));
         }
 
-        fn paste(&mut self, holder: u32, bytes: Vec<u8>, _: &Viewers<u32>) -> Answer {
+        fn paste(&mut self, holder: u32, bytes: Vec<u8>, views: &Viewers<u32>) -> Answer {
             let bytes = String::from_utf8(bytes).unwrap();
             self.log.push(format!("paste {holder} {bytes}"));
-            match self.refuses.take() {
+            let mut viewers = views.views.values();
+            let seen = viewers.any(|viewer| viewer.holder == holder && viewer.seen());
+            let takes = seen && self.framed.contains(&holder);
+            let refuses = (!takes).then_some(Code::Unavailable);
+            match self.refuses.take().or(refuses) {
                 Some(code) => Err(Refusal { code, text: None }),
                 None => Ok(()),
             }
@@ -1079,25 +1375,80 @@ pub(super) mod tests {
             self.log.push(format!("save {holder} {}", save.session));
         }
 
+        fn delete(&mut self, holder: u32, delete: Delete, _: &Viewers<u32>) -> Answer {
+            let Delete { session, offer } = delete;
+            self.log
+                .push(format!("delete {holder} {session} {offer:?}"));
+            Ok(())
+        }
+
         fn saved(&mut self) -> Vec<(u32, Answer)> {
             std::mem::take(&mut self.saved)
         }
 
-        fn step(&mut self, _: &Viewers<u32>) {
+        fn step(&mut self, views: &Viewers<u32>) {
+            let presented: Vec<_> = views.views.values().map(Viewer::presence).collect();
+            self.stepped = format!("{presented:?}");
+            self.frames(views);
             self.stands.extend(std::mem::take(&mut self.steps));
         }
 
         fn seen(&mut self, views: &Viewers<u32>) {
             let seen: Vec<_> = views.views.values().map(Viewer::presence).collect();
             self.seen.push(format!("{seen:?}"));
+            self.frames(views);
         }
 
         fn heard(&mut self) -> Vec<Heard> {
             std::mem::take(&mut self.heard)
         }
 
+        fn availability(&self, holder: u32) -> String {
+            let stands = self.stands.get(&holder);
+            format!("{holder} {}", stands.map_or("none", |stands| stands.view))
+        }
+
         fn standing(&self, holder: u32) -> Standing {
             self.stands.get(&holder).cloned().unwrap_or_default()
+        }
+
+        fn now(&self) -> Duration {
+            self.now
+        }
+
+        fn toast(&mut self, holder: u32) -> Option<u64> {
+            self.toasts.get(&holder).copied()
+        }
+
+        fn toast_said(&self, holder: u32) -> Option<Toast> {
+            self.said
+                .clone()
+                .filter(|_| self.toasts.contains_key(&holder))
+        }
+
+        fn toast_message(&self, holder: u32) -> String {
+            let toast = self.toasts.get(&holder);
+            toast.map_or(NO_TOAST.to_owned(), |toast| format!("toast {toast}"))
+        }
+
+        fn toasted(&mut self, holder: u32, how: How, _: &Viewers<u32>) {
+            self.log.push(format!("{how:?} {holder}"));
+        }
+
+        fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {
+            self.log.push(format!("notice {holder} {text}"));
+        }
+
+        fn announce(&mut self, holders: &[u32], text: String, _: &Viewers<u32>) {
+            self.log.push(format!("announce {holders:?} {text}"));
+        }
+
+        fn snapshot(&self, _: u32, limit: usize) -> Result<Snapshot, Refusal> {
+            assert_eq!(limit, BUDGET);
+            self.snapshot.clone().ok_or(Refusal {
+                code: Code::NoRoom,
+                text: None,
+            })
         }
 
         fn restoration(&mut self, holder: u32, budget: usize) -> Result<Restored, Unrestored> {
@@ -1169,7 +1520,7 @@ pub(super) mod tests {
             shown.turn();
             assert_eq!(
                 shown.played.asked(),
-                ["join 1", "resize 1: Covered true Some((80, 24))"]
+                ["join 1", "resize 1: Undrawn true Some((80, 24))"]
             );
             shown
         }
@@ -1363,20 +1714,20 @@ pub(super) mod tests {
     }
 
     /// Until a web view has drawn its restoration whole, its session is
-    /// covered for the library, and nothing it sends reaches the session.
+    /// undrawn for the library, and nothing it sends reaches the session.
     /// After that its report is what the library is answered, and input for
     /// the `show` it drew is handed on. Input for any other number is dropped.
     #[test]
     fn wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole() {
         let mut shown = Shown::selected();
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "early"), pointer(1, "early")]), [""; 0]);
         // A `show` it was never sent is none it drew.
         assert_eq!(
             shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "a"), keys(2, "a")]),
             [""; 0]
         );
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.played.seen, [""; 0], "nothing became whole");
         let asked = shown.asks([Ask::Drew(Drew::Whole(1)), keys(1, "ls"), pointer(1, "M")]);
         let answered = "Viewed true Some((80, 24))";
@@ -1530,6 +1881,69 @@ pub(super) mod tests {
         assert_eq!(shown.line.answer(), unavailable(), "it is behind");
     }
 
+    /// The paste of `text` into [`SESSION`], made on the `show` 1.
+    fn pasted() -> Ask {
+        Ask::Request(Request::Paste(Pasted {
+            session: SESSION.to_owned(),
+            restoration: 1,
+            bytes: b"text".to_vec(),
+        }))
+    }
+
+    fn presented(presence: Presence) -> Ask {
+        Ask::Report(Report { presence, ..VIEWED })
+    }
+
+    /// WUI-11 (#1398): what a panel inserts as it closes comes right after
+    /// the report that nothing covers the session any more. The library
+    /// hears of that report first, so it takes the paste, and a key.
+    #[test]
+    fn wui_11_a_paste_right_after_a_panel_closed_is_taken() {
+        for uncovered in [Presence::Viewed, Presence::Glanced] {
+            let mut shown = Shown::painted();
+            shown.asks([presented(Presence::Covered)]);
+            assert_eq!(shown.played.seen, [""; 0], "it is covered");
+            assert_eq!(
+                shown.asks([presented(uncovered), pasted(), keys(1, "k")]),
+                [
+                    "paste 1 text".to_owned(),
+                    format!("Keys 1 k: {uncovered:?} true Some((80, 24))")
+                ]
+            );
+            assert_eq!(shown.line.answer(), Some(Ok(())));
+            assert_eq!(shown.played.seen, [format!("[{uncovered:?}]")]);
+        }
+    }
+
+    /// A paste right after a report that covers the session, or while it
+    /// stays covered, is refused.
+    #[test]
+    fn wui_11_a_paste_into_a_session_that_is_covered_is_refused() {
+        let mut shown = Shown::painted();
+        for _ in 0..2 {
+            shown.asks([presented(Presence::Covered), pasted()]);
+            let (code, text) = (Code::Unavailable, None);
+            assert_eq!(shown.line.answer(), Some(Err(Refusal { code, text })));
+        }
+        assert_eq!(shown.played.seen, [""; 0]);
+    }
+
+    /// The library is told only of a session that comes to be seen by the
+    /// report: not of one that was seen before it, nor of one whose picture
+    /// is not whole.
+    #[test]
+    fn wui_11_a_report_that_uncovers_nothing_does_not_say_that_a_session_is_seen() {
+        let mut shown = Shown::painted();
+        shown.asks([presented(Presence::Viewed)]);
+        shown.asks([presented(Presence::Glanced)]);
+        shown.asks([presented(Presence::Viewed)]);
+        assert_eq!(shown.played.seen, [""; 0], "it was seen before");
+        let mut shown = Shown::selected();
+        shown.asks([presented(Presence::Covered)]);
+        shown.asks([presented(Presence::Viewed)]);
+        assert_eq!(shown.played.seen, [""; 0], "it has no whole picture");
+    }
+
     /// A web view that covers its session reports so over a change of size
     /// too: what it is seen as is never more than it reported.
     #[test]
@@ -1547,6 +1961,28 @@ pub(super) mod tests {
         assert_eq!(shown.presence(), Presence::Covered);
     }
 
+    /// WSEL-07 (H12, #1137): a session chosen in a panel is not covered by
+    /// that panel from the choice on, so what the choice acknowledges waits
+    /// for the picture. A panel that covers the session after the choice
+    /// covers it, drawn or not.
+    #[test]
+    fn wsel_07_a_choice_made_in_a_panel_is_not_covered_by_it() {
+        let covered = Report {
+            presence: Presence::Covered,
+            ..VIEWED
+        };
+        let mut shown = Shown::painted();
+        shown.asks([Ask::Report(covered)]);
+        assert_eq!(shown.presence(), Presence::Covered);
+        shown.played.stands.insert(1, controlled(OTHER, (1, 1)));
+        shown.asks([Ask::Request(Request::Select(OTHER.to_owned()))]);
+        assert_eq!(shown.presence(), Presence::Undrawn);
+        shown.asks([Ask::Report(covered)]);
+        assert_eq!(shown.presence(), Presence::Covered, "it covers it again");
+        shown.asks([Ask::Report(VIEWED)]);
+        assert_eq!(shown.presence(), Presence::Undrawn, "it has no picture");
+    }
+
     /// Keys count from a picture that was drawn whole. Over a change of size
     /// that began before the first picture was drawn, nothing is kept.
     #[test]
@@ -1556,7 +1992,7 @@ pub(super) mod tests {
         shown.stands(SESSION, (1, 1), (100, 30), "resized");
         shown.superseded(SESSION);
         assert_eq!(shown.said()[0], show(2, SESSION, (100, 30)));
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(
             shown.asks([keys(1, "a"), keys(2, "b"), pointer(2, "M")]),
             [""; 0]
@@ -1566,6 +2002,40 @@ pub(super) mod tests {
             [""; 0]
         );
         assert_eq!(shown.asks([keys(2, "b")]).len(), 1);
+    }
+
+    /// WTERM-09: a web view that had too little room for its session, and has
+    /// the room of before again, continues its picture as over any change of
+    /// size. Keys typed there from then on reach the session, on the
+    /// picture of before and on the new one until it is drawn, and a mouse
+    /// report made meanwhile does not.
+    #[test]
+    fn wterm_09_keys_typed_once_there_is_room_again_are_kept() {
+        let mut shown = Shown::painted();
+        let none = Report {
+            size: None,
+            presence: Presence::Covered,
+            ..VIEWED
+        };
+        assert_eq!(shown.asks([Ask::Report(none)]).len(), 1);
+        assert_eq!(shown.presence(), Presence::Covered);
+        shown.resizes(SIZE);
+        assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
+        assert_eq!(shown.presence(), Presence::Glanced);
+        let asked = shown.asks([keys(1, "a"), keys(2, "b"), pointer(1, "M"), pointer(2, "M")]);
+        let answered = "Glanced true Some((80, 24))";
+        assert_eq!(
+            asked,
+            [
+                format!("Keys 1 a: {answered}"),
+                format!("Keys 1 b: {answered}")
+            ]
+        );
+        // What follows at the same size with no change of it begins anew.
+        shown.superseded(SESSION);
+        assert_eq!(shown.said()[0], show(3, SESSION, SIZE));
+        assert_eq!(shown.presence(), Presence::Undrawn);
+        assert_eq!(shown.asks([keys(1, "old"), keys(2, "old")]), [""; 0]);
     }
 
     /// What begins anew: a `show` of another session, of the same session in
@@ -1584,7 +2054,7 @@ pub(super) mod tests {
                     shown.asks([Ask::Request(Request::Select(OTHER.to_owned()))]),
                     ["select 1 0b7d"]
                 );
-                assert_eq!(shown.presence(), Presence::Covered, "from the choice on");
+                assert_eq!(shown.presence(), Presence::Undrawn, "from the choice on");
                 assert_eq!(shown.asks([keys(1, "old")]), [""; 0]);
                 shown.stands(OTHER, (1, 1), (100, 30), "other");
                 shown.resizes((100, 30));
@@ -1606,7 +2076,7 @@ pub(super) mod tests {
             shown.played.asked();
             let said = shown.said();
             assert_eq!(said[0], show(2, session, (100, 30)), "{why}");
-            assert_eq!(shown.presence(), Presence::Covered, "{why}");
+            assert_eq!(shown.presence(), Presence::Undrawn, "{why}");
             assert_eq!(
                 shown.asks([keys(1, "old"), pointer(1, "M"), keys(2, "early")]),
                 [""; 0]
@@ -1625,7 +2095,7 @@ pub(super) mod tests {
             shown.superseded(SESSION);
             shown.draws_again();
             assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
-            assert_eq!(shown.presence(), Presence::Covered);
+            assert_eq!(shown.presence(), Presence::Undrawn);
             assert_eq!(shown.asks([keys(1, "old"), keys(2, "early")]), [""; 0]);
         }
     }
@@ -1701,7 +2171,7 @@ pub(super) mod tests {
     fn wlim_07_keys_while_behind_are_for_the_session_that_was_seen() {
         let mut shown = Shown::selected();
         shown.falls_behind();
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "x")]), [""; 0], "never drawn whole");
         shown.draws_again();
         assert_eq!(shown.asks([keys(1, "x"), keys(2, "x")]), [""; 0]);
@@ -1716,7 +2186,7 @@ pub(super) mod tests {
         shown.falls_behind();
         shown.stands(SESSION, (1, 2), SIZE, "taken again");
         shown.turn();
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "x")]), [""; 0], "another period");
         shown.draws_again();
         assert_eq!(shown.asks([keys(1, "x"), keys(2, "x")]), [""; 0]);
@@ -1732,7 +2202,7 @@ pub(super) mod tests {
         (taken.view, taken.control, taken.period) = ("placeholder", Some("not_controlling"), None);
         shown.played.stands.insert(1, taken);
         assert_eq!(shown.asks([]), [""; 0]);
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         assert_eq!(shown.asks([keys(1, "a"), pointer(1, "M")]), [""; 0]);
         assert_eq!(selection(&shown.line)["view"], "placeholder");
         shown.stands(SESSION, (1, 1), SIZE, "back");
@@ -1856,10 +2326,10 @@ pub(super) mod tests {
                 json!("Cannot connect"),
             ),
             (
-                stands("history", Some("history"), None),
-                "history",
-                json!("history"),
-                json!(null),
+                stands("placeholder", Some("not_controlling"), Some("Not here")),
+                "placeholder",
+                json!("not_controlling"),
+                json!("Not here"),
             ),
         ] {
             shown.played.stands.insert(1, standing);
@@ -1946,11 +2416,11 @@ pub(super) mod tests {
         let mut shown = Shown::painted();
         shown.played.restores.insert(1, Err(Unrestored::TooLarge));
         shown.superseded(SESSION);
-        let mut ended = controlled(SESSION, (1, 1));
-        (ended.view, ended.period) = ("history", None);
-        shown.played.stands.insert(1, ended);
+        let mut elsewhere = controlled(SESSION, (1, 1));
+        (elsewhere.view, elsewhere.period) = ("placeholder", None);
+        shown.played.stands.insert(1, elsewhere);
         shown.turn();
-        assert_eq!(selection(&shown.line)["view"], "history");
+        assert_eq!(selection(&shown.line)["view"], "placeholder");
         assert_eq!(selection(&shown.line)["message"], json!(null));
     }
 
@@ -2138,7 +2608,7 @@ pub(super) mod tests {
         shown.turn();
         assert_eq!(
             shown.played.asked(),
-            ["join 2", "resize 2: Covered true Some((80, 24))"]
+            ["join 2", "resize 2: Undrawn true Some((80, 24))"]
         );
         second.ask(Ask::Request(Request::Select(OTHER.to_owned())));
         shown.played.stands.insert(2, controlled(OTHER, (5, 1)));

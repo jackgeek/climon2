@@ -136,7 +136,7 @@ export function isTaken({ isComposing, keyCode }: Pick<Key, "isComposing" | "key
 }
 
 /** Whether `key` is Ctrl+V, by which every browser pastes that is not on a Mac. */
-function pastes({ keyCode, ctrlKey, altKey, metaKey, shiftKey }: Key): boolean {
+export function pastes({ keyCode, ctrlKey, altKey, metaKey, shiftKey }: Key): boolean {
   return keyCode === V && ctrlKey && !(altKey || metaKey || shiftKey);
 }
 

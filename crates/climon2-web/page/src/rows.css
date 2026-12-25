@@ -8,9 +8,10 @@
   white-space: nowrap;
 }
 
-/* A status is a pill of text, in the colours that colours.ts gives it. It is
-   shown whole for as long as the name beside it has a letter or two left. */
-#view li .status {
+/* A status is a pill of text, in the colours that colours.ts gives it. In a
+   row it is shown whole for as long as the name beside it has a letter or two
+   left. */
+#view .status {
   box-sizing: border-box;
   min-width: 0;
   padding: 0 8px;
@@ -54,7 +55,12 @@
   font-size: 12px;
 }
 
-.compact .title {
+.compact .error {
+  color: #d58b91;
+  font-size: 12px;
+}
+
+.compact :is(.title, .error) {
   flex: 1;
   min-width: 0;
 }
@@ -92,7 +98,7 @@
   background: #1d4f86;
 }
 
-.compact button:is(:focus, [aria-selected="true"]) :is(.title, .machine) {
+.compact button:is(:focus, [aria-selected="true"]) :is(.title, .machine, .error) {
   color: inherit;
 }
 
@@ -133,8 +139,11 @@
 }
 
 /* A machine is a chip, which no text of a session looks like. */
-#list-rows:not(.compact) .machine:not(:empty) {
-  justify-self: start;
+#list-rows:not(.compact) .machine:not(:empty),
+#links-names .machine,
+.status-items .machine:not(:empty),
+#delete-machine,
+#toast-machine {
   max-width: 160px;
   padding: 0 7px;
   border-radius: 0.25rem;
@@ -143,6 +152,7 @@
   font: 600 11px/18px system-ui, sans-serif;
 }
 
+#list-rows:not(.compact) .machine,
 #list-rows:not(.compact) .status {
   justify-self: start;
 }

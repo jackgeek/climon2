@@ -15,8 +15,9 @@ side of [adding a passkey](#adding-a-passkey), and removing one
 ([`passkey_revoke`](passkey-revoke.md)). With
 [#1362](https://github.com/jackgeek/climon2/issues/1362): the web monitor's
 side of [pairing with a passkey](#pairing-with-a-passkey), and the limit of
-32 paired browsers. The page's side of passkeys is not implemented
-([#1363](https://github.com/jackgeek/climon2/issues/1363)).**
+32 paired browsers. With
+[#1363](https://github.com/jackgeek/climon2/issues/1363): the page's side of
+both.**
 How a browser proves its credential on every connection, and the two ways it
 gets one. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -216,6 +217,24 @@ The web monitor also requires that the passkey is still listed, that the user
 was verified, and that the address and relying party are the ones the request
 came to. The passkey must have been added at that address.
 [`POST /passkey`](post-passkey.md) lists every check.
+
+### A passkey and its address
+
+A device makes a passkey for one
+[relying party](../TERMS.md#passkey-structures), which is the host name of
+the address the page was loaded from, and a browser offers it to a page at
+that host name alone. The web monitor is stricter: it accepts a passkey only
+at the address it was added at, port included.
+
+| A passkey added at | pairs a browser at | and not at |
+|---|---|---|
+| `http://localhost:7280` | `http://localhost:7280` | any public address, or `localhost` on another port |
+| a public address | that public address | `localhost`, or any other public address |
+
+So each address needs a passkey of its own. At another address the device
+offers none of this web monitor's, or offers one that is answered `refused`
+as every other refusal is. When a public address changes, the passkeys
+added at the old one pair nobody, and stay listed until they are removed.
 
 ## The limit of paired browsers
 

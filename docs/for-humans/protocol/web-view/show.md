@@ -6,8 +6,9 @@ The web monitor tells a web view to draw a session from the start. See the
 
 **Status: implemented
 ([#1339](https://github.com/jackgeek/climon2/issues/1339)) for a session that
-the web monitor controls and whose command still runs. A `show` of retained
-history is not implemented yet.**
+the web monitor controls, and
+([#1372](https://github.com/jackgeek/climon2/issues/1372)) for the history of
+one that ended or is not connected.**
 
 ## The web monitor sends
 
@@ -38,9 +39,15 @@ draws the bytes.
 
 - The web view discards everything it drew, takes exactly `columns` by
   `rows`, and draws the binary messages that follow.
-- `columns` and `rows` are the size in the web view's latest
-  [`report`](report.md). The web monitor sends no `show` at another size, and
-  none to a web view that reported no size.
+- For a live session `columns` and `rows` are the size in the web view's
+  latest [`report`](report.md), and the web monitor sends no `show` at
+  another size. For [history](selection.md) they are the size that the history
+  has, which may be larger or smaller than the web view: the user pans what
+  does not fit. A web view that reported no size is sent no `show`.
+- A web view that reads history and reports another size is sent no new
+  `show`. Nothing of the history changes with its size.
+- After a history come terminal bytes that turn off mouse reports and hide the
+  cursor, so that the user can select text in it.
 - The web monitor sends a `show` when the user selects a session
   ([`session_select`](session-select.md)), when the web view reports another
   size, when the web monitor gains control of the selected session again, and
@@ -57,8 +64,8 @@ draws the bytes.
 - A `show` follows every state message that is due: the
   [`selection`](selection.md) that names the session comes before the `show`
   of that session.
-- A `show` proves that the web monitor controlled the session when it made
-  the restoration. It does not prove that it still does: a
+- A `show` of a live session proves that the web monitor controlled it when it
+  made the restoration. It does not prove that it still does: a
   [`selection`](selection.md) says when that changes.
 - Nothing is sent for a session whose screen alone is larger than
   `web.limits.show_bytes`. The `selection` then has the `view` `too_large`.

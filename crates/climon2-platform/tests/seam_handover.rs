@@ -112,6 +112,43 @@ fn a_hand_over_passed_is_taken_back_as_the_same_listeners_and_lock() {
     assert!(!busy(&lock_path), "the hand-over taken let the lock go");
 }
 
+/// A program whose listeners are plain sockets, as the web monitor's two on
+/// loopback are, hands them over the same way: they are taken back in
+/// order, each still bound where it was, with an accept that never waits,
+/// and the lock is held throughout.
+#[test]
+fn plain_sockets_are_handed_over_as_listeners_are() {
+    let folder = tempfile::tempdir().unwrap();
+    let (lock_path, lock) = held(folder.path());
+    let sockets: Vec<_> = ["127.0.0.1:0", "127.0.0.1:0"]
+        .iter()
+        .map(|address| std::net::TcpListener::bind(address).unwrap())
+        .collect();
+    let addresses: Vec<_> = sockets
+        .iter()
+        .map(|socket| socket.local_addr().unwrap())
+        .collect();
+    let mut command = Command::new("climon2-no-such-program");
+    Handover::of_sockets(sockets, lock)
+        .pass(&mut command)
+        .unwrap();
+
+    let taken = Handover::take(&named(&command), &lock_path).unwrap();
+    let (sockets, lock) = taken.into_sockets();
+    let taken_addresses: Vec<_> = sockets
+        .iter()
+        .map(|socket| socket.local_addr().unwrap())
+        .collect();
+    assert_eq!(taken_addresses, addresses);
+    for socket in &sockets {
+        let nobody = socket.accept().unwrap_err();
+        assert_eq!(nobody.kind(), io::ErrorKind::WouldBlock, "it never waits");
+    }
+    assert!(busy(&lock_path), "the home is still locked");
+    drop((sockets, lock));
+    assert!(!busy(&lock_path));
+}
+
 /// A value that names no listener and lock, on any platform, is refused as
 /// invalid input, and the error names the variable.
 #[test]
