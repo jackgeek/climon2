@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { Credential } from "../src/credential";
 import { ASK_EVERY, type Browser, Pairing } from "../src/pairing";
+import { base64url } from "../src/bytes";
 import { BASE_POINT, BASE_POINT_TEXT, DOUBLED, known, settled } from "./keys";
 
-type Answer = { result?: unknown } | null | Error;
+type Answer = { result?: unknown; challenge?: unknown } | null | Error;
+
+/** What a device returned of a passkey that was used, as the page sends it on. */
+const USED = { credential: "AQI", client_data: "e30", authenticator_data: "-_8A", signature: "MAA" };
 
 /** A browser whose web monitor answers as the test says, in order. */
 class Fake implements Browser {
@@ -13,6 +17,8 @@ class Fake implements Browser {
   readonly answers: Answer[] = [];
   /** Whether it can keep a key. */
   keeps = true;
+  /** What its device gives for each challenge, in order: nothing when no passkey was used, an error when the browser refused. */
+  readonly devices: (typeof USED | undefined | Error)[] = [];
   /** Every request, what was shown and what was kept, in order. */
   readonly noted: unknown[] = [];
   private waits: () => void = () => {};
@@ -50,6 +56,15 @@ class Fake implements Browser {
       throw answer;
     }
     return answer;
+  }
+
+  async use(challenge: string) {
+    this.note("use", challenge);
+    const given = this.devices.shift();
+    if (given instanceof Error) {
+      throw given;
+    }
+    return given;
   }
 
   show(state: { at: string }) {
@@ -277,4 +292,148 @@ test("WSIGN-08: a browser that waits says where its approval is waited for, as t
     await shown;
     expect(browser.since().at(-1)).toEqual(["show", { at: "waiting", check: "249 807", by }]);
   }
+});
+
+const CHALLENGE = { result: "challenge", challenge: "AAAAAAACmBC0" };
+const ASKING = ["show", { at: "asking" }];
+const CHALLENGED = ["post", "/passkey/challenge", KEY];
+const RETURNED = ["post", "/passkey", { key: BASE_POINT_TEXT, name: "Safari, iPhone", ...USED }];
+
+/** A browser whose user pairs with a passkey, which the web monitor answers with `result`. */
+async function used(result: unknown) {
+  const browser = new Fake();
+  const pairing = new Pairing(browser);
+  browser.answers.push(CHALLENGE, { result });
+  browser.devices.push(USED);
+  await pairing.passkey();
+  return { browser, pairing };
+}
+
+test("a passkey pairs the browser's new key with no code and no check number, and the key is kept", async () => {
+  const { browser, pairing } = await used("paired");
+  const key = known(BASE_POINT);
+  expect(browser.since()).toEqual([
+    ASKING,
+    ["make"],
+    CHALLENGED,
+    ["use", "AAAAAAACmBC0"],
+    RETURNED,
+    ["keep", key],
+    ["paired", key],
+  ]);
+  // A paired browser asks nothing more, and enters nothing.
+  await after(10 * ASK_EVERY);
+  await pairing.enter("7KQ2MZ4T");
+  await pairing.passkey();
+  expect(browser.since()).toEqual([]);
+});
+
+test("a passkey that the web monitor does not take, or has no room for, pairs nobody, and its key goes", async () => {
+  for (const [result, said] of [
+    ["refused", "unaccepted"],
+    ["full", "full"],
+    [undefined, "unaccepted"],
+  ]) {
+    const { browser, pairing } = await used(result);
+    expect(browser.since().slice(4)).toEqual([RETURNED, entering(said as string)]);
+    // The next try has a key of its own.
+    browser.answers.push(CHALLENGE);
+    browser.devices.push(undefined);
+    await pairing.passkey();
+    const again = { key: base64url(DOUBLED) };
+    expect(browser.since().slice(1, 3)).toEqual([["make"], ["post", "/passkey/challenge", again]]);
+  }
+});
+
+test("a device that gives no passkey, or a browser that refuses to ask, pairs nobody and sends nothing more", async () => {
+  for (const given of [undefined, new Error("NotAllowedError")]) {
+    const browser = new Fake();
+    const pairing = new Pairing(browser);
+    browser.answers.push(CHALLENGE);
+    browser.devices.push(given);
+    await pairing.passkey();
+    expect(browser.since()).toEqual([ASKING, ["make"], CHALLENGED, ["use", "AAAAAAACmBC0"], entering("unused")]);
+    // A code can be entered again.
+    browser.answers.push(WAITING);
+    const shown = browser.waiting();
+    await pairing.enter("7KQ2MZ4T");
+    await shown;
+    expect(browser.since().slice(0, 2)).toEqual([["show", { at: "sending" }], ["make"]]);
+  }
+});
+
+test("a web monitor that gives no challenge has no device asked", async () => {
+  const answers: Answer[] = [{ result: "refused" }, { result: "challenge" }, { result: "challenge", challenge: 7 }, {}];
+  for (const answer of answers) {
+    const browser = new Fake();
+    browser.answers.push(answer);
+    await new Pairing(browser).passkey();
+    expect(browser.since()).toEqual([ASKING, ["make"], CHALLENGED, entering("failed")]);
+  }
+});
+
+test("a request that gets no answer keeps the key for the next try with a passkey", async () => {
+  const browser = new Fake();
+  const pairing = new Pairing(browser);
+  browser.answers.push(new Error("offline"));
+  await pairing.passkey();
+  expect(browser.since()).toEqual([ASKING, ["make"], CHALLENGED, entering("failed")]);
+  // The answer to the passkey itself is lost: it may have paired the key.
+  browser.answers.push(CHALLENGE, new Error("offline"), CHALLENGE, { result: "paired" });
+  browser.devices.push(USED, USED);
+  await pairing.passkey();
+  expect(browser.since()).toEqual([ASKING, CHALLENGED, ["use", "AAAAAAACmBC0"], RETURNED, entering("failed")]);
+  await pairing.passkey();
+  const key = known(BASE_POINT);
+  expect(browser.since().slice(3)).toEqual([RETURNED, ["keep", key], ["paired", key]]);
+});
+
+test("a page that is out of date goes no further with a passkey", async () => {
+  for (const answers of [[null], [CHALLENGE, null]]) {
+    const browser = new Fake();
+    const pairing = new Pairing(browser);
+    browser.answers.push(...answers);
+    browser.devices.push(USED);
+    await pairing.passkey();
+    expect(browser.since().at(-1)).toEqual(answers.length === 1 ? CHALLENGED : RETURNED);
+    // The page reloads or stops: nothing is entered on it.
+    await pairing.passkey();
+    await pairing.enter("7KQ2MZ4T");
+    expect(browser.since()).toEqual([]);
+  }
+});
+
+test("a browser that a passkey paired and that cannot keep its key says so", async () => {
+  const browser = new Fake();
+  browser.keeps = false;
+  browser.answers.push(CHALLENGE, { result: "paired" });
+  browser.devices.push(USED);
+  await new Pairing(browser).passkey();
+  expect(browser.since().slice(4)).toEqual([RETURNED, entering("unkept")]);
+});
+
+test("one pairing is under way at a time, by a code or by a passkey", async () => {
+  const { browser, pairing } = await waiting();
+  await pairing.passkey();
+  expect(browser.since()).toEqual([]);
+  // And no code is entered while a device is asked.
+  const other = new Fake();
+  const asked = new Pairing(other);
+  other.answers.push(CHALLENGE);
+  let gives: (given: undefined) => void = () => {};
+  other.use = (challenge) => {
+    other.noted.push(["use", challenge]);
+    return new Promise((resolve) => {
+      gives = resolve;
+    });
+  };
+  const under = asked.passkey();
+  await settled();
+  expect(other.since()).toEqual([ASKING, ["make"], CHALLENGED, ["use", "AAAAAAACmBC0"]]);
+  await asked.enter("7KQ2MZ4T");
+  await asked.passkey();
+  expect(other.since()).toEqual([]);
+  gives(undefined);
+  await under;
+  expect(other.since()).toEqual([entering("unused")]);
 });

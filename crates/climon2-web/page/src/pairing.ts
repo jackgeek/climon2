@@ -3,6 +3,13 @@
 // number while it waits, and asks every two seconds what became of its
 // pairing. Only the approval where the pairing was started admits it. The
 // key is kept only once the browser is paired.
+//
+// A browser that lost its key pairs again with a passkey, where its user
+// added one (web view protocol, Pairing with a passkey): it makes a key,
+// asks for a challenge for it, has the user's device use a passkey for
+// that challenge, and sends on what the device returned. No code is
+// entered, no check number is shown and nobody approves it: the web
+// monitor takes the passkey for its user, or refuses it without a reason.
 import { base64url } from "./bytes";
 import { type Credential, checkNumber } from "./credential";
 import { named } from "./paired";
@@ -15,7 +22,9 @@ export const ASK_EVERY = 2_000;
  * `unanswered` for five minutes or `ended` otherwise, the web monitor
  * `failed` to answer, the browser left its key `unkept`, or its pairing was
  * `revoked` or ran out. Or the user had the browser forget its key: it is
- * `forgotten`, or the browser left it `undeleted`.
+ * `forgotten`, or the browser left it `undeleted`. Of a passkey: the device
+ * gave none, so it went `unused`, the web monitor left it `unaccepted`, or
+ * it is `full` of paired browsers.
  */
 export type Said =
   | "refused"
@@ -25,7 +34,10 @@ export type Said =
   | "unkept"
   | "revoked"
   | "forgotten"
-  | "undeleted";
+  | "undeleted"
+  | "unused"
+  | "unaccepted"
+  | "full";
 
 /** What the pairing page shows. */
 export type State =
@@ -33,6 +45,8 @@ export type State =
   | { at: "entering"; said: Said | null }
   /** A code is on its way. */
   | { at: "sending" }
+  /** The user's device is asked for a passkey, or what it returned is on its way. */
+  | { at: "asking" }
   /**
    * The check number, such as `041 977`, while the browser waits for
    * approval. `by` is the name of the paired browser that started the
@@ -55,7 +69,13 @@ export type Browser = {
   post(
     path: string,
     body: Record<string, string>,
-  ): Promise<{ result?: unknown; started_by?: unknown } | null>;
+  ): Promise<{ result?: unknown; started_by?: unknown; challenge?: unknown } | null>;
+  /**
+   * Has the user's device use a passkey of this address for `challenge`.
+   * It gives what the device returned, as the fields of `POST /passkey`,
+   * and nothing, or a failure, when no passkey was used.
+   */
+  use(challenge: string): Promise<Record<string, string> | undefined>;
   /** What the browser calls itself. */
   name: string;
   show(state: State): void;
@@ -94,6 +114,63 @@ export class Pairing {
     }
   }
 
+  /** Pairs with a passkey, which the user's device is asked for. */
+  async passkey(): Promise<void> {
+    if (!this.entering) {
+      return;
+    }
+    this.entering = false;
+    this.browser.show({ at: "asking" });
+    const said = await this.used().catch(() => "failed" as const);
+    if (said) {
+      this.back(said);
+    }
+  }
+
+  /** Has a passkey used for a new challenge, and says why the boxes are to be shown again, when they are. */
+  private async used(): Promise<Said | null> {
+    this.credential ??= await this.browser.make();
+    const credential = this.credential;
+    const key = base64url(credential.publicKey);
+    const given = await this.challenged(key);
+    if (given === null || typeof given === "string") {
+      return given;
+    }
+    const fields = await this.browser.use(given.challenge).catch(() => undefined);
+    return fields ? this.returned(credential, { key, name: this.browser.name, ...fields }) : "unused";
+  }
+
+  /** Asks for the challenge of a pairing of `key` with a passkey, and gives it, or why there is none. */
+  private async challenged(key: string): Promise<{ challenge: string } | Said | null> {
+    const given = await this.browser.post("/passkey/challenge", { key });
+    if (given === null) {
+      return null;
+    }
+    const { result, challenge } = given;
+    return result === "challenge" && typeof challenge === "string" ? { challenge } : "failed";
+  }
+
+  /** Sends on what the device returned, in `body`, for `credential`, which is paired by it or not. */
+  private async returned(credential: Credential, body: Record<string, string>): Promise<Said | null> {
+    const answer = await this.browser.post("/passkey", body);
+    if (answer === null) {
+      return null;
+    }
+    if (answer.result === "paired") {
+      await this.kept(credential);
+      return null;
+    }
+    return answer.result === "full" ? "full" : "unaccepted";
+  }
+
+  /** The web monitor paired `credential`: the browser keeps it and is paired, or says that it kept none. */
+  private kept(credential: Credential): Promise<void> {
+    return this.browser.keep(credential).then(
+      () => this.browser.paired(credential),
+      () => this.back("unkept"),
+    );
+  }
+
   /** Sends `code`, and says why the boxes are to be shown again, when they are. */
   private async sent(code: string): Promise<Said | null> {
     this.credential ??= await this.browser.make();
@@ -128,10 +205,7 @@ export class Pairing {
     if (result === "waiting") {
       this.later(credential, key);
     } else if (result === "paired") {
-      await this.browser.keep(credential).then(
-        () => this.browser.paired(credential),
-        () => this.back("unkept"),
-      );
+      await this.kept(credential);
     } else {
       this.back(result === "unanswered" ? "unanswered" : "ended");
     }

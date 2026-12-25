@@ -70,6 +70,15 @@ const PLAIN: Record<string, unknown>[] = [
   { type: "selection", session: null, view: "none", control: null, message: null, older_omitted: false },
   { type: "show", restoration: 1, session: "0b7c", columns: 120, rows: 40 },
   { type: "result", id: 0, error: null },
+  // The answer to a `passkey_begin` that was not refused (passkey-begin.md).
+  {
+    type: "result",
+    id: 4,
+    error: null,
+    challenge: "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+    user: "AQIDBAUGBwgJCgsMDQ4PEA",
+    exclude: ["-_8"],
+  },
   { type: "part_ack", id: 0, number: 0 },
   { type: "input_discarded" },
   { ...preferences() },
@@ -230,4 +239,22 @@ test("wmsg_02: a message is 65,536 bytes at most, as text and as terminal bytes"
   // Bytes count, not characters: each of these is three.
   expect([fits("€".repeat(21_845)), fits("€".repeat(21_846))]).toEqual([true, false]);
   expect([fits(new ArrayBuffer(65_536)), fits(new ArrayBuffer(65_537))]).toEqual([true, false]);
+});
+
+test("wmsg_02: a result has what a passkey is made with only when it has no error, and all of it as text", () => {
+  const begun = PLAIN.find((message) => "challenge" in message) as Record<string, unknown>;
+  expect(takes(begun)).toBe(true);
+  expect(takes({ ...begun, exclude: [] })).toBe(true);
+  expect(takes({ ...begun, error: { code: "full", text: null } })).toBe(false);
+  expect(takes({ ...begun, id: -1 })).toBe(false);
+  expect(takes({ ...begun, type: 7 })).toBe(false);
+  for (const field of ["challenge", "user"]) {
+    expect(takes({ ...begun, [field]: null }), field).toBe(false);
+    expect(takes({ ...begun, [field]: 1 }), field).toBe(false);
+  }
+  for (const exclude of [null, "-_8", [1], [null], ["-_8", {}]]) {
+    expect(takes({ ...begun, exclude })).toBe(false);
+  }
+  // And no other message has them.
+  expect(takes({ ...plain("part_ack"), challenge: "AQ", user: "AQ", exclude: [] })).toBe(false);
 });

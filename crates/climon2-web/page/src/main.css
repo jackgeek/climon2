@@ -851,7 +851,20 @@ body {
   margin: 1rem 0 0;
 }
 
+#pairing-lost {
+  margin: 1rem 0 0;
+}
+
 /* It reads as a link, and is a button: it does something and leads nowhere. */
+#pairing #pairing-passkey {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7aa2f7;
+  font-weight: 400;
+  text-decoration: underline;
+}
+
 #pairing #pairing-forget {
   margin-top: 1rem;
   padding: 0;

@@ -35,6 +35,7 @@ import { Once, scanned } from "./link";
 import { Outage } from "./loss";
 import { suggested } from "./name";
 import { Pairing, type Said as Unpaired } from "./pairing";
+import { able, request, used } from "./passkey";
 import { pairingPage } from "./pairing-page";
 import { Schedule } from "./schedule";
 import { secured, styled } from "./secure";
@@ -246,7 +247,14 @@ function page(): Page {
     pairs(said, said === "undeleted");
     forgetting = false;
   };
-  const show = pairingPage(section, (code) => pairing.enter(code), () => void forgets());
+  // A browser without passkeys is offered none.
+  const passkeys = able(globalThis);
+  const show = pairingPage(
+    section,
+    (code) => pairing.enter(code),
+    () => void forgets(),
+    passkeys ? () => void pairing.passkey() : undefined,
+  );
   /** Shows the pairing page and nothing else, which says `said`, in a browser that has `kept` a key or has none. */
   const pairs = (said: Unpaired | null, kept: boolean) => {
     // Nothing of a session stays on a page that is not signed in.
@@ -265,6 +273,10 @@ function page(): Page {
         });
         return versions.read(answer);
       },
+      // The browser offers the passkeys that the user's devices hold for this
+      // address's host name. What it returns goes on as it came.
+      use: async (challenge) =>
+        used(await navigator.credentials.get({ publicKey: request(challenge, location.hostname) })),
       name: suggested(navigator.userAgent),
       show: (state) => show(state, held),
       paired: (credential) => enter(own, credential),

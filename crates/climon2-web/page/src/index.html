@@ -33,6 +33,7 @@
 <input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 8 of 8">
 </div>
 <button id="pairing-enter" type="button" disabled>Pair</button>
+<p id="pairing-lost" hidden>Lost the pairing on a browser that had a passkey? <button id="pairing-passkey" type="button">Pair again with a passkey</button></p>
 </div>
 <div id="pairing-check" hidden>
 <p>Check number</p>
@@ -179,9 +180,9 @@ screen (#1395) are there. -->
 </div>
 </section>
 <!-- Settings. A tab whose ticket is still to come holds one line that says
-so: the notification switches are #1424's, the key row's editor #1394's, and
-the passkeys #1363's. The script makes a card for each paired browser, and
-what is done to this browser beside its facts. -->
+so: the notification switches are #1424's and the key row's editor #1394's.
+The script makes a card for each paired browser, what is done to this browser
+beside its facts, and a line for each passkey. -->
 <section id="settings-panel" class="docked right" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" hidden>
 <div class="heading">
 <h1 id="settings-title" class="name">Settings</h1>
@@ -217,8 +218,17 @@ what is done to this browser beside its facts. -->
 </div>
 <ul id="browsers" aria-label="Paired browsers"></ul>
 </div>
-<div id="pane-passkeys" class="later" hidden>
-<p>Passkeys cannot be added on this page yet.</p>
+<div id="pane-passkeys" hidden>
+<p id="passkeys-about">A passkey pairs a browser at this address with no pairing code and nobody's approval. Whoever holds one and can unlock its device can pair a browser, until the passkey is removed here.</p>
+<p id="passkeys-summary" role="status"></p>
+<ul id="passkeys" aria-label="Passkeys"></ul>
+<div id="passkey-adding" class="acts">
+<label for="passkey-name">Name</label>
+<input id="passkey-name" type="text" autocomplete="off" spellcheck="false">
+<button type="button" id="passkey-add">Add a passkey</button>
+<p id="passkey-waits" role="status"></p>
+</div>
+<p id="passkeys-unable" hidden>This browser has no passkeys, so none can be added here.</p>
 </div>
 </div>
 </section>
