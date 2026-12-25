@@ -536,7 +536,7 @@ fn wlife_02_a_session_whose_client_is_not_gone_at_the_deadline_is_named() {
     }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
-    let (mut web, clocks) = Clocks::still(&package, PATIENT);
+    let (web, clocks) = Clocks::still(&package, PATIENT);
     let browser = pair(&package, &web, "Phone");
     let mut page = controls(&browser, &alpha);
     fs::write(&clocks.late, &alpha).unwrap();
