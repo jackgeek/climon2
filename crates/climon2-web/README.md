@@ -2183,7 +2183,8 @@ the user opens it.
 The **annotations drawer** is where the wide layout edits a session's
 [annotations](../../GLOSSARY.md#annotations): its name, its colour and its note
 ([#1404](https://github.com/jackgeek/climon2/issues/1404),
-[#1405](https://github.com/jackgeek/climon2/issues/1405)). It lies under the
+[#1405](https://github.com/jackgeek/climon2/issues/1405)). In the phone layout
+it is [a sheet](#the-annotations-sheet). The drawer lies under the
 session, beside the sidebar, and makes the session shorter. It is no
 [panel](#panels): the session stays live and controlled above it, and can be
 typed into while the drawer is open.
@@ -2237,17 +2238,59 @@ the place of a text that was not saved.
 
 What it does not do yet:
 
-- The phone layout has no editor
-  ([#1406](https://github.com/jackgeek/climon2/issues/1406)). A drawer that is
-  open while the window gets narrow is hidden, and is there again with its
-  texts in a wide one.
 - While the connection is lost, a changed text stays in its field and the
-  drawer does not close over it. The page marks no text as `Not saved`, and
+  drawer or sheet does not close over it. The page marks no text as `Not saved`, and
   [emptying the page](#emptying-the-page) discards it
   ([#1407](https://github.com/jackgeek/climon2/issues/1407)).
 - The web monitor reads nothing more from a web view that waits for a save. A
   session that is selected right after a field was left is asked for once that
   save is answered.
+
+#### The annotations sheet
+
+In the phone layout the same editor is a sheet over the session, with the name,
+the colour and the note under each other
+([#1406](https://github.com/jackgeek/climon2/issues/1406)). It is a
+[panel](#panels), so nothing beside it can be used.
+
+| Way in | On which session | What has the keyboard then |
+|---|---|---|
+| A tap on the label in the status strip | The selected one | On a touch device the Close button, so that no on-screen keyboard comes up. Else the name. |
+| `⋯` beside a row of the sessions list | That of the row, which is not selected by it | The same |
+| Edit annotations, `Ctrl+E` | That of the command | The same |
+| Rename session, Colour session, Edit session note | That of the command | The field that the command names |
+
+What it promises beside what [the drawer](#the-annotations-drawer) does:
+
+- **Every way out saves.** A tap outside, Close, `Escape` and a tap on a toast
+  each send what was changed. The sheet goes once that is saved. If a save
+  fails it stays, with the text and why, and the toast's session is selected
+  under it.
+- **It never resizes the session.** What an on-screen keyboard takes of the page
+  while the sheet is open does not count for the session. The session takes the
+  size of its room again when the sheet has closed.
+- **It grows with the note**, up to 48 pixels below the top of what the
+  on-screen keyboard leaves. A tap there closes it. Then the note scrolls. Where
+  there is no room for three lines of the note, everything under the heading
+  scrolls, and the field that is edited stays in sight.
+- **Next, or Enter, in the name** saves it and goes on to the note. A colour is
+  chosen by a tap, on 44 pixels for each.
+- **Nothing else acts while it is open.** The palette does not open over it, as
+  it does over the drawer. Of the commands only Revert field runs.
+- **It stays on its session**, whichever is selected meanwhile.
+
+When the page crosses the width threshold the drawer becomes the sheet, or the
+sheet the drawer, with its session, its texts and the keyboard where it was.
+
+What it does not do:
+
+- A phone whose keyboard takes longer than 150 ms to go away may have the
+  session resized once after the sheet has closed.
+- No real phone and no screen reader has a part in its tests.
+
+`annotations-drawer.ts` draws both, and `view.ts` opens the panel for as long as
+the editor is on a session. `note-height.ts` has the note grow, and the styles
+of the sheet are in `annotations-sheet.css`.
 
 #### The colour picker
 
@@ -2377,7 +2420,8 @@ What it does not do:
 - While the keyboard is in the sidebar, in a panel or in a text field, a key
   that no command has is that part's. In the Prefixed mode this includes the
   `Ctrl` key of a command without the prefix.
-- No command runs by its key while a panel is open, but the palette.
+- No command runs by its key while a panel is open, but the palette, and
+  Revert field in [the annotations sheet](#the-annotations-sheet).
 - A Mac's text fields also move by a line with `Ctrl+N` and `Ctrl+P`, open one
   with `Ctrl+O`, and move by a paragraph with Option and `Up` or `Down`. Those
   stay a command's where one has them: `Ctrl+P` is the palette's.
@@ -2520,7 +2564,7 @@ straight to the session.
 
 | Part | What it shows and does |
 |---|---|
-| Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
 | [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
@@ -2560,8 +2604,8 @@ The styles are in `phone.css`, and those of the rows in `rows.css`.
 
 What it does not do yet:
 
-- Each row's `⋯` is disabled, and a tap on the strip's label does nothing
-  ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
+- Each row's `⋯` opens [the annotations sheet](#the-annotations-sheet) and
+  offers nothing else.
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
 
@@ -2828,8 +2872,9 @@ What it promises:
 - **A panel stays open when the layout changes.**
 
 A panel can lie over another. The one underneath is then under the scrim and
-cannot be used, and closing the one on top leaves it as it was. Two panels
-open over another. The confirmation of [Delete](#deleting-a-session) has a
+cannot be used, and closing the one on top leaves it as it was. Three panels
+open over another. [The annotations sheet](#the-annotations-sheet) opens over
+the sessions list. The confirmation of [Delete](#deleting-a-session) has a
 Cancel that abandons it. The Cancel of [the composer](#the-composer) keeps
 its text. The dialog of
 [a pairing of another browser](#paired-browsers-in-settings) opens over
@@ -2879,8 +2924,7 @@ why while that session is selected.
 What it does not do yet:
 
 - Without a keyboard, [the palette](#the-command-palette) is the only way to
-  it. A row's `⋯` in the phone layout comes with
-  [#1406](https://github.com/jackgeek/climon2/issues/1406).
+  it. A row's `⋯` in the phone layout has no Delete.
 
 In `page/src/`, `delete.ts` decides what the confirmation shows and asks for,
 and `delete-panel.ts` draws it. `src/library/deleting.rs` compares the offer
@@ -4595,7 +4639,7 @@ The licences of the packages, the font and the icons are in
   text is drawn as text, what each command does to the layouts, which panel is
   open and what every open one does, what is a swipe, and when a size has
   settled. `main.ts`, `web-view.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
-  `delete-panel.ts`, `palette-panel.ts`, `keys-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
+  `delete-panel.ts`, `palette-panel.ts`, `keys-panel.ts`, `strip.ts`, `sidebar.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
   which status items are cut and dropped, for WUI-07. `search.test.ts` holds
   the sessions half of WUI-06 at
   Contract: it runs the monitor library's
@@ -4829,6 +4873,15 @@ The licences of the packages, the font and the icons are in
   browser sends then. `page/tests/annotating.test.ts`,
   `page/tests/annotation-text.test.ts` and `page/tests/drawer-height.test.ts`
   hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/annotations-sheet.spec.ts` holds WANN-08 at
+  the Page layer. A real session keeps its size while the sheet and an on-screen
+  keyboard come and go. The other tests feed the page. The finger and the
+  on-screen keyboard are simulated, in Chromium alone. The use by the keyboard
+  alone and a mouse's swipe along the label are tested in Firefox and WebKit
+  too. The attention jump closes the sheet the way a tap on a toast does, which
+  is what is tested. `page/tests/annotating.test.ts`, `layout.test.ts`,
+  `panels.test.ts`, `list.test.ts`, `swipe.test.ts` and `settled.test.ts` hold
+  the page's logic.
 - `crates/climon2-e2e/browser/tests/colour.spec.ts` holds WANN-07 at the Page
   layer in Chromium, Firefox and WebKit, with Revert in the picker. One test
   sees a colour of a real session in a second web view and after a reload. The

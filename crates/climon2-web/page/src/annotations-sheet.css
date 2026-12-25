@@ -10,6 +10,12 @@
   border-top: 2px solid var(--edge, #5b6270);
 }
 
+/* It comes before the scrim in the document. Under another panel it is as any
+   other (panels.css). */
+#view.phone > #annotations-drawer:not([inert]) {
+  z-index: 3;
+}
+
 .phone #annotations-edge {
   display: none;
 }
@@ -38,9 +44,10 @@
   flex: none;
 }
 
+/* The caption and three lines. */
 .phone #annotations-fields .column:last-child {
   flex: 0 1 auto;
-  min-height: min-content;
+  min-height: 106px;
 }
 
 .phone #annotations-fields .caption {

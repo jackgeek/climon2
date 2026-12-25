@@ -36,11 +36,13 @@ export type Around = Saving &
 /** The height of the session's column, of which the drawer has a part. */
 const column = () => element("view").clientHeight;
 
-/** Shows `text` in `host`. A screen reader is told when it changes, and not when it is told again. */
-function says(host: HTMLElement, text: string): void {
-  if (host.textContent !== text) {
+/** Shows `text` in `host`. A screen reader is told when it changes, and not when it is told again. Whether it is another one. */
+function says(host: HTMLElement, text: string): boolean {
+  const news = host.textContent !== text;
+  if (news) {
     host.textContent = text;
   }
+  return news;
 }
 
 export class AnnotationsDrawer {
@@ -78,6 +80,10 @@ export class AnnotationsDrawer {
     this.hearsKeys(signal);
     this.hearsLeaving(signal);
     element("close-annotations").addEventListener("click", () => around.closes(), { signal });
+    // An on-screen keyboard leaves the sheet less room, or the note takes more: the field that is edited stays in sight.
+    const room = new ResizeObserver(() => this.wide || this.at?.scrollIntoView({ block: "nearest" }));
+    room.observe(element("annotations-fields"));
+    signal.addEventListener("abort", () => room.disconnect());
     const bottom = () => element("view").getBoundingClientRect().top + column();
     const drags = ({ clientY }: PointerEvent) => height.drag(bottom() - clientY, column());
     const { holds, draws } = around;
@@ -170,7 +176,11 @@ export class AnnotationsDrawer {
     }
     this.picker.draw(annotating.colour);
     element("revert-colour").hidden = !annotating.recoloured;
-    says(element("annotations-says"), annotating.says);
+    const line = element("annotations-says");
+    if (says(line, annotating.says) && !this.wide) {
+      // It says why the sheet stays, and may be under its lower edge.
+      line.scrollIntoView({ block: "nearest" });
+    }
   }
 
   /** The picker of the colour. Has what is chosen in it heard, and its Revert. */

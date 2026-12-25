@@ -9,7 +9,7 @@
 // test says so. The finger and the on-screen keyboard are simulated, in
 // Chromium alone.
 import type { Page } from "@playwright/test";
-import { FAILED, ROWS, error, field, heading, picker, result, revert, saves, selection, sheet, stands, stores, swatch, terminal } from "../annotations";
+import { FAILED, ROWS, drawer, error, field, heading, picker, result, revert, saves, selection, sheet, stands, stores, swatch, terminal } from "../annotations";
 import { drawing } from "../drawn";
 import { asked, sessions, tell } from "../fed";
 import { Frames } from "../frames";
@@ -63,30 +63,40 @@ test("WANN-08: a tap on the strip's label opens the sheet, which grows with the 
 
   await touch.taps(await middle(page, "#annotations-note"));
   await expect(field(page, "Note")).toBeFocused();
-  await onScreenKeyboard(page, KEYBOARD);
-  const above = PHONE.height - KEYBOARD;
-  expect((await box(page)).bottom).toBe(above);
   await page.keyboard.press("ControlOrMeta+a");
   const heights = [];
-  for (const lines of ["1\n2\n3", "\n4\n5", "\n6\n7\n8\n9\n10\n11\n12", "\n13\n14\n15"]) {
+  for (const lines of ["1\n2\n3", "\n4", "\n5\n6\n7\n8\n9\n10\n11\n12"]) {
     await page.keyboard.type(lines);
     heights.push(await box(page));
   }
-  const [three, five, twelve, fifteen] = heights;
-  expect(three.height).toBeLessThan(five.height);
-  expect(five.height).toBeLessThan(twelve.height);
-  // It ends where a tap outside is still possible, and above the keyboard.
-  expect(fifteen).toEqual(twelve);
-  expect(heights.map(({ bottom }) => bottom)).toEqual([above, above, above, above]);
-  expect(fifteen.y).toBeGreaterThan(OUTSIDE.y);
+  const [three, four, twelve] = heights;
+  expect(three.height).toBeLessThan(four.height);
+  expect(four.height).toBeLessThan(twelve.height);
+  expect(heights.map(({ bottom }) => bottom)).toEqual([PHONE.height, PHONE.height, PHONE.height]);
+  // It ends above the keyboard, and where a tap outside is still possible.
+  await onScreenKeyboard(page, KEYBOARD);
+  const above = PHONE.height - KEYBOARD;
+  const most = await box(page);
+  expect(most.bottom).toBe(above);
+  expect(most.y).toBeGreaterThan(OUTSIDE.y);
+  await page.keyboard.type("\n13\n14\n15");
+  expect(await box(page)).toEqual(most);
   const note = field(page, "Note");
   expect(await note.evaluate(({ scrollHeight, clientHeight }) => scrollHeight > clientHeight)).toBe(true);
-  // The line that is typed on is in sight.
+  // The line that is typed on is in sight, also where little is left of the page.
   expect(await note.evaluate(({ scrollTop, scrollHeight, clientHeight }) => scrollHeight - clientHeight - scrollTop)).toBeLessThan(12);
   await page.screenshot({ path: test.info().outputPath("grown.png") });
-  // It gets lower with the note too, and with none of the keyboard's limit is higher.
+  await onScreenKeyboard(page, 500);
+  await expect
+    .poll(async () => {
+      const { y, height } = (await note.boundingBox()) as { y: number; height: number };
+      return y > (await box(page)).y + 48 && y + height <= PHONE.height - 500;
+    })
+    .toBe(true);
+  await page.screenshot({ path: test.info().outputPath("little.png") });
+  // Without the keyboard it is higher again, and it gets lower with the note too.
   await onScreenKeyboard(page, 0);
-  await expect.poll(async () => (await box(page)).height).toBeGreaterThan(fifteen.height);
+  await expect.poll(async () => (await box(page)).height).toBeGreaterThan(most.height);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Delete");
   expect((await box(page)).height).toBeLessThanOrEqual(least.height);
@@ -143,6 +153,7 @@ for (const { name, leaves, to } of LEAVES) {
       await touch.taps(await middle(page, "#annotations-note"));
       await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.type("draft");
+      await onScreenKeyboard(page, KEYBOARD);
       await leaves(page, touch);
       expect((await saves(page)).at(-1)).toMatchObject({ session: "beta", note: "draft" });
       if (to) {
@@ -157,6 +168,8 @@ for (const { name, leaves, to } of LEAVES) {
       } else {
         await tell(page, [result((await saves(page)).at(-1)?.id, FAILED)]);
         await expect(error(page)).toHaveText("Note not saved: Not connected");
+        await expect(error(page)).toBeInViewport({ ratio: 1 });
+        await expect.poll(async () => ((await error(page).boundingBox()) as { y: number }).y).toBeLessThan(PHONE.height - KEYBOARD - 20);
         await expect(field(page, "Note")).toHaveValue("draft");
         await expect(heading(page)).toHaveText("name beta • title beta");
         // The user gives the text up.
@@ -166,6 +179,7 @@ for (const { name, leaves, to } of LEAVES) {
         await touch.taps(OUTSIDE);
       }
       await expect(sheet(page)).toBeHidden();
+      await onScreenKeyboard(page, 0);
       expect(await takesText(page)).toBe(false);
       // From a toast the user is at the session, and else in the list again.
       await expect(page.locator(LIST)).toBeVisible({ visible: !to });
@@ -326,4 +340,29 @@ test("WANN-08: a swipe along the label opens no sheet, by a mouse too @all", asy
   await expect(sheet(page)).toBeVisible();
   // A mouse comes with a keyboard, which has the name at once.
   await expect(field(page, "Name")).toBeFocused();
+});
+
+test("the drawer that is open as the window gets narrow is the sheet, and a drawer again, with its text and the keyboard @all", async ({ page, web }) => {
+  await stands(page, web);
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(field(page, "Note")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("draft");
+  for (const { width, on, off } of [
+    { width: PHONE.width, on: sheet(page), off: drawer(page) },
+    { width: 1280, on: drawer(page), off: sheet(page) },
+  ]) {
+    await resizeWindow(page, width, 720);
+    await expect(on).toBeVisible();
+    await expect(off).toBeHidden();
+    await expect(field(page, "Note")).toBeFocused();
+    await expect(field(page, "Note")).toHaveValue("draft");
+    await expect(heading(page)).toHaveText("name alpha • title alpha");
+  }
+  expect(await saves(page)).toEqual([]);
+  // The session can be used beside a drawer.
+  await terminal(page).focus();
+  await expect(terminal(page)).toBeFocused();
 });
