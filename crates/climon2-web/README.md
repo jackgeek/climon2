@@ -3670,7 +3670,7 @@ machine they type into.
   chip for a relay, and the plain word `local` for this machine. The slot is
   as wide whichever is named. It shows only while there is a relay. Its
   accessible name says the same in words.
-- **A link that is down** has a red mark with a dashed outline, and the
+- **A link that is down** has a red mark that is struck through, and the
   accessible name says which link is down. On the strip one mark shows with
   the count of links that are down, `○ 2`, and only while one is down or
   changes are not followed.

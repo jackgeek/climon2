@@ -412,12 +412,23 @@ body {
   background: currentcolor;
 }
 
-/* A link that is down: red, and with a broken outline, which says it where
-   the colour does not. */
+/* A link that is down: red, and struck through, which says it where the
+   colour does not. The stroke keeps apart from a filled mark by its edge. */
 #links .mark[data-down="true"] {
-  border-style: dashed;
-  border-width: 2px;
+  position: relative;
   color: #e06c75;
+}
+
+#links .mark[data-down="true"]::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  background: currentcolor;
+  box-shadow: 0 0 0 1px #14161b;
+  content: "";
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 
 #links-names {
