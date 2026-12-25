@@ -160,6 +160,18 @@ impl SocketStream {
     pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
         self.0.shutdown(how)
     }
+
+    /// Whether this nonblocking stream, which has nothing more to write, can
+    /// be closed now and its peer still read everything written to it
+    /// (#2224). On Linux and macOS it always can. Windows resets a socket
+    /// that is closed with bytes unread, or that its peer writes to once it
+    /// is closed, and discards what the peer had not read yet. So there each
+    /// call ends this side, behind what it wrote, and discards some of what
+    /// the peer sent, and the stream can be closed once the peer ended too.
+    /// Ask again until it can, for as long as the caller can wait.
+    pub fn may_close(&mut self) -> bool {
+        os::may_close(&mut self.0)
+    }
 }
 
 /// A connected socket2 socket as a [`SocketStream`].

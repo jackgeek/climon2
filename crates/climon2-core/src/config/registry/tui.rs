@@ -104,7 +104,7 @@ pub(super) const TUI: [Setting; 18] = [
     ),
     animation(
         "tui.animation_ms.drawer_text_fade_in",
-        100,
+        0,
         "Milliseconds a drawer's text takes to fade in; 0 is immediate.",
     ),
     animation(

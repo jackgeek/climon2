@@ -78,7 +78,27 @@ impl Beside {
         if self.collapses(size.cols) {
             return Shape::Blocks;
         }
-        [Shape::Lines, Shape::OneLine][usize::from(size.rows < TALL)]
+        Self::lines(size.rows)
+    }
+
+    /// How it is drawn `width` columns wide on a host of `size`: as
+    /// [`Beside::shape`] says, but small while it is still wider than the
+    /// collapsed drawer it shrinks to (DRW-11).
+    pub(crate) fn drawn(self, size: TerminalSize, width: u16) -> Shape {
+        if width > COLLAPSED {
+            return Self::lines(size.rows);
+        }
+        self.shape(size)
+    }
+
+    /// How a host `rows` tall shows the small drawer.
+    fn lines(rows: u16) -> Shape {
+        [Shape::Lines, Shape::OneLine][usize::from(rows < TALL)]
+    }
+
+    /// Whether the user collapsed or restored it since it was `before`.
+    pub(crate) fn folds(self, before: Self) -> bool {
+        self.collapsed != before.collapsed
     }
 
     /// The columns it takes on a host `cols` wide: none where even the
