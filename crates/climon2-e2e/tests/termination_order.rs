@@ -165,15 +165,16 @@ fn assert_orders(
 }
 
 /// COM-03 Kill and DEL-02 Fault (a Kill's outcome is told whenever it
-/// comes), COM-06 and REC-01 Fault (a known final result and shutdown stop
-/// retry, in whichever order they and the failure come): with a Kill
+/// comes), COM-06 and REC-01 Fault (a known final result stops retry, in
+/// whichever order it and the failure come): with a Kill
 /// pending on an opened role, the stream ends first. After a Command final
 /// and the daemon's close, and after shutdown's confirmed Leave, the Kill's
 /// confirmed termination is still answered and the instance stops cleanly.
 /// After a close with no final evidence, a failure, the confirmed
 /// termination still makes the result known: failed, retry none, never the
 /// passive retry the failure alone calls for. Shutdown requested after that
-/// failure calls for no retry either, though the Kill's answer is lost.
+/// failure, with the Kill's answer lost, makes no result known: the failure
+/// came first, and its passive retry stands.
 #[test]
 fn installed_library_answers_a_kill_whose_outcome_comes_after_the_streams_end() {
     let exited = json!({ "kind": "exit", "code": 0 });
@@ -228,7 +229,7 @@ fn installed_library_answers_a_kill_whose_outcome_comes_after_the_streams_end() 
             meanwhile: vec![json!({ "do": "shutdown" })],
             answer: json!("close"),
             outcome: Outcome::Uncertain(CLOSED_EARLY),
-            terminal: (CLIENT_FAILED, RETRY_NONE, LEAVE_NOT_REQUIRED),
+            terminal: (CLIENT_FAILED, RETRY_PASSIVE, LEAVE_NOT_REQUIRED),
             error: Some(CLOSED_EARLY),
             kinds: &["hello", "open"],
         },

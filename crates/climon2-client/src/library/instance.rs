@@ -220,7 +220,7 @@ struct Stop {
     /// The caller asked to leave, or the command's final result is known:
     /// whatever ends the stream then calls for no retry.
     concluded: bool,
-    /// The first failure, and the retry it calls for by itself.
+    /// The first failure, and the retry it called for as it came.
     failure: Option<Failed>,
     departure: Departure,
     /// The connection is closed.
@@ -240,15 +240,14 @@ impl Default for Stop {
 }
 
 impl Stop {
-    /// The retry the first failure calls for: none once shutdown was
-    /// requested, the caller asked to leave or the command's final result is
-    /// known, whether that came before the failure or after it, as a Kill's
-    /// outcome may (#2191).
+    /// The retry the first failure calls for: none once the caller asked to
+    /// leave or the command's final result is known, whether that came before
+    /// the failure or after it, as a Kill's outcome may (#2191). Shutdown
+    /// counts only where it came first ([`Shared::fail`]).
     fn retry(&self) -> Retry {
-        let settled = self.shutdown || self.concluded;
         self.failure
             .as_ref()
-            .filter(|_| !settled)
+            .filter(|_| !self.concluded)
             .map_or(Retry::None, |failed| failed.retry)
     }
 
@@ -577,13 +576,15 @@ impl Shared {
         })
     }
 
-    /// The first failure ends the stream, unless it has already ended.
+    /// The first failure ends the stream, unless it has already ended. One
+    /// that comes once shutdown was requested calls for no retry.
     pub(super) fn fail(&self, failed: Failed) {
         let mut state = self.lock();
         if state.stop.failure.is_none() && self.terminal.get().is_none() {
             tracing::warn!(code = failed.fault.code(), "client instance failed");
+            let retry = [failed.retry, Retry::None][usize::from(state.stop.shutdown)];
             self.diagnose(&mut state, failed.fault.clone());
-            state.stop.failure = Some(failed);
+            state.stop.failure = Some(Failed::new(failed.fault, retry));
             self.changed.notify_all();
             self.waker.raise();
         }
