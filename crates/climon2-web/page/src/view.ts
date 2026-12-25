@@ -15,6 +15,7 @@ import { type Entry, HEADER } from "./fit";
 import { type KeyboardLock, fullScreen } from "./full-screen";
 import { cue, fault, type Facts, header, strip } from "./header";
 import { Items } from "./items";
+import { KeyRow } from "./key-row";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
 import { draw as drawSlot } from "./links-slot";
@@ -26,6 +27,7 @@ import { isMac } from "./pointer";
 import { slot, trouble } from "./relays";
 import { type Does, type Place as Keyboard, Router } from "./router";
 import type { Mode } from "./routing";
+import { RowEditor } from "./row-editor";
 import { lines } from "./rows";
 import { settings } from "./settings";
 import { Sheet } from "./sheet";
@@ -62,6 +64,8 @@ export type Page = Composing & Copying & {
   unsays(this: void, texts: string[]): void;
   /** Sends the session `keys`, as if they were typed. */
   types(keys: string): void;
+  /** Has the document and then the session's terminal hear `press`, which the page made. Whether nothing took it. */
+  presses(press: KeyboardEvent): boolean;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -75,10 +79,10 @@ export type Page = Composing & Copying & {
 /** A device that is used by a finger first, and has no keyboard of its own (resolution #916). */
 const TOUCH = "(pointer: coarse) and (hover: none)";
 
-/** The buttons that change the size of the session's text, in the toolbar and in the key row, and their name in the preference `key_row`. */
+/** The buttons that change the size of the session's text, in the toolbar and in the key row. */
 const FONTS = [
-  { ids: ["smaller-font", "key-smaller-font"], by: -1, name: "web.font_smaller" },
-  { ids: ["larger-font", "key-larger-font"], by: 1, name: "web.font_larger" },
+  { ids: ["smaller-font", "key-smaller-font"], by: -1 },
+  { ids: ["larger-font", "key-larger-font"], by: 1 },
 ];
 
 /** What the web monitor told that the view shows. */
@@ -131,6 +135,14 @@ export class View {
   /** Whether the header is to have the links slot. */
   private slotted = false;
   private readonly strip: Strip;
+  private readonly keyRow = new KeyRow(
+    { presses: (press) => this.presses(press), types: (text) => this.types(text) },
+    this.heard.signal,
+  );
+  private readonly rowEditor = new RowEditor((row) => {
+    this.choices.choose("key_row", row);
+    this.draw();
+  }, this.heard.signal);
   private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
@@ -259,10 +271,33 @@ export class View {
 
   /**
    * `text` came for the session with no key press. Whether it is typed: not
-   * where a prefix waited for it and it is a command's key.
+   * where a prefix waited for it and it is a command's key, nor where a
+   * modifier of the key row made another key of it.
    */
   typed(text: string): boolean {
-    return !this.routed(() => this.router.text(text));
+    return !this.keyRow.takes(text) && !this.routed(() => this.router.text(text));
+  }
+
+  /** Whether the next character that the user makes on a touch device is a key: it follows a prefix or a modifier of the key row. */
+  get awaits(): boolean {
+    return this.layout.touch && (this.keyRow.holds || this.router.sentOn);
+  }
+
+  /** The key row pressed `press`: the sidebar has it if it has the keyboard, and else the session. */
+  private presses(press: KeyboardEvent): void {
+    const at = this.within() ? document.activeElement : null;
+    if (at ? at.dispatchEvent(press) : this.page.presses(press)) {
+      // Nothing took it, as while the connection is lost.
+      this.page.thrown();
+    }
+  }
+
+  /** The key row made `text` of a key: a capital, or nothing. */
+  private types(text: string): void {
+    if (text && !this.routed(() => this.router.text(text))) {
+      this.page.types(text);
+      this.page.thrown();
+    }
   }
 
   /**
@@ -383,15 +418,12 @@ export class View {
     element("show-sessions").hidden = sidebar !== "closed";
     element("show-drawers").hidden = !shown.wayBack;
     element("strip").hidden = !shown.strip;
-    element("key-row").hidden = !shown.keyRow;
+    this.keyRow.draw(shown.keyRow, this.choices.now.key_row, this.told.bindings?.prefix ?? "");
     // The key row has the way to the sessions where there is one. It needs
     // no button for a keyboard that a device has by itself.
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
     this.fonts();
-    for (const way of ["compose", "copy"]) {
-      element(`key-${way}`).hidden = !this.choices.now.key_row.includes(`web.${way}`);
-    }
     this.looks();
     const deleting = panels.has("delete");
     if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
@@ -401,6 +433,7 @@ export class View {
     }
     this.sheet.draw(panels.open, !wide);
     this.composes();
+    this.rowEditor.draw(panels.has("key-row"), this.choices.now.key_row);
     this.copy.draw(panels.has("copy"), this.told.selection, this.told.lost);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
@@ -453,9 +486,7 @@ export class View {
   /** Draws the session's text at the size that this layout has, and the buttons that change it. */
   private fonts(): void {
     const { layout } = this;
-    for (const { ids, by, name } of FONTS) {
-      const [, key] = ids.map(element);
-      key.hidden = !this.choices.now.key_row.includes(name);
+    for (const { ids, by } of FONTS) {
       for (const id of ids) {
         // One that was disabled would lose the keyboard as it is pressed.
         element(id).setAttribute("aria-disabled", `${!layout.enlarges(by)}`);
@@ -585,7 +616,7 @@ export class View {
     document.addEventListener(
       "keydown",
       (event) => {
-        if (this.routed(() => this.router.press(event, this.keyboard, this.asking))) {
+        if (this.pressed(event)) {
           event.preventDefault();
           event.stopPropagation();
         }
@@ -692,6 +723,17 @@ export class View {
     this.hearsEdge(signal);
   }
 
+  /** A key was pressed, on a keyboard or by the key row. Whether that is used up. A key of the row is the session's wherever the keyboard is, but in the sidebar. */
+  private pressed(event: KeyboardEvent): boolean {
+    const { keyRow, keyboard } = this;
+    const made = keyRow.made(event);
+    if (!made && keyboard === "session" && keyRow.joins(event)) {
+      return true;
+    }
+    const place = made && keyboard !== "sidebar" ? "session" : keyboard;
+    return this.routed(() => this.router.press(event, place, this.asking, made));
+  }
+
   /** Where the keyboard is, for the keys. */
   private get keyboard(): Keyboard {
     if (element("terminal").contains(document.activeElement)) {
@@ -734,7 +776,9 @@ export class View {
     // A session that is drawn anew at another size is controlled all the while.
     const held = control === "restoring" ? "controlling" : control;
     const target = [session, view, held, this.layout.panel, this.within()].join(" ");
-    this.router.at(this.told.bindings, this.choices.now.key_mode, target);
+    if (this.router.at(this.told.bindings, this.choices.now.key_mode, target)) {
+      this.keyRow.drops();
+    }
   }
 
   /** Does what `router` says becomes of what the user did. Whether that is used up. */

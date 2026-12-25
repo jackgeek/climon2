@@ -9,7 +9,7 @@ import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { PANELS } from "../panels";
-import { KEYBOARD, PHONE, Touch, middle, onScreenKeyboard, takesText } from "../phone";
+import { KEYBOARD, PHONE, Touch, inRow, middle, onScreenKeyboard, takesText } from "../phone";
 import { Program } from "../program";
 import { REST, noticed, resizeWindow } from "../room";
 import { shown } from "../shown";
@@ -240,7 +240,7 @@ for (const up of [false, true]) {
     for (const { name: tab, title, dialog, tab: id, shows: content } of PANELS) {
       await begins();
       const before = await rested(page, clocks, frames);
-      await touch.taps(await middle(page, title ? "#key-settings" : "#key-sessions"));
+      await touch.taps(await inRow(page.locator(title ? "#key-settings" : "#key-sessions")));
       const sheet = page.locator(dialog);
       await expect(sheet).toBeVisible();
       // What had the keyboard focus takes no text, so the browser puts the keyboard away.
@@ -273,7 +273,7 @@ for (const up of [false, true]) {
     await page.keyboard.type("typed");
     await program.gets("typed");
     // The button on the strip brings the keyboard back too.
-    await touch.taps(await middle(page, "#key-sessions"));
+    await touch.taps(await inRow(page.locator("#key-sessions")));
     await touch.taps(OUTSIDE);
     await expect(page.locator(SHEET)).toBeHidden();
     await touch.taps(await middle(page, "#strip-keyboard"));

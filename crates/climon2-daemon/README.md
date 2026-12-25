@@ -531,7 +531,11 @@ reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
 Metadata and the socket are then removed while connections stay open, the
 controller gets its release bytes, every attachment's control ends with
 Control revoked (`session_ending`), and final flushing is bounded
-to one further second. A receiver that
+to one further second. A connection is closed once that loses nothing it was
+sent (`SocketStream::may_close`): at once on Linux and macOS, and on Windows,
+which discards what a client had not read when a request of the client's meets
+the close, only after the client closed its end, within that same second
+(#2224). A receiver that
 never reads cannot be guaranteed delivery after this bound.
 
 The leave policy applies after succession: while another attachment remains,
@@ -665,6 +669,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | SIGTERM after the command exited ([#1253](https://github.com/jackgeek/climon2/issues/1253)): it ends a session held for its first client at once, with no hang-up, also when the daemon had not yet seen the exit; an attached client still receives the last output and confirms Ready first | `sigterm_ends_at_once_a_session_held_for_its_first_client`, `sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen`, `sigterm_after_the_exit_leaves_an_attached_client_the_last_output` |
 | The session's end waits for the controller's Ready | `the_session_ends_only_after_its_controller_confirms_ready` |
 | The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants`; the unit tests `an_ending_session_finishes_at_its_deadline_or_once_drained` and `final_flushing_lasts_one_further_second` in `src/session.rs` check the drain decision and the one-second final-flush bound without wall-clock bounds |
+| A client that sent requests nobody will read as the session ended, or sends one after it, still reads the command's result ([#2224](https://github.com/jackgeek/climon2/issues/2224)) | the unit test `a_connection_whose_session_is_over_closes_with_nothing_lost` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result` (`tests/idle_windows.rs`) |
 | The hang-up grace after every unexpected departure (end of stream, connection-fatal error, repeated hello, SIGTERM, unread input), log privacy | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace` |
 | Joined Kills during the grace, probes seeing `terminating`, attaches refused | `a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_join_it`, `committed_termination_rejects_new_interactive_work_and_leave_still_works`, `a_known_result_reaches_later_opens_and_rejected_first_roles` |
 | Hanging up types nothing into the command's terminal (Linux GNU, ptrace) | `hanging_up_types_nothing_into_the_command_terminal` |

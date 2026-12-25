@@ -56,11 +56,13 @@ function selection(session: string | null, rest: object = {}): object {
   return { type: "selection", session, ...live, ...rest };
 }
 
-/** How `one` is drawn: its ground and the colour and the outline of its edge. */
-function drawn(one: Locator): Promise<{ ground: string; colour: string; outline: string }> {
+/** How `one` is drawn: its ground and its colour, and whether it is struck through as a mark is. */
+function drawn(one: Locator): Promise<{ ground: string; colour: string; struck: boolean }> {
   return one.evaluate((one) => {
-    const { backgroundColor, color, borderTopStyle } = getComputedStyle(one);
-    return { ground: backgroundColor, colour: color, outline: borderTopStyle };
+    const { backgroundColor, color } = getComputedStyle(one);
+    const stroke = getComputedStyle(one, "::after");
+    const seen = stroke.content !== "none" && stroke.backgroundColor === color && Number.parseFloat(stroke.height) >= 2;
+    return { ground: backgroundColor, colour: color, struck: seen };
   });
 }
 
@@ -252,7 +254,7 @@ for (const [layout, size] of [
     const count = page.locator("#strip-links");
     if (wide) {
       expect((await marks(page)).map(({ down }) => down)).toEqual([false, false, false, false]);
-      expect((await drawn(mark)).outline).toBe("solid");
+      expect((await drawn(mark)).struck).toBe(false);
     } else {
       await expect(count).toBeHidden();
     }
@@ -267,15 +269,15 @@ for (const [layout, size] of [
       { type: "toast", toast: { id: 1, kind: "link", state: "link_lost", session: null, machine: "laptop", text: "Link lost", detail: null, remaining_ms: 3000 } },
     ]);
     if (wide) {
-      // Red, and with another outline than a mark whose link is up; it is still the filled one.
+      // Red, and struck through, which no mark is whose link is up; it is still the filled one.
       expect(await marks(page)).toEqual([
         { source: false, down: false },
         { source: false, down: false },
         { source: true, down: true },
         { source: false, down: false },
       ]);
-      expect(await drawn(mark)).toMatchObject({ colour: DOWN, outline: "dashed" });
-      expect((await drawn(page.locator("#links .mark").nth(1))).outline).toBe("solid");
+      expect(await drawn(mark)).toMatchObject({ colour: DOWN, struck: true });
+      expect((await drawn(page.locator("#links .mark").nth(1))).struck).toBe(false);
       const says = "Selected session comes from the relay laptop. Link down: laptop.";
       await expect(page.getByRole("img", { name: says })).toBeVisible();
       // Its row shows the link's state.
@@ -316,7 +318,7 @@ for (const [layout, size] of [
     await expect(page.locator(status)).toHaveText("Idle");
     if (wide) {
       expect((await marks(page)).map(({ down }) => down)).toEqual([false, false, false, false]);
-      expect((await drawn(mark)).outline).toBe("solid");
+      expect((await drawn(mark)).struck).toBe(false);
       await expect(page.locator("#links-notice")).toBeHidden();
       await expect(page.locator(control)).toHaveText("Controlling");
     } else {

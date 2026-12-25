@@ -241,3 +241,55 @@ test("in a text field a prefix that waits decides the next key, and the prefix i
   const prefixed = router("prefixed", bindings);
   expect(presses(prefixed, ["Ctrl+A", "Ctrl+Y"].map(pressed), "text")).toEqual([USED, { used: true, run: "clipboard.copy" }]);
 });
+
+/** What becomes of `keys` that the page made for the key row, one after the other. */
+function taps(router: Router, keys: Press[], place: Place = "session"): Does[] {
+  return keys.map((key) => router.press(key, place, false, true));
+}
+
+test("WKEY-05: a key of the key row goes the way of a pressed key", () => {
+  const direct = router();
+  expect(taps(direct, [ctrl("s"), ctrl("a"), PREFIX, ctrl("s")])).toEqual([
+    { used: true, run: "sessions.focus" },
+    ON,
+    USED,
+    ON,
+  ]);
+  // The prefix may come from the row, and the key after it from a keyboard.
+  expect([...taps(direct, [PREFIX]), ...presses(direct, [press("x")])]).toEqual([USED, { used: true, run: "exit" }]);
+  expect([...presses(direct, [PREFIX]), ...taps(direct, [press("ArrowDown")])]).toEqual([
+    USED,
+    { used: true, run: "sessions.next" },
+  ]);
+});
+
+test("WKEY-05: Ctrl+V of the key row is typed, for no browser pastes by it", () => {
+  const paste = ctrl("v", { keyCode: 86 });
+  for (const mac of [false, true]) {
+    expect(taps(router("direct", BINDINGS, mac), [paste])).toEqual([{ used: true, types: "\x16" }]);
+  }
+  // The next one from a keyboard is the browser's again.
+  const direct = router();
+  expect([...taps(direct, [paste]), ...presses(direct, [paste])]).toEqual([{ used: true, types: "\x16" }, ON]);
+});
+
+test("WKEY-05: Alt of the key row is Alt on a Mac too, where Option is none", () => {
+  const bindings = { ...BINDINGS, commands: [everywhere("sessions.focus", "Alt+S")] };
+  const alt = press("s", { altKey: true });
+  const mac = router("direct", bindings, true);
+  expect(taps(mac, [alt])).toEqual([{ used: true, run: "sessions.focus" }]);
+  expect(presses(mac, [alt])).toEqual([ON]);
+});
+
+test("whether the keys are for something else, and whether the next is decided, is told", () => {
+  const router = new Router("direct", false);
+  expect(router.at(BINDINGS, "direct", "one")).toBe(true);
+  expect(router.at(BINDINGS, "direct", "one")).toBe(false);
+  expect(router.sentOn).toBe(false);
+  presses(router, [PREFIX]);
+  expect(router.sentOn).toBe(true);
+  expect(router.at(BINDINGS, "direct", "two")).toBe(true);
+  expect(router.sentOn).toBe(false);
+  router.sendNext();
+  expect(router.sentOn).toBe(true);
+});
