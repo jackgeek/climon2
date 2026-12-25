@@ -202,6 +202,8 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   await program.gets("abdef");
   await same(() => page.keyboard.press("Control+g"));
   await expect(list).toBeVisible();
+  expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 900, height: 720 });
+  expect(await box(page, "#terminal")).toEqual({ x: 14, y: 0, width: 1266, height: 720 });
   await expect(page.locator("#header")).toBeHidden();
   await same(() => page.keyboard.press("Escape"));
   await expect(page.locator("#sidebar")).toBeHidden();
