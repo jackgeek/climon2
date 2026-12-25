@@ -92,7 +92,7 @@ impl Mouse {
     /// The application cell under the report, from 1, when it falls inside
     /// `area` (the application's columns and rows the host shows) below
     /// the status drawer or bar.
-    fn inside(self, area: Area) -> Option<Cell> {
+    pub(crate) fn inside(self, area: Area) -> Option<Cell> {
         let host = self.row.checked_sub(1)?;
         let row = host.checked_sub(area.top)? + 1;
         let column = self.column.checked_sub(area.left.saturating_add(1))? + 1;
@@ -101,7 +101,7 @@ impl Mouse {
 
     /// The application cell nearest the report, for a gesture the
     /// application owns that strays outside its area.
-    fn clamped(self, area: Area) -> Cell {
+    pub(crate) fn clamped(self, area: Area) -> Cell {
         Cell {
             column: (self.column.saturating_sub(1).saturating_sub(area.left) + 1).min(area.cols),
             row: (self.row.saturating_sub(1).saturating_sub(area.top) + 1).min(area.rows),
@@ -132,9 +132,127 @@ impl Mouse {
         }
     }
 
+    /// The rows a wheel notch moves down a list: one, or one up when
+    /// negative; none for any other report.
+    pub(crate) fn notch(self) -> Option<isize> {
+        Notch::of(self).map(|notch| -notch.rows())
+    }
+
     /// The host cell as a 0-based column and row.
     pub(crate) fn host_cell(self) -> (u16, u16) {
         (self.column.saturating_sub(1), self.row.saturating_sub(1))
+    }
+}
+
+/// What a report means to a text selection (#1505; text-selection.md,
+/// "Gestures", "Copying"): the left button presses, drags and releases, and
+/// a right-click copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Stroke {
+    /// The left button went down, with Alt held or not.
+    Press { alt: bool },
+    /// The pointer moved with the left button held.
+    Drag,
+    /// The left button went up.
+    Release,
+    /// The right button went down.
+    Copy,
+    /// Anything else: another button, motion with none held, the wheel.
+    Other,
+}
+
+const ALT: u16 = 8;
+const RIGHT: u16 = 2;
+/// The strokes besides the left button's press, each by what a report is
+/// and its button.
+const STROKES: [((Kind, u16), Stroke); 3] = [
+    ((Kind::Motion, 0), Stroke::Drag),
+    ((Kind::Release, 0), Stroke::Release),
+    ((Kind::Press, RIGHT), Stroke::Copy),
+];
+
+impl Mouse {
+    /// The stroke, whatever other modifiers were held.
+    pub(crate) fn stroke(self) -> Stroke {
+        let made = (self.kind(), self.code & BUTTON);
+        if made == (Kind::Press, 0) {
+            let alt = self.code & ALT != 0;
+            return Stroke::Press { alt };
+        }
+        let stroke = STROKES.iter().find(|(by, _)| *by == made);
+        stroke.map_or(Stroke::Other, |(_, stroke)| *stroke)
+    }
+
+    /// Whether the report shows that a right-click before it is over
+    /// (#2048): its release, or, where the host never reported that, any
+    /// button going down or motion with none held.
+    pub(crate) fn ends_right_click(self) -> bool {
+        matches!(
+            (self.kind(), self.code & BUTTON),
+            (Kind::Press, _) | (Kind::Release, RIGHT) | (Kind::Motion, BUTTON)
+        )
+    }
+
+    /// Whether a button went down.
+    pub(crate) fn pressed(self) -> bool {
+        self.kind() == Kind::Press
+    }
+
+    /// The edge of `area` the report is past: above its first row or below
+    /// its last.
+    fn past(self, area: Area) -> Option<Edge> {
+        let (_, row) = self.host_cell();
+        if row < area.top {
+            return Some(Edge::Above);
+        }
+        (row - area.top >= area.rows).then_some(Edge::Below)
+    }
+
+    /// Where the report is among the rows of `area` (#2029). `bare` says
+    /// that no session frame shows round the area, so that a drag may find
+    /// no row beyond it to rest on: there its first and last rows are edges
+    /// too, where it has a row between them.
+    pub(crate) fn reach(self, area: Area, bare: bool) -> Reach {
+        if let Some(edge) = self.past(area) {
+            return Reach::Past(edge);
+        }
+        let brink = Area {
+            top: area.top + 1,
+            rows: area.rows.saturating_sub(2),
+            ..area
+        };
+        let onto = self.past(brink).filter(|_| bare && brink.rows > 0);
+        onto.map_or(Reach::Inside, Reach::Onto)
+    }
+}
+
+/// Where a drag is among the rows of the session's area.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reach {
+    /// On a row that is no edge.
+    Inside,
+    /// On the first or the last row, where that row is an edge.
+    Onto(Edge),
+    /// Above the first row or below the last.
+    Past(Edge),
+}
+
+/// The top or the bottom edge of the session's area, which a drag held past
+/// it scrolls history from (#1506; text-selection.md, "Rows and history").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Edge {
+    Above,
+    Below,
+}
+
+impl Edge {
+    /// The rows a drag held past it scrolls history: back past the top,
+    /// forward past the bottom.
+    pub(crate) fn rows(self) -> isize {
+        match self {
+            Self::Above => 1,
+            Self::Below => -1,
+        }
     }
 }
 
@@ -663,6 +781,9 @@ mod tests {
             assert_eq!(gesture(modifiers, false), Gesture::Click);
             assert_eq!(gesture(64 + modifiers, false), Gesture::WheelUp);
             assert_eq!(gesture(65 + modifiers, false), Gesture::WheelDown);
+            assert_eq!(mouse(64 + modifiers, 3, 3, false).notch(), Some(-1));
+            assert_eq!(mouse(65 + modifiers, 3, 3, false).notch(), Some(1));
+            assert_eq!(mouse(modifiers, 3, 3, false).notch(), None);
         }
         for (code, released) in [
             (0, true),
@@ -677,5 +798,91 @@ mod tests {
         }
         assert_eq!(mouse(0, 5, 7, false).host_cell(), (4, 6));
         assert_eq!(mouse(0, 0, 0, false).host_cell(), (0, 0));
+    }
+
+    /// CLP-04 (pure supplement, #1505): to a text selection the left button
+    /// presses, with or without Alt, drags and releases, and the right
+    /// button's press copies, whatever else is held; its release, its
+    /// motion, the middle button, bare motion and the wheel are nothing.
+    #[test]
+    fn clp_04_the_left_button_selects_and_the_right_button_copies() {
+        let stroke = |code, released| mouse(code, 1, 1, released).stroke();
+        for held in [0, 4, 16, 20] {
+            assert_eq!(stroke(held, false), Stroke::Press { alt: false });
+            assert_eq!(stroke(8 + held, false), Stroke::Press { alt: true });
+            assert_eq!(stroke(32 + held, false), Stroke::Drag);
+            assert_eq!(stroke(40 + held, false), Stroke::Drag);
+            assert_eq!(stroke(held, true), Stroke::Release);
+            assert_eq!(stroke(2 + held, false), Stroke::Copy);
+            assert_eq!(stroke(10 + held, false), Stroke::Copy);
+            for other in [1, 33, 34, 35, 64, 65, 66] {
+                assert_eq!(stroke(other + held, false), Stroke::Other, "{other}");
+            }
+            assert_eq!(stroke(2 + held, true), Stroke::Other);
+            assert_eq!(stroke(1 + held, true), Stroke::Other);
+        }
+        assert!(press(1, 1).pressed());
+        assert!(mouse(2, 1, 1, false).pressed());
+        assert!(!drag(1, 1).pressed());
+        assert!(!release(1, 1).pressed());
+        assert!(!mouse(64, 1, 1, false).pressed());
+    }
+
+    /// CLP-04 (pure supplement, #1506): a report is past the top edge of
+    /// the session's area above its first row and past the bottom edge
+    /// below its last, and past neither on any row of it, whatever its
+    /// column; past the top scrolls history back and past the bottom
+    /// forward.
+    #[test]
+    fn clp_04_a_report_is_past_an_edge_only_outside_the_areas_rows() {
+        let area = Area {
+            cols: 10,
+            rows: 3,
+            top: 2,
+            left: 4,
+        };
+        // Host rows from 1: the area's are 3, 4 and 5.
+        let reach = |row| drag(1, row).reach(area, false);
+        assert_eq!([1, 2].map(reach), [Reach::Past(Edge::Above); 2]);
+        assert_eq!([3, 4, 5].map(reach), [Reach::Inside; 3]);
+        assert_eq!([6, 7, 60].map(reach), [Reach::Past(Edge::Below); 3]);
+        assert_eq!(drag(40, 4).reach(area, false), Reach::Inside);
+        assert_eq!((Edge::Above.rows(), Edge::Below.rows()), (1, -1));
+    }
+
+    /// CLP-04 and TRM-05 (pure supplement, #2029): where no session frame
+    /// shows round the area, a report on its first row is onto the top
+    /// edge and one on its last row onto the bottom edge, whatever its
+    /// column, the rows between are inside, and outside its rows it is
+    /// past an edge as ever. An area of one or two rows has no row
+    /// between, and none of its rows is an edge.
+    #[test]
+    fn clp_04_a_bare_areas_first_and_last_rows_are_its_edges() {
+        let area = |rows| Area {
+            cols: 10,
+            rows,
+            top: 0,
+            left: 0,
+        };
+        let reach = |rows, row| drag(40, row).reach(area(rows), true);
+        let (above, below) = (Edge::Above, Edge::Below);
+        let four = [1, 2, 3, 4, 5].map(|row| reach(4, row));
+        let onto = [Reach::Onto(above), Reach::Inside, Reach::Inside];
+        assert_eq!(four[..3], onto);
+        assert_eq!(four[3..], [Reach::Onto(below), Reach::Past(below)]);
+        let three = [1, 2, 3].map(|row| reach(3, row));
+        assert_eq!(
+            three,
+            [Reach::Onto(above), Reach::Inside, Reach::Onto(below)]
+        );
+        assert_eq!([1, 2].map(|row| reach(2, row)), [Reach::Inside; 2]);
+        assert_eq!(reach(2, 3), Reach::Past(below));
+        assert_eq!(reach(1, 1), Reach::Inside);
+        assert_eq!(reach(0, 1), Reach::Past(below));
+        let lower = Area { top: 2, ..area(3) };
+        let rows = [2, 3, 4, 5, 6].map(|row| drag(1, row).reach(lower, true));
+        assert_eq!(rows[0], Reach::Past(above));
+        assert_eq!(rows[1..4], three);
+        assert_eq!(rows[4], Reach::Past(below));
     }
 }

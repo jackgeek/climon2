@@ -6,21 +6,24 @@ use climon2_core::config::tui::{StatusItem, StatusItemKind, Width as SetWidth};
 use climon2_monitor::SessionState;
 
 pub(super) mod links_slot;
+mod row;
 
 pub(super) use links_slot::LinksSlot;
+use row::{CUE, Item, Width, cells, draw};
 
 /// Between two items of a row: three spaces.
 const GAP: u16 = 3;
 /// The key-mode slot's width.
 const MODE_SLOT: u16 = 8;
-/// The status drawer's border, rounded.
-const BORDER: ratatui::symbols::border::Set = ratatui::symbols::border::ROUNDED;
+/// What the pending-prefix cue adds to the key mode, and says alone where
+/// the row is too narrow.
+const WAITING: &str = "prefix…";
 
 /// What the status drawer or bar shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Status<'a> {
-    /// The selected session's label, with any machine, or that none is
-    /// selected.
+    /// The selected session's label, which carries no machine (LNK-09),
+    /// or that none is selected.
     pub(super) label: String,
     /// The status label and its state, while a session shows one.
     pub(super) status: Option<(&'a str, SessionState)>,
@@ -28,7 +31,13 @@ pub(super) struct Status<'a> {
     pub(super) control: &'a str,
     /// The key mode's name, always shown.
     pub(super) mode: &'a str,
+    /// Whether the prefix was pressed and the next key is awaited, which
+    /// the pending-prefix cue in the key mode's slot says.
+    pub(super) waiting: bool,
     pub(super) error: Option<&'a str>,
+    /// Whether the error slot says the session's own error, which
+    /// `tui.theme.bar.error` styles, and not a notice.
+    pub(super) failed: bool,
     /// The links slot, while a relay is remembered.
     pub(super) links: Option<LinksSlot>,
     /// The command palette's hint, while key hints are on.
@@ -41,32 +50,6 @@ pub(super) struct Status<'a> {
     pub(super) colour: Option<Color>,
 }
 
-/// How an item takes its row's cells.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Width {
-    /// Exactly this many, padded or cut with `…`.
-    Cells(u16),
-    /// As many as its content needs.
-    Natural,
-    /// What the items around it leave, clipped; it never makes a row too
-    /// narrow.
-    Rest,
-}
-
-/// One item of a row, against the left edge or, after a `Rest` item, the
-/// right.
-#[derive(Clone, Debug, PartialEq)]
-struct Item {
-    text: String,
-    style: Style,
-    width: Width,
-    /// The styles of the marks it starts with, one cell each, over its
-    /// own: the links slot's.
-    marks: Vec<Style>,
-    /// What a click on it does, if anything.
-    spot: Option<Spot>,
-}
-
 /// A part of the status drawer or bar that a click acts on (chrome.md,
 /// "Mouse").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,163 +60,26 @@ pub(crate) enum Spot {
     Links,
     /// Opens the command palette.
     Hint,
+    /// The drawer's heading's `⌕`: opens the sessions list.
+    Search,
+    /// The drawer's heading's `≪` or `≫`: runs Toggle collapsed sessions
+    /// drawer.
+    Fold,
 }
+
+/// What a click on each part runs, in [`Spot`]'s order.
+const RUNS: [ConsumerCommand; 5] = [
+    ConsumerCommand::Annotations,
+    ConsumerCommand::Links,
+    ConsumerCommand::Palette,
+    ConsumerCommand::SessionsList,
+    ConsumerCommand::CollapseDrawer,
+];
 
 impl Spot {
     /// The command a click on this part runs.
     pub(crate) fn command(self) -> Command {
-        Command::Consumer(match self {
-            Self::Label => ConsumerCommand::Annotations,
-            Self::Links => ConsumerCommand::Links,
-            Self::Hint => ConsumerCommand::Palette,
-        })
-    }
-}
-
-impl Item {
-    fn new(text: impl Into<String>, width: Width) -> Self {
-        Self {
-            text: text.into(),
-            style: Style::new(),
-            width,
-            marks: Vec::new(),
-            spot: None,
-        }
-    }
-
-    fn spot(self, spot: Spot) -> Self {
-        Self {
-            spot: Some(spot),
-            ..self
-        }
-    }
-
-    /// The cells it needs to fit, unless it takes the rest.
-    fn needs(&self) -> Option<u16> {
-        match self.width {
-            Width::Cells(cells) => Some(cells),
-            Width::Natural => Some(cells(&self.text)),
-            Width::Rest => None,
-        }
-    }
-}
-
-fn cells(text: &str) -> u16 {
-    u16::try_from(text.width()).unwrap_or(u16::MAX)
-}
-
-/// Where each item kept goes on a row `width` cells wide: its first
-/// column and its width. Items are dropped from the end of the list, one
-/// at a time, until the rest fit, three spaces apart; when the first alone
-/// does not fit it is cut to the row (chrome.md, "Too narrow"). Items
-/// before a `Rest` item go from the left edge, items after it against the
-/// right edge, and the `Rest` item takes what lies between, if anything.
-fn fit(items: &[Item], width: u16) -> Vec<(usize, u16, u16)> {
-    let items = &items[..kept(items, width)];
-    let rest = items.iter().position(|item| item.width == Width::Rest);
-    let (left, right) = items.split_at(rest.unwrap_or(items.len()));
-    let mut placed = Vec::new();
-    let mut x = 0;
-    for (index, needs) in left.iter().filter_map(Item::needs).enumerate() {
-        let cells = needs.min(width.saturating_sub(x));
-        placed.push((index, x, cells));
-        x += cells + GAP;
-    }
-    let mut end = width;
-    let mut after = Vec::new();
-    for (offset, item) in right.iter().enumerate().rev() {
-        // The `Rest` item itself, the first, needs none.
-        let Some(cells) = item.needs() else { continue };
-        end -= cells;
-        after.push((left.len() + offset, end, cells));
-        end = end.saturating_sub(GAP);
-    }
-    placed.extend(rest.map(|rest| (rest, x, end.saturating_sub(x))));
-    placed.extend(after.into_iter().rev());
-    placed
-}
-
-/// How many of `items`, from the first, a row `width` cells wide keeps:
-/// items go from the end, one at a time, until the rest fit, and the
-/// first stays even alone.
-fn kept(items: &[Item], width: u16) -> usize {
-    (1..=items.len())
-        .rev()
-        .find(|kept| needs(&items[..*kept]) <= width)
-        .unwrap_or(items.len().min(1))
-}
-
-/// The cells `items` need, three spaces apart: a `Rest` item needs none,
-/// nor a gap of its own.
-fn needs(items: &[Item]) -> u16 {
-    let sized: Vec<u16> = items.iter().filter_map(Item::needs).collect();
-    let gaps = u16::try_from(sized.len().saturating_sub(1)).unwrap_or(u16::MAX);
-    sized.iter().fold(gaps.saturating_mul(GAP), |sum, cells| {
-        sum.saturating_add(*cells)
-    })
-}
-
-/// `items` for a row `width` cells wide: where the links slot does not fit
-/// whole, the items after it go, and then it gives up what follows its
-/// marks, unless the setting gives its width (chrome.md, "Too narrow").
-fn narrowed(mut items: Vec<Item>, width: u16) -> Vec<Item> {
-    let slot = |item: &Item| !item.marks.is_empty() && item.width == Width::Natural;
-    if let Some(at) = items.iter().position(slot)
-        && needs(&items[..=at]) > width
-    {
-        items.truncate(at + 1);
-        let item = &mut items[at];
-        item.text = item.text.chars().take(item.marks.len()).collect();
-    }
-    items
-}
-
-/// Draws `items` on the row `area`, as [`narrowed`] and [`fit`] place them,
-/// each in its own style. Returns where each item a click acts on was
-/// drawn.
-fn draw(buffer: &mut Buffer, area: Rect, items: Vec<Item>) -> Vec<(Spot, Rect)> {
-    let items = narrowed(items, area.width);
-    let mut spots = Vec::new();
-    for (index, x, cells) in fit(&items, area.width) {
-        let item = &items[index];
-        // The error is clipped; any other item is cut with `…`.
-        let text = match item.width {
-            Width::Rest => std::borrow::Cow::Borrowed(item.text.as_str()),
-            _ => truncate(&item.text, cells.into()),
-        };
-        let x = area.x + x;
-        let (end, _) = buffer.set_stringn(x, area.y, &text, cells.into(), Style::new());
-        let area = Rect::new(x, area.y, end - x, 1);
-        styled(buffer, area, item.style);
-        marked(buffer, area, (&text, &item.marks));
-        spots.extend(item.spot.map(|spot| (spot, area)));
-    }
-    spots
-}
-
-/// Gives each mark that `text`, drawn in `area`, starts with its own style
-/// of `marks`; the `…` of a cut is no mark.
-fn marked(buffer: &mut Buffer, area: Rect, (text, marks): (&str, &[Style])) {
-    let drawn = text.chars().take_while(|mark| *mark != '…');
-    for ((_, style), x) in drawn.zip(marks).zip(area.x..) {
-        let mark = Rect {
-            x,
-            width: 1,
-            ..area
-        };
-        styled(buffer, mark, *style);
-    }
-}
-
-/// Gives the cells `area` of an item `style` over the row's. On a reversed
-/// row a style of its own, such as a status label's, replaces the row's.
-fn styled(buffer: &mut Buffer, area: Rect, style: Style) {
-    let row = buffer.cell(area.as_position());
-    let reversed = row.is_some_and(|cell| cell.modifier.contains(Modifier::REVERSED));
-    if reversed && style != Style::new() {
-        theme::restyle(buffer, area, style);
-    } else {
-        buffer.set_style(area, style);
+        Command::Consumer(RUNS[self as usize])
     }
 }
 
@@ -282,11 +128,17 @@ impl Status<'_> {
                 StatusItemKind::Status,
                 Some(self.status(theme, Width::Natural)),
             ),
-            (StatusItemKind::Control, Some(natural(self.control))),
-            (StatusItemKind::KeyMode, Some(natural(self.mode))),
+            (
+                StatusItemKind::Control,
+                Some(self.control(Width::Natural, theme)),
+            ),
+            (
+                StatusItemKind::KeyMode,
+                Some(self.mode(Width::Natural, theme)),
+            ),
             (
                 StatusItemKind::Error,
-                Some(natural(self.error.unwrap_or_default())),
+                Some(self.error(Width::Natural, theme)),
             ),
             (StatusItemKind::Links, self.links(theme)),
             (
@@ -307,10 +159,11 @@ impl Status<'_> {
     fn listed(&self, listed: &[StatusItem], row: u16, theme: Theme) -> Vec<Item> {
         let shown = |entry: &StatusItem| {
             let item = self.item(entry.item, theme)?;
-            let width = entry
-                .width
-                .map_or(Width::Natural, |width| Width::Cells(reserved(width, row)));
-            Some(Item { width, ..item })
+            let Some(width) = entry.width else {
+                return Some(item);
+            };
+            let reserved = reserved(width, row);
+            Some(set(item, reserved))
         };
         listed.iter().filter_map(shown).collect()
     }
@@ -320,21 +173,66 @@ impl Status<'_> {
     fn slots(&self, theme: Theme) -> Vec<Item> {
         let mut slots = vec![
             self.status_slot(theme),
-            Item::new(self.control, Width::Cells(CONTROL_SLOT)),
-            Item::new(self.mode, Width::Cells(MODE_SLOT)),
-            Item::new(self.error.unwrap_or_default(), Width::Rest),
+            self.control(Width::Cells(CONTROL_SLOT), theme),
+            self.mode_slot(theme),
+            self.error(Width::Rest, theme),
         ];
         slots.extend(self.links(theme));
         slots
     }
 
-    /// The links slot at its content's width, while a relay is remembered.
+    /// The control slot, `width` wide, as `tui.theme.bar.control` says.
+    fn control(&self, width: Width, theme: Theme) -> Item {
+        Item {
+            style: theme.control(),
+            control: true,
+            ..Item::new(self.control, width)
+        }
+    }
+
+    /// The error slot, `width` wide: the session's own error as
+    /// `tui.theme.bar.error` says, a notice in the row's style.
+    fn error(&self, width: Width, theme: Theme) -> Item {
+        Item {
+            style: [Style::new(), theme.error()][usize::from(self.failed)],
+            ..Item::new(self.error.unwrap_or_default(), width)
+        }
+    }
+
+    /// The links slot at its content's width, while a relay is remembered:
+    /// its marks alone once it has to give way.
     fn links(&self, theme: Theme) -> Option<Item> {
         let slot = self.links.as_ref()?;
+        let (marks, text) = (slot.styles(theme), slot.text());
         Some(Item {
-            marks: slot.styles(theme),
-            ..Item::new(slot.text(), Width::Natural).spot(Spot::Links)
+            short: Some(text.chars().take(marks.len()).collect()),
+            marks,
+            ..Item::new(text, Width::Natural).spot(Spot::Links)
         })
+    }
+
+    /// The key mode's name, `width` wide, as `tui.theme.bar.mode` says, or while the prefix waits the
+    /// pending-prefix cue at its own width, bold as well, which never goes
+    /// (chrome.md, "The pending-prefix cue").
+    fn mode(&self, width: Width, theme: Theme) -> Item {
+        let style = theme.mode();
+        if !self.waiting {
+            return Item {
+                style,
+                ..Item::new(self.mode, width)
+            };
+        }
+        Item {
+            style: style.patch(CUE),
+            short: Some(WAITING.to_owned()),
+            stays: true,
+            ..Item::new(format!("{} · {WAITING}", self.mode), Width::Natural)
+        }
+    }
+
+    /// The key-mode slot: [`MODE_SLOT`] cells, or the cue's width.
+    fn mode_slot(&self, theme: Theme) -> Item {
+        self.mode(Width::Cells(MODE_SLOT), theme)
     }
 
     /// The status bar on the row `area`: the label, the slots and the
@@ -346,11 +244,34 @@ impl Status<'_> {
         area: Rect,
         (theme, tint): (Theme, Option<Color>),
     ) -> Vec<(Spot, Rect)> {
-        let base = tint.map_or_else(|| Style::new().reversed(), |tint| Style::new().bg(tint));
-        buffer.set_style(area, base);
+        buffer.set_style(area, base(tint));
+        self.header(buffer, area, theme)
+    }
+
+    /// The header on the row `area`: the label, the slots and the hint,
+    /// or the items the setting lists, over what is drawn there. Returns
+    /// where the parts a click acts on were drawn.
+    pub(super) fn header(
+        &self,
+        buffer: &mut Buffer,
+        area: Rect,
+        theme: Theme,
+    ) -> Vec<(Spot, Rect)> {
+        draw(buffer, area, self.items(area.width, theme))
+    }
+
+    /// Whether the header on a row `width` cells wide shows the control
+    /// slot's word whole: it may be left out of the items the setting
+    /// lists, dropped from a narrow row, or cut.
+    pub(super) fn says(&self, width: u16, theme: Theme) -> bool {
+        row::whole(self.items(width, theme), width)
+    }
+
+    /// The header's items on a row `width` cells wide: the label, the
+    /// slots and the hint, or the items the setting lists.
+    fn items(&self, width: u16, theme: Theme) -> Vec<Item> {
         if let Some(listed) = self.items {
-            let items = self.listed(listed, area.width, theme);
-            return draw(buffer, area, items);
+            return self.listed(listed, width, theme);
         }
         let mut items = vec![self.label(Width::Natural, theme)];
         items.extend(self.slots(theme));
@@ -358,135 +279,28 @@ impl Status<'_> {
             .hint
             .map(|hint| Item::new(hint, Width::Natural).spot(Spot::Hint));
         items.extend(hint);
-        draw(buffer, area, items)
-    }
-
-    /// The three-row status drawer in `area`: a rounded border in the
-    /// session's colour, or bright black without one, with the label set
-    /// into its top on the left and the hint on the right, and the slots
-    /// on the row inside. Returns where the parts a click acts on were
-    /// drawn.
-    pub(super) fn drawer(
-        &self,
-        buffer: &mut Buffer,
-        area: Rect,
-        theme: Theme,
-    ) -> Vec<(Spot, Rect)> {
-        let line = Style::new().fg(theme.colour(self.colour.unwrap_or(BRIGHT_BLACK)));
-        let width = area.width;
-        let inner = width.saturating_sub(2);
-        let row = |left: &str, fill: &str, right: &str| {
-            format!("{left}{}{right}", fill.repeat(inner.into()))
-        };
-        let (top, middle, bottom) = (area.y, area.y + 1, area.y + 2);
-        let edges = [
-            (
-                top,
-                row(BORDER.top_left, BORDER.horizontal_top, BORDER.top_right),
-            ),
-            (
-                middle,
-                row(BORDER.vertical_left, " ", BORDER.vertical_right),
-            ),
-            (
-                bottom,
-                row(
-                    BORDER.bottom_left,
-                    BORDER.horizontal_bottom,
-                    BORDER.bottom_right,
-                ),
-            ),
-        ];
-        for (y, text) in edges {
-            buffer.set_stringn(area.x, y, text, width.into(), line);
-        }
-        let within_edges = |y| Rect::new(area.x + 2, y, width.saturating_sub(4), 1);
-        let mut spots = self.titles(buffer, within_edges(top), theme);
-        let inside = within_edges(middle);
-        // The border's colour is for lines: what the row says takes the
-        // default foreground (chrome.md, "Colour").
-        buffer.set_style(inside, Style::reset());
-        let slots = match self.items {
-            Some(listed) => self.listed(&within(listed, false), inside.width, theme),
-            None => self.slots(theme),
-        };
-        spots.extend(draw(buffer, inside, slots));
-        spots
-    }
-
-    /// Sets the label on the left and the hint on the right into the top
-    /// border's row `area`, each with a space either side and cut or padded
-    /// within them, keeping them as the setting's list, or the default's,
-    /// orders them. Returns where they were drawn.
-    fn titles(&self, buffer: &mut Buffer, area: Rect, theme: Theme) -> Vec<(Spot, Rect)> {
-        let listed = self
-            .items
-            .map_or_else(|| BORDER_ITEMS.to_vec(), |listed| within(listed, true));
-        let spaced = |item: Item| {
-            let padded = |cells: u16| Width::Cells(cells.saturating_add(2));
-            Item {
-                width: item.needs().map_or(item.width, padded),
-                ..item
-            }
-        };
-        let mut items: Vec<Item> = self
-            .listed(&listed, area.width, theme)
-            .into_iter()
-            .map(spaced)
-            .collect();
-        items.truncate(kept(&items, area.width));
-        let (left, right): (Vec<Item>, Vec<Item>) = items
-            .into_iter()
-            .partition(|item| item.spot == Some(Spot::Label));
-        let row: Vec<Item> = left
-            .into_iter()
-            .chain([Item::new("", Width::Rest)])
-            .chain(right)
-            .collect();
-        let mut spots = Vec::new();
-        for (index, x, cells) in fit(&row, area.width) {
-            let item = &row[index];
-            let Some(spot) = item.spot else { continue };
-            let inner = usize::from(cells.saturating_sub(2));
-            let text = truncate(&item.text, inner);
-            let pad = " ".repeat(inner.saturating_sub(text.width()));
-            let x = area.x + x;
-            buffer.set_stringn(
-                x,
-                area.y,
-                format!(" {text}{pad} "),
-                cells.into(),
-                Style::reset().patch(item.style),
-            );
-            spots.push((spot, Rect::new(x, area.y, cells, 1)));
-        }
-        spots
+        items
     }
 }
 
-/// The top border's items without the setting: the label, then the hint.
-const BORDER_ITEMS: [StatusItem; 2] = [
-    StatusItem {
-        item: StatusItemKind::Label,
-        width: None,
-    },
-    StatusItem {
-        item: StatusItemKind::PaletteHint,
-        width: None,
-    },
-];
+/// `item` at the set width of `reserved` cells: its text cut to them, or
+/// the cue's short text where the whole does not fit.
+fn set(item: Item, reserved: u16) -> Item {
+    let short = item
+        .short
+        .filter(|_| item.stays && cells(&item.text) > reserved);
+    Item {
+        text: short.unwrap_or(item.text),
+        short: None,
+        width: Width::Cells(reserved),
+        ..item
+    }
+}
 
-/// The entries of `listed` the drawer sets into its top border, the label
-/// and the hint, when `border`, and otherwise those of its inside row, in
-/// the list's order.
-fn within(listed: &[StatusItem], border: bool) -> Vec<StatusItem> {
-    let bordered = |entry: &&StatusItem| {
-        matches!(
-            entry.item,
-            StatusItemKind::Label | StatusItemKind::PaletteHint
-        ) == border
-    };
-    listed.iter().filter(bordered).copied().collect()
+/// The status bar's background: the drawer `tint`, or reverse video
+/// without one.
+pub(super) fn base(tint: Option<Color>) -> Style {
+    tint.map_or_else(|| Style::new().reversed(), |tint| Style::new().bg(tint))
 }
 
 /// The cells a set `width` reserves on a row `row` cells wide: a
@@ -501,17 +315,15 @@ fn reserved(width: SetWidth, row: u16) -> u16 {
     }
 }
 
-/// Bright black, palette index 8, for lines.
-const BRIGHT_BLACK: Color = Color::DarkGray;
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::links_slot::tests::{on, relay};
     use super::*;
+    use crate::theme::tests::{Host, themed};
 
     /// The links slot of a monitor with one relay, `yak`, whose session is
     /// selected: `○● yak`.
-    fn links() -> Option<LinksSlot> {
+    pub(super) fn links() -> Option<LinksSlot> {
         LinksSlot::new(&[relay(1, "yak", None)], Some(&on(1)), false)
     }
 
@@ -526,28 +338,23 @@ mod tests {
             .collect()
     }
 
-    fn running() -> Status<'static> {
+    pub(in crate::screen) fn running() -> Status<'static> {
         Status {
             label: "api • vim notes.txt".to_owned(),
             status: Some(("Running", SessionState::Running)),
             control: "Controlling",
             mode: "Direct",
+            waiting: false,
             error: None,
+            failed: false,
             links: None,
-            hint: Some("Ctrl+P: commands"),
+            hint: Some("Ctrl+P: Commands"),
             items: None,
             colour: None,
         }
     }
 
-    fn drawer(status: &Status<'_>, width: u16) -> Vec<String> {
-        let area = Rect::new(0, 0, width, 3);
-        let mut buffer = Buffer::empty(area);
-        status.drawer(&mut buffer, area, Theme::new(None));
-        rows(&buffer)
-    }
-
-    fn bar(status: &Status<'_>, width: u16) -> String {
+    pub(super) fn bar(status: &Status<'_>, width: u16) -> String {
         let area = Rect::new(0, 0, width, 1);
         let mut buffer = Buffer::empty(area);
         status.bar(&mut buffer, area, (Theme::new(None), None));
@@ -555,8 +362,9 @@ mod tests {
     }
 
     /// CHR-06 (pure supplement; chrome.md, "Mouse"): a click on the label
-    /// opens the annotations editor, on the links slot the links dialog
-    /// and on the hint the command palette.
+    /// opens the annotations editor, on the links slot the links dialog,
+    /// on the hint the command palette and on `⌕` the sessions list; on
+    /// `≪` or `≫` it runs Toggle collapsed sessions drawer.
     #[test]
     fn each_spot_opens_its_own_element() {
         let opens = |spot: Spot| spot.command();
@@ -564,91 +372,24 @@ mod tests {
         assert_eq!(opens(Spot::Label), consumer(ConsumerCommand::Annotations));
         assert_eq!(opens(Spot::Links), consumer(ConsumerCommand::Links));
         assert_eq!(opens(Spot::Hint), consumer(ConsumerCommand::Palette));
-    }
-
-    /// CHR-01 and CHR-13 (pure supplement; chrome.md, "The status
-    /// drawer"): the label and the hint are set into the top border, and
-    /// the inside row holds the status in 18 cells, the control in 15, the
-    /// key mode in 8 and the error in the rest, three spaces apart.
-    #[test]
-    fn the_status_drawer_sets_the_label_and_hint_in_its_border() {
-        let status = Status {
-            error: Some("connection refused"),
-            ..running()
-        };
-        assert_eq!(
-            drawer(&status, 75),
-            [
-                "╭─ api • vim notes.txt ──────────────────────────────── Ctrl+P: commands ─╮",
-                "│  Running             Controlling       Direct     connection refused    │",
-                "╰─────────────────────────────────────────────────────────────────────────╯",
-            ]
-        );
+        assert_eq!(opens(Spot::Search), consumer(ConsumerCommand::SessionsList));
+        assert_eq!(opens(Spot::Fold), consumer(ConsumerCommand::CollapseDrawer));
     }
 
     /// CHR-01 (pure supplement): with no session selected the label says
     /// so, status and control are blank, and the key mode still shows;
     /// with key hints off there is no hint.
     #[test]
-    fn with_no_session_the_drawer_shows_only_the_label_and_the_key_mode() {
+    fn with_no_session_the_bar_shows_only_the_label_and_the_key_mode() {
         let status = Status {
             label: "No session selected".to_owned(),
             mode: "Prefixed",
             ..Status::default()
         };
         assert_eq!(
-            drawer(&status, 60),
-            [
-                "╭─ No session selected ────────────────────────────────────╮",
-                "│                                        Prefixed          │",
-                "╰──────────────────────────────────────────────────────────╯",
-            ]
+            bar(&status, 70),
+            "No session selected                                          Prefixed "
         );
-    }
-
-    /// CHR-02 and CHR-13 (pure supplement; chrome.md, "Too narrow"): too
-    /// narrow a border loses the hint first, then cuts the label from its
-    /// end with `…`; too narrow an inside row loses its items from the end,
-    /// the error taking only what is left, and the first alone is cut.
-    #[test]
-    fn too_narrow_a_drawer_drops_the_hint_then_cuts_the_label() {
-        let status = Status {
-            error: Some("connection refused"),
-            links: links(),
-            ..running()
-        };
-        let top = |width| drawer(&status, width).remove(0);
-        assert_eq!(top(46), "╭─ api • vim notes.txt ─── Ctrl+P: commands ─╮");
-        assert_eq!(top(45), "╭─ api • vim notes.txt ─────────────────────╮");
-        assert_eq!(top(25), "╭─ api • vim notes.txt ─╮");
-        assert_eq!(top(24), "╭─ api • vim notes.t… ─╮");
-        assert_eq!(top(9), "╭─ ap… ─╮");
-        let inside = |width| drawer(&status, width).remove(1);
-        assert_eq!(
-            inside(81),
-            "│  Running             Controlling       Direct     connection refused   ○● yak │"
-        );
-        assert_eq!(
-            inside(60),
-            "│  Running             Controlling       Direct     ○● yak │"
-        );
-        assert_eq!(
-            inside(56),
-            "│  Running             Controlling       Direct     ○● │"
-        );
-        assert_eq!(
-            inside(55),
-            "│  Running             Controlling       Direct     c │"
-        );
-        assert_eq!(
-            inside(51),
-            "│  Running             Controlling       Direct   │"
-        );
-        assert_eq!(
-            inside(50),
-            "│  Running             Controlling               │"
-        );
-        assert_eq!(inside(15), "│  Running    │");
     }
 
     /// CHR-03 and CHR-13 (pure supplement; chrome.md, "The status bar"):
@@ -663,7 +404,7 @@ mod tests {
         };
         assert_eq!(
             bar(&status, 84),
-            "vim    Running             Controlling       Direct        ○● yak   Ctrl+P: commands"
+            "vim    Running             Controlling       Direct        ○● yak   Ctrl+P: Commands"
         );
         assert_eq!(
             bar(&status, 70),
@@ -675,31 +416,9 @@ mod tests {
         };
         assert_eq!(
             bar(&unlinked, 75),
-            "vim    Running             Controlling       Direct        Ctrl+P: commands"
+            "vim    Running             Controlling       Direct        Ctrl+P: Commands"
         );
         assert_eq!(bar(&unlinked, 10), "vim       ");
-    }
-
-    /// #658: a status label wider than the slot's 18 cells, a Windows
-    /// NTSTATUS, widens the slot to show it whole, the error taking the
-    /// cell it gives up; an 18-cell label fills the slot exactly.
-    #[test]
-    fn a_status_wider_than_its_slot_shows_whole() {
-        let status = |label| Status {
-            label: "vim".to_owned(),
-            status: Some((label, SessionState::FailedExit)),
-            error: Some("connection refused"),
-            hint: None,
-            ..running()
-        };
-        assert_eq!(
-            bar(&status("Failed (0xC000013A)"), 75),
-            "vim   Failed (0xC000013A)   Controlling       Direct     connection refused"
-        );
-        assert_eq!(
-            bar(&status("Failed (signal 15)"), 75),
-            "vim   Failed (signal 15)   Controlling       Direct     connection refused "
-        );
     }
 
     /// CHR-08 (pure supplement): the bar sits on the drawer tint, its status
@@ -766,79 +485,26 @@ mod tests {
         }
     }
 
-    /// CHR-10 (pure supplement): the drawer's border is bright black, and
-    /// in monochrome has no colour.
-    #[test]
-    fn the_drawers_border_is_bright_black() {
-        let area = Rect::new(0, 0, 40, 3);
-        for (theme, colour) in [
-            (Theme::new(None), Color::DarkGray),
-            (Theme::new(Some(std::ffi::OsStr::new("1"))), Color::Reset),
-        ] {
-            let mut buffer = Buffer::empty(area);
-            running().drawer(&mut buffer, area, theme);
-            assert_eq!(buffer[(0, 0)].fg, colour);
-            assert_eq!(buffer[(39, 1)].fg, colour);
-            assert_eq!(buffer[(5, 0)].fg, Color::Reset, "the label");
-        }
-    }
-
-    /// CHR-10 and LNK-07 (pure supplement; chrome.md, "Colour"): the
-    /// drawer's border takes the session's colour, black and bright black
-    /// too, and the control, the key mode, the error and the links slot
-    /// inside it the default foreground.
-    #[test]
-    fn the_drawers_inside_row_is_not_in_the_borders_colour() {
-        for colour in [Color::Green, Color::Black, Color::DarkGray] {
-            let status = Status {
-                error: Some("refused"),
-                links: links(),
-                colour: Some(colour),
-                ..running()
-            };
-            let area = Rect::new(0, 0, 80, 3);
-            let mut buffer = Buffer::empty(area);
-            status.drawer(&mut buffer, area, Theme::new(None));
-            assert_eq!(buffer[(0, 1)].fg, colour);
-            assert_eq!(buffer[(79, 1)].fg, colour);
-            // From the control slot to the links slot's last cell.
-            let inside: Vec<_> = (23..78).map(|x| buffer[(x, 1)].fg).collect();
-            assert_eq!(inside, [Color::Reset; 55], "{colour:?}");
-        }
-    }
-
     /// CHR-10 (pure supplement, #1210): a black session's label is bright
-    /// black, to be read, in the drawer's black border and in the bar; a
-    /// bright black session's label and border are both bright black.
+    /// black, to be read, as a bright black one's is.
     #[test]
-    fn chr_10_a_black_sessions_label_is_bright_black_in_a_black_border() {
-        for (colour, line) in [
-            (Color::Black, Color::Black),
-            (Color::DarkGray, Color::DarkGray),
-        ] {
+    fn chr_10_a_black_sessions_label_is_bright_black() {
+        for colour in [Color::Black, Color::DarkGray] {
             let status = Status {
                 colour: Some(colour),
                 ..running()
             };
-            let area = Rect::new(0, 0, 60, 3);
-            let mut buffer = Buffer::empty(area);
-            status.drawer(&mut buffer, area, Theme::new(None));
-            let cell = |x, y| (buffer[(x, y)].symbol(), buffer[(x, y)].fg);
-            assert_eq!(cell(3, 0), ("a", Color::DarkGray), "the name");
-            assert_eq!(cell(9, 0), ("v", Color::DarkGray), "the title");
-            assert_eq!(cell(0, 0), ("╭", line));
-            assert_eq!(cell(0, 1), ("│", line));
             let area = Rect::new(0, 0, 60, 1);
             let mut buffer = Buffer::empty(area);
             status.bar(&mut buffer, area, (Theme::new(None), Some(Color::Blue)));
-            let text: Vec<_> = (0..4).map(|x| buffer[(x, 0)].fg).collect();
-            assert!(text.contains(&Color::DarkGray), "the bar's label");
-            assert!(!text.contains(&Color::Black), "the bar's label");
+            let cell = |x| (buffer[(x, 0)].symbol(), buffer[(x, 0)].fg);
+            assert_eq!(cell(0), ("a", Color::DarkGray), "the name");
+            assert_eq!(cell(6), ("v", Color::DarkGray), "the title");
         }
     }
 
-    /// CHR-06 (pure supplement; chrome.md, "Mouse"): the drawer and the
-    /// bar say where the label, the links slot and the hint were drawn, the
+    /// CHR-06 (pure supplement; chrome.md, "Mouse"): the bar
+    /// says where the label, the links slot and the hint were drawn, the
     /// parts a click acts on; a part not drawn has no spot.
     #[test]
     fn the_label_links_and_hint_are_where_they_were_drawn() {
@@ -847,17 +513,6 @@ mod tests {
             links: links(),
             ..running()
         };
-        let area = Rect::new(0, 0, 80, 3);
-        let mut buffer = Buffer::empty(area);
-        let spots = status.drawer(&mut buffer, area, Theme::new(None));
-        assert_eq!(
-            spots,
-            [
-                (Spot::Label, Rect::new(2, 0, 5, 1)),
-                (Spot::Hint, Rect::new(60, 0, 18, 1)),
-                (Spot::Links, Rect::new(72, 1, 6, 1)),
-            ]
-        );
         let row = Rect::new(0, 0, 84, 1);
         let spots = status.bar(&mut Buffer::empty(row), row, (Theme::new(None), None));
         assert_eq!(
@@ -874,7 +529,7 @@ mod tests {
     }
 
     /// The setting's entry for `item`, with `width` if set.
-    fn entry(item: StatusItemKind, width: Option<SetWidth>) -> StatusItem {
+    pub(super) fn entry(item: StatusItemKind, width: Option<SetWidth>) -> StatusItem {
         StatusItem { item, width }
     }
 
@@ -897,121 +552,168 @@ mod tests {
         };
         assert_eq!(
             bar(&status, 50),
-            "Direct   vim   Ctrl+P: commands   refused         "
+            "Direct   vim   Ctrl+P: Commands   refused         "
         );
     }
 
-    /// CHR-14 (pure supplement; chrome.md, "Widths"): a set width is
-    /// exactly its cells, shorter content padded and longer cut with `…`;
-    /// a percentage is of the whole bar, rounded down and at least 1 cell.
+    /// CLP-05 (pure supplement, #2030; chrome.md, "Too narrow" and
+    /// "Widths"): the header says whether it shows the control slot's
+    /// word whole. With no setting it does from the width that holds the
+    /// label, the status slot and the control slot; with the setting,
+    /// where the slot is listed and its width holds the word.
     #[test]
-    fn a_set_width_pads_or_cuts_its_item_to_exactly_its_cells() {
-        let items = [
-            entry(StatusItemKind::Label, Some(SetWidth::Cells(6))),
-            entry(StatusItemKind::Control, Some(SetWidth::Cells(5))),
-            entry(StatusItemKind::Error, Some(SetWidth::Percent(25))),
-            entry(StatusItemKind::KeyMode, Some(SetWidth::Percent(1))),
-            entry(StatusItemKind::PaletteHint, None),
-        ];
+    fn the_header_says_whether_it_shows_the_control_slots_word_whole() {
+        let theme = Theme::new(None);
         let status = Status {
             label: "vim".to_owned(),
-            error: Some("connection refused"),
-            items: Some(&items),
+            control: "Snapshot",
             ..running()
         };
-        assert_eq!(
-            bar(&status, 50),
-            "vim      Cont…   connection …   …                 "
-        );
-        assert_eq!(
-            bar(&status, 79),
-            format!(
-                "vim      Cont…   connection refused    …   Ctrl+P: commands{}",
-                " ".repeat(20)
-            )
-        );
+        for width in 0..=90 {
+            let drawn = bar(&status, width).contains("Snapshot");
+            assert_eq!(status.says(width, theme), drawn, "{width}");
+            assert_eq!(drawn, width >= 3 + GAP + 18 + GAP + CONTROL_SLOT);
+        }
+        let control = |cells: u16| entry(StatusItemKind::Control, Some(SetWidth::Cells(cells)));
+        let free = entry(StatusItemKind::Control, None);
+        let mode = entry(StatusItemKind::KeyMode, None);
+        let label = entry(StatusItemKind::Label, None);
+        let cases: [(&[StatusItem], u16, bool); 9] = [
+            (&[label, control(8)], 40, true),
+            (&[label, control(7)], 40, false),
+            (&[label, mode], 40, false),
+            (&[], 40, false),
+            (&[label, free], 3 + GAP + 8, true),
+            (&[label, free], 3 + GAP + 7, false),
+            // The first item is cut, not dropped.
+            (&[free, mode], 8, true),
+            (&[free, mode], 7, false),
+            (&[mode, free, label], 6 + GAP + 8, true),
+        ];
+        for (items, width, whole) in cases {
+            let status = Status {
+                items: Some(items),
+                ..status.clone()
+            };
+            assert_eq!(status.says(width, theme), whole, "{items:?} {width}");
+            let drawn = bar(&status, width).contains("Snapshot");
+            assert_eq!(drawn, whole, "{items:?} {width}");
+        }
     }
 
-    /// CHR-15 (pure supplement; chrome.md, "Too narrow"): with the setting,
-    /// items go from the end of the list first, one at a time, until the
-    /// rest fit; the first alone is cut with `…`.
+    /// CHR-02, CHR-08, CHR-10 and SET-01 (pure supplement, #2054):
+    /// `bar.control` styles the control slot's word alone, whatever it
+    /// says, on the band, on a tinted bar and with the items listed. On a
+    /// bar in reverse video the word takes its style alone, as the status
+    /// label does; in monochrome a colour alone leaves it reversed.
     #[test]
-    fn too_narrow_a_set_bar_drops_items_from_the_end() {
-        let items = [
-            entry(StatusItemKind::Label, None),
-            entry(StatusItemKind::KeyMode, Some(SetWidth::Cells(8))),
-            entry(StatusItemKind::PaletteHint, None),
-        ];
-        let status = Status {
-            label: "api • vim".to_owned(),
-            items: Some(&items),
-            ..running()
+    fn chr_02_the_control_setting_styles_the_control_slot() {
+        let listed = [entry(StatusItemKind::Control, Some(SetWidth::Cells(18)))];
+        let tint = Color::Rgb(16, 16, 16);
+        let area = Rect::new(0, 0, 80, 1);
+        let drawn = |style: &str, host, (tint, items), control| {
+            let config = format!("[tui.theme.bar]\ncontrol = {style}\n");
+            let status = Status {
+                control,
+                items,
+                error: Some("refused"),
+                ..running()
+            };
+            let mut buffer = Buffer::empty(area);
+            status.bar(&mut buffer, area, (themed(&config, host), tint));
+            buffer
         };
-        assert_eq!(bar(&status, 39), "api • vim   Direct     Ctrl+P: commands");
-        assert_eq!(bar(&status, 38), "api • vim   Direct                    ");
-        assert_eq!(bar(&status, 20), "api • vim   Direct  ");
-        assert_eq!(bar(&status, 19), "api • vim          ");
-        assert_eq!(bar(&status, 5), "api …");
-        assert_eq!(
-            bar(
-                &Status {
-                    items: Some(&[]),
-                    ..status
-                },
-                5
-            ),
-            "     "
-        );
+        let shown = |buffer: &Buffer, fg, bg, modifier| -> String {
+            let cells = buffer.content.iter();
+            let cells =
+                cells.filter(|cell| (cell.fg, cell.bg, cell.modifier) == (fg, bg, modifier));
+            cells.map(|cell| cell.symbol()).collect()
+        };
+        let set = "{ color = \"magenta\", bold = true }";
+        for control in ["Controlling", "Not controlling", "Read-only"] {
+            for items in [None, Some(&listed[..])] {
+                for (tint, bg) in [(Some(tint), tint), (None, Color::Reset)] {
+                    let buffer = drawn(set, Host::Bright, (tint, items), control);
+                    let word = shown(&buffer, Color::Magenta, bg, Modifier::BOLD);
+                    assert_eq!(word, control, "{tint:?}");
+                }
+            }
+        }
+        let reversed = Modifier::REVERSED;
+        let mono = |style| {
+            let buffer = drawn(style, Host::Monochrome, (None, None), "Controlling");
+            shown(&buffer, Color::Reset, Color::Reset, reversed)
+        };
+        assert!(mono("{ color = \"magenta\" }").contains("Controlling"));
+        assert!(!mono("{ italic = true }").contains("Controlling"));
     }
 
-    /// CHR-14 (pure supplement; chrome.md, "Choosing the items"): in the
-    /// status drawer the label and the hint stay set into the top border,
-    /// on the left and the right, at any set width, and the other items
-    /// fill the inside row in the list's order.
+    /// CHR-02, CHR-08, CHR-10, KEY-15 and SET-01 (pure supplement, #2054):
+    /// the key mode is cyan and the session's error red, or as `bar.mode`
+    /// and `bar.error` say, on a tint and, alone, on a bar in reverse
+    /// video, with the items listed too; the pending-prefix cue is bold as
+    /// well. A notice in the error slot keeps the row's own style, and in
+    /// monochrome so do all three, but for the cue's bold.
     #[test]
-    fn the_drawer_sets_the_label_and_hint_in_its_border_and_the_rest_inside() {
-        let items = [
-            entry(StatusItemKind::Error, Some(SetWidth::Cells(10))),
-            entry(StatusItemKind::PaletteHint, None),
-            entry(StatusItemKind::Status, None),
-            entry(StatusItemKind::Label, Some(SetWidth::Cells(5))),
-        ];
-        let status = Status {
-            error: Some("connection refused"),
-            items: Some(&items),
-            ..running()
-        };
-        assert_eq!(
-            drawer(&status, 40),
-            [
-                "╭─ api … ─────────── Ctrl+P: commands ─╮",
-                "│ connectio…    Running                │",
-                "╰──────────────────────────────────────╯",
-            ]
-        );
-        let wide = [entry(StatusItemKind::Label, Some(SetWidth::Percent(50)))];
-        let status = Status {
-            label: "vim".to_owned(),
-            items: Some(&wide),
-            ..running()
-        };
-        assert_eq!(drawer(&status, 24)[0], "╭─ vim        ─────────╮");
+    fn chr_02_the_key_mode_and_an_error_have_their_colours() {
+        let set = "[tui.theme.bar]\nmode = { color = \"magenta\", italic = true }\n\
+             error = { color = \"green\", fill = true }\n";
+        let listed = [StatusItemKind::KeyMode, StatusItemKind::Error].map(|item| entry(item, None));
+        let area = Rect::new(0, 0, 90, 1);
+        let (none, bold, italic) = (Modifier::empty(), Modifier::BOLD, Modifier::ITALIC);
+        let fill = Some(Color::Rgb(0, 60, 30));
+        let (red, green) = ((Color::Red, None), (Color::Green, fill));
+        for (config, (ink, slant), (wrong, fill)) in [
+            ("", (Color::Cyan, none), red),
+            (set, (Color::Magenta, italic), green),
+        ] {
+            let cases = [None, Some(&listed[..])]
+                .into_iter()
+                .flat_map(|items| [Some(Color::Blue), None].map(|tint| (items, tint)));
+            for ((items, tint), failed) in cases.flat_map(|case| [(case, true), (case, false)]) {
+                let resting = (
+                    Color::Reset,
+                    tint.unwrap_or_default(),
+                    [Modifier::REVERSED, none][usize::from(tint.is_some())],
+                );
+                let own = tint.unwrap_or_default();
+                for (waiting, word, weight) in
+                    [(false, "Direct", none), (true, "Direct · prefix…", bold)]
+                {
+                    let status = Status {
+                        waiting,
+                        error: Some("refused"),
+                        failed,
+                        items,
+                        ..running()
+                    };
+                    let mut buffer = Buffer::empty(area);
+                    let theme = themed(config, Host::Bright);
+                    status.bar(&mut buffer, area, (theme, tint));
+                    let what = format!("{config:?} {tint:?} {waiting} {failed}");
+                    assert_eq!(look(&buffer, word), (ink, own, slant | weight), "{what}");
+                    let error = (wrong, fill.unwrap_or(own), none);
+                    let wanted = [resting, error][usize::from(failed)];
+                    assert_eq!(look(&buffer, "refused"), wanted, "{what}");
+                    let theme = themed("", Host::Monochrome);
+                    let mut buffer = Buffer::empty(area);
+                    status.bar(&mut buffer, area, (theme, tint));
+                    let (fg, bg, rest) = resting;
+                    assert_eq!(look(&buffer, word), (fg, bg, rest | weight), "{what}");
+                    assert_eq!(look(&buffer, "refused"), resting, "{what}");
+                }
+            }
+        }
     }
 
-    /// CHR-15 (pure supplement): the top border loses its items from the
-    /// end of the list first, the hint keeping its place on the right.
-    #[test]
-    fn too_narrow_a_set_border_drops_the_items_listed_last() {
-        let items = [
-            entry(StatusItemKind::PaletteHint, None),
-            entry(StatusItemKind::Label, None),
-        ];
-        let status = Status {
-            label: "vim".to_owned(),
-            items: Some(&items),
-            ..running()
-        };
-        assert_eq!(drawer(&status, 30)[0], "╭─ vim ─── Ctrl+P: commands ─╮");
-        assert_eq!(drawer(&status, 29)[0], "╭──────── Ctrl+P: commands ─╮");
+    /// How every cell of `word` on `buffer`'s one row is drawn.
+    fn look(buffer: &Buffer, word: &str) -> (Color, Color, Modifier) {
+        let row = rows(buffer).remove(0);
+        let at = row[..row.find(word).unwrap()].chars().count();
+        let cells = &buffer.content[at..at + word.chars().count()];
+        let looks = cells.iter().map(|cell| (cell.fg, cell.bg, cell.modifier));
+        let looks: Vec<_> = looks.collect();
+        assert!(looks.iter().all(|look| *look == looks[0]), "{looks:?}");
+        looks[0]
     }
 }

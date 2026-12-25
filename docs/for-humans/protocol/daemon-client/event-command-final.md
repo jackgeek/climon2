@@ -165,6 +165,18 @@ daemon never learns how the command ended, because its hang-up or the kill
 of what remained of the command's terminal session failed before it reaped
 the command, it sends no Command final: the streams end without one.
 
+As the session ends, the daemon writes everything still queued for its
+connections, then closes them. A client that sent requests the daemon will not
+read, before that or during it, still reads every record up to the end of its
+stream. Windows discards what a client had not read when a connection closes
+with such requests unread, or when the client writes to it once it is closed.
+There the daemon therefore ends its own side first, discards what the client
+still sends, and closes the connection only once the client has closed its end
+([#2224](https://github.com/jackgeek/climon2/issues/2224)). Writing and that
+wait together last at most one second; a client that has not read its records
+by then can lose them. A client should close its end once it reads the end of
+the stream.
+
 For the one monitor connection owed the session's
 [last screen](event-restoration-begin.md#last-screen), that screen's records
 come right before its Command final.

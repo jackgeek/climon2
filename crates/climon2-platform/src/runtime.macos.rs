@@ -6,7 +6,7 @@ use std::{io, marker::PhantomData, path::Path};
 pub(super) use super::unix::temp_folder;
 pub(super) use super::unix::{
     Address, EXAMPLE_DIRECTORY, Listener, SOCKET_PATH_MAX, Stream, bind, connect, into_stream,
-    runtime_root, validate_stale_socket,
+    may_close, runtime_root, validate_stale_socket,
 };
 
 pub(super) struct SocketFreshness<T>(PhantomData<T>);

@@ -30,19 +30,31 @@ const STATE: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferen
 
 /// The next six messages, which are the state messages once each: the
 /// first five of them. The sixth says that the web view's paired browser
-/// has no pairing under way.
+/// has no pairing under way; a toast may come before it.
 fn state(view: &mut Socket) -> [Value; 5] {
     let state = STATE.map(|_| next(view));
     assert_eq!(state.each_ref().map(|message| &message["type"]), STATE);
     let none = json!({ "type": "pairing", "pairing": null });
-    assert_eq!(next(view), none);
+    assert_eq!(beside_toasts(view), none);
     state
 }
 
-/// Reads what `view` is told until the monitor has started, counts
-/// `attention` sessions that need attention, and lists each of `rows`, a
-/// session with its state.
+/// The next message of `view` but a toast: what those say of a session's
+/// news, and when, is tested in web_toasts.rs.
+fn beside_toasts(view: &mut Socket) -> Value {
+    loop {
+        let message = next(view);
+        if message["type"] != "toast" {
+            return message;
+        }
+    }
+}
+
+/// Reads what `view` is told, all of its state messages first, until the
+/// monitor has started, counts `attention` sessions that need attention,
+/// and lists each of `rows`, a session with its state.
 fn told(view: &mut Socket, attention: u64, rows: &[(&str, &str)]) {
+    let mut first = state(view).into_iter();
     let monitor = json!([null, attention]);
     let (mut told, mut states) = (Value::Null, BTreeMap::new());
     let text = |value: &Value| value.as_str().unwrap().to_owned();
@@ -51,7 +63,7 @@ fn told(view: &mut Socket, attention: u64, rows: &[(&str, &str)]) {
             .iter()
             .any(|(id, state)| states.get(*id).is_none_or(|told| told != state))
     {
-        let message = next(view);
+        let message = first.next().unwrap_or_else(|| next(view));
         if message["type"] == "monitor" {
             told = json!([message["starting"], message["attention"]]);
         }
@@ -151,12 +163,12 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     // Only what changes comes, and it comes to both.
     report_state(&package, "Gamma", "idle");
     for view in [&mut first, &mut second] {
-        let monitor = next(view);
+        let monitor = beside_toasts(view);
         assert_eq!(
             (&monitor["type"], &monitor["attention"]),
             (&json!("monitor"), &json!(2))
         );
-        let sessions = next(view);
+        let sessions = beside_toasts(view);
         let rows = sessions["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{sessions}");
         assert_eq!(

@@ -50,6 +50,21 @@ fn every_vocabulary_name_maps_to_its_control_byte_and_back_by_byte() {
     }
 }
 
+/// KEY-12 (Contract): `Ctrl+5`, `Ctrl+6` and `Ctrl+7`, as the monitor shows
+/// them, name the keys `Ctrl+]`, `Ctrl+^` and `Ctrl+_`.
+#[test]
+fn key_12_a_digit_names_the_control_key_that_it_sends() {
+    for (digit, bracket) in [
+        ("Ctrl+5", "Ctrl+]"),
+        ("Ctrl+6", "Ctrl+^"),
+        ("Ctrl+7", "Ctrl+_"),
+    ] {
+        let named = ControlKey::from_name(digit).unwrap();
+        assert_eq!(Some(named), ControlKey::from_name(bracket));
+        assert_eq!(named.to_string(), bracket);
+    }
+}
+
 #[test]
 fn only_the_exact_spelling_of_single_control_keys_is_accepted() {
     for bad in [
@@ -64,6 +79,10 @@ fn only_the_exact_spelling_of_single_control_keys_is_accepted() {
         "Ctrl+{",
         "Ctrl+?",
         "Ctrl+1",
+        "Ctrl+4",
+        "Ctrl+8",
+        "ctrl+5",
+        "Ctrl+55",
         "Ctrl+space",
         "Ctrl+SPACE",
         "Ctrl+ ",

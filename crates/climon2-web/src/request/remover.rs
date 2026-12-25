@@ -79,7 +79,7 @@ mod tests {
     use crate::{
         answers::tests::{fixed, parts},
         request::tests::{
-            NOT_FOUND, OK, OPENING, REDIRECT, TOO_LARGE, WRONG_ADDRESS, asked, host, status,
+            NOT_FOUND, OK, OPENING, REDIRECT, TOO_LARGE, WORKER, WRONG_ADDRESS, asked, host, status,
         },
     };
 
@@ -151,14 +151,32 @@ mod tests {
         assert!(SCRIPT.is_ascii());
     }
 
-    /// A23 and A28: the notification worker's own path is the one
-    /// exception. It is answered as it is without the mark: with the 404
-    /// until that worker is served.
+    /// A23, A25 and A28: the notification worker's own path is the one
+    /// exception. It is answered as it is without the mark: with the
+    /// notification worker, never stored, under the fixed headers and no
+    /// other, so that nothing widens its scope.
     #[test]
     fn the_web_monitors_own_worker_path_is_the_one_exception() {
         assert_eq!(OWN, "/notify/worker.js");
-        assert_eq!(got(OWN, MARKED), NOT_FOUND);
-        assert_eq!(got(OWN, ""), NOT_FOUND);
+        let marked = asked(&format!("GET {OWN} HTTP/1.1\r\n{LOCAL}{MARKED}\r\n"));
+        let (status, headers, body) = parts(&marked);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, WORKER);
+        assert_ne!(body, SCRIPT.as_bytes());
+        let mut expected: Vec<_> = [
+            ("Content-Type", "text/javascript; charset=utf-8".to_owned()),
+            ("Content-Length", WORKER.len().to_string()),
+            ("Cache-Control", "no-store".to_owned()),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        expected.extend(fixed());
+        assert_eq!(headers, expected);
+        assert_eq!(asked(&format!("GET {OWN} HTTP/1.1\r\n{LOCAL}\r\n")), marked);
+        // Its folder holds nothing else, and no page.
+        assert_eq!(got("/notify/", ""), NOT_FOUND);
+        assert_eq!(got("/notify", ""), NOT_FOUND);
     }
 
     /// Only a `GET` with the mark as a browser sends it is such a
