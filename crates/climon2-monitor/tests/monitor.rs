@@ -19,6 +19,7 @@ use climon2_monitor::{
     Action, Canvas, Choice, Consumer, Drive, Event, Inputs, Look, Monitor, NO_ATTENTION, Paste,
     Presence, SessionAt, System, Toasting, Verdict, load, toast::Toast,
 };
+use climon2_test_home::{TempHome, temp_home};
 use leaving::leave;
 use std::{
     fs, io,
@@ -86,8 +87,8 @@ fn started_with(root: &Path, config: &str) -> io::Result<Monitor> {
 }
 
 /// A canonical climon2 home of its own.
-fn home() -> (tempfile::TempDir, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+fn home() -> (TempHome, std::path::PathBuf) {
+    let directory = temp_home();
     let root = fs::canonicalize(directory.path()).unwrap();
     (directory, root)
 }

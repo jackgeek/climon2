@@ -85,7 +85,7 @@ fn requests(heard: &[HubRecord]) -> Vec<client::Request> {
 /// linked and advertising `id(1)`.
 struct Playing {
     /// The monitor's home, which must outlive it.
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     monitor: Monitor,
     relay: TestRelay,
     /// The monitor's key for the relay.
