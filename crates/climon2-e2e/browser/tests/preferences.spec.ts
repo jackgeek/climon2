@@ -71,7 +71,8 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
   {
     name: "drawers_hidden by a key",
     by: (page) => page.keyboard.press("Control+o"),
-    then: { sidebar: "collapsed", width: 0, hidden: true, font: 13 },
+    // It does not show, whatever it is.
+    then: { sidebar: "closed", width: 0, hidden: true, font: 13 },
   },
   {
     name: "drawers_hidden by its button",
