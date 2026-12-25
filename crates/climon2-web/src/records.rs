@@ -20,6 +20,7 @@ use crate::{
     supplied::Supplied,
     terminal::Lines,
     transport::{Reach, Reader, Reported},
+    upgrade::Waits,
     views::{self, Arrived, Why},
     visitors,
 };
@@ -221,6 +222,19 @@ impl Records {
             now,
             &format!("restarting into climon2 {into} for an upgrade"),
         );
+    }
+
+    /// The web monitor cannot restart yet at `now`, as `waits` says
+    /// (#1416; resolution #1142, item 27).
+    pub(crate) fn restart_waits(&mut self, now: Now, waits: &Waits) {
+        let Waits { into, why } = waits;
+        tracing::warn!(%into, %why, "web monitor not restarting yet");
+        self.tell_trouble(now);
+        let line = format!(
+            "not restarting into climon2 {into} yet: {why}. The web monitor keeps serving \
+             as it is, and restarts once that is corrected."
+        );
+        self.say(now, &line);
     }
 
     /// Something happened to a pairing at `now` (D2, D6, D14; P9). A
@@ -890,6 +904,36 @@ pub(crate) mod tests {
         assert_eq!(lines.len(), 2, "{printed}");
         assert!(lines[0].contains("the log cannot be written"), "{printed}");
         assert!(lines[1].ends_with("for an upgrade"), "{printed}");
+    }
+
+    /// WLIFE-05 (C27; D14): a restart that waits is one record and one
+    /// line, which name the version, the file and what is wrong with it. A
+    /// log that fails at that record is told before the line.
+    #[test]
+    fn wlife_05_a_restart_that_waits_is_one_record_and_one_line_that_say_why() {
+        let waits = Waits {
+            into: "1.2.3".to_owned(),
+            why: "config.toml is invalid: web.port must be a number".to_owned(),
+        };
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.restart_waits(after(HOUR), &waits);
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains(" WARN "), "{log}");
+        let said = "web monitor not restarting yet into=1.2.3 why=config.toml is invalid: \
+                    web.port must be a number\n";
+        assert!(log.ends_with(said), "{log}");
+        assert_eq!(
+            printed,
+            "2026-12-23 01:05:09 c2 web: not restarting into climon2 1.2.3 yet: config.toml is \
+             invalid: web.port must be a number. The web monitor keeps serving as it is, and \
+             restarts once that is corrected.\n"
+        );
+
+        let (_, printed) = recorded(0, |records| records.restart_waits(after(0), &waits));
+        let lines: Vec<_> = printed.lines().collect();
+        assert_eq!(lines.len(), 2, "{printed}");
+        assert!(lines[0].contains("the log cannot be written"), "{printed}");
     }
 
     fn event(happened: Happened) -> Event {

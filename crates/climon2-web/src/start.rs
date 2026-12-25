@@ -35,7 +35,7 @@ use crate::{
 use climon2_core::{
     config::{
         ConfigSource,
-        web::{Origin, WebConfig},
+        web::{Origin, Transport, WebConfig},
     },
     layout::HomeLayout,
     web::Replaced,
@@ -218,35 +218,62 @@ pub(crate) fn start(
     given: &Given<'_>,
 ) -> io::Result<Serving> {
     let home = HomeLayout::at(home).map_err(io::Error::other)?;
-    let (config, transport, claim) = given.settled(&home, bind)?;
+    let ready = given.ready(&home)?;
+    let (config, claim) = given.claimed(&home, ready.config, bind)?;
     let running = Running {
         pid: std::process::id(),
         port: config.web().port,
         since: now.as_secs(),
-        socket: socket(&home, &config)?,
+        socket: ready.socket,
     };
     let settings = settings::effective(&config)?;
-    Serving::begin(&home, config, &settings, &running, (claim, transport))
+    Serving::begin(&home, config, &settings, &running, (claim, ready.transport))
+}
+
+/// What the settings of a home come to: everything that they can refuse a
+/// start for was checked.
+struct Ready {
+    /// The configuration as it is for this run.
+    config: WebConfig,
+    /// The transport plugin it names, found installed and not yet started.
+    transport: Option<Chosen>,
+    /// Where the command socket goes.
+    socket: String,
 }
 
 impl Given<'_> {
-    /// The configuration of `home` as it is for this run, the transport
-    /// plugin it names, found installed and not yet started, and how this
-    /// start comes by its lock and its listeners, which `bind` binds
-    /// unless they are handed over.
-    fn settled<'a>(
-        &self,
-        home: &HomeLayout,
-        bind: Bind<'a>,
-    ) -> io::Result<(WebConfig, Option<Chosen>, Claim<'a>)> {
+    /// The settings of `home`, read now, with the flags over them.
+    fn ready(&self, home: &HomeLayout) -> io::Result<Ready> {
         let config = self.replaced.applied(configuration(home)?);
         let transport = transport::chosen(&config.web().transport, self.plugins)?;
-        let (config, claim) = self.claimed(home, config, bind)?;
-        Ok((config, transport, claim))
+        let socket = socket(home, &config)?;
+        Ok(Ready {
+            config,
+            transport,
+            socket,
+        })
     }
-}
 
-impl Given<'_> {
+    /// The public addresses that a web monitor started now in the canonical
+    /// climon2 home `home` would serve, or why its settings would refuse
+    /// the start (#1416). Nothing is started. What a transport will report
+    /// is not known before it is: one that the settings still name is
+    /// taken to report again what it did for the web monitor that runs,
+    /// which `reported` holds.
+    pub(crate) fn serves_next(
+        &self,
+        home: &Path,
+        reported: &[Reported],
+    ) -> io::Result<Vec<Origin>> {
+        let home = HomeLayout::at(home).map_err(io::Error::other)?;
+        let config = self.ready(&home)?.config;
+        let web = config.web();
+        let again = |one: &&Reported| web.transport == Transport::Plugin(one.transport.clone());
+        let reported = reported.iter().filter(again);
+        let reported = reported.filter_map(|one| one.address.as_ref());
+        Ok(web.addresses.iter().chain(reported).cloned().collect())
+    }
+
     /// How this start comes by the lock and the listeners, and `config`
     /// as it is for this run then. A start that is handed them keeps the
     /// port that they have, in place of `web.port`: the browsers know the
@@ -892,6 +919,89 @@ pub(crate) mod tests {
             handed: None,
         };
         super::start(home.path(), &any_port, NOW, &given).expect("none starts no transport");
+    }
+
+    /// WLIFE-04 and WLIFE-05 (C26-27): what a web monitor started now would
+    /// serve is what the settings list now, with the flags over them, and
+    /// what the running transport reported while the settings still name
+    /// it. Settings that would refuse the start are refused with the words
+    /// of the start. Nothing is started, and the home's `web` folder is not
+    /// made.
+    #[test]
+    fn wlife_05_the_next_start_is_judged_as_a_start_is() {
+        const REPORTED: &str = "https://open.example";
+        let next = |config: &str, flag: &[&str]| {
+            let home = home();
+            configured(&home, config);
+            let replaced = flags(flag);
+            let plugins = StandIn::named("mytunnel", Vec::new());
+            let given = Given {
+                replaced: &replaced,
+                plugins: &plugins,
+                handed: None,
+            };
+            let name = Transport::parse("mytunnel").unwrap();
+            let Transport::Plugin(transport) = name else {
+                panic!("a plugin's name");
+            };
+            let reports = [Origin::parse(REPORTED), None].map(|address| Reported {
+                transport: transport.clone(),
+                address,
+                reads: None,
+                reach: None,
+            });
+            let serves = given.serves_next(home.path(), &reports);
+            assert!(plugins.started.lock().unwrap().is_empty());
+            assert!(!home.path().join("web").exists());
+            let named = |one: &Origin| one.to_string();
+            let serves = serves.map_err(|error| error.to_string());
+            serves.map(|serves| serves.iter().map(named).collect::<Vec<_>>())
+        };
+        let served = |addresses: &[&str]| Ok(addresses.iter().map(|&one| one.to_owned()).collect());
+        let listed = "web.addresses = [\"https://file.example\"]\n";
+        assert_eq!(next("", &[]), served(&[]));
+        assert_eq!(next(listed, &[]), served(&["https://file.example"]));
+        assert_eq!(
+            next(listed, &["--transport", "mytunnel"]),
+            served(&["https://file.example", REPORTED])
+        );
+        assert_eq!(
+            next(listed, &["--address", "https://flag.example"]),
+            served(&["https://flag.example"])
+        );
+        let refused = |text: &str| Err(text.to_owned());
+        assert_eq!(
+            next("web.port = 0\n", &["--port", "7300"]),
+            refused("config.toml is invalid: web.port must be an integer from 1 to 65535")
+        );
+        let missing = next("web.transport = \"other\"\n", &[]).unwrap_err();
+        assert!(missing.starts_with("no transport plugin named \"other\""));
+        assert_eq!(
+            next("web.transport = \"other\"\n", &["--transport", "none"]),
+            served(&[])
+        );
+    }
+
+    /// WLIFE-05: a runtime directory that another user could change would
+    /// refuse the next start, so it is refused when that is judged.
+    #[test]
+    fn wlife_05_an_unsafe_runtime_directory_refuses_the_next_start_too() {
+        let (home, runtime) = (home(), tempfile::tempdir().unwrap());
+        let chosen = runtime.path().join("sockets");
+        key_files::owner_only_folder(&chosen);
+        key_files::expose_folder(&chosen);
+        configured(&home, &format!("[runtime]\ndirectory = {chosen:?}\n"));
+        let replaced = Replaced::default();
+        let given = Given {
+            replaced: &replaced,
+            plugins: &NoPlugins,
+            handed: None,
+        };
+        let next = given.serves_next(home.path(), &[]).unwrap_err();
+        assert_eq!(
+            next.to_string(),
+            refusal(start(home.path(), &any_port, NOW))
+        );
     }
 
     /// The transport is started only once the web monitor holds its port:

@@ -2,13 +2,14 @@
 //! version is installed, at the Web layer: the packaged web monitor beside
 //! real sessions, the second-release fixture installed as the current
 //! version by the real installer, a terminal that is attached to a
-//! session, and browser stand-ins, with no browser. The scenario is
-//! WLIFE-03 of the web monitor acceptance documents
+//! session, and browser stand-ins, with no browser. The scenarios are
+//! WLIFE-03 and, for the settings that a restart reads again (#1416),
+//! WLIFE-04 and WLIFE-05 of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is written
-//! here from that row, from ADR 0019, from resolutions #238 (items 9 and
-//! 12), #915 (item 9) and #1015 (item 24), from the words of the take
-//! control screen and from the web view protocol's close codes, never
-//! taken from the code under test.
+//! here from those rows, from ADR 0019, from resolutions #238 (items 9 and
+//! 12), #915 (item 9), #1015 (item 24) and #1142 (items 6, 26 and 27),
+//! from the words of the take control screen and from the web view
+//! protocol's close codes, never taken from the code under test.
 //!
 //! The web monitor looks for a new version by its clock, which the test
 //! moves: no test here waits for time to pass. A release archive has no
@@ -26,7 +27,7 @@ use climon2_test_term::{
     Terminal,
     browser_pairing::Browser,
     give_up,
-    web::{Answer, State, WebClock, WebMonitor, ask, lines, state_file},
+    web::{Answer, State, WebClock, WebMonitor, ask, lines, state_file, taken_port},
 };
 use nix::sys::signal::Signal;
 use serde_json::Value;
@@ -39,7 +40,7 @@ use support::{
     remote::{VIEWED_ELSEWHERE, finish, logged, ordinary, sessions_until, shows, watched},
     scripted,
     view::{Page, closed, gets},
-    web::{c2, config, pair, pairings},
+    web::{c2, config, listing, pair, pair_at, pairings},
 };
 
 /// The close code of a web monitor that restarts for an upgrade.
@@ -100,26 +101,39 @@ fn attach(package: &Package, id: &str) -> Terminal {
     terminal
 }
 
-/// The flags that the tests here start `c2 web` with. They change
-/// nothing: no transport is the default.
+/// The flags that the tests here start `c2 web` with, unless they name
+/// others. They change nothing: no transport is the default.
 const FLAGS: [&str; 2] = ["--transport", "none"];
 
 /// The end of the command line that the web monitor of `version` runs
-/// with, as the tests here start it.
-fn web_of(version: &str) -> String {
-    format!("/{version}/climon2-web {}", FLAGS.join(" "))
+/// with, started with `flags`.
+fn web_of(version: &str, flags: &[&str]) -> String {
+    format!("/{version}/climon2-web {}", flags.join(" "))
 }
 
 /// A web monitor that `c2 web` started with [`FLAGS`] in `package`'s
 /// home, on a free port, with its clock standing still at its start until
 /// the test moves it.
 fn started(package: &Package) -> (WebMonitor, WebClock) {
+    started_with(package, &FLAGS, "")
+}
+
+/// As [`started`], with `flags`, and with `rest` as the rest of its
+/// `config.toml` (see [`config`]).
+fn started_with(package: &Package, flags: &[&str], rest: &str) -> (WebMonitor, WebClock) {
     let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
-    let mut command = c2(package, &["web", FLAGS[0], FLAGS[1]]);
+    let mut command = c2(package, &["web"]);
+    command.args(flags);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
-    let web = WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
-        .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    let web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
+            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
     (web, clock)
+}
+
+/// Writes `text` as the file `name` of `package`'s home.
+fn saves(package: &Package, name: &str, text: &str) {
+    fs::write(package.isolation.climon2_home().join(name), text).unwrap();
 }
 
 /// Everything in the `web` folder of `package`'s home, by name.
@@ -155,23 +169,30 @@ fn upgraded(
     millis: u64,
     meanwhile: impl FnOnce(),
 ) -> State {
-    let pid = web.pid();
-    let before = web.state().clone();
-    let process = i32::try_from(pid).unwrap();
-    let line = command_line(process);
-    assert!(line.ends_with(&web_of(VERSION)), "{line}");
+    let line = command_line(i32::try_from(web.pid()).unwrap());
+    assert!(line.ends_with(&web_of(VERSION, &FLAGS)), "{line}");
     // Until the release has run, a write of its executables in this
     // process fails fast (#1594).
     let mut forker = Forker::start();
     install_second_release(package);
     clock.set(millis);
     meanwhile();
+    let state = restarted(package, web, &FLAGS);
+    forker.stop();
+    state
+}
+
+/// Returns once the process of `web`, which was started with `flags`, runs
+/// the second release's web monitor with the same flags, serving on the
+/// port it had: the state file that it wrote anew.
+fn restarted(package: &Package, web: &WebMonitor, flags: &[&str]) -> State {
+    let pid = web.pid();
+    let before = web.state();
+    let process = i32::try_from(pid).unwrap();
     give_up::wait_for("the web monitor to restart into the new version", || {
-        runs(process, &web_of(SECOND)).then_some(())
+        runs(process, &web_of(SECOND, flags)).then_some(())
     });
     let state = state_of(package, pid);
-    forker.stop();
-    assert_eq!(web.pid(), pid, "the same process");
     assert_eq!(state.port, before.port, "the same port");
     assert_eq!(state.socket, before.socket);
     assert_eq!(web.listeners(), web.addresses(), "and nothing else");
@@ -364,7 +385,10 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
     page.types(1, "a");
     gets(&package, "Alpha", "a");
     web.move_clock(&clock, 3 * LOOK);
-    assert!(runs(i32::try_from(web.pid()).unwrap(), &web_of(SECOND)));
+    assert!(runs(
+        i32::try_from(web.pid()).unwrap(),
+        &web_of(SECOND, &FLAGS)
+    ));
     page.caught_up();
     assert_eq!(page.selection["control"], "controlling");
     let mut taking = showing(&phone, OTHER, &beta);
@@ -379,5 +403,184 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
         Some("c2 web: stopped: a termination signal")
     );
     drop(terminal);
+    ends(&package);
+}
+
+/// The one `setup` that `page` was told: what its web monitor's settings
+/// say.
+fn setup(page: &Page) -> Value {
+    let texts = page.texts.iter();
+    let messages = texts.map(|text| serde_json::from_str::<Value>(text).unwrap());
+    let mut setups = messages.filter(|message| message["type"] == "setup");
+    let setup = setups.next().expect("a setup");
+    assert_eq!(setups.next(), None, "it is told once");
+    setup
+}
+
+/// `address` as a `Host` header names it.
+fn host(address: &str) -> &str {
+    address.strip_prefix("https://").unwrap()
+}
+
+/// WLIFE-04 (C6, C26). `config.toml` is changed under a web monitor that
+/// was started with `--transport none`, and then a new version is
+/// installed. The restarted web monitor has the new settings, with its
+/// flag still over them: the file names a transport that is not installed,
+/// which would refuse the start. It has the port it had, though the file
+/// names another. A public address that the file lists no longer is no
+/// longer served: its web view is closed with 4004 where the others get
+/// 4001, a request there is refused, and neither the state file, `c2 web
+/// status` nor `c2 web pair` offers it. A damaged `keybindings.toml` holds
+/// nothing back. A start by hand uses the new port.
+#[test]
+fn wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port_it_had() {
+    if archive() {
+        return;
+    }
+    const GONE: &str = "https://gone.example";
+    const STAYS: &str = "https://stays.example";
+    const NEW: &str = "https://new.example";
+    // An installation of its own: no other test sees the new version.
+    let package = Package::private();
+    let before = listing(&[GONE, STAYS].map(str::to_owned));
+    let (web, clock) = started_with(&package, &FLAGS, &before);
+    let door = web.addresses()[0];
+    let [phone, laptop] = [GONE, STAYS].map(|address| {
+        let browser = Browser::open_public(door, host(address));
+        pair_at(&package, &browser, address, address);
+        browser
+    });
+    let desk = pair(&package, &web, "Desk");
+    let paired = pairings(&package);
+    let open = |browser| {
+        let mut page = Page::open(browser, SIZE.0, SIZE.1);
+        page.caught_up();
+        page
+    };
+    let mut pages = [&phone, &laptop, &desk].map(open);
+    assert_eq!(setup(&pages[2])["wide_from_px"], 700, "the default");
+
+    let (other, held) = taken_port();
+    let after = listing(&[STAYS, NEW].map(str::to_owned));
+    let after = format!("{after}\nweb.wide_from_px = 900\nweb.transport = \"mytunnel\"");
+    saves(&package, "config.toml", &config(other, &after));
+    saves(&package, "keybindings.toml", "[bindings");
+    let state = upgraded(&package, &web, &clock, LOOK, || {
+        let codes = pages.each_mut().map(closed);
+        assert_eq!(codes, [4004, RESTARTING, RESTARTING]);
+    });
+    assert_eq!(state.addresses, [STAYS, NEW]);
+    assert_ne!(state.port, other);
+    let gone = phone.opened().expect_err("it is not served");
+    let gone = String::from_utf8(gone).unwrap();
+    assert!(gone.starts_with("HTTP/1.1 421 "), "{gone}");
+    for browser in [&laptop, &desk] {
+        assert_eq!(setup(&open(browser))["wide_from_px"], 900);
+    }
+    assert_eq!(pairings(&package), paired, "who is paired stays");
+    let status = scripted(&package, "c2", &["web", "status"]);
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    let said = String::from_utf8(status.stdout).unwrap();
+    assert!(said.contains(NEW) && !said.contains(GONE), "{said}");
+    let refused = scripted(&package, "c2", &["web", "pair", "--address", GONE]);
+    assert_ne!(refused.status.code(), Some(0), "{refused:?}");
+
+    let printed = printed(web);
+    let waited = |line: &&String| line.contains("not restarting");
+    assert_eq!(printed.iter().filter(waited).count(), 0, "{printed:?}");
+    drop(held);
+    let command = c2(&package, &["web", FLAGS[0], FLAGS[1]]);
+    let web = WebMonitor::start(&package.isolation, &command)
+        .unwrap_or_else(|refused| panic!("c2 web did not start by hand: {refused:?}"));
+    assert_eq!(web.port(), other, "a start by hand uses the new port");
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    ends(&package);
+}
+
+/// WLIFE-05 (C27), with an address given by a flag. A new version is
+/// installed while `config.toml` holds a setting out of its range. The web
+/// monitor goes on as it was: its web view keeps its session and types in
+/// it, and a browser signs in. It prints what is wrong once, however often
+/// it looks again, and prints again when something else is wrong: here an
+/// edit that is not finished. Once the file is valid it restarts, with the
+/// settings of the corrected file and its flag still over them.
+#[test]
+fn wlife_05_an_invalid_file_holds_the_restart_back_until_it_is_valid() {
+    if archive() {
+        return;
+    }
+    const FLAGGED: &str = "https://flag.example";
+    let flags = ["--address", FLAGGED];
+    // An installation of its own: no other test sees the new version.
+    let package = Package::private();
+    let alpha = watched(&package, "Alpha");
+    let (mut web, clock) = started_with(&package, &flags, "");
+    let phone = pair(&package, &web, "Phone");
+    let mut page = showing(&phone, FIRST, &alpha);
+    let process = i32::try_from(web.pid()).unwrap();
+
+    let port = web.port();
+    let invalid = "config.toml is invalid: web.pairing_days must be an integer from 1 to 365";
+    saves(
+        &package,
+        "config.toml",
+        &config(port, "web.pairing_days = 0"),
+    );
+    let mut forker = Forker::start();
+    install_second_release(&package);
+    let refusals = |package: &Package| {
+        let log = logged(package, "web-");
+        let said = log.lines().filter(|line| line.contains("not restarting"));
+        said.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let refused = |count: usize| {
+        give_up::wait_for("the refusal to be recorded", || {
+            (refusals(&package).len() == count).then_some(())
+        });
+    };
+    web.move_clock(&clock, LOOK);
+    refused(1);
+    assert!(
+        refusals(&package)[0].contains(invalid),
+        "{:?}",
+        refusals(&package)
+    );
+    for look in 2..5 {
+        web.move_clock(&clock, look * LOOK);
+        page.caught_up();
+    }
+    page.types(1, "a");
+    gets(&package, "Alpha", "a");
+    assert!(runs(process, &web_of(VERSION, &flags)));
+    Page::open(&phone, 90, 20).caught_up();
+    assert_eq!(refusals(&package).len(), 1, "said once");
+
+    saves(&package, "config.toml", "web.port = ");
+    web.move_clock(&clock, 5 * LOOK);
+    refused(2);
+    page.caught_up();
+    assert!(runs(process, &web_of(VERSION, &flags)));
+
+    let corrected = "web.wide_from_px = 900\nweb.addresses = [\"https://file.example\"]";
+    saves(&package, "config.toml", &config(port, corrected));
+    clock.set(6 * LOOK);
+    assert_eq!(closed(&mut page), RESTARTING);
+    let state = restarted(&package, &web, &flags);
+    forker.stop();
+    assert_eq!(state.addresses, [FLAGGED], "the flag is over the file");
+    let mut page = Page::again(&phone, FIRST, Some(&alpha), SIZE);
+    page.shown(1, &alpha, SIZE, AT_SIZE);
+    assert_eq!(setup(&page)["wide_from_px"], 900);
+
+    logged_one_restart(&package);
+    let printed = printed(web);
+    let said: Vec<_> = printed
+        .iter()
+        .filter(|line| line.contains("not restarting"))
+        .collect();
+    assert_eq!(said.len(), 2, "{printed:?}");
+    for (line, why) in said.iter().zip([invalid, "config.toml is malformed: "]) {
+        assert!(line.contains(SECOND) && line.contains(why), "{line}");
+    }
     ends(&package);
 }

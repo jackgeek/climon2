@@ -681,8 +681,11 @@ close code after an accepted upgrade. The close reason text is always empty.
   monitor's terminal does.
 - Reconnect connects as `user` ([Hello](#hello)): another web view gives way.
 - 4004 comes to a web view whose public address the web monitor's transport
-  withdrew. A request at that address is refused from then on. An address that
-  the settings list, and `localhost`, are never withdrawn.
+  withdrew. A request at that address is refused from then on. A transport
+  never withdraws an address that the settings list, or `localhost`.
+- 4004 comes instead of 4001 when the web monitor restarts for an upgrade and
+  its settings no longer give the web view's public address: that address is
+  not served after the restart.
 - "Not paired" is the one answer to a key the web monitor does not know, a
   signature that does not check and a pairing that was revoked or expired.
 - A refused `Host` or `Origin` is an HTTP status, which a page cannot read. It

@@ -681,6 +681,11 @@ Linux; the web monitor does not run on Windows yet.
   session, and the session daemon grants that only if nobody controlled
   the session since. Nothing else of a session passes: no content, nothing
   that was typed, no credential and no pairing code.
+- The new web monitor reads the settings again
+  ([#1416](https://github.com/jackgeek/climon2/issues/1416)). A public
+  address that they no longer give is not served from then on, and the web
+  views there are closed. The flags of `c2 web` stay over the settings, and
+  the port stays the one that is open.
 - What passes stays in the operating system's memory between the two
   programs. It is never in a file, a command line or the value of an
   environment variable.
@@ -699,6 +704,13 @@ A user must accept these limits:
 - A pairing code that is out ends with the restart, and so does a pairing
   that waits for its approval. The user starts it again.
 - What `c2 web status` counts starts again from nothing.
+- While the settings have a mistake the web monitor does not restart. The old
+  version keeps serving, with the settings it has, so that an unfinished edit
+  locks nobody out. A security fix in the new version is then not in use, and
+  only the web monitor's terminal and log say so. The user corrects the
+  settings, or stops the web monitor.
+- A mistake that only the new version finds ends the web monitor, which says
+  why.
 - For a moment during the restart the commands of `c2 web` find no web
   monitor, though the home stays locked.
 - A web monitor that is stopped or killed remembers nothing. After it, the

@@ -20,6 +20,7 @@ use crate::{
     site::Site,
     status::Facts,
     transport::Carrier,
+    upgrade::{Due, Upgrading},
     uses::Uses,
     views::{News, Revoking, Views},
     visitors::{Desk, MOST, Visitors},
@@ -153,44 +154,74 @@ pub(crate) enum Ended {
 
 /// Serves behind `doors` until `stopped` names the signal that stops the
 /// web monitor, or `due` says at the end of a turn, by that turn's time,
-/// that a restart into a new version is due (#1415). Then it closes its
-/// web views (`stopping`) and says how it ended. It ends too when the
-/// monitor library's thread ends by itself, which is a failure. Each turn
-/// reads `clock` once, after its wait, and `records` records what is due
-/// then.
+/// that a restart into a new version is due (#1415). One that waits for
+/// valid settings (#1416) is recorded, and the loop goes on. At its end it
+/// closes its web views (`stopping`) and says how it ended. It ends too
+/// when the monitor library's thread ends by itself, which is a failure.
+/// Each turn reads `clock` once, after its wait, and `records` records what
+/// is due then.
 pub(crate) fn until_ended(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
     records: &mut Records,
     mut stopped: impl FnMut() -> Option<u32>,
-    mut due: impl FnMut(Now) -> Option<Restart>,
+    mut due: impl FnMut(Now) -> Option<Upgrading>,
 ) -> io::Result<Ended> {
     let mut hall = Hall::behind(doors)?;
-    let ended = turns(&mut hall, clock, records, &mut stopped, &mut due)?;
-    let closed = match &ended {
-        Ended::Stopped(_) => stopping::stop(&mut hall, clock),
-        Ended::Restarting(_) => stopping::restart(&mut hall, clock),
-    };
-    closed.map(|()| ended)
+    let left = turns(&mut hall, clock, records, &mut stopped, &mut due)?;
+    closed(&mut hall, clock, left)
+}
+
+/// Closes the web views of `hall`, whose turns are over because of `left`:
+/// how the loop ended.
+fn closed(hall: &mut Hall<'_>, clock: &mut dyn Clock, left: Left) -> io::Result<Ended> {
+    match left {
+        Left::Stopped(signal) => stopping::stop(hall, clock).map(|()| Ended::Stopped(signal)),
+        Left::Due(Due { restart, serves }) => {
+            stopping::restart(hall, clock, &serves).map(|()| Ended::Restarting(restart))
+        }
+    }
+}
+
+/// Why the loop takes no further turn.
+enum Left {
+    /// A signal came: its number.
+    Stopped(u32),
+    /// A restart is due.
+    Due(Due),
 }
 
 /// Takes turns in `hall` until `stopped` names a signal or `due` a
-/// restart, which is recorded: how the loop ends.
+/// restart, which is recorded: why it takes no more.
 fn turns(
     hall: &mut Hall<'_>,
     clock: &mut dyn Clock,
     records: &mut Records,
     stopped: &mut dyn FnMut() -> Option<u32>,
-    due: &mut dyn FnMut(Now) -> Option<Restart>,
-) -> io::Result<Ended> {
+    due: &mut dyn FnMut(Now) -> Option<Upgrading>,
+) -> io::Result<Left> {
     loop {
         if let Some(signal) = stopped() {
-            return Ok(Ended::Stopped(signal));
+            return Ok(Left::Stopped(signal));
         }
         let now = timed(hall, clock, records)?;
-        if let Some(restart) = due(now) {
-            records.restarting(now, &restart.into);
-            return Ok(Ended::Restarting(restart));
+        if let Some(due) = due(now).and_then(|upgrading| told(upgrading, now, records)) {
+            return Ok(Left::Due(due));
+        }
+    }
+}
+
+/// Records at `now` what there is to do about a new version: the restart,
+/// when it is due, and otherwise why it waits.
+fn told(upgrading: Upgrading, now: Now, records: &mut Records) -> Option<Due> {
+    match upgrading {
+        Upgrading::Waits(waits) => {
+            records.restart_waits(now, &waits);
+            None
+        }
+        Upgrading::Due(due) => {
+            records.restarting(now, &due.restart.into);
+            Some(due)
         }
     }
 }
@@ -457,6 +488,7 @@ pub(crate) mod tests {
             tests::{closing, framed},
         },
         terminal::tests::stopped,
+        upgrade::Waits,
         visitors::HEAD_MOST,
     };
     use climon2_platform::loopback::Loopback;
@@ -976,8 +1008,9 @@ pub(crate) mod tests {
     /// WLIFE-03 (PS9): a restart is asked for at the end of each turn, by
     /// that turn's time, and one that is due ends the loop: the terminal
     /// names the version, and the library's thread is told that the web
-    /// monitor restarts. A stop that came first stops it instead, and
-    /// asks for no restart.
+    /// monitor restarts. One that waits for valid settings (WLIFE-05) is
+    /// said, and the turns go on. A stop that came first stops it instead,
+    /// and asks for no restart.
     #[test]
     fn wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn() {
         let restart = || Restart {
@@ -997,7 +1030,17 @@ pub(crate) mod tests {
             || None,
             |now| {
                 asked.push(now);
-                (asked.len() > 2).then(restart)
+                match asked.len() {
+                    1 => None,
+                    2 => Some(Upgrading::Waits(Waits {
+                        into: "1.2.3".to_owned(),
+                        why: "wrong".to_owned(),
+                    })),
+                    _ => Some(Upgrading::Due(Due {
+                        restart: restart(),
+                        serves: Vec::new(),
+                    })),
+                }
             },
         );
         assert_eq!(ended.unwrap(), Ended::Restarting(restart()));
@@ -1010,7 +1053,8 @@ pub(crate) mod tests {
             said.ends_with(" c2 web: restarting into climon2 1.2.3 for an upgrade\n"),
             "{said}"
         );
-        assert_eq!(said.lines().count(), 1, "{said}");
+        assert_eq!(said.lines().count(), 2, "{said}");
+        assert!(said.contains("not restarting into climon2 1.2.3 yet: wrong"));
 
         let stopped = until_ended(
             place.doors(&listeners),
