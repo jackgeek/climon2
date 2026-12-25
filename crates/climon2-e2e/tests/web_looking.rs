@@ -157,8 +157,9 @@ impl Scene {
 
     fn ends(self) {
         self.web.check_contacts();
-        fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
+        // The sessions end once nobody can be told of it.
         assert_eq!(self.web.stop(Signal::SIGTERM).status.code(), Some(143));
+        fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
         assert_eq!(self.service.received().len(), self.received);
     }
 }

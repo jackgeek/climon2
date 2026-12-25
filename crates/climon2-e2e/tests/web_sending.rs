@@ -255,8 +255,9 @@ impl Scene {
     /// Nothing was sent that was not looked at.
     fn ends(self) {
         self.web.check_contacts();
-        fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
+        // The sessions end once nobody can be told of it.
         assert_eq!(self.web.stop(Signal::SIGTERM).status.code(), Some(143));
+        fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
         assert_eq!(self.service.received().len(), self.received);
     }
 }
@@ -369,8 +370,8 @@ fn wpush_05_attention_is_not_repeated_until_the_session_was_viewed() {
     scene.sent(&both, (&label, "Failed"));
     scene.turns_on("phone");
     scene.turns_on("tablet");
-    fs::write(relay.package.isolation.home().join("finish"), "").unwrap();
     scene.ends();
+    fs::write(relay.package.isolation.home().join("finish"), "").unwrap();
 }
 
 /// WPUSH-06 (N32, M36; D11), on the test's clock. A send that cannot reach
