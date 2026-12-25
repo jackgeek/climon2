@@ -127,6 +127,17 @@ test("an act is of the connection it was made on, and of none where there is non
   expect(told).toEqual([1, 0]);
 });
 
+test("nothing waits to be told once the page is left: what waits would hold the connection and its session", () => {
+  const { page, told, closed } = listened();
+  page.dispatchEvent(event("click"));
+  page.dispatchEvent(event("keyup", "a"));
+  expect(jest.getTimerCount()).toBe(1);
+  closed.abort();
+  expect(jest.getTimerCount()).toBe(0);
+  jest.advanceTimersByTime(1000);
+  expect(told).toEqual([0, 0]);
+});
+
 test("an act is told also when the part that it was made on keeps it to itself", () => {
   // The terminal and the page's own commands stop what they take.
   const page = new EventTarget();

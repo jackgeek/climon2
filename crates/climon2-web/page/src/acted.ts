@@ -57,16 +57,21 @@ export class Acts {
 /**
  * Tells the acts of the latest connection, which `latest` gives, of all that
  * the user does in `page`, until `signal`. Each is told once everything that
- * hears it is done, and to the connection that it was made on.
+ * hears it is done, and to the connection that it was made on. Of acts that
+ * come at once the last is told.
  */
 export function hears(page: EventTarget, latest: () => Pick<Acts, "acted"> | undefined, signal: AbortSignal): void {
+  let telling: ReturnType<typeof setTimeout> | undefined;
   const heard = (event: Event) => {
     const acts = latest();
     if (!MODIFIERS.includes((event as KeyboardEvent).key)) {
-      setTimeout(() => acts?.acted());
+      clearTimeout(telling);
+      telling = setTimeout(() => acts?.acted());
     }
   };
   for (const way of WAYS) {
     page.addEventListener(way, heard, { capture: true, signal });
   }
+  // What waits holds the connection, and by it the session's text.
+  signal.addEventListener("abort", () => clearTimeout(telling));
 }
