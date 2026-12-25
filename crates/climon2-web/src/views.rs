@@ -1072,6 +1072,14 @@ mod tests {
             hall.site.post(&posting, body.as_bytes(), now);
         }
 
+        /// The fetch of the one web view's `clipboard_pull` with the number
+        /// `id` came to `pulled`.
+        fn fetched(hall: &mut Hall, id: u64, pulled: Result<crate::copy::Copy, Code>) {
+            let view = hall.lines.asked()[0].view;
+            let pulled = pulled.map_err(|code| crate::asked::Refusal { code, text: None });
+            hall.lines.pulled(view, id, pulled);
+        }
+
         /// Every request that is built so far. A ticket that builds one adds it
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
@@ -1131,6 +1139,28 @@ mod tests {
                     fails: vec![("unavailable", |hall| {
                         hall.answers = Some(Err(Code::Unavailable))
                     })],
+                },
+                // The copy, or why there is none, waits under the number
+                // that the request then has: 3 when it is done, and one
+                // more for each way it fails.
+                Built {
+                    kind: "clipboard_pull",
+                    request: |id| json!({ "type": "clipboard_pull", "id": id, "session": "0b7c" }),
+                    before: |hall| fetched(hall, 3, Ok(crate::copy::tests::copy("a copy"))),
+                    fails: vec![
+                        ("gone", |hall| fetched(hall, 4, Err(Code::Gone))),
+                        ("no_copy", |hall| fetched(hall, 5, Err(Code::NoCopy))),
+                        ("ended", |hall| fetched(hall, 6, Err(Code::Ended))),
+                        ("unreachable", |hall| {
+                            fetched(hall, 7, Err(Code::Unreachable))
+                        }),
+                        ("not_arrived", |hall| {
+                            fetched(hall, 8, Err(Code::NotArrived))
+                        }),
+                        ("too_large", |hall| fetched(hall, 9, Err(Code::TooLarge))),
+                        ("not_text", |hall| fetched(hall, 10, Err(Code::NotText))),
+                        ("abandoned", |hall| fetched(hall, 11, Err(Code::Abandoned))),
+                    ],
                 },
                 Built {
                     kind: "snapshot_take",
