@@ -38,6 +38,12 @@ pub enum Toasting {
     /// relay apart from the label, and the border in the label's colour
     /// (#1492).
     Link(String, SessionState),
+    /// Keys typed into this session, or text pasted, may not have arrived
+    /// (#2114): what a consumer asks for when it hears
+    /// [`Event::Unconfirmed`](crate::Event::Unconfirmed). One the same as a
+    /// toast queued or shown is dropped, and so is one about a session
+    /// without a row. It is for the view that asks alone.
+    Unconfirmed(SessionAt),
     /// A layout change left the shown toast no room or no clear spot: it
     /// is erased, and shows again in full later without a second bell. With
     /// several views it goes once none of them has room.

@@ -2,54 +2,61 @@
 //! cut, so it takes up to three lines, and waits where they do not hold it.
 //! Pure.
 
-use super::{PADDING, widest_toast};
-use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 /// A tip takes at most this many lines.
 const WRAPPED_LINES: usize = 3;
 
-/// [`size`], for a tip saying `text`: none where it cannot show whole.
-pub(super) fn wrapped_size(text: &str, viewport: Rect) -> Option<(u16, u16)> {
-    let room = widest_toast(viewport).checked_sub(PADDING)?;
-    let lines = wrapped(text, usize::from(room))?;
-    let widest = lines.iter().map(|line| line.width()).max()?;
-    Some((widest as u16 + PADDING, lines.len() as u16 + 2))
-}
-
 /// `text` in at most [`WRAPPED_LINES`] lines of at most `room` cells,
 /// broken at its spaces, each as full as it can be: none where a word or
 /// the whole needs more.
 pub(super) fn wrapped(text: &str, room: usize) -> Option<Vec<String>> {
-    let mut lines: Vec<String> = Vec::new();
-    for word in text.split(' ') {
-        match lines.last_mut() {
-            Some(line) if line.width() + 1 + word.width() <= room => {
-                *line = format!("{line} {word}");
-            }
-            _ => lines.push(word.to_owned()),
+    whole(broken(text, 0, room), WRAPPED_LINES, room)
+}
+
+/// `lines`, if they are at most `most`, each of at most `room` cells.
+pub(super) fn whole(lines: Vec<String>, most: usize, room: usize) -> Option<Vec<String>> {
+    let fits = lines.len() <= most && lines.iter().all(|line| line.width() <= room);
+    fits.then_some(lines)
+}
+
+/// `text` broken at its spaces into lines of `room` cells, the first
+/// `taken` cells short, each as full as it can be. A word wider than a line
+/// has one of its own; the first line is empty where `taken` leaves the
+/// first word no room.
+pub(super) fn broken(text: &str, taken: usize, room: usize) -> Vec<String> {
+    let mut words = text.split(' ');
+    let mut lines = vec![words.next().unwrap_or_default().to_owned()];
+    if taken > 0 && taken + lines[0].width() > room {
+        lines.insert(0, String::new());
+    }
+    for word in words {
+        let taken = [0, taken][usize::from(lines.len() == 1)];
+        let line = lines.last_mut().expect("there is always a line");
+        if taken + line.width() + 1 + word.width() <= room {
+            *line = format!("{line} {word}");
+        } else {
+            lines.push(word.to_owned());
         }
     }
-    let fits = lines.len() <= WRAPPED_LINES && lines.iter().all(|line| line.width() <= room);
-    fits.then_some(lines)
+    lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::{room, showing, toast};
-    use super::super::{Lines, place, render};
-    use super::*;
+    use super::super::{Lines, Wraps, place, render};
     use crate::theme::Colours;
     use climon2_core::config::tui::{Horizontal, Vertical};
     use climon2_monitor::toast::{Kind, Timings};
-    use ratatui::{buffer::Buffer, style::Color};
+    use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
     /// The rows of the toast of a tip saying `text` as it holds, on a viewport
     /// `cols` wide, top-left without a margin; none without room.
     fn drawn(text: &str, cols: u16) -> Option<Vec<String>> {
         let lines = Lines {
             first: text.to_owned(),
-            wraps: true,
+            wraps: Wraps::Whole,
             ..Lines::default()
         };
         let viewport = Rect::new(0, 0, cols, 9);

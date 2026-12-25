@@ -2179,7 +2179,7 @@ With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
 |---|---|
 | Attention, a final outcome | Every view but one that viewed the session as it happened. Holding or reading it is not viewing it |
 | A clipboard copy | Every view |
-| `Toasting::Notice` | The view that raised it |
+| `Toasting::Notice`, `Toasting::Unconfirmed` | The view that raised it |
 | `Toasting::Announce` | The views it names |
 
 An episode is still a toast once per run, in whichever views. One that no view
@@ -2263,6 +2263,10 @@ names a relay, a remote session's copy or a link toast, carries its name in
 no label holds a machine. A link toast's kind, `Kind::Link`, carries the
 state its relay's link is now in; the toast's label is that state's, and the
 consumer draws the border in that state's colour (#1492).
+`Toasting::Unconfirmed` raises the toast a consumer shows when it hears that
+input typed into a session may not have arrived (#2114): its label is the
+session's, and `toast::unconfirmed` gives the words around the session's name,
+the same in every interface.
 
 - **Kind and session.** Each toast carries a kind, one of `attention`,
   `failed`, `succeeded`, `copy`, `overflow`, `notice`, `link` and `hint`, and the
