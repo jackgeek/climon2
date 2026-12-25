@@ -306,7 +306,7 @@ fn a_command_that_left_its_console_leaves_its_daemon_asleep_until_it_ends() {
 /// of the command's output, and stands 1 ms short of the second the daemon
 /// then waits at most, whenever that began. This is the order in which
 /// `c2 exec` lost the status of a command that ended just as its client
-/// became ready.
+/// became ready. Once the client closed its end, the daemon ends.
 #[test]
 fn a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result() {
     if archive() || rerun_outside() {
@@ -326,4 +326,8 @@ fn a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result()
     };
     assert_eq!(result, CommandResult::Exit { code: STATUS });
     assert!(wire::read_frame(&mut watcher, limit()).unwrap().is_none());
+    let daemons = || processes::named(&quiet.package.version(), "climon2-daemon.exe");
+    assert_eq!(daemons().len(), 1, "the daemon waits for its client");
+    drop(watcher);
+    give_up::wait_for("the daemon to end", || daemons().is_empty().then_some(()));
 }
