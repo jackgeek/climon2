@@ -20,9 +20,10 @@
 //! web view and leaves its browser paired.
 use super::{News, View, Views};
 use crate::{
+    access::Access,
     asked::{Answer, Code, Refusal},
     browsers::{self, Paired},
-    pairing::Starter,
+    pairing::{Browser, Starter},
     site::Site,
     socket::close,
 };
@@ -58,12 +59,14 @@ impl Revoking {
     /// `id`: removes it from the file, and leaves its web views to be
     /// closed. Refused with `gone` when no browser has that ID, and with
     /// `unavailable` and the reason when the file could not be changed:
-    /// nobody is revoked then.
-    pub(crate) fn revokes(&mut self, id: &str) -> Answer {
+    /// nobody is revoked then. A revocation is a change to who can get
+    /// in, which `access` notes as made in a web view of `by`.
+    pub(crate) fn revokes(&mut self, id: &str, by: &Browser, access: &mut Access) -> Answer {
         let refused = |code, text| Err(Refusal { code, text });
         match browsers::remove(&self.folder, id, &mut crate::lock::briefly()) {
             Ok(gone) if gone.is_empty() => refused(Code::Gone, None),
             Ok(gone) => {
+                access.revoked(&gone, by);
                 self.gone.extend(gone);
                 Ok(())
             }
@@ -215,6 +218,13 @@ mod tests {
         hall.turn(&vec![true; hall.views.len()], AT + SECOND);
     }
 
+    /// The changes to who can get in that the web views of `hall` made
+    /// since this was last asked, each as it is said.
+    fn changes(hall: &mut Hall) -> Vec<String> {
+        let changes = hall.access.changes();
+        changes.iter().map(crate::access::Change::said).collect()
+    }
+
     /// The close code that is the next thing `browser` reads, with no
     /// reason beside it.
     fn close_code(browser: &mut Browser) -> u16 {
@@ -245,6 +255,11 @@ mod tests {
         revokes(&mut hall, 0, &asking, 4, ID_OF_DOUBLED);
 
         assert_eq!(names(&hall), ["Phone", "Desk"]);
+        // WTOAST-03 (D18): it is one change to who can get in, which
+        // names the browser that revoked it.
+        let revoked =
+            format!("revoked \"Laptop\" ({ID_OF_DOUBLED}) at {HERE}, in \"Phone\" ({ID_OF_BASE})");
+        assert_eq!(changes(&mut hall), [revoked]);
         for closed in [&mut first, &mut second] {
             assert_eq!(close_code(closed), 4003);
         }
@@ -308,6 +323,9 @@ mod tests {
         let other = opens(&mut hall, &laptop);
         revokes(&mut hall, 0, &asking, 9, ID_OF_BASE);
         assert_eq!(names(&hall), ["Laptop", "Desk"]);
+        let forgotten =
+            format!("revoked \"Phone\" ({ID_OF_BASE}) at {HERE}, in \"Phone\" ({ID_OF_BASE})");
+        assert_eq!(changes(&mut hall), [forgotten]);
         for closed in [&mut asking, &mut beside] {
             assert_eq!(close_code(closed), 4003);
         }
@@ -349,6 +367,7 @@ mod tests {
         let damaged = "browsers.json is damaged: no browser was added or removed";
         let unavailable = json!({ "code": "unavailable", "text": damaged });
         assert_eq!(error(&mut asking, 7), unavailable);
+        assert_eq!(changes(&mut hall), [""; 0], "nobody was revoked");
         assert_eq!(hall.views.len(), 2);
         assert!(quiet(other.get_ref()));
         assert!(quiet(asking.get_ref()));

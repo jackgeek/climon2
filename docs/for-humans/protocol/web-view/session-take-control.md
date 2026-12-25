@@ -61,6 +61,8 @@ Then, when the session was taken, a `selection` whose `view` is `live`, and a
 - `unavailable`: `session` is not the session that this web view has
   selected. Text that is no session reference gets this answer too. Nothing
   changes.
+- The attention that the session asks for is acknowledged once the web view
+  views it ([`session_acknowledge`](session-acknowledge.md#rules)).
 - Input made before the next `show` reaches no session.
 - The web monitor reads no further message from the web view until it has
   sent the `result`.

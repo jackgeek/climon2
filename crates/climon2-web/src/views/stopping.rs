@@ -1,6 +1,7 @@
 //! The web views of a web monitor that stops (#1414; resolution #1015,
 //! item 24): each is closed with 4002, and has a moment to take the close
-//! and answer it. A web view that is closed already keeps the code it was
+//! and answer it. One that restarts in place for an upgrade (#1415) closes
+//! them the same way with 4001, after which a page tries again at once. A web view that is closed already keeps the code it was
 //! closed with. From then on nothing is told to a web view and nothing it
 //! sends is acted on, so what is left of the loop
 //! ([`crate::serve`]) needs nothing but the connections.
@@ -29,8 +30,19 @@ impl View {
 impl Views {
     /// Closes, at `now`, every web view with 4002 that is not closed yet.
     pub(crate) fn stop(&mut self, now: Duration) {
+        self.end(close::STOPPED, now);
+    }
+
+    /// Closes, at `now`, every web view with 4001 that is not closed yet:
+    /// the web monitor restarts in place.
+    pub(crate) fn restart(&mut self, now: Duration) {
+        self.end(close::RESTARTING, now);
+    }
+
+    /// Closes, at `now`, every web view with `code` that is not closed yet.
+    fn end(&mut self, code: u16, now: Duration) {
         for view in &mut self.views {
-            view.parts(close::STOPPED, now);
+            view.parts(code, now);
         }
     }
 
@@ -108,6 +120,33 @@ mod tests {
             turn(&mut hall);
             (hall.views.len() == 1).then_some(())
         });
+    }
+
+    /// WLIFE-03 (L24): a web monitor that restarts in place closes every
+    /// web view with 4001 and no reason, and tells it nothing after that.
+    /// One that was closed before keeps its code.
+    #[test]
+    fn wlife_03_every_web_view_is_closed_with_4001() {
+        let mut hall = Hall::new();
+        let greeting = hall.signs_in();
+        let mut wrong = hall.signs_in();
+        wrong
+            .write_all(&framed(vec![Frame::text("{\"type\":\"no_such\"}")]))
+            .unwrap();
+        give_up::wait_for("it to arrive", || hall.arrived(1).then_some(()));
+        hall.turn(&[false, true], AT);
+
+        hall.shown = shown(1, &[]);
+        hall.views.restart(AT);
+        hall.views.restart(AT);
+        turn(&mut hall);
+        for (mut browser, code) in [(&greeting, 4001), (&wrong, 4007)] {
+            let mut frame = closing(code);
+            browser.read_exact(&mut frame).unwrap();
+            assert_eq!(frame, closing(code));
+            assert!(quiet(browser), "{code}: nothing after the close");
+        }
+        assert_eq!(closing(close::RESTARTING), closing(4001));
     }
 
     /// WLIFE-02 (L24): what a browser sends after the close is thrown away

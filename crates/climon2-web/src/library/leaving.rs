@@ -10,7 +10,9 @@
 //! - What a web view typed, pasted or saved and the loop took, and this
 //!   thread had not come to. A web view that then chose a session or asked
 //!   for control of one is read no further: the web monitor takes no
-//!   session any more, and what follows was made for that one.
+//!   session any more, and what follows was made for that one. A Delete
+//!   that this thread had not come to is not begun, and what follows it is
+//!   read on: it is for the session that the web view shows (#1373).
 //! - Keys that wait for a change of size, the parts of a paste that are
 //!   still to go, and the answer to a save. The monitor is stepped until
 //!   there is none, for as long as one operation may take
@@ -22,28 +24,38 @@ use super::{
     stepped::Stepped,
     viewers::{Sessions, Viewers},
 };
-use crate::showing::{Ask, Exchange, Request};
+use crate::showing::{Act, Ask, Exchange, Listed, Request};
 use std::time::Duration;
 
 /// Whether `ask` takes a session.
 fn takes(ask: &Ask) -> bool {
     matches!(
         ask,
-        Ask::Request(Request::Select(_) | Request::TakeControl(_))
+        Ask::Opens(_)
+            | Ask::Taps(_)
+            | Ask::Returns(_)
+            | Ask::Request(Request::Select(_) | Request::OfSelected(Act::TakeControl, _))
     )
+}
+
+/// Whether `ask` begins a Delete.
+fn deletes(ask: &Ask) -> bool {
+    matches!(ask, Ask::Request(Request::Listed(Listed::Delete(_))))
 }
 
 impl<H: Copy + Eq> Viewers<H> {
     /// Does what the web views asked on `exchange` before the web monitor
     /// stopped, up to where one asked for a session to be taken. A web
-    /// view that this thread had not met yet had nothing to ask it for.
+    /// view that this thread had not met yet had nothing to ask it for. A
+    /// Delete is begun no more, since nobody would be told how it went.
     fn last<S: Sessions<Holder = H>>(&mut self, sessions: &mut S, exchange: &Exchange) {
         for asked in exchange.asked() {
             let Some(viewer) = self.views.get(&asked.view) else {
                 continue;
             };
             let holder = viewer.holder;
-            for ask in asked.asks.into_iter().take_while(|ask| !takes(ask)) {
+            let asks = asked.asks.into_iter().take_while(|ask| !takes(ask));
+            for ask in asks.filter(|ask| !deletes(ask)) {
                 self.asks(asked.view, holder, ask, sessions, exchange);
             }
         }
@@ -79,7 +91,7 @@ pub(super) fn hands_over(
 /// Makes one `step` after another, and pauses between them with `pause`,
 /// for as long as each says that something is owed and `within` is not
 /// over by `clock`.
-fn settled(
+pub(super) fn settled(
     mut step: impl FnMut() -> bool,
     clock: &dyn Clock,
     within: Duration,
@@ -110,6 +122,7 @@ mod tests {
     use crate::{
         annotating::Save,
         asked::Code,
+        deleting::{Delete, Offered},
         showing::{Pasted, tests::VIEWED},
     };
     use climon2_monitor::annotations::Change;
@@ -132,10 +145,10 @@ mod tests {
     }
 
     fn save(session: &str) -> Ask {
-        Ask::Request(Request::Save(Save {
+        Ask::Request(Request::Listed(Listed::Save(Save {
             session: session.to_owned(),
             change: Change::new(Some(None), None, None).unwrap(),
-        }))
+        })))
     }
 
     /// The last that is asked of the library, with `asks` waiting as the
@@ -175,19 +188,40 @@ mod tests {
         );
     }
 
-    /// WLIFE-02 (PS7): a web monitor that stops takes no session: a choice
-    /// and a Take control that it had not come to are not done, nor is
+    /// WLIFE-02 (PS7): a web monitor that stops takes no session: a choice,
+    /// a Take control, the opening of a page on a session and the tap on
+    /// a notification of one that it had
+    /// not come to are not done, nor is
     /// what the web view asked after them, which was made for that
     /// session. What it typed before them is.
     #[test]
     fn wlife_02_no_session_is_taken_once_the_web_monitor_stops() {
-        let take = Ask::Request(Request::TakeControl(SESSION.to_owned()));
-        for taking in [select(OTHER), take] {
+        let take = Ask::Request(Request::OfSelected(Act::TakeControl, SESSION.to_owned()));
+        let (opens, taps) = (Ask::Opens(OTHER.to_owned()), Ask::Taps(OTHER.to_owned()));
+        for taking in [select(OTHER), take, opens, taps] {
             assert_eq!(
                 last([keys(1, "a"), taking, keys(1, "b")]),
                 ["Keys 1 a: Viewed true Some((80, 24))"]
             );
         }
+    }
+
+    /// WSEL-11, WLIFE-02: a web monitor that stops begins no Delete, whose
+    /// end it would not see. What the web view typed after it is for the
+    /// session it shows, and still goes there.
+    #[test]
+    fn wsel_11_no_delete_is_begun_once_the_web_monitor_stops() {
+        let delete = Ask::Request(Request::Listed(Listed::Delete(Delete {
+            session: OTHER.to_owned(),
+            offer: Offered::Terminate,
+        })));
+        assert_eq!(
+            last([keys(1, "a"), delete, keys(1, "b")]),
+            [
+                "Keys 1 a: Viewed true Some((80, 24))",
+                "Keys 1 b: Viewed true Some((80, 24))",
+            ]
+        );
     }
 
     /// WLIFE-02 (PS7), with the monitor library itself: a save that was

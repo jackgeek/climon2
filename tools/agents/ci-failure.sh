@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # One digest of why a pull request's CI isn't green. It reads only the runs
-# that belong to this pull request: GitHub lists every check on the head
-# commit, so another pull request with the same head (into another base) can
-# leave a failing check that isn't this one's. For each failed job it prints
+# that belong to this pull request: GitHub lists every run of the head
+# commit, which can be on another branch too (#2201), or be the head of
+# another pull request (into another base). A run counts only when it ran on
+# this pull request's own head branch, and a pull_request run only when it was
+# for this pull request. A run whose branch cannot be read is waited for. The
+# latest run of each workflow counts, but a run that proves nothing never does
+# (#2205): a pull_request run whose every job was skipped, as a draft's are,
+# and a pushed Quality run that selected no gate, as one of a draft's branch
+# does. The workflow then has no run yet. For each failed job it prints
 # the failing tests and each panic with the lines after it. Infrastructure
 # failures (a runner lost or never acquired, a package mirror refusing apt or
 # too slow for its step's time limit) are rerun, at most 3 times per head. A
@@ -15,7 +21,9 @@
 # not counted; once it has failed, it is a failure like any other.
 # Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
 # Exit: 0 green, 1 a real failure or a cancelled job, 2 only infra failures and rerun,
-#       3 still running or a workflow its files start has no run yet, 4 only infra failures but this head's reruns are used up.
+#       3 still running or unreadable, 4 only infra failures but this head's reruns are used up,
+#       5 a workflow it needs has no run that counts, so someone may have to start one:
+#         the first line names each such workflow.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -26,12 +34,29 @@ gh() { command gh "$@" 2>/dev/null; }
 api="repos/{owner}/{repo}/actions"
 ledger=$COORD_DIR/ci-failures.tsv reruns=$COORD_DIR/ci-reruns.tsv owners=$COORD_DIR/run-owners.tsv
 touch "$ledger" "$reruns" "$owners"
-IFS=$'\t' read -r sha state created base < <(gh pr view "$pr" --json headRefOid,state,createdAt,baseRefName -q '[.headRefOid,.state,.createdAt,.baseRefName]|@tsv')
+IFS=$'\t' read -r sha state created base head < <(gh pr view "$pr" --json headRefOid,state,createdAt,baseRefName,headRefName,headRepository \
+  -q '[.headRefOid,.state,.createdAt,.baseRefName,(if .headRepository.nameWithOwner and .headRefName then .headRepository.nameWithOwner+":"+.headRefName else "?" end)]|@tsv')
 # The one job a feature pull request does not wait for (quality.yml).
 unwaited=""; [[ "${base:-}" == feature/* ]] && unwaited="macOS-only CRAP and mutation / own hardware"
 [ -n "${sha:-}" ] || { echo "#$pr: cannot read the pull request"; exit 3; }
+[ "${head:-?}" != "?" ] || { echo "#$pr: cannot read the pull request's head branch"; exit 3; }
 
-# The pull request a pull_request run was for: its checkout fetches pull/<n>/merge.
+# A run's jobs, one per line: id, status, conclusion, name.
+run_jobs() { # <run>
+  gh api "$api/runs/$1/jobs?per_page=100" -q '.jobs[]|[.id,.status,(.conclusion//"-"),.name]|@tsv'
+}
+
+# Whether another pull request from the same branch was open at <time>. When
+# GitHub cannot say, one may have been.
+shared_branch() { # <time>
+  local others
+  others=$(gh api -X GET "repos/{owner}/{repo}/pulls" -f state=all -f "head=${head%%/*}:${head#*:}" -f per_page=100 \
+    -q '.[]|select(.number!='"$pr"' and .created_at<="'"$1"'" and (.closed_at==null or .closed_at>="'"$1"'"))|.number') || return 0
+  [ -n "$others" ]
+}
+
+# The pull request a pull_request run was for: its checkout fetches
+# pull/<n>/merge. "?" when no log says and the branch had another one open.
 run_owner() { # <run> <created_at>
   local o j
   o=$(awk -F'\t' -v r="$1" '$1==r{print $2; exit}' "$owners")
@@ -41,55 +66,114 @@ run_owner() { # <run> <created_at>
     [ -n "$o" ] && { printf '%s\t%s\n' "$1" "$o" >> "$owners"; echo "$o"; return; }
   done
   # No log to read: a run made before this pull request existed isn't its own.
-  if [[ "$2" < "$created" ]]; then echo other; else echo "$pr"; fi
+  if [[ "$2" < "$created" ]]; then echo other
+  elif shared_branch "$2"; then echo "?"
+  else echo "$pr"; fi
 }
 
 # This pull request's latest run of each workflow; the others are reported as ignored.
 declare -A latest=()
-ignored=""
-while IFS=$'\t' read -r run event status name runcreated; do
-  owner=$pr
-  [ "$event" = pull_request ] && owner=$(run_owner "$run" "$runcreated")
-  if [ "$owner" != "$pr" ]; then
-    bad=$(gh api "$api/runs/$run/jobs?per_page=100" -q '[.jobs[]|select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out")|.name+" "+.conclusion]|join(", ")')
-    ignored+="  ignored: run $run ($name) is #$owner's${bad:+, with $bad}"$'\n'
+ignored="" unplaced="" quality="" doubtful=""
+list=$(gh api "$api/runs?head_sha=$sha&per_page=100" -q '.workflow_runs[]|[.id,.event,.status,.name,.created_at,(if .head_repository.full_name and .head_branch then .head_repository.full_name+":"+.head_branch else "?" end)]|@tsv') \
+  || { echo "#$pr: cannot read the runs of this head"; exit 3; }
+while IFS=$'\t' read -r run event status name runcreated branch; do
+  [ -n "$run" ] || continue
+  if [ "${branch:-?}" = "?" ]; then
+    unplaced+="cannot read the branch of run $run ($name)"$'\n'
     continue
   fi
+  owner="#$pr"
+  if [ "$branch" != "$head" ]; then owner="on $branch"
+  elif [ "$event" = pull_request ]; then
+    # A draft's run skips every job. Once the draft is marked ready GitHub
+    # makes a new run, but does not list it at once.
+    if [ "$status" = completed ] && run_jobs "$run" | awk -F'\t' '$3!="skipped"{f=1} END{exit f || !NR}'; then
+      ignored+="  ignored: run $run ($name) skipped every job, as a draft's does"$'\n'
+      continue
+    fi
+    owner="#$(run_owner "$run" "$runcreated")"
+    if [ "$owner" = "#?" ]; then doubtful+="$run $status $name"$'\n'; continue; fi
+  fi
+  if [ "$owner" != "#$pr" ]; then
+    bad=$(gh api "$api/runs/$run/jobs?per_page=100" -q '[.jobs[]|select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out")|.name+" "+.conclusion]|join(", ")')
+    [ "$branch" = "$head" ] && owner+="'s"
+    ignored+="  ignored: run $run ($name) is $owner${bad:+, with $bad}"$'\n'
+    continue
+  fi
+  if [ "$name" = Quality ]; then quality+="$run $status $event"$'\n'; continue; fi
   [ -n "${latest[$name]:-}" ] && [ "${latest[$name]%% *}" -gt "$run" ] && continue
   latest[$name]="$run $status"
-done < <(gh api "$api/runs?head_sha=$sha&per_page=100" -q '.workflow_runs[]|[.id,.event,.status,.name,.created_at]|@tsv')
+done <<< "$list"
+
+# A run that may be another pull request's matters only when no later run is
+# known to be this one's. Until it ends, its log may still say whose it is.
+missing=""
+while read -r run status name; do
+  [ -n "$run" ] || continue
+  [ -n "${latest[$name]:-}" ] && [ "${latest[$name]%% *}" -gt "$run" ] && continue
+  unplaced_why="cannot tell which pull request run $run ($name) is for"
+  if [ "$status" != completed ]; then unplaced+="$unplaced_why"$'\n'; continue; fi
+  ignored+="  $unplaced_why"$'\n'
+  unset "latest[$name]"
+  [[ "$missing " == *" $name "* ]] || missing+=" $name"
+done <<< "$doubtful"
+
+# A Quality run that selected no gate proves nothing about one that did: the
+# latest that selected one counts. One still running, or whose jobs cannot be
+# read, may have. When none did, a pushed run may have selected none only
+# because the pull request was a draft, or not open yet. A manual run does not
+# look at that, so what it selected, if nothing, is the answer. A ticket branch
+# of the TUI look feature selects no gate on a push by design: one manual run
+# gates its whole stack (tools/quality-scope.sh). A run whose selection failed
+# counts, as the failure it is.
+by_design=""; [[ "${head#*:}" == tui-look/* && "$base" != main ]] && by_design=1
+while read -r run status event; do
+  [ -n "$run" ] || continue
+  jobs=""
+  [ "$status" = completed ] && jobs=$(run_jobs "$run")
+  if [ -z "$jobs" ] || awk -F'\t' -v gate="$GATE_JOB" \
+    '$3!="skipped" && substr($4, length($4)-length(gate)+1)==gate{f=1} END{exit !f}' <<< "$jobs"; then
+    latest[Quality]="$run $status"
+    break
+  fi
+  [ -z "${latest[Quality]:-}" ] || continue
+  if [ -n "$by_design" ] || [ "$event" = workflow_dispatch ] \
+    || awk -F'\t' '$3!="skipped" && $3!="success"{f=1} END{exit !f}' <<< "$jobs"; then
+    latest[Quality]="$run $status"
+  else
+    ignored+="  ignored: run $run (Quality) selected no gate, as a push to a draft's branch does"$'\n'
+  fi
+done < <(sort -rn <<< "$quality")
 
 # The workflows this pull request's files start (check.yml's and
 # dependencies.yml's pull_request path filters; docs.yml has none). GitHub can
 # list some of a head's runs before it lists them all, so a run that is not
 # listed yet must not read as green.
+need() { [ -n "${latest[$1]:-}" ] || [[ "$missing " == *" $1 "* ]] || missing+=" $1"; }
 files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" -q '.[]|.filename, (.previous_filename // empty)')
 [ -n "$files" ] || { echo "#$pr: cannot read the changed files"; exit 3; }
-missing=""
 checks=$(python3 "$here/../quality_paths.py" --checks <<< "$files") || exit 3
-if [ "$checks" = true ]; then
-  [ -n "${latest[Checks]:-}" ] || missing+=" Checks"
-fi
+[ "$checks" = true ] && need Checks
 deps=$(python3 "$here/../quality_paths.py" --dependencies <<< "$files") || exit 3
-if [ "$deps" = true ]; then
-  [ -n "${latest[Dependencies]:-}" ] || missing+=" Dependencies"
-fi
-[ -n "${latest[Docs]:-}" ] || missing+=" Docs"
-if [ -n "$missing" ]; then echo "#$pr: CI not started, no run of$missing for this head"; exit 3; fi
+[ "$deps" = true ] && need Dependencies
+need Docs
+need Quality
 
 # Every apt step in the workflows has this name (xtask/tests/workflows/packages.rs).
 slow_mirror="^The action 'Install Linux packages' has timed out after"
 pending=0 real=0 held=0 infra_runs=""
 digest=""
 add() { digest+="$*"$'\n'; }
+[ -z "$unplaced" ] || { pending=$(grep -c . <<< "$unplaced"); add "$unplaced"; }
 for name in "${!latest[@]}"; do
   read -r run status <<< "${latest[$name]}"
   # A run that isn't over is waited for, unless the one job it still has to
   # finish is the job a feature pull request does not wait for. That job
   # starts with the run's other gates, so while it is listed no other job is
   # still to come.
-  waited=0 left=0
+  waited=0 left=0 listed=0
   while IFS=$'\t' read -r job jstatus concl jname; do
+    listed=1
     if [ "$jstatus" != completed ]; then
       if [ -n "$unwaited" ] && [ "$jname" = "$unwaited" ]; then
         left=1; add "not waited for: $jname (run $run, job $job)"
@@ -148,17 +232,24 @@ for name in "${!latest[@]}"; do
     elif [ -z "$tests" ]; then
       add "$(grep -E '^(##\[error\]|error(\[[A-Z0-9]+\])?:)' <<< "$log" | head -6 | cut -c1-200 | sed 's/^/  /')"
     fi
-  done < <(gh api "$api/runs/$run/jobs?per_page=100" -q '.jobs[]|[.id,.status,(.conclusion//"-"),.name]|@tsv')
+  done < <(run_jobs "$run")
+  # Jobs that cannot be read are not known to have passed.
+  [ "$listed" = 1 ] || waited=1
   [ "$status" = completed ] || [ $((waited+left)) -gt 0 ] || waited=1
   pending=$((pending+waited))
 done
 
 summary() { echo "#$pr: $*"; printf '%s' "$ignored"; printf '%s' "$digest" | grep -v '^$'; }
-if [ ${#latest[@]} -eq 0 ]; then summary "no CI runs yet"; exit 3; fi
 if [ $real -gt 0 ]; then
   summary "CI fail, $real job(s)$([ $pending -gt 0 ] && echo ", $pending still running")"
   [ -n "$infra_runs" ] && echo "  infra not rerun: fix the real failure first"
   exit 1
+fi
+if [ -n "$missing" ]; then
+  summary "CI not started, no run of$missing for this head"
+  # A run that cannot be placed yet may be the missing one.
+  [ -n "$unplaced" ] && exit 3
+  exit 5
 fi
 [ $pending -gt 0 ] && { summary "CI running, $pending job(s) left"; exit 3; }
 if [ $held -gt 0 ]; then

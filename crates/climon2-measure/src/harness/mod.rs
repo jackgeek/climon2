@@ -118,6 +118,7 @@ fn options(colours: Replies) -> Options {
         colours,
         kitty: false,
         alt_sends_escape_reset: false,
+        title_stack: true,
         history: 0,
         recent: 1 << 20,
     }

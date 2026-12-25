@@ -1,29 +1,33 @@
 # Monitor toasts: placement, look and bell
 
-**Agreed specification, mostly implemented**, from
+**Agreed specification, implemented**, from
 [Specify toast placement and colours](https://github.com/jackgeek/climon2/issues/612),
-part of the redesigned monitor interface whose design record is
+part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaces the placement, shape and
 bell setting of the [selector's toasts](selector.md#toasts-and-bell), and the
 four-row toast lane decided on
 [#115](https://github.com/jackgeek/climon2/issues/115). [Chrome](chrome.md)
-defines the drawers and the status drawer, the
-[sessions drawer](sessions-drawer.md) the small and large drawers,
+defines the drawers, the band and the dialogs, the
+[sessions drawer](sessions-drawer.md) the small, collapsed and large drawers,
 [keys](keys.md) the command palette and modal elements, and the
-[annotations editor](annotations.md) the status drawer grown downward to edit
-a session's name, colour and note
-([owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)).
-Today's monitor shows every toast here, the link toasts since
-[#863](https://github.com/jackgeek/climon2/issues/863), and does not yet
-narrow the viewport for a small sessions drawer.
+[annotations editor](annotations.md) the panel under the session that edits
+a session's name, colour and note.
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
+amended the borders, the machine chip, link toasts' colours, and toasts behind
+dialogs and in Snapshot mode.
 
 ## Terms
 
 A **toast** is a small box the monitor shows for a few seconds over everything
-else, to report an event. The **viewport** is the part of the
-[host](../../../../GLOSSARY.md#sessions) a toast is placed in: the host minus
-the status drawer's 3 rows or the status bar's 1 row (neither while every
-drawer is hidden), and minus a small sessions drawer's width. Drawers that
+else, to report an event, or a tip. A **tip** is one short piece of advice
+about using climon2; [Tips](#tips) says which there are. The **viewport** is the part of the
+[host](../../../../GLOSSARY.md#sessions) a toast is placed in. It starts below
+the [band](chrome.md#the-band), the
+[session frame](chrome.md#the-session-frame)'s top edge and the padding under
+it, or below the status bar where no frame shows; while every drawer is hidden
+it starts at the host's first row. It leaves out a small or collapsed sessions
+drawer's width. The frame's other three edges are inside it, so a toast may lie
+over them. Drawers that
 cover the session, and the annotations editor, do not change the viewport; a
 toast is drawn over them.
 
@@ -35,7 +39,9 @@ shown one among them, and the overflow toast
 `More events occurred. Check sessions list`; dismissal by a click, Enter or
 the attention jump on its session, which never acknowledges; and the
 animation's order and its never blocking input, switching, resize or exit.
-The timings come from the `toast_*` values of `tui.animation_ms`.
+The timings come from the `toast_*` values of `tui.animation_ms`, except how
+long a [tip](#tips) stays. A tip has a place of its own behind the queue: it is
+not one of the three, and never part of the overflow toast.
 
 ## Placement
 
@@ -46,9 +52,11 @@ bottom. `tui.toast.margin` (default 1 row and 2 columns, each 0 to 10) keeps
 the toast from the viewport's edges.
 
 A toast is its widest line plus 4 cells wide, at most 40% of the viewport's
-width, and 3 rows tall. When the viewport cannot fit it with its margin, the
+width, and 3 rows tall; one with a second line, or a tip of two or three
+lines, is as many rows taller. When the viewport cannot fit it with its margin, the
 margin shrinks first; when it still cannot fit, the toast waits in the queue.
-The too-small and exit screens show no toast, and the queue waits.
+The too-small and exit screens show no toast, and the queue waits, a tip with
+it.
 
 ### Keeping clear
 
@@ -73,15 +81,20 @@ bell.
 
 ## What a toast says
 
-One line of text, cut with `…` at a cell-safe width, inside the border:
+One line of text, cut with `…` at a cell-safe width, inside the border. Only a
+[tip](#tips) is never cut and may take three lines.
 
 - **A session's toast:** its label, `name • title` with the name in the
   session's colour, or the title alone for an unnamed session. A remote
-  session's label starts with its machine name and `: `
-  (`laptop: web • npm run dev`).
+  session's toast starts with its machine as a
+  [machine chip](chrome.md#the-machine-chip), then a space, then the label:
+  ` laptop ` then `web • npm run dev`. The chip is styled by
+  `tui.theme.machine`, reversed by default. A local session has no chip.
+- **A copy toast** names its session the same way, so a remote session's
+  starts with the chip: ` laptop ` then `web • npm run dev: copied 1.2 KiB`.
 - **Notices:** the notice text.
 
-There is no hint row: the jump hint goes, as do the key hints of the planned
+There is no hint row: the jump hint goes, as do the key hints of the
 copy toasts ([#476](https://github.com/jackgeek/climon2/issues/476)). The
 toast for a copy too large for its session keeps its second line, `the
 previous copy is still available`, when the monitor knows of an earlier
@@ -108,14 +121,80 @@ Three events about them raise a notice toast, wherever the user is:
 
 | Event | Toast |
 |---|---|
-| A relay's link that was up goes down, for any reason but its user's disconnect or forget | `<relay>: <label>`, the label its rows now show (`buildbox: Link lost`, `yak: Relay full`) |
-| A relay is marked as no longer remembering this home | `<relay>: Pair again` |
+| A relay's link that was up goes down, for any reason but its user's disconnect or forget | The relay's chip, a space, then the label its rows now show (` buildbox ` then `Link lost`, ` yak ` then `Relay full`) |
+| A relay is marked as no longer remembering this home | The relay's chip, a space, then `Pair again` |
 | The monitor cannot read the home's pairing store | `relay changes not followed: <error>`, when the [store notice](links-dialog.md#the-store-notice) starts |
 
-A failed redial, a link coming back up and a successful pairing raise none.
-Identical notices merge, as every notice does.
+The relay's name is drawn as a [machine chip](chrome.md#the-machine-chip),
+styled by `tui.theme.machine`. A failed redial, a link coming back up and a
+successful pairing raise none. Identical notices merge, as every notice does.
+
+## Tips
+
+Each start of the monitor shares at most one tip, in a toast. These are the
+tips, with the keys a new climon2 home has in Direct mode:
+
+| Tip | Shows |
+|---|---|
+| `Press Ctrl+F to jump to a session that needs attention` | While key hints are on and "Jump to session needing attention" has a key |
+| `Press Ctrl+E to name and colour a session` | While key hints are on and "Edit annotations" has a key |
+| `Toggle snapshot mode, in the command palette, freezes the screen to copy text from it` | Always |
+| `Press Ctrl+L to link another machine and see its sessions here` | While key hints are on and "Monitor links" has a key |
+| `VS Code can show how many sessions need attention on the tab: see the user guide` | In VS Code's own terminal |
+
+A tip names its command's first key as it is bound and in the key mode the
+monitor starts in, so in Prefixed mode the first says
+`Press Ctrl+5 then Ctrl+F to jump to a session that needs attention`.
+[Key hints](keys.md#key-hints-and-the-first-run-toast) are on unless
+`tui.show_key_hints` is false.
+
+**Which one.** The monitor picks one at random among the tips that apply and
+have shown fewer than twice. When there is none, no toast shows. No tip shows:
+
+- while `tui.show_tips` is false;
+- at the start that shows the
+  [first-run toast](keys.md#key-hints-and-the-first-run-toast);
+- in a run that [could not read the preferences file](saved-files.md#a-file-that-cannot-be-read),
+  because the monitor cannot know how often each has shown.
+
+**VS Code's terminal** is the one that sets `TERM_PROGRAM` to `vscode`. A
+terminal multiplexer (tmux, GNU Screen or Zellij) and a climon2 session draw
+the tab's contents themselves, so a monitor inside one shares no VS Code tip.
+Over SSH the variable does not usually reach the other machine, so none shows
+there either. VS Code's own remote terminals set it, and there the tip shows.
+
+**When it counts as shown.** A tip counts once a frame with its full text has
+been written to the host, not after its hold. The monitor then adds one to
+that tip's count in the
+[preferences file](saved-files.md#the-preferences-file). A tip dismissed, or a
+monitor that exits, before then leaves the count as it was. A tip counts once a
+start, however often it is drawn again.
+
+**How long it stays.** A tip stays for 8 seconds, or until it is dismissed as
+any toast is: by a click, or by going to a session it covers with Enter or the
+attention jump. The 8 seconds are fixed: `tui.animation_ms.toast_hold` sets how
+long every other toast stays, and changes nothing for a tip, even at 0. The
+border and the fade take `toast_border` and `toast_fade`, as every toast's do.
+
+**It is never cut.** A tip breaks at its spaces into at most three lines within
+the toast's width. When it does not fit whole, or has no clear spot, it waits
+until it does. With the keys a new climon2 home has, every tip fits in a
+viewport 80 columns wide.
+
+**It gives way.** A tip shows only when no other toast shows or waits. When any
+other toast is due, it takes the tip's place at once, and the tip does not come
+back in that run. In [Snapshot mode](#behind-dialogs-and-in-snapshot-mode) a
+tip waits or stays in the picture as any toast does. A tip never rings the
+bell. While it covers a cell of the selected session, that session does not
+count as viewed, as [under any toast](#viewing-and-the-mouse).
+
+Two monitors that run at once each count from what the file said when they
+started, so a tip may then show once more than twice. The web monitor shows no
+tips.
 
 ## Border colour
+
+Every toast has a rounded border (`╭─╮│╰╯`) in its colour:
 
 | Raised by | Border | Setting |
 |---|---|---|
@@ -124,18 +203,36 @@ Identical notices merge, as every notice does.
 | A succeeded outcome | `Succeeded`'s colour, green | `theme.status.succeeded` |
 | A clipboard copy | cyan | `theme.toast.copy` |
 | The overflow toast | bright black | `theme.toast.overflow` |
-| A notice, link toasts included | bright black | `theme.toast.notice` |
-| The first-run toast | magenta | `theme.toast.hint` |
+| A link toast about a relay's link or `Pair again` | its label's colour (`Link lost`'s, `Relay full`'s, `Pair again`'s, …) | the label's `theme.status` entry |
+| Any other notice, the store notice included | bright black | `theme.toast.notice` |
+| The first-run toast, or a tip | magenta | `theme.toast.hint` |
 
-A border takes only the colour, never the state's bold or inverted style. The
+A border takes only the colour, never the state's bold, inverted or fill
+style. The
 border draws clockwise from the top-left wherever the toast is. It fades from
 its colour to the background when both RGB values are known, and otherwise in
 one step.
 
+## Behind dialogs and in Snapshot mode
+
+Toasts show over [dialogs](chrome.md#dialogs) and are never darkened with
+what lies behind a dialog.
+
+While [Snapshot mode](text-selection.md#snapshot-mode) freezes the screen, a
+toast showing when it started stays in the picture, and new toasts wait in the
+queue until the mode ends. The bell still rings, and attention can still
+arrive, meanwhile: a toast that would ring rings when it is held, and not
+again when it shows after the mode ends.
+
+As built, a toast is held from the moment it is queued in Snapshot mode, or
+from the moment the mode starts when its full title had not been written by
+then. Past the three toasts the queue holds, later ones are merged into the
+overflow toast as always, and those never ring.
+
 ## The bell
 
 Attention and final-outcome toasts ring the host bell once, when their full
-title is first written to the host, as today. Copy, notice, first-run and
+title is first written to the host, as today. Copy, notice, first-run, tip and
 overflow toasts never ring.
 
 The command "Toggle bell", in the command palette with no default key, turns
@@ -161,6 +258,6 @@ These are unchanged:
 
 ## Acceptance
 
-TST-01 to TST-08 in the
+TST-01 to TST-10 in the
 [acceptance matrix](acceptance.md#toasts-redesigned-interface), and LNK-08
-for the link toasts.
+for the link toasts. TST-01 and TST-02 hold on small hosts as written.

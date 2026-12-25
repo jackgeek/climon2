@@ -24,16 +24,19 @@ pub struct Retired {
     pub replaced_by: Option<&'static str>,
 }
 
-const IDS: [&str; 29] = [
+const IDS: [&str; 34] = [
     "palette",
     "mode.direct",
     "mode.prefixed",
     "sessions.focus",
     "sessions.large",
+    "sessions.collapse",
     "sessions.next",
     "sessions.previous",
     "attention.jump",
     "clipboard.copy",
+    "selection.copy",
+    "session.snapshot",
     "session.take_control",
     "session.delete",
     "session.annotations",
@@ -44,6 +47,8 @@ const IDS: [&str; 29] = [
     "session.send_prefix",
     "session.send_key",
     "drawers.toggle",
+    "focus.next",
+    "focus.previous",
     "chrome.toggle",
     "bell.toggle",
     "keys.list",
