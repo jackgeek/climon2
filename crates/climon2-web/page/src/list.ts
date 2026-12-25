@@ -66,12 +66,8 @@ function made(host: HTMLElement, session: string, lines: Cell[][], choice: Choic
   const cells: HTMLElement[] = [];
   const drawn = lines.map((line) => {
     const part = element("span");
-    const texts = line.map(({ kind }) => {
-      // Each text keeps its writing direction to itself.
-      const cell = element("bdi");
-      cell.setAttribute("class", kind);
-      return cell;
-    });
+    // Each text keeps its writing direction to itself.
+    const texts = line.map(() => element("bdi"));
     cells.push(...texts);
     part.append(...spaced(texts));
     return part;
@@ -91,9 +87,10 @@ export function painted(pilled: HTMLElement, state: string): void {
   pilled.style.setProperty("background", ground);
 }
 
-/** Gives the cells of a drawn row the texts of `lines`, and the status its colours. */
+/** Gives the cells of a drawn row the texts of `lines` and what each is, and the status its colours. */
 function filled(cells: HTMLElement[], lines: Cell[][], row: Row): void {
   for (const [at, { kind, text }] of lines.flat().entries()) {
+    cells[at].setAttribute("class", kind);
     cells[at].textContent = text;
     if (kind === "status") {
       painted(cells[at], row.state);
@@ -101,11 +98,12 @@ function filled(cells: HTMLElement[], lines: Cell[][], row: Row): void {
   }
 }
 
-/** Gives a button the colours of `row`, and what it says and shows where it is drawn as a circle. */
-function circled(button: HTMLElement, row: Row): void {
+/** Gives a button the colours of `row`, and what it says, with `lines` on it, and shows where it is drawn as a circle. */
+function circled(button: HTMLElement, lines: Cell[][], row: Row): void {
+  const wrong = lines.flat().filter(({ kind }) => kind === "error").map(({ text }) => text);
   // On a line of its own each text keeps its writing direction to itself,
   // and the machine is told apart from what a session says.
-  const said = [full(row), row.status, ...(row.machine === null ? [] : [row.machine])].join("\n");
+  const said = [full(row), row.status, ...(row.machine === null ? [] : [row.machine]), ...wrong].join("\n");
   const { fill, letter } = circle(row.colour);
   button.setAttribute("title", said);
   button.setAttribute("aria-label", said);
@@ -139,7 +137,7 @@ export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
     const texts = lines(row);
     const shown = before.get(session) ?? made(host, session, texts, choice);
     filled(shown.cells, texts, row);
-    circled(shown.button, row);
+    circled(shown.button, texts, row);
     shown.button.setAttribute("aria-current", `${session === selected}`);
     if (highlighted !== undefined) {
       option(shown, session, highlighted);

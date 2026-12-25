@@ -445,3 +445,37 @@ test("WUI-04: what a finger presses is large enough, and a session's texts are t
   expect(heights).toEqual([60, 60]);
   await expect(page.locator("#search")).toHaveCSS("font-size", "16px");
 });
+
+test("#2211: what is wrong with a session is said on its row of the sheet, and not on the strip @all", async ({ page, web }) => {
+  const refused = "Termination refused: busy";
+  const lost = "The connection to the session daemon was lost";
+  const rows = [
+    row("alpha", { name: "alpha", title: "vim", order: 0, delete_error: refused }),
+    row("beta", { title: "beta", order: 1 }),
+    row("gamma", { name: "gamma", title: "top", order: 2, machine: "laptop" }),
+  ];
+  await fed(page, web, [PREFERENCES, sessions(rows), { ...selection("beta"), message: lost }]);
+  // The wide layout's header says it, and its rows do not.
+  await expect(page.locator("#error")).toHaveText(lost);
+  await expect(page.locator("#sessions .error")).toHaveCount(0);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await expect(page.locator("#strip")).not.toContainText(lost);
+  await page.locator("#strip-sessions").click();
+  const option = (session: string) => page.locator(`#list-rows button[data-session="${session}"]`);
+  const wrong = page.locator("#list-rows .error");
+  await expect(wrong).toHaveText([refused, lost]);
+  for (const one of await wrong.all()) {
+    await expect(one).toBeVisible();
+    expect(await one.evaluate(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth)).toBe(true);
+  }
+  await expect(option("alpha").locator(".error")).toHaveText(refused);
+  await expect(page.getByRole("option", { name: `alpha • vim Idle ${refused}`, exact: true })).toHaveCount(1);
+  await expect(option("gamma").locator(".title")).toHaveText("top");
+  const heights = await page.locator("#list-rows li").evaluateAll((all) => all.map((one) => one.clientHeight));
+  expect(heights).toEqual([60, 60, 60]);
+  // Nothing is wrong with them any more.
+  await tell(page, [{ ...sessions([row("alpha", { name: "alpha", title: "vim", order: 0 })]), complete: false }, selection("beta")]);
+  await expect(wrong).toHaveCount(0);
+  await expect(option("alpha").locator(".title")).toHaveText("vim");
+});

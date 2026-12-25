@@ -11,7 +11,7 @@ import { deletes } from "./delete";
 import { DeletePanel } from "./delete-panel";
 import { type Entry, HEADER } from "./fit";
 import { fullScreen } from "./full-screen";
-import { type Facts, header, strip } from "./header";
+import { fault, type Facts, header, strip } from "./header";
 import { Items } from "./items";
 import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
@@ -86,7 +86,11 @@ export class View {
   private readonly wide: MediaQueryList;
   private readonly touch = matchMedia(TOUCH);
   private readonly list = new LargeList(
-    { choose: (session) => this.chosen(session), remove: (session) => this.asksDelete(session) },
+    {
+      choose: (session) => this.chosen(session),
+      remove: (session) => this.asksDelete(session),
+      wrong: (row) => fault(row, this.told.selection),
+    },
     this.heard.signal,
   );
   private readonly sheet = new Sheet(

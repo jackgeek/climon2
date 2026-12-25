@@ -219,6 +219,21 @@ test("#2211: the keyboard goes from the row of a session that the user deleted t
   expect(page.activeElement).toBe(refuge);
 });
 
+test("#2211: a row says what is wrong with its session, for as long as something is", () => {
+  const { host, shows } = list();
+  const wrong = (error: string | null) => ({ lines: (one: Row) => lines(one, error) });
+  const named = row("1", { name: "api", title: "vim", machine: "laptop" });
+  const cell = () => (host.buttons()[0].children[2] as Fake).children[0] as Fake;
+  shows([named], null, wrong(null));
+  expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
+  shows([named], null, wrong("Connection lost"));
+  expect([cell().attributes.class, cell().textContent]).toEqual(["error", "Connection lost"]);
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("api • vim\nIdle\nlaptop\nConnection lost");
+  shows([named], null, wrong(null));
+  expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
+  expect(host.buttons()[0].attributes.title).toBe("api • vim\nIdle\nlaptop");
+});
+
 test("a row is a circle too: its colour, its letter, and what it stands for in full", () => {
   const { host, shows } = list();
   const named = { name: "api", title: "vim", colour: "bright-black" };

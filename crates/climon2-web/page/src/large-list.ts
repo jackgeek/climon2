@@ -20,6 +20,8 @@ export type Around = {
   choose(session: string): void;
   /** The user asks to delete `session`. */
   remove(session: string): void;
+  /** What is wrong with the session of `row`, if something is. */
+  wrong(row: Row): string | null;
 };
 
 /** How many rows of the list `host` are in sight at once, one at least. */
@@ -144,7 +146,8 @@ export class LargeList {
       selected,
       highlighted: browsing.highlighted,
       choose: (session) => this.around.choose(session),
-      lines: compact ? lines : columns,
+      // In the wide layout the header says what is wrong.
+      lines: compact ? (row) => lines(row, this.around.wrong(row)) : columns,
       refuge: field,
       more: compact,
     });
