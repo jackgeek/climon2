@@ -35,7 +35,8 @@ need no shared library beyond glibc's. Outputs go to `target/dist`:
 - `SHA256SUMS`, covering both files.
 
 Each archive contains the installer `install`, launcher `c2`, license
-(`LICENSE`), the licences of the third-party crates (`THIRD-PARTY-LICENSES.txt`),
+(`LICENSE`), the licences of the third-party crates and of the Rust standard
+library (`THIRD-PARTY-LICENSES.txt`),
 README and `<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor,climon2-relay}`
 plus the client library, `libclimon2_client.dylib` on macOS or
 `libclimon2_client.so` on Linux.
@@ -49,25 +50,59 @@ files, in one folder named `climon2-<version>-macos-universal` or
 `cargo xtask dist` makes `THIRD-PARTY-LICENSES.txt` afresh for each archive. It
 names each third-party crate built into the archive's programs, with its
 version, the licence it declares, and the licence texts and copyright notices
-the crate ships. The Windows zip holds one too.
+the crate ships. It then does the same for the
+[Rust standard library](#the-rust-standard-library). The Windows zip holds one
+too.
 
 - **Which crates.** The normal dependencies of the shipped packages, resolved
   from `Cargo.lock` for the archive's own targets; the macOS file covers both
   architectures. Test and build dependencies are left out, and so are
-  procedural macros, which run in the compiler. The Rust standard library is
-  not a crate in `Cargo.lock`, so the file does not cover it.
+  procedural macros, which run in the compiler.
 - **The same each time.** The file depends only on `Cargo.lock` and the
   repository. It holds no path, date or host name.
 - **What fails.** Making the file fails if a crate ships no full text of its
   licence. The tests of `xtask` make all three archives' files on every system,
   so a pull request that adds such a crate fails. `dist` also fails if Cargo
-  compiled a crate into the programs that the file does not name.
+  compiled a crate into the programs that the file does not name, or if the
+  file lacks a text of the standard library.
 
 If a crate ships no full text, put the one from the crate's own upstream
 repository in `pins/crate-licences/<name>-<version>.txt`, under a first line
 `Source: https://…` that says where it came from. Never write one yourself. A
 licence the check has not met also needs a line in the list `FULL_TEXTS` in
 `xtask/src/licences.rs`.
+
+#### The Rust standard library
+
+The compiler links the standard library into every program, but the library is
+not a crate in `Cargo.lock`. Its texts are checked in, in `pins/std-licences`:
+one folder for the library's own source, one for each crate it is built from,
+and `index.json`, which names the compiler they belong to and the targets each
+crate is built into. An archive's file lists the crates of its own targets.
+
+They are checked in because no installed file has them all. The
+toolchain includes `COPYRIGHT-library.html`, but in Rust 1.96.0 it leaves out five
+crates that the library is built from on Linux and macOS (`addr2line`, `adler2`,
+`memchr`, `miniz_oxide` and `object`) and the licence of `compiler_builtins`,
+which is on every system.
+
+Making the file fails if the compiler is not the one `index.json` names, so a
+pull request that changes `rust-toolchain.toml` and not the texts fails the
+tests of `xtask`. To collect the texts of the new toolchain, run:
+
+```sh
+rustup component add rust-src
+rustup target add aarch64-apple-darwin x86_64-apple-darwin \
+  x86_64-pc-windows-msvc x86_64-unknown-linux-gnu
+python3 tools/std-licences.py
+```
+
+This needs the network; making an archive does not. The script fails if the
+crates it finds are not those of the installed library. Review the difference,
+then commit it with the new toolchain.
+
+The file does not cover what a system's own linker and C library add to a
+program, such as start-up code and, on Windows, Microsoft's C runtime.
 
 ## Installation
 
