@@ -29,6 +29,25 @@ test("a hello has every field of the protocol", () => {
   for (const shown of [undefined, { session: "1" }]) {
     expect(JSON.parse(hello(report, page, shown, true))).toEqual({ ...rest, opened: "user", session: null });
   }
+  // WPUSH-09: a page that a tap on a notification opened says so, with the
+  // notification's number, whatever that is.
+  for (const number of [0, 41, Number.MAX_SAFE_INTEGER]) {
+    for (const asked of [false, true]) {
+      expect(JSON.parse(hello(report, page, undefined, asked, number))).toEqual({
+        ...rest,
+        opened: "notification",
+        session: null,
+        notification: number,
+      });
+    }
+  }
+  // One that connects again by itself was opened by no tap.
+  expect(JSON.parse(hello(report, page, { session: "1" }, false, 41))).toEqual({
+    ...rest,
+    opened: "itself",
+    session: "1",
+  });
+  expect(JSON.parse(hello(report, page, undefined, false, null))).toEqual({ ...rest, opened: "user", session: null });
 });
 
 test("a page's identifier is 32 hexadecimal digits, and no two pages have the same", () => {

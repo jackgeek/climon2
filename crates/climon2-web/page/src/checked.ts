@@ -13,7 +13,7 @@
 // Two limits. A field that is given twice is not seen: the browser's own
 // reader takes the last one. And a text is only seen to be text: whatever
 // it says is shown as text and never as markup.
-import type { Begun, Browser, Invited, Message, Monitor, Passkey, Relay, Row, Toast } from "./messages";
+import type { Begun, Browser, Invited, Keyed, Message, Monitor, Passkey, Relay, Row, Toast } from "./messages";
 
 /** The most bytes of one message, in either direction. */
 const MOST = 65_536;
@@ -100,6 +100,8 @@ const browser = object<Browser>({
   last_used: count,
   views: count,
   since: maybe(count),
+  notifications: flag,
+  hide_names: flag,
 });
 
 const invited = either(
@@ -168,7 +170,8 @@ const TYPES: {
     older_omitted: flag,
   },
   show: { restoration: whole(1), session: text, columns: whole(2, 500), rows: whole(1, 200) },
-  // The answer to a `passkey_begin` has fields of its own: `BEGUN`.
+  // The answers to a `passkey_begin` and to a `notifications_key` have
+  // fields of their own: `BEGUN` and `KEYED`.
   result: { id: count, error: maybe(refusal) },
   part_ack: { id: count, number: count },
   input_discarded: {},
@@ -209,11 +212,14 @@ const BEGUN = object<Begun>({
   exclude: list(text),
 });
 
+/** The answer to a `notifications_key` that was not refused, whole. */
+const KEYED = object<Keyed>({ type: text, id: count, error: nothing, key: text });
+
 /** What checks a message of each type whole. */
 const MESSAGES = new Map(
   Object.entries(TYPES).map(([type, fields]) => [type, object({ ...fields, type: text })]),
 );
-MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN));
+MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN, KEYED));
 
 /** Whether `data`, a text message or terminal bytes, is no longer than a message may be. */
 export function fits(data: string | ArrayBuffer): boolean {

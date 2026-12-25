@@ -24,6 +24,8 @@ function browser(rest: Partial<Browser> = {}): Browser {
     last_used: at(2030, 0, 2, 18, 30),
     views: 0,
     since: null,
+    notifications: false,
+    hide_names: false,
     ...rest,
   };
 }

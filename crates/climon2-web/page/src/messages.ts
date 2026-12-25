@@ -139,6 +139,13 @@ export type Begun = Result & {
   exclude: string[];
 };
 
+/**
+ * The answer to a `notifications_key` that was not refused: the public
+ * half of the home's notification key, as base64url text, with which a
+ * browser subscribes.
+ */
+export type Keyed = Result & { error: null; key: string };
+
 /** The part `number` of the request `id` came, and every one before it. */
 export type PartAck = { type: "part_ack"; id: number; number: number };
 
@@ -156,6 +163,10 @@ export type Browser = {
   views: number;
   /** When the earliest of them connected, in seconds since the Unix epoch. Null when it has none. */
   since: number | null;
+  /** Whether its notifications are on. */
+  notifications: boolean;
+  /** Whether they say fixed words in place of a session's name. Only while they are on. */
+  hide_names: boolean;
 };
 
 /** One passkey. Its name is text that a browser supplied. */
@@ -255,26 +266,37 @@ export function pageId(bytes = crypto.getRandomValues(new Uint8Array(16))): stri
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** Why a page connects: by `itself`, or else because a notification was `tapped`, or because its user opened it. */
+function why(itself: boolean, tapped: number | null): { opened: string; notification: number | null } {
+  if (itself) {
+    return { opened: "itself", notification: null };
+  }
+  return { opened: tapped === null ? "user" : "notification", notification: tapped };
+}
+
 /**
  * The first message of the page `page` once it has signed in. A page that
  * the user opened and that has shown no web view yet says so, and so does
  * one that its user has connect again with Reconnect: they `asked`. Any
  * other connects again by itself, and names the session that it showed
- * last, if it showed any: `shown`.
+ * last, if it showed any: `shown`. A page that a tap on a notification
+ * opened says that in place of `user`, with the number `tapped` that the
+ * notification carried. The number proves nothing, and the page learns
+ * nothing from it: the web monitor alone knows what it stands for.
  */
 export function hello(
   report: Report,
   page: string,
   shown?: { session: string | null },
   asked = false,
+  tapped: number | null = null,
 ): string {
   const itself = asked ? undefined : shown;
   return JSON.stringify({
     type: "hello",
-    opened: itself ? "itself" : "user",
+    ...why(itself !== undefined, tapped),
     page,
     session: itself?.session ?? null,
-    notification: null,
     report,
   });
 }
