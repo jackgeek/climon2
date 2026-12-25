@@ -13,7 +13,8 @@ The [toast](../../../../GLOSSARY.md#status-and-attention) that a
 
 When the toast that this web view is to show is another one, and when there is
 none any more. A web view begins with none, so none is said after
-[`hello`](hello.md) before its first toast. It is one text message that holds a
+[`hello`](hello.md) before its first toast, and that one follows everything
+that `hello` lists as told once. It is one text message that holds a
 [JSON](../TERMS.md#json) object with exactly these fields:
 
 | Field | Type | Meaning |

@@ -6,9 +6,9 @@
 //! reads: it leaves its last reading here too.
 //!
 //! An announcement is the web monitor's own toast, of a change to who can
-//! get in (#1400): the loop leaves its words here, and the library's
-//! thread takes them at its next turn, for the web views that there are
-//! then. None is kept for a web view that comes later. At most
+//! get in (#1400): the loop leaves its words here, for the web views that
+//! are connected then, and the library's thread takes them at its next
+//! turn. None is for a web view that connects later. At most
 //! [`ANNOUNCED_MOST`] wait: one more is not left, which the loop is told.
 use super::{Exchange, Line, Viewing};
 use std::time::Duration;
@@ -37,6 +37,21 @@ pub(crate) struct Toasted {
     pub(crate) how: How,
 }
 
+/// An announcement that waits for the library's thread.
+#[derive(Debug)]
+pub(crate) struct Announced {
+    pub(crate) text: String,
+    /// The number that the next web view had when it was left.
+    next: Viewing,
+}
+
+impl Announced {
+    /// Whether `view` was connected when it was left.
+    pub(crate) fn is_for(&self, view: Viewing) -> bool {
+        view < self.next
+    }
+}
+
 /// The loop's side.
 impl Exchange {
     /// The web monitor's clock reads `now`.
@@ -44,13 +59,15 @@ impl Exchange {
         self.slots().now = now;
     }
 
-    /// Every web view is to say `text` in an announcement. Whether it
+    /// Every web view that is connected now is to say `text` in an
+    /// announcement. Whether it
     /// was left: not when as many wait as may.
     pub(crate) fn announces(&self, text: String) -> bool {
-        let announced = &mut self.slots().announced;
-        let room = announced.len() < ANNOUNCED_MOST;
+        let mut slots = self.slots();
+        let next = Viewing(slots.next);
+        let room = slots.announced.len() < ANNOUNCED_MOST;
         if room {
-            announced.push(text);
+            slots.announced.push(Announced { text, next });
         }
         room
     }
@@ -73,7 +90,7 @@ impl Exchange {
     }
 
     /// The announcements that were left since the last call, in order.
-    pub(crate) fn announced(&self) -> Vec<String> {
+    pub(crate) fn announcements(&self) -> Vec<Announced> {
         std::mem::take(&mut self.slots().announced)
     }
 
@@ -89,6 +106,14 @@ mod tests {
     // monitor) and the web view protocol's `toast`.
     use super::super::{Ask, tests::VIEWED};
     use super::*;
+
+    impl Exchange {
+        /// The words of [`Self::announcements`].
+        pub(crate) fn announced(&self) -> Vec<String> {
+            let left = self.announcements().into_iter();
+            left.map(|announced| announced.text).collect()
+        }
+    }
 
     /// WTOAST-01: each web view has its own newest `toast`, and none
     /// before its first. What it did with one is an ask in its turn. One

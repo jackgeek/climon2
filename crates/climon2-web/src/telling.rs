@@ -104,8 +104,9 @@ impl Told {
             .or_else(|| newer(&mut self.selection, selection))
             .or_else(|| newer(&mut self.preferences, preferences))
             .or_else(|| newer(&mut self.browsers, browsers))
-            .or_else(|| newer(&mut self.toast, toast))
             .or_else(|| self.pairing(pairing))
+            // Not among what follows a `hello`, which has one order.
+            .or_else(|| newer(&mut self.toast, toast))
             .or_else(|| self.notice.take().map(|text| standing::noticed(&text)))
     }
 
@@ -319,6 +320,23 @@ mod tests {
             assert_eq!(tells(toast), [toast]);
             assert!(tells(toast).is_empty(), "it is told once");
         }
+    }
+
+    /// WMSG-01 (B): a toast that is there already when a web view says
+    /// `hello` comes after everything that is told once and in order.
+    #[test]
+    fn wmsg_01_a_toast_that_is_there_already_comes_after_the_first_state() {
+        let mut told = Told::default();
+        let one = "{\"type\":\"toast\",\"toast\":{\"id\":1}}";
+        let lists = [NO_SELECTION, PREFERENCES, LISTED, one];
+        let shown = shown(0, &[]);
+        let mut next = || told.next(&shown, lists, &NO_PAIRING, || SETUP.to_owned());
+        let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+        let [.., before, last] = &messages[..] else {
+            panic!("{messages:?}");
+        };
+        assert!(before.contains("\"pairing\""), "{messages:?}");
+        assert_eq!(last, one);
     }
 
     /// WLINK-01: the relays are told after the sessions and before the

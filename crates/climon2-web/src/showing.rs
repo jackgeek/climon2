@@ -363,7 +363,7 @@ struct Slots {
     now: Duration,
     /// The announcements that the library's thread has not taken yet
     /// (`toasts`).
-    announced: Vec<String>,
+    announced: Vec<toasts::Announced>,
 }
 
 /// Where the loop and the library's thread leave each other what the web
