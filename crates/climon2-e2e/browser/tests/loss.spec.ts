@@ -6,8 +6,8 @@
 // browser.
 //
 // How a page connects again is reconnect.spec.ts's. The key row has no keys
-// yet (#1393), there is no snapshot to copy (#1409), so those parts of
-// WLOSS-03 come with their tickets.
+// yet (#1393), so that part of WLOSS-03 comes with its ticket. The snapshot
+// that can still be copied is copy.spec.ts's.
 import type { Locator, Page } from "@playwright/test";
 import { FRAME, choose, shows } from "../drawn";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
@@ -312,7 +312,8 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
     await expect(page.locator('#sessions [aria-current="true"]')).toContainText("Fixture");
     // The buttons that ask the web monitor for something are disabled.
     // The composer, Settings, the size of the text and full screen ask it for nothing, and work.
-    const works = "#compose, #settings, #smaller-font, #larger-font, #full-screen";
+    // The copy panel opens too, and says that it needs the connection (copy.spec.ts).
+    const works = "#compose, #copy, #settings, #smaller-font, #larger-font, #full-screen";
     for (const button of await page.locator(`#toolbar button:not(${works})`).all()) {
       await expect(button).toBeDisabled();
     }

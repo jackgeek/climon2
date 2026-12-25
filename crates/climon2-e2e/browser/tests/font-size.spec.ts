@@ -138,6 +138,7 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
   expect(await page.locator("#key-row button:visible").evaluateAll((all) => all.map((one) => one.id))).toEqual([
     "key-sessions",
     "key-compose",
+    "key-copy",
     "key-smaller-font",
     "key-larger-font",
     "key-full-screen",

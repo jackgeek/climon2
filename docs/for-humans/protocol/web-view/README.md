@@ -73,8 +73,9 @@ Use the [overview](../README.md), the
 | [session-delete.md](session-delete.md) | `session_delete`: a web view deletes a session, as its user confirmed it. |
 | [annotations-set.md](annotations-set.md) | `annotations_set`: a web view saves a session's name, colour or note. |
 | [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
-| [part.md](part.md) | `part`: one part of the text of that paste. |
-| [part-ack.md](part-ack.md) | `part_ack`: the web monitor has taken parts of a paste. |
+| [snapshot-take.md](snapshot-take.md) | `snapshot_take`: a web view asks for the screen and history of its session as plain text. |
+| [part.md](part.md) | `part`: one part of that paste, or of that snapshot. |
+| [part-ack.md](part-ack.md) | `part_ack`: the side that takes the parts has taken these. |
 | [input-discarded.md](input-discarded.md) | `input_discarded`: the session could not take some of a web view's input. |
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
 | [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
@@ -301,7 +302,8 @@ The side that takes a run acknowledges its parts with
 too. The last part has none: what completes the run follows it. A part that
 is not the last holds text.
 
-So far only a paste travels so ([`paste`](paste.md)).
+So far a paste ([`paste`](paste.md)) and a snapshot
+([`snapshot_take`](snapshot-take.md)) travel so.
 
 Lists have no such run. `sessions` and `relays` send each changed row on its
 own, many to a message.
@@ -366,7 +368,7 @@ half of its session reference. So far a row is `{relay, name, down}`
 | Type | Fields | Purpose |
 |---|---|---|
 | [`show`](show.md) | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
-| `part` | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
+| [`part`](part.md) | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
 | [`part_ack`](part-ack.md) | `id`, `number` | The web monitor has taken this part of a paste, and every one before it. |
 | [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
 | `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
@@ -387,7 +389,7 @@ Reports have no answer.
 | [`pong`](pong.md) | | Answers `ping`. |
 | [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
 | [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
-| `part_ack` | `id`, `number` | The page has taken this part. |
+| [`part_ack`](part-ack.md) | `id`, `number` | The page has taken this part of a snapshot, and every one before it. |
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
 | [`toast_shown`](toast-shown.md) | `toast` | The toast is fully drawn and visible. |
@@ -413,7 +415,7 @@ never sent again.
 | [`annotations_set`](annotations-set.md) | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
 | [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
 | `clipboard_pull` | `session` | Fetch the session's clipboard copy, as parts. |
-| `snapshot_take` | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
+| [`snapshot_take`](snapshot-take.md) | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
 | `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
 | `binding_remove` | `command`, `key` | Remove a key. |
 | `binding_reset` | `command` | Restore one command's keys, or all when null. |
@@ -639,7 +641,7 @@ the monitor library, a relay or the serving machine.
 | `ended` | The copy went with the session. | `clipboard_pull` |
 | `unreachable` | The session or its link cannot be reached. | `clipboard_pull` |
 | `not_arrived` | The session or link was lost during the fetch. | `clipboard_pull` |
-| `too_large` | Larger than this monitor accepts. | `clipboard_pull` |
+| `too_large` | Larger than this monitor accepts. For a snapshot, the screen alone is over the limit. | `clipboard_pull`, `snapshot_take` |
 | `not_text` | Not valid [UTF-8](../TERMS.md#unicode-and-utf-8). | `clipboard_pull` |
 | `abandoned` | Another web view's fetch replaced it, or a newer one here. | `clipboard_pull` |
 

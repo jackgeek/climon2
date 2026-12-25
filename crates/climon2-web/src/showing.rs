@@ -29,6 +29,7 @@ use std::{
 
 mod away;
 mod coming;
+mod copied;
 mod room;
 mod stopping;
 mod toasts;
@@ -122,6 +123,9 @@ pub(crate) enum Act {
     TakeControl,
     /// `session_acknowledge`: its user came back to the session.
     Acknowledge,
+    /// `snapshot_take`. When that is done the snapshot is there
+    /// ([`Line::snapshot`]).
+    Copy,
 }
 
 /// A request of a web view that the library's thread answers.
@@ -256,8 +260,11 @@ struct Slot {
     /// view begins with none.
     toast: String,
     /// The answer to its `session_select`, `session_take_control`,
-    /// `paste`, `annotations_set` or `session_delete`, until the loop takes it.
+    /// `paste`, `annotations_set`, `session_delete` or `snapshot_take`,
+    /// until the loop takes it.
     answer: Option<Answer>,
+    /// The snapshot that the loop sends it (`copied`).
+    snapshot: Option<copied::Copied>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
     discarded: Option<()>,
@@ -281,6 +288,7 @@ impl Slot {
             selection: NO_SELECTION.to_owned(),
             toast: String::new(),
             answer: None,
+            snapshot: None,
             discarded: None,
             show: None,
             restoration: Queue::default(),

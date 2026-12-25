@@ -37,6 +37,7 @@ const BROWSER = {
   since: 1797498720,
 };
 const RELAY = { relay: "9f3a", name: "desk", down: false };
+const TEXT_ROW = { text: "one", wrapped: false };
 const PASSKEY = { id: "5f2c91ab", name: "Key", added: 1797498720, last_used: null };
 const TOAST = {
   id: 1,
@@ -80,6 +81,7 @@ const PLAIN: Record<string, unknown>[] = [
     exclude: ["-_8"],
   },
   { type: "part_ack", id: 0, number: 0 },
+  { type: "part", id: 0, number: 0, rows: [TEXT_ROW], last: true },
   { type: "input_discarded" },
   { ...preferences() },
   { type: "browsers", browsers: [BROWSER], passkeys: [PASSKEY] },
@@ -117,6 +119,7 @@ test("wmsg_02: so is each thing that a message holds", () => {
   const holds: [string, object, (held: unknown) => object][] = [
     ["row", ROW, (held) => ({ ...plain("sessions"), rows: [ROW, held] })],
     ["relay", RELAY, (held) => ({ ...plain("relays"), rows: [RELAY, held] })],
+    ["text row", TEXT_ROW, (held) => ({ ...plain("part"), rows: [TEXT_ROW, held] })],
     ["copy", { number: 1, size: 5 }, (held) => ({ ...plain("sessions"), rows: [{ ...ROW, copy: held }] })],
     ["limits", { clipboard_bytes: 1 }, (held) => ({ ...plain("setup"), limits: held })],
     ["starting", { total: 2, ready: 1 }, (held) => ({ ...plain("monitor"), starting: held })],
@@ -154,6 +157,8 @@ test("wmsg_02: a value is taken only within its range", () => {
     ["monitor", "attention", [0, 9], [-1, 0.5, null, "0"]],
     ["result", "id", [0, Number.MAX_SAFE_INTEGER], [-1, Number.MAX_SAFE_INTEGER + 1, 0.5, null]],
     ["part_ack", "number", [0, 7], [-1, null]],
+    ["part", "number", [0, 7], [-1, null]],
+    ["part", "rows", [[]], [null, "one"]],
     ["setup", "wide_from_px", [0, 900], [-1, null]],
     ["preferences", "key_mode", ["direct", "prefixed"], ["other", null]],
     ["preferences", "sidebar", ["expanded", "collapsed", "closed"], ["open"]],
@@ -239,6 +244,24 @@ test("wmsg_02: a message is 65,536 bytes at most, as text and as terminal bytes"
   // Bytes count, not characters: each of these is three.
   expect([fits("€".repeat(21_845)), fits("€".repeat(21_846))]).toEqual([true, false]);
   expect([fits(new ArrayBuffer(65_536)), fits(new ArrayBuffer(65_537))]).toEqual([true, false]);
+});
+
+test("wmsg_02: a result says whether older history was left out only when it has no error", () => {
+  const copied = { type: "result", id: 4, error: null, older_omitted: false };
+  for (const older_omitted of [true, false]) {
+    expect(takes({ ...copied, older_omitted })).toBe(true);
+  }
+  for (const wrong of [
+    { older_omitted: null },
+    { older_omitted: 1 },
+    { error: { code: "no_room", text: null } },
+    { id: -1 },
+    { type: 7 },
+    { more: 1 },
+    { challenge: "AQ", user: "AQ", exclude: [] },
+  ]) {
+    expect(takes({ ...copied, ...wrong }), JSON.stringify(wrong)).toBe(false);
+  }
 });
 
 test("wmsg_02: a result has what a passkey is made with only when it has no error, and all of it as text", () => {

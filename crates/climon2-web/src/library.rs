@@ -38,6 +38,7 @@ use std::{
 use stepped::Stepped;
 use viewers::Viewers;
 
+mod copying;
 mod deleting;
 mod grace;
 mod history;

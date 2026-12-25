@@ -22,6 +22,7 @@ use crate::{
     asked::{Answer, Code, Refusal},
     deleting::Delete,
     showing::{How, Kind, Presence},
+    snapshot::Snapshot,
 };
 use climon2_core::protocol::TerminalSize;
 use climon2_platform::clock;
@@ -305,6 +306,10 @@ impl Sessions for Stepped {
 
     fn notice(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
         self.notes(holder, text, views);
+    }
+
+    fn snapshot(&self, holder: HolderId, limit: usize) -> Result<Snapshot, Refusal> {
+        self.copy_of(holder, limit)
     }
 
     fn restoration(&mut self, holder: HolderId, budget: usize) -> Result<Restored, Unrestored> {

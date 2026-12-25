@@ -18,7 +18,7 @@ const OFTEN = 10_000;
 const ACTED = JSON.stringify({ type: "acted" });
 
 /** What the page sends by itself on a connection that is there. All else that it sends is something its user did. */
-const OWN = ["ack", "policy_violation", "report", "toast_blocked", "toast_shown"];
+const OWN = ["ack", "part_ack", "policy_violation", "report", "toast_blocked", "toast_shown"];
 
 /**
  * How the browser says that the user did something: with the mouse or a

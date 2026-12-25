@@ -7,6 +7,7 @@ import { Awake } from "./awake";
 import { beside, step, stepped } from "./browsing";
 import type { Choices } from "./choices";
 import { ComposePanel, type Around as Composing } from "./compose-panel";
+import { CopyPanel, type Around as Copying } from "./copy-panel";
 import { deletes } from "./delete";
 import { DeletePanel } from "./delete-panel";
 import { type Entry, HEADER } from "./fit";
@@ -24,6 +25,7 @@ import { slot, trouble } from "./relays";
 import { lines } from "./rows";
 import { settings } from "./settings";
 import { Sheet } from "./sheet";
+import type { Taken } from "./snapshot";
 import { Spot } from "./spot";
 import { Strip } from "./strip";
 import { TakeControl } from "./take";
@@ -35,7 +37,7 @@ import { type Between, returned, watched } from "./viewing";
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the view asks of the rest of the page. */
-export type Page = Composing & {
+export type Page = Composing & Copying & {
   /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
   thrown(): boolean;
   /** The user chose `session`. Whether the web monitor is asked for it. */
@@ -98,6 +100,7 @@ export class View {
     this.heard.signal,
   );
   private readonly compose: ComposePanel;
+  private readonly copy: CopyPanel;
   private readonly deletion: DeletePanel;
   private readonly items: Items;
   /** Whether the header is to have the links slot. */
@@ -120,6 +123,18 @@ export class View {
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
     this.compose = new ComposePanel(page, () => this.closes(), this.heard.signal);
+    this.copy = new CopyPanel(
+      page,
+      choices,
+      () => layout.touch,
+      // The dialog of a pairing may lie over it by now.
+      () => {
+        if (layout.panel === "copy") {
+          this.closes();
+        }
+      },
+      this.heard.signal,
+    );
     this.deletion = new DeletePanel(
       (session, offer) => page.remove(session, offer),
       () => this.moved(layout.close()),
@@ -166,6 +181,12 @@ export class View {
   composes(): void {
     const { session = null } = this.told.selection ?? {};
     this.compose.draw(this.layout.panels.has("compose"), session, this.told.lost);
+  }
+
+  /** The snapshot that the page was asked for came to `taken`. */
+  copied(taken: Taken): void {
+    this.copy.came(taken);
+    this.draw();
   }
 
   /**
@@ -288,7 +309,9 @@ export class View {
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
     this.fonts();
-    element("key-compose").hidden = !this.choices.now.key_row.includes("web.compose");
+    for (const way of ["compose", "copy"]) {
+      element(`key-${way}`).hidden = !this.choices.now.key_row.includes(`web.${way}`);
+    }
     const deleting = panels.has("delete");
     if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
       // Its session is gone, or is being deleted from elsewhere.
@@ -297,6 +320,7 @@ export class View {
     }
     this.sheet.draw(panels.open, !wide);
     this.composes();
+    this.copy.draw(panels.has("copy"), this.told.selection, this.told.lost);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
@@ -555,8 +579,10 @@ export class View {
     for (const way of ["settings", "key-settings"]) {
       element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
     }
-    for (const way of ["compose", "key-compose"]) {
-      element(way).addEventListener("click", () => this.opens("compose"), { signal });
+    for (const panel of ["compose", "copy"] as const) {
+      for (const way of [panel, `key-${panel}`]) {
+        element(way).addEventListener("click", () => this.opens(panel), { signal });
+      }
     }
     for (const { ids, by } of FONTS) {
       for (const id of ids) {

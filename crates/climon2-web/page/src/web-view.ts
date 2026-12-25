@@ -66,6 +66,7 @@ import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
 import { Toasts } from "./toasts";
+import { Snapshots } from "./snapshot";
 import { type Told, View } from "./view";
 import { presence } from "./viewing";
 import type { Violations } from "./violations";
@@ -128,6 +129,7 @@ type Link = {
   requests: Requests;
   reports: Reports;
   pasting: Pasting;
+  snapshots: Snapshots;
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
@@ -331,6 +333,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       requests,
       reports: new Reports(first, send),
       pasting,
+      snapshots: new Snapshots(
+        (type, fields) => requests.make(type, fields),
+        send,
+        (taken) => shown?.view.copied(taken),
+      ),
       showing: new Showing(send, screen, pasting, told.lost, told.small),
       rows: new Rows(),
       // The dialog of a pairing stays as it is until this connection says how the pairing stands.
@@ -361,6 +368,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     takes: (text: string) => !thrown() && (link as Link).pasting.takes(text),
     // It goes the way of every paste.
     inserts: (text: string) => parts.emulator.pastes(text),
+    snapshots: {
+      takes: (session: string) => link?.snapshots.takes(session),
+      drops: () => link?.snapshots.drops(),
+    },
+    tells: (text: string) => parts.said.say(text),
     choose(session: string) {
       const asked = !thrown();
       if (asked) {
@@ -517,11 +529,15 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       case "part_ack":
         link.pasting.acknowledged(message);
         return;
+      case "part":
+        link.snapshots.came(message);
+        return;
       case "input_discarded":
         parts.said.say("Some input was not sent: the session could not take it");
         return;
       case "result":
         link.pasting.answered(message);
+        link.snapshots.answered(message);
         // A choice that was not saved is told in a toast.
         shown?.choices.answered(message);
         undone(shown?.view.answered(message));
@@ -581,6 +597,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     violations.lost();
     ended.over = true;
     const heard = ended.loss.lose();
+    ended.snapshots.loses();
     told.lost = true;
     // The session is read and not typed into: the terminal takes nothing,
     // and its keys are those of a history.
@@ -674,6 +691,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       closed.abort();
       violations.lost();
       link?.loss.lose();
+      link?.snapshots.loses();
       composer.forgets();
       discards();
     },

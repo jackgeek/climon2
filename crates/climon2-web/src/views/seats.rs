@@ -77,6 +77,7 @@ impl Seat {
             | Message::Ping {}
             | Message::Pong {}
             | Message::Ack { .. }
+            | Message::PartAck { .. }
             | Message::ToastShown { .. }
             | Message::ToastBlocked { .. }
             | Message::PolicyViolation { .. } => {}
@@ -629,6 +630,23 @@ pub(super) mod tests {
                 assert_eq!(ends(&mut first), 4005, "{name}");
             }
         }
+    }
+
+    /// WLIM-01 (M10): a page takes the parts of a snapshot by itself, so
+    /// that is no use. Asking for the snapshot was one.
+    #[test]
+    fn wlim_01_taking_a_part_is_no_use() {
+        let mut seat = Seat {
+            page: crate::showing::coming_tests::page("0"),
+            visible: true,
+            used: Some(at(1)),
+            displaces: false,
+        };
+        seat.hears(&Message::PartAck { id: 1, number: 0 }, at(2));
+        assert_eq!(seat.used, Some(at(1)));
+        let session = "0b7c".to_owned();
+        seat.hears(&Message::SnapshotTake { id: 2, session }, at(3));
+        assert_eq!(seat.used, Some(at(3)));
     }
 
     /// Of the pages whose web views are gone the latest 64 are known.

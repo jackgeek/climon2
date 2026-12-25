@@ -57,6 +57,8 @@ pub struct Page {
     pub discarded: usize,
     /// The number of each `part_ack` it was sent.
     pub acknowledged: Vec<u64>,
+    /// Every `part` it was sent, in the order they came.
+    pub parts: Vec<Value>,
 }
 
 impl Page {
@@ -118,6 +120,7 @@ impl Page {
             relays: Value::Null,
             discarded: 0,
             acknowledged: Vec::new(),
+            parts: Vec::new(),
         }
     }
 
@@ -185,6 +188,7 @@ impl Page {
             "relays" => self.relays = message,
             "input_discarded" => self.discarded += 1,
             "part_ack" => self.acknowledged.push(message["number"].as_u64().unwrap()),
+            "part" => self.parts.push(message),
             "result" => self.results.push(message),
             "selection" => self.selection = message,
             "show" => {
@@ -355,18 +359,41 @@ impl Page {
         self.view.say(&take.to_string());
     }
 
-    /// Reads until the one `result` of the request `id`, and gives its
-    /// error.
-    pub fn result(&mut self, id: u64) -> Value {
-        let of = |page: &Self| page.results.iter().any(|result| result["id"] == id);
-        self.until("the result", of);
+    /// Whether the `result` of the request `id` came.
+    pub fn is_answered(&self, id: u64) -> bool {
+        self.results.iter().any(|result| result["id"] == id)
+    }
+
+    /// Reads until the one `result` of the request `id`, and gives it.
+    pub fn whole_result(&mut self, id: u64) -> Value {
+        self.until("the result", |page| page.is_answered(id));
         let results: Vec<_> = self
             .results
             .iter()
             .filter(|result| result["id"] == id)
             .collect();
         assert_eq!(results.len(), 1, "{results:?}");
-        results[0]["error"].clone()
+        results[0].clone()
+    }
+
+    /// Reads until the one `result` of the request `id`, and gives its
+    /// error.
+    pub fn result(&mut self, id: u64) -> Value {
+        self.whole_result(id)["error"].clone()
+    }
+
+    /// Asks with the request number `id` for a snapshot of `session`,
+    /// without reading what comes of it.
+    pub fn asks_snapshot(&mut self, id: u64, session: &str) {
+        let take = json!({ "type": "snapshot_take", "id": id, "session": session });
+        self.view.say(&take.to_string());
+    }
+
+    /// Acknowledges the part `number` of the request `id`, and every one
+    /// before it.
+    pub fn acknowledges_part(&mut self, id: u64, number: u64) {
+        let ack = json!({ "type": "part_ack", "id": id, "number": number });
+        self.view.say(&ack.to_string());
     }
 
     /// Presses Take control for `session` with the request number `id`,

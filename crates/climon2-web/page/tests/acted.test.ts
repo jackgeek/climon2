@@ -59,7 +59,7 @@ test("what counts as a use without it stands for the acts of the next 10 seconds
 });
 
 test("what the page sends by itself is no use, and an act after it is said", () => {
-  for (const type of ["ack", "policy_violation", "report", "toast_blocked", "toast_shown"]) {
+  for (const type of ["ack", "part_ack", "policy_violation", "report", "toast_blocked", "toast_shown"]) {
     const { acts, sent } = acting();
     acts.sent(JSON.stringify({ type }));
     acts.acted();

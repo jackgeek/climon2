@@ -1759,8 +1759,7 @@ What it promises:
 `page/src/retained.ts` decides what the banner says and what a key does, and
 `page/src/history-pane.ts` draws it.
 
-What it does not do yet: the copy panel
-([#1380](https://github.com/jackgeek/climon2/issues/1380)), and what the page
+What it does not do yet: what the page
 says of a session of which nothing was kept
 ([#1374](https://github.com/jackgeek/climon2/issues/1374)).
 
@@ -1832,7 +1831,7 @@ straight to the session.
 | Part | What it shows and does |
 |---|---|
 | Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [composer](#the-composer), the [size of the text](#the-size-of-the-text), for [full screen](#full-screen) and for [Settings](#settings). |
+| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [composer](#the-composer), the [copy panel](#the-copy-panel), the [size of the text](#the-size-of-the-text), for [full screen](#full-screen) and for [Settings](#settings). |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
 Without a key row the strip has the button that opens the sheet. With one the
@@ -2133,6 +2132,68 @@ What it does not do yet:
   ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 - A page that holds a draft does not yet wait with its reload after an upgrade
   ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
+
+### The copy panel
+
+The **copy panel** is a [panel](#panels) with the session's screen and history
+as plain text, to read, select and copy
+([#1380](https://github.com/jackgeek/climon2/issues/1380)). The Select and copy
+button of the toolbar opens it, and on a touch device that of the key row. It
+opens at the end, with the keyboard in the text.
+
+| Control | What it does |
+|---|---|
+| The text | Can be read and selected and not changed. A line that wrapped over several rows is one line. |
+| Strip decorations | Shows and copies a blank for each character that programs draw frames with (U+2500 to U+25FF), and none at the end of a line. It is the preference `strip_decorations`, which every web view shares. |
+| Rectangle selection | Shows the rows as cells, of which a rectangle can be marked. A mouse drags from corner to corner. A finger taps two opposite corners, and drawn over the cells it scrolls them. The arrow keys, `Home`, `End`, `PageUp` and `PageDown` move a cell, and mark with `Shift`. The panel says how many rows and columns are marked. |
+| Refresh | Takes a new snapshot. The old one stays until the new one is there. |
+| Copy | Copies the marked rectangle, or what is selected, or all of the text when nothing is, and closes the panel. Each row of a rectangle loses the blanks at its end. |
+
+What it promises:
+
+- **The text is a snapshot** that the monitor library takes, and not what the
+  terminal on the page drew. It says so when older history is not in it. It is
+  `web.limits.show_bytes` at most, and one at a time goes to each web view.
+- **A refusal has its reason**: no memory for it, a screen that is over the
+  limit, or a session that this page does not show. What the panel had stays.
+- **Only what the page may see.** A page gets a snapshot of the session that it
+  shows, live or as its history. When another web view takes the session, no
+  more of a snapshot is sent, and the panel is emptied.
+- **The text goes to the clipboard when the user copies it**, and at no other
+  time. It is in no storage of the browser and in no log.
+- **A lost connection takes nothing.** What the panel holds can be copied, and
+  Refresh works again once the page is connected. It is gone when the panel
+  closes, when [the page is emptied](#emptying-the-page), and when the browser
+  is signed out.
+
+What it does not defend:
+
+- Another program on the user's device may read the clipboard.
+- What was on a session's screen when the web monitor connected to it has a
+  line for each row, also where a line wrapped. The session daemon does not
+  say which rows those are.
+- A row that carries more than 8,192 bytes, for its many marks, has two or
+  more rows in the panel's cells.
+
+**Memory.** A snapshot is counted by the monitor library
+(`climon2-monitor`'s `Snapshot`) in `monitor.limits.memory.total_bytes`, from
+when it is taken until its last part went. So it is not in what a web view
+reserves as it connects, and is refused where there is no room.
+
+`src/library/copying.rs` says who gets a snapshot, `src/showing/copied.rs`
+holds it for the web view, `src/snapshot.rs` cuts it into parts and
+`src/views/copying.rs` sends them. In `page/src/`, `snapshot.ts` collects the
+parts, `copying.ts` holds what the panel has, `plain-text.ts` and `marks.ts`
+make the text and the rectangle, and `copy-panel.ts` and `copy-grid.ts` draw
+them.
+
+What it does not do yet:
+
+- A narrow window without a touch screen has no button for it. The command
+  comes with the palette
+  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+- A screen reader is told how many cells are marked, and not what is in them
+  ([#1426](https://github.com/jackgeek/climon2/issues/1426)).
 
 ### Settings
 
@@ -2603,6 +2664,7 @@ that the web monitor told, and what removes it:
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
 | The text in the composer's field | `compose-panel.ts` | The view's `close`, which leaves the field empty. What the composer holds stays, as said below. |
+| A snapshot in the copy panel, as lines and as cells | `copy-panel.ts`, `copy-grid.ts` | The view's `close`, which closes the panel. What had come of one on its way goes as the connection is lost. |
 | The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
 | What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
 | The time of the last update | The bar | Written empty. |
@@ -3613,6 +3675,16 @@ The licences of the packages, the font and the icons are in
   for the connection. The finger and the on-screen keyboard are simulated, in
   Chromium alone. `page/tests/composer.test.ts` holds what is remembered in
   the page's logic.
+- `crates/climon2-e2e/browser/tests/copy.spec.ts` holds WTERM-08 at the Page
+  layer, and what WLOSS-03 says of an open snapshot. A real session of several
+  hundred rows is read, copied and refreshed. A rectangle is marked by mouse
+  and by keyboard in Chromium, Firefox and WebKit, and by a simulated finger in
+  Chromium alone. The test feeds a page for the refusals and for the moment at
+  which the page loses its session. The browser's clipboard is a double, which
+  takes a text only within a press of the user, so that no test writes to the
+  clipboard of the computer it runs on. `page/tests/snapshot.test.ts`,
+  `copying.test.ts`, `plain-text.test.ts` and `marks.test.ts` hold the page's
+  logic.
 - `crates/climon2-e2e/browser/tests/delete.spec.ts` holds WSEL-11 at the Page
   layer in Chromium, Firefox and WebKit. What the confirmation says, and what
   it asks for however long a key is held, is read from a page that the test
@@ -4258,9 +4330,12 @@ scenario say `supplement` there instead of a layer.
 | WANN-05 (supplement, #1403), in the crate, against a monitor library the test plays: each save has one answer for the web view that asked, in the order asked when two ask the same; another monitor's change answers nothing; a web view waits for one answer and a gone one for none; a save of a session that is listed no longer is gone; a reason that goes on is cut; an answer is left for the web view of its holder alone; a save for a session that is not connected or not listed, whatever the web view selected | `a_save_has_one_answer_for_the_web_view_that_asked`, `wann_05_the_same_save_from_two_web_views_has_an_answer_each`, `a_web_view_waits_for_one_answer_and_a_gone_one_for_none`, `a_save_of_a_session_that_is_listed_no_longer_is_gone`, `a_reason_that_goes_on_is_cut`, `an_answer_is_left_for_the_web_view_of_its_holder` (`src/library/saving.rs`), `a_save_is_answered_once_whatever_its_web_view_shows` (`src/library/stepped.rs`) |
 | WANN-11 (supplement, #1403), in the crate: a row's colour is one of the sixteen names, each for its own colour, and a colour a browser sends is one of them exactly as written | `wann_11_a_rows_colour_is_one_of_the_sixteen_names` (`src/library.rs`), `a_colour_is_one_of_the_sixteen_known_names` (`src/annotating.rs`) |
 | WANN-11 Web, with a session daemon stand-in, evidence for THR-07: a name, a note and a colour outside a limit, each alone and all together, reach the browser as not set; the session is still listed with its command; a colour reaches the browser only as one of the sixteen names; nothing of a value outside a limit is in any message; values at their limits pass as they are | `wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set` (`climon2-e2e/tests/web_annotations.rs`) |
-| WMSG-05 Web, for a paste (a clipboard copy and a snapshot are not built yet), and WTERM-06 Web, its first half: 1 MiB comes in parts, each acknowledged, with session output, a ping and another request between them; the session is typed nothing before the last part, then all of it in one pair of brackets, then what is typed next; a run whose connection is lost is typed nowhere; one byte over the limit closes the socket and is typed nowhere | `wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole` (`climon2-e2e/tests/web_pasting.rs`) |
+| WMSG-05 Web, for a paste (a snapshot is below, and a clipboard copy is not built yet), and WTERM-06 Web, its first half: 1 MiB comes in parts, each acknowledged, with session output, a ping and another request between them; the session is typed nothing before the last part, then all of it in one pair of brackets, then what is typed next; a run whose connection is lost is typed nowhere; one byte over the limit closes the socket and is typed nowhere | `wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole` (`climon2-e2e/tests/web_pasting.rs`) |
 | WTERM-06 Web, its second half (its Page layer is `browser/tests/pasting.spec.ts`, above): input for a session that takes none is taken from the web view all the same; what there was room for reaches the session in order, and the rest is said to be discarded and never comes; nothing is typed into the middle of a paste | `wterm_06_input_that_a_session_cannot_take_is_discarded_and_said`, `wterm_06_nothing_is_typed_into_the_middle_of_a_paste` (`climon2-e2e/tests/web_pasting.rs`) |
 | WMSG-05, WTERM-06 (supplement, #1376), in the crate: a run is held to its order, its limit and 8 unacknowledged parts, and is given whole with its last one; keys that wait together are one request; which web view is told of discarded input, and once; a paste that the monitor library cannot send is refused | `wmsg_05_a_run_is_given_whole_with_its_last_part`, `wmsg_05_a_run_holds_no_more_than_its_limit`, `wmsg_05_a_part_out_of_its_order_or_with_nothing_is_not_taken`, `wmsg_05_no_more_than_eight_parts_are_unacknowledged` (`src/parts.rs`), `wmsg_05_a_paste_in_parts_is_asked_whole_after_the_last`, `wmsg_05_a_lost_run_is_never_resumed`, `wterm_06_discarded_input_is_said_once` (`src/views/pasting.rs`), `wterm_06_input_that_waits_together_is_one`, `wterm_06_input_joined_is_one_message_at_most` (`src/showing/waiting.rs`), `wterm_06_the_web_view_of_the_session_hears_that_input_was_lost` (`src/library/viewers.rs`), `wterm_06_a_paste_that_the_library_cannot_send_is_refused` (`src/library/stepped.rs`); the page's side: `page/tests/parts.test.ts`, `page/tests/pasting.test.ts`, `page/tests/said.test.ts` |
+| WMSG-05 Web, for a snapshot, and WTERM-08 Web: 9,000 rows come in parts of one message at most, eight before the first is acknowledged, with session output and another request between them, and are the whole session; a second is refused while one goes; Refresh has what was written since; a lost connection ends a run; an acknowledgement of a part that was not sent closes the socket | `wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session` (`climon2-e2e/tests/web_snapshot.rs`) |
+| WTERM-08 Web, its limit, its refusals and whose session it is (its Page layer is `browser/tests/copy.spec.ts`, above): at the least `web.limits.show_bytes` the oldest rows are left out and the `result` says so; without room it is refused and the session goes on; a web view gets it only of the session it shows, and one whose session is taken gets no more of it | `wterm_08_a_snapshot_is_cut_from_its_oldest_rows_at_the_limit`, `wterm_08_a_snapshot_is_refused_when_there_is_no_room`, `wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows` (`climon2-e2e/tests/web_snapshot.rs`) |
+| WMSG-05, WTERM-08 (supplement, #1380), in the crate: how rows are cut into messages, whatever their text; the run's window, its acknowledgements and its one result; that a snapshot is let go of once it is sent, refused, lost or not the web view's any more | `wmsg_05_a_snapshot_that_fits_is_one_part`, `wmsg_05_no_part_of_a_snapshot_is_over_the_message_limit`, `wmsg_05_a_part_is_filled_to_the_last_byte`, `wmsg_05_a_part_with_the_largest_numbers_fits`, `wmsg_05_a_row_of_many_marks_is_cut_between_whole_characters` (`src/snapshot.rs`), `wterm_08_a_snapshot_is_kept_until_it_is_sent_or_its_session_goes`, `wterm_08_no_snapshot_is_kept_for_a_connection_that_is_lost` (`src/showing/copied.rs`), `wterm_08_a_web_view_gets_a_snapshot_of_what_it_shows_alone`, `wterm_08_a_refusal_of_the_library_is_the_answer`, `wterm_08_a_snapshot_of_the_library_is_given_as_it_is`, `wterm_08_a_snapshot_goes_when_its_session_is_shown_no_more`, `wterm_08_there_is_no_snapshot_where_there_is_no_content` (`src/library/copying.rs`), `wmsg_05_no_more_than_eight_parts_go_before_the_first_is_taken`, `wterm_08_a_snapshot_says_whether_older_history_was_left_out`, `wterm_08_a_second_snapshot_is_refused_while_one_is_under_way`, `wterm_08_a_snapshot_is_over_when_its_session_goes`, `wmsg_05_an_acknowledgement_is_of_a_part_that_was_sent` (`src/views/copying.rs`) |
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WMSG-07 Web: a page of another build gets 4000, a browser that did not prove itself 4003, a 17th web view by itself and one that gave way 4005, a message the protocol does not allow 4007, and every web view 4002 as the web monitor stops; none names a reason beside its code. 4004 is in the next row and 4006 in WLIM-02's. 4001 is not sent before the upgrade of a running web monitor ([#1415](https://github.com/jackgeek/climon2/issues/1415)) | `wmsg_07_each_reason_to_close_a_web_view_has_its_own_code` (`climon2-e2e/tests/web_close_codes.rs`) |
 | WLOSS-13 Web, with the transport of a test build: the web view at an address that the transport withdraws is closed with 4004, its session is given up with no time passing, and requests there get the 421; an address that the settings list too, and `localhost`, are served as before; stopped, the web monitor closes the others with 4002 and nobody is let in; started again it lets each browser in with its pairing | `wloss_13_a_page_is_told_that_its_address_is_withdrawn_and_is_let_in_again_after_a_restart` (`climon2-e2e/tests/web_close_codes.rs`) |

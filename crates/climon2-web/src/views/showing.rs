@@ -161,8 +161,8 @@ impl Open {
 
     /// The answer of the library's thread to the web view's
     /// `session_select`, `session_take_control`, `paste`,
-    /// `annotations_set` or `session_delete`, when it waits for one and the answer is there,
-    /// is its `result` from now on. A session that its user has so is the
+    /// `annotations_set`, `session_delete` or `snapshot_take`, when it waits for one and the answer is there,
+    /// is its `result` from now on, but for a snapshot that is there, which goes first. A session that its user has so is the
     /// one that its `browser` showed last, before the web view is told.
     pub(super) fn answered(&mut self, browser: &Member, news: &News<'_>) {
         if self.requests.is_awaiting()
@@ -170,7 +170,9 @@ impl Open {
         {
             let chosen = self.shows.chosen.take().filter(|_| answer.is_ok());
             news.revoking.remembers(&browser.paired, chosen);
-            self.requests.settles(&answer);
+            if !self.sends_copy(&answer) {
+                self.requests.settles(&answer);
+            }
         }
     }
 }
