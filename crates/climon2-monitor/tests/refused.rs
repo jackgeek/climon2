@@ -14,7 +14,7 @@ use climon2_monitor::{
     toast::Toast,
 };
 use common::{give_up::wait_for, *};
-use std::cell::Cell;
+use std::{cell::Cell, sync::Arc};
 
 /// A consumer whose window has focus, presenting the selected session and
 /// giving it room as the test sets them.
@@ -51,7 +51,9 @@ impl Consumer for Presenting {
 }
 
 /// A monitor, on a clock that stands still, that remembers one relay whose
-/// played client holds its answers.
+/// played client holds its answers. Its shutdown's deadline runs on that
+/// clock too: how long a loaded machine takes to leave never makes the
+/// shutdown unconfirmed (#2234).
 struct Held {
     /// The monitor's home, which must outlive it.
     _directory: tempfile::TempDir,
@@ -76,7 +78,14 @@ impl Held {
         let (stored, own) = record(&relay, "buildbox");
         remember(&root, &[stored]);
         let served = relay.serve(own.public());
-        let monitor = started_with(&root, CONFIG);
+        let clock = Manual::new();
+        let clocks = Clocks {
+            link: Arc::new(climon2_monitor::System),
+            look: Arc::new(climon2_monitor::System),
+            schedule: Arc::new(climon2_monitor::System),
+            shutdown: Arc::new(clock.clone()),
+        };
+        let monitor = started_clocked(&root, CONFIG, clocks, "info");
         served.say(session(1, "vim"));
         Self {
             _directory: directory,
@@ -85,7 +94,7 @@ impl Held {
                 presence: Cell::new(Presence::Viewed),
                 size: Cell::new((80, 24)),
             },
-            clock: Manual::new(),
+            clock,
             remote: SessionAt::remote(relay.identity.public(), id(1)),
             relay,
             own: own.public(),
@@ -243,9 +252,12 @@ impl Held {
         self.seen = 0;
     }
 
-    /// Leaves, as a monitor whose sessions ended cleanly does.
+    /// Leaves, as a monitor whose sessions ended cleanly does. A shutdown
+    /// first waits for the answer to typing the session has accepted, and
+    /// here no time passes that would end that wait: the test has given
+    /// each such answer.
     fn leave(mut self) {
-        assert_eq!(leave(&mut self.monitor), Verdict::Clean);
+        assert_eq!(leave_on(&mut self.monitor, &self.clock), Verdict::Clean);
     }
 
     fn act(&mut self, action: Action) {
@@ -504,6 +516,7 @@ fn keys_a_resizes_restoration_overtakes_go_under_it_and_mouse_reports_do_not() {
     held.nothing_sent();
     held.accept(&ready);
     let kept = held.next("Input ab");
+    held.accept(&kept);
     let Arguments::Input(input) = &kept.arguments else {
         unreachable!("named as input");
     };
@@ -511,8 +524,35 @@ fn keys_a_resizes_restoration_overtakes_go_under_it_and_mouse_reports_do_not() {
     held.next("Focus 1");
     held.next("Viewing 1");
     held.typed(b"c");
-    held.next("Input c");
+    let last = held.next("Input c");
+    held.accept(&last);
     held.nothing_sent();
     assert_eq!(held.error(), None);
     held.leave();
+}
+
+/// EXT-01 (#2234): a shutdown that begins while the session has yet to
+/// answer a key waits for that answer before it closes the session's
+/// stream, however long it takes to come on a slow machine, and is clean.
+/// Only the shutdown's own clock, which stands still here, ends that wait.
+#[test]
+fn a_shutdown_waits_for_a_keys_late_answer_and_is_clean() {
+    let mut held = Held::new();
+    held.settled();
+    held.typed(b"a");
+    let key = held.next("Input a");
+    held.monitor.shut_down();
+    wait_for("the session waited for", || {
+        held.monitor.waited();
+        (held.monitor.waiting(held.clock.now()) == Some(1)).then_some(())
+    });
+    let closed = |held: &Held| {
+        let heard = held.served.heard();
+        heard.iter().any(|record| record.record == HubStream::Close)
+    };
+    assert!(!closed(&held), "closed before the key was answered");
+    held.accept(&key);
+    let verdict = left_on(&mut held.monitor, &held.clock);
+    assert_eq!(verdict, Verdict::Clean);
+    assert!(closed(&held));
 }
