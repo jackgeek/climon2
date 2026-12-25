@@ -327,6 +327,16 @@ pub(crate) mod tests {
         (browser, monitor)
     }
 
+    /// Gives `browser`, one end of [`connected`], room for whole messages. A
+    /// test that reads large ones and fills nothing uses it: through the
+    /// small buffer the system passes a few kilobytes on, five times a
+    /// second.
+    pub(crate) fn roomy(browser: &TcpStream) {
+        SockRef::from(browser)
+            .set_recv_buffer_size(1 << 20)
+            .unwrap();
+    }
+
     /// The browser's side of the socket on `stream`, as `tungstenite`
     /// speaks it.
     pub(crate) fn browser(stream: TcpStream) -> WebSocket<TcpStream> {

@@ -3274,6 +3274,7 @@ At most 16 web views are connected at once, of all paired browsers together
 | A page that its user opens, or a notification they tap | It is let in, and one other web view gives way. |
 | A page that connects by itself | It is closed with 4005 and nobody gives way. |
 | The same, while its own earlier connection still counts | It is let in, in its own place. |
+| A connection that its page gave up, whose `hello` arrives late | It ends. The page's newer connection stays. |
 
 **Which one gives way.** One that cannot be seen before one that can, and of
 either kind the one used longest ago. Typing, the mouse, every request and

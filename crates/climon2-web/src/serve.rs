@@ -1312,6 +1312,7 @@ pub(crate) mod tests {
                 socket,
                 browser,
                 since,
+                challenge: 0,
             };
             hall.views.admit(vec![signed], START);
             browsers.push(end);
@@ -1793,6 +1794,7 @@ pub(crate) mod tests {
                 socket: Socket::after(Vec::new()),
                 browser: paired.clone(),
                 since: now.monotonic,
+                challenge: 0,
             };
             hall.views.admit(vec![signed], now);
             end
@@ -2077,6 +2079,7 @@ pub(crate) mod tests {
                     socket: Socket::after(Vec::new()),
                     browser: phone.clone(),
                     since: START.monotonic,
+                    challenge: 0,
                 };
                 hall.views.admit(vec![signed], START);
                 ends.push(end);
@@ -2156,6 +2159,7 @@ pub(crate) mod tests {
                 socket: Socket::after(Vec::new()),
                 browser: phone.clone(),
                 since: START.monotonic,
+                challenge: 0,
             };
             hall.views.admit(vec![signed], START);
             let mut view = &end;
@@ -2285,6 +2289,7 @@ pub(crate) mod tests {
                 socket: Socket::after(Vec::new()),
                 browser: laptop.clone(),
                 since: before.monotonic,
+                challenge: 0,
             };
             hall.views.admit(vec![signed], before);
             let turn_at = |hall: &mut Hall<'_>, now: Now| {

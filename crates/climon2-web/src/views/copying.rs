@@ -171,9 +171,12 @@ mod tests {
     // and its pages of `snapshot_take`, `part` and `part_ack`.
     use super::super::tests::{AT, Frame, Hall};
     use super::*;
-    use crate::snapshot::{
-        Snapshot,
-        tests::{Rows, rows},
+    use crate::{
+        snapshot::{
+            Snapshot,
+            tests::{Rows, rows},
+        },
+        socket::tests::roomy,
     };
     use climon2_test_term::give_up;
     use serde_json::json;
@@ -187,6 +190,13 @@ mod tests {
     /// `parts` parts of rows, the last one full too.
     fn long(parts: usize) -> Rows {
         rows(parts * IN_A_PART, &"x".repeat(ROW))
+    }
+
+    /// A web view as [`Hall::opened`], whose browser has room for its parts.
+    fn opened(hall: &mut Hall) -> WebSocket<TcpStream> {
+        let browser = hall.opened();
+        roomy(browser.get_ref());
+        browser
     }
 
     fn sends(hall: &mut Hall, browser: &WebSocket<TcpStream>, messages: &[Value]) {
@@ -240,8 +250,8 @@ mod tests {
         }
     }
 
-    /// The next message that `browser` is sent. The connection has room for
-    /// less than one part, so the web monitor has its turns meanwhile.
+    /// The next message that `browser` is sent. The web monitor's end has
+    /// room for less than one part, so it has its turns meanwhile.
     fn hears(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) -> Frame {
         give_up::wait_for("a message", || {
             turns(hall);
@@ -295,7 +305,7 @@ mod tests {
     #[test]
     fn wmsg_05_no_more_than_eight_parts_go_before_the_first_is_taken() {
         let mut hall = Hall::new();
-        let mut browser = hall.opened();
+        let mut browser = opened(&mut hall);
         sends(&mut hall, &browser, &[take(3)]);
         quiet(&mut hall, &mut browser);
         gives(&mut hall, long(12));
@@ -337,7 +347,7 @@ mod tests {
     fn wterm_08_a_snapshot_says_whether_older_history_was_left_out() {
         for older_omitted in [true, false] {
             let mut hall = Hall::new();
-            let mut browser = hall.opened();
+            let mut browser = opened(&mut hall);
             sends(&mut hall, &browser, &[take(3)]);
             let rows = Rows {
                 older_omitted,
@@ -355,7 +365,7 @@ mod tests {
     #[test]
     fn wterm_08_a_second_snapshot_is_refused_while_one_is_under_way() {
         let mut hall = Hall::new();
-        let mut browser = hall.opened();
+        let mut browser = opened(&mut hall);
         sends(&mut hall, &browser, &[take(3)]);
         gives(&mut hall, long(9));
         parts(&mut hall, &mut browser, 3, 0..8, false);
@@ -387,7 +397,7 @@ mod tests {
     #[test]
     fn wterm_08_a_snapshot_is_over_when_its_session_goes() {
         let mut hall = Hall::new();
-        let mut browser = hall.opened();
+        let mut browser = opened(&mut hall);
         sends(&mut hall, &browser, &[take(3)]);
         gives(&mut hall, long(12));
         parts(&mut hall, &mut browser, 3, 0..8, false);
@@ -415,7 +425,7 @@ mod tests {
             (12, vec![take(3)]),
         ] {
             let mut hall = Hall::new();
-            let mut browser = hall.opened();
+            let mut browser = opened(&mut hall);
             sends(&mut hall, &browser, &[take(3)]);
             gives(&mut hall, long(rows));
             parts(&mut hall, &mut browser, 3, 0..rows.min(8) as u32, rows == 1);
@@ -426,7 +436,7 @@ mod tests {
             closed(&mut hall, &mut browser);
         }
         let mut hall = Hall::new();
-        let mut browser = hall.opened();
+        let mut browser = opened(&mut hall);
         sends(&mut hall, &browser, &[ack(0, 0)]);
         closed(&mut hall, &mut browser);
     }
