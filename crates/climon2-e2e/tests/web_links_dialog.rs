@@ -274,10 +274,14 @@ fn wlink_03_a_pairing_ends_without_its_web_view_and_a_second_is_refused_meanwhil
         asks(&mut second, 2, "relay_pair", new(&address, "87654321")),
         busy(2)
     );
-    let log = web.log();
-    assert!(!log.contains("paired from a web view"), "{log}");
-    drop((dialled, held));
+    // So far the three that were refused are recorded, and no other.
+    let not_paired = |log: &str| log.matches("relay not paired from a web view").count();
     let log = logged(&web, "relay not paired from a web view");
+    assert_eq!(not_paired(&log), 3, "{log}");
+    drop((dialled, held));
+    let log = give_up::wait_for("the record of the pairing's end", || {
+        Some(web.log()).filter(|log| not_paired(log) == 4)
+    });
     assert!(!log.contains("relay paired from a web view"), "{log}");
     assert_eq!(rows(&mut second, 0), Vec::<Value>::new());
 

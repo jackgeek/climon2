@@ -192,10 +192,12 @@ impl Stepped {
     ) -> Answer {
         let relay = PublicKey::from_bytes(relay.0);
         let name = self.remembered(&relay).map(|(name, _)| name);
-        let asks = Asks::Relay(relay, does(change.clone()));
-        let events = self.acts(holder, Action::Link(asks), views);
-        self.hears(events);
-        let refused = self.linking.changed.take().and_then(Result::err);
+        // A relay that is not remembered is asked nothing: a change to it
+        // is refused in the same words whichever it is.
+        let refused = match name {
+            None => Some(Unchanged::Forgotten.to_string()),
+            Some(_) => self.asked(holder, Asks::Relay(relay, does(change.clone())), views),
+        };
         self.linking.done.push(Done {
             by,
             did: change.done(),
@@ -204,6 +206,14 @@ impl Stepped {
             refused: refused.as_deref().map(|why| reason(Some(why))),
         });
         refused.map_or(Ok(()), |why| Err(unchanged(&change, &why)))
+    }
+
+    /// Asks the library for `asks`, and gives why it was not done, if it
+    /// was not.
+    fn asked(&mut self, holder: HolderId, asks: Asks, views: &Viewers<HolderId>) -> Option<String> {
+        let events = self.acts(holder, Action::Link(asks), views);
+        self.hears(events);
+        self.linking.changed.take().and_then(Result::err)
     }
 
     /// The name and the address of the relay with the key `relay`, if it
@@ -424,13 +434,12 @@ mod tests {
             (renamed("desk"), "edited"),
             (Change::Disconnect, "disconnected"),
             (Change::Reconnect, "reconnected"),
+            (Change::Forget, "forgotten"),
         ] {
             assert_eq!(changes(&mut stood, &line, 7, change), gone(), "{did}");
             let why = Some(FORGOTTEN.to_owned());
             assert_eq!(recorded(&stood), [(did, None, why)]);
         }
-        assert_eq!(changes(&mut stood, &line, 7, Change::Forget), Ok(()));
-        assert_eq!(recorded(&stood), [("forgotten", None, None)]);
         // One that was never remembered is gone too.
         assert_eq!(changes(&mut stood, &line, 9, Change::Disconnect), gone());
     }
