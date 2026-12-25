@@ -1961,6 +1961,40 @@ pub(crate) mod tests {
             assert_eq!(log.matches("pairing expired").count(), 3, "{log}");
         }
 
+        /// WLINK-03, WLINK-04 (RL, "Records"), evidence for THR-04: what a
+        /// web view did to a relay is recorded, and printed where it is a
+        /// pairing or a forgetting, in the turn that follows it, and once.
+        #[test]
+        fn wlink_04_a_turn_records_what_a_web_view_did_to_a_relay_once() {
+            use crate::{
+                linking::{Done, tests::who},
+                log::tests::{Held, logged},
+                supplied::Supplied,
+            };
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            hall.board.lines().linked(Done {
+                by: who(),
+                did: "forgotten",
+                relay: Some(Supplied::new("yak")),
+                fingerprint: Some("630d:cd29".to_owned()),
+                refused: None,
+            });
+            let printed = Printed::default();
+            let held = Held::with_room(usize::MAX);
+            logged(&held, |_| {
+                let mut records = printing(at(Duration::ZERO), printed.lines(|_| 0));
+                recorded_turn_at(&mut hall, at(SECOND), &mut records);
+                recorded_turn_at(&mut hall, at(SECOND * 2), &mut records);
+            });
+            let said = "c2 web: relay \"yak\" forgotten in \"Phone\" (5f2c91ab)\n";
+            assert_eq!(printed.text().matches(said).count(), 1);
+            let log = held.text();
+            let record = "relay forgotten from a web view";
+            assert_eq!(log.matches(record).count(), 1, "{log}");
+        }
+
         /// WREV-03 (P13), evidence for THR-02: a pairing whose bound passed
         /// is refused at its sign-in, whoever judges first. A web monitor
         /// that starts after the bound refuses it before any turn has

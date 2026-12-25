@@ -22,8 +22,13 @@ that is implemented. So far those are
 [`pairing_cancel`](pairing-cancel.md),
 [`notifications_key`](notifications-key.md),
 [`notifications_on`](notifications-on.md),
-[`notifications_off`](notifications-off.md) and
-[`notifications_hide_names`](notifications-hide-names.md).**
+[`notifications_off`](notifications-off.md),
+[`notifications_hide_names`](notifications-hide-names.md),
+[`relay_pair`](relay-pair.md),
+[`relay_edit`](relay-edit.md),
+[`relay_disconnect`](relay-disconnect.md),
+[`relay_reconnect`](relay-reconnect.md) and
+[`relay_forget`](relay-forget.md).**
 
 ## The web monitor sends
 
@@ -43,11 +48,13 @@ the request came on. It is one text message that holds a
 | `text` | text or null | The reason in words, when the monitor, a relay or the serving machine gave one. |
 
 The page of a request says which codes it can have, and names any field its
-`result` has besides these. So far three requests have such fields, and only
+`result` has besides these. So far four requests have such fields, and only
 when they were done: [`notifications_key`](notifications-key.md), whose
 `result` holds `key`, [`snapshot_take`](snapshot-take.md), whose `result`
-holds `older_omitted`, and [`passkey_begin`](passkey-begin.md), whose `result`
-holds `challenge`, `user` and `exclude`. Every other `result` holds exactly
+holds `older_omitted`, [`passkey_begin`](passkey-begin.md), whose `result`
+holds `challenge`, `user` and `exclude`, and [`relay_pair`](relay-pair.md),
+whose `result` holds `relay`, `name`, `suggested`, `fingerprint` and
+`known`. Every other `result` holds exactly
 `type`, `id` and `error`.
 
 ## Rules
@@ -55,13 +62,15 @@ holds `challenge`, `user` and `exclude`. Every other `result` holds exactly
 - A request has exactly one `result`. A report, such as
   [`ping`](ping.md), has none.
 - Results come in the order in which their requests are whole. That is the
-  order of the requests, but for three. A [`paste`](paste.md) is whole with
+  order of the requests, but for four. A [`paste`](paste.md) is whole with
   its last part, and the results of requests sent between come first. The
   `result` of a `snapshot_take` follows the last part that the web monitor
   sends, and other requests are answered meanwhile. The `result` of a
   [`clipboard_pull`](clipboard-pull.md) comes once its copy was fetched and
   sent, or once it is known why there is none, and other requests are
-  answered meanwhile too. The web monitor reads nothing more from a web view
+  answered meanwhile too. The `result` of a [`relay_pair`](relay-pair.md)
+  comes when the pairing has ended, and other requests are answered
+  meanwhile. The web monitor reads nothing more from a web view
   while any other `result` is owed.
 - A `result` without an error proves what the request's page says it proves.
   One with an error says that the request was not done, unless the code's

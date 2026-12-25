@@ -41,12 +41,16 @@ fn relayed(page: &mut Page) -> String {
 /// and nothing else of relays.
 fn told(page: &mut Page, session: &str, down: bool) {
     let (key, _) = session.split_once('/').unwrap();
-    let relays = json!({
-        "type": "relays",
-        "rows": [{ "relay": key, "name": "laptop", "down": down }],
-        "notice": false,
+    let relay = json!({ "relay": key, "name": "laptop", "down": down });
+    // What else a row holds is the links dialog's (`web_links_dialog.rs`).
+    page.until("the relay", |page| {
+        let rows = page.relays["rows"].as_array();
+        let told = rows.is_some_and(|rows| {
+            let of = |field: &str| rows.len() == 1 && rows[0][field] == relay[field];
+            ["relay", "name", "down"].into_iter().all(of)
+        });
+        told && page.relays["notice"] == false && page.relays["type"] == "relays"
     });
-    page.until("the relay", |page| page.relays == relays);
 }
 
 /// How many links the relay has logged coming up. The pairing was one

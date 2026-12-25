@@ -66,7 +66,12 @@ Use the [overview](../README.md), the
 | [setup.md](setup.md) | `setup`: what does not change while a web view is connected. |
 | [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
-| [relays.md](relays.md) | `relays`: the relays, and whether the link to each is down. |
+| [relays.md](relays.md) | `relays`: the relays, how the link to each stands, and what applies to it. |
+| [relay-pair.md](relay-pair.md) | `relay_pair`: a web view has the web monitor pair with a relay. |
+| [relay-edit.md](relay-edit.md) | `relay_edit`: a web view changes a relay's name, its address or both. |
+| [relay-disconnect.md](relay-disconnect.md) | `relay_disconnect`: a web view closes the link to a relay. |
+| [relay-reconnect.md](relay-reconnect.md) | `relay_reconnect`: a web view has the link to a relay dialled again. |
+| [relay-forget.md](relay-forget.md) | `relay_forget`: a web view forgets a relay. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [bindings.md](bindings.md) | `bindings`: the commands and their keys. |
 | [binding-set.md](binding-set.md) | `binding_set`: a web view gives a command another key. |
@@ -315,8 +320,8 @@ A paste ([`paste`](paste.md)), a snapshot
 ([`snapshot_take`](snapshot-take.md)) and a clipboard copy
 ([`clipboard_pull`](clipboard-pull.md)) travel so.
 
-Lists have no such run. `sessions` and `relays` send each changed row on its
-own, many to a message.
+Lists have no such run. `sessions` sends each changed row on its own, many
+to a message, and `relays` sends its whole list each time.
 
 ## Messages from the web monitor
 
@@ -341,7 +346,7 @@ the web monitor keeps only the newest of each.
 | [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
-| [`relays`](relays.md) | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. So far it holds the whole list in `rows`, with `relay`, `name` and `down` for each, and `notice`. |
+| [`relays`](relays.md) | `rows`, `notice` | The links dialog and the links slot. It holds the whole list each time. `notice` is set while changes are not followed. |
 | [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, state, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
 | [`bindings`](bindings.md) | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, its group, where its keys act (`scope`), whether its saved entry is ignored, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | [`availability`](availability.md) | `commands` | For the selected session, each command that cannot run now and why. |
@@ -368,10 +373,10 @@ delete_label, delete_error, annotate}`:
 - `delete_error` is null, or why the latest Delete did not end the session.
 - `annotate` is null, or why annotations cannot be changed now.
 
-A row of `relays` is `{relay, name, state, version, address, last_linked,
-fingerprint, paired, reason, next, commands}`. A session's relay is the first
-half of its session reference. So far a row is `{relay, name, down}`
-([`relays`](relays.md)).
+A row of `relays` is `{relay, name, down, state, label, version, address,
+last_linked, fingerprint, paired, reason, commands}`
+([`relays`](relays.md)). A session's relay is the first half of its session
+reference.
 
 ### Events
 
@@ -430,9 +435,9 @@ never sent again.
 | [`binding_remove`](binding-remove.md) | `command`, `key` | Remove a key. |
 | [`binding_reset`](binding-reset.md) | `command` | Restore one command's keys, or all when null. |
 | [`preference_set`](preference-set.md) | `name`, `value` | Change one web view preference. |
-| `relay_pair` | `address`, `pin` | Pair a relay. |
-| `relay_edit` | `relay`, `name`, `address` | Change a relay's name, address or both. |
-| `relay_disconnect`, `relay_reconnect`, `relay_forget` | `relay` | The links dialog's commands. |
+| [`relay_pair`](relay-pair.md) | `relay`, `address`, `pin` | Pair with a new relay at `address`, or again with the remembered `relay`. One at a time for the whole web monitor. Its `result` comes when the pairing has ended. |
+| [`relay_edit`](relay-edit.md) | `relay`, `name`, `address` | Change a relay's name, address or both. Null leaves one as it is. |
+| [`relay_disconnect`](relay-disconnect.md), [`relay_reconnect`](relay-reconnect.md), [`relay_forget`](relay-forget.md) | `relay` | The links dialog's commands. |
 | [`pairing_start`](pairing-start.md) | `address` | Start pairing another browser. |
 | [`pairing_approve`](pairing-approve.md) | `name` | Approve it under this name. |
 | [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
