@@ -1358,7 +1358,11 @@ With `test-hooks` only, `CLIMON2_MONITOR_FAULT=draw` makes drawing fail,
 the kernel fails a wait given no descriptor table,
 `CLIMON2_MONITOR_FAULT=discovery` stalls discovery before its first pass for
 good, and `CLIMON2_MONITOR_FAULT=release`
-stalls the host's release for good. `CLIMON2_MONITOR_SHUTDOWN_CLOCK` names
+stalls the host's release for good. `CLIMON2_MONITOR_FAULT=hold-done:<file>`
+keeps the monitor from learning that the client of a session is destroyed
+while the file holds that session's ID (#2253); the log says `client joined`
+once the monitor waits for nothing more of a client.
+`CLIMON2_MONITOR_SHUTDOWN_CLOCK` names
 the file that moves the clock `deadlines.shutdown_ms` runs on
 (`shutdown_now`), in the forms the links' clock takes (below). On a clock
 that stands still the log says `test hook: shutdown kept at N ms` once the

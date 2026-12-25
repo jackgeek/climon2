@@ -70,6 +70,16 @@ impl Monitor {
         }
     }
 
+    /// Whether `holder` may hold `id` again without its user choosing it:
+    /// it was the last of this monitor's holders to, and no other does.
+    fn may_resume(&self, holder: HolderId, id: &SessionAt) -> bool {
+        let terminal = self.terminals.get(id);
+        let last = terminal.is_some_and(|terminal| terminal.last_held(holder));
+        // One that has parted is refused as it is to be shown the session.
+        let parted = self.holders.get(holder).is_none();
+        (last || parted) && self.held_elsewhere(holder, id).is_none()
+    }
+
     /// `holder` shows `id` again without its user choosing it (ADR 0019,
     /// #1137). Where it was the last of this monitor's holders to hold
     /// `id` ([`Terminal::last_held`]), and no other does, it holds it
@@ -86,11 +96,7 @@ impl Monitor {
         if self.registry.kind(id).is_none() {
             return;
         }
-        let terminal = self.terminals.get(id);
-        let last = terminal.is_some_and(|terminal| terminal.last_held(holder));
-        // One that has parted is refused as it is to be shown the session.
-        let parted = self.holders.get(holder).is_none();
-        if (last || parted) && self.held_elsewhere(holder, id).is_none() {
+        if self.may_resume(holder, id) {
             self.resume(holder, id);
         } else if self.holders.showing(id) != Some(holder) {
             self.defer(holder, id);

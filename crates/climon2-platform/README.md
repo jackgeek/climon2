@@ -86,6 +86,12 @@ dispatch or shell-specific logic.
   only platform files see a descriptor or a socket handle; on Linux and
   macOS a std `UnixStream` (such as one of `UnixStream::pair`'s) converts
   `From` it.
+- `runtime::SocketStream::may_close` says whether a stream can be closed with
+  nothing it wrote lost (#2224). On Linux and macOS it always can. Windows
+  resets a socket closed with bytes unread, or written to by its peer once it
+  is closed, and discards what the peer had not read yet, so there the call
+  ends the stream's own side, discards what the peer sends, and says yes only
+  once the peer ended too. The caller asks again, for as long as it can wait.
 - `runtime::SocketFreshness` keeps a live socket and its directory from
   looking abandoned to a cleaner of `/tmp`: on Linux
   (`src/runtime.linux.rs`) a refresh an hour or more after the last sets
@@ -916,7 +922,9 @@ platform runs: a chosen folder of 61 bytes holds a socket that binds
 connection carries bytes both ways
 (`a_connected_stream_carries_bytes_both_ways`,
 `incoming_gives_the_next_connection`); a stream shut for writing writes no
-more (`a_stream_shut_for_writing_writes_no_more`); nonblocking reads and
+more (`a_stream_shut_for_writing_writes_no_more`); a stream closed once it
+may be loses nothing it wrote (#2224,
+`a_stream_closed_once_it_may_be_loses_nothing_it_wrote`); nonblocking reads and
 accepts fail with `WouldBlock`
 (`nonblocking_reads_and_accepts_fail_instead_of_waiting`); and only a socket
 or nothing may be removed as a stale socket
@@ -927,6 +935,7 @@ or nothing may be removed as a stale socket
 `bind_admits_a_103_byte_path_and_refuses_104_bytes`,
 `binding_puts_the_process_umask_back`,
 `a_link_to_a_socket_is_refused_as_a_stale_socket`,
+`a_stream_may_be_closed_though_its_peer_stays` (#2224),
 `production_runtime_isolates_homes_and_authenticates_real_sockets`, and the
 chosen folder's checks (#134), such as
 `a_folder_others_could_use_is_refused_and_never_repaired`.
@@ -1069,6 +1078,7 @@ The #316 tests are Windows only and run by CI's Windows Test job and the
 Windows gate. Tests that need their own `LOCALAPPDATA` run their body again
 in a child of the test binary.
 `tests/runtime_windows.rs`:
+`a_stream_may_be_closed_only_once_its_peer_ended` (#2224),
 `the_runtime_directory_is_the_home_hash_in_c2_under_local_app_data_and_private`,
 `an_unsafe_runtime_directory_is_refused_and_left_unrepaired`,
 `a_relative_local_app_data_is_refused`,
