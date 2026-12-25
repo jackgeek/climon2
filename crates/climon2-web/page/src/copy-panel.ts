@@ -55,6 +55,11 @@ export class CopyPanel {
       { signal },
     );
     this.boxes.addEventListener("change", () => this.turns(), { signal });
+    // The text cannot be changed. In a field that is `readonly` WebKit has no
+    // cursor, and the keyboard selects nothing. What an input method writes
+    // cannot be refused, and is taken back.
+    this.field.addEventListener("beforeinput", (event) => event.preventDefault(), { signal });
+    this.field.addEventListener("input", () => this.shows(), { signal });
     element("copy-refresh").addEventListener(
       "click",
       () => {
@@ -79,6 +84,8 @@ export class CopyPanel {
   draw(open: boolean, selection: Selection | undefined, lost: boolean): void {
     const { copying } = this;
     copying.shows(open, readable(selection), lost);
+    // A touch device brings up no on-screen keyboard for it so.
+    this.field.readOnly = this.touch();
     if (this.drawn !== copying.rows) {
       this.drawn = copying.rows;
       this.failed = "";

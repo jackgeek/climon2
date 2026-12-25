@@ -15,7 +15,7 @@ import { FRAME, shows } from "../drawn";
 import { PREFERENCES, asked, tell } from "../fed";
 import { given } from "../given";
 import { expect, test } from "../harness";
-import { PHONE, Touch, middle, takesText } from "../phone";
+import { PHONE, Touch, middle } from "../phone";
 import { shown } from "../shown";
 import type { WebMonitor } from "../web-monitor";
 
@@ -69,8 +69,15 @@ test("WTERM-08: the panel holds the screen and history, opened at the end, and c
   expect(end).toBe(0);
   await page.screenshot({ path: info.outputPath("wide.png") });
 
+  // Nothing changes it.
+  await page.keyboard.type("no");
+  await page.keyboard.press("Backspace");
+  await expect(text(page)).toHaveValue(/\nthe last$/);
+
   // By the keyboard alone: what is selected, and then Tab to Copy.
-  await page.keyboard.press("Shift+Home");
+  for (const _ of "the last") {
+    await page.keyboard.press("Shift+ArrowLeft");
+  }
   while ((await page.evaluate(() => document.activeElement?.id)) !== "copy-copy") {
     await page.keyboard.press("Tab");
   }
@@ -189,7 +196,6 @@ test("WTERM-08: on a phone a finger taps two opposite corners, and drawn over th
   await expect(page.locator("#copy-older")).toHaveText("Older history is not shown.");
   expect(await left(page, "#copy-text")).toBeLessThanOrEqual(1);
   // Nothing is typed into it: no on-screen keyboard comes up over it.
-  expect(await takesText(page)).toBe(true);
   expect(await text(page).evaluate((field: HTMLTextAreaElement) => field.readOnly)).toBe(true);
   await page.screenshot({ path: info.outputPath("phone.png") });
 

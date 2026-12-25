@@ -47,7 +47,8 @@ const DIALOGS: Record<Panel, string> = {
  * What gets the keyboard as a panel without a tab opens: its Cancel. The
  * composer gives it to its field, and so has the on-screen keyboard of a
  * touch device while it is open (resolution #1139, item 29). The copy panel
- * gives it to its text, which cannot be typed into and brings up none.
+ * gives it to its text, which cannot be typed into: on a touch device it is
+ * `readonly` and brings up none.
  */
 const FIRST: Partial<Record<Panel, string>> = {
   compose: "compose-text",
