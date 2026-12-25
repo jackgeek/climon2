@@ -340,6 +340,7 @@ impl Open {
             .and_then(|message| self.annotates(message))
             .and_then(|message| self.deletes(message))
             .and_then(|message| self.toasts(message))
+            .and_then(|message| self.taps(message, news))
             .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
