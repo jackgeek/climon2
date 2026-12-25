@@ -437,8 +437,8 @@ What it does not do yet:
 - When a passkey was last used is not kept, so a passkey has no last use.
   The browser that one paired has its own, and its record names the passkey.
 - The page draws the browsers of the `browsers` message
-  ([Paired browsers in Settings](#paired-browsers-in-settings)) and not its
-  passkeys ([#1363](https://github.com/jackgeek/climon2/issues/1363)).
+  ([Paired browsers in Settings](#paired-browsers-in-settings)) and its
+  passkeys ([Passkeys in Settings](#passkeys-in-settings)).
 - While a web view is connected, or a command asks, the web monitor reads
   both files once in each turn of its loop.
 - A file that was changed by hand to hold a list longer than one message
@@ -808,12 +808,11 @@ view, so that it can pair again later without a code if it loses its own
 key ([ADR 0018](../../docs/adr/0018-web-credential-is-a-non-exportable-signing-key.md)).
 **So far a passkey can be added and removed, and a browser pairs again
 with one ([#1362](https://github.com/jackgeek/climon2/issues/1362), see
-[Pairing with a passkey](#pairing-with-a-passkey)).** The page's side
-([#1363](https://github.com/jackgeek/climon2/issues/1363)), listing
-([#1356](https://github.com/jackgeek/climon2/issues/1356)), removing all at
-once ([#1357](https://github.com/jackgeek/climon2/issues/1357)) and
-announcing ([#1400](https://github.com/jackgeek/climon2/issues/1400)) come
-with their own tickets.
+[Pairing with a passkey](#pairing-with-a-passkey)), and the page does both
+([#1363](https://github.com/jackgeek/climon2/issues/1363), see
+[Passkeys in Settings](#passkeys-in-settings)).** Announcing an added
+passkey in the other web views comes with
+[#1400](https://github.com/jackgeek/climon2/issues/1400).
 
 | File | What it holds |
 |---|---|
@@ -913,8 +912,8 @@ check number and nobody's approval. It asks for a challenge
 ([`POST /passkey/challenge`](../../docs/for-humans/protocol/web-view/post-passkey-challenge.md)),
 a device uses the passkey for it, and it returns what the device wrote
 ([`POST /passkey`](../../docs/for-humans/protocol/web-view/post-passkey.md)).
-The page's side comes with
-[#1363](https://github.com/jackgeek/climon2/issues/1363).
+The pairing page offers it as Pair again with a passkey
+([Passkeys in Settings](#passkeys-in-settings)).
 
 - **The challenge is recognised, never stored** (`src/passkeys/challenge.rs`).
   It is its expiry and an HMAC of that expiry, the browser's key and the
@@ -2123,11 +2122,11 @@ row. It opens at its first tab.
 
 | Tab | What it holds now | What comes |
 |---|---|---|
-| This browser | Its name, its browser ID and the address it was paired at, with Rename and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Add a passkey ([#1363](https://github.com/jackgeek/climon2/issues/1363)). |
+| This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). | |
 | Notifications | One line: that notifications are off on the serving machine, or that they cannot be turned on from this page yet. | The switches, and what is said where a browser refuses them ([#1424](https://github.com/jackgeek/climon2/issues/1424)). |
 | Key row | One line that says it cannot be changed yet. | The key row's editor ([#1394](https://github.com/jackgeek/climon2/issues/1394)). |
 | Paired browsers | Pair a browser, and a card for each paired browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Whether a browser has notifications on, and turning them off ([#1423](https://github.com/jackgeek/climon2/issues/1423), [#1424](https://github.com/jackgeek/climon2/issues/1424)). |
-| Passkeys | One line that says none can be added yet. | Adding, listing and revoking them ([#1363](https://github.com/jackgeek/climon2/issues/1363)). |
+| Passkeys | A line for each passkey with Remove, and a name with Add a passkey ([Passkeys in Settings](#passkeys-in-settings)). | Announcing an added passkey in the other web views ([#1400](https://github.com/jackgeek/climon2/issues/1400)). |
 
 In the wide layout it is 880 pixels wide, or 92% of a narrower page. On a
 phone it is a sheet of one height for all five tabs, whose row of tabs goes
@@ -2258,9 +2257,7 @@ What it does not do yet:
 
 - The dialog has no QR code and no choice among several public addresses:
   the pairing is for the address this browser was paired at.
-- Passkeys are not listed
-  ([#1363](https://github.com/jackgeek/climon2/issues/1363)), and a card
-  does not say whether its browser has notifications on
+- A card does not say whether its browser has notifications on
   ([#1423](https://github.com/jackgeek/climon2/issues/1423)).
 - A pairing, a revocation and a new name are not announced in the other
   web views beyond the list
@@ -2275,6 +2272,107 @@ and what is said of an answer, and `browsers-panel.ts` draws the cards.
 counts, and `pair-dialog.ts` draws it. `forgetting.ts` holds what Forget
 this browser does, with `drop` in `store.ts` and `withdrawn` in
 `foreign.ts`.
+
+### Passkeys in Settings
+
+A [passkey](../../docs/for-humans/protocol/TERMS.md#passkey) lets a browser
+that lost its key pair again with no pairing code
+([#1363](https://github.com/jackgeek/climon2/issues/1363)). Safari may
+delete a site's key by itself, and the serving machine may be out of reach
+then. The tab Passkeys lists every passkey of the climon2 home, as the
+[`browsers`](../../docs/for-humans/protocol/web-view/browsers.md) message
+tells them, and the list is live as the list of paired browsers is.
+
+What the user sees:
+
+- **A line for each passkey**, in the order they were added: its name, its
+  passkey ID and when it was added, in the browser's local time, with
+  Remove. A line above says how many there are, or what a passkey is for
+  when there is none.
+- **Add a passkey**, beside a field for its name. The button is off until a
+  name is typed, and Enter in the field presses it. The browser then shows
+  its own passkey prompt, and the device verifies its user: a fingerprint,
+  a face or the device's PIN. The page says `Waiting for the passkey`
+  meanwhile, and then `The passkey <name> was added.`, or why none was. The
+  field is emptied once the passkey is added, and keeps the name when none
+  was. A name cannot be changed afterwards. Add a passkey in the tab This browser,
+  and on this browser's card, leads to this field.
+- **Remove** removes the passkey for every browser, with nothing asked
+  first. It ends no pairing.
+- **Pair again with a passkey**, on the
+  [pairing page](#the-pairing-page), under the boxes of the code, in a
+  browser that has passkeys. The browser shows its passkey prompt, and with
+  a passkey that the web monitor accepts the page signs in at once: no code
+  is typed, no check number is shown and nobody approves. The browser comes
+  up as a new paired browser, under the name it suggests for itself.
+
+What it promises:
+
+- **The device is always asked to verify its user**, to add a passkey and
+  to use one, and the passkey is always asked for the host name of the
+  address the page was loaded from. The web monitor checks both in what
+  comes back, and refuses a passkey whose device did not verify its user
+  ([Passkeys](#passkeys)).
+- **The page decides nothing and keeps nothing.** It hands the web
+  monitor's challenge to the browser, and what the browser returned to the
+  web monitor, unchanged. Neither is held after, in the page or in the
+  browser's storage. The private part of a passkey never leaves its device,
+  and the page never sees it.
+- **One at a time, and only on its own connection.** A challenge to add a
+  passkey is its connection's alone. When the connection is lost the page
+  tells the browser to stop asking the device, and hands nothing over on
+  the next connection.
+- **A name is only ever text**, cleaned as a paired browser's is.
+- **The same pairing rules as a code.** While a passkey is asked for, no
+  code can be entered, and the other way round. Only a pairing that
+  completed keeps a key, and puts it in the place of one that was kept.
+
+What a passkey is for, and what the user can expect at another address:
+
+- **A passkey is for one address.** The device makes it for the page's host
+  name, and the web monitor accepts it only at the address it was added at.
+  A passkey added at `localhost` pairs no browser at a public address, and
+  one added at a public address pairs none at `localhost` or at another
+  public address. At another address the device offers no passkey of this
+  web monitor, or the page says that the passkey was not accepted. Add a
+  passkey at each address where you want to pair again.
+- **A passkey ends with its address.** When a transport gives the web
+  monitor a new public address, the passkeys of the old one pair nobody.
+  They stay listed until they are removed.
+- **A device makes one passkey for one climon2 home at one host name.** A
+  second Add a passkey on a device that holds one says so and adds nothing.
+  Two climon2 homes that are served at the same host name, as two at
+  `localhost` are, each have their own.
+
+While [the connection is lost](#a-lost-connection) the list is the last that
+was told, and Remove, the name and Add a passkey are off.
+
+What it does not defend:
+
+- **Whoever holds a passkey and can unlock its device can pair a browser**,
+  for as long as the passkey is listed. A passkey that a password manager
+  syncs is on every device it syncs to. The
+  [threat model](../../docs/for-humans/threat-model.md#how-a-browser-is-paired)
+  states this.
+- **The page cannot remove a passkey from its device.** A passkey that was
+  removed, or that the web monitor refused when it was added, may still be
+  offered by the device. It pairs nobody. The page says when a device may
+  have kept one that the web monitor does not know.
+- **A browser without passkeys** is told so in the tab, and is offered no
+  Pair again with a passkey. It still lists and removes passkeys.
+- **Which browsers were tried.** A passkey passes through the browser's own
+  passkey support in Chromium alone, with its simulated device. Firefox and
+  Safari were not tried with a passkey of their own
+  ([Tests](#tests)).
+
+What it does not do yet: an added passkey is not announced in the other web
+views beyond their lists
+([#1400](https://github.com/jackgeek/climon2/issues/1400)).
+
+In `page/src/`, `passkey.ts` holds what the browser is asked for and what
+is handed on, `passkeys.ts` the steps of adding and removing one and what
+is said of each outcome, and `passkeys-panel.ts` draws the tab. Pairing
+with one is in `pairing.ts`, beside pairing with a code.
 
 ### A lost connection
 
@@ -2963,6 +3061,10 @@ with a box for each character of the
    keeps the key pair, signs in with it and shows the web view. A pairing
    that was refused, cancelled or left unanswered brings the boxes back with
    a line that says so.
+
+Under the boxes a browser that has passkeys is offered Pair again with a
+passkey, which pairs it with no code
+([Passkeys in Settings](#passkeys-in-settings)).
 
 A page opened by the link of a QR code, `<address>/#pair=<code>`, takes the
 code out of its address before it does anything else
@@ -3791,8 +3893,8 @@ The licences of the packages, the font and the icons are in
   as text; that nothing in Settings names a session; that a browser which
   connects changes the list, leaves a record and a line and no toast; that
   a refused code shows nowhere; and that Revoke cuts the other browser off
-  with nothing asked. The passkeys and the notifications of the row are not
-  drawn yet. `page/tests/paired.test.ts` holds the cards, the names and the
+  with nothing asked. The notifications of the row are not drawn yet, and
+  the passkeys are held in `passkeys.spec.ts`, below. `page/tests/paired.test.ts` holds the cards, the names and the
   answers in the page's logic.
 - `crates/climon2-e2e/browser/tests/pair-browser.spec.ts` holds the Page
   layer of WSIGN-04 for a pairing that a web view starts, in Chromium,
@@ -3822,6 +3924,31 @@ The licences of the packages, the font and the icons are in
   registers the notification worker yet. `page/tests/forgetting.test.ts`,
   `page/tests/store.test.ts` and `page/tests/foreign.test.ts` hold the same
   in the page's logic.
+- `crates/climon2-e2e/browser/tests/passkeys.spec.ts` holds the Page layer
+  of WSIGN-10 and the passkeys of WREV-05. No scenario touches a real
+  device. In Chromium, with the simulated device of its debugging protocol,
+  a passkey passes through the browser's own passkey support: a paired
+  browser adds one from Settings, the home's file holds its public part
+  alone, a second one is not made by the device that holds the first, and
+  the browser, whose key was deleted, pairs again with it by two requests,
+  with no code and no check number, as a new paired browser beside the
+  first. A simulated device that does not verify its user adds none and
+  pairs nobody. In Chromium, Firefox and WebKit a stand-in of the test's
+  (`passkey-device.ts`) takes the place of the browser's passkey support:
+  the page asks it for ES256 alone, a passkey that the device holds itself,
+  its user verified, no attestation and the page's own host name; adds, and
+  pairs again, by the keyboard alone; a passkey whose device says that it
+  did not verify its user is refused by the web monitor, to add and to
+  pair; a passkey is listed, removed on the serving machine and in the web
+  view, and pairs nobody once it is removed; and nothing is asked while the
+  connection is lost. Without any device, Chromium refuses at once,
+  Firefox waits and the page gives the wait up when its connection is lost,
+  and Playwright's WebKit has no passkeys and is offered none. **Not held:**
+  Firefox's and WebKit's own passkey support, and Safari; and that an added
+  passkey is announced, which the row asks for and
+  [#1400](https://github.com/jackgeek/climon2/issues/1400) builds.
+  `page/tests/passkey.test.ts`, `page/tests/passkeys.test.ts` and
+  `page/tests/pairing.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/pairing.spec.ts` holds the Page layer
   of WSIGN-03 and, for a pairing that `c2 web pair` starts, of WSIGN-04, in
   Chromium, Firefox and WebKit. A real browser's page enters the code typed

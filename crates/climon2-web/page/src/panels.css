@@ -141,7 +141,7 @@
   align-items: center;
 }
 
-#view :is(.renaming input, #pair-name) {
+#view :is(.renaming input, #pair-name, #passkey-name) {
   box-sizing: border-box;
   min-width: 0;
   height: 36px;
@@ -153,7 +153,7 @@
   font: inherit;
 }
 
-#view :is(.renaming input, #pair-name):focus-visible {
+#view :is(.renaming input, #pair-name, #passkey-name):focus-visible {
   outline: 2px solid #7aa2f7;
   outline-offset: -1px;
 }
@@ -189,6 +189,64 @@
   margin-inline-end: auto;
   overflow-wrap: anywhere;
   font-weight: 600;
+}
+
+/* The passkeys: what one is for, how many there are, and a line for each
+   with what removes it. */
+#passkeys-about,
+#passkeys-summary,
+#passkeys-unable {
+  margin: 0;
+  padding: 16px 16px 0;
+  color: #a9aebb;
+}
+
+#passkeys-about {
+  color: inherit;
+}
+
+#passkeys {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 16px;
+  list-style: none;
+}
+
+#passkeys:empty {
+  padding-bottom: 0;
+}
+
+#passkeys li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #3a3f4b;
+  border-radius: 8px;
+}
+
+#passkeys .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+#passkeys code {
+  font-family: "JetBrains Mono", monospace;
+}
+
+#passkeys .when {
+  margin-inline-end: auto;
+  color: #a9aebb;
+}
+
+#view #passkeys button {
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 1px solid #b5545c;
 }
 
 /* What a card says of its browser in a word. The word says it, not the colour. */

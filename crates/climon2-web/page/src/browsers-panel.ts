@@ -1,7 +1,8 @@
 // Draws the paired browsers in Settings (resolution #1139, item 8): a card
 // for each in the tab Paired browsers, which opens to its facts and to
 // Rename and Revoke, and in the tab This browser the name of this one with
-// Rename and Forget this browser. What a card says, and how a name is
+// Rename, Add a passkey and Forget this browser. Add a passkey leads to the
+// tab Passkeys, where one is named and added (passkeys-panel.ts). What a card says, and how a name is
 // cleaned, is paired.ts's. A name is text from another browser: it is only
 // ever set as text.
 //
@@ -20,6 +21,8 @@ export type Asks = {
   ask(type: string, fields: object, done?: string): void;
   /** The user has this browser forget its key. */
   forget(): void;
+  /** The user wants to add a passkey. */
+  passkey(): void;
 };
 
 /** A new element `tag` that says `text`, of the class `name` if one is given. */
@@ -153,7 +156,7 @@ class CardPart {
       ? button("Forget this browser", () => asks.forget(), "danger")
       : button("Revoke", () => asks.ask("browser_revoke", { browser: this.card.id }), "danger");
     const acts = made("div", "", "acts");
-    acts.append(...this.renaming.parts, this.cut);
+    acts.append(...this.renaming.parts, ...(card.own ? [button("Add a passkey", () => asks.passkey())] : []), this.cut);
     body.append(facts, acts);
     this.item.append(head, body);
   }
@@ -198,7 +201,9 @@ export class BrowsersPanel {
     // By these names the two are found in the tab This browser.
     this.renaming.parts[0].id = "browser-rename";
     forget.id = "browser-forget";
-    element("browser-acts").replaceChildren(...this.renaming.parts, forget);
+    const passkey = button("Add a passkey", () => asks.passkey());
+    passkey.id = "browser-passkey";
+    element("browser-acts").replaceChildren(...this.renaming.parts, passkey, forget);
     const start = () => asks.ask("pairing_start", { address: setup().address });
     element("pair-browser").addEventListener("click", start, { signal });
   }

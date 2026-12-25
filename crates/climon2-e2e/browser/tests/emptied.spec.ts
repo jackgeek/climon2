@@ -263,6 +263,17 @@ const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<voi
       await page.locator("#browsers").getByLabel("New name").fill("Tablet renamed");
     },
   },
+  {
+    name: "the passkeys, and a name typed for a new one",
+    texts: ["Garden key", "5a0f34de", "Typed for the next"],
+    async plant(page) {
+      const passkey = { id: "5a0f34de", name: "Garden key", added: 1_890_000_000, last_used: null };
+      await tell(page, [{ type: "browsers", browsers: [TABLET], passkeys: [passkey] }]);
+      await settings(page, "Passkeys");
+      await expect(page.locator("#passkeys > li")).toHaveCount(1);
+      await page.getByRole("textbox", { name: "Name" }).fill("Typed for the next");
+    },
+  },
 ];
 
 /** Opens `page` with a session on a socket of the test's, has it hold what `part` says, and ends the socket. Returns when the page was last told something. */

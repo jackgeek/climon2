@@ -126,6 +126,19 @@ export type Result = {
   error: { code: string; text: string | null } | null;
 };
 
+/**
+ * The answer to a `passkey_begin` that was not refused: what the browser
+ * needs to have a device make a passkey, each as base64url text.
+ */
+export type Begun = Result & {
+  error: null;
+  challenge: string;
+  /** The value a device knows the user by. */
+  user: string;
+  /** The credential IDs of the passkeys there are already. */
+  exclude: string[];
+};
+
 /** The part `number` of the request `id` came, and every one before it. */
 export type PartAck = { type: "part_ack"; id: number; number: number };
 
@@ -145,8 +158,19 @@ export type Browser = {
   since: number | null;
 };
 
-/** Every paired browser, in the order they were paired. The passkeys are #1363's. */
-export type Browsers = { type: "browsers"; browsers: Browser[] };
+/** One passkey. Its name is text that a browser supplied. */
+export type Passkey = {
+  /** Its passkey ID. */
+  id: string;
+  name: string;
+  /** When it was added, in seconds since the Unix epoch. */
+  added: number;
+  /** The web monitor does not keep when a passkey was last used. */
+  last_used: null;
+};
+
+/** Every paired browser, in the order they were paired, and every passkey, in the order they were added. */
+export type Browsers = { type: "browsers"; browsers: Browser[]; passkeys: Passkey[] };
 
 /** A pairing of another browser that this paired browser started: its code, or the browser that entered it. */
 export type Invited =

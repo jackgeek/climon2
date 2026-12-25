@@ -1014,9 +1014,47 @@ still paired then:
 climon2: error: /home/me/.climon2/web/browsers.lock: another program holds it and did not let go of it within 5 seconds, so the file it guards was not changed. To shut every browser out, run c2 web revoke --all, which needs no lock
 ```
 
+### Pairing again with a passkey
+
+A browser may lose its key: Safari may delete a site's data when you have not
+visited it for a week. A **passkey** pairs such a browser again with no
+pairing code, so you do not need the serving machine. It is a key that your
+phone, your computer or a password manager holds, and uses only after it
+checked that it is you, by a fingerprint, a face or its PIN.
+
+1. In a paired browser, open Settings and its tab Passkeys. Type a name for
+   the passkey and choose Add a passkey. The browser shows its own prompt.
+   The passkey is then listed there and in `c2 web list`.
+2. Later, in a browser that shows the pairing page, choose Pair again with a
+   passkey. The browser is paired at once, as a new paired browser. The
+   serving machine prints a line that says so.
+
+What to expect:
+
+- **A passkey works at one address.** One that you added at `localhost`
+  does not pair a browser at a
+  [public address](#addresses-and-transports), nor the other way round, and
+  one added at a public address does not work at another. Add a passkey at
+  each address where you want to pair again. At any other address the
+  browser offers no passkey of this web monitor, or the page says that the
+  passkey was not accepted.
+- **When a public address changes, its passkeys stop working.** Remove them,
+  and add new ones at the new address.
+- **Whoever holds a passkey and can unlock its device can pair a browser**,
+  for as long as it is listed. Remove a passkey that you no longer trust,
+  in Settings or as the next section says. Revoking the browser that a
+  passkey paired does not remove the passkey.
+- **Removing a passkey here does not delete it from your device.** The
+  device may still offer it. The web monitor refuses it.
+- Passkeys are tried with Chromium's simulated device alone. Firefox and
+  Safari were not tried with a passkey of their own.
+
+The [threat model](../threat-model.md#how-a-browser-is-paired) says what a
+passkey promises and what it does not.
+
 ### Removing a passkey
 
-The same command removes a passkey. Name it by its passkey ID, such as
+The same command as for a browser removes a passkey. Name it by its passkey ID, such as
 `1fe5bd18`, which `c2 web list` shows:
 
 ```console

@@ -326,8 +326,14 @@ meet.
 - **A hidden tab in Chrome** may run the page's own 3-second and 15-second
   limits up to a minute late. The web monitor's are not affected.
 - **Real transports and push services** may change. No gate would notice.
-- **Passkeys in WebKit and Firefox.** Pairing with a passkey is simulated in
-  Chromium only, and is untested in the other two.
+- **Passkeys in WebKit and Firefox.** Only Chromium has a simulated passkey
+  device that a test can use, so only there does a passkey pass through the
+  browser's own passkey support. Playwright's Firefox waits for a real
+  device, and its WebKit on Linux has no passkeys at all. In those two a
+  stand-in of the test's takes the place of the browser's passkey support:
+  it shows what the page asks for and hands on, and what the web monitor
+  does with it. What Firefox and Safari themselves do with a passkey is
+  untested.
 - **Windows.** No scenario delivers a sign-out or a shutdown to the web
   monitor: a test cannot. It handles both as a closed console, which
   `WLIFE-02-W` does deliver. Only the Windows set of the Page layer runs

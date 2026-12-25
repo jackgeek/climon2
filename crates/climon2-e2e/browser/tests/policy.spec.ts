@@ -172,6 +172,25 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
     },
   },
   {
+    // The browser is asked for a passkey under the permissions policy that
+    // the page came with. Chromium has no device here, and says so at once:
+    // under a policy that forbade passkeys it would answer that it is not
+    // allowed. Firefox would wait for a device, and Playwright's WebKit has
+    // no passkeys.
+    name: "the passkeys are shown, and Chromium is asked for a new one",
+    async use(page) {
+      await settings(page, "Passkeys");
+      await expect(page.locator("#passkeys-summary")).toHaveText(/^No passkeys\./);
+      if (page.context().browser()?.browserType().name() === "chromium") {
+        await page.getByRole("textbox", { name: "Name" }).fill("Phone");
+        await page.getByRole("button", { name: "Add a passkey" }).click();
+        await expect(page.locator("#said")).toHaveText("This browser could not have a passkey made here.");
+      }
+      await page.locator("#close-settings").click();
+      await expect(page.locator("#settings-panel")).toBeHidden();
+    },
+  },
+  {
     // The script gives a toast its place, its width and the colour of a name.
     name: "a toast shows over the session and is dismissed",
     async use(page, _clocks, web, used) {
