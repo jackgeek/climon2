@@ -1,7 +1,7 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
 //! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
-//! `snapshot_take` with its `part_ack`,
+//! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
@@ -77,6 +77,12 @@ pub(crate) enum Message {
     /// A request for the screen and history of the session with the
     /// session reference `session`, as plain text in parts.
     SnapshotTake {
+        id: u64,
+        session: String,
+    },
+    /// A request for the clipboard copy of the session with the session
+    /// reference `session`, as text in parts.
+    ClipboardPull {
         id: u64,
         session: String,
     },
@@ -427,6 +433,7 @@ pub(crate) mod tests {
             "paste",
             "part",
             "snapshot_take",
+            "clipboard_pull",
             "part_ack",
             "annotations_set",
             "session_delete",

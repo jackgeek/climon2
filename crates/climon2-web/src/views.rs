@@ -72,6 +72,7 @@ mod pairing;
 mod passkeys;
 mod pasting;
 mod policy;
+mod pulling;
 mod remembering;
 mod revoking;
 mod seats;
@@ -184,6 +185,8 @@ struct Open {
     paste: Option<pasting::Begun>,
     /// The latest snapshot that it asked for.
     copying: Option<copying::Run>,
+    /// Its latest request for a session's clipboard copy.
+    pulling: Option<pulling::Run>,
     /// The cases of a policy violation it reported.
     violations: Seen,
 }
@@ -318,6 +321,7 @@ impl Open {
             shows: showing::Shows::on(line),
             paste: None,
             copying: None,
+            pulling: None,
             violations: Seen::default(),
         }
     }
@@ -346,6 +350,7 @@ impl Open {
             .shows(message)
             .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
+            .and_then(|message| self.pulls(message))
             .and_then(|message| self.copies(message))
             .and_then(|message| self.annotates(message))
             .and_then(|message| self.deletes(message))
@@ -529,8 +534,9 @@ impl Open {
             &toast,
         ];
         let told = self.told.next(news.shown, lists, &pairing, setup);
-        // After everything else there is to tell: a snapshot is long.
-        told.or_else(|| self.copied())
+        // After everything else there is to tell: a copy and a snapshot
+        // are long. The copy goes first: its user waits for it.
+        told.or_else(|| self.pulled()).or_else(|| self.copied())
     }
 }
 
@@ -1070,6 +1076,14 @@ mod tests {
             hall.site.post(&posting, body.as_bytes(), now);
         }
 
+        /// The fetch of the one web view's `clipboard_pull` with the number
+        /// `id` came to `pulled`.
+        fn fetched(hall: &mut Hall, id: u64, pulled: Result<crate::copy::Copy, Code>) {
+            let view = hall.lines.asked()[0].view;
+            let pulled = pulled.map_err(|code| crate::asked::Refusal { code, text: None });
+            hall.lines.pulled(view, id, pulled);
+        }
+
         /// Every request that is built so far. A ticket that builds one adds it
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
@@ -1129,6 +1143,28 @@ mod tests {
                     fails: vec![("unavailable", |hall| {
                         hall.answers = Some(Err(Code::Unavailable))
                     })],
+                },
+                // The copy, or why there is none, waits under the number
+                // that the request then has: 3 when it is done, and one
+                // more for each way it fails.
+                Built {
+                    kind: "clipboard_pull",
+                    request: |id| json!({ "type": "clipboard_pull", "id": id, "session": "0b7c" }),
+                    before: |hall| fetched(hall, 3, Ok(crate::copy::tests::copy("a copy"))),
+                    fails: vec![
+                        ("gone", |hall| fetched(hall, 4, Err(Code::Gone))),
+                        ("no_copy", |hall| fetched(hall, 5, Err(Code::NoCopy))),
+                        ("ended", |hall| fetched(hall, 6, Err(Code::Ended))),
+                        ("unreachable", |hall| {
+                            fetched(hall, 7, Err(Code::Unreachable))
+                        }),
+                        ("not_arrived", |hall| {
+                            fetched(hall, 8, Err(Code::NotArrived))
+                        }),
+                        ("too_large", |hall| fetched(hall, 9, Err(Code::TooLarge))),
+                        ("not_text", |hall| fetched(hall, 10, Err(Code::NotText))),
+                        ("abandoned", |hall| fetched(hall, 11, Err(Code::Abandoned))),
+                    ],
                 },
                 Built {
                     kind: "snapshot_take",
@@ -1565,9 +1601,8 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 7] = [
+        const TO_COME: [Asked; 6] = [
             Asked::Request("attention_jump"),
-            Asked::Request("clipboard_pull"),
             Asked::Request("relay_disconnect"),
             Asked::Request("relay_edit"),
             Asked::Request("relay_forget"),

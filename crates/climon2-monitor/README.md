@@ -1071,7 +1071,11 @@ knows for each session, local or remote, and no copy.
   terminal interface (`../climon2-monitor-tui/src/clipboard.rs`) writes to
   the host as one OSC 52 write, ended by BEL, whatever its size, and then
   says so. Every other ending is a notice and writes nothing. After a
-  second unfinished, the notice reads `Fetching the copy…`.
+  second unfinished, the notice reads `Fetching the copy…`. A consumer
+  that answers for the ending itself, as the web monitor does, takes it
+  once from `Monitor::uncopied`: which ending it was (`Uncopied`) and the
+  notice's words. `Monitor::copy_held` says the number and size of the
+  copy that a session announced last, never anything of the copy.
 - **Memory.** `memory.total_bytes` always keeps room for one pulled copy and
   its write to the host (`config::ClipboardLimit::pull_bytes`), counted as
   fixed when histories give way, so a pull never asks for room. A session's
