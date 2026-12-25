@@ -4179,7 +4179,8 @@ The licences of the packages, the font and the icons are in
   layer in Chromium, Firefox and WebKit, but for the tab Notifications, which
   is `notifications.spec.ts`'s. The simulated finger is Chromium's alone.
 - `crates/climon2-e2e/browser/tests/notifications.spec.ts` holds the rest of
-  WUI-09, and WREQ-13, WPUSH-09 and WPUSH-10 at the Page layer
+  WUI-09, and WREQ-13, WPUSH-09 and WPUSH-10 at the Page layer, and the
+  page's part of WPUSH-05 and WPUSH-06
   ([Notifications in Settings](#notifications-in-settings) says what is not
   proven). In Chromium, Firefox and WebKit: the switches or the one message,
   with notifications offered and not, with a browser that refuses and with
@@ -4188,7 +4189,9 @@ The licences of the packages, the font and the icons are in
   exception registers the worker, which runs before the browser is asked to
   subscribe and controls no page; a browser with a push manager for pages,
   which gets no worker; a page opened by a made-up notification, in a
-  browser that is paired no longer, and in one that pairs first. In
+  browser that is paired no longer, and in one that pairs first; a browser
+  whose subscription ended, which makes another with no press and asks for no
+  permission; and a tap on the notification that says that more occurred. In
   Chromium alone: what the worker shows of each delivered message and that
   it adds nothing to what the browser keeps, the worker's removal, the
   page's start under no worker with the worker registered, and a tap with
