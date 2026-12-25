@@ -215,7 +215,7 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
         // 15 seconds begin again with it.
         await expect(async () => {
           await page.clock.runFor(15_000);
-          await expect(page.locator("#lost-trying")).toBeVisible({ timeout: 1000 });
+          expect(await page.locator("#lost-trying").isVisible()).toBe(true);
         }).toPass();
         await page.locator("#terminal").click();
         await page.keyboard.type("k");
