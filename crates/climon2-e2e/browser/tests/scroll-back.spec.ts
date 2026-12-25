@@ -52,7 +52,7 @@ const first = (rows: string[]) => Number(/^row (\d+)\.$/.exec(rows[0])?.[1]);
 const rowsFrom = (from: number, count: number) => Array.from({ length: count }, (_, at) => `row ${from + at}.`);
 
 const live = (page: Page) => page.getByRole("button", { name: LIVE });
-const older = (page: Page) => page.getByText(OLDER);
+const older = (page: Page) => page.getByText(OLDER, { exact: true });
 const control = (page: Page) => page.locator("#control");
 
 /** Shows a program's session, and taps it: on a touch device it has the keyboard only then. */
