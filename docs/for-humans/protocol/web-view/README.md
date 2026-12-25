@@ -597,6 +597,11 @@ in `preferences`, under the
 follows. It sends the bytes xterm.js made, or the request of the command. It
 also filters the sessions list and ranks the command palette itself.
 
+A text field of the page, such as the composer, keeps the keys that edit text in
+it, and no command runs by them there. The
+[web monitor's README](../../../../crates/climon2-web/README.md#keys) lists
+them. The session's terminal is no text field.
+
 The monitor library still owns the table. It checks every key a user binds and
 says which commands are available. Both sides are tested against one file of
 cases generated from the library.

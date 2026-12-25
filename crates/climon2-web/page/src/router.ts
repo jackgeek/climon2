@@ -5,6 +5,7 @@
 //
 // A key that is a command's own, or a prefix, is used up here. Neither the
 // session nor the browser hears of it, also when the command cannot run now.
+// Only a text field of the page keeps the keys that edit text there (`edits`).
 // Every other key goes on: to xterm.js, which sends it to the session, or to
 // the part of the page that has the keyboard.
 //
@@ -12,13 +13,13 @@
 // A key that is no key press, as one of the key row (#1393), joins `press`
 // with an event of its own making, so that a prefix and the key modes hold
 // for it too.
-import { bytes, character, counts, named, sent } from "./keys";
+import { bytes, character, counts, edits, named, sent } from "./keys";
 import type { Bindings } from "./messages";
 import { Keymap, type Mode, type Resolved, Routing } from "./routing";
 import { type Key, pastes } from "./typing";
 
-/** Where the keyboard is: in the session's terminal, in the sidebar, or anywhere else on the page. */
-export type Place = "session" | "sidebar" | "elsewhere";
+/** Where the keyboard is: in the session's terminal, in the sidebar, in a text field of the page, or anywhere else on it. */
+export type Place = "session" | "sidebar" | "text" | "elsewhere";
 
 /** What becomes of a key. */
 export type Does = {
@@ -111,7 +112,7 @@ export class Router {
     if (run !== undefined) {
       return { used: true, run };
     }
-    if (this.browsers(press, key)) {
+    if (this.fields(key, place) || this.browsers(press, key)) {
       return ON;
     }
     const { sentOn } = this;
@@ -130,6 +131,11 @@ export class Router {
   /** The command that `key` has on the take control screen, while that is `asking`. */
   private asked(key: string | undefined, asking: boolean): string | undefined {
     return asking && !this.sentOn ? this.keymap.command("placeholder", key) : undefined;
+  }
+
+  /** Whether `key` is a text field's at `place`, whatever command has it. A prefix is itself there too, and decides the key after it. */
+  private fields(key: string | undefined, place: Place): boolean {
+    return place === "text" && !this.sentOn && key !== this.keymap.prefix && edits(key, this.mac);
   }
 
   /** Whether the browser pastes by `press`. */

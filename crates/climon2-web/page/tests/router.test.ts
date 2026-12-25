@@ -191,3 +191,53 @@ test("a text without a key press is the key that a prefix waits for", () => {
   direct.sendNext();
   expect([direct.text("x"), direct.text("x")]).toEqual([ON, ON]);
 });
+
+/** Every key that a text field keeps, elsewhere and on a Mac. */
+const KEPT = {
+  other: ["Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Y", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Left", "Ctrl+Right", "Ctrl+Home", "Ctrl+End", "Ctrl+Delete"],
+  mac: ["Ctrl+A", "Ctrl+B", "Ctrl+D", "Ctrl+E", "Ctrl+F", "Ctrl+H", "Ctrl+K", "Ctrl+T", "Ctrl+Y", "Alt+Left", "Alt+Right", "Alt+Delete"],
+};
+const NAMES: Record<string, string> = { Left: "ArrowLeft", Right: "ArrowRight", Up: "ArrowUp", Down: "ArrowDown" };
+
+/** The press of the key that the library calls `name`. */
+function pressed(name: string): Press {
+  const held = name.split("+");
+  const key = held.pop() as string;
+  const code = key.length === 1 ? key.charCodeAt(0) : 0;
+  const own = NAMES[key] ?? (key.length === 1 && !held.includes("Shift") ? key.toLowerCase() : key);
+  return press(own, { keyCode: code, ctrlKey: held.includes("Ctrl"), altKey: held.includes("Alt"), shiftKey: held.includes("Shift") });
+}
+
+test("a text field keeps the keys that edit text there, whatever command has them", () => {
+  const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].flatMap((letter) => [`Ctrl+${letter}`, `Ctrl+Shift+${letter}`]);
+  const named = ["Left", "Right", "Up", "Down", "Home", "End", "Delete"].flatMap((key) => [`Ctrl+${key}`, `Alt+${key}`]);
+  const all = [...letters, ...named];
+  const bindings = { ...BINDINGS, commands: all.map((key) => everywhere(key, key)) };
+  for (const [mac, kept] of [
+    [false, KEPT.other],
+    [true, KEPT.mac],
+  ] as const) {
+    const direct = router("direct", bindings, mac);
+    const goesOn = all.filter((key) => !direct.press(pressed(key), "text", false).used);
+    expect(goesOn.sort(), `${mac}`).toEqual([...kept].sort());
+    // Each is its command's anywhere else.
+    for (const key of kept) {
+      for (const place of ["session", "sidebar", "elsewhere"] as const) {
+        expect(direct.press(pressed(key), place, false), `${key} ${place}`).toEqual({ used: true, run: key });
+      }
+    }
+  }
+});
+
+test("in a text field a prefix that waits decides the next key, and the prefix is itself", () => {
+  const bindings = { ...BINDINGS, prefix: "Ctrl+A", commands: [everywhere("clipboard.copy", "Ctrl+Y"), everywhere("palette", "Ctrl+P")] };
+  const direct = router("direct", bindings);
+  const text = (...keys: string[]) => presses(direct, keys.map(pressed), "text");
+  expect(text("Ctrl+Y", "Ctrl+P")).toEqual([ON, { used: true, run: "palette" }]);
+  expect(text("Ctrl+A")).toEqual([USED]);
+  expect(direct.waits).toBe(true);
+  // In the Direct mode a key with Ctrl is sent on after the prefix, and nothing goes to the session from here.
+  expect(text("Ctrl+Y")).toEqual([USED]);
+  const prefixed = router("prefixed", bindings);
+  expect(presses(prefixed, ["Ctrl+A", "Ctrl+Y"].map(pressed), "text")).toEqual([USED, { used: true, run: "clipboard.copy" }]);
+});

@@ -697,7 +697,10 @@ export class View {
     if (element("terminal").contains(document.activeElement)) {
       return "session";
     }
-    return this.within() ? "sidebar" : "elsewhere";
+    if (this.within()) {
+      return "sidebar";
+    }
+    return document.activeElement?.matches("textarea, input[type=text]") ? "text" : "elsewhere";
   }
 
   /** Whether the take-control key is asked for: the take control screen shows, and neither a panel nor the sidebar has the keys. */
@@ -753,18 +756,28 @@ export class View {
 
   /**
    * Runs the command `id` by its key, if it can run now. None runs under a
-   * panel, but the palette over the key bindings, whose sheet it shares.
+   * panel, but the palette, to which every panel but a confirmation gives way.
    */
   private runs(id: string): void {
     const { panel } = this.layout;
-    if (panel === "keys" && id === "palette") {
-      this.turns("commands");
-      this.sheet.enter("commands", this.layout.touch);
+    if (panel && id === "palette") {
+      this.gives(panel);
       return;
     }
     const command = commands(this.told.bindings).find((command) => command.id === id);
     if (!panel && command && this.unable(command, this.aimed) === undefined) {
       this.commands[id]?.(this.aimed);
+    }
+  }
+
+  /** `panel` gives way to the palette: it turns its sheet to that tab, or closes as by its button. Closing a confirmation would answer it. */
+  private gives(panel: Panel): void {
+    if (panel === "sessions" || panel === "keys") {
+      this.turns("commands");
+      this.sheet.enter("commands", this.layout.touch);
+    } else if (!["commands", "delete", "pair"].includes(panel)) {
+      this.closes();
+      this.opens("commands");
     }
   }
 

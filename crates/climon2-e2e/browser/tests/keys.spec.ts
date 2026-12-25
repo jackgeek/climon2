@@ -181,6 +181,43 @@ test("WKEY-02: the take-control key acts on its screen alone @all", async ({ pag
   expect(await input(page)).toEqual(["input t"]);
 });
 
+test("WKEY-02: a text field keeps the keys that edit its text, and no command runs by them @all", async ({ page, web, clocks }) => {
+  await opened(page, web, clocks);
+  await page.getByRole("button", { name: "Compose" }).click();
+  const text = page.locator("#compose-text");
+  await expect(text).toBeFocused();
+  // Undo, redo, select all and cut, each by the browser's own action. `Ctrl+Y` is a command's too.
+  await page.keyboard.type("one");
+  await kept(page);
+  await page.keyboard.press("Control+z");
+  await expect(text).toHaveValue("");
+  await page.keyboard.press("Control+y");
+  expect(await kept(page)).toBe(false);
+  await expect(text).toHaveValue("one");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+x");
+  await expect(text).toHaveValue("");
+  await page.keyboard.press("Control+v");
+  await expect(text).toHaveValue("one");
+  // Any other key of a command is used up as before.
+  await kept(page);
+  await page.keyboard.press("Control+s");
+  expect(await kept(page)).toBe(true);
+  await expect(text).toBeFocused();
+  // After a prefix it is no key of the field.
+  await page.keyboard.press(PREFIX);
+  await page.keyboard.press("Control+x");
+  expect(await kept(page)).toBe(true);
+  await expect(text).toHaveValue("one");
+  // In the session it is the command's.
+  await page.keyboard.press("Escape");
+  await keyboard(page, "#terminal");
+  await page.keyboard.press("Control+y");
+  expect(await kept(page)).toBe(true);
+  expect(await input(page)).toEqual([]);
+  expect(await requests(page, "clipboard_pull")).toEqual([]);
+});
+
 test("WKEY-01: a prefix waits for the key after it, and a key is a command's or the session's @all", async ({ page, web, clocks }) => {
   await opened(page, web, clocks);
   const cue = page.locator("#prefix");

@@ -288,7 +288,7 @@ test("WKEY-06: a key that is sent goes to the selected session, and the web view
   await expect(page.locator("#sidebar :focus")).toHaveCount(1);
 });
 
-test("the palette opens from the toolbar, from its hint and over the key bindings @all", async ({ page, web }) => {
+test("the palette opens from the toolbar, from its hint and from the other tabs of its sheet @all", async ({ page, web }) => {
   const items = [{ item: "label" }, { item: "palette_hint" }];
   await fed(page, web, [{ ...SETUP, header_items: items, strip_items: items }, ...THREE]);
   await page.getByRole("button", { name: "Commands", exact: true }).click();
@@ -312,11 +312,30 @@ test("the palette opens from the toolbar, from its hint and over the key binding
   await page.getByRole("tab", { name: "Keys" }).click();
   await page.keyboard.press("Control+p");
   await expect(field(page)).toBeFocused();
-  // Over the sessions list it is no key of the palette.
+  // From the search of the sessions list too, whose sheet it shares.
   await page.getByRole("tab", { name: "Sessions" }).click();
   await page.locator("#search").focus();
   await page.keyboard.press("Control+p");
-  await expect(page.locator("#search")).toBeFocused();
+  await expect(field(page)).toBeFocused();
+});
+
+test("the palette's key opens it from a text field, and a confirmation gives way to nothing @all", async ({ page, web }) => {
+  await fed(page, web, THREE);
+  await terminal(page).focus();
+  await page.getByRole("button", { name: "Compose" }).click();
+  await page.keyboard.type("a draft");
+  await opens(page);
+  await expect(composer(page)).toBeHidden();
+  // The draft is kept, as by the composer's Cancel.
+  await chooses(page, "Compose");
+  await expect(page.locator("#compose-text")).toHaveValue("a draft");
+  await page.keyboard.press("Escape");
+  await expect(terminal(page)).toBeFocused();
+  await opens(page);
+  await chooses(page, "Delete session");
+  await page.keyboard.press("Control+p");
+  await expect(page.getByRole("dialog", { name: CONFIRMATION.name })).toBeVisible();
+  await expect(field(page)).toBeHidden();
 });
 
 test("the palette shows twelve commands at most, and a finger runs one with no on-screen keyboard", async ({ page, web }, info) => {

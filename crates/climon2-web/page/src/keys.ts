@@ -81,6 +81,18 @@ const MODIFIED: Record<string, number | undefined> = { Alt: 3, Ctrl: 5 };
 /** What a terminal sends for the other keys, by their names in the browser. */
 const PLAIN: Record<string, string | undefined> = { Enter: "\r", Escape: "\x1b", Backspace: "\x7f", " ": " " };
 
+/**
+ * The keys that edit text in a text field of a browser, by their names here:
+ * on a Mac those that it has in every text field, and elsewhere select all,
+ * copy, paste, cut, redo, undo, and those that move or delete by a word or go
+ * to an end. A Mac has the first six on its command key, which is no
+ * command's here.
+ */
+const EDITING = {
+  mac: /^(Ctrl\+[ABDEFHKTY]|Alt\+(Left|Right|Delete))$/,
+  other: /^Ctrl\+([ACVXYZ]|Shift\+Z|Left|Right|Home|End|Delete)$/,
+};
+
 const LETTER = /^[a-z]$/i;
 
 /**
@@ -91,6 +103,11 @@ const LETTER = /^[a-z]$/i;
  */
 export function counts(press: Key): boolean {
   return !(press.metaKey || isTaken(press) || press.key === "Dead" || MODIFIERS.includes(press.key));
+}
+
+/** Whether the key that the library calls `name` edits text in a text field, on a `mac` or elsewhere. */
+export function edits(name = "", mac: boolean): boolean {
+  return EDITING[mac ? "mac" : "other"].test(name);
 }
 
 /** The name of the character `character`, typed without `Ctrl` and `Alt`. A capital is `Shift` and its letter. */

@@ -59,6 +59,8 @@ A key has exactly these fields:
   another command where only that screen or dialog hears it.
 - A command that the page cannot run is listed too. Its key still belongs to
   it: the page does not type it.
+- In a text field of the page, the keys that edit text there are the
+  browser's, although a command has them. [Keys](README.md#keys) says more.
 - It has no answer.
 
 ## Example

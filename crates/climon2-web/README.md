@@ -2107,7 +2107,21 @@ What it promises:
   terminal, and the page is told it. The log says only that there is one.
 - **A key that is a command's is never typed.** The browser does not act on it
   either. That holds too when the command cannot run now, when a panel is
-  open and when the command is not built yet. The key then does nothing.
+  open and when the command is not built yet. The key then does nothing. Only
+  a text field keeps some keys, as the next promise says.
+- **A text field keeps the keys that edit its text.** The browser acts on them
+  there, and no command runs, although one has the key. Text fields are the
+  page's own, such as the composer, a passkey's name and the palette's search.
+  The session's terminal is none. The keys are:
+
+  | On | Keys |
+  |---|---|
+  | Windows and Linux | `Ctrl` with `A`, `C`, `V`, `X`, `Y`, `Z`, `Left`, `Right`, `Home`, `End` or `Delete`, and `Ctrl+Shift+Z` |
+  | A Mac | `Ctrl` with `A`, `B`, `D`, `E`, `F`, `H`, `K`, `T` or `Y`, and Option with `Left`, `Right` or `Delete` |
+
+  A Mac undoes, redoes, selects all, cuts, copies and pastes with the command
+  key, which is never a command's here. After a prefix the next key is decided
+  as anywhere else. A key that is the prefix itself stays the prefix.
 - **A prefix waits without end.** The header says so, `Direct · prefix…`, and
   so does the strip of the phone layout. The prefix is dropped when the
   session, what covers it, or control changes, and when the keyboard goes to
@@ -2130,8 +2144,10 @@ What it does not do:
 - While the keyboard is in the sidebar, in a panel or in a text field, a key
   that no command has is that part's. In the Prefixed mode this includes the
   `Ctrl` key of a command without the prefix.
-- No command runs by its key while a panel is open, but the palette over the
-  Keys tab of the phone's sheet.
+- No command runs by its key while a panel is open, but the palette.
+- A Mac's text fields also move by a line with `Ctrl+N` and `Ctrl+P`, open one
+  with `Ctrl+O`, and move by a paragraph with Option and `Up` or `Down`. Those
+  stay a command's where one has them: `Ctrl+P` is the palette's.
 - A prefix and then a key that no command has does nothing in the sidebar.
   That it says so comes with
   [#1957](https://github.com/jackgeek/climon2/issues/1957).
@@ -2151,6 +2167,11 @@ key, `Ctrl+P` unless the user bound another, with the Commands button of the
 toolbar, with [the palette hint](#the-status-items) and as the Commands tab of
 the phone's sheet. In the wide layout it is a dialog in the middle of the
 page.
+
+Its key opens it from another panel too, also from a text field. The sessions
+list and the key bindings turn to it. Any other panel closes first, as by its
+Close button, so the composer keeps its text. A confirmation, of a Delete or of
+a pairing, stays, and the key does nothing there.
 
 It holds the commands of the monitor library in the order of its table, and
 then the web view's own: Compose, Select and copy, Smaller font, Larger font
@@ -4320,7 +4341,8 @@ The licences of the packages, the font and the icons are in
   WKEY-01, and the default keys of WKEY-02, in Chromium, Firefox and WebKit.
   It presses every default key of the library's own table in both key modes.
   For each it asks the browser whether its own action was prevented, and the
-  page what it sent. That a bound key replaces a browser's function by name is
+  page what it sent. In the composer it undoes, redoes, selects all, cuts and
+  pastes by their keys. That a bound key replaces a browser's function by name is
   the rest of WKEY-02, and comes with the key bindings screen
   ([#1395](https://github.com/jackgeek/climon2/issues/1395)). WKEY-01 at the
   Contract layer is `page/tests/routing.test.ts`: every case of
