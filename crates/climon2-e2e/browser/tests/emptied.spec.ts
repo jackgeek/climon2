@@ -60,7 +60,7 @@ async function emptied(page: Page, says: string): Promise<void> {
   // The terminal is gone, with all its rows, and so is each list.
   await expect(page.locator("#terminal .xterm")).toHaveCount(0);
   await expect(page.locator("#sessions li, #list-rows li, #browsers li")).toHaveCount(0);
-  expect(await page.title()).toBe("climon2");
+  expect(await page.title()).toBe("🔗 climon2");
   // The keyboard is on the one thing that is left to press.
   await expect(retry(page)).toBeFocused();
 }
@@ -220,7 +220,9 @@ const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<voi
       await tell(page, [
         sessions([row("1", garnet), row("2", { title: "Other" })]),
         { type: "selection", session: "1", view: "history", control: "history", message: "banner of Garnet", older_omitted: false },
+        { type: "monitor", starting: null, discovery_error: null, attention: 2 },
       ]);
+      await expect(page).toHaveTitle("🔗 climon2 (2)");
       await page.locator("#open-list").click();
       await page.locator("#search").fill("searched garnet");
     },

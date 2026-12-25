@@ -140,7 +140,7 @@ type Link = {
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
-  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "pairing" | "relays" | "unfollowed" | "bindings" | "unavailable">;
+  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "attention" | "pairing" | "relays" | "unfollowed" | "bindings" | "unavailable">;
   setup: Setup;
   /** The requests about the paired browsers and a pairing that wait for their result. Their numbers are this connection's. */
   answers: Answers;
@@ -197,6 +197,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     back: false,
     starting: null,
     incomplete: null,
+    attention: 0,
     small: false,
     lost: false,
     pairing: false,
@@ -370,6 +371,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         selection: undefined,
         starting: null,
         incomplete: null,
+        attention: 0,
         pairing: told.pairing,
         // No relay is known of until this connection says so: a mark is the web monitor's alone.
         relays: [],
@@ -407,6 +409,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       }
       return asked;
     },
+    jump: () => (link as Link).requests.make("attention_jump", {}),
     take: (session: string) => (link as Link).requests.make("session_take_control", { session }),
     // Not while the connection is lost, nor later: it goes nowhere then.
     acknowledge: (session: string) => void (link as Link).requests.make("session_acknowledge", { session }),
@@ -557,6 +560,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       case "monitor":
         news.starting = message.starting;
         news.incomplete = message.discovery_error;
+        news.attention = message.attention;
         break;
       case "selection":
         news.selection = message;
@@ -676,6 +680,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       back: false,
       starting: null,
       incomplete: null,
+      attention: 0,
       small: false,
       pairing: false,
       relays: [],

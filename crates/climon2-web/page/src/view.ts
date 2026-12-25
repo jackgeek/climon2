@@ -19,7 +19,9 @@ import { type Entry, HEADER } from "./fit";
 import { drawFonts, hearsFonts } from "./font-buttons";
 import { type KeyboardLock, fullScreen } from "./full-screen";
 import { cue, fault, type Facts, header, strip } from "./header";
+import { draw as drawInPlace } from "./in-place";
 import { Items } from "./items";
+import { Jump } from "./jump";
 import { KeyRow } from "./key-row";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
@@ -40,10 +42,10 @@ import type { Taken } from "./snapshot";
 import { Spot } from "./spot";
 import { Strip } from "./strip";
 import { TakeControl } from "./take";
-import { tooLarge } from "./too-large";
-import { uncovered } from "./uncovered";
-import { type Known, unlisted, vacant } from "./vacant";
+import { title } from "./title";
+import { type Known, unlisted } from "./vacant";
 import { type Between, returned, watched } from "./viewing";
+import { fits, hears as hearsWindow } from "./window";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -55,6 +57,8 @@ export type Page = Composing & Copying & {
   thrown(): boolean;
   /** The user chose `session`. Whether the web monitor is asked for it. */
   choose(session: string): boolean;
+  /** The user asked for the attention jump: the request's number. */
+  jump(): number;
   /** The user asked for control of `session` on its take control screen: the request's number. */
   take(session: string): number;
   /** The user came back to `session` from browsing the sessions. */
@@ -96,6 +100,8 @@ export type Told = Known & {
   lost: boolean;
   /** Whether a pairing of another browser that this browser started is under way: its dialog is open then. */
   pairing: boolean;
+  /** How many connected sessions need attention. */
+  attention: number;
   /** The relays that the monitor remembers, and whether changes to them are not followed. */
   relays: Relay[];
   unfollowed: boolean;
@@ -127,6 +133,7 @@ export class View {
     this.heard.signal,
   );
   private readonly palette: PalettePanel;
+  private readonly jump: Jump;
   /** What a command of the palette is run on: what its key would have been for as the palette opened. */
   private aim: Aim = { target: null, selected: null };
   private readonly compose: ComposePanel;
@@ -160,6 +167,11 @@ export class View {
   /** What the page does for each command that can run (commands.ts), on what it is run on. */
   private readonly commands: Record<string, ((aim: Aim) => void) | undefined> = {
     palette: () => this.opens("commands"),
+    "attention.jump": () => {
+      if (!this.page.thrown()) {
+        this.jump.asks();
+      }
+    },
     "sessions.focus": () => this.browses(),
     "sessions.large": () => this.opens("sessions"),
     "sessions.collapse": () => this.collapses(),
@@ -206,6 +218,10 @@ export class View {
     this.strip = new Strip((by) => this.goesOn(by), setup.strip_items, this.heard.signal);
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
+    this.jump = new Jump(
+      () => page.jump(),
+      () => this.lands(),
+    );
     this.palette = new PalettePanel(
       {
         recent: page.recent,
@@ -252,8 +268,9 @@ export class View {
       this.heard.signal,
     );
     this.hears();
-    this.hearsWindow();
-    this.fits();
+    const changes = { arranges: () => this.arranges(), sizes: () => this.sizes(), draws: () => this.draw() };
+    hearsWindow(changes, [this.wide, this.touch], this.heard.signal);
+    fits();
     layout.arranged(this.wide.matches, this.touch.matches);
     this.renewed();
   }
@@ -262,6 +279,7 @@ export class View {
   renewed(): void {
     const { layout } = this;
     this.deletion.renews();
+    this.jump.renews();
     // The bar goes, and cannot keep the keyboard.
     if (element("lost").contains(document.activeElement)) {
       this.moved(layout.panel ? "panel" : layout.home);
@@ -345,29 +363,37 @@ export class View {
 
   /**
    * The web monitor answered a request: Take control can be pressed again.
-   * What the user is told of a Delete that was refused, if this is one.
+   * What the user is told of a Delete that was refused or a jump that went
+   * nowhere, if this is one.
    */
   answered(result: Result): string | undefined {
     this.take.answered(result.id);
     this.drawer.answered(result);
     this.draw();
-    return this.deletion.answered(result);
+    return this.deletion.answered(result) ?? this.jump.answered(result);
   }
 
   /**
    * The user goes to `session` from a toast, or with null to the sessions
-   * list from the notification that says more occurred: every panel closes, a
-   * confirmation unanswered, and the session has the keyboard. Only the
-   * dialog of a pairing stays, over the session. The annotations drawer
-   * closes too, and saves. One that is not listed any
-   * more has the sessions list open in its place.
+   * list from the notification that says more occurred. One that is not
+   * listed any more has the sessions list open in its place.
    */
   visits(session: string | null): void {
-    const { layout } = this;
     const there = this.rows.some((row) => row.session === session);
     if (session !== null && there) {
       this.page.choose(session);
     }
+    this.lands(there);
+  }
+
+  /**
+   * The page goes to a session that is asked for by now, if that is `there`:
+   * every panel closes, a confirmation unanswered, and the session has the
+   * keyboard. Only the dialog of a pairing stays, over the session. The
+   * annotations drawer closes too, and saves.
+   */
+  private lands(there = true): void {
+    const { layout } = this;
     // With nothing to close, a touch device keeps its keyboard as it is.
     let place = layout.touch && !this.drawer.at ? undefined : layout.home;
     this.drawer.closes();
@@ -394,7 +420,7 @@ export class View {
       // Each panel holds something of a session's.
     }
     this.drawer.close();
-    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null, small: false, relays: [] };
+    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null, small: false, relays: [], attention: 0 };
     this.told = { ...this.told, ...nothing, back: false, pairing: false };
     this.draw();
     settings(undefined);
@@ -429,6 +455,7 @@ export class View {
 
   /** Draws everything as it is now, and has the screen kept on for it or not. */
   draw(): void {
+    document.title = title(this.told.attention);
     this.awake.wants(watched(this.told, document.visibilityState === "visible"));
     const { layout } = this;
     const { panels, shown, sidebar, wide } = layout;
@@ -509,20 +536,7 @@ export class View {
     this.items.draw(header(facts), { row, links: "" });
     drawSlot(slot(relays, selected, unfollowed), this.slotted);
     this.strip.draw(strip(facts), { row, links: trouble(relays, unfollowed)?.says ?? "" });
-    const screen = this.take.screen(selection);
-    element("take-control").hidden = !screen;
-    element("take-control-says").textContent = screen?.says ?? "";
-    (element("take-control-button") as HTMLButtonElement).disabled = !screen?.armed || this.told.lost;
-    const refused = tooLarge(selection);
-    element("too-large").hidden = !refused;
-    element("too-large-says").textContent = refused?.says ?? "";
-    const nothing = vacant(this.told).join("\n");
-    element("vacant").hidden = nothing === "";
-    element("vacant").classList.toggle("small", this.told.small);
-    // Written anew, the same words would be read out again.
-    if (element("vacant-says").textContent !== nothing) {
-      element("vacant-says").textContent = nothing;
-    }
+    drawInPlace(this.told, this.take.screen(selection));
   }
 
   /** Draws the session's text at the size that this layout has, and the buttons that change it. */
@@ -638,30 +652,11 @@ export class View {
 
   /** Draws the page at its new size, with the chosen tab in sight. */
   private sizes(): void {
-    this.fits();
+    fits();
     this.draw();
     if (this.layout.panel) {
       this.sheet.sees(this.layout.panel);
     }
-  }
-
-  /** Keeps the view above an on-screen keyboard. */
-  private fits(): void {
-    const whole = document.documentElement.clientHeight;
-    const above = window.visualViewport && uncovered(window.visualViewport, whole);
-    element("view").style.maxHeight = above ? `${above.height}px` : "";
-    element("view").style.translate = above ? `0 ${above.top}px` : "";
-  }
-
-  private hearsWindow(): void {
-    const { signal } = this.heard;
-    for (const query of [this.wide, this.touch]) {
-      query.addEventListener("change", () => this.arranges(), { signal });
-    }
-    document.addEventListener("visibilitychange", () => this.draw(), { signal });
-    window.addEventListener("resize", () => this.sizes(), { signal });
-    window.visualViewport?.addEventListener("resize", () => this.fits(), { signal });
-    window.visualViewport?.addEventListener("scroll", () => this.fits(), { signal });
   }
 
   /** Moves the keyboard to the selected row of the sidebar, or to what else it has. */
@@ -871,8 +866,9 @@ export class View {
   }
 
   /**
-   * Runs the command `id` by its key, if it can run now. None runs under a
-   * panel, but the palette, to which every panel but a confirmation gives way.
+   * Runs the command `id` by its key, if it can run now. Under a panel only
+   * two do: the palette, to which every panel but a confirmation gives way,
+   * and the attention jump, but not under the dialog of a pairing.
    */
   private runs(id: string): void {
     const { panel } = this.layout;
@@ -880,8 +876,9 @@ export class View {
       this.gives(panel);
       return;
     }
+    const acts = !panel || (id === "attention.jump" && panel !== "pair");
     const command = commands(this.told.bindings).find((command) => command.id === id);
-    if (!panel && command && this.unable(command, this.aimed) === undefined) {
+    if (acts && command && this.unable(command, this.aimed) === undefined) {
       this.commands[id]?.(this.aimed);
     }
   }

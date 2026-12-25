@@ -30,8 +30,6 @@ const OWN = [
 
 /** The commands that are not built yet, by the ticket that builds them. */
 const LATER = new Set([
-  // #1397
-  "attention.jump",
   // #1412
   "clipboard.copy",
   // #1986
