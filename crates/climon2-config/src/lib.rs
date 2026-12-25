@@ -168,7 +168,7 @@ mod tests {
             panic!("{fitted:?}");
         };
         assert_eq!(total.path, "monitor.limits.memory.total_bytes");
-        assert_eq!(total.value, 101_999_055 - 67_108_864 + 600_000_000);
+        assert_eq!(total.value, 102_130_127 - 67_108_864 + 600_000_000);
         assert_eq!(total.fits, release);
     }
 }

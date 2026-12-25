@@ -160,7 +160,7 @@ view at once ([#1384](https://github.com/jackgeek/climon2/issues/1384)): the
 parser, that session's model, page and library share, its client's stack
 (`resources.stack_bytes`), one release (`resources.release_bytes`), the room
 for one clipboard copy, and what a web view reserves
-([Web views in the total](#web-views-in-the-total)). That is 101,999,055 bytes
+([Web views in the total](#web-views-in-the-total)). That is 102,130,127 bytes
 by default. A total that the file leaves out rises to hold them. One that it
 sets lower stops `c2 web` at its start, naming the total. `c2 config` makes
 the same check, and `c2 config set` saves no value that fails it. The terminal
@@ -386,8 +386,8 @@ holds for it:
 | One message each way at its socket, with 4,096 bytes of buffer | 139,264 |
 | One paste, until it is whole | 1,048,576 |
 | 16 messages of its page that wait for the monitor | 1,048,576 |
-| The last of each of six state messages | 393,216 |
-| **Together** | **7,872,512** (7.51 MiB) |
+| The last of each of eight state messages | 524,288 |
+| **Together** | **8,003,584** (7.63 MiB) |
 
 - The room is taken before the web view is told anything, and is free once its
   connection is over or lost. Nothing is held for a lost web view in the 15

@@ -819,7 +819,7 @@ fn a_total_raised_for_a_web_view_is_shown_once() {
         (
             "monitor.limits.resources.release_bytes",
             600_000_000_u64,
-            634_890_191,
+            635_021_263,
         ),
         (
             "monitor.limits.memory.client_bytes",

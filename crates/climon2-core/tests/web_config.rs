@@ -438,7 +438,7 @@ fn wlim_02_the_web_monitors_total_holds_a_session_and_a_web_view() {
 /// each setting that takes from it.
 #[test]
 fn an_unset_total_rises_for_a_web_view() {
-    const LEAST: u64 = 1230 + 3_407_872 + 2_097_152 + 67_108_864 + 2_449_416 + 7_872_512;
+    const LEAST: u64 = 1230 + 3_407_872 + 2_097_152 + 67_108_864 + 2_449_416 + 8_003_584;
     for (path, default, value) in [
         ("resources.release_bytes", 67_108_864, 600_000_000),
         ("resources.stack_bytes", 2_097_152, 600_000_000),
