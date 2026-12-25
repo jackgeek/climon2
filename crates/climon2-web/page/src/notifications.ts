@@ -164,7 +164,7 @@ export class Notifications {
 
   /** Has the browser make another subscription for one that ended, when it can now. */
   private renews(): void {
-    if (this.free && this.renewable) {
+    if (this.renewable && this.free) {
       this.tried = true;
       this.step = { waits: "key", id: this.around.make("notifications_key", {}), quiet: true };
     }
@@ -272,20 +272,20 @@ export class Notifications {
   /** `result` answers the request that the change at `step` waits for. */
   private moves(step: Step, result: Result): void {
     if (result.error) {
-      this.fails(step.waits === "on", refusal(result.error));
+      this.fails(step, step.waits === "on", refusal(result.error));
     } else if (step.waits === "key") {
-      this.keyed((result as Partial<Keyed>).key);
+      this.keyed(step, (result as Partial<Keyed>).key);
     } else {
       this.done(step);
     }
   }
 
-  /** The web monitor gave `key` to subscribe with. An answer without one is no key. */
-  private keyed(key: string | undefined): void {
+  /** The web monitor gave `key` to subscribe with to the change at `step`. An answer without one is no key. */
+  private keyed(step: Step, key: string | undefined): void {
     if (key === undefined) {
-      this.fails(false, FAILED);
+      this.fails(step, false, FAILED);
     } else {
-      this.subscribes(key);
+      this.subscribes(step, key);
     }
   }
 
@@ -301,12 +301,11 @@ export class Notifications {
   }
 
   /**
-   * The change is over and came to nothing: the user is told `text`, when
-   * it was theirs. What the browser `made` for it is taken back, and what
+   * The change is over and came to nothing: the user is told `text`, unless
+   * it was a `quiet` one. What the browser `made` for it is taken back, and what
    * is left of a subscription that ended.
    */
-  private fails(made: boolean, text: string): void {
-    const quiet = this.step?.quiet === true;
+  private fails({ quiet }: Step, made: boolean, text: string): void {
     this.step = undefined;
     if (made || quiet) {
       void this.around.withdraw();
@@ -317,9 +316,9 @@ export class Notifications {
     this.around.changed();
   }
 
-  /** Has the browser subscribe with `key`, and hands the subscription to the web monitor. */
-  private subscribes(key: string): void {
-    const mine: Step = { quiet: this.step?.quiet };
+  /** Has the browser subscribe with `key`, for a change that is `quiet` or not, and hands the subscription to the web monitor. */
+  private subscribes({ quiet }: Step, key: string): void {
+    const mine: Step = { quiet };
     this.step = mine;
     const { around } = this;
     const made = new Promise<Subscription>((resolve) => {
@@ -329,7 +328,7 @@ export class Notifications {
       ({ endpoint, key, secret }) => {
         if (this.step === mine) {
           // A subscription that is made again with no press is a renewal: it gets no test notification.
-          const renewal = mine.quiet === true;
+          const renewal = quiet === true;
           this.step = { ...mine, waits: "on", id: around.make("notifications_on", { endpoint, key, secret, renewal }) };
         } else {
           // The connection that asked is gone: nobody is told of this subscription.
@@ -338,7 +337,7 @@ export class Notifications {
       },
       () => {
         if (this.step === mine) {
-          this.fails(true, UNSUBSCRIBED);
+          this.fails(mine, true, UNSUBSCRIBED);
         } else {
           // The browser may have begun what nobody waits for any more.
           void around.withdraw();

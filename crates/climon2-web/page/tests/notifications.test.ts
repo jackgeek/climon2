@@ -386,6 +386,17 @@ test("wpush_06: a browser whose subscription the push service ended subscribes a
   expect(mine.done()).toEqual([["notifications_key", {}, 3]]);
 });
 
+test("wpush_06: a browser that is told before its connection is there subscribes again once it is", () => {
+  const mine = made();
+  mine.browser.permission = "granted";
+  mine.switches.offers({ notifications: true });
+  mine.switches.lists([ENDED], OWN);
+  // What it kept is not withdrawn: another subscription is to come.
+  expect(mine.done()).toEqual([]);
+  mine.switches.loses(false);
+  expect(mine.done()).toEqual([["notifications_key", {}, 1]]);
+});
+
 test("wpush_06: a page that is open when its subscription ends subscribes again too", () => {
   const mine = told(true);
   mine.browser.permission = "granted";
