@@ -183,17 +183,23 @@ impl Outbox {
         record(to, kind, session, &outcome);
     }
 
+    /// The paired browsers of the home. None when they cannot be read, which
+    /// is recorded.
+    fn paired(&self) -> Option<Vec<Paired>> {
+        let read = browsers::read(self.store.directory());
+        read.inspect_err(|error| {
+            tracing::warn!(%error, "notifications not sent: who is paired is not known");
+        })
+        .ok()
+    }
+
     /// Tells every subscribed browser that is paired now of the event that
     /// is released, but for those whose web views say it. One that is not
     /// paired is sent nothing. When the paired browsers cannot be
     /// read nobody is sent anything.
     fn tell(&mut self, Release { event, but }: &Release) {
-        let paired = match browsers::read(self.store.directory()) {
-            Ok(paired) => paired,
-            Err(error) => {
-                tracing::warn!(%error, "notifications not sent: who is paired is not known");
-                return;
-            }
+        let Some(paired) = self.paired() else {
+            return;
         };
         let session = Some(event.session.as_str());
         for to in self.subscriptions.clone() {

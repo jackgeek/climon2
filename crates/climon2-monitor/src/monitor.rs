@@ -426,13 +426,12 @@ impl Monitor {
             Choice::Select(id) => self.enter(holder, id, now, consumer),
             Choice::Return(id) => self.come_back(holder, &id, consumer),
             Choice::Reopen(id) => self.reopen(holder, &id, consumer),
-            Choice::Jump => self.jump(holder, now, consumer),
-            staying => self.choose_no_other(holder, staying, now, consumer),
+            other => self.choose_otherwise(holder, other, now, consumer),
         }
     }
 
-    /// The choices that select no session.
-    fn choose_no_other(
+    /// Jumps to attention, deletes a row, or copies.
+    fn choose_otherwise(
         &mut self,
         holder: HolderId,
         choice: Choice,
@@ -440,9 +439,10 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match choice {
+            Choice::Jump => self.jump(holder, now, consumer),
             Choice::Delete(id) => self.delete(&id),
             Choice::Copy => self.copy(holder, now, consumer),
-            Choice::Select(_) | Choice::Return(_) | Choice::Reopen(_) | Choice::Jump => {}
+            Choice::Select(_) | Choice::Return(_) | Choice::Reopen(_) => {}
         }
     }
 
@@ -482,11 +482,19 @@ impl Monitor {
     /// queues an announcement for the views it names.
     fn toast(&mut self, holder: HolderId, toasting: Toasting, now: Instant) {
         match toasting {
-            Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
             Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
             Toasting::Link(machine, state) => self.toasts.link(machine, state),
-            Toasting::Requeue => self.toasts.requeue_in(holder, now),
+            shown => self.toast_shown(holder, &shown, now),
+        }
+    }
+
+    /// Dismisses the toast that `holder`'s view shows, or hands it back to
+    /// the queue, at `now`.
+    fn toast_shown(&mut self, holder: HolderId, toasting: &Toasting, now: Instant) {
+        match toasting {
+            Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
+            _ => self.toasts.requeue_in(holder, now),
         }
     }
 
