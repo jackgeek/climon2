@@ -3,6 +3,7 @@
 // (sheet.ts), the sessions list in one of them (large-list.ts) and the strip
 // of the phone layout (strip.ts) draw themselves. What each does to the
 // layout is decided in layout.ts, and what the header says in header.ts.
+import type { Annotating } from "./annotating";
 import type { Annotation } from "./annotation-text";
 import { AnnotationsDrawer } from "./annotations-drawer";
 import { Awake } from "./awake";
@@ -62,8 +63,8 @@ export type Page = Composing & Copying & {
   acknowledge(session: string): void;
   /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
   remove(session: string, offer: string): number;
-  /** The user changed one field of the annotations of `session`, or unset it: the request's number. */
-  annotate(session: string, field: Annotation, value: string | null): number;
+  /** What of a session's annotations the user edits. It outlives this view. */
+  annotating: Annotating;
   /** The user changes the keys of the commands: the request's number. */
   rebinds(this: void, change: Change): number;
   /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
@@ -181,10 +182,8 @@ export class View {
     "sessions.next": () => this.goesOn(1),
     "sessions.previous": () => this.goesOn(-1),
     "drawers.toggle": () => {
-      if (!this.layout.hidden) {
-        this.drawer.closes();
-      }
-      this.moved(this.layout.drawers());
+      const goes = this.layout.hidden || this.drawer.closes();
+      this.moved(goes ? this.layout.drawers() : undefined);
     },
     "focus.next": () => this.crosses(1),
     "focus.previous": () => this.crosses(-1),
@@ -256,10 +255,8 @@ export class View {
       this.heard.signal,
     );
     this.drawer = new AnnotationsDrawer(
+      page.annotating,
       {
-        thrown: page.thrown,
-        save: page.annotate,
-        says: page.says,
         holds: page.holds,
         draws: () => this.draw(),
         closes: () => this.closesDrawer(),
@@ -389,7 +386,7 @@ export class View {
     }
     // With nothing to close, a touch device keeps its keyboard as it is.
     let place = layout.touch && !this.drawer.at ? undefined : layout.home;
-    this.drawer.closes();
+    this.drawer.leaves();
     while (layout.panel && layout.panel !== "pair") {
       place = layout.home;
       layout.close();

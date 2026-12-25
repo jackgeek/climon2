@@ -31,6 +31,8 @@ export type Row = {
   delete_label: string | null;
   /** Why its latest Delete ended no session, if it did not. */
   delete_error: string | null;
+  /** Why its annotations cannot be changed now, if they cannot. */
+  annotate: string | null;
 };
 
 /** What does not change while the page is connected, as far as the page uses it. */

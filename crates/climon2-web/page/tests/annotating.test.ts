@@ -1,9 +1,9 @@
-// WANN-01, WANN-02, WANN-04 and WANN-07 of the web monitor acceptance documents in the
+// WANN-01, WANN-02, WANN-04, WANN-05, WANN-07, WANN-09 and WANN-10 of the web monitor acceptance documents in the
 // page's logic: which session the annotations drawer is on, and what it
 // saves. Each expectation is written from those rows, from resolution #1138
-// (items 5 to 9, 14 to 16 and 19 to 22) and from the owner's decisions on #1455.
+// (items 5 to 9, 14 to 16, 19 to 22 and 32 to 39) and from the owner's decisions on #1455.
 import { expect, test } from "bun:test";
-import { Annotating } from "../src/annotating";
+import { Annotating, NOBODY } from "../src/annotating";
 import type { Row } from "../src/messages";
 import { row } from "./row";
 
@@ -49,7 +49,7 @@ function drawer() {
     /** The list has `session` with `rest`, or no more. */
     lists(session: string, rest?: Partial<Row>) {
       if (rest) {
-        rows.set(session, { ...(rows.get(session) as Row), ...rest });
+        rows.set(session, { ...(rows.get(session) ?? row(session)), ...rest });
       } else {
         rows.delete(session);
       }
@@ -201,7 +201,8 @@ test("each field that was not saved says why, by the web monitor's words, and no
   opens("a");
   mine.types("name", "api");
   mine.types("note", "text");
-  mine.closes();
+  mine.saves("name");
+  mine.saves("note");
   answers({ code: "gone", text: null }, 1);
   answers({ code: "busy", text: null }, 2);
   expect(mine.says).toBe("Name not saved: Session no longer exists\nNote not saved");
@@ -525,4 +526,407 @@ test("WANN-08: in the phone layout it stays on its session whichever is selected
   now.wide = true;
   selects("c");
   expect(holds()[0]).toBe("c");
+});
+
+/** Whether each field is marked as not saved, and what the drawer says. */
+const marks = (mine: Annotating) => [mine.marked("name"), mine.marked("note"), mine.says];
+const WARNING = "Not saved. Close again discards it";
+const GONE = "Session no longer exists";
+
+test("WANN-09: a draft is marked while the connection is lost and after it, until it is saved or given up", () => {
+  const { mine, now, opens, told, asked, answers } = drawer();
+  opens("a");
+  mine.types("name", "api");
+  expect(marks(mine)).toEqual([false, false, ""]);
+  now.lost = true;
+  told();
+  expect(marks(mine)).toEqual([true, false, ""]);
+  // One that is typed meanwhile is marked too, and no field without one.
+  mine.types("note", "text");
+  told();
+  expect(marks(mine)).toEqual([true, true, ""]);
+  mine.types("note", "note a");
+  told();
+  expect(marks(mine)).toEqual([true, false, ""]);
+  mine.types("note", "text");
+  told();
+  now.lost = false;
+  told();
+  expect([marks(mine), asked()]).toEqual([[true, true, ""], []]);
+  // More text is as little saved.
+  mine.types("name", "api 2");
+  expect(mine.marked("name")).toBe(true);
+  mine.saves("name");
+  expect([marks(mine), asked()]).toEqual([[false, true, ""], [["a", "name", "api 2"]]]);
+  answers();
+  mine.reverts("note");
+  expect(marks(mine)).toEqual([false, false, ""]);
+  mine.types("name", "api 3");
+  mine.types("note", "other");
+  expect(marks(mine)).toEqual([false, false, ""]);
+});
+
+test("WANN-09: a draft whose save failed is marked, and one that is saved again is not", () => {
+  const { mine, opens, told, answers } = drawer();
+  opens("a");
+  mine.types("name", "api");
+  mine.saves("name");
+  expect(mine.marked("name")).toBe(false);
+  answers(ERROR);
+  told();
+  expect(marks(mine)).toEqual([true, false, "Name not saved: Not connected"]);
+  mine.saves("name");
+  expect(mine.marked("name")).toBe(false);
+  answers();
+  expect(marks(mine)).toEqual([false, false, ""]);
+});
+
+test("WANN-09: a save that was not answered is done only if the stored value is the draft", () => {
+  for (const { stored, value, marked } of [
+    { stored: "api", value: "api", marked: false },
+    { stored: "name a", value: "api", marked: true },
+    { stored: "theirs", value: "api", marked: true },
+  ]) {
+    const { mine, now, opens, told, lists, asked } = drawer();
+    opens("a");
+    mine.types("name", "api");
+    mine.saves("name");
+    now.lost = true;
+    told();
+    expect([mine.value("name"), mine.marked("name")]).toEqual(["api", true]);
+    now.lost = false;
+    lists("a", { name: stored });
+    expect([mine.value("name"), mine.marked("name"), mine.changed("name")]).toEqual([value, marked, marked]);
+    // It is not sent again by itself.
+    expect(asked()).toHaveLength(1);
+    mine.reverts("name");
+    expect(mine.value("name")).toBe(stored);
+  }
+});
+
+test("WANN-09: a text that was changed back while a save of another waited is not lost to that save", () => {
+  const { mine, now, opens, told, lists } = drawer();
+  opens("a");
+  mine.types("name", "one");
+  mine.saves("name");
+  mine.types("name", "name a");
+  now.lost = true;
+  told();
+  told();
+  expect([mine.value("name"), mine.marked("name")]).toEqual(["name a", true]);
+  now.lost = false;
+  lists("a", { name: "one" });
+  expect([mine.value("name"), mine.marked("name")]).toEqual(["name a", true]);
+});
+
+test("WANN-09, WANN-05: what was stored elsewhere before the connection is back leaves the draft, and after that takes its place", () => {
+  const { mine, now, opens, told, lists, holds, asked } = drawer();
+  opens("a");
+  mine.types("name", "mine");
+  now.lost = true;
+  told();
+  now.lost = false;
+  lists("a", { name: "theirs", note: "their note" });
+  // A field without a draft has what is stored.
+  expect([holds(), marks(mine), asked()]).toEqual([["a", "mine", "their note"], [true, false, ""], []]);
+  lists("a", { name: "newer", note: "their note" });
+  expect([holds(), marks(mine)]).toEqual([["a", "newer", "their note"], [false, false, ""]]);
+});
+
+test("WANN-09: closing with a draft that cannot be saved warns, and closing again discards it", () => {
+  const { mine, now, opens, told, holds, asked } = drawer();
+  opens("a");
+  mine.types("name", "api");
+  mine.types("note", "text");
+  now.lost = true;
+  told();
+  expect([mine.closes(), holds()]).toEqual([false, ["a", "api", "text"]]);
+  told();
+  expect(marks(mine)).toEqual([true, true, WARNING]);
+  expect([mine.closes(), holds(), mine.says, asked()]).toEqual([true, [undefined, "", ""], "", []]);
+  now.lost = false;
+  opens("a");
+  expect(holds()).toEqual(["a", "name a", "note a"]);
+});
+
+test("WANN-09: the warning counts for what the user saw, and not once they went on or it can be saved", () => {
+  const goesOn: Record<string, (one: ReturnType<typeof drawer>) => void> = {
+    "types more": ({ mine }) => mine.types("name", "api 2"),
+    "gives another field up": ({ mine }) => mine.reverts("note"),
+    "opens it again": ({ opens }) => opens("a"),
+  };
+  for (const [name, goes] of Object.entries(goesOn)) {
+    const one = drawer();
+    const { mine, now, opens, told } = one;
+    opens("a");
+    mine.types("name", "api");
+    mine.types("note", "text");
+    now.lost = true;
+    told();
+    mine.closes();
+    goes(one);
+    told();
+    expect([name, mine.says, mine.closes(), mine.changed("name")]).toEqual([name, "", false, true]);
+  }
+  // Once the connection is back, closing saves.
+  const { mine, now, opens, told, asked, answers } = drawer();
+  opens("a");
+  mine.types("name", "api");
+  now.lost = true;
+  told();
+  mine.closes();
+  now.lost = false;
+  told();
+  expect([marks(mine), asked()]).toEqual([[true, false, ""], []]);
+  expect([mine.closes(), asked()]).toEqual([true, [["a", "name", "api"]]]);
+  answers();
+  expect(mine.session).toBeUndefined();
+});
+
+test("WANN-09: after closing did not save, the user is warned, and closing again discards what was not saved alone", () => {
+  const { mine, opens, told, asked, answers, holds } = drawer();
+  opens("a");
+  mine.types("name", "api");
+  mine.types("note", "text");
+  expect(mine.closes()).toBe(true);
+  answers(ERROR, 1);
+  told();
+  expect(marks(mine)).toEqual([true, false, `Name not saved: Not connected\n${WARNING}`]);
+  // The other save still waits, and the drawer waits for it.
+  asked();
+  expect([mine.closes(), mine.goes, asked(), holds()]).toEqual([true, true, [], ["a", "name a", "text"]]);
+  answers(ERROR, 2);
+  expect(marks(mine)).toEqual([false, true, `Note not saved: Not connected\n${WARNING}`]);
+  expect([mine.closes(), mine.session]).toEqual([true, undefined]);
+  // Leaving a field saves it again, and takes the warning back.
+  opens("a");
+  mine.types("name", "api");
+  mine.closes();
+  answers(ERROR, 3);
+  mine.saves("name");
+  expect(mine.says).not.toContain(WARNING);
+  mine.closes();
+  answers(ERROR, 4);
+  expect(mine.says).toContain(WARNING);
+  // So does what another client stored in its place.
+  opens("b");
+  answers(null, 5);
+  mine.types("name", "api");
+  mine.closes();
+  answers(ERROR, 6);
+  expect([mine.session, mine.says]).toEqual(["b", `Name not saved: Not connected\n${WARNING}`]);
+});
+
+test("WANN-05: another client's change takes the warning back with the draft", () => {
+  const { mine, opens, lists, answers } = drawer();
+  opens("a");
+  mine.types("name", "api");
+  mine.closes();
+  answers(ERROR);
+  lists("a", { name: "theirs" });
+  expect([mine.value("name"), marks(mine)]).toEqual(["theirs", [false, false, ""]]);
+});
+
+test("WANN-09: only the user who closes the drawer is warned and discards", () => {
+  const { mine, now, opens, selects, told, holds, answers } = drawer();
+  opens("b");
+  mine.types("name", "api");
+  mine.left();
+  answers(ERROR);
+  expect(mine.says).toBe("Name not saved: Not connected");
+  now.lost = true;
+  told();
+  for (const goes of [() => mine.left(), () => mine.leaves(), () => mine.left()]) {
+    goes();
+    told();
+    expect([holds()[1], marks(mine)]).toEqual(["api", [true, false, "Name not saved: Not connected"]]);
+  }
+  // Nor does the user who goes to another session.
+  const other = drawer();
+  other.opens("a");
+  other.mine.types("name", "api");
+  other.selects("b");
+  other.answers(ERROR);
+  expect(other.mine.says).toBe("Name not saved: Not connected");
+  selects("a");
+  expect(holds()[0]).toBe("b");
+});
+
+test("WANN-09: with a draft from before the loss the drawer stays on its session, whichever is selected then, and sends nothing", () => {
+  for (const selected of ["b", null]) {
+    const { mine, now, opens, selects, asked, answers, holds, told } = drawer();
+    opens("a");
+    mine.types("name", "api");
+    now.lost = true;
+    told();
+    now.lost = false;
+    selects(selected);
+    told();
+    expect([holds()[0], mine.value("name"), asked()]).toEqual(["a", "api", []]);
+    // Once it is saved the drawer goes with the selection.
+    mine.saves("name");
+    answers();
+    expect(holds()[0]).toBe(selected ?? undefined);
+  }
+});
+
+test("WANN-09: at ten minutes only the drafts are left, and which session they are of", () => {
+  const { mine, now, opens, told, lists, holds, asked } = drawer();
+  lists("a", { name: "name a", note: "note a", colour: "red" });
+  opens("a");
+  mine.types("name", "api");
+  mine.saves("name");
+  answersNothing(asked());
+  now.lost = true;
+  told();
+  mine.closes();
+  mine.empties();
+  expect([mine.row, holds(), mine.colour]).toEqual([undefined, [undefined, "api", ""], null]);
+  expect([mine.session, marks(mine)]).toEqual(["a", [true, false, ""]]);
+  // It is as it was once the page is connected, and nothing was sent.
+  now.lost = false;
+  told();
+  expect([holds(), marks(mine), asked()]).toEqual([["a", "api", "note a"], [true, false, ""], []]);
+  expect(mine.colour).toBe("red");
+  mine.reverts("name");
+  expect(holds()).toEqual(["a", "name a", "note a"]);
+});
+
+/** Nothing answers what was `asked`. */
+function answersNothing(asked: unknown[]): void {
+  expect(asked).toHaveLength(1);
+}
+
+test("WANN-09: the emptied page's draft stays also where the stored value changed, and counts as saved where it is that", () => {
+  for (const { name, left } of [{ name: "theirs", left: true }, { name: null, left: false }]) {
+    const { mine, now, opens, told, lists } = drawer();
+    opens("b", false);
+    mine.types("name", "");
+    now.lost = true;
+    told();
+    mine.empties();
+    now.lost = false;
+    lists("b", { name });
+    expect([mine.value("name"), mine.marked("name"), mine.session]).toEqual(["", left, "b"]);
+    // It is there for its row alone, as before.
+    mine.left();
+    mine.closes();
+    expect(mine.goes).toBe(left);
+  }
+  // Without a draft nothing at all is left, and what was wrong before goes too.
+  const { mine, opens, answers } = drawer();
+  opens("a");
+  mine.empties();
+  expect([mine.session, mine.row]).toEqual([undefined, undefined]);
+  opens("a");
+  mine.types("name", "api");
+  mine.saves("name");
+  answers(ERROR);
+  mine.empties();
+  expect(marks(mine)).toEqual([true, false, ""]);
+  mine.forgets();
+  expect([mine.session, mine.value("name"), mine.changed("name")]).toEqual([undefined, "", false]);
+});
+
+test("WANN-10: with a draft the drawer of a session that is gone stays, read-only, until the user closes it", () => {
+  for (const wide of [true, false]) {
+    const { mine, now, opens, selects, lists, holds, asked } = drawer();
+    now.wide = wide;
+    opens("a");
+    mine.types("note", "text");
+    expect(mine.barred).toBeUndefined();
+    lists("a");
+    expect([holds(), mine.barred, marks(mine)]).toEqual([["a", "name a", "text"], GONE, [false, true, GONE]]);
+    selects(null);
+    selects("b");
+    mine.saves("note");
+    mine.left();
+    mine.chooses("red");
+    expect([holds(), asked(), mine.goes, now.flashed]).toEqual([["a", "name a", "text"], [], false, 0]);
+    expect([mine.closes(), mine.says]).toEqual([false, `${GONE}\n${WARNING}`]);
+    expect([mine.closes(), mine.session]).toEqual([true, undefined]);
+  }
+});
+
+test("WANN-10: a save that waits as the session goes is a draft again when it fails, and is done when it does not", () => {
+  for (const error of [{ code: "gone", text: null }, null]) {
+    const { mine, opens, lists, selects, answers, holds, told } = drawer();
+    opens("a");
+    mine.types("note", "text");
+    mine.saves("note");
+    lists("a");
+    selects("b");
+    answers(error);
+    told();
+    expect([holds()[0], mine.says]).toEqual(error ? ["a", GONE] : ["b", ""]);
+    expect(mine.marked("note")).toBe(error !== null);
+  }
+});
+
+test("WANN-10: a session that is listed again can be edited again, and the draft is still there", () => {
+  const { mine, opens, lists, asked, holds } = drawer();
+  opens("a");
+  mine.types("note", "text");
+  lists("a");
+  mine.closes();
+  lists("a", { name: "name a", note: "theirs" });
+  expect([holds(), mine.barred, marks(mine)]).toEqual([["a", "name a", "text"], undefined, [false, true, ""]]);
+  expect(asked()).toEqual([]);
+  expect([mine.closes(), asked()]).toEqual([true, [["a", "note", "text"]]]);
+});
+
+test("WANN-09: a session whose annotations cannot be changed says why, keeps a draft, and takes it again when they can", () => {
+  const { mine, now, opens, lists, asked, holds } = drawer();
+  opens("a");
+  mine.types("name", "api");
+  lists("a", { name: "name a", annotate: "Not connected" });
+  expect([mine.barred, marks(mine)]).toEqual(["Not connected", [true, false, "Not connected"]]);
+  mine.saves("name");
+  mine.chooses("red");
+  expect([asked(), now.flashed, mine.colour]).toEqual([[], 0, null]);
+  // The web monitor may say nothing of the annotations until it is connected to the session.
+  lists("a", { name: null, note: null, annotate: "Not connected" });
+  lists("a", { name: "name a", note: "note a", annotate: null });
+  expect([holds(), marks(mine)]).toEqual([["a", "api", "note a"], [true, false, ""]]);
+  mine.saves("name");
+  expect(asked()).toEqual([["a", "name", "api"]]);
+  // Without a draft such a drawer closes at once.
+  const other = drawer();
+  other.lists("a", { annotate: "The session has ended" });
+  other.opens("a");
+  expect([other.mine.says, other.mine.closes(), other.mine.session]).toEqual(["The session has ended", true, undefined]);
+});
+
+test("WANN-10: a drawer that was on a session that is gone is on the next one with nothing of it", () => {
+  const { mine, opens, lists, selects, asked, holds } = drawer();
+  opens("a");
+  lists("a");
+  selects("b");
+  expect([holds(), mine.barred]).toEqual([["b", "name b", "note b"], undefined]);
+  mine.types("name", "api");
+  mine.saves("name");
+  expect(asked()).toEqual([["b", "name", "api"]]);
+});
+
+test("WANN-07: a colour that waited for its answer as the connection was lost was not saved, unless the session has it", () => {
+  for (const { colour, says } of [{ colour: null, says: "Colour not saved" }, { colour: "blue", says: "" }]) {
+    const { mine, now, opens, told, lists } = drawer();
+    opens("a");
+    mine.chooses("blue");
+    now.lost = true;
+    told();
+    told();
+    expect([mine.colour, mine.says]).toEqual([null, "Colour not saved"]);
+    now.lost = false;
+    lists("a", { name: "name a", note: "note a", colour });
+    expect([mine.colour, mine.says]).toEqual([colour, says]);
+  }
+});
+
+test("a drawer of nobody asks nothing and holds nothing", () => {
+  const mine = new Annotating(NOBODY);
+  mine.types("name", "api");
+  mine.saves("name");
+  expect([mine.changed("name"), mine.says]).toEqual([true, ""]);
+  expect([NOBODY.save("a", "name", null), NOBODY.says("")]).toEqual([0, undefined]);
 });

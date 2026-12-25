@@ -10,14 +10,14 @@ function alone(press: KeyboardEvent): boolean {
 }
 
 /** Has `host` hear its keys: what each `does`, by its name. */
-export function hearsPlain(host: HTMLElement, does: Readonly<Record<string, (() => void) | undefined>>, signal: AbortSignal): void {
+export function hearsPlain(host: HTMLElement, does: Readonly<Record<string, ((event: KeyboardEvent) => void) | undefined>>, signal: AbortSignal): void {
   host.addEventListener(
     "keydown",
     (event) => {
       const run = does[event.key];
       if (run && alone(event)) {
         event.preventDefault();
-        run();
+        run(event);
       }
     },
     { signal },

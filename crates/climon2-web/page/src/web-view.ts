@@ -21,8 +21,7 @@
 //   shows the web view again once a connection has told its state. What
 //   outlives that is beside the parts: which page this is, the session it
 //   showed last, by which it has its session back, and the user's drafts:
-//   what the composer holds, and unsaved annotations once there are any
-//   (#1407).
+//   what the composer holds, and the annotations that are not saved.
 // - `close`, when the browser is signed out or its user leaves the page.
 //   Everything goes, the drafts too, and nothing comes back.
 //
@@ -31,7 +30,7 @@
 // it is the view's (view.ts) and discarded by its `close`. Then both ways
 // reach it. What a connection holds is its `Link`, which goes with it.
 import { Acts, hears as hearsActs } from "./acted";
-import type { Annotation } from "./annotation-text";
+import { Annotating } from "./annotating";
 import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
@@ -189,6 +188,12 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
   let session: string | null = null;
   /** What the user wrote to be inserted, and what they inserted. It stays when the page is emptied, for it is theirs and nothing that the web monitor told. */
   const composer = new Composer();
+  /** The annotations that the user edits. What is not saved of them stays when the page is emptied, by the reference of its session. */
+  const annotating = new Annotating({
+    thrown: () => thrown(),
+    save: (session, field, value) => (link as Link).requests.make("annotations_set", { session, [field]: value }),
+    says: (text) => parts.said.say(text),
+  });
   /** The commands that the user ran from the palette, by their IDs, the latest first. They stay too. */
   const recent: string[] = [];
   let size: Size | null = null;
@@ -413,8 +418,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     acknowledge: (session: string) => void (link as Link).requests.make("session_acknowledge", { session }),
     remove: (session: string, offer: string) =>
       (link as Link).requests.make("session_delete", { session, offer }),
-    annotate: (session: string, field: Annotation, value: string | null) =>
-      (link as Link).requests.make("annotations_set", { session, [field]: value }),
+    annotating,
     rebinds: ([type, fields]: Change) => (link as Link).requests.make(type, fields),
     unpair() {
       told.pairing = false;
@@ -742,6 +746,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       link?.loss.lose();
       link?.snapshots.loses();
       composer.forgets();
+      annotating.forgets();
       discards();
     },
   };

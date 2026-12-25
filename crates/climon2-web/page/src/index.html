@@ -126,14 +126,14 @@ little room for one. -->
 </div>
 <div id="annotations-fields">
 <div class="column">
-<div class="caption"><label for="annotations-name">Name</label><button type="button" id="revert-name" class="revert" tabindex="-1" hidden>Revert</button></div>
-<input id="annotations-name" type="text" enterkeyhint="next" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<div class="caption"><span><label for="annotations-name">Name</label> <span id="unsaved-name" class="unsaved"></span></span><button type="button" id="revert-name" class="revert" tabindex="-1" hidden>Revert</button></div>
+<input id="annotations-name" type="text" aria-describedby="unsaved-name" enterkeyhint="next" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <div class="caption"><span><span id="annotations-colour-caption">Colour</span> <span id="annotations-colour-name"></span></span><button type="button" id="revert-colour" class="revert" tabindex="-1" hidden>Revert</button></div>
 <div id="annotations-colour" class="swatches" role="listbox" tabindex="0" aria-labelledby="annotations-colour-caption"></div>
 </div>
 <div class="column">
-<div class="caption"><label for="annotations-note">Note</label><button type="button" id="revert-note" class="revert" tabindex="-1" hidden>Revert</button></div>
-<textarea id="annotations-note" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+<div class="caption"><span><label for="annotations-note">Note</label> <span id="unsaved-note" class="unsaved"></span></span><button type="button" id="revert-note" class="revert" tabindex="-1" hidden>Revert</button></div>
+<textarea id="annotations-note" aria-describedby="unsaved-note" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 <p id="annotations-says" role="status"></p>
 </div>
 </div>
