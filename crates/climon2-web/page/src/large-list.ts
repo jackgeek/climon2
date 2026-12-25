@@ -5,6 +5,7 @@
 // search and its highlight for as long as its sheet is open, whichever tab
 // shows and whatever the layout, and nothing after.
 import { Browsing, step } from "./browsing";
+import { deletes } from "./delete";
 import { draw, optionId } from "./list";
 import type { Row } from "./messages";
 import { columns, lines } from "./rows";
@@ -17,6 +18,10 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export type Around = {
   /** The user chose `session`. */
   choose(session: string): void;
+  /** The user asks to delete `session`. */
+  remove(session: string): void;
+  /** What is wrong with the session of `row`, if something is. */
+  wrong(row: Row): string | null;
 };
 
 /** How many rows of the list `host` are in sight at once, one at least. */
@@ -31,6 +36,8 @@ export class LargeList {
   private readonly browsing = new Browsing();
   private readonly query = new Query(this.field);
   private selected: string | null = null;
+  /** What is said of the sessions that the rows lack. */
+  private lacks = "";
   /** Whether its rows are those of the phone layout, of two lines as in the sidebar. */
   private compact = false;
 
@@ -72,6 +79,11 @@ export class LargeList {
     );
   }
 
+  /** The session of the highlighted row, if one is. */
+  get highlighted(): string | null {
+    return this.browsing.highlighted;
+  }
+
   /** The list opens with `rows`, and with no search. */
   open(rows: Row[], selected: string | null): void {
     this.selected = selected;
@@ -80,10 +92,14 @@ export class LargeList {
     this.shows(true);
   }
 
-  /** The sessions are `rows` now, of which `selected` is selected. */
-  told(rows: Row[], selected: string | null): void {
+  /**
+   * The sessions are `rows` now, of which `selected` is selected, and `lacks`
+   * says what they lack. The user deleted those of `deleted`, which are gone.
+   */
+  told(rows: Row[], selected: string | null, lacks: string, deleted: ReadonlySet<string>): void {
     this.selected = selected;
-    this.browsing.told(rows);
+    this.lacks = lacks;
+    this.browsing.told(rows, deleted);
     this.shows();
   }
 
@@ -101,6 +117,7 @@ export class LargeList {
   /** The list is closed, and discards what it holds. */
   close(): void {
     this.selected = null;
+    this.lacks = "";
     this.query.clear();
     this.browsing.close();
     this.shows();
@@ -117,7 +134,7 @@ export class LargeList {
       ? `Search is limited to ${LIMIT} bytes`
       : none
         ? "No session matches"
-        : "";
+        : this.lacks;
     const row = listed.find(({ session }) => session === highlighted);
     element("annotations").hidden = !row;
     element("annotated-name").textContent = row ? (row.name ?? "Unnamed") : "";
@@ -134,7 +151,8 @@ export class LargeList {
       selected,
       highlighted: browsing.highlighted,
       choose: (session) => this.around.choose(session),
-      lines: compact ? lines : columns,
+      // In the wide layout the header says what is wrong.
+      lines: compact ? (row) => lines(row, this.around.wrong(row)) : columns,
       refuge: field,
       more: compact,
     });
@@ -150,6 +168,11 @@ export class LargeList {
       this.browsing.move(by);
       this.shows(true);
       this.field.focus();
+    } else if (deletes(event, event.target === this.field ? this.field : undefined)) {
+      event.preventDefault();
+      if (this.browsing.highlighted !== null) {
+        this.around.remove(this.browsing.highlighted);
+      }
     } else if (event.key === "Enter" && event.target === this.field) {
       event.preventDefault();
       if (this.browsing.highlighted !== null) {

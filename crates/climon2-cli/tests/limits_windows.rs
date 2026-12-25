@@ -138,7 +138,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
             let awaiting = rows.iter().filter(|row| row.contains("Awaiting resources"));
             let started = rows
                 .iter()
-                .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
+                .filter(|row| row.ends_with("Running") || row.ends_with("Idle"));
             rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
         };
         if monitor.wait_for_screen(admitted_two).is_err() {
@@ -204,7 +204,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
         monitor.send("through the flood").unwrap();
         received_by(&relay, "Beta", "through the flood");
         watched(&relay, "Gamma");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(
             &mut monitor,
             &[
@@ -259,7 +259,7 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
             let rows = rows(screen).unwrap_or_default();
             let (awaiting, started): (Vec<_>, Vec<_>) = rows
                 .into_iter()
-                .partition(|row| row.starts_with("Awaiting resources"));
+                .partition(|row| row.ends_with("Awaiting resources"));
             match (&awaiting[..], &started[..]) {
                 ([_], [started]) => Some(started.clone()),
                 _ => None,
@@ -303,27 +303,47 @@ fn still_relay(folder: &std::path::Path) -> Option<(RelayHome, Option<StillClock
 }
 
 /// The readings, past the relay clock's origin, the relay last said it
-/// kept the stream of `flood` at and that its events have waited since,
-/// in its `log`.
-fn last_kept(log: &str, flood: &str) -> Option<(u64, u64)> {
+/// kept the stream of `flood` at and that its events have waited since, in
+/// its `log`: of the waits that last with a stand-in that reads what comes
+/// and grants no credit, which are those for credit, or, if it `stalls`,
+/// of any.
+fn last_kept(log: &str, flood: &str, stalls: bool) -> Option<(u64, u64)> {
     let named = format!(" session={flood} ");
     let line = log.lines().rfind(|line| {
-        line.contains("test hook: session stream kept at ") && line.contains(&named)
+        line.contains("test hook: session stream kept at ")
+            && line.contains(&named)
+            && (stalls || line.contains(" waiting for credit "))
     })?;
     let (_, said) = line.split_once("session stream kept at ")?;
-    let (at, said) = said.split_once(" ms, waiting since ")?;
+    let (at, said) = said.split_once(" ms, waiting for ")?;
+    let (_, said) = said.split_once(" since ")?;
     let (since, _) = said.split_once(" ms")?;
     Some((at.parse().unwrap(), since.parse().unwrap()))
 }
 
+/// How long the stream is to have waited next, once the relay kept it
+/// `waited` milliseconds into its wait: twice as long, up to the
+/// millisecond before [`BEHIND_MS`], and from there that millisecond. A
+/// wait that ends early, as bytes or credit already on their way arrive,
+/// so moves the clock little.
+fn next_wait(waited: u64) -> u64 {
+    match waited {
+        0 => 1,
+        waited if waited < BEHIND_MS - 1 => (2 * waited).min(BEHIND_MS - 1),
+        _ => BEHIND_MS,
+    }
+}
+
 /// LIM-11 on the relay's still `clock`: once the events of the stream of
-/// `flood` wait, from some reading on, the clock moves to the millisecond
-/// before they have waited [`BEHIND_MS`], where the relay keeps the
-/// stream, then to that millisecond, where it falls behind. A wait the
-/// relay began afresh is followed to its own end. However slow the
+/// `flood` wait, from some reading on, in a wait that lasts with a stand-in
+/// that `stalls` or does not, the clock moves by steps ([`next_wait`]) to
+/// the millisecond before they have waited [`BEHIND_MS`], where the relay
+/// keeps the stream, then to that millisecond, where it falls behind. The
+/// clock stands during any other wait: moved on for each wait for room of a flood on its way, it
+/// would run out the link's 15 seconds of silence (#2180). However slow the
 /// machine, the stream falls behind at that millisecond of waiting, not
 /// before and not later.
-fn falls_behind(relay: &RelayHome, clock: &StillClock, flood: &str) {
+fn falls_behind(relay: &RelayHome, clock: &StillClock, flood: &str, stalls: bool) {
     let fell = format!("session stream fell behind session={flood} ");
     let mut set = 0;
     give_up::wait_for("the stream to fall behind", || {
@@ -331,9 +351,8 @@ fn falls_behind(relay: &RelayHome, clock: &StillClock, flood: &str) {
         if log.contains(&fell) {
             return Some(());
         }
-        let (at, since) = last_kept(&log, flood)?;
-        let short = since + BEHIND_MS - 1;
-        let next = [short, short + 1][usize::from(at == short)];
+        let (at, since) = last_kept(&log, flood, stalls)?;
+        let next = since + next_wait(at - since);
         if next != set {
             clock.set(next);
             set = next;
@@ -341,7 +360,7 @@ fn falls_behind(relay: &RelayHome, clock: &StillClock, flood: &str) {
         None
     });
     let log = logged(&relay.home, "relay-");
-    let (at, since) = last_kept(&log, flood).unwrap();
+    let (at, since) = last_kept(&log, flood, stalls).unwrap();
     assert_eq!(
         at,
         since + BEHIND_MS - 1,
@@ -367,10 +386,11 @@ fn stand_in(
         logs.map(|log| std::fs::read_to_string(log.unwrap().path()).unwrap_or_default())
             .any(|log| log.contains(&fell))
     };
+    let stalls = reading.stalls;
     let reading = (reading, relay.link_clock());
     std::thread::scope(|scope| {
         if let Some(clock) = clock {
-            scope.spawn(|| falls_behind(relay, clock, flood));
+            scope.spawn(move || falls_behind(relay, clock, flood, stalls));
         }
         reader::read(
             relay.listen(),

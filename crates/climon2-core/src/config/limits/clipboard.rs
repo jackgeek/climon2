@@ -14,7 +14,7 @@ const PULL_WRITE_BYTES: u64 = 8;
 /// which holds no larger copy for the session's life; a monitor reads it at
 /// start as the largest copy it pulls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ClipboardLimit(u32);
+pub struct ClipboardLimit(pub(super) u32);
 
 impl ClipboardLimit {
     /// A limit within its setting's range, 1 through 65,536.

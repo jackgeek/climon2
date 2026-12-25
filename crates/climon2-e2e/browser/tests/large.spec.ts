@@ -125,7 +125,7 @@ for (const [size, limit] of [
       await expect(page.locator("#control")).toHaveText("Controlling");
       await expect(page.locator("#error")).toBeEmpty();
       await expect(page.getByRole("button", { name: "Take control" })).toBeHidden();
-      await expect(page.getByText(OLDER)).toBeHidden();
+      await expect(page.getByText(OLDER, { exact: true })).toBeHidden();
       await clocks.advance(FRAME);
       expect((await seen(page)).join("")).toBe("");
       await page.keyboard.type("UNSEEN-KEYS");
@@ -152,7 +152,7 @@ for (const [size, limit] of [
 test("WLIM-06: a picture that came with none of its history says so over its newest output", async ({ page, web, clocks }) => {
   await given(page, web, "newest", true);
   await shows(page, clocks, "newest");
-  const older = page.getByText(OLDER);
+  const older = page.getByText(OLDER, { exact: true });
   await expect(older).toBeVisible();
   await expect(page.getByRole("button", { name: "Live" })).toBeHidden();
   await expect(page.locator("#control")).toHaveText("Controlling");

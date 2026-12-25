@@ -95,7 +95,9 @@ impl Views {
     /// was last asked: each web view takes the name its browser has now.
     pub(super) fn renamed(&mut self, news: &mut News<'_>) {
         if std::mem::take(&mut news.revoking.renamed) {
-            self.named(&news.revoking.paired());
+            let paired = news.revoking.paired();
+            self.named(&paired);
+            news.access.named(&paired);
         }
     }
 }
@@ -213,6 +215,8 @@ mod tests {
     #[test]
     fn wrev_05_a_web_view_renames_a_browser_wherever_it_was_paired() {
         let (mut hall, [phone, laptop, away]) = hall();
+        let all = vec![phone.clone(), laptop.clone(), away.clone()];
+        hall.access = crate::access::Access::knowing(Ok(all), Ok(Vec::new()));
         let mut asking = opens(&mut hall, &laptop, AT);
         let mut here = opens(&mut hall, &phone, AT);
         let there = opens(&mut hall, &away, AT);
@@ -232,6 +236,18 @@ mod tests {
         assert_eq!(renames(&mut hall, (1, 2), &mut here, pocket), done(2));
         assert_eq!(known(&hall), ["Laptop", "Pocket", "Pocket"]);
         assert!(quiet(there.get_ref()));
+        // Whoever is revoked on the serving machine later is said by the
+        // name it has now. A rename itself is no change to who can get in.
+        assert_eq!(hall.access.changes(), []);
+        hall.access.read_again(Ok(vec![laptop]), Ok(Vec::new()));
+        let said: Vec<String> = hall.access.changes().iter().map(|one| one.said()).collect();
+        assert_eq!(
+            said,
+            [
+                format!("revoked \"Pocket\" ({ID_OF_BASE}) at {HERE}, on this machine"),
+                format!("revoked \"Pocket\" ({ID_OF_BASE}) at {THERE}, on this machine"),
+            ]
+        );
     }
 
     /// WREV-05: a rename is refused with `invalid` and its reason when
@@ -281,6 +297,7 @@ mod tests {
                 socket: crate::socket::Socket::after(Vec::new()),
                 browser: paired.clone(),
                 since: signed,
+                challenge: 0,
             };
             let now = Now {
                 monotonic: admitted,

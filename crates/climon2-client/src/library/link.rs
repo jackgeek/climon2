@@ -241,6 +241,8 @@ fn retryable(error: &io::Error) -> bool {
 /// returned: the end of the stream is closure between frames and truncation
 /// inside one. A reset is such an end: the daemon closed with bytes the
 /// library sent still unread, and everything it sent was read first (#292).
+/// Windows alone discards what was not read yet, so a daemon there closes
+/// only after the library did, as its session ends (#2224).
 fn arrived(read: io::Result<usize>, start: usize) -> Result<Option<usize>, Fault> {
     match pending(read) {
         Ok(Some(0)) => Err(ended(start)),

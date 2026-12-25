@@ -162,6 +162,21 @@ mod tests {
         assert_eq!(views.toasts(), [COPY; 2]);
     }
 
+    /// WLINK-02 (Library): a link toast that one view's consumer asks for is
+    /// a toast in every view, with its relay beside the label of the state.
+    #[test]
+    fn a_link_toast_is_a_toast_in_every_view() {
+        let mut views = two(Returning::Retake);
+        views.viewing();
+        let lost = crate::SessionState::LinkLost;
+        views.toasting(1, Toasting::Link("laptop".to_owned(), lost), 0);
+        views.at(0);
+        assert_eq!(views.toasts(), [Some(Kind::Link(lost)); 2]);
+        let (_, toast) = views.monitor.toast_for(views.holders[0]).unwrap();
+        let said = (toast.machine.as_deref(), toast.label.as_str());
+        assert_eq!(said, (Some("laptop"), "Link lost"));
+    }
+
     /// WTOAST-01 (Library): a dismissal in one view removes the toast in
     /// both, and asks nothing of any session.
     #[test]
@@ -223,21 +238,28 @@ mod tests {
         assert_eq!(viewed(&views)[1], Some(beta));
     }
 
-    /// Enter in a view dismisses only what covers its own session there.
+    /// Enter in a view dismisses what covers its own session there and, in
+    /// every view, a toast about the session it goes to, which that view
+    /// may not be shown (#1137). It leaves any other.
     #[test]
-    fn enter_leaves_a_toast_that_covers_nothing_there() {
+    fn enter_dismisses_the_toast_of_its_session_and_leaves_another_that_covers_nothing() {
         let mut views = two(Returning::Retake);
         let [alpha, beta] = views.viewing();
-        views.views.views[0].covers.set(true);
         views.needs_attention(&beta, 1);
         views.at(0);
-        assert_eq!(views.toasts(), [ATTENTION, None]);
-        views.act(1, Action::Choose(Choice::Select(beta)));
+        assert_eq!(views.toasts(), [ATTENTION, None], "its holder views it");
+        views.act(0, Action::Choose(Choice::Select(alpha.clone())));
         views.at(0);
-        assert_eq!(views.toasts(), [ATTENTION, None]);
-        views.act(0, Action::Choose(Choice::Select(alpha)));
+        assert_eq!(views.toasts(), [ATTENTION, None], "about another");
+        views.act(1, Action::Choose(Choice::Select(beta.clone())));
         views.at(0);
         assert_eq!(views.toasts(), [None; 2]);
+        views.needs_attention(&beta, 2);
+        views.at(0);
+        views.views.views[0].covers.set(true);
+        views.act(0, Action::Choose(Choice::Select(alpha)));
+        views.at(0);
+        assert_eq!(views.toasts(), [None; 2], "in the way");
     }
 
     /// WTOAST-03 (Library): an announcement interrupts in the views it
@@ -296,5 +318,73 @@ mod tests {
         assert!(views.monitor.toast_for(late).is_none());
         views.monitor.part(views.holders[1]);
         assert!(views.monitor.toasts().shown().is_none());
+    }
+
+    /// WTOAST-02 (Library): a view that is gone for a while is shown no
+    /// toast raised before it is there again, also as the holder it was:
+    /// neither the one that showed as it went, which goes on in the other
+    /// view, nor one that waited or was raised meanwhile.
+    #[test]
+    fn a_view_that_lapsed_is_shown_nothing_from_before_its_return() {
+        let mut views = two(Returning::Retake);
+        let [alpha, beta] = views.viewing();
+        let away = views.holders[0];
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+        views.monitor.lapse(away);
+        assert_eq!(views.toasts(), [None, ATTENTION]);
+        views.views.views[1].presence.set(Presence::Glanced);
+        views.needs_attention(&beta, 1);
+        views.monitor.rejoin(away, Returning::Retake);
+        assert_eq!(views.monitor.selected_for(away), Some(&alpha));
+        views.at(0);
+        assert_eq!(views.toasts(), [None, ATTENTION], "still the first");
+        views.toasting(1, Toasting::Dismiss, 0);
+        views.at(1);
+        assert_eq!(views.toasts(), [None, ATTENTION], "and then the second");
+        views.needs_attention(&alpha, 2);
+        views.toasting(1, Toasting::Dismiss, 1);
+        views.at(2);
+        assert_eq!(views.toasts(), [ATTENTION; 2], "raised since it is back");
+    }
+
+    /// WTOAST-01 (Library): a view whose session another view takes is
+    /// still there, and is shown every toast as before.
+    #[test]
+    fn a_view_whose_session_was_taken_is_shown_toasts_as_before() {
+        let mut views = two(Returning::Retake);
+        let [alpha, beta] = views.viewing();
+        views.monitor.act_for(
+            views.holders[1],
+            Action::Choose(Choice::Select(alpha.clone())),
+            now(),
+            &views.views,
+        );
+        assert_eq!(views.monitor.selected_for(views.holders[0]), Some(&alpha));
+        views.needs_attention(&beta, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+    }
+
+    /// WTOAST-02 (Library): a monitor that selects nothing by itself shows
+    /// its user nothing by itself either: nothing waits for the holder it
+    /// starts with.
+    #[test]
+    fn a_monitor_that_selects_nothing_has_no_view_of_its_own_to_toast_in() {
+        let mut views = two(Returning::Retake);
+        views.monitor.rejoin(HolderId::SOLE, Returning::Retake);
+        views.monitor.selects_nothing();
+        let [alpha, beta] = views.viewing();
+        for holder in views.holders {
+            views.monitor.part(holder);
+        }
+        views.needs_attention(&alpha, 1);
+        views.needs_attention(&beta, 1);
+        views.at(0);
+        assert_eq!(views.monitor.holders(), [HolderId::SOLE]);
+        assert_eq!(views.monitor.toasts().shown(), None);
+        assert_eq!(views.monitor.toasts().waiting().count(), 0);
     }
 }

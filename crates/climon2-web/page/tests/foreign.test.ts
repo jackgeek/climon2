@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Registration, forget, own, removed } from "../src/foreign";
+import { type Registration, forget, own, removed, withdrawn } from "../src/foreign";
 
 const ADDRESS = "http://localhost:7280";
 
@@ -453,4 +453,48 @@ test("a tab that allows no session storage stops under a worker, and starts unde
   expect([...held]).toEqual([]);
   // Forgetting where there is no storage does nothing.
   forget(refused);
+});
+
+test("WSIGN-13: the notification worker is unregistered, and no other registration is touched", async () => {
+  const did: Did = [];
+  const registrations = [
+    registration(`${ADDRESS}/`, [null, null, `${ADDRESS}/left.js`], did),
+    registration(`${ADDRESS}/notify/`, OWN(), did),
+    registration(`${ADDRESS}/notify/`, [null, null, `${ADDRESS}/notify/other.js`], did),
+  ];
+  await withdrawn(ADDRESS, { controller: null, getRegistrations: async () => registrations });
+  expect(did).toEqual([`unregister ${ADDRESS}/notify/`]);
+});
+
+test("WSIGN-13: unregistering is over when the browser has answered, whatever it answered", async () => {
+  // It says that it removed none, and it refuses.
+  for (const answer of [async () => false, () => Promise.reject(new Error("refused"))]) {
+    const did: Did = [];
+    const one = registration(`${ADDRESS}/notify/`, OWN(), did, answer);
+    const two = registration(`${ADDRESS}/notify/`, OWN(), did);
+    await withdrawn(ADDRESS, { controller: null, getRegistrations: async () => [one, two] });
+    expect(did).toEqual([`unregister ${ADDRESS}/notify/`, `unregister ${ADDRESS}/notify/`]);
+  }
+  // It waits for the browser's answer.
+  let answered = () => {};
+  const slow = registration(`${ADDRESS}/notify/`, OWN(), [], () => new Promise((resolve) => {
+    answered = () => resolve(true);
+  }));
+  let done = false;
+  const over = withdrawn(ADDRESS, { controller: null, getRegistrations: async () => [slow] }).then(() => {
+    done = true;
+  });
+  await new Promise((resolve) => queueMicrotask(() => queueMicrotask(() => resolve(undefined))));
+  expect(done).toBe(false);
+  answered();
+  await over;
+  expect(done).toBe(true);
+});
+
+test("WSIGN-13: a browser with no workers, or one that does not list them, has none to unregister", async () => {
+  await withdrawn(ADDRESS, undefined);
+  await withdrawn(ADDRESS, {
+    controller: null,
+    getRegistrations: () => Promise.reject(new Error("not listed")),
+  });
 });

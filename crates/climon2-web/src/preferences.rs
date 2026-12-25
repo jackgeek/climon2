@@ -230,7 +230,7 @@ pub(crate) mod tests {
                 "sessions.large", "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up",
                 "Right", "PageUp", "PageDown", "Home", "End", "Delete", "prefix",
                 "web.compose", "web.copy", "web.font_smaller", "web.font_larger",
-                "web.settings",
+                "web.full_screen", "web.settings",
             ],
             "bell": false,
             "first_run_hint_shown": false,

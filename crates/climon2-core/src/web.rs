@@ -1,21 +1,28 @@
 //! What `c2 web` is told (spec #1300; resolution #1142, items 1 and 6):
 //! nothing but flags, which runs the web monitor, or a verb: `pair` for the
-//! web monitor already running, and `list`, `edit` and `revoke` for the
-//! home's paired browsers and passkeys whether one runs or not. Pure data:
+//! web monitor already running, `status` for whether one runs, and `list`,
+//! `edit` and `revoke` for the home's paired browsers and passkeys whether
+//! one runs or not. Pure data:
 //! nothing here opens a socket or reads a file.
 use crate::{
     cli::{
         Syntax, UsageError,
-        flags::{BROWSER_NAME, JSON, PAIR_ADDRESS, PORT, REVOKE_ALL, TRANSPORT, WEB_ADDRESS},
+        flags::{
+            BROWSER_NAME, NOTIFICATIONS, PAIR_ADDRESS, PORT, REVOKE_ALL, TRANSPORT, WEB_ADDRESS,
+            WEB_JSON,
+        },
     },
     config::web::{self, Origin, Transport, WebConfig, WebSettings},
 };
 use std::ffi::{OsStr, OsString};
 
 const PAIR: &str = "pair";
+const STATUS: &str = "status";
 const LIST: &str = "list";
 const EDIT: &str = "edit";
 const REVOKE: &str = "revoke";
+/// The one value of `edit`'s `--notifications`.
+const OFF: &str = "off";
 
 /// The verbs of `c2 web` for the list of the home's paired browsers.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,27 +31,51 @@ pub enum Browsers {
     /// passkeys (resolution #1142, items 5, 11 and 13), as a table, or as
     /// one line of JSON when `json` is set.
     List { json: bool },
-    /// `c2 web edit -n <name> <browser>`: give the paired browser that
-    /// `browser` names, by its name or its browser ID, the new name
-    /// `name`, each as the user typed it (resolution #1142, items 2, 3
-    /// and 5). Turning a browser's notifications off comes with
-    /// [#1423](https://github.com/jackgeek/climon2/issues/1423).
-    Edit { browser: String, name: String },
+    /// `c2 web edit [-n <name>] [--notifications off] <browser>`: give
+    /// the paired browser that `browser` names, by its name or its browser
+    /// ID, the new name `name`, turn its notifications off when
+    /// `notifications_off`, or both, each as the user typed it (resolution
+    /// #1142, items 2, 3 and 5). At least one of the two is asked for.
+    /// Nothing here turns notifications on: only the browser itself does
+    /// that.
+    Edit {
+        browser: String,
+        name: Option<String>,
+        notifications_off: bool,
+    },
+    /// `c2 web revoke`: revoke one paired browser or passkey, or
+    /// everything. Nothing is asked first.
+    Revoke(Revoked),
 }
 
 impl Browsers {
     /// These arguments as [`WebArgs::parse`] reads them back.
     fn arguments(&self) -> Vec<OsString> {
         match self {
-            Self::List { json } => {
-                let json = json.then_some(JSON.long);
-                [LIST].into_iter().chain(json).map(OsString::from).collect()
+            Self::List { json } => reporting(LIST, *json),
+            Self::Edit {
+                browser,
+                name,
+                notifications_off,
+            } => {
+                let name = name.iter().flat_map(|name| [BROWSER_NAME.long, name]);
+                let off = [NOTIFICATIONS.long, OFF];
+                let off = off.into_iter().filter(|_| *notifications_off);
+                let words = [EDIT].into_iter().chain(name).chain(off);
+                words
+                    .chain([browser.as_str()])
+                    .map(OsString::from)
+                    .collect()
             }
-            Self::Edit { browser, name } => [EDIT, BROWSER_NAME.long, name, browser]
-                .map(OsString::from)
-                .to_vec(),
+            Self::Revoke(revoked) => [REVOKE, revoked.argument()].map(OsString::from).to_vec(),
         }
     }
+}
+
+/// `verb`, which reports something, with `--json` when `json` is set.
+fn reporting(verb: &str, json: bool) -> Vec<OsString> {
+    let json = json.then_some(WEB_JSON.long);
+    [verb].into_iter().chain(json).map(OsString::from).collect()
 }
 
 /// `pair`, for the public address `address` when one is named, as
@@ -58,7 +89,7 @@ fn pair_arguments(address: Option<&Origin>) -> Vec<OsString> {
 }
 
 /// The arguments of `c2 web`, and of the web monitor's executable the CLI
-/// hands them to. The other verbs arrive with their own tickets.
+/// hands them to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WebArgs {
     /// `c2 web` and its flags: the web monitor itself.
@@ -68,12 +99,14 @@ pub enum WebArgs {
     /// named, when one is. Whether the web monitor serves that address is
     /// for the command to find out.
     Pair(Option<Origin>),
-    /// `c2 web list` and `c2 web edit`: the list of the home's paired
-    /// browsers, shown or changed.
+    /// `c2 web status [-j]`: say whether the web monitor runs, where, and
+    /// how many web views and paired browsers it has (resolution #1142,
+    /// items 7, 11 and 13), as text, or as one line of JSON when `json`
+    /// is set.
+    Status { json: bool },
+    /// `c2 web list`, `c2 web edit` and `c2 web revoke`: the list of the
+    /// home's paired browsers, shown or changed.
     Browsers(Browsers),
-    /// `c2 web revoke`: revoke one paired browser or passkey, or
-    /// everything. Nothing is asked first.
-    Revoke(Revoked),
 }
 
 /// What `c2 web revoke` revokes.
@@ -207,7 +240,7 @@ fn once<T>(place: &mut Option<T>, value: Option<T>) -> Option<()> {
 }
 
 /// How each verb is written, in usage order.
-static VERBS: [Syntax; 4] = [
+static VERBS: [Syntax; 5] = [
     Syntax {
         name: PAIR,
         shortcut: "p",
@@ -216,18 +249,25 @@ static VERBS: [Syntax; 4] = [
         flags: &[PAIR_ADDRESS],
     },
     Syntax {
+        name: STATUS,
+        shortcut: "s",
+        operands: "",
+        summary: "Say whether the web monitor runs, where, and how full it is",
+        flags: &[WEB_JSON],
+    },
+    Syntax {
         name: LIST,
         shortcut: "l",
         operands: "",
         summary: "List the paired browsers, then the passkeys",
-        flags: &[JSON],
+        flags: &[WEB_JSON],
     },
     Syntax {
         name: EDIT,
         shortcut: "e",
         operands: "<browser>",
-        summary: "Rename a paired browser, named by its name or browser ID",
-        flags: &[BROWSER_NAME],
+        summary: "Rename a paired browser, named by its name or browser ID, or turn its notifications off",
+        flags: &[BROWSER_NAME, NOTIFICATIONS],
     },
     Syntax {
         name: REVOKE,
@@ -270,55 +310,98 @@ fn pair(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     }
 }
 
-/// What follows the verb `list`: nothing, or `--json`. Anything else is a
-/// usage error.
+/// What follows the verb `status`: nothing, or `--json`.
+fn status(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    json(rest).map(|json| WebArgs::Status { json })
+}
+
+/// What follows the verb `list`: nothing, or `--json`.
 fn list(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    json(rest).map(|json| WebArgs::Browsers(Browsers::List { json }))
+}
+
+/// Whether `rest` is `--json`: it may be nothing, too. Anything else is a
+/// usage error.
+fn json(rest: &[OsString]) -> Result<bool, UsageError> {
     match rest {
-        [] => Ok(WebArgs::Browsers(Browsers::List { json: false })),
-        [flag] if flag == JSON.long => Ok(WebArgs::Browsers(Browsers::List { json: true })),
+        [] => Ok(false),
+        [flag] if flag == WEB_JSON.long => Ok(true),
         _ => Err(UsageError),
     }
 }
 
-/// What follows the verb `edit`: `--name` with the new name, and the one
-/// browser, in either order. Anything else is a usage error: `edit`
-/// changes nothing without its option.
+/// What follows the verb `edit`, as it was found so far.
+#[derive(Default)]
+struct Edited<'a> {
+    name: Option<&'a OsString>,
+    notifications: Option<&'a OsString>,
+    named: Option<&'a OsString>,
+}
+
+/// What follows the verb `edit`: `--name` with the new name,
+/// `--notifications off`, or both, and the one browser, in any order.
+/// Anything else is a usage error: `edit` changes nothing without an
+/// option, takes each once, and never turns notifications on.
 fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
-    let (name, named) = match rest {
-        [flag, name, named] | [named, flag, name] if flag == BROWSER_NAME.long => (name, named),
-        _ => return Err(UsageError),
+    let mut edited = Edited::default();
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        let (place, value) = if word == BROWSER_NAME.long {
+            (&mut edited.name, words.next())
+        } else if word == NOTIFICATIONS.long {
+            (&mut edited.notifications, words.next())
+        } else {
+            (&mut edited.named, Some(word))
+        };
+        if place.is_some() || value.is_none() {
+            return Err(UsageError);
+        }
+        *place = value;
+    }
+    let name = edited.name.map(|name| name.to_str().ok_or(UsageError));
+    let name = name.transpose()?.map(str::to_owned);
+    let notifications_off = match edited.notifications {
+        None => false,
+        Some(off) if off == OFF => true,
+        Some(_) => return Err(UsageError),
     };
-    let name = name.to_str().ok_or(UsageError)?.to_owned();
-    let browser = browser(named).ok_or(UsageError)?;
-    Ok(WebArgs::Browsers(Browsers::Edit { browser, name }))
+    if name.is_none() && !notifications_off {
+        return Err(UsageError);
+    }
+    let browser = edited.named.and_then(browser).ok_or(UsageError)?;
+    Ok(WebArgs::Browsers(Browsers::Edit {
+        browser,
+        name,
+        notifications_off,
+    }))
 }
 
 /// What follows the verb `revoke`: the one browser or passkey, or `--all`
 /// and nothing beside it. Anything else is a usage error.
 fn revoke(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     match rest {
-        [flag] if flag == REVOKE_ALL.long => Ok(WebArgs::Revoke(Revoked::All)),
+        [flag] if flag == REVOKE_ALL.long => Ok(WebArgs::Browsers(Browsers::Revoke(Revoked::All))),
         [named] => {
             let named = browser(named).ok_or(UsageError)?;
-            Ok(WebArgs::Revoke(Revoked::One(named)))
+            Ok(WebArgs::Browsers(Browsers::Revoke(Revoked::One(named))))
         }
         _ => Err(UsageError),
     }
 }
 
 /// What reads the words after each verb of [`VERBS`], in that order.
-const READERS: [Reader; 4] = [pair, list, edit, revoke];
+const READERS: [Reader; 5] = [pair, status, list, edit, revoke];
 
 /// What reads the arguments after a verb.
 type Reader = fn(&[OsString]) -> Result<WebArgs, UsageError>;
 
 impl WebArgs {
     /// A verb, by its name or its shortcut, with what it takes after it:
-    /// `pair` with the address it may name, `list` with `--json` or
-    /// nothing, `edit` with a new name and the one browser, and `revoke`
-    /// with the one browser or passkey, or with `--all`. Without a verb, the flags of the
-    /// web monitor itself, which may be none. Anything else is a usage
-    /// error.
+    /// `pair` with the address it may name, `status` and `list` with
+    /// `--json` or nothing, `edit` with a new name and the one browser, and
+    /// `revoke` with the one browser or passkey, or with `--all`. Without a
+    /// verb, the flags of the web monitor itself, which may be none.
+    /// Anything else is a usage error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
         let verb = arguments.split_first().and_then(|(word, rest)| {
@@ -334,8 +417,8 @@ impl WebArgs {
         match self {
             Self::Run(replaced) => replaced.arguments(),
             Self::Pair(address) => pair_arguments(address.as_ref()),
+            Self::Status { json } => reporting(STATUS, *json),
             Self::Browsers(browsers) => browsers.arguments(),
-            Self::Revoke(revoked) => [REVOKE, revoked.argument()].map(OsString::from).to_vec(),
         }
     }
 }

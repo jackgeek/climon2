@@ -8,6 +8,7 @@
 //
 // A row that is drawn already is changed in place, so that a click or the
 // keyboard focus on it outlives the news about it.
+import { heir } from "./browsing";
 import { circle, edge, pill } from "./colours";
 import type { Row } from "./messages";
 import { type Cell, full } from "./rows";
@@ -24,6 +25,8 @@ export type Choice = {
   lines(row: Row): Cell[][];
   /** What gets the keyboard when the row that has it is gone. */
   refuge: HTMLElement;
+  /** The sessions that the user deleted and that are gone. The row at the place of one gets the keyboard, if that had it. */
+  deleted?: ReadonlySet<string>;
   /** Whether each new row has the button `⋯` beside it. */
   more?: boolean;
 };
@@ -63,12 +66,8 @@ function made(host: HTMLElement, session: string, lines: Cell[][], choice: Choic
   const cells: HTMLElement[] = [];
   const drawn = lines.map((line) => {
     const part = element("span");
-    const texts = line.map(({ kind }) => {
-      // Each text keeps its writing direction to itself.
-      const cell = element("bdi");
-      cell.setAttribute("class", kind);
-      return cell;
-    });
+    // Each text keeps its writing direction to itself.
+    const texts = line.map(() => element("bdi"));
     cells.push(...texts);
     part.append(...spaced(texts));
     return part;
@@ -81,23 +80,30 @@ function made(host: HTMLElement, session: string, lines: Cell[][], choice: Choic
   return { item, button, cells };
 }
 
-/** Gives the cells of a drawn row the texts of `lines`, and the status its colours. */
+/** Gives the text `pilled` the colours of the status `state`, wherever it is a pill. */
+export function painted(pilled: HTMLElement, state: string): void {
+  const { ink, ground } = pill(state);
+  pilled.style.setProperty("color", ink);
+  pilled.style.setProperty("background", ground);
+}
+
+/** Gives the cells of a drawn row the texts of `lines` and what each is, and the status its colours. */
 function filled(cells: HTMLElement[], lines: Cell[][], row: Row): void {
   for (const [at, { kind, text }] of lines.flat().entries()) {
+    cells[at].setAttribute("class", kind);
     cells[at].textContent = text;
     if (kind === "status") {
-      const { ink, ground } = pill(row.state);
-      cells[at].style.setProperty("color", ink);
-      cells[at].style.setProperty("background", ground);
+      painted(cells[at], row.state);
     }
   }
 }
 
-/** Gives a button the colours of `row`, and what it says and shows where it is drawn as a circle. */
-function circled(button: HTMLElement, row: Row): void {
+/** Gives a button the colours of `row`, and what it says, with `lines` on it, and shows where it is drawn as a circle. */
+function circled(button: HTMLElement, lines: Cell[][], row: Row): void {
+  const wrong = lines.flat().filter(({ kind }) => kind === "error").map(({ text }) => text);
   // On a line of its own each text keeps its writing direction to itself,
   // and the machine is told apart from what a session says.
-  const said = [full(row), row.status, ...(row.machine === null ? [] : [row.machine])].join("\n");
+  const said = [full(row), row.status, ...(row.machine === null ? [] : [row.machine]), ...wrong].join("\n");
   const { fill, letter } = circle(row.colour);
   button.setAttribute("title", said);
   button.setAttribute("aria-label", said);
@@ -120,25 +126,36 @@ export function optionId(session: string): string {
   return `row-${session}`;
 }
 
+/** Draws `row` in the list `host`, in the row `before` if it was drawn already. */
+function shown(host: HTMLElement, before: Drawn | undefined, row: Row, choice: Choice): Drawn {
+  const { session } = row;
+  const { selected, highlighted } = choice;
+  const texts = choice.lines(row);
+  const drawn = before ?? made(host, session, texts, choice);
+  filled(drawn.cells, texts, row);
+  circled(drawn.button, texts, row);
+  drawn.button.setAttribute("aria-current", `${session === selected}`);
+  if (highlighted !== undefined) {
+    option(drawn, session, highlighted);
+  }
+  return drawn;
+}
+
 /** Makes the list `host` show `rows` and nothing else. */
 export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
-  const { selected, highlighted, lines, refuge } = choice;
-  const before = lists.get(host);
-  const drawn = new Map<string, Drawn>();
-  for (const row of rows) {
-    const { session } = row;
-    const texts = lines(row);
-    const shown = before?.get(session) ?? made(host, session, texts, choice);
-    filled(shown.cells, texts, row);
-    circled(shown.button, row);
-    shown.button.setAttribute("aria-current", `${session === selected}`);
-    if (highlighted !== undefined) {
-      option(shown, session, highlighted);
-    }
-    drawn.set(session, shown);
-  }
+  const before = lists.get(host) ?? new Map<string, Drawn>();
+  const left = held(host, before, choice.deleted);
+  const drawn = new Map(rows.map((row) => [row.session, shown(host, before.get(row.session), row, choice)]));
   lists.set(host, drawn);
-  placed(host, [...drawn.values()].map(({ item }) => item), refuge);
+  placed(host, [...drawn.values()].map(({ item }) => item), choice.refuge);
+  if (left !== undefined) {
+    enter(host, heir([...before.keys()], [...drawn.keys()], left));
+  }
+}
+
+/** Of the sessions `deleted` the one whose row in the list `host` has the keyboard, if one is `drawn` and has it. */
+function held(host: HTMLElement, drawn: Map<string, Drawn>, deleted?: Iterable<string>): string | undefined {
+  return deleted && [...deleted].find((session) => drawn.get(session)?.button === host.ownerDocument.activeElement);
 }
 
 /** Gives the keyboard to the row of `session` in the list `host`, if it has one. */
