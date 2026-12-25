@@ -55,6 +55,8 @@ pub(super) struct Interface {
     /// The clock the interface paints, animates and acts by: the
     /// system's, which a test replaces with one it moves.
     clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    /// The clock the shutdown's deadline runs on, as the library has it.
+    leaves: std::sync::Arc<dyn library::Clock + Send + Sync>,
     /// When the host read being routed arrived, on that clock: the time of
     /// every mouse press in it, so the count of a double click that arrives
     /// whole never depends on how long the monitor took over it (#1506).
@@ -174,6 +176,7 @@ impl Interface {
             dispatch,
             filter,
             tips,
+            leaves,
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
@@ -214,7 +217,7 @@ impl Interface {
             link_clock: link_clock(),
             look_clock: std::sync::Arc::new(System),
             schedule_clock: schedule_clock(),
-            shutdown_clock: std::sync::Arc::new(library::Shutdown),
+            shutdown_clock: leaves.clone(),
             toasts: timings,
         })?;
         let clock = interface_clock();
@@ -242,6 +245,7 @@ impl Interface {
             asked,
             read: clock.now(),
             clock,
+            leaves,
             said: None,
             flash: dropped::Flash::new(beat),
             watch: links::Watch::default(),
@@ -290,7 +294,7 @@ impl Interface {
     fn shut_down(&mut self, host: &mut Host, hosting: bool) -> io::Result<()> {
         self.monitor.shut_down();
         let mut hosted = Ok(());
-        while let Some(waiting) = self.monitor.waiting(library::shutdown_now()) {
+        while let Some(waiting) = self.monitor.waiting(self.leaves.now()) {
             hosted = hosted.and_then(|()| self.exiting(host, hosting, waiting));
             self.monitor.waited();
         }
@@ -822,7 +826,9 @@ mod tests {
     }
 
     /// [`started_on`], sharing the tip that `tips` leads to: every other
-    /// test's interface starts as with `tui.show_tips` off.
+    /// test's interface starts as with `tui.show_tips` off. Its shutdown's
+    /// deadline is on a clock that stands still, so no time the machine
+    /// takes over it makes it unconfirmed (#2240).
     pub(super) fn started_tipping(
         directory: &std::path::Path,
         config: &[u8],
@@ -847,6 +853,7 @@ mod tests {
             dispatch,
             filter: "info".to_owned(),
             tips,
+            leaves: std::sync::Arc::new(Still::at(climon2_platform::clock::epoch())),
         };
         super::Interface::start(size, started).unwrap()
     }
@@ -941,13 +948,14 @@ mod tests {
 
     impl Drop for Stopping {
         /// Shuts the monitor down and waits for it; the runtime directory
-        /// is kept when it did not stop cleanly.
+        /// is kept when it did not stop cleanly. One that hangs is given up
+        /// on, with what it waited for.
         fn drop(&mut self) {
             let monitor = &mut self.0.monitor;
             let used = monitor.runtime().to_owned();
             monitor.shut_down();
-            crate::give_up::wait_for("the monitor's shutdown", || {
-                if monitor.waiting(climon2_monitor::shutdown_now()).is_none() {
+            let ended = crate::give_up::poll_for(|| {
+                if monitor.waiting(self.0.leaves.now()).is_none() {
                     return Some(());
                 }
                 monitor.waited();
@@ -958,6 +966,7 @@ mod tests {
             self.1.kept = !stopped;
             if !std::thread::panicking() {
                 let runtime = self.1.path.display();
+                assert!(ended.is_some(), "gave up on a shutdown: {verdict:?}");
                 assert!(stopped, "{verdict:?}; {runtime} is left");
                 // The directory removed is the one the monitor itself
                 // used, so a monitor that moves its own cannot pass while
