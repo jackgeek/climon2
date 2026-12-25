@@ -1,4 +1,4 @@
-// Passkeys in a browser (#1363): WSIGN-10 at the Page layer, and the
+// Passkeys in a browser (#1363, #1400): WSIGN-10 at the Page layer, and the
 // passkeys' part of WREV-05. A paired browser adds a passkey from Settings,
 // sees it listed and removes it there, and a browser whose key is gone
 // pairs again with it from the pairing page. Each expectation is written
@@ -111,6 +111,9 @@ test("WSIGN-10 a paired browser adds a passkey with Chromium's simulated device,
   expect(id).toMatch(ID);
   expect(added).toMatch(/^Added \d{4}-\d\d-\d\d \d\d:\d\d$/);
   expect(await device.holds()).toBe(1);
+  // It is announced, in this web view too.
+  await expect(page.locator("#toast")).toHaveAttribute("data-kind", "announcement");
+  await expect(page.locator("#toast-rest")).toContainText(`Passkey added: "Phone's key" (${id}) for ${origin}, in "${SUGGESTED.chromium}" (`);
 
   // The web monitor stores the public part alone, for the address the browser was paired at.
   const [kept, ...others] = await web.passkeys();
@@ -215,6 +218,13 @@ test("WSIGN-10 the page asks a device for a passkey of its own address with its 
   await expect(page.locator("#passkeys-summary")).toHaveText("1 passkey");
   const [[name, id]] = await listed(page);
   expect([name, id]).toEqual(["Phone", expect.stringMatching(ID)]);
+  // It is announced in the web views, this one too: the passkey, the address
+  // it is for and the paired browser that added it.
+  const { origin } = new URL(web.address);
+  const announced = new RegExp(`^Passkey added: "Phone" \\(${id}\\) for ${origin}, in "${SUGGESTED[browserName]}" \\([0-9a-f]{8}\\)$`);
+  await expect(page.locator("#toast")).toHaveAttribute("data-kind", "announcement");
+  await expect(page.locator("#toast-rest")).toHaveText(announced);
+  expect(web.printed()).toContain(`passkey added: "Phone" (${id}) for ${origin}, in "${SUGGESTED[browserName]}" (`);
   // What the page asked the device for.
   expect(device.asked).toEqual([
     {

@@ -1,7 +1,8 @@
-// WTOAST-01 and WTOAST-02 at the Page layer (#1399): what a page does with
-// the toast that its web monitor has it show, and where it puts it. Every
-// expectation is written from those two rows, from resolutions #1137, #1139,
-// #1141 and #241, and from the web view protocol's `toast`.
+// WTOAST-01 and WTOAST-02 at the Page layer (#1399), and what an announcement
+// looks like (WTOAST-03, #1400): what a page does with the toast that its
+// web monitor has it show, and where it puts it. Every expectation is
+// written from those rows, from resolutions #1137, #1139, #1141 and #241, and
+// from the web view protocol's `toast`.
 //
 // In the first test the web monitor, its sessions and both web views are
 // real. The others feed a page what a web monitor would tell it, so that a
@@ -217,6 +218,46 @@ for (const { name, ...size } of LAYOUTS) {
     await expect(page.locator("#delete-panel")).toBeHidden();
     expect(await asked(page, "session_delete")).toEqual([]);
     expect(await asked(page, "session_select")).toHaveLength(1);
+  });
+
+  test(`WTOAST-03: an announcement shows in its own colour in place of the toast that showed, as text alone, and leads to no session: ${name} @all`, async ({ page, web }) => {
+    await stands(page, web, size);
+    await tell(page, [toast(7)]);
+    await expect(words(page)).toHaveText("api • cargo build");
+    await expect(box(page)).toHaveCSS("border-top-color", "rgb(229, 192, 123)");
+    // A name is in quotes, whatever a browser put in it.
+    const text = `Revoked "<b>Pho\\"ne</b>${"n".repeat(50)}" (9ce2277e) at https://web.example.com:8443, in "Laptop" (93f48a3c)`;
+    const about = { kind: "announcement", state: null, session: null, text };
+    await tell(page, [toast(8, about)]);
+    await expect(words(page)).toHaveText(text);
+    await expect(box(page)).toHaveAttribute("data-kind", "announcement");
+    await expect(box(page)).toHaveCSS("border-top-color", "rgb(97, 175, 239)");
+    await expect(box(page).locator("b")).toHaveCount(0);
+    await expect(page.locator("#toast-name")).toBeEmpty();
+    // All of it is on the page, however long it is.
+    const { x, y, width, height } = await place(page);
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x + width).toBeLessThanOrEqual(size.width);
+    expect(y + height).toBeLessThan(size.height / 2);
+    // None of its words is cut: they wrap.
+    const cut = await page.locator("#toast-rest").evaluate((rest) => rest.scrollWidth > rest.clientWidth || rest.scrollHeight > rest.clientHeight);
+    expect(cut).toBe(false);
+    const rest = (await page.locator("#toast-rest").boundingBox()) as { x: number; y: number; width: number; height: number };
+    expect(rest.x).toBeGreaterThanOrEqual(x);
+    expect(rest.x + rest.width).toBeLessThanOrEqual(x + width);
+    expect(rest.y + rest.height).toBeLessThanOrEqual(y + height);
+    expect(await covers(page)).toEqual([]);
+    // It interrupts a screen reader.
+    await expect(page.locator("#toast-alert")).toHaveText(text);
+    expect(await answers(page, "toast_shown")).toEqual([7, 8]);
+    // A tap dismisses it in this web view, and goes nowhere.
+    await page.locator("#toast-go").click();
+    expect(await answers(page, "toast_dismissed")).toEqual([8]);
+    expect(await asked(page, "session_select")).toEqual([]);
+    // The toast it interrupted is back, as the web monitor has it.
+    await tell(page, [toast(9)]);
+    await expect(words(page)).toHaveText("api • cargo build");
+    await expect(box(page)).toHaveCSS("border-top-color", "rgb(229, 192, 123)");
   });
 }
 

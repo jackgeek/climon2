@@ -2656,9 +2656,11 @@ What it promises:
   place of the toast that shows, and that toast comes back afterwards for
   its whole three seconds. Two announcements show one after the other, in
   the order the changes were made.
-- **No web view dismisses it for another.** Dismissed or tapped in one web
-  view, it is gone from that one alone. In each of the others it stays
-  until that web view has shown it for its three seconds.
+- **No web view dismisses it for one that has yet to show it.** When it is
+  dismissed or tapped, or its three seconds are over, it is gone from the
+  web views that have shown it. A web view that has not, because it is
+  hidden or has no clear spot, is shown it afterwards, for three seconds
+  of its own.
 - **A web view that is hidden is shown it when it is seen again**, as long
   as its connection lasts.
 - **A name never passes for the web monitor's own words.** The name of a
@@ -2666,6 +2668,8 @@ What it promises:
   double quotes, where a double quote or a backslash of its own is written
   with a backslash before it and a character that cannot be seen is written
   out. The page sets the announcement as text alone.
+- **It is read whole.** Its words wrap in both layouts, and none is cut,
+  however long a name is.
 - **A tap leads nowhere.** An announcement is about no session.
 
 What it does not promise:
@@ -3912,11 +3916,12 @@ The licences of the packages, the font and the icons are in
 - `crates/climon2-e2e/browser/tests/announced.spec.ts` holds the Page layer
   of WSIGN-09 and, with `toasts.spec.ts` and `passkeys.spec.ts`, of
   WTOAST-03, in the three browsers. With a real web monitor and browsers of
-  their own keys, a browser is paired while two web views of another watch:
-  both show the announcement, with the name its user chose as text and
+  their own keys, a browser is paired while two web views of another are connected:
+  the announcement shows with the name its user chose as text and
   nothing else, the browser ID, the address and the method, in the words
-  the terminal printed; one dismisses it and the other keeps it for its
-  three seconds; and the new browser is shown nothing of it. A browser is
+  the terminal printed; the one that shows it dismisses it, and the other, whose tab was hidden,
+  is shown it once it is seen again; and the new browser is shown nothing
+  of it. A browser is
   revoked in Settings: the web view that stays names both browsers, and the
   revoked one holds the pairing page alone. `passkeys.spec.ts` holds that an
   added passkey is announced (WSIGN-10). In `toasts.spec.ts` a page that a

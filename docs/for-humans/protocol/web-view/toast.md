@@ -114,10 +114,15 @@ one for each of these, in the turn in which it happens:
   of the toast that shows, and is never replaced by an `overflow` toast. The
   toast it interrupted is sent again afterwards, under a new `id`, for a full
   3,000 ms.
-- A [`toast_dismissed`](toast-dismissed.md) from one web view ends an
-  `announcement` for that web view only. Every other web view it is for keeps
-  being sent it until that one has answered [`toast_shown`](toast-shown.md)
-  and the three seconds are over, or has dismissed it, or is gone.
+- An `announcement` is over as any toast is: three seconds after a web view
+  first answered [`toast_shown`](toast-shown.md) for it, or when a web view
+  answers [`toast_dismissed`](toast-dismissed.md). It is then over in the
+  web views that have shown it, and in the one that dismissed it. A web view
+  it is for that has not answered `toast_shown` yet keeps being sent it, and
+  it has three seconds there once that web view shows it. So no web view
+  dismisses it for one that has yet to show it.
+- One `announcement` shows at a time. The next is sent once the one before
+  it is over, or waits only for web views that cannot show it now.
 - A web view that is not `visible` is sent the `announcement` once it can be
   seen again, however much later that is, as long as its connection lasts.
 - Nothing is kept for a web view that connects later, or for one whose

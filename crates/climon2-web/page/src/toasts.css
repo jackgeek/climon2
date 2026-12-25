@@ -72,6 +72,13 @@
   white-space: nowrap;
 }
 
+/* An announcement is read whole: its words wrap, and none is cut. */
+#toast[data-kind="announcement"] bdi {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 #toast :is(bdi, #toast-dot):empty {
   display: none;
 }
