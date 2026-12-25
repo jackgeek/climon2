@@ -1,10 +1,10 @@
 //! #1391 (spec #1300): the keys of the commands and what can run, at the
 //! Web layer: the packaged web monitor and browser stand-ins, with no
-//! browser. The scenarios are WKEY-02, WKEY-04 and WKEY-06 of the web
-//! monitor acceptance documents (`docs/for-humans/behaviour/web-monitor/`),
-//! as far as the web monitor has a part in them. Every expectation is
-//! written here from those rows, the keyboard design and the web view
-//! protocol.
+//! browser. The scenario is WKEY-04 of the web monitor acceptance documents
+//! (`docs/for-humans/behaviour/web-monitor/`), as far as it is built, and
+//! what a web view is told for WKEY-06, whose layer is Page. Every
+//! expectation is written here from those rows, the keyboard design and the
+//! web view protocol.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -47,9 +47,9 @@ fn why<'a>(availability: &'a Value, id: &str) -> &'a Value {
     command.map_or(&Value::Null, |command| &command["reason"])
 }
 
-/// WKEY-04 and WKEY-02: with a damaged entry in the saved key bindings file
-/// the web monitor starts, says so once on its terminal and in its log, and
-/// tells its web views. The entry is ignored and the others hold.
+/// WKEY-04: with a damaged entry in the saved key bindings file the web
+/// monitor starts, says so once on its terminal, records it once, and tells
+/// its web views. The entry is ignored and the others hold.
 #[test]
 fn wkey_04_a_damaged_entry_is_said_and_refuses_no_start() {
     let package = Package::new();
@@ -96,11 +96,11 @@ fn takes_control(page: &mut Page, reason: &Value) -> Value {
     })
 }
 
-/// WKEY-06 (WSEL-09): what can run is each web view's own. With no session
+/// #1391 (WKEY-06, WSEL-09): what can run is each web view's own. With no session
 /// selected no command about one can. The web view whose session another
 /// one took can take control, and the one that holds it cannot.
 #[test]
-fn wkey_06_each_web_view_is_told_what_can_run_there() {
+fn each_web_view_is_told_what_can_run_there() {
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
