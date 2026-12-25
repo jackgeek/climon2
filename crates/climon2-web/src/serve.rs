@@ -26,6 +26,7 @@ use crate::{
 use climon2_core::config::web::Origin;
 use climon2_platform::{
     randomness,
+    upgrade::Restart,
     waiting::{self, Interest, Watch},
 };
 use std::{
@@ -136,29 +137,63 @@ impl<'a> Hall<'a> {
     }
 }
 
+/// How the loop ended.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Ended {
+    /// A signal stopped the web monitor: its number.
+    Stopped(u32),
+    /// A new version is installed, and the web monitor restarts in place.
+    Restarting(Restart),
+}
+
 /// Serves behind `doors` until `stopped` names the signal that stops the
-/// web monitor, closes its web views (`stopping`) and returns that signal,
-/// or until the monitor library's thread ends by itself, which is a
-/// failure. Each turn reads `clock` once, after its wait, and `records`
-/// records what is due then.
-pub(crate) fn until_stopped(
+/// web monitor, or `due` says at the end of a turn, by that turn's time,
+/// that a restart into a new version is due (#1415). Then it closes its
+/// web views (`stopping`) and says how it ended. It ends too when the
+/// monitor library's thread ends by itself, which is a failure. Each turn
+/// reads `clock` once, after its wait, and `records` records what is due
+/// then.
+pub(crate) fn until_ended(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
     records: &mut Records,
     mut stopped: impl FnMut() -> Option<u32>,
-) -> io::Result<u32> {
+    mut due: impl FnMut(Now) -> Option<Restart>,
+) -> io::Result<Ended> {
     let mut hall = Hall::behind(doors)?;
+    let ended = turns(&mut hall, clock, records, &mut stopped, &mut due)?;
+    let closed = match &ended {
+        Ended::Stopped(_) => stopping::stop(&mut hall, clock),
+        Ended::Restarting(_) => stopping::restart(&mut hall, clock),
+    };
+    closed.map(|()| ended)
+}
+
+/// Takes turns in `hall` until `stopped` names a signal or `due` a
+/// restart, which is recorded: how the loop ends.
+fn turns(
+    hall: &mut Hall<'_>,
+    clock: &mut dyn Clock,
+    records: &mut Records,
+    stopped: &mut dyn FnMut() -> Option<u32>,
+    due: &mut dyn FnMut(Now) -> Option<Restart>,
+) -> io::Result<Ended> {
     loop {
         if let Some(signal) = stopped() {
-            return stopping::stop(&mut hall, clock).map(|()| signal);
+            return Ok(Ended::Stopped(signal));
         }
-        timed(&mut hall, clock, records)?;
+        let now = timed(hall, clock, records)?;
+        if let Some(restart) = due(now) {
+            records.restarting(now, &restart.into);
+            return Ok(Ended::Restarting(restart));
+        }
     }
 }
 
 /// One turn at the time `clock` reads once its wait is over, which is told
-/// when the turn has ended. There is none once the monitor has ended.
-fn timed(hall: &mut Hall<'_>, clock: &mut dyn Clock, records: &mut Records) -> io::Result<()> {
+/// when the turn has ended, and returned. There is none once the monitor
+/// has ended.
+fn timed(hall: &mut Hall<'_>, clock: &mut dyn Clock, records: &mut Records) -> io::Result<Now> {
     if hall.board.is_left() {
         return Err(io::Error::other("the monitor ended by itself"));
     }
@@ -175,12 +210,12 @@ fn timed_after(
     hall: &mut Hall<'_>,
     clock: &mut dyn Clock,
     records: &mut Records,
-) -> io::Result<()> {
+) -> io::Result<Now> {
     let ready = wait(hall)?;
     let now = clock.now();
     records.turn(now);
     turn(hall, &ready, now, records)?;
-    clock.turn_ended()
+    clock.turn_ended().map(|()| now)
 }
 
 /// The web monitor's own port: the one its listeners are bound to, which
@@ -485,6 +520,20 @@ pub(crate) mod tests {
     }
 
     /// As [`served`], by a web monitor that lists the public addresses
+    /// [`until_ended`] for a web monitor that no new version is installed
+    /// for: the signal that stopped it.
+    pub(super) fn until_stopped(
+        doors: Doors<'_>,
+        clock: &mut dyn Clock,
+        records: &mut Records,
+        stopped: impl FnMut() -> Option<u32>,
+    ) -> io::Result<u32> {
+        match until_ended(doors, clock, records, stopped, |_| None)? {
+            Ended::Stopped(signal) => Ok(signal),
+            Ended::Restarting(restart) => panic!("no restart was due: {restart:?}"),
+        }
+    }
+
     /// `listed`.
     fn served_at<T>(listed: Vec<Origin>, visit: impl FnOnce(SocketAddr) -> T) -> T {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
@@ -890,6 +939,55 @@ pub(crate) mod tests {
             (0, 1),
             "no turn, and the stop's own time"
         );
+    }
+
+    /// WLIFE-03 (PS9): a restart is asked for at the end of each turn, by
+    /// that turn's time, and one that is due ends the loop: the terminal
+    /// names the version, and the library's thread is told that the web
+    /// monitor restarts. A stop that came first stops it instead, and
+    /// asks for no restart.
+    #[test]
+    fn wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn() {
+        let restart = || Restart {
+            into: "1.2.3".parse().unwrap(),
+            launcher: "c2".into(),
+        };
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut clock = Turns::default();
+        let printed = crate::terminal::tests::Printed::default();
+        let mut records = printing(START, printed.lines(|_| 0));
+        let (listeners, mut place) = ([listener], Place::new());
+        let mut asked = Vec::new();
+        let ended = until_ended(
+            place.doors(&listeners),
+            &mut clock,
+            &mut records,
+            || None,
+            |now| {
+                asked.push(now);
+                (asked.len() > 2).then(restart)
+            },
+        );
+        assert_eq!(ended.unwrap(), Ended::Restarting(restart()));
+        assert_eq!(asked, [START; 3], "after each turn, by its time");
+        assert_eq!((clock.read - 1, clock.ended), (3, 3), "and the close's own");
+        assert!(place.board.lines().restarting());
+        drop(records);
+        let said = printed.text().replace('|', "");
+        assert!(
+            said.ends_with(" c2 web: restarting into climon2 1.2.3 for an upgrade\n"),
+            "{said}"
+        );
+        assert_eq!(said.lines().count(), 1, "{said}");
+
+        let stopped = until_ended(
+            place.doors(&listeners),
+            &mut Turns::default(),
+            &mut unread(START),
+            || Some(15),
+            |_| panic!("a web monitor that is stopped restarts nothing"),
+        );
+        assert_eq!(stopped.unwrap(), Ended::Stopped(15));
     }
 
     /// A monitor that ended by itself ends the web monitor, which would

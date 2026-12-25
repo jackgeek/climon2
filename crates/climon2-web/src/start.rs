@@ -5,6 +5,18 @@
 //! started holds the lock, the bound listeners and the socket until it
 //! ends. The transport is started once the listeners are bound, so it
 //! never carries to a port that another program holds.
+//!
+//! A web monitor that a web monitor restarting in place for an upgrade
+//! started (#1415; resolution #238, item 9) takes neither the lock nor a
+//! port: it is handed that web monitor's lock, still held, and its
+//! listeners, still bound (`climon2_platform::handover`). It checks them
+//! as any start checks what it is given, serves on the port they have in
+//! place of `web.port`, and makes everything else anew: the command
+//! socket, the state file and the lock's note. A web monitor that gives
+//! its place up lets go of all but the lock and the listeners first
+//! ([`Serving::restarts`]), so from then until the new one has started a
+//! command finds no web monitor, and a second start still finds the home
+//! locked.
 use crate::{
     board::Board,
     browsers::Life,
@@ -29,12 +41,14 @@ use climon2_core::{
     web::Replaced,
 };
 use climon2_platform::{
+    handover::Handover,
     home_lock::{self, Held, Taken},
     private,
     runtime::RuntimeDirectory,
 };
 use serde_json::Value;
 use std::{
+    ffi::OsStr,
     io,
     net::TcpListener,
     path::{Path, PathBuf},
@@ -116,6 +130,15 @@ impl Serving {
         self.lock
     }
 
+    /// The web monitor gives its place up to the one that it restarts
+    /// into: its command socket and its state file are gone and its
+    /// transport carries no more, as when it closes. Gives its listeners,
+    /// still bound, so that the port never closes, and the home's lock,
+    /// still held.
+    pub(crate) fn restarts(self) -> (Vec<TcpListener>, Held) {
+        (self.listeners, self.lock)
+    }
+
     /// The addresses listened on, as text.
     pub(crate) fn listening(&self) -> io::Result<String> {
         listen::listed(&self.listeners)
@@ -143,11 +166,46 @@ impl Serving {
 }
 
 /// What a start is given besides its home: what the flags of `c2 web` put
-/// in place of a setting for this run, and the transport plugins that are
-/// installed.
+/// in place of a setting for this run, the transport plugins that are
+/// installed, and what a web monitor that restarted in place hands over,
+/// as its environment names it (`climon2_platform::handover`).
 pub(crate) struct Given<'a> {
     pub(crate) replaced: &'a Replaced,
     pub(crate) plugins: &'a dyn Plugins,
+    pub(crate) handed: Option<&'a OsStr>,
+}
+
+/// How a start comes by its home's lock and its listeners.
+enum Claim<'a> {
+    /// It takes the lock and binds the listeners.
+    Afresh(Bind<'a>),
+    /// It was handed both by the web monitor that it takes the place of.
+    Handed(Vec<TcpListener>, Held),
+}
+
+impl Claim<'_> {
+    /// The lock of the `web` folder `folder`, noted with what a second
+    /// start names of `running`, and the listeners.
+    fn made(self, folder: &Path, running: &Running) -> io::Result<(Held, Vec<TcpListener>)> {
+        match self {
+            Self::Afresh(bind) => afresh(folder, running, bind),
+            Self::Handed(listeners, mut lock) => {
+                let noted = lock.note(&running.note());
+                noted.map(|()| (lock, listeners))
+            }
+        }
+    }
+}
+
+/// Takes the lock of the `web` folder `folder` for `running`, and then
+/// binds its listeners with `bind`.
+fn afresh(
+    folder: &Path,
+    running: &Running,
+    bind: Bind<'_>,
+) -> io::Result<(Held, Vec<TcpListener>)> {
+    let lock = locked(folder, running)?;
+    Ok((lock, listen::loopback(running.port, bind)?))
 }
 
 /// Starts the web monitor of the canonical climon2 home `home`, at the
@@ -160,7 +218,7 @@ pub(crate) fn start(
     given: &Given<'_>,
 ) -> io::Result<Serving> {
     let home = HomeLayout::at(home).map_err(io::Error::other)?;
-    let (config, transport) = given.settled(&home)?;
+    let (config, transport, claim) = given.settled(&home, bind)?;
     let running = Running {
         pid: std::process::id(),
         port: config.web().port,
@@ -168,17 +226,62 @@ pub(crate) fn start(
         socket: socket(&home, &config)?,
     };
     let settings = settings::effective(&config)?;
-    Serving::begin(&home, config, &settings, &running, (bind, transport))
+    Serving::begin(&home, config, &settings, &running, (claim, transport))
 }
 
 impl Given<'_> {
-    /// The configuration of `home` as it is for this run, and the
-    /// transport plugin it names, found installed and not yet started.
-    fn settled(&self, home: &HomeLayout) -> io::Result<(WebConfig, Option<Chosen>)> {
+    /// The configuration of `home` as it is for this run, the transport
+    /// plugin it names, found installed and not yet started, and how this
+    /// start comes by its lock and its listeners, which `bind` binds
+    /// unless they are handed over.
+    fn settled<'a>(
+        &self,
+        home: &HomeLayout,
+        bind: Bind<'a>,
+    ) -> io::Result<(WebConfig, Option<Chosen>, Claim<'a>)> {
         let config = self.replaced.applied(configuration(home)?);
         let transport = transport::chosen(&config.web().transport, self.plugins)?;
-        Ok((config, transport))
+        let (config, claim) = self.claimed(home, config, bind)?;
+        Ok((config, transport, claim))
     }
+}
+
+impl Given<'_> {
+    /// How this start comes by the lock and the listeners, and `config`
+    /// as it is for this run then. A start that is handed them keeps the
+    /// port that they have, in place of `web.port`: the browsers know the
+    /// web monitor by it.
+    fn claimed<'a>(
+        &self,
+        home: &HomeLayout,
+        config: WebConfig,
+        bind: Bind<'a>,
+    ) -> io::Result<(WebConfig, Claim<'a>)> {
+        let Some(value) = self.handed else {
+            return Ok((config, Claim::Afresh(bind)));
+        };
+        let (listeners, lock) = taken_over(value, &home.web()).map_err(not_taken)?;
+        let kept = Replaced {
+            port: Some(listen::handed(&listeners).map_err(not_taken)?),
+            ..Replaced::default()
+        };
+        Ok((kept.applied(config), Claim::Handed(listeners, lock)))
+    }
+}
+
+/// The listeners and the lock that `value` hands over, the lock being the
+/// one of the owner-only `web` folder `folder`.
+fn taken_over(value: &OsStr, folder: &Path) -> io::Result<(Vec<TcpListener>, Held)> {
+    private::private_directory(folder)?;
+    Handover::take(value, &folder.join(LOCK)).map(Handover::into_sockets)
+}
+
+/// The start failure of a web monitor that could not take what it was
+/// handed, for the reason `error`. Nothing falls back: it takes no lock
+/// and binds no port of its own.
+fn not_taken(error: io::Error) -> io::Error {
+    let whom = "cannot take over from the web monitor that restarted for an upgrade";
+    io::Error::new(error.kind(), format!("{whom}: {error}"))
 }
 
 /// Where the command socket goes: in the runtime directory that the
@@ -193,21 +296,20 @@ fn socket(home: &HomeLayout, config: &WebConfig) -> io::Result<String> {
 
 impl Serving {
     /// Takes what a web monitor holds while it runs, in the `web` folder of
-    /// `home`: the lock, then the listeners, then what the `transport`
-    /// reports once it is started, then the command socket, then the state
-    /// file, which names that socket. `settings` are the effective ones of
-    /// `config`.
+    /// `home`: the lock, then the listeners, as `claim` says, then what the
+    /// `transport` reports once it is started, then the command socket,
+    /// then the state file, which names that socket. `settings` are the
+    /// effective ones of `config`.
     fn begin(
         home: &HomeLayout,
         config: WebConfig,
         settings: &Value,
         running: &Running,
-        (bind, transport): (Bind<'_>, Option<Chosen>),
+        (claim, transport): (Claim<'_>, Option<Chosen>),
     ) -> io::Result<Self> {
         let folder = home.web();
         let setup = Setup::of(&config);
-        let lock = locked(&folder, running)?;
-        let listeners = listen::loopback(running.port, bind)?;
+        let (lock, listeners) = claim.made(&folder, running)?;
         let reported = transport.map(|transport| transport.start(running.port));
         let (reported, carrier) = reported.unwrap_or_default();
         let control = Control::listen(Path::new(&running.socket))?;
@@ -290,8 +392,122 @@ pub(crate) mod tests {
         let given = Given {
             replaced: &Replaced::default(),
             plugins: &NoPlugins,
+            handed: None,
         };
         super::start(home, bind, now, &given)
+    }
+
+    /// A start with no flag and no plugin installed, by a web monitor that
+    /// is handed what `handed` names. It binds nothing.
+    fn handed(home: &Path, handed: &OsStr) -> io::Result<Serving> {
+        let given = Given {
+            replaced: &Replaced::default(),
+            plugins: &NoPlugins,
+            handed: Some(handed),
+        };
+        let bind = |_, _| panic!("a web monitor that takes over binds nothing");
+        super::start(home, &bind, NOW, &given)
+    }
+
+    /// What a web monitor that gives its place up hands over, named as the
+    /// environment of the one that it restarts into names it.
+    fn handing(serving: Serving) -> std::ffi::OsString {
+        let (listeners, lock) = serving.restarts();
+        let mut command = std::process::Command::new("climon2-web-never-run");
+        Handover::of_sockets(listeners, lock)
+            .pass(&mut command)
+            .unwrap();
+        let (_, value) = command.get_envs().next().expect("it is named");
+        value.unwrap().to_owned()
+    }
+
+    /// WLIFE-03 (PS9): a web monitor that gives its place up lets go of
+    /// its command socket and its state file, and keeps the port open and
+    /// the home locked. The web monitor that is handed its listeners and
+    /// its lock serves on that port, whatever `web.port` says, accepts who
+    /// connected meanwhile, and writes the state file and the lock's note
+    /// anew.
+    #[test]
+    fn wlife_03_a_start_takes_the_listeners_and_the_lock_it_is_handed() {
+        let home = home();
+        // One address, so that the system chooses one port.
+        let fourth = |family, port| match family {
+            climon2_platform::loopback::Loopback::V4 => any_port(family, port),
+            climon2_platform::loopback::Loopback::V6 => Ok(None),
+        };
+        let serving = start(home.path(), &fourth, Duration::ZERO).unwrap();
+        let addresses: Vec<_> = serving.listeners().iter().map(local).collect();
+        let port = addresses[0].port();
+        assert_ne!(port, 7280, "the system chose it");
+        let socket = home.runtime().join("web.sock");
+        let value = handing(serving);
+        assert!(!home.path().join("web/state.json").exists());
+        assert!(!socket.exists(), "the command socket is left behind");
+        let meanwhile = TcpStream::connect(addresses[0]).expect("the port never closes");
+        let second = refusal(start(home.path(), &any_port, NOW));
+        assert!(
+            second.contains("a web monitor is already running"),
+            "{second}"
+        );
+
+        let serving = handed(home.path(), &value).expect("it takes over");
+        let taken: Vec<_> = serving.listeners().iter().map(local).collect();
+        assert_eq!(taken, addresses);
+        assert_eq!(serving.config().web().port, port);
+        let (_, from) = serving.listeners()[0]
+            .accept()
+            .expect("who connected meanwhile");
+        assert_eq!(from, meanwhile.local_addr().unwrap());
+        let pid = std::process::id();
+        let web = home.path().join("web");
+        assert_eq!(
+            fs::read_to_string(web.join("web.lock")).unwrap(),
+            format!("process {pid}, port {port}")
+        );
+        let state: Value = serde_json::from_str(&state(&home)).unwrap();
+        assert_eq!(state["port"], port);
+        assert_eq!(state["since"], NOW.as_secs());
+        SocketStream::connect(&socket).expect("its command socket listens");
+        let lock = serving.closes();
+        let third = refusal(start(home.path(), &any_port, NOW));
+        assert!(third.contains(&format!("port {port}")), "{third}");
+        drop(lock);
+        start(home.path(), &any_port, NOW).expect("the home is free again");
+    }
+
+    fn local(listener: &TcpListener) -> std::net::SocketAddr {
+        listener.local_addr().unwrap()
+    }
+
+    /// WLIFE-03: a web monitor that cannot take what it is handed does not
+    /// start, and says why: a value that names no listener and lock, and
+    /// listeners that are not on loopback at one port. It takes no lock
+    /// and binds no port of its own, and leaves no state file.
+    #[test]
+    fn wlife_03_a_start_that_cannot_take_what_it_is_handed_is_refused() {
+        let whom = "cannot take over from the web monitor that restarted for an upgrade: ";
+        let home = home();
+        let refused = refusal(handed(home.path(), OsStr::new("3")));
+        assert_eq!(
+            refused,
+            format!("{whom}CLIMON2_RELAY_HANDOVER does not name a listener and a lock: \"3\"")
+        );
+        key_files::assert_owner_only_folder(&home.path().join("web"));
+
+        let lock = plain(home.path()).closes();
+        let every = TcpListener::bind("0.0.0.0:0").unwrap();
+        let mut command = std::process::Command::new("climon2-web-never-run");
+        Handover::of_sockets(vec![every], lock)
+            .pass(&mut command)
+            .unwrap();
+        let (_, value) = command.get_envs().next().expect("it is named");
+        let refused = refusal(handed(home.path(), value.unwrap()));
+        let expected = format!(
+            "{whom}what was handed over does not listen on loopback at one port: [0.0.0.0:"
+        );
+        assert!(refused.starts_with(&expected), "{refused}");
+        assert!(!home.path().join("web/state.json").exists());
+        start(home.path(), &any_port, NOW).expect("the lock went with what was refused");
     }
 
     /// A start of the home at `home` whose flag names the transport
@@ -302,6 +518,7 @@ pub(crate) mod tests {
         let given = Given {
             replaced: &replaced,
             plugins: &plugins,
+            handed: None,
         };
         super::start(home, &any_port, NOW, &given).unwrap()
     }
@@ -323,6 +540,11 @@ pub(crate) mod tests {
     /// A start of the home at `home` with no flag and no plugin installed.
     pub(crate) fn plain(home: &Path) -> Serving {
         start(home, &any_port, Duration::ZERO).unwrap()
+    }
+
+    /// Why a second start of the home at `home` is refused.
+    pub(crate) fn refused(home: &Path) -> String {
+        refusal(start(home, &any_port, Duration::ZERO))
     }
 
     /// A climon2 home of a test's own, whose runtime directory goes when
@@ -511,6 +733,7 @@ pub(crate) mod tests {
             let given = Given {
                 replaced: &replaced,
                 plugins: &NoPlugins,
+                handed: None,
             };
             let serving = super::start(home.path(), &bind, NOW, &given).unwrap();
             assert_eq!(asked.get(), 7399, "{config:?}");
@@ -527,6 +750,7 @@ pub(crate) mod tests {
             let given = Given {
                 replaced: &address_only,
                 plugins: &NoPlugins,
+                handed: None,
             };
             let next = super::start(home.path(), &bind, NOW, &given).unwrap();
             let filed = config.map_or(7280, |_| 7301);
@@ -568,6 +792,7 @@ pub(crate) mod tests {
             let given = Given {
                 replaced: &replaced,
                 plugins: &plugins,
+                handed: None,
             };
             let mut serving = super::start(home.path(), &any_port, NOW, &given).unwrap();
             assert_eq!(*plugins.started.lock().unwrap(), [7280], "{config:?}");
@@ -612,6 +837,7 @@ pub(crate) mod tests {
             let given = Given {
                 replaced: &none,
                 plugins: &plugins,
+                handed: None,
             };
             let next = super::start(home.path(), &any_port, NOW, &given).unwrap();
             assert_eq!(
@@ -649,6 +875,7 @@ pub(crate) mod tests {
                 let given = Given {
                     replaced: &replaced,
                     plugins,
+                    handed: None,
                 };
                 let refused = refusal(super::start(home.path(), &any_port, NOW, &given));
                 assert_eq!(refused, message, "{config:?} {flag:?}");
@@ -662,6 +889,7 @@ pub(crate) mod tests {
         let given = Given {
             replaced: &replaced,
             plugins: &NoPlugins,
+            handed: None,
         };
         super::start(home.path(), &any_port, NOW, &given).expect("none starts no transport");
     }
@@ -676,6 +904,7 @@ pub(crate) mod tests {
         let given = Given {
             replaced: &replaced,
             plugins: &plugins,
+            handed: None,
         };
         let taken = |_, _| Err(io::Error::from(io::ErrorKind::AddrInUse));
         assert!(super::start(home.path(), &taken, NOW, &given).is_err());

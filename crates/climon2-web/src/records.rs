@@ -22,6 +22,7 @@ use crate::{
     views::{self, Arrived, Why},
     visitors,
 };
+use climon2_core::VersionName;
 use std::io;
 
 /// What to do when the monitor's memory has no room for a web view.
@@ -207,6 +208,18 @@ impl Records {
         tracing::info!(status = 128 + signal, cause, "web monitor stopped");
         self.tell_trouble(now);
         self.say(now, &format!("stopped: {cause}"));
+    }
+
+    /// The web monitor restarts in place at `now`, into the version `into`
+    /// that was installed (#1415; resolution #238, item 9). The web
+    /// monitor that takes its place records and says its own start.
+    pub(crate) fn restarting(&mut self, now: Now, into: &VersionName) {
+        tracing::info!(%into, "web monitor restarting for an upgrade");
+        self.tell_trouble(now);
+        self.say(
+            now,
+            &format!("restarting into climon2 {into} for an upgrade"),
+        );
     }
 
     /// Something happened to a pairing at `now` (D2, D6, D14; P9). A
@@ -820,6 +833,28 @@ pub(crate) mod tests {
             let line = format!("2026-12-23 01:05:09 c2 web: stopped: {cause}\n");
             assert_eq!(printed, line);
         }
+    }
+
+    /// WLIFE-03 (PS9; D2, D14): an upgrade restart leaves one record and
+    /// one line, which name the version that the web monitor restarts
+    /// into. A log that fails at that record is told before the line.
+    #[test]
+    fn wlife_03_an_upgrade_restart_is_one_record_and_one_line_that_name_the_version() {
+        let into: VersionName = "1.2.3".parse().unwrap();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.restarting(after(HOUR), &into);
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        let said = "web monitor restarting for an upgrade into=1.2.3\n";
+        assert!(log.contains(" INFO ") && log.ends_with(said), "{log}");
+        let line = "2026-12-23 01:05:09 c2 web: restarting into climon2 1.2.3 for an upgrade\n";
+        assert_eq!(printed, line);
+
+        let (_, printed) = recorded(0, |records| records.restarting(after(0), &into));
+        let lines: Vec<_> = printed.lines().collect();
+        assert_eq!(lines.len(), 2, "{printed}");
+        assert!(lines[0].contains("the log cannot be written"), "{printed}");
+        assert!(lines[1].ends_with("for an upgrade"), "{printed}");
     }
 
     fn event(happened: Happened) -> Event {

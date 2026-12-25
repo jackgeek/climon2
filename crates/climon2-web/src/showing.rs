@@ -347,6 +347,8 @@ struct Slots {
     slots: BTreeMap<Viewing, Slot>,
     /// The web monitor stops (`stopping`).
     stopping: bool,
+    /// It stops to restart in place (`stopping`).
+    restarting: bool,
     /// What the web monitor's clock read last (`toasts`).
     now: Duration,
 }

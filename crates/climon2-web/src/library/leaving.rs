@@ -91,7 +91,7 @@ pub(super) fn hands_over(
 /// Makes one `step` after another, and pauses between them with `pause`,
 /// for as long as each says that something is owed and `within` is not
 /// over by `clock`.
-fn settled(
+pub(super) fn settled(
     mut step: impl FnMut() -> bool,
     clock: &dyn Clock,
     within: Duration,

@@ -15,8 +15,9 @@ that every message and every request of a web view is held to
 ([#1338](https://github.com/jackgeek/climon2/issues/1338)): [Framing](#framing)
 and [`result`](result.md). The page holds the web monitor's messages to
 the same rules, but does not see a field that is given twice
-([#1387](https://github.com/jackgeek/climon2/issues/1387)). 4001 is not sent
-yet. Of the messages below, those with a page of their
+([#1387](https://github.com/jackgeek/climon2/issues/1387)). 4001 is sent on
+macOS and Linux
+([#1415](https://github.com/jackgeek/climon2/issues/1415)). Of the messages below, those with a page of their
 own are implemented. Any other that a web view sends closes the socket with
 code 4007 until its ticket builds it.**
 This page names every message, field and close code. A page for each message
