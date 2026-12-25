@@ -1,6 +1,7 @@
 // The button that shows the web view in full screen and leaves it again
 // (#1934). The expectations are written from that ticket.
 import type { Page } from "@playwright/test";
+import { shows } from "../drawn";
 import { tell } from "../fed";
 import { Frames } from "../frames";
 import { browserLeaves, enters, full, leaves } from "../full-screen";
@@ -81,7 +82,7 @@ test("#1934: a panel, the bar for a lost connection and what the page says are s
   await given(page, web, "text");
   await enters(page, () => button(page).click());
   await tell(page, [{ type: "input_discarded" }]);
-  await expect(page.locator("#said")).not.toBeEmpty();
+  await expect(page.locator("#said")).toHaveText(/^Some input was not sent/);
   expect(await inSight(page, ["said", "header", "sidebar", "terminal"])).toEqual(["said", "header", "sidebar", "terminal"]);
   await page.locator("#settings").click();
   await expect(page.locator("#settings-panel")).toBeVisible();
@@ -144,10 +145,12 @@ async function watchesLock(page: Page, refuses = false): Promise<void> {
   }, refuses);
 }
 
-test("#2211: where the browser has a keyboard lock Escape is the session's in full screen, and elsewhere it leaves, and the page says which @all", async ({ page, web, browserName }) => {
+test("#2211: where the browser has a keyboard lock Escape is the session's in full screen, and elsewhere it leaves, and the page says which @all", async ({ page, web, clocks, browserName }) => {
   await page.setViewportSize(WIDE);
   await watchesLock(page);
   await given(page, web, "text");
+  // The session takes keys once it is drawn.
+  await shows(page, clocks, "text");
   const locks = () => page.evaluate(() => globalThis.keyLocks);
   const said = page.locator("#said");
   expect(await locks()).toEqual([]);

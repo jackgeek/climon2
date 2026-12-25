@@ -104,10 +104,14 @@ export class Deletion {
     }
   }
 
-  /** The sessions that the user deleted and that are gone, now that the sessions are `rows`. Each is told once. */
-  done(rows: readonly Row[]): ReadonlySet<string> {
-    const gone = new Set(this.confirmed);
-    for (const { session } of rows) {
+  /**
+   * The sessions that the user deleted and that are gone, now that the
+   * sessions are `rows`. Each is told once. None is known to be gone while a
+   * connection has told no sessions.
+   */
+  done(rows: readonly Row[] | undefined): ReadonlySet<string> {
+    const gone = new Set(rows && this.confirmed);
+    for (const { session } of rows ?? []) {
       gone.delete(session);
     }
     for (const session of gone) {

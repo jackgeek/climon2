@@ -120,8 +120,9 @@ test("#2211: a session that the user deleted is told of once, when the rows have
   // One that was only asked about is not either.
   deletion.opens(row("4"));
   expect(done("3", "4")).toEqual([]);
-  // The next connection may be the first to say that it is gone.
+  // The next connection may be the first to say that it is gone, once it has told any session.
   deletion.renews();
+  expect([...deletion.done(undefined)]).toEqual([]);
   expect(done()).toEqual(["3"]);
 });
 

@@ -306,7 +306,7 @@ export class View {
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;
     const selected = selection?.session ?? null;
-    const deleted = this.deletion.done(this.rows);
+    const deleted = this.deletion.done(this.told.rows);
     draw(element("sessions"), this.rows, {
       selected,
       deleted,
