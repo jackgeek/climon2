@@ -7,12 +7,15 @@ script="$here/../ci-failure.sh"
 failures=0
 
 # A fake gh on PATH: each answer is a file in $FIX, already filtered the way
-# the script's -q query would filter it.
+# the script's -q query would filter it. The pull request and the run list may
+# instead be GitHub's own JSON (pr.json, runs.json), which the query then filters.
 make_fake_gh() { # <dir>
   cat > "$1/gh" <<'GH'
 #!/usr/bin/env bash
 args="$*"
 fix() { cat "$FIX/$1" 2>/dev/null; }
+query=${*: -1}
+answer() { if [ -e "$FIX/$1.json" ]; then jq -r "$query" "$FIX/$1.json"; else fix "$1"; fi; }
 case $args in
   "pr view"*"--json state "*) if [ -e "$FIX/merged" ]; then echo MERGED; else echo OPEN; fi ;;
   "pr view"*"--json baseRefName "*) echo main ;;
@@ -20,14 +23,14 @@ case $args in
   "pr view"*"--json mergeable "*) fix mergeable || echo MERGEABLE ;;
   "pr view"*"--json headRefName "*) echo topic ;;
   "pr view"*"--json title "*|"pr view"*"--json body "*) echo Change ;;
-  "pr view"*) fix pr ;;
+  "pr view"*) answer pr ;;
   "pr list"*) ;;
   "pr merge"*) printf '%s\n' "$args" > "$FIX/merged" ;;
   "repo view"*) echo owner/repo ;;
   *"/pulls/1033") fix pull ;;
   *"/statuses?per_page=100") fix statuses ;;
   *"/pulls/"*"/files"*) fix files ;;
-  *"runs?head_sha="*) fix runs ;;
+  *"runs?head_sha="*) answer runs ;;
   *"/runs/"*"/jobs"*) [[ $args =~ runs/([0-9]+)/jobs ]] && fix "jobs-${BASH_REMATCH[1]}" ;;
   *"check-runs/"*"/annotations"*) [[ $args =~ check-runs/([0-9]+)/ ]] && fix "notes-${BASH_REMATCH[1]}" ;;
   *"actions/jobs/"*"/logs"*) [[ $args =~ jobs/([0-9]+)/logs ]] && fix "log-${BASH_REMATCH[1]}" ;;
@@ -39,21 +42,29 @@ GH
   chmod +x "$1/gh"
 }
 
-# A pull request whose Docs run passed and whose Checks run has one failed
+# A pull request whose Docs and Quality runs passed and whose Checks run has one failed
 # macOS arm64 job (id 11) carrying GitHub's capacity notice.
 setup() { # prints the fixture folder
   local d
   d=$(mktemp -d)
   mkdir -p "$d/fix" "$d/coord" "$d/bin"
   make_fake_gh "$d/bin"
-  printf 'abc123\tOPEN\t2026-12-13T00:00:00Z\n' > "$d/fix/pr"
+  printf 'abc123\tOPEN\t2026-12-13T00:00:00Z\tmain\t%s\n' "$own" > "$d/fix/pr"
   echo src/lib.rs > "$d/fix/files"
-  printf '1\tpush\tcompleted\tChecks\t2026-12-13T01:00:00Z\n2\tpush\tcompleted\tDocs\t2026-12-13T01:00:00Z\n' > "$d/fix/runs"
+  runs "$d" 1:push:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
   printf '11\tcompleted\tfailure\tmacos-15 / bash 5\n' > "$d/fix/jobs-1"
   printf '21\tcompleted\tsuccess\tlinks\n' > "$d/fix/jobs-2"
+  printf '31\tcompleted\tsuccess\tLinux CRAP and mutation / own hardware\n' > "$d/fix/jobs-3"
   printf '%s\n' 'Process completed with exit code 1.' \
     'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.' > "$d/fix/notes-11"
   echo "$d"
+}
+
+own=owner/repo:topic   # the pull request's head repository and branch
+runs() { # <fixture dir> <id>:<event>:<status>:<workflow>...  all on the pull request's branch
+  local d=$1 run
+  shift
+  for run in "$@"; do printf '%s\t2026-12-13T01:00:00Z\t%s\n' "${run//:/$'\t'}" "$own"; done > "$d/fix/runs"
 }
 
 run_script() { # <fixture dir>; sets out and code
@@ -121,7 +132,7 @@ head=1111111111111111111111111111111111111111
 base=2222222222222222222222222222222222222222
 echo 1033 > "$d/coord/merge-main.txt"
 echo "$head" > "$d/fix/head"
-printf '%s\tOPEN\t2026-12-13T00:00:00Z\n' "$head" > "$d/fix/pr"
+printf '%s\tOPEN\t2026-12-13T00:00:00Z\tmain\t%s\n' "$head" "$own" > "$d/fix/pr"
 printf '11\tcompleted\tsuccess\tTests\n' > "$d/fix/jobs-1"
 printf '{"number":1033,"state":"open","head":{"sha":"%s"},"base":{"ref":"main","sha":"%s"}}' "$head" "$base" > "$d/fix/pull"
 land() {
@@ -152,12 +163,12 @@ rm -rf "$d"
 d=$(setup)
 gate="macOS-only CRAP and mutation / own hardware"
 printf '11\tcompleted\tsuccess\tTests\n' > "$d/fix/jobs-1"
-printf '1\tpull_request\tcompleted\tChecks\t2026-12-13T01:00:00Z\n2\tpush\tcompleted\tDocs\t2026-12-13T01:00:00Z\n3\tpush\tin_progress\tQuality\t2026-12-13T01:00:00Z\n' > "$d/fix/runs"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:in_progress:Quality
 echo 'pull/1033/merge' > "$d/fix/log-11"
 quality() { # <linux gate's status> <its conclusion> <macOS gate's status> <its conclusion>
   printf '30\tcompleted\tsuccess\tSelect the gates and the changed-source mutation base\n31\t%s\t%s\tLinux CRAP and mutation / own hardware\n32\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$gate" > "$d/fix/jobs-3"
 }
-feature() { printf 'abc123\tOPEN\t2026-12-13T00:00:00Z\t%s\n' "$1" > "$d/fix/pr"; }
+feature() { printf 'abc123\tOPEN\t2026-12-13T00:00:00Z\t%s\t%s\n' "$1" "$own" > "$d/fix/pr"; }
 feature feature/web-monitor
 quality completed success in_progress -
 run_script "$d"
@@ -173,17 +184,104 @@ printf '30\tcompleted\tsuccess\tSelect the gates and the changed-source mutation
 run_script "$d"
 check "feature: a run whose gates are not listed yet is waited for" "$((code != 3))" "exit $code"
 quality completed success completed failure
-printf '1\tpull_request\tcompleted\tChecks\t2026-12-13T01:00:00Z\n2\tpush\tcompleted\tDocs\t2026-12-13T01:00:00Z\n3\tpush\tcompleted\tQuality\t2026-12-13T01:00:00Z\n' > "$d/fix/runs"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:completed:Quality
 echo 'error: mutants survived' > "$d/fix/log-32"
 run_script "$d"
 check "feature: a macOS gate that has failed is a failure" "$((code != 1))" "exit $code"
-printf '1\tpull_request\tcompleted\tChecks\t2026-12-13T01:00:00Z\n2\tpush\tcompleted\tDocs\t2026-12-13T01:00:00Z\n3\tpush\tin_progress\tQuality\t2026-12-13T01:00:00Z\n' > "$d/fix/runs"
+runs "$d" 1:pull_request:completed:Checks 2:push:completed:Docs 3:push:in_progress:Quality
 quality completed success in_progress -
 for base in main bundle/x x/feature/y; do
   feature "$base"
   run_script "$d"
   check "$base: a running macOS gate is waited for" "$((code != 3))" "exit $code"
 done
+rm -rf "$d"
+
+# #2201: one commit pushed to two branches within a second, as #2104 had it. The
+# pull request's own Quality run still runs its Linux gate; the other branch's
+# run has a higher id and has finished, having selected no gate.
+d=$(setup)
+rm "$d/fix/pr" "$d/fix/runs"
+echo '{"headRefOid":"7b6db8f1","state":"OPEN","createdAt":"2026-12-24T22:33:02Z","baseRefName":"feature/web-monitor",
+  "headRefName":"web-monitor/bundle-3","headRepository":{"nameWithOwner":"jackgeek/climon2"}}' > "$d/fix/pr.json"
+quality_runs() { # <own run's status> <other run's id> <its event> <its head_branch, as JSON> <its repository, as JSON>
+  jq -n --arg status "$1" --argjson id "$2" --arg event "$3" --argjson branch "$4" --argjson repo "$5" '
+    def run($id; $name; $event; $status; $branch; $repo):
+      {$id, $name, $event, $status, head_branch: $branch, head_repository: $repo, created_at: "2026-12-24T22:33:00Z"};
+    {full_name: "jackgeek/climon2"} as $here | "web-monitor/bundle-3" as $own |
+    {workflow_runs: [
+      run(51679043529; "Checks"; "pull_request"; "completed"; $own; $here),
+      run(51679043628; "Docs"; "pull_request"; "completed"; $own; $here),
+      run($id; "Quality"; $event; "completed"; $branch; $repo),
+      run(51679038373; "Quality"; "push"; $status; $own; $here)]}' > "$d/fix/runs.json"
+}
+printf '51679043529\t1033\n51679043628\t1033\n' > "$d/coord/run-owners.tsv"
+printf '1\tcompleted\tsuccess\tPlatforms\n' > "$d/fix/jobs-51679043529"
+cp "$d/fix/jobs-51679043529" "$d/fix/jobs-51679043628"
+own_gate() { printf '1\tcompleted\tsuccess\tSelect the gates and the changed-source mutation base\n2\t%s\t%s\tLinux CRAP and mutation / own hardware\n' "$1" "$2" > "$d/fix/jobs-51679038373"; }
+no_gate() { printf '3\tcompleted\tsuccess\tSelect the gates and the changed-source mutation base\n4\tcompleted\tskipped\tLinux CRAP and mutation / own hardware\n' > "$d/fix/jobs-$1"; }
+here_repo='{"full_name":"jackgeek/climon2"}'
+other=51679038433
+no_gate "$other"
+own_gate in_progress -
+quality_runs in_progress "$other" push '"web-monitor/line-2"' "$here_repo"
+run_script "$d"
+check "another branch's finished run: CI is still running" "$((code != 3))" "exit $code"
+check "another branch's finished run: says so" "$(grep -qx '#1033: CI running, 1 job(s) left' <<< "$out"; echo $?)" "not said"
+check "another branch's finished run: is named" \
+  "$(grep -q "ignored: run $other (Quality) is on jackgeek/climon2:web-monitor/line-2" <<< "$out"; echo $?)" "not named"
+quality_runs in_progress "$other" workflow_dispatch '"web-monitor/line-2"' "$here_repo"
+run_script "$d"
+check "another branch's manual run does not count either" "$((code != 3))" "exit $code"
+quality_runs in_progress "$other" push '"web-monitor/bundle-3"' '{"full_name":"fork/climon2"}'
+run_script "$d"
+check "nor does a branch of the same name in another repository" "$((code != 3))" "exit $code"
+own_gate completed success
+quality_runs completed "$other" push '"web-monitor/line-2"' "$here_repo"
+run_script "$d"
+check "once the own run has passed, CI is green" "$((code != 0))" "exit $code"
+
+# A run that cannot be placed, or a head with no Quality run of its own, waits.
+quality_runs completed "$other" push null "$here_repo"
+run_script "$d"
+check "a run whose branch cannot be read is waited for" "$((code != 3))" "exit $code"
+quality_runs completed "$other" push '"web-monitor/bundle-3"' null
+run_script "$d"
+check "a run whose repository cannot be read is waited for" "$((code != 3))" "exit $code"
+quality_runs completed "$other" push '"web-monitor/line-2"' "$here_repo"
+cp "$d/fix/runs.json" "$d/fix/both.json"
+jq 'del(.workflow_runs[3])' "$d/fix/both.json" > "$d/fix/runs.json"
+run_script "$d"
+check "only another branch's Quality run: not started" "$((code != 3))" "exit $code"
+check "only another branch's Quality run: names what is missing" "$(grep -q 'no run of Quality for this head' <<< "$out"; echo $?)" "not named"
+cp "$d/fix/both.json" "$d/fix/runs.json"
+cp "$d/fix/pr.json" "$d/fix/readable.json"
+jq '.headRepository = null' "$d/fix/readable.json" > "$d/fix/pr.json"
+run_script "$d"
+check "an unreadable head branch of the pull request waits" "$((code != 3))" "exit $code"
+cp "$d/fix/readable.json" "$d/fix/pr.json"
+
+# On the pull request's own branch the latest Quality run that selected a gate counts.
+own_gate in_progress -
+quality_runs in_progress "$other" push '"web-monitor/bundle-3"' "$here_repo"
+run_script "$d"
+check "a later own run with no gate does not hide a running gate" "$((code != 3))" "exit $code"
+own_gate completed failure
+echo 'error: mutants survived' > "$d/fix/log-2"
+quality_runs completed "$other" push '"web-monitor/bundle-3"' "$here_repo"
+run_script "$d"
+check "nor a failed one" "$((code != 1))" "exit $code"
+quality_runs completed "$other" workflow_dispatch '"web-monitor/bundle-3"' "$here_repo"
+printf '4\tcompleted\tsuccess\tLinux CRAP and mutation / own hardware\n' > "$d/fix/jobs-$other"
+run_script "$d"
+check "a later own manual run that passed its gate replaces a failed one" "$((code != 0))" "exit $code"
+rm "$d/fix/jobs-$other"
+run_script "$d"
+check "a finished run whose jobs cannot be read is waited for" "$((code != 3))" "exit $code"
+no_gate "$other"
+no_gate 51679038373
+run_script "$d"
+check "own runs of which none selected a gate are green" "$((code != 0))" "exit $code"
 rm -rf "$d"
 
 if [ "$failures" -ne 0 ]; then echo "$failures failed"; exit 1; fi

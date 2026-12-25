@@ -79,15 +79,17 @@ land() { # <pr> <sha>
   esac
 }
 
-# Whether a Quality run on <sha> selected a gate. 0: one did, or one is still
-# deciding; 1: none did, or there is none; 2: GitHub could not be read.
-gated() { # <sha>
+# Whether a Quality run of <sha> on <branch> selected a gate. A run of the same
+# commit on another branch is not this pull request's (#2201). 0: one did, or
+# one is still deciding; 1: none did, or there is none; 2: GitHub could not be
+# read.
+gated() { # <sha> <branch>
   local runs id status jobs
-  runs=$(gh run list --workflow quality.yml --commit "$1" --json databaseId,status -q '.[]|[.databaseId,.status]|@tsv') || return 2
+  runs=$(gh run list --workflow quality.yml --commit "$1" --branch "$2" --json databaseId,status -q '.[]|[.databaseId,.status]|@tsv') || return 2
   while IFS=$'\t' read -r id status; do
     [ -n "$id" ] || continue
     [ "$status" = completed ] || return 0
-    jobs=$(gh run view "$id" --json jobs -q '[.jobs[]|select((.name|endswith("/ own hardware")) and .conclusion!="skipped")]|length') || return 2
+    jobs=$(gh run view "$id" --json jobs -q '[.jobs[]|select((.name|endswith("'"$GATE_JOB"'")) and .conclusion!="skipped")]|length') || return 2
     [ "$jobs" != 0 ] && return 0
   done <<< "$runs"
   return 1
@@ -110,9 +112,9 @@ serve_head() { # <pr> <sha> <draft> <branch>
   if grep -qx "$pr"$'\t'"$sha" "$dispatched"; then
     # Until GitHub lists the run, the skipped gates of a draft's push run
     # must not read as green.
-    [ -n "$(gh run list --workflow quality.yml --commit "$sha" --event workflow_dispatch --json databaseId -q '.[].databaseId')" ] || return
+    [ -n "$(gh run list --workflow quality.yml --commit "$sha" --branch "$branch" --event workflow_dispatch --json databaseId -q '.[].databaseId')" ] || return
   else
-    gated "$sha"
+    gated "$sha" "$branch"
     case $? in
       1) if [ -n "$dry" ]; then echo "would run Quality on $branch with changed_paths"; return; fi
          gh workflow run quality.yml --ref "$branch" -f changed_paths=true >/dev/null || return
