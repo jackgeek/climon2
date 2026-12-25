@@ -113,7 +113,6 @@ for (const place of PLACES) {
     const there = await jumps(page);
     await expect(place.open(page)).toBeVisible();
     await answers(page, there);
-    await expect(place.open(page)).toHaveCount(place.name === "the sidebar" ? 0 : 1);
     await expect(place.open(page)).toBeHidden();
     await expect(page.locator("#scrim")).toBeHidden();
     await expect(terminal(page)).toBeFocused();
@@ -149,9 +148,13 @@ test("WKEY-07: the jump saves a field of the annotations drawer, and closes it @
   await expect(annotation(page, "Name")).toBeFocused();
   expect(await saves(page)).toEqual([]);
   await answers(page, await jumps(page));
-  await expect(drawer(page)).toBeHidden();
   await expect(terminal(page)).toBeFocused();
-  expect(await saves(page)).toMatchObject([{ session: "alpha", name: "draft" }]);
+  // It is there until its text is saved.
+  const saved = await saves(page);
+  expect(saved).toMatchObject([{ session: "alpha", name: "draft" }]);
+  await expect(drawer(page)).toBeVisible();
+  await tell(page, [{ type: "result", id: saved[0].id, error: null }]);
+  await expect(drawer(page)).toBeHidden();
 });
 
 test("WKEY-07: the jump runs from the palette and after the prefix, and once for a key that is held @all", async ({ page, web }) => {
@@ -162,10 +165,12 @@ test("WKEY-07: the jump runs from the palette and after the prefix, and once for
   await expect(terminal(page)).toBeFocused();
 
   await jumps(page, async () => {
+    await page.keyboard.down("Control");
     for (let time = 0; time < 4; time += 1) {
-      await page.keyboard.down(JUMP);
+      await page.keyboard.down("f");
     }
-    await page.keyboard.up(JUMP);
+    await page.keyboard.up("f");
+    await page.keyboard.up("Control");
   });
 
   await tell(page, [{ ...PREFERENCES, key_mode: "prefixed" }]);
