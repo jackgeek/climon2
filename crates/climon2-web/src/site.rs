@@ -28,6 +28,7 @@ use crate::{
     supplied::Supplied,
     visitors::Desk,
 };
+use climon2_core::config::web::Origin;
 use serde_json::json;
 use std::{
     io,
@@ -164,6 +165,17 @@ impl Site {
         }
     }
 
+    /// The public address `address` is not served any more: no pairing is
+    /// started for it from now on.
+    pub(crate) fn withdraws(&mut self, address: &Origin) {
+        self.addresses.withdraws(address);
+    }
+
+    /// The addresses this web monitor is served at now.
+    pub(crate) fn addresses(&self) -> &Addresses {
+        &self.addresses
+    }
+
     /// A turn of the loop begins at `now`.
     pub(crate) fn turn(&mut self, now: Now) {
         self.pairing.turn(now.monotonic);
@@ -280,7 +292,6 @@ pub(crate) mod tests {
         key::tests::{BASE_POINT, DOUBLED, text as key_text},
         pairing::{Begun, CODE_LASTS, Ending, Happened, Why},
     };
-    use climon2_core::config::web::Origin;
     use std::{fs, time::Duration};
 
     pub(crate) const AT: Now = Now {
@@ -512,6 +523,10 @@ pub(crate) mod tests {
             let started = site.start(COMMAND, None, address, AT).unwrap();
             assert!(started.is_some(), "{address}");
         }
+        site.withdraws(&origins[0]);
+        let mut starts = |address| site.start(COMMAND, None, address, AT).unwrap().is_some();
+        assert!(!starts(listed[0]), "withdrawn");
+        assert!(starts(listed[1]));
     }
 
     /// W8: every refusal of a code is the same answer: a wrong code, a

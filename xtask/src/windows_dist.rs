@@ -151,7 +151,7 @@ fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
     for (package, _) in PACKAGES {
         messages += &release::build(root, &build, package, Some(TARGET))?;
     }
-    licences::verify(&text, &messages, &build.join(TARGET))?;
+    licences::verify(root, &text, &messages, &build, TARGET)?;
     let scratch = tempfile::Builder::new()
         .prefix("dist-")
         .tempdir_in(root.join("target"))?;

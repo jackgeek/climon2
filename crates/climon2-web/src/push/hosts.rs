@@ -61,6 +61,23 @@ impl Company {
     }
 }
 
+/// `text` as a push host's name, in the one form every name is compared
+/// in, where a browser gives an address and where one is sent to: a name
+/// as DNS writes it, in lower case, with nothing before or after it.
+///
+/// - **Case.** A name with a capital letter is not one. A browser writes
+///   an address's host in lower case, and so does the setting, which
+///   reads what the user wrote in capitals as lower case.
+/// - **A dot at the end** makes it another text, and no name here.
+/// - **A port** is no part of a name: an address that names one is not a
+///   push host's, the HTTPS port among them, which a browser never
+///   writes.
+/// - **An address written as numbers** is no name: a push host is always
+///   a name.
+pub(crate) fn named(text: &str) -> Option<HostName> {
+    HostName::parse(text).filter(|name| name.as_str() == text)
+}
+
 /// The hosts a notification may be sent to.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Hosts {
@@ -79,8 +96,7 @@ impl Hosts {
     /// known push host, or the host itself when the user listed it. None
     /// for any other host, which is sent nothing.
     pub(crate) fn contact(&self, host: &str) -> Option<&str> {
-        // A name as DNS writes it, so nothing that is an address.
-        let name = HostName::parse(host).filter(|name| name.as_str() == host)?;
+        let name = named(host)?;
         let host = name.as_str();
         let company = COMPANIES.iter().find(|company| company.runs(host));
         let listed = || self.listed.iter().find(|listed| *listed == host);
@@ -120,6 +136,64 @@ pub(crate) mod tests {
             .map(|name| HostName::parse(name).expect("a host name"))
             .collect();
         Hosts::with(&names)
+    }
+
+    /// WPUSH-03 (N30; K10, K15): a push host is compared in one form: a
+    /// name as DNS writes it, in lower case, with no dot after it and no
+    /// port. Upper case, a dot at the end, a port and an address written
+    /// as numbers are each no such name, at a known push host as at any
+    /// other.
+    #[test]
+    fn wpush_03_a_push_host_is_compared_in_one_form() {
+        let named = |text: &str| named(text).map(|name| name.to_string());
+        for name in [
+            "web.push.apple.com",
+            "fcm.googleapis.com",
+            "a",
+            "xn--bcher-kva.example",
+            "a-1.b2",
+        ] {
+            assert_eq!(named(name).as_deref(), Some(name));
+        }
+        for refused in [
+            // Upper case.
+            "Web.push.apple.com",
+            "FCM.GOOGLEAPIS.COM",
+            // A dot at the end, or one too many.
+            "web.push.apple.com.",
+            "fcm.googleapis.com.",
+            ".fcm.googleapis.com",
+            "web..push.apple.com",
+            // A port, the HTTPS port among them.
+            "web.push.apple.com:443",
+            "fcm.googleapis.com:8443",
+            "fcm.googleapis.com:",
+            // An address written as numbers.
+            "127.0.0.1",
+            "192.168.1.5",
+            "17.0.0.1",
+            "1",
+            "fcm.googleapis.com.1",
+            "[::1]",
+            "::1",
+            "[2001:db8::1]",
+            // What is no name at all.
+            "user@fcm.googleapis.com",
+            "fcm.googleapis.com/a",
+            "*.push.apple.com",
+            "fcm_googleapis.com",
+            "-a.example",
+            "a-.example",
+            " fcm.googleapis.com",
+            "bücher.example",
+            "",
+        ] {
+            assert_eq!(named(refused), None, "{refused}");
+            assert!(!listing(&["push.example.net"]).allow(refused), "{refused}");
+        }
+        let longest = format!("{}.b", "a".repeat(63));
+        assert_eq!(named(&longest), Some(longest.clone()));
+        assert_eq!(named(&format!("a{longest}")), None);
     }
 
     /// WPUSH-03 (K7): each known push host is allowed with nothing

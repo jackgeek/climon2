@@ -136,10 +136,13 @@ fn relay_with(
         &format!("{command}; \"OUTER-STATUS=$LASTEXITCODE\""),
     );
     // A pseudoconsole repaints from its own buffer, so the key bar can
-    // arrive before the detail row: wait for that row to show the address.
+    // arrive before the detail row: wait for that row to show the address,
+    // whole, which ends with the count of hub monitors remembered. A row cut
+    // in the middle of its port still starts with an address (#2185).
     let address = |screen: &str| -> Option<SocketAddr> {
-        let detail = screen.lines().nth(1)?;
-        detail.trim().split(" · ").next()?.parse().ok()
+        let detail = screen.lines().nth(1)?.trim();
+        let whole = detail.ends_with(" remembered");
+        detail.split(" · ").next().filter(|_| whole)?.parse().ok()
     };
     // The address comes from the very screen the wait matched: the
     // pseudoconsole may repaint before a second read.

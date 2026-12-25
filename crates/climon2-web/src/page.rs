@@ -8,7 +8,9 @@
 //! wrote each file's exact content type into the table, and fails for a
 //! file of a kind it has none for, so nothing here guesses one.
 //!
-//! The document and the manifest are never stored. Every other file has a
+//! The document, the manifest and the notification worker's script are
+//! never stored. The worker is a file of its own at one fixed path, whose
+//! folder holds nothing else (resolution #1014, items 23 and 25). Every other file has a
 //! hash of its content in its name, so it may be kept for a year: a
 //! changed file has another name. A text file has Brotli and gzip copies,
 //! made when the program was built, and a request that accepts one gets
@@ -296,6 +298,7 @@ mod tests {
         for path in [
             "/",
             "/manifest.webmanifest",
+            "/notify/worker.js",
             "/assets",
             "/x/assets/main.0.js",
         ] {
@@ -312,17 +315,22 @@ mod tests {
         std::str::from_utf8(file(path).plain).expect("UTF-8")
     }
 
-    /// The one file of the page whose path ends with `extension`.
+    /// The one file of the page under `/assets/` whose path ends with
+    /// `extension`.
     fn asset(extension: &str) -> &'static File {
-        let mut found = FILES.iter().filter(|file| file.path.ends_with(extension));
+        let assets = FILES
+            .iter()
+            .filter(|file| file.path.starts_with("/assets/"));
+        let mut found = assets.filter(|file| file.path.ends_with(extension));
         let file = found.next().unwrap_or_else(|| panic!("no {extension}"));
         assert!(found.next().is_none(), "more than one {extension}");
         file
     }
 
-    /// The compiled-in page is the document, the manifest and, under
-    /// `/assets/`, one script, one stylesheet, the font in two weights,
-    /// the icons and the logo; every one of them is answered.
+    /// The compiled-in page is the document, the manifest, the
+    /// notification worker's script and, under `/assets/`, one script, one
+    /// stylesheet, the font in two weights, the icons and the logo; every
+    /// one of them is answered.
     #[test]
     fn the_page_is_one_document_script_and_stylesheet_with_its_font_icons_and_manifest() {
         let mut kinds: Vec<_> = FILES
@@ -349,6 +357,7 @@ mod tests {
                 "main css",
                 "main js",
                 "manifest webmanifest",
+                "worker js",
             ]
         );
         for file in FILES {
@@ -357,13 +366,15 @@ mod tests {
         }
     }
 
-    /// Every file but the document and the manifest is under `/assets/`
-    /// with the first 16 hexadecimal digits of its content's SHA-256 in
-    /// its name, so a changed file has another name.
+    /// Every file but the document, the manifest and the notification
+    /// worker's script is under `/assets/` with the first 16 hexadecimal
+    /// digits of its content's SHA-256 in its name, so a changed file has
+    /// another name. Those three are never stored. The worker is at its
+    /// one path, alone in its folder (A23, A25).
     #[test]
     fn a_kept_file_is_named_after_its_content() {
         for file in FILES {
-            if ["/", "/manifest.webmanifest"].contains(&file.path) {
+            if ["/", "/manifest.webmanifest", "/notify/worker.js"].contains(&file.path) {
                 assert_eq!(cache_control(file.path), NEVER_KEPT);
                 continue;
             }
@@ -374,6 +385,15 @@ mod tests {
             assert_eq!(named.len(), 3, "{}", file.path);
             assert_eq!(named[1], &hash[..16], "{}", file.path);
         }
+        let worker = file("/notify/worker.js");
+        assert_eq!(worker.kind, "text/javascript; charset=utf-8");
+        assert!(
+            worker
+                .plain
+                .starts_with(b"/*! climon2's notification worker")
+        );
+        let below = FILES.iter().filter(|file| file.path.starts_with("/notify"));
+        assert_eq!(below.count(), 1);
     }
 
     /// The text files have both compressed copies, each smaller than the

@@ -17,6 +17,7 @@ pub mod library;
 pub mod link_socket;
 pub mod logging;
 pub mod loopback;
+pub mod memo;
 pub mod native_path;
 pub mod notifier;
 pub mod origin;

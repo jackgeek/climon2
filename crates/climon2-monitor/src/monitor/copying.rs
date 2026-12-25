@@ -5,7 +5,7 @@
 //! the notice says how any other run ended.
 use super::{Event, HolderId, Monitor};
 use crate::{
-    clipboard::{self, Ended, Heard, Notice, Reach},
+    clipboard::{Ended, Heard, Notice, Reach, Uncopied},
     consumer::{self, Consumer},
     machine::SessionAt,
     terminal::Presentation,
@@ -25,13 +25,14 @@ impl Monitor {
     }
 
     /// A notice from `id`: its toast, if it is news, names the session and
-    /// the size, never the text.
+    /// the size, never the text, and a remote session's machine apart from
+    /// them (#1474).
     fn noticed(&mut self, id: &SessionAt, notice: &Notice) {
         let label = self.registry.label(id).unwrap_or_default();
-        let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
-        let label = clipboard::named(&label, machine.as_deref());
         if let Some(offered) = self.clipboard.noticed(id, notice, &label) {
-            self.toasts.copied(id, offered.label, offered.hint);
+            let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
+            self.toasts
+                .copied(id, machine, (offered.label, offered.hint));
         }
     }
 
@@ -90,8 +91,23 @@ impl Monitor {
     pub(super) fn copy_ended(&mut self, now: Instant) {
         match self.clipboard.ended() {
             Some(Ended::Copy(bytes)) => self.events.push(Event::Clipboard(bytes)),
-            Some(Ended::Said(why)) => self.notice.say(now, why),
+            Some(Ended::Said(_, said)) => self.notice.say(now, said),
             None => {}
         }
+    }
+
+    /// Why the copy command's last run that handed no copy over did not,
+    /// with the notice that says so, once: for a consumer that tells the
+    /// cases apart, as one that answers a request with it. `None` when no
+    /// run ended so since the last call.
+    pub fn uncopied(&mut self) -> Option<(Uncopied, String)> {
+        self.clipboard.uncopied()
+    }
+
+    /// The number and the size, in bytes, of the newest copy `id` gave
+    /// notice of: never its bytes, which only the copy command pulls.
+    /// `None` while it gave notice of none.
+    pub fn copy_held(&self, id: &SessionAt) -> Option<(u64, u64)> {
+        self.clipboard.known(id)
     }
 }

@@ -261,7 +261,7 @@ passive client has its own owner thread. Clients start eagerly, newest created
 first, with bounded concurrent starts; continuous discovery adds clients for
 new sessions, and background clients never take control. Native client crashes
 can terminate the entire monitor. Ratatui draws the permanent top row, the
-body and the basic [selector](../../../GLOSSARY.md#attachment-and-control).
+body and the [sessions drawer](../../../GLOSSARY.md#monitor-interface).
 
 **Current (#108):** Enter acquires the selected session through its client,
 which relays its control, restorations and display. The monitor parses them
@@ -302,11 +302,12 @@ scrollback inspection and reconnects passively without automatic takeover.
 Known completion stops retries. These relationships do not introduce a session
 survival guarantee or a persisted archive of completed sessions.
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md), implemented by #116 to #118, adds exponential
-passive recovery, read-only disconnected history with a `Reconnecting...` overlay,
+passive recovery, read-only disconnected history under a tab such as
+`Disconnected · Reconnecting... · read-only history`,
 and coordinated concurrent shutdown. Local instance cleanup and joins precede
-run-local selector dismissal; stalled cleanup ends the whole monitor process,
+run-local dismissal of the row; stalled cleanup ends the whole monitor process,
 never an individual thread or loaded library. Connected revoked sessions show
-their placeholder, not cached history. Selector Delete uses the existing Kill
+their take control screen, not cached history. Delete in the sessions drawer uses the existing Kill
 semantics and adds confirmed termination/removal, not another runtime artifact.
 
 The agreed [operational limits](../behaviour/monitor/operational-limits.md), implemented as
@@ -518,12 +519,24 @@ file, the web monitor's own included, is made while holding
 `web/browsers.lock`, an empty owner-only file, so that no two of them lose
 each other's change.
 
+**Current (#1413):** `c2 web status` is the same executable run with
+`status`. It reads `web/state.json` for the command socket's path and asks
+there: only a web monitor that answers, with the process ID and the start
+that the file names, is running. A file that a killed web monitor left
+behind therefore reads as not running. The command changes no file.
+
 **Current (#1358):** `web/browsers.json` also holds when each browser was
 last used: the last moment that a web view of it was connected. The web
 monitor saves it when the browser connects, once an hour while it stays
 and when its last web view leaves. A pairing that was not used for the
 days of `web.pairing_days` is refused from then on, and the web monitor
 takes it from the file.
+
+**Current (#1370):** `web/browsers.json` also holds the session ID or
+session reference of the session that each paired browser showed last, or
+null. The web monitor saves it when a user of that browser selects a session
+or takes control of one, and reads it when that browser's user opens the
+page. It goes with the browser's entry.
 
 **Current (#1361):** the same command, given a passkey ID, removes that
 passkey from `web/passkeys.json`, and a web view can ask for the same. The

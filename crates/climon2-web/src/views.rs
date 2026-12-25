@@ -21,8 +21,8 @@
 //! is bounded too ([`crate::showing`]). So a `ping` is never behind more
 //! than a window of bytes, and a browser that draws slowly is not let go
 //! while something comes from it at least every 15 seconds: an `ack` for
-//! each message it drew is enough. How many web views there may be is
-//! [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
+//! each message it drew is enough. There are [`seats::MOST`] web views at
+//! most ([`seats`]).
 //!
 //! A web view starts, approves and cancels the pairing of its own paired
 //! browser and of no other place, and is shown that pairing alone
@@ -37,12 +37,13 @@
 //! A web view adds a passkey with a challenge that its own connection was
 //! given, for the address its paired browser was paired at ([`passkeys`]).
 use crate::{
+    access::Access,
     asked::{Answer, Code, Refusal, Requests},
     board::Shown,
     browsers::Paired,
     clock::Now,
     heartbeat::Heartbeat,
-    hello::{self, Message, PreferenceSet},
+    hello::{self, Hello, Message, PreferenceSet},
     pairing::Starter,
     passkeys::Passkeys,
     policy::{Seen, Violations},
@@ -61,20 +62,33 @@ use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod annotating;
 mod browsers;
+mod copying;
+mod counted;
+mod deleting;
 mod lingering;
+mod memory;
 mod notifications;
 mod pairing;
 mod passkeys;
 mod pasting;
 mod policy;
+mod pulling;
+mod remembering;
 mod revoking;
+mod seats;
 mod showing;
 mod stopping;
+mod toasts;
 mod window;
+mod withdrawing;
 
 pub(crate) use browsers::Arrived;
+pub(crate) use lingering::GRACE;
 use pairing::{approves, starts};
+pub(crate) use pasting::PASTE_MOST;
 pub(crate) use revoking::Revoking;
+use seats::Seat;
+pub(crate) use seats::{MOST, Why};
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -84,8 +98,12 @@ const TURN_MESSAGES: usize = 16;
 /// #1134, M25).
 pub(crate) const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
+/// The most bytes of a session on their way to one web view (resolution
+/// #1134, M19).
+pub(crate) const UNACKNOWLEDGED_BYTES_MOST: usize = window::UNACKNOWLEDGED_MOST;
+
 /// How long a browser has to answer the close of its socket.
-const CLOSE_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const CLOSE_WITHIN: Duration = Duration::from_secs(10);
 
 const PING: &str = "{\"type\":\"ping\"}";
 const PONG: &str = "{\"type\":\"pong\"}";
@@ -112,6 +130,8 @@ pub(crate) struct News<'a> {
     pub(crate) notifications: &'a mut Subscribers,
     /// The passkeys, to which a web view may add one.
     pub(crate) passkeys: &'a Passkeys,
+    /// Who can get in, which notes each change that a web view makes.
+    pub(crate) access: &'a mut Access,
     /// The newest `browsers` message: the list of paired browsers and
     /// passkeys, with who is connected.
     pub(crate) browsers: &'a str,
@@ -131,8 +151,12 @@ struct Member {
 /// How far a web view's connection has come.
 #[derive(Debug)]
 enum Stage {
-    /// It signed in, and has until then to say `hello`.
-    Greeting(Duration),
+    /// It signed in, and has `until` then to say `hello`. The one it said
+    /// waits for the web view to be given its seat ([`seats`]).
+    Greeting {
+        until: Duration,
+        hello: Option<Box<Hello>>,
+    },
     /// It said `hello`.
     Open(Box<Open>),
     /// Its socket was closed, and its browser has until then to answer.
@@ -142,6 +166,9 @@ enum Stage {
 /// A web view that said `hello`.
 #[derive(Debug)]
 struct Open {
+    /// Its place among the web views there may be. None once its page is
+    /// back on another connection, which has it now.
+    seat: Option<Seat>,
     heartbeat: Heartbeat,
     /// Whether its last `ping` is still to be answered. Several before the
     /// answer are one.
@@ -156,6 +183,10 @@ struct Open {
     shows: showing::Shows,
     /// The paste it began, whose text has not come whole yet.
     paste: Option<pasting::Begun>,
+    /// The latest snapshot that it asked for.
+    copying: Option<copying::Run>,
+    /// Its latest request for a session's clipboard copy.
+    pulling: Option<pulling::Run>,
     /// The cases of a policy violation it reported.
     violations: Seen,
 }
@@ -176,18 +207,26 @@ struct View {
     browser: Member,
     /// When its connection was accepted, in seconds since the Unix epoch.
     since: u64,
+    /// Which challenge it answered ([`Signed::challenge`]).
+    challenge: u64,
     stage: Stage,
 }
 
 impl Stage {
     /// Whether the time it has is up at `now`.
     fn late(&self, now: Duration) -> bool {
-        matches!(self, Self::Greeting(until) | Self::Closing(until) if now >= *until)
+        matches!(self, Self::Greeting { until, .. } | Self::Closing(until) if now >= *until)
     }
 
     /// Whether it has given nothing for too long at `now`.
     fn silent(&self, now: Duration) -> bool {
         matches!(self, Self::Open(open) if open.heartbeat.silent(now))
+    }
+
+    /// Whether the library's thread keeps nothing for it any more, because
+    /// its page is back on another connection.
+    fn left(&self) -> bool {
+        matches!(self, Self::Open(open) if !open.shows.line().kept())
     }
 
     /// Something came at `now`.
@@ -197,11 +236,16 @@ impl Stage {
         }
     }
 
-    /// Whether nothing more is read from the web view for now: it has a
-    /// `result` to come, or as many of its asks wait for the library's
+    /// Whether nothing more is read from the web view for now: it said
+    /// `hello` and has no seat yet, or no room in the monitor's memory, it
+    /// has a `result` to come, or as many of its asks wait for the library's
     /// thread as may.
     fn owes(&self) -> bool {
-        matches!(self, Self::Open(open) if open.requests.owes() || open.shows.line().full())
+        match self {
+            Self::Greeting { hello, .. } => hello.is_some(),
+            Self::Open(open) => open.requests.owes() || !open.shows.line().takes_more(),
+            Self::Closing(_) => false,
+        }
     }
 
     /// Whether something of its session waits that its window has room
@@ -216,9 +260,8 @@ impl Stage {
         match (self, hello::read(text)) {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
-            (stage @ Self::Greeting(_), Some(Message::Hello(hello))) => {
-                let line = news.lines.line(hello.report());
-                *stage = Self::Open(Box::new(Open::at(news.now.monotonic, line)));
+            (Self::Greeting { hello, .. }, Some(Message::Hello(said))) => {
+                *hello = Some(Box::new(said));
                 true
             }
             (Self::Open(open), Some(message)) => open.takes(message, browser, news),
@@ -231,21 +274,24 @@ impl Stage {
     fn allows(&mut self, heard: &Heard, browser: &Member, news: &mut News<'_>) -> bool {
         match heard {
             Heard::Said(text) => self.takes(text, browser, news),
-            Heard::Bytes(bytes) => self.types(bytes),
+            Heard::Bytes(bytes) => self.types(bytes, news.now.monotonic),
             Heard::TooLong => false,
             _ => true,
         }
     }
 
-    /// Takes the binary message `bytes`. False when the protocol does not
+    /// Takes the binary message `bytes`, which came at `now`. False when the protocol does not
     /// allow it: before `hello`, and what [`showing::Shows::typed`]
     /// refuses.
-    fn types(&mut self, bytes: &[u8]) -> bool {
+    fn types(&mut self, bytes: &[u8], now: Duration) -> bool {
         match self {
             // What a browser sent before it read the close is discarded.
             Self::Closing(_) => true,
-            Self::Open(open) => open.shows.typed(bytes),
-            Self::Greeting(_) => false,
+            Self::Open(open) => {
+                open.seat.iter_mut().for_each(|seat| seat.typed(now));
+                open.shows.typed(bytes)
+            }
+            Self::Greeting { .. } => false,
         }
     }
 }
@@ -262,10 +308,11 @@ fn chooses(name: &str, value: Value, preferences: &mut Preferences) -> Option<An
 }
 
 impl Open {
-    /// A web view that said `hello` at `now`, and asks for its session on
-    /// `line`.
-    fn at(now: Duration, line: crate::showing::Line) -> Self {
+    /// A web view that said `hello` at `now`, asks for its session on
+    /// `line` and has `seat`.
+    fn at(now: Duration, line: crate::showing::Line, seat: Seat) -> Self {
         Self {
+            seat: Some(seat),
             heartbeat: Heartbeat::from(now),
             asked: false,
             requests: Requests::default(),
@@ -273,6 +320,8 @@ impl Open {
             passkey: passkeys::Begun::default(),
             shows: showing::Shows::on(line),
             paste: None,
+            copying: None,
+            pulling: None,
             violations: Seen::default(),
         }
     }
@@ -282,6 +331,9 @@ impl Open {
     /// violation: then nothing is changed. Every request is answered
     /// through [`Requests::answers`], which holds what all requests share.
     fn takes(&mut self, message: Message, browser: &Member, news: &mut News<'_>) -> bool {
+        let now = news.now.monotonic;
+        let seat = self.seat.iter_mut();
+        seat.for_each(|seat| seat.hears(&message, now));
         let requested = self.requested(message, browser, news);
         requested.map_or_else(|taken| taken, |other| self.heard(&other))
     }
@@ -298,8 +350,13 @@ impl Open {
             .shows(message)
             .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
+            .and_then(|message| self.pulls(message))
+            .and_then(|message| self.copies(message))
             .and_then(|message| self.annotates(message))
-            .and_then(|message| self.settles(message, news))?;
+            .and_then(|message| self.deletes(message))
+            .and_then(|message| self.toasts(message))
+            .and_then(|message| self.taps(message, news))
+            .and_then(|message| self.settles(message, browser, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
         let message = self.notifies(message, browser, news)?;
@@ -308,7 +365,7 @@ impl Open {
     }
 
     /// Takes `message` when it is no request: a `ping` is to be answered,
-    /// a `pong` says nothing more, and anything else is not allowed after
+    /// a `pong` and an `acted` say nothing more, and anything else is not allowed after
     /// `hello`.
     fn heard(&mut self, message: &Message) -> bool {
         match message {
@@ -316,7 +373,7 @@ impl Open {
                 self.asked = true;
                 true
             }
-            Message::Pong {} => true,
+            Message::Pong {} | Message::Acted {} => true,
             _ => false,
         }
     }
@@ -324,18 +381,32 @@ impl Open {
     /// Takes `message` when it changes what all web views share: a
     /// preference, or who is paired. Gives whether it was taken, as an
     /// error, and otherwise the message back.
-    fn settles(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+    fn settles(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
         match message {
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
-                let chooses = || chooses(&name, value, news.preferences);
+                let line = self.shows.line();
+                let chooses = || {
+                    let chosen = chooses(&name, value, news.preferences);
+                    toasts::unsaved(line, chosen.as_ref());
+                    chosen
+                };
                 Err(self.requests.answers(id, chooses))
             }
             Message::BrowserRename { id, browser, name } => {
                 let renames = || Some(news.revoking.renames(&browser, &name));
                 Err(self.requests.answers(id, renames))
             }
-            Message::BrowserRevoke { id, browser } => {
-                let revokes = || Some(news.revoking.revokes(&browser));
+            Message::BrowserRevoke {
+                id,
+                browser: revoked,
+            } => {
+                let by = &browser.paired.browser;
+                let revokes = || Some(news.revoking.revokes(&revoked, by, news.access));
                 Err(self.requests.answers(id, revokes))
             }
             other => Ok(other),
@@ -384,7 +455,8 @@ impl Open {
     }
 
     /// Takes `message` when it is a request that changes the notifications
-    /// of the web view's `browser`. Gives whether it was taken, as an
+    /// of the web view's `browser`, or one that turns another browser's
+    /// off ([`Self::silences`]). Gives whether it was taken, as an
     /// error, and otherwise the message back.
     fn notifies(
         &mut self,
@@ -398,8 +470,10 @@ impl Open {
                 endpoint,
                 key,
                 secret,
+                renewal,
             } => {
-                let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
+                let subscription = (endpoint.as_str(), key.as_str(), secret.as_str());
+                let turns_on = || notifications::turns_on(subscription, renewal, browser, news);
                 Err(self.requests.answers(id, turns_on))
             }
             Message::NotificationsOff { id } => {
@@ -409,6 +483,19 @@ impl Open {
             Message::NotificationsHideNames { id, hide } => {
                 let hides = || Some(notifications::hides(hide, browser, news));
                 Err(self.requests.answers(id, hides))
+            }
+            other => self.silences(other, news),
+        }
+    }
+
+    /// Takes `message` when it turns the notifications of a paired browser
+    /// off, which any web view may ask of any. Gives whether it was taken,
+    /// as an error, and otherwise the message back.
+    fn silences(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
+            Message::BrowserMute { id, browser } => {
+                let mutes = || Some(notifications::mutes(&browser, news));
+                Err(self.requests.answers(id, mutes))
             }
             other => Ok(other),
         }
@@ -422,9 +509,9 @@ impl Open {
         told.or_else(|| self.shows.next().map(drawn))
     }
 
-    /// The `result` that is still to be said.
-    fn answers(&mut self) -> Option<String> {
-        self.answered();
+    /// The `result` that is still to be said to the web view of `browser`.
+    fn answers(&mut self, browser: &Member, news: &News<'_>) -> Option<String> {
+        self.answered(browser, news);
         self.requests.result()
     }
 
@@ -445,15 +532,27 @@ impl Open {
             return Some(PING.to_owned());
         }
         let input = self.acknowledges().or_else(|| self.discards());
-        let result = input.or_else(|| self.answers());
-        result.or_else(|| {
-            let offered = news.notifications.is_offered();
-            let setup = || news.setup.message(&browser.paired, offered);
-            let pairing = news.site.standing(&browser.place, news.now);
-            let selection = self.shows.line().selection();
-            let lists = [&selection, news.preferences.message(), news.browsers];
-            self.told.next(news.shown, lists, &pairing, setup)
-        })
+        let result = input.or_else(|| self.answers(browser, news));
+        // A page that is back is told no state before it is known how its
+        // session stands: it would show its sessions list for a moment.
+        if result.is_some() || self.shows.line().comes() {
+            return result;
+        }
+        let offered = news.notifications.is_offered();
+        let setup = || news.setup.message(&browser.paired, offered);
+        let pairing = news.site.standing(&browser.place, news.now);
+        let selection = self.shows.line().selection();
+        let toast = self.shows.line().toast();
+        let lists = [
+            &selection,
+            news.preferences.message(),
+            news.browsers,
+            &toast,
+        ];
+        let told = self.told.next(news.shown, lists, &pairing, setup);
+        // After everything else there is to tell: a copy and a snapshot
+        // are long. The copy goes first: its user waits for it.
+        told.or_else(|| self.pulled()).or_else(|| self.copied())
     }
 }
 
@@ -475,6 +574,7 @@ impl View {
             socket,
             browser,
             since,
+            challenge,
         } = signed;
         let ago = now.monotonic.saturating_sub(since);
         let place = Starter::browser(&browser.browser);
@@ -486,7 +586,11 @@ impl View {
                 place,
             },
             since: now.wall.saturating_sub(ago).as_secs(),
-            stage: Stage::Greeting(now.monotonic + HELLO_WITHIN),
+            challenge,
+            stage: Stage::Greeting {
+                until: now.monotonic + HELLO_WITHIN,
+                hello: None,
+            },
         }
     }
 
@@ -499,11 +603,12 @@ impl View {
     /// Reads what it sent when it is `ready`. False when its connection is
     /// over or was silent for too long. One that seems silent is read
     /// first, so that a web monitor that stood still for a while finds what
-    /// came meanwhile.
+    /// came meanwhile. One whose page is back on another connection is over
+    /// too: nothing is kept for it any more.
     fn is_there(&mut self, ready: bool, news: &mut News<'_>) -> bool {
         let now = news.now.monotonic;
         let read = ready || self.stage.silent(now);
-        (!read || self.listens(news)) && !self.stage.silent(now)
+        !self.stage.left() && (!read || self.listens(news)) && !self.stage.silent(now)
     }
 
     /// Reads what it sent, a turn's worth at most and nothing after a
@@ -621,6 +726,11 @@ pub(crate) struct Views {
     /// The lines of web views whose connections were lost, for their
     /// grace.
     lingering: lingering::Lingering,
+    /// When the pages were used whose web views are gone.
+    uses: seats::Uses,
+    /// The paired browser of each web view that was displaced, or found no
+    /// room in the monitor's memory, and that nobody was told of yet.
+    displaced: Vec<(Paired, Why)>,
 }
 
 impl Views {
@@ -662,7 +772,7 @@ impl Views {
         let mut ready = ready.iter().copied();
         let mut stay = Vec::with_capacity(self.views.len());
         for index in 0..self.views.len() {
-            let reached = self.views[index].reached(ready.next().unwrap_or_default(), news);
+            let reached = self.reaches(index, ready.next().unwrap_or_default(), news);
             self.revoked(news);
             self.renamed(news);
             stay.push(reached && self.views[index].speaks(news));
@@ -671,7 +781,8 @@ impl Views {
         let over = self
             .views
             .extract_if(.., |_| !stay.next().unwrap_or_default());
-        for view in over {
+        for view in over.collect::<Vec<_>>() {
+            self.leaves(&view);
             self.lingering.lost(view, news.now.monotonic);
         }
     }
@@ -706,6 +817,7 @@ mod tests {
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
         request::Addresses,
+        showing::Room,
         signin::tests::{HERE, paired_at},
         site::tests::{LIFE, zeros},
         socket::{
@@ -980,6 +1092,14 @@ mod tests {
             hall.site.post(&posting, body.as_bytes(), now);
         }
 
+        /// The fetch of the one web view's `clipboard_pull` with the number
+        /// `id` came to `pulled`.
+        fn fetched(hall: &mut Hall, id: u64, pulled: Result<crate::copy::Copy, Code>) {
+            let view = hall.lines.asked()[0].view;
+            let pulled = pulled.map_err(|code| crate::asked::Refusal { code, text: None });
+            hall.lines.pulled(view, id, pulled);
+        }
+
         /// Every request that is built so far. A ticket that builds one adds it
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
@@ -1002,6 +1122,23 @@ mod tests {
                     })],
                 },
                 Built {
+                    kind: "session_acknowledge",
+                    request: |id| json!({ "type": "session_acknowledge", "id": id, "session": "0b7c" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
+                    })],
+                },
+                Built {
+                    kind: "session_delete",
+                    request: |id| json!({ "type": "session_delete", "id": id, "session": "0b7c", "offer": "remove" }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("conflict", |hall| hall.answers = Some(Err(Code::Conflict))),
+                    ],
+                },
+                Built {
                     kind: "annotations_set",
                     request: |id| json!({ "type": "annotations_set", "id": id, "session": "0b7c", "name": "api" }),
                     before: |hall| hall.answers = Some(Ok(())),
@@ -1022,6 +1159,45 @@ mod tests {
                     fails: vec![("unavailable", |hall| {
                         hall.answers = Some(Err(Code::Unavailable))
                     })],
+                },
+                // The copy, or why there is none, waits under the number
+                // that the request then has: 3 when it is done, and one
+                // more for each way it fails.
+                Built {
+                    kind: "clipboard_pull",
+                    request: |id| json!({ "type": "clipboard_pull", "id": id, "session": "0b7c" }),
+                    before: |hall| fetched(hall, 3, Ok(crate::copy::tests::copy("a copy"))),
+                    fails: vec![
+                        ("gone", |hall| fetched(hall, 4, Err(Code::Gone))),
+                        ("no_copy", |hall| fetched(hall, 5, Err(Code::NoCopy))),
+                        ("ended", |hall| fetched(hall, 6, Err(Code::Ended))),
+                        ("unreachable", |hall| {
+                            fetched(hall, 7, Err(Code::Unreachable))
+                        }),
+                        ("not_arrived", |hall| {
+                            fetched(hall, 8, Err(Code::NotArrived))
+                        }),
+                        ("too_large", |hall| fetched(hall, 9, Err(Code::TooLarge))),
+                        ("not_text", |hall| fetched(hall, 10, Err(Code::NotText))),
+                        ("abandoned", |hall| fetched(hall, 11, Err(Code::Abandoned))),
+                    ],
+                },
+                Built {
+                    kind: "snapshot_take",
+                    request: |id| json!({ "type": "snapshot_take", "id": id, "session": "0b7c" }),
+                    before: |hall| {
+                        let view = hall.lines.asked()[0].view;
+                        let rows = crate::snapshot::tests::rows(1, "text");
+                        hall.lines.copy(view, "0b7c", std::sync::Arc::new(rows));
+                        hall.answers = Some(Ok(()));
+                    },
+                    fails: vec![
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                        ("too_large", |hall| hall.answers = Some(Err(Code::TooLarge))),
+                        ("no_room", |hall| hall.answers = Some(Err(Code::NoRoom))),
+                    ],
                 },
                 Built {
                     kind: "preference_set",
@@ -1103,6 +1279,23 @@ mod tests {
                         ("unavailable", |hall| {
                             std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
                         }),
+                    ],
+                },
+                Built {
+                    kind: "browser_mute",
+                    request: |id| {
+                        let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                        json!({ "type": "browser_mute", "id": id, "browser": phone })
+                    },
+                    before: subscribed,
+                    // Nobody has that ID, not offered, and not written.
+                    fails: vec![
+                        ("gone", |hall| {
+                            let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                            browsers::remove(hall.home.path(), &phone, &mut || false).unwrap();
+                        }),
+                        ("unavailable", not_offered),
+                        ("unavailable", unwritable),
                     ],
                 },
                 Built {
@@ -1228,7 +1421,7 @@ mod tests {
         fn subscribe(id: u64, endpoint: &str) -> Value {
             let [_, key, secret] = SUBSCRIPTION;
             json!({ "type": "notifications_on", "id": id, "endpoint": endpoint, "key": key,
-                "secret": secret })
+                "secret": secret, "renewal": false })
         }
 
         /// Notifications are not offered.
@@ -1239,8 +1432,18 @@ mod tests {
         /// The paired browser of the one web view has notifications on.
         fn subscribed(hall: &mut Hall) {
             let phone = paired_at(HERE, "Phone").browser;
+            // A subscription is kept for a browser that is paired.
+            if !browsers::read(hall.home.path())
+                .unwrap()
+                .iter()
+                .any(|paired| paired.browser == phone)
+            {
+                browsers::add(hall.home.path(), &phone, AT).unwrap();
+            }
             let [endpoint, key, secret] = SUBSCRIPTION;
-            let turned = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            let turned = hall
+                .notifications
+                .turn_on(&phone, (endpoint, key, secret), false);
             assert_eq!(turned, Some(Ok(())));
         }
 
@@ -1298,7 +1501,8 @@ mod tests {
         /// done, and those fields. The `result` of every other request,
         /// and of these when they were not done, holds its type, its
         /// number and its error, and nothing else.
-        const GIVES: [(&str, &[&str]); 2] = [
+        const GIVES: [(&str, &[&str]); 3] = [
+            ("snapshot_take", &["older_omitted"]),
             ("passkey_begin", &["challenge", "user", "exclude"]),
             ("notifications_key", &["key"]),
         ];
@@ -1440,18 +1644,13 @@ mod tests {
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
         /// when the last request is built.
-        const TO_COME: [Asked; 11] = [
+        const TO_COME: [Asked; 6] = [
             Asked::Request("attention_jump"),
-            Asked::Request("clipboard_pull"),
             Asked::Request("relay_disconnect"),
             Asked::Request("relay_edit"),
             Asked::Request("relay_forget"),
             Asked::Request("relay_pair"),
             Asked::Request("relay_reconnect"),
-            Asked::Request("session_acknowledge"),
-            Asked::Request("session_delete"),
-            Asked::Report("toast_blocked"),
-            Asked::Report("toast_dismissed"),
         ];
 
         /// Whether the web monitor takes a binary message from a web view that
@@ -1518,11 +1717,16 @@ mod tests {
         pub(super) carried: Kept,
         /// The passkeys, with random bytes that count up from 1.
         pub(super) passkeys: Passkeys,
+        /// Who can get in, and the changes that the web views made.
+        pub(super) access: Access,
         /// The `browsers` message that the web views are told.
         pub(super) browsers: String,
         pub(super) home: Home,
         /// Where the web views ask for their sessions.
         pub(super) lines: Exchange,
+        /// What a web view that wants room in the monitor's memory finds, in
+        /// place of that thread, when so many have it.
+        pub(super) room: fn(usize) -> Room,
         /// What each request that the library's thread answers is answered at the end of its turn,
         /// in place of the thread that owns the monitor library. With
         /// none, a test reads what the web views asked itself.
@@ -1567,10 +1771,12 @@ mod tests {
                 preferences: preferences_in(home.path()),
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
+                access: Access::default(),
                 revoking: Revoking::of(home.path()),
                 browsers: LISTED.to_owned(),
                 home,
                 lines: Exchange::default(),
+                room: |_| Room::Held,
                 answers: None,
                 violations: Violations::default(),
                 views: Views::default(),
@@ -1587,12 +1793,24 @@ mod tests {
         /// A web view of `paired` that signs in at `now`: its browser's
         /// end.
         pub(super) fn signs_in_as(&mut self, paired: Paired, now: Duration) -> TcpStream {
+            self.answers(0, paired, now)
+        }
+
+        /// As [`Self::signs_in_as`], in answer to the challenge with this
+        /// number.
+        pub(super) fn answers(
+            &mut self,
+            challenge: u64,
+            paired: Paired,
+            now: Duration,
+        ) -> TcpStream {
             let (browser, stream) = connected();
             let signed = Signed {
                 stream,
                 socket: Socket::after(Vec::new()),
                 browser: paired,
                 since: now,
+                challenge,
             };
             let now = Now {
                 monotonic: now,
@@ -1607,6 +1825,12 @@ mod tests {
         /// browser is still there.
         pub(super) fn turn(&mut self, ready: &[bool], now: Duration) {
             self.attend(ready, now);
+            // What a web view sent behind its `hello` is read once it has
+            // room, which is found between two turns of the loop.
+            if self.lines.grants(self.room) {
+                let held: Vec<bool> = self.views.held().collect();
+                self.attend(&held, now);
+            }
             // The answer is told in the loop's next turn, which comes
             // because the web view's connection has room.
             if self.answer() {
@@ -1630,6 +1854,7 @@ mod tests {
                 revoking: &mut self.revoking,
                 notifications: &mut self.notifications,
                 passkeys: &self.passkeys,
+                access: &mut self.access,
                 browsers: &self.browsers,
                 violations: &mut self.violations,
             };
@@ -1637,8 +1862,8 @@ mod tests {
             self.site.attended(self.views.places(), now);
         }
 
-        /// Answers each `session_select`, `session_take_control`, `paste` and
-        /// `annotations_set` that was asked, when the test said how ([`Self::answers`]).
+        /// Answers each `session_select`, `session_take_control`, `paste`,
+        /// `annotations_set` and `session_delete` that was asked, when the test said how ([`Self::answers`]).
         /// Whether there was one.
         fn answer(&self) -> bool {
             let Some(answers) = self.answers else {
@@ -1797,18 +2022,19 @@ mod tests {
     /// the browser sent after it is discarded.
     #[test]
     fn wmsg_01_a_message_out_of_turn_closes_with_4007() {
-        let before = ["{\"type\":\"ping\"}", "{\"type\":\"pong\"}", "hello", ""];
+        let before = ["{\"type\":\"ping\"}", "{\"type\":\"pong\"}", "hello", ""].map(Frame::text);
+        let before = Vec::from_iter(before.into_iter().chain([Frame::binary(HELLO)]));
         for message in before {
             let mut hall = Hall::new();
             let stream = hall.signs_in();
-            let sent = vec![Frame::text(message), Frame::text(HELLO)];
+            let sent = vec![message.clone(), Frame::text(HELLO)];
             hall.sent(&stream, sent, AT);
             hall.shown = shown(1, &[]);
             hall.turn(&[true], AT + 9 * SECOND);
             assert_eq!(hall.views.len(), 1, "it may still answer the close");
             hall.turn(&[true], AT + 10 * SECOND);
             assert_eq!(hall.views.len(), 0);
-            assert_eq!(rest(&stream), closing(4007), "{message}");
+            assert_eq!(rest(&stream), closing(4007), "{message:?}");
         }
         let after = [
             Frame::text(HELLO),

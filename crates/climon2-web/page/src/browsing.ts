@@ -60,6 +60,18 @@ export function beside(rows: Row[], at: string | null, by: 1 | -1): string | nul
   return session === at ? null : session;
 }
 
+/**
+ * The session whose row takes the highlight of `gone`, which the user
+ * deleted, as the sessions `before` came to be `after`: the one at its place
+ * now, else the one before it. It is the monitor library's rule (`fallback`
+ * in climon2-monitor).
+ */
+export function heir(before: string[], after: string[], gone: string): string | null {
+  return after[before.indexOf(gone)] ?? after.at(-1) ?? null;
+}
+
+const named = (rows: Row[]) => rows.map(({ session }) => session);
+
 export class Browsing {
   /** The rows that the search finds, in the monitor's order. */
   listed: Row[] = [];
@@ -68,8 +80,9 @@ export class Browsing {
   private rows: Row[] = [];
   private query = "";
   /**
-   * A row that was highlighted has gone since the search last changed. No
-   * other takes its place, nor does the same one when it comes back.
+   * A row that was highlighted has gone since the search last changed, and
+   * its user did not delete it. No other takes its place, nor does the same
+   * one when it comes back.
    */
   private lost = false;
 
@@ -84,14 +97,16 @@ export class Browsing {
     this.finds(this.rows, query);
   }
 
-  /** The sessions are `rows` now. */
-  told(rows: Row[]): void {
+  /** The sessions are `rows` now. The user deleted those of `deleted`, which are gone. */
+  told(rows: Row[], deleted: ReadonlySet<string> = new Set()): void {
+    const before = this.listed;
     this.lists(rows, this.query);
     if (this.highlighted === null) {
       this.highlighted = this.lost ? null : this.first();
     } else if (!this.has(this.highlighted)) {
-      this.highlighted = null;
-      this.lost = true;
+      const own = deleted.has(this.highlighted);
+      this.highlighted = own ? heir(named(before), named(this.listed), this.highlighted) : null;
+      this.lost = !own;
     }
   }
 
