@@ -2251,8 +2251,59 @@ What it does not do:
   composed may send that character again. No real one is tested.
 
 In `page/src/`, `modifiers.ts` has the states, `chords.ts` makes the presses,
-and `key-row.ts` draws the row. Its editor in Settings is
-[#1394](https://github.com/jackgeek/climon2/issues/1394)'s.
+and `key-row.ts` draws the row.
+
+### The key row's editor
+
+The tab Key row of [Settings](#settings) changes which keys and buttons the
+row has, and their order
+([#1394](https://github.com/jackgeek/climon2/issues/1394)). It shows the row in
+cells of one size and, under them, the keys that are not in the row. Each
+change is saved at once as the preference `key_row`, and shows at once in every
+open web view.
+
+| To | Tap or press | Drag | Buttons |
+|---|---|---|---|
+| Move a key | The key, then the one whose place it takes | Along the row | Move left, Move right |
+| Take a key out | | Down to those that are not in the row | Take out of the row |
+| Add a key | The key, then the one it goes before | Up into the row | Add to the row |
+| Have the default row back | | | Reset key row |
+
+What it promises:
+
+- **Sessions and Settings move and never leave**, by no way. The web monitor
+  refuses a row without them too, and puts them back when the file lacks them.
+- **There is no Paste key**, in the row or to add. Text is pasted through the
+  [composer](#the-composer).
+- **An added key goes before Settings** where that is the last of the row, and
+  else to the end. It stays picked, so that the buttons can move it.
+- **The keyboard does all of it.** Each of the two groups is one stop for
+  `Tab`, in which the arrow keys, `Home` and `End` go from key to key. From a
+  picked key of the row, `Tab` leads on to what can be done with it.
+- **One line says what was picked and where it is now**, and a screen reader is
+  told it: `Esc is 3 of 22 in the row.`
+- **A drag begins 8 pixels from where the pointer went down**, so a tap may
+  slip. The key stays where it is seen when it is let go. If another web view
+  changes the row meanwhile, the key falls back.
+
+What it does not do:
+
+- The editor has Full screen in every browser, because the row is shared. A
+  browser that has no full screen for a page shows no such button in its row.
+- A finger on a key drags that key, and so does not scroll the tab. Beside the
+  keys it does.
+- Two web views that change the row at the same moment do not have their
+  changes joined: the last one is the row.
+- A change that is made while the connection is lost is not saved. The page
+  shows it until it connects again, as with every preference.
+- A name that this release does not know is gone from the file once the row is
+  changed here.
+- It has not been tried on a real phone or with a screen reader.
+
+In `page/src/`, `row-editing.ts` decides what each act makes of the row, and
+`row-editor.ts` draws the editor, with the faces that `key-row.ts` gives the
+keys. The names are written in the page too. A test holds them to
+`climon2-core/key-row-names.json`, which is generated from the registry.
 
 ### The size of the text
 
@@ -2294,7 +2345,9 @@ again ([#1934](https://github.com/jackgeek/climon2/issues/1934)). A screen
 reader is told whether it is pressed, and its icon shows what a press does.
 
 - **Where it is.** In the toolbar of the wide layout, and in the key row of a
-  touch device before Settings.
+  touch device just before Settings, unless the user
+  [moved it or took it out](#the-key-rows-editor)
+  ([#1394](https://github.com/jackgeek/climon2/issues/1394)).
 - **Only a press enters full screen.** The page never does so by itself.
 - **`Escape` goes to the session where the browser allows it.** A browser with
   a keyboard lock, such as Chrome and Edge, is asked for `Escape` while the
@@ -2322,8 +2375,6 @@ reader is told whether it is pressed, and its icon shows what a press does.
 
 What it does not do yet:
 
-- `key_row` has no name for the button, so the key row always has it, whatever
-  that [preference](#preferences) holds, just before Settings.
 - A narrow window without a touch screen has no key row, and so no button. The
   browser's own full screen, often `F11`, is there on most such devices.
 
@@ -2644,7 +2695,7 @@ row. It opens at its first tab.
 |---|---|---|
 | This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). | |
 | Notifications | The two switches of this browser and what a notification says, or one line where there are none ([Notifications in Settings](#notifications-in-settings)). | |
-| Key row | One line that says it cannot be changed yet. | The key row's editor ([#1394](https://github.com/jackgeek/climon2/issues/1394)). |
+| Key row | The keys of the row, those that are not in it, and what changes them ([The key row's editor](#the-key-rows-editor)). | |
 | Paired browsers | Pair a browser, and a card for each paired browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Whether a browser has notifications on, and turning them off ([#1423](https://github.com/jackgeek/climon2/issues/1423)). |
 | Passkeys | A line for each passkey with Remove, and a name with Add a passkey ([Passkeys in Settings](#passkeys-in-settings)). | |
 
@@ -4339,6 +4390,13 @@ The licences of the packages, the font and the icons are in
   simulated finger types into a real session with the keyboard up and down,
   and its own support for input methods composes. No real on-screen keyboard
   has a part in it.
+- `crates/climon2-e2e/browser/tests/key-row-editor.spec.ts` holds WUI-12 at the
+  Page layer in Chromium, Firefox and WebKit. In web views of two paired
+  browsers of a real web monitor, each way of editing changes the row of both.
+  The real web monitor also takes a row with every key, and skips an unknown
+  name in its file. The keyboard does the same alone, and the test reads what
+  is said. In Chromium a simulated finger picks, places and drags on a phone.
+  `page/tests/row-editing.test.ts` holds the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
   layer, with a confirmation over a panel, and WACC-04 for the panels there
   are, in Chromium, Firefox and WebKit. In both layouts each panel of
@@ -4427,7 +4485,9 @@ The licences of the packages, the font and the icons are in
   without it. The test sees Chromium asked for the lock and give it, `Escape`
   reach the session, and the lock end with full screen. That holding `Escape`
   leaves is Chromium's own and is not tested. The browsers that have no full
-  screen, refuse it or refuse the lock are stand-ins. The simulated finger is Chromium's
+  screen, refuse it or refuse the lock are stand-ins. In the key row the
+  button is where `key_row` has it, and stays out of a row without it as the
+  page enters and leaves full screen. The simulated finger is Chromium's
   alone, and no real phone has a part in it.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and

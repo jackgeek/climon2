@@ -1,7 +1,7 @@
 /* The page's one stylesheet: xterm.js's own styles, the terminal's font and
    the page's layout. The rows of the sessions are in rows.css, how a panel
    lies over the view in panels.css, what the phone layout has of its own
-   in phone.css, the key row in key-row.css, a toast in toasts.css, and the lost-connection bar in
+   in phone.css, the key row in key-row.css and its editor in row-editor.css, a toast in toasts.css, and the lost-connection bar in
    lost.css. A font is named by
    its plain name under /assets/, and the build writes the name with its
    content hash in its place. */
@@ -10,6 +10,7 @@
 @import "./panels.css";
 @import "./phone.css";
 @import "./key-row.css";
+@import "./row-editor.css";
 @import "./toasts.css";
 @import "./lost.css";
 

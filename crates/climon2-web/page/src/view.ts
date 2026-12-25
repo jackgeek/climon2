@@ -25,6 +25,7 @@ import { isMac } from "./pointer";
 import { slot, trouble } from "./relays";
 import { type Does, type Place as Keyboard, Router } from "./router";
 import type { Mode } from "./routing";
+import { RowEditor } from "./row-editor";
 import { lines } from "./rows";
 import { settings } from "./settings";
 import { Sheet } from "./sheet";
@@ -129,6 +130,10 @@ export class View {
     { presses: (press) => this.presses(press), types: (text) => this.types(text) },
     this.heard.signal,
   );
+  private readonly rowEditor = new RowEditor((row) => {
+    this.choices.choose("key_row", row);
+    this.draw();
+  }, this.heard.signal);
   private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
@@ -400,6 +405,7 @@ export class View {
     }
     this.sheet.draw(panels.open, !wide);
     this.composes();
+    this.rowEditor.draw(panels.has("key-row"), this.choices.now.key_row);
     this.copy.draw(panels.has("copy"), this.told.selection, this.told.lost);
     this.list.arranged(!wide);
     const { selection, back, incomplete } = this.told;

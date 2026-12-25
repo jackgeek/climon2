@@ -12,7 +12,7 @@ import { PREFERENCES, row, sessions, tell } from "../fed";
 import { given, input } from "../given";
 import { type Clocks, expect, test } from "../harness";
 import { type Step, does } from "../input-method";
-import { KEYBOARD, PHONE, Touch, inRow, middle, onScreenKeyboard, takesText } from "../phone";
+import { KEYBOARD, PHONE, Touch, device, inRow, middle, onScreenKeyboard, takesText } from "../phone";
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
 import type { WebMonitor } from "../web-monitor";
@@ -20,7 +20,7 @@ import type { WebMonitor } from "../web-monitor";
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
   ..."sessions.large Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
-  ..."web.compose web.copy web.font_smaller web.font_larger web.settings".split(" "),
+  ..."web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 ];
 const TERMINAL = "Terminal input";
 
@@ -32,15 +32,6 @@ async function clicks(page: Page, ...names: string[]): Promise<void> {
   for (const name of names) {
     await key(page, name).click();
   }
-}
-
-/** Has the page be on a touch device, which is a Mac or not. */
-async function device(page: Page, mac = false): Promise<void> {
-  await page.addInitScript((mac) => {
-    const asks = matchMedia.bind(globalThis);
-    globalThis.matchMedia = (query) => asks(query === "(pointer: coarse) and (hover: none)" ? "all" : query);
-    Object.defineProperty(navigator, "platform", { get: () => (mac ? "MacIntel" : "Linux x86_64") });
-  }, mac);
 }
 
 /** Shows a session with the keyboard in it, on a page whose key row has `names`. */
@@ -236,18 +227,14 @@ test("#1393: the row has the order that the user gave it, in every change, and k
   const names = () =>
     page.locator("#key-row button:visible").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.key ?? one.id));
   const buttons = ["key-compose", "key-copy", "key-smaller-font", "key-larger-font", "key-full-screen", "key-settings"];
-  expect((await names()).filter((name) => name !== "key-full-screen")).toEqual([
-    "key-sessions",
-    ...DEFAULT.slice(1, 16),
-    ...buttons.filter((name) => name !== "key-full-screen"),
-  ]);
+  expect(await names()).toEqual(["key-sessions", ...DEFAULT.slice(1, 16), ...buttons]);
   for (const button of await page.locator("#key-row button:visible").all()) {
     const { width = 0, height = 0 } = (await button.boundingBox()) ?? {};
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(40);
   }
   await page.locator("#key-settings").focus();
   await tell(page, [{ ...PREFERENCES, key_row: ["web.settings", "F5", "web.copy", "Esc", "sessions.large"] }]);
-  await expect.poll(async () => (await names()).filter((name) => name !== "key-full-screen")).toEqual([
+  await expect.poll(names).toEqual([
     "key-settings",
     "F5",
     "key-copy",

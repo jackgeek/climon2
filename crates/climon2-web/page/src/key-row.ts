@@ -17,10 +17,9 @@ const BUTTONS: Record<string, string> = {
   "web.copy": "key-copy",
   "web.font_smaller": "key-smaller-font",
   "web.font_larger": "key-larger-font",
+  "web.full_screen": "key-full-screen",
   "web.settings": "key-settings",
 };
-/** Full screen has no name in the preference. It is always there, before Settings. */
-const FULL_SCREEN = "key-full-screen";
 
 /** What a key shows, and what it is called where that is not its name. */
 const KEYS: Record<string, [string, string] | undefined> = {
@@ -33,6 +32,17 @@ const KEYS: Record<string, [string, string] | undefined> = {
   Delete: ["Del", "Delete"],
   prefix: ["Prefix", "Prefix"],
 };
+
+/** What the key or button that the preference calls `name` shows, in the row and in its editor, and what it is called. */
+export function face(name: string): { shows: string | Node; called: string } {
+  const button = BUTTONS[name];
+  if (button) {
+    const icon = element(button).querySelector("svg") as Element;
+    return { shows: icon.cloneNode(true), called: element(button).title };
+  }
+  const [shows, called] = KEYS[name] ?? [name, name];
+  return { shows, called };
+}
 
 /** What the row asks of the view. */
 export type Around = {
@@ -123,12 +133,10 @@ export class KeyRow {
     const buttons = new Map(Object.entries(BUTTONS).map(([name, id]) => [name, element(id)]));
     const missing = [...buttons].filter(([name]) => !names.includes(name)).map(([, button]) => button);
     for (const [name, button] of buttons) {
-      button.hidden = !names.includes(name);
+      // Whether it is hidden is for others to say: Full screen is where the browser has none.
+      button.classList.toggle("left-out", !names.includes(name));
     }
-    const shown = names.flatMap((name) => {
-      const button = buttons.get(name) ?? this.key(name);
-      return name === "web.settings" ? [element(FULL_SCREEN), button] : [button];
-    });
+    const shown = names.map((name) => buttons.get(name) ?? this.key(name));
     const { scrollLeft } = row;
     row.replaceChildren(...missing, ...shown);
     row.scrollLeft = scrollLeft;
@@ -144,11 +152,11 @@ export class KeyRow {
       return made;
     }
     const key = document.createElement("button");
-    const [says, called] = KEYS[name] ?? [name, name];
+    const { shows, called } = face(name);
     key.type = "button";
     key.className = "key";
     key.dataset.key = name;
-    key.textContent = says;
+    key.append(shows);
     key.setAttribute("aria-label", called);
     key.addEventListener("click", () => this.taps(name), { signal: this.signal });
     this.keys.set(name, key);
