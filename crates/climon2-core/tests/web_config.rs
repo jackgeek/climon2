@@ -410,7 +410,7 @@ fn fitted_total(text: &str) -> (u64, String) {
 fn wlim_02_the_web_monitors_total_holds_a_session_and_a_web_view() {
     let session = 1000 + 200 + 30 + 3_407_872 + 2_097_152;
     let shared = 67_108_864 + 2392 * 1024 + 8;
-    let beside = 2 * 1_048_576 + 2 * (65_536 + 4096) + 21 * 65_536;
+    let beside = 2 * 1_048_576 + 2 * (65_536 + 4096) + 22 * 65_536;
     for (setting, show) in [
         ("", 4_194_304),
         ("web.limits.show_bytes = 1048576\n", 1_048_576),
@@ -438,7 +438,7 @@ fn wlim_02_the_web_monitors_total_holds_a_session_and_a_web_view() {
 /// each setting that takes from it.
 #[test]
 fn an_unset_total_rises_for_a_web_view() {
-    const LEAST: u64 = 1230 + 3_407_872 + 2_097_152 + 67_108_864 + 2_449_416 + 7_806_976;
+    const LEAST: u64 = 1230 + 3_407_872 + 2_097_152 + 67_108_864 + 2_449_416 + 7_872_512;
     for (path, default, value) in [
         ("resources.release_bytes", 67_108_864, 600_000_000),
         ("resources.stack_bytes", 2_097_152, 600_000_000),

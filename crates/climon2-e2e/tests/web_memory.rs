@@ -42,8 +42,8 @@ const CLIENT: u64 = 3_407_872 + 2_097_152;
 const MODEL: u64 = 4_850_887 + 12_115_200;
 /// What a web view reserves beside its `show`: 1 MiB of live bytes, a
 /// message each way as its socket holds it, a paste of 1 MiB, 16 messages
-/// that wait for the monitor, and the last of each of five state messages.
-const BESIDE: u64 = 1_048_576 + 2 * 69_632 + 1_048_576 + 16 * 65_536 + 5 * 65_536;
+/// that wait for the monitor, and the last of each of six state messages.
+const BESIDE: u64 = 1_048_576 + 2 * 69_632 + 1_048_576 + 16 * 65_536 + 6 * 65_536;
 /// `web.limits.show_bytes` when nothing sets it.
 const SHOW: u64 = 4_194_304;
 

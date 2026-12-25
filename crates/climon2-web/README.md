@@ -2666,7 +2666,7 @@ What it does not do yet:
 What a web view may hold counts against the monitor's memory,
 `monitor.limits.memory.total_bytes`
 ([#1384](https://github.com/jackgeek/climon2/issues/1384)). At its `hello` each
-web view reserves all of it, 7,806,976 bytes by default
+web view reserves all of it, 7,872,512 bytes by default
 ([what that is](../../docs/for-humans/behaviour/monitor/operational-limits.md#web-views-in-the-total)).
 The monitor library keeps the one account (`Monitor::reserve`).
 
