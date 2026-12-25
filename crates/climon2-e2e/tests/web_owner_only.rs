@@ -206,6 +206,7 @@ fn wrev_07_only_the_user_can_open_what_the_web_monitor_keeps() {
         let turn_on = json!({
             "type": "notifications_on", "id": 4, "endpoint": subscription.endpoint(),
             "key": subscription.p256dh(), "secret": subscription.auth(),
+            "renewal": false,
         });
         assert_eq!(answered(&mut view, &turn_on), done(4));
         let _ = service.awaited(1);
@@ -309,7 +310,10 @@ fn wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in() {
     assert_eq!(entries.len(), 2);
     for (entry, browser) in entries.iter().zip([&phone, &laptop]) {
         let members: Vec<_> = entry.as_object().expect("an object").keys().collect();
-        assert_eq!(members, ["address", "key", "name", "paired", "used"]);
+        assert_eq!(
+            members,
+            ["address", "key", "name", "paired", "shown", "used"]
+        );
         // The key is the public one: the 65 bytes of a point.
         assert_eq!(entry["key"], json!(browser.key_text()));
         assert_eq!(browser.public_key().len(), 65);
@@ -485,6 +489,7 @@ fn wcmd_07_no_request_of_a_browser_reaches_the_command_socket() {
         json!({ "type": "pair", "address": origin }).to_string(),
         "{\"type\":\"reread\"}".to_owned(),
         "{\"type\":\"list\"}".to_owned(),
+        "{\"type\":\"status\"}".to_owned(),
         "{\"type\":\"approve\",\"name\":\"Mine\"}".to_owned(),
         "{\"type\":\"cancel\"}".to_owned(),
     ];

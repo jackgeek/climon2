@@ -197,6 +197,10 @@ pub struct MonitorConfig {
     runtime: RuntimeSettings,
     #[serde(skip)]
     tui: TuiSettings,
+    /// What a web view reserves, while the limits of a web monitor are
+    /// checked ([`MonitorConfig::hold`]).
+    #[serde(skip)]
+    web_view: Option<u64>,
 }
 
 /// The client bindings as the monitor reports them. Neither can be turned
@@ -221,6 +225,7 @@ impl MonitorConfig {
             monitor: file.monitor,
             runtime: file.runtime,
             tui,
+            web_view: None,
         })
     }
 
@@ -239,13 +244,17 @@ impl MonitorConfig {
 
     /// This snapshot with its limits fitted to hold one session's
     /// `mandatory` allocation and an event queue of at least
-    /// `least_event_bytes`, as [`Limits::hold`] says.
+    /// `least_event_bytes`, as [`Limits::hold`] says, and, in a web
+    /// monitor, one web view beside that ([`Limits::hold_web_view`]).
     pub fn hold(
         mut self,
         mandatory: MandatoryAllocation,
         least_event_bytes: u64,
     ) -> Result<Self, ConfigError> {
         self.monitor.limits = self.monitor.limits.hold(mandatory, least_event_bytes)?;
+        if let Some(web_view) = self.web_view {
+            self.monitor.limits = self.monitor.limits.hold_web_view(mandatory, web_view)?;
+        }
         Ok(self)
     }
 

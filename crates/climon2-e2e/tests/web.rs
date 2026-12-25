@@ -2,7 +2,7 @@
 //! test home, at the Web layer: real programs, no browser. The scenarios
 //! are rows of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`): WREQ-01, WLIFE-01,
-//! WCMD-08 for `c2 web`, the "still running" record of WLOG-01, and
+//! WCMD-08, the "still running" record of WLOG-01, and
 //! WLOG-06. Every expectation is written here from those rows and the
 //! specification's settings table, never taken from the code under test.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -20,10 +20,12 @@ use std::{
     net::{SocketAddr, TcpStream},
     os::unix::fs::PermissionsExt,
     path::Path,
+    process::Output,
 };
 use support::{
     Package,
     library::archive,
+    scripted,
     web::{c2, config, refusal, refused, started},
 };
 
@@ -213,6 +215,61 @@ const RANGES: [(&str, i64, i64); 4] = [
     ("web.notifications.hold_seconds", 0, 300),
     ("web.limits.show_bytes", 1_048_576, 67_108_864),
 ];
+
+/// `c2 exec` in a home whose `config.toml` is `config`: what it left once
+/// it started a session, or did not.
+fn exec(package: &Package, config: &str) -> Output {
+    let file = package.isolation.climon2_home().join("config.toml");
+    fs::write(file, config).expect("write config.toml");
+    scripted(package, "c2", &["exec", "--detached", "true"])
+}
+
+/// WCMD-08 (C17, C22, C24), `c2 exec`'s part: it reads no setting of
+/// `web`, and checks the table all the same. Each end of each range is
+/// accepted. One past it, the wrong type, a wrong form, and a mistake in
+/// another table stop it as they stop `c2 web`, with the config registry's
+/// message.
+#[test]
+fn wcmd_08_a_mistake_in_the_web_table_stops_c2_exec_too() {
+    let package = Package::new();
+    let ports = ("web.port", 1, 65535);
+    for (path, min, max) in RANGES.into_iter().chain([ports]) {
+        let both = [min, max].map(|end| exec(&package, &format!("{path} = {end}\n")));
+        for accepted in both {
+            assert_eq!(accepted.status.code(), Some(0), "{path}: {accepted:?}");
+        }
+        let message = format!("{path} must be an integer from {min} to {max}");
+        for wrong in [
+            format!("{}", min - 1),
+            format!("{}", max + 1),
+            format!("\"{min}\""),
+        ] {
+            assert_exec_stops(&package, &format!("{path} = {wrong}\n"), &message);
+        }
+    }
+    for (mistake, message) in [
+        (
+            "web.notifications.enabled = 0\n",
+            "web.notifications.enabled must be true or false",
+        ),
+        (
+            "tui.color = \"often\"\n",
+            "tui.color must be \"auto\" or \"never\"",
+        ),
+    ] {
+        assert_exec_stops(&package, mistake, message);
+    }
+    package.isolation.assert_clean();
+}
+
+/// `c2 exec` with `config` as its `config.toml` runs nothing, exits with
+/// the climon2 error code and says the config registry's `message`, as
+/// `c2 web` does.
+fn assert_exec_stops(package: &Package, config: &str, message: &str) {
+    let said = refusal(&exec(package, config));
+    let expected = format!("climon2: error: config.toml is invalid: {message}");
+    assert!(said.starts_with(&expected), "{config}: {said}");
+}
 
 /// `c2 web` with `rest` in its `config.toml` starts, and is stopped.
 fn assert_accepted(package: &Package, rest: &str) {

@@ -8,8 +8,8 @@
 //!
 //! Every scenario here moves the web monitor's clock by days, so none
 //! runs against a release archive, which has no clock to move. That an
-//! expiry is told to the web views, and that a notification is no use,
-//! are for the tickets that build those (#1400, #1423).
+//! expiry is told to the web views is held in `web_announced.rs`, and
+//! that a notification is no use in `web_following.rs`.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]

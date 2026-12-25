@@ -51,10 +51,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: dist-${{ matrix.platform }}
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev
       - name: Require native architecture and install target slices
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -123,10 +119,6 @@ jobs:
           expected=arm64
           if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
           test "$(uname -m)" = "$expected"
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev
       - name: Verify and name the exact downloaded artifact
         env:
           PLATFORM: ${{ matrix.platform }}

@@ -6,7 +6,7 @@
 //! link, and the streams that need it wait here meanwhile. Once the load
 //! has returned, the link's thread starts their clients.
 use crate::{admit::Unadmitted, advertise::Live};
-use climon2_core::VersionName;
+use climon2_core::{VersionName, native::Limits};
 use climon2_embed::load::{Loaded, Refusal};
 use climon2_link::EndReason;
 use std::{
@@ -30,6 +30,9 @@ pub(super) struct Opening {
     /// What the latest pass found of its session when it was opened.
     pub(super) live: Live,
     pub(super) generation: u64,
+    /// The limits its client is made with, which fit what its stream can
+    /// carry (`fitting`).
+    pub(super) limits: Limits,
     /// Why the stream ends, once it was closed or broke a rule while it
     /// waited: its client is shut down as soon as it is published.
     pub(super) reason: Option<EndReason>,
@@ -144,6 +147,7 @@ mod tests {
             stream,
             live,
             generation: 3,
+            limits: climon2_core::config::RelayLimits::default().library(),
             reason: None,
         }
     }

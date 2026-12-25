@@ -3,6 +3,8 @@
 import { expect, test } from "bun:test";
 import { choices, preferences } from "./preferences";
 
+const NOT_SAVED = { code: "not_saved", text: "Permission denied (os error 13)" };
+
 test("a choice holds at once and is asked for once", () => {
   const { choices: mine, asked } = choices();
   expect(mine.now.sidebar).toBe("expanded");
@@ -32,10 +34,36 @@ test("an answer settles its own choice alone, and one that was not saved holds t
   const { choices: mine } = choices();
   mine.choose("sidebar", "closed");
   mine.choose("drawers_hidden", true);
-  mine.answered({ type: "result", id: 1, error: { code: "not_saved", text: "full" } });
+  mine.answered({ type: "result", id: 1, error: NOT_SAVED });
   mine.answered({ type: "result", id: 9, error: null });
   expect(mine.now).toMatchObject({ sidebar: "closed", drawers_hidden: true });
   // The first is the web monitor's to tell now. The second is still under way.
   mine.tells(preferences({ sidebar: "collapsed" }));
   expect(mine.now).toMatchObject({ sidebar: "collapsed", drawers_hidden: true });
+});
+
+test("WPREF-03: a choice that was not saved holds, and an answer to another request is not its own", () => {
+  const { choices: mine, asked } = choices();
+  mine.choose("sidebar", "closed");
+  mine.choose("drawers_hidden", true);
+  mine.answered({ type: "result", id: 9, error: NOT_SAVED });
+  mine.answered({ type: "result", id: 1, error: NOT_SAVED });
+  mine.answered({ type: "result", id: 1, error: NOT_SAVED });
+  mine.answered({ type: "result", id: 2, error: null });
+  expect(mine.now).toMatchObject({ sidebar: "closed", drawers_hidden: true });
+  expect(asked().length).toBe(2);
+});
+
+test("wloss_03: what was chosen on a lost connection gives way to what the next one tells", () => {
+  const { choices: mine, asked } = choices();
+  mine.choose("sidebar", "closed");
+  mine.choose("font_size_wide", 20);
+  asked();
+  mine.renews(preferences({ sidebar_width: 400 }));
+  expect(mine.now).toMatchObject({ sidebar: "expanded", font_size_wide: 13, sidebar_width: 400 });
+  // An answer on the new connection is to a request of its own, though it
+  // may have the number of an older one.
+  mine.answered({ type: "result", id: 1, error: null });
+  expect(mine.now.sidebar).toBe("expanded");
+  expect(asked()).toEqual([]);
 });

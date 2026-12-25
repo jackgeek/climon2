@@ -597,9 +597,9 @@ fn a_wrong_checked_by_is_a_fault() {
 /// and the relay's `cm1_limits`, the take-control key and the runtime
 /// directory; the session daemon its start arguments; the monitor what its configuration and its
 /// limits' accessors return; the relay what its limits' accessors return;
-/// the web monitor the keys, the key mode, the key hints, the runtime
-/// directory and the limits' accessors of its monitor configuration, and
-/// its `web` section (#1142, items 17 and 23).
+/// the web monitor the whole of its read, so that a `tui` setting it does
+/// not share is a fault as soon as it is in there (#1142, items 17, 23 and
+/// 24; WCMD-10).
 fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
     let bytes = text.as_bytes();
     let exec = ExecConfig::parse(bytes).map_err(|error| format!("exec: {error}"))?;
@@ -676,36 +676,8 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
             ),
         ),
         (Artefact::Relay, relay_accessors),
-        (Artefact::WebMonitor, web_monitor(&web)),
+        (Artefact::WebMonitor, format!("{web:?}")),
     ]))
-}
-
-/// What the web monitor is handed of `web`.
-fn web_monitor(web: &WebConfig) -> String {
-    let monitor = web.monitor();
-    let limits = &monitor.settings().limits;
-    format!(
-        "{} {} {:?} {} {:?} {:?} {:?}",
-        monitor.escape_prefix(),
-        monitor.take_control_key(),
-        monitor.tui().keys,
-        monitor.tui().show_key_hints,
-        monitor.runtime(),
-        (
-            limits.library(),
-            limits.discovery(),
-            limits.model(),
-            limits.retry(),
-            limits.memory(),
-            limits.cadence(),
-            limits.search_bytes(),
-            limits.lanes(),
-            limits.admission(),
-            limits.assembly(),
-            limits.history_rows(),
-        ),
-        web.web(),
-    )
 }
 
 /// `path` set to `value` as one line of TOML.

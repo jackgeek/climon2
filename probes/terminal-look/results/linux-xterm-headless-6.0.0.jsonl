@@ -1,0 +1,17 @@
+{"sampler":"xterm-headless","xterm":"6.0.0","node":"v20.20.2"}
+{"variant":"vscode-window-options","mark":"colours","title":"c2probe original title","cells":[[{"char":" ","fg":"mode 0 -1","bg":"3a5f81"},{"char":"█","fg":"3a5f80","bg":"mode 0 -1"}],[{"char":" ","fg":"mode 0 -1","bg":"815f3a"},{"char":"█","fg":"815f3b","bg":"mode 0 -1"}],[{"char":" ","fg":"mode 0 -1","bg":"363636"},{"char":"█","fg":"363637","bg":"mode 0 -1"}],[{"char":" ","fg":"mode 0 -1","bg":"0e390d"},{"char":"█","fg":"0e390c","bg":"mode 0 -1"}],[{"char":" ","fg":"mode 0 -1","bg":"898989"},{"char":"█","fg":"898988","bg":"mode 0 -1"}],[{"char":" ","fg":"mode 0 -1","bg":"060606"},{"char":"█","fg":"060607","bg":"mode 0 -1"}],[{"char":" ","fg":"mode 0 -1","bg":"070707"},{"char":"█","fg":"070706","bg":"mode 0 -1"}]]}
+{"variant":"vscode-window-options","mark":"glyphs","title":"c2probe original title","cells":[{"char":"▄","fg":"f0a000","bg":"102030"},{"char":"█","fg":"f0a000","bg":"102030"},{"char":"▀","fg":"f0a000","bg":"102030"},{"char":"█","fg":"00c0f0","bg":"102030"},{"char":"▁","fg":"f040c0","bg":"102030"},{"char":"█","fg":"f040c0","bg":"102030"}]}
+{"variant":"vscode-window-options","mark":"title-1","title":"c2probe title A"}
+{"variant":"vscode-window-options","mark":"title-2","title":"🔗 climon2 (2)"}
+{"variant":"vscode-window-options","mark":"title-3","title":"🔗 climon2"}
+{"variant":"vscode-window-options","mark":"title-4","title":"🔗 climon2"}
+{"variant":"vscode-window-options","mark":"title-5","title":"🔗 climon2"}
+{"variant":"vscode-window-options","mark":"title-6","title":"🔗 climon2"}
+{"variant":"vscode-window-options","replies":["\\e[?1036;0$y","\\eP1$r0m\\e\\","\\e[?1;2c"],"titles":["c2probe original title","c2probe title A","🔗 climon2 (2)","🔗 climon2"]}
+{"variant":"title-stack-allowed","mark":"title-1","title":"c2probe title A"}
+{"variant":"title-stack-allowed","mark":"title-2","title":"🔗 climon2 (2)"}
+{"variant":"title-stack-allowed","mark":"title-3","title":"🔗 climon2"}
+{"variant":"title-stack-allowed","mark":"title-4","title":"c2probe title A"}
+{"variant":"title-stack-allowed","mark":"title-5","title":"c2probe title A"}
+{"variant":"title-stack-allowed","mark":"title-6","title":"c2probe original title"}
+{"variant":"title-stack-allowed","replies":["\\e[?1036;0$y","\\eP1$r0m\\e\\","\\e[?1;2c"],"titles":["c2probe original title","c2probe title A","🔗 climon2 (2)","🔗 climon2","c2probe title A","c2probe original title"]}

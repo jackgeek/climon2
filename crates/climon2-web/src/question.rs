@@ -16,7 +16,7 @@ use crate::{
     clock::Clock,
     page,
     pair::{Input, Lines},
-    state,
+    state::{self, Found},
 };
 use climon2_platform::{
     connection, peer,
@@ -54,6 +54,12 @@ const REREAD: Question = Question {
 pub(crate) const LIST: Question = Question {
     asks: "list",
     answer: "list",
+};
+
+/// Where the web monitor runs, and how full it is.
+pub(crate) const STATUS: Question = Question {
+    asks: "status",
+    answer: "status",
 };
 
 /// Has the web monitor that the `web` folder `folder` says is running read
@@ -128,9 +134,18 @@ fn put_until(
     let Ok(found) = state::found(folder) else {
         return Reply::Silent;
     };
-    let Some(found) = found else {
-        return Reply::NoneRuns;
-    };
+    found.map_or(Reply::NoneRuns, |found| ask(&found, question, clock, until))
+}
+
+/// Asks the web monitor that `found` says is running `question`, as
+/// [`put_until`] does. Only its socket decides whether one runs: what a
+/// killed web monitor left behind names a socket on which nobody listens.
+pub(crate) fn ask(
+    found: &Found,
+    question: Question,
+    clock: &mut dyn Clock,
+    until: Option<Duration>,
+) -> Reply {
     match SocketStream::connect(&found.socket) {
         // A failure on the way is no answer.
         Ok(stream) => asked(stream, question, clock, until).unwrap_or(Reply::Silent),

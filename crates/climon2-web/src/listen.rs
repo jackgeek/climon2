@@ -29,6 +29,27 @@ pub(crate) fn loopback(port: u16, bind: Bind<'_>) -> io::Result<Vec<TcpListener>
     Ok(listeners)
 }
 
+/// The one port of `listeners`, which a web monitor that restarted in
+/// place for an upgrade handed over (#1415): each must be bound to one of
+/// this machine's two loopback addresses, all at one port, as
+/// [`loopback`] binds them. Anything else refuses the start: the web
+/// monitor serves on loopback only, whatever it is handed.
+pub(crate) fn handed(listeners: &[TcpListener]) -> io::Result<u16> {
+    let addresses = listeners.iter().map(TcpListener::local_addr);
+    let addresses = addresses.collect::<io::Result<Vec<_>>>()?;
+    let port = addresses.first().map(SocketAddr::port);
+    let ours = |address: &SocketAddr| {
+        let both = Loopback::BOTH.iter();
+        port.is_some_and(|port| both.clone().any(|family| family.address(port) == *address))
+    };
+    match port {
+        Some(port) if addresses.iter().all(ours) => Ok(port),
+        _ => Err(io::Error::other(format!(
+            "what was handed over does not listen on loopback at one port: {addresses:?}"
+        ))),
+    }
+}
+
 /// The start failure for `address`, which could not be bound.
 fn refused(address: SocketAddr, error: &io::Error) -> io::Error {
     let why = if error.kind() == io::ErrorKind::AddrInUse {
@@ -60,6 +81,36 @@ pub(crate) mod tests {
     /// place of the one asked for, so no test needs a port to be free.
     pub(crate) fn any_port(family: Loopback, _port: u16) -> io::Result<Option<TcpListener>> {
         family.listen(0)
+    }
+
+    /// #1415: listeners that were handed over are taken only when each is
+    /// on a loopback address and all are at one port, which is theirs and
+    /// not the settings'. Anything else is refused and named.
+    #[test]
+    fn handed_listeners_are_on_loopback_at_one_port_or_refused() {
+        let fourth = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let port = fourth.local_addr().unwrap().port();
+        let mut ours = vec![fourth];
+        // The port may be another program's on the other address.
+        ours.extend(Loopback::V6.listen(port).ok().flatten());
+        assert_eq!(handed(&ours).unwrap(), port);
+        assert_eq!(handed(&ours[..1]).unwrap(), port);
+
+        let other = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let other_port = other.local_addr().unwrap().port();
+        let refused = handed(&[ours.remove(0), other]).unwrap_err().to_string();
+        assert_eq!(
+            refused,
+            format!(
+                "what was handed over does not listen on loopback at one port: \
+                 [127.0.0.1:{port}, 127.0.0.1:{other_port}]"
+            )
+        );
+        let every = TcpListener::bind("0.0.0.0:0").unwrap();
+        let refused = handed(&[every]).unwrap_err().to_string();
+        assert!(refused.contains("[0.0.0.0:"), "{refused}");
+        let nothing = handed(&[]).unwrap_err().to_string();
+        assert!(nothing.ends_with("at one port: []"), "{nothing}");
     }
 
     fn failing(kind: io::ErrorKind) -> io::Result<Option<TcpListener>> {

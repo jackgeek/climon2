@@ -20,6 +20,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
     io::{self, Read as _, Write as _},
     net::{SocketAddr, TcpStream},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// The key RFC 6455 opens its example socket with, and the value its
@@ -41,12 +42,38 @@ pub const RELOAD: u16 = 4000;
 pub const NOT_PAIRED: u16 = 4003;
 pub const VIOLATION: u16 = 4007;
 
-/// The `hello` of a page that the user opened and that shows no session,
-/// from the web view protocol's Hello section.
-pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"user\",\"session\":null,\
+/// The `hello` of a page that connected by itself and shows no session,
+/// from the web view protocol's Hello section: one that goes to no session
+/// before it is told to.
+pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"itself\",\
+                         \"page\":\"00000000000000000000000000000000\",\"session\":null,\
                          \"notification\":null,\"report\":{\"visible\":true,\"focused\":true,\
                          \"presence\":\"covered\",\"size\":null,\"scrolled\":false,\
                          \"highlighted\":null}}";
+
+/// The types of what a web view is told after its `hello`, in this order,
+/// from the web view protocol's page `hello.md`.
+pub const GREETING: [&str; 10] = [
+    "setup",
+    "monitor",
+    "sessions",
+    "relays",
+    "selection",
+    "bindings",
+    "availability",
+    "preferences",
+    "browsers",
+    "pairing",
+];
+/// The `hello` of a page that the user opened, or reloaded by hand. It goes
+/// to the session its paired browser showed last.
+pub const HELLO_BY_HAND: &str = "{\"type\":\"hello\",\"opened\":\"user\",\
+                                 \"page\":\"00000000000000000000000000000000\",\"session\":null,\
+                                 \"notification\":null,\"report\":{\"visible\":true,\
+                                 \"focused\":true,\"presence\":\"covered\",\"size\":null,\
+                                 \"scrolled\":false,\"highlighted\":null}}";
+/// The identifier of the page in both.
+const PAGE: &str = "00000000000000000000000000000000";
 pub const PONG_MESSAGE: &str = "{\"type\":\"pong\"}";
 /// No message of the protocol is larger, in either direction.
 const MESSAGE_MOST: u64 = 65_536;
@@ -405,6 +432,14 @@ pub enum Answering {
     Empty,
 }
 
+/// `hello` with the identifier of a page that no other has: each page makes
+/// its own.
+fn of_its_own(hello: &str) -> String {
+    static PAGES: AtomicU64 = AtomicU64::new(1);
+    let page = PAGES.fetch_add(1, Ordering::Relaxed);
+    hello.replace(PAGE, &format!("{page:032x}"))
+}
+
 impl Browser {
     /// Opens the socket as its page does.
     ///
@@ -495,16 +530,37 @@ impl Browser {
         socket
     }
 
-    /// Signs in and says `hello`: a web view's socket.
+    /// Signs in and says `hello`: a web view's socket, of a page that is no
+    /// other's.
     ///
     /// # Panics
     ///
     /// As [`Self::sign_in`] does.
     #[must_use]
     pub fn view(&self) -> Socket {
+        self.view_saying(&of_its_own(HELLO))
+    }
+
+    /// As [`Self::view`], for a page whose `hello` is this one.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::sign_in`] does.
+    #[must_use]
+    pub fn view_saying(&self, hello: &str) -> Socket {
         let mut socket = self.sign_in();
-        socket.say(HELLO);
+        socket.say(hello);
         socket
+    }
+
+    /// As [`Self::view`], for a page that the user opened by hand.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::sign_in`] does.
+    #[must_use]
+    pub fn view_by_hand(&self) -> Socket {
+        self.view_saying(&of_its_own(HELLO_BY_HAND))
     }
 }
 

@@ -913,7 +913,13 @@ fn full_width_statuses_pass_through_the_client_the_cli_and_the_launcher() {
         let ended = terminal
             .wait_exit()
             .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
-        assert_eq!(ended, status, "{status:#x}: {}", terminal.screen());
+        let screen = terminal.screen();
+        assert_eq!(
+            ended,
+            status,
+            "{status:#x}: {screen}\nLOGS:\n{}",
+            home.logs()
+        );
     }
 }
 
