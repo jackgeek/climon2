@@ -37,8 +37,12 @@ A program that lets the user interact with one session at a time and switch betw
 _Avoid_: Dashboard, multiplexer, switcher
 
 **Monitor library**:
-The reusable form of a monitor, with no interface of its own, on which the monitor's terminal interface is built and the planned web monitor will be.
+The reusable form of a monitor, with no interface of its own, on which the TUI monitor and the web monitor are built.
 _Avoid_: Monitor core, monitor backend, engine
+
+**TUI monitor**:
+A monitor that presents sessions in its own terminal interface, run by `c2`.
+_Avoid_: Terminal monitor, console monitor, TUI
 
 **Virtual terminal**:
 A model of a session's screen, kept current from the session's output; the session daemon's is the source of truth, and a monitor's is a copy.
@@ -164,7 +168,7 @@ The grant that makes the newest successor an attachment and the controller when 
 _Avoid_: Automatic takeover, failover
 
 **Shown session**:
-A session a monitor presents to its user: the selected session of a monitor with a terminal interface, or a session that one of a web monitor's web views holds. A menu over it does not stop it being shown, which distinguishes it from viewing.
+A session a monitor presents to its user: the selected session of a TUI monitor, or a session that one of a web monitor's web views holds. A menu over it does not stop it being shown, which distinguishes it from viewing.
 _Avoid_: Viewed session, active session, foreground session
 
 **Yield**:
@@ -399,8 +403,12 @@ _Avoid_: Channel, tunnel
 ## Web monitor
 
 **Web monitor**:
-A planned monitor without a terminal interface of its own, run by `c2 web`, that presents sessions to the user's browsers.
+A monitor, run by `c2 web`, that presents sessions to the user's browsers and never in a terminal; its only terminal interface is the web monitor console.
 _Avoid_: Web server, web daemon, web client
+
+**Web monitor console**:
+The terminal interface `c2 web` runs for the user at the serving machine: it shows the web monitor's addresses, its paired browsers and connected web views, and pairs a browser. It never shows a session.
+_Avoid_: Console, dashboard, TUI, control panel
 
 **Web view**:
 The browser side of a web monitor, where the user sees and drives sessions.
