@@ -2,12 +2,12 @@
 // (#1934). The expectations are written from that ticket.
 import type { Page } from "@playwright/test";
 import { shows } from "../drawn";
-import { tell } from "../fed";
+import { PREFERENCES, tell } from "../fed";
 import { Frames } from "../frames";
 import { browserLeaves, enters, full, leaves } from "../full-screen";
 import { given, input } from "../given";
 import { expect, test } from "../harness";
-import { Touch, inRow } from "../phone";
+import { Touch, device, inRow } from "../phone";
 import { long, resizesOnce } from "../resizing";
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
@@ -119,6 +119,30 @@ test("#1934: on a phone the key row has the button, for a finger", async ({ page
   expect(frames.shows.length).toBeGreaterThan(0);
 });
 
+/** The preferences of a user whose key row has the button, or has it no more. */
+const kept = (...names: string[]) => ({ ...PREFERENCES, key_row: ["sessions.large", ...names, "web.settings"] });
+
+test("#1394: the key row has the button where the user put it, and only while it is in the row @all", async ({ page, web }) => {
+  await page.setViewportSize(WIDE);
+  await device(page);
+  await given(page, web, "text");
+  const row = page.locator("#key-row button:visible");
+  const names = () => row.evaluateAll((all) => all.map((one) => one.id));
+  await tell(page, [kept("web.full_screen", "web.copy")]);
+  await expect.poll(names).toEqual(["key-sessions", "key-full-screen", "key-copy", "key-settings"]);
+  await tell(page, [kept("web.copy")]);
+  await expect.poll(names).toEqual(["key-sessions", "key-copy", "key-settings"]);
+  // The toolbar's own button is there all the same, and does not bring this one back.
+  await enters(page, () => button(page).click());
+  await says(page, true);
+  expect(await names()).toEqual(["key-sessions", "key-copy", "key-settings"]);
+  await leaves(page, () => button(page).click(), WIDE);
+  await says(page, false);
+  expect(await names()).toEqual(["key-sessions", "key-copy", "key-settings"]);
+  await tell(page, [kept("web.full_screen")]);
+  await expect.poll(names).toEqual(["key-sessions", "key-full-screen", "key-settings"]);
+});
+
 /** What the page says of the way out: where the browser has a keyboard lock, and where it has none. */
 const HOLD = "Hold Escape to leave full screen";
 const PRESS = "Press Escape to leave full screen";
@@ -199,10 +223,13 @@ for (const enabled of [false, undefined]) {
       Object.defineProperty(document, "fullscreenElement", { value: undefined });
       Object.defineProperty(Element.prototype, "requestFullscreen", { value: undefined });
     }, enabled);
+    await device(page);
     await given(page, web, "text");
+    await tell(page, [kept("web.copy", "web.full_screen")]);
+    await expect(page.locator("#key-copy")).toBeVisible();
     await expect(page.locator("#larger-font")).toBeVisible();
     await expect(page.locator("#full-screen")).toBeHidden();
-    await expect(page.locator("#key-full-screen")).toHaveAttribute("hidden");
+    await expect(page.locator("#key-full-screen")).toBeHidden();
   });
 }
 

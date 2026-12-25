@@ -20,6 +20,7 @@
     "web.copy",
     "web.font_smaller",
     "web.font_larger",
+    "web.full_screen",
     "web.settings"
   ],
   "outside": [

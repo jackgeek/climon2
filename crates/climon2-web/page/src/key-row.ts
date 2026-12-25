@@ -17,10 +17,9 @@ const BUTTONS: Record<string, string> = {
   "web.copy": "key-copy",
   "web.font_smaller": "key-smaller-font",
   "web.font_larger": "key-larger-font",
+  "web.full_screen": "key-full-screen",
   "web.settings": "key-settings",
 };
-/** Full screen has no name in the preference. It is always there, before Settings. */
-const FULL_SCREEN = "key-full-screen";
 
 /** What a key shows, and what it is called where that is not its name. */
 const KEYS: Record<string, [string, string] | undefined> = {
@@ -134,12 +133,10 @@ export class KeyRow {
     const buttons = new Map(Object.entries(BUTTONS).map(([name, id]) => [name, element(id)]));
     const missing = [...buttons].filter(([name]) => !names.includes(name)).map(([, button]) => button);
     for (const [name, button] of buttons) {
-      button.hidden = !names.includes(name);
+      // Whether it is hidden is for others to say: Full screen is where the browser has none.
+      button.classList.toggle("left-out", !names.includes(name));
     }
-    const shown = names.flatMap((name) => {
-      const button = buttons.get(name) ?? this.key(name);
-      return name === "web.settings" ? [element(FULL_SCREEN), button] : [button];
-    });
+    const shown = names.map((name) => buttons.get(name) ?? this.key(name));
     const { scrollLeft } = row;
     row.replaceChildren(...missing, ...shown);
     row.scrollLeft = scrollLeft;

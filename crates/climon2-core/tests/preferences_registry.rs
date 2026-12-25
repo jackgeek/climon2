@@ -66,7 +66,7 @@ const EVER_ADDED_TO_THE_WEB: [(&str, Kind); 14] = [
 ];
 
 /// Every name a key row could ever hold: a list like the ones above.
-const EVER_IN_A_KEY_ROW: [&str; 38] = [
+const EVER_IN_A_KEY_ROW: [&str; 39] = [
     "sessions.large",
     "Esc",
     "Tab",
@@ -87,6 +87,7 @@ const EVER_IN_A_KEY_ROW: [&str; 38] = [
     "web.copy",
     "web.font_smaller",
     "web.font_larger",
+    "web.full_screen",
     "web.settings",
     "F1",
     "F2",

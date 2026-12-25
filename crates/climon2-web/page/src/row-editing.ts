@@ -15,7 +15,8 @@ const FIXED = [SESSIONS, SETTINGS];
 export const DEFAULT_ROW: readonly string[] = [
   ...[SESSIONS, "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right"],
   ...["PageUp", "PageDown", "Home", "End", "Delete", "prefix"],
-  ...["web.compose", "web.copy", "web.font_smaller", "web.font_larger", SETTINGS],
+  ...["web.compose", "web.copy", "web.font_smaller", "web.font_larger"],
+  ...["web.full_screen", SETTINGS],
 ];
 
 /** The names a row may hold besides those of the default one. */

@@ -15,6 +15,11 @@
   touch-action: pan-x pinch-zoom;
 }
 
+/* A button that the user took out of the row. */
+#key-row .left-out {
+  display: none;
+}
+
 #key-row button {
   width: 44px;
   height: 40px;

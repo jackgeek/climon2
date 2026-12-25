@@ -2281,15 +2281,15 @@ What it promises:
   `Tab`, in which the arrow keys, `Home` and `End` go from key to key. From a
   picked key of the row, `Tab` leads on to what can be done with it.
 - **One line says what was picked and where it is now**, and a screen reader is
-  told it: `Esc is 3 of 21 in the row.`
+  told it: `Esc is 3 of 22 in the row.`
 - **A drag begins 8 pixels from where the pointer went down**, so a tap may
   slip. The key stays where it is seen when it is let go. If another web view
   changes the row meanwhile, the key falls back.
 
 What it does not do:
 
-- Full screen is not in the editor, because `key_row` has no name for it. It
-  stays just before Settings.
+- The editor has Full screen in every browser, because the row is shared. A
+  browser that has no full screen for a page shows no such button in its row.
 - A finger on a key drags that key, and so does not scroll the tab. Beside the
   keys it does.
 - Two web views that change the row at the same moment do not have their
@@ -2345,7 +2345,9 @@ again ([#1934](https://github.com/jackgeek/climon2/issues/1934)). A screen
 reader is told whether it is pressed, and its icon shows what a press does.
 
 - **Where it is.** In the toolbar of the wide layout, and in the key row of a
-  touch device before Settings.
+  touch device just before Settings, unless the user
+  [moved it or took it out](#the-key-rows-editor)
+  ([#1394](https://github.com/jackgeek/climon2/issues/1394)).
 - **Only a press enters full screen.** The page never does so by itself.
 - **`Escape` goes to the session where the browser allows it.** A browser with
   a keyboard lock, such as Chrome and Edge, is asked for `Escape` while the
@@ -2373,8 +2375,6 @@ reader is told whether it is pressed, and its icon shows what a press does.
 
 What it does not do yet:
 
-- `key_row` has no name for the button, so the key row always has it, whatever
-  that [preference](#preferences) holds, just before Settings.
 - A narrow window without a touch screen has no key row, and so no button. The
   browser's own full screen, often `F11`, is there on most such devices.
 
@@ -4485,7 +4485,9 @@ The licences of the packages, the font and the icons are in
   without it. The test sees Chromium asked for the lock and give it, `Escape`
   reach the session, and the lock end with full screen. That holding `Escape`
   leaves is Chromium's own and is not tested. The browsers that have no full
-  screen, refuse it or refuse the lock are stand-ins. The simulated finger is Chromium's
+  screen, refuse it or refuse the lock are stand-ins. In the key row the
+  button is where `key_row` has it, and stays out of a row without it as the
+  page enters and leaves full screen. The simulated finger is Chromium's
   alone, and no real phone has a part in it.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and

@@ -87,6 +87,7 @@ The **key row** is the row of keys that a page shows on a touch screen.
 | `"web.compose"` | Compose |
 | `"web.copy"` | Select and copy |
 | `"web.font_smaller"`, `"web.font_larger"` | Smaller and larger text |
+| `"web.full_screen"` | Full screen, in a browser that has it |
 | `"web.settings"` | Settings |
 
 The default row holds all of these but `"F1"` to `"F12"` and the five symbols,

@@ -19,7 +19,7 @@ const TOAST = 3_000;
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
   ..."sessions.large Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
-  ..."web.compose web.copy web.font_smaller web.font_larger web.settings".split(" "),
+  ..."web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 ];
 const OUTSIDE = [...Array.from({ length: 12 }, (_, at) => `F${at + 1}`), "|", "/", "-", "~", ":"];
 const SMALL = ["sessions.large", "Esc", "Tab", "Ctrl", "web.settings"];
@@ -36,13 +36,14 @@ const BUTTONS: Record<string, string> = {
   "key-copy": "web.copy",
   "key-smaller-font": "web.font_smaller",
   "key-larger-font": "web.font_larger",
+  "key-full-screen": "web.full_screen",
   "key-settings": "web.settings",
 };
 
-/** The names of the key row that `page` shows, but for Full screen, which has none. */
+/** The names of the key row that `page` shows. */
 async function keyRow(page: Page): Promise<string[]> {
   const shown = await page
-    .locator("#key-row button:not(#key-full-screen):visible")
+    .locator("#key-row button:visible")
     .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.key ?? one.id));
   return shown.map((name) => BUTTONS[name] ?? name);
 }
@@ -140,13 +141,21 @@ test("WUI-12: each way of editing changes the row at once in every open web view
         await button(page, "Move left").click();
         await button(page, "Move left").click();
       },
-      (row) => [...row.slice(0, -3), "F5", "web.font_larger", "web.settings"],
+      (row) => [...row.slice(0, -3), "F5", "web.full_screen", "web.settings"],
     ],
+    [
+      "Full screen, out of the row",
+      async () => {
+        await cell(page, "F5").click();
+        await cell(page, "web.full_screen").click();
+        await button(page, "Take out of the row").click();
+      },
+      (row) => row.filter((name) => name !== "web.full_screen"),
+    ],
+    ["Full screen, into the row by a drag", () => drags(page, "web.full_screen", "Ctrl"), (row) => row.flatMap((name) => (name === "Ctrl" ? ["web.full_screen", name] : [name]))],
     [
       "Settings and Sessions, which move",
       async () => {
-        // The picked one is another now.
-        await cell(page, "F5").click();
         await cell(page, "web.settings").click();
         await cell(page, "sessions.large").click();
         await drags(page, "sessions.large", "Esc");
