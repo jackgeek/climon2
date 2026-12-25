@@ -6,7 +6,7 @@ import { type Emulator, FONT } from "./emulator";
 import { heard } from "./input";
 
 /** What the fit addon measured: nothing where the terminal is not to be seen. */
-type Fitted = { cols: number; rows: number } | undefined;
+export type Fitted = { cols: number; rows: number } | undefined;
 
 /** The terminal on the page. */
 export type Opened = {

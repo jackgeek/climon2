@@ -4,6 +4,9 @@
 // no terminal content. The words are the terminal monitor's. There is
 // nothing here for the user to press: the ways to the sessions are beside it.
 //
+// It also says that there is too little room for any session (WTERM-09). That
+// lies over whatever else stands there, as in the terminal monitor.
+//
 // The sessions list may lie over that place, on a phone from the start. So
 // it says what the list lacks as well.
 import type { Monitor, Row, Selection } from "./messages";
@@ -15,6 +18,8 @@ export type Known = {
   rows: Row[] | undefined;
   /** How far the monitor's start has come, until it is over. */
   starting: Monitor["starting"];
+  /** Whether there is too little room for a session. */
+  small: boolean;
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
 };
@@ -45,7 +50,10 @@ function unselected({ rows, starting, incomplete }: Known): string[] {
 
 /** The lines in the place of the session. None where something else stands there, and before the page was told. */
 export function vacant(known: Known): string[] {
-  const { selection } = known;
+  const { selection, small } = known;
+  if (small) {
+    return ["Terminal too small"];
+  }
   if (selection?.view === "empty") {
     return said("No terminal content is available.", selection.message);
   }
@@ -53,6 +61,6 @@ export function vacant(known: Known): string[] {
 }
 
 /** What the sessions list says of the sessions that it does not have, empty when it has them all. */
-export function unlisted({ rows, starting, incomplete }: Omit<Known, "selection">): string {
+export function unlisted({ rows, starting, incomplete }: Omit<Known, "selection" | "small">): string {
   return rows ? said(gathered(rows, starting, null), incompletely(incomplete)).join(" ") : "";
 }

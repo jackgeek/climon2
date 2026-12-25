@@ -20,7 +20,7 @@ const EMPTY: Selection = { ...NONE, session: "1", view: "empty", message: "Unava
 const WHY = "the pass deadline passed";
 
 function known(rest: Partial<Known> = {}): Known {
-  return { selection: NONE, rows: [], starting: null, incomplete: null, ...rest };
+  return { selection: NONE, rows: [], starting: null, incomplete: null, small: false, ...rest };
 }
 
 test("WSEL-10: with no session selected it says whether there are any to select", () => {
@@ -60,6 +60,14 @@ test("nothing is said where something else stands, nor before the page was told"
   }
   expect(vacant(known({ selection: undefined }))).toEqual([]);
   expect(vacant(known({ rows: undefined }))).toEqual([]);
+});
+
+test("WTERM-09: with too little room it says that and nothing else, whatever stands there", () => {
+  for (const view of ["none", "live", "history", "placeholder", "empty", "too_large"] as const) {
+    const told = known({ selection: { ...EMPTY, view }, incomplete: WHY, small: true });
+    expect(vacant(told), view).toEqual(["Terminal too small"]);
+  }
+  expect(vacant(known({ selection: undefined, rows: undefined, small: true }))).toEqual(["Terminal too small"]);
 });
 
 test("WSEL-10: the sessions list says what it lacks, for it may cover the session's place", () => {

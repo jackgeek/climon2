@@ -30,6 +30,7 @@
 // the web monitor told, is made in `made` and discarded in `discards`, or
 // it is the view's (view.ts) and discarded by its `close`. Then both ways
 // reach it. What a connection holds is its `Link`, which goes with it.
+import { Acts, hears as hearsActs } from "./acted";
 import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
@@ -56,11 +57,11 @@ import { PairDialog } from "./pair-dialog";
 import { Answers } from "./paired";
 import { PasskeysPanel } from "./passkeys-panel";
 import { Pasting } from "./pasting";
-import { Reports, reported, room } from "./report";
+import { Reports, reported, room, tooSmall } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { Said } from "./said";
-import { type Opened, opened } from "./screen";
+import { type Fitted, type Opened, opened } from "./screen";
 import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
@@ -107,7 +108,7 @@ type Parts = {
   said: Said;
   toasts: Toasts;
   toast: ToastBox;
-  settled: Settled<Size | null>;
+  settled: Settled<Fitted>;
   browsers: BrowsersPanel;
   passkeys: PasskeysPanel;
   dialog: PairDialog;
@@ -122,6 +123,8 @@ type Link = {
   /** What lets the parts below send, while the connection is there. */
   loss: Loss;
   send: (message: string | Bytes) => void;
+  /** What its user does. */
+  acts: Acts;
   requests: Requests;
   reports: Reports;
   pasting: Pasting;
@@ -183,6 +186,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     back: false,
     starting: null,
     incomplete: null,
+    small: false,
     lost: false,
     pairing: false,
     relays: [],
@@ -263,8 +267,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       said: new Said(element("said"), says),
       toasts,
       toast,
-      settled: new Settled<Size | null>((fits) => {
-        size = fits;
+      settled: new Settled<Fitted>((fitted) => {
+        size = room(fitted);
+        told.small = tooSmall(fitted);
+        link?.showing.fits(!told.small);
+        shown?.view.draw();
         says();
       }),
       browsers: new BrowsersPanel(asks, () => shown?.setup ?? link?.setup ?? UNSAID),
@@ -293,8 +300,13 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
 
   /** A new connection on `wire`, whose `hello` holds `first`. */
   const linked = (wire: Wire, first: ReturnType<typeof report>): Link => {
-    const loss = new Loss(() => Date.now());
-    const send = loss.sends((message: string | Bytes) => wire.send(message));
+    const now = () => Date.now();
+    const loss = new Loss(now);
+    const send = loss.sends((message: string | Bytes) => {
+      wire.send(message);
+      acts.sent(message);
+    });
+    const acts = new Acts(now, send);
     const requests = new Requests(send);
     const pasting = new Pasting(send, () => requests.number(), (text) => parts.said.say(text));
     // A picture of a connection that is lost may still be drawn. It does
@@ -315,10 +327,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       over: false,
       loss,
       send,
+      acts,
       requests,
       reports: new Reports(first, send),
       pasting,
-      showing: new Showing(send, screen, pasting, told.lost),
+      showing: new Showing(send, screen, pasting, told.lost, told.small),
       rows: new Rows(),
       // The dialog of a pairing stays as it is until this connection says how the pairing stands.
       news: {
@@ -390,7 +403,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     parts.screen = opened(
       element("terminal"),
       emulator,
-      (fitted) => settled.changed(room(fitted)),
+      (fitted) => settled.changed(fitted),
       () => shown?.view.ready(),
     );
   };
@@ -601,6 +614,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       back: false,
       starting: null,
       incomplete: null,
+      small: false,
       pairing: false,
       relays: [],
       unfollowed: false,
@@ -619,6 +633,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
   const closed = new AbortController();
   const { signal } = closed;
   element("terminal").addEventListener("paste", thrown, { capture: true, signal });
+  hearsActs(document, () => link?.acts, signal);
   document.addEventListener("visibilitychange", says, { signal });
   window.addEventListener("focus", says, { signal });
   window.addEventListener("blur", says, { signal });

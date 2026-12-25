@@ -283,6 +283,7 @@ test("WSEL-10: in every state the keyboard reaches the session list and the stat
 /** What a web view may send but what its session is sent (web view protocol, the messages of a web view). */
 const MESSAGES = [
   "ack",
+  "acted",
   "browser_rename",
   "browser_revoke",
   "hello",

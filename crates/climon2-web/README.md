@@ -1538,9 +1538,6 @@ What it does not do yet:
   the last selection. Before the first click it selects nothing.
 - A choice the web monitor refuses changes nothing, and the page does not
   say so.
-- With less room than five columns by three rows the page reports no size,
-  and says nothing about it
-  ([#1379](https://github.com/jackgeek/climon2/issues/1379)).
 - While the terminal has the keyboard, every key it knows goes to the
   session, `Tab` too, but for the three keys of
   [the wide layout](#the-wide-layout) and the two that
@@ -1702,6 +1699,30 @@ nothing to press in that place: the ways to the sessions are beside it.
 What it does not do yet: the terminal monitor also says
 `Discovery incomplete: some sessions are still starting` once its start has
 ended without them. The web monitor does not send that.
+
+### Too little room for a session
+
+With less room than five columns or three rows, whatever took it, the page says
+`Terminal too small`, as the terminal monitor does
+([#1379](https://github.com/jackgeek/climon2/issues/1379)). It says so once the
+room has kept its size for 150 ms, and shows the session again in the same way.
+
+- The web view keeps control of the session, and the program keeps the size it
+  had. The page reports no size, so no session is ever given an invalid one.
+- Nothing typed, pasted or done with the mouse is sent, and nothing of it is
+  kept. The composer keeps its text, and its Insert waits.
+- The session does not count as viewed.
+- The page's commands, panels and buttons work as before.
+- The words lie over all that stands in the session's place, the take control
+  screen too. Its button cannot be seen or clicked then, but still works by the
+  keyboard, as the take-control key of the terminal monitor does.
+
+The page alone decides it: `room` and `tooSmall` in `page/src/report.ts`, the
+words in `page/src/vacant.ts`, and that no input is sent in
+`page/src/showing.ts`.
+
+What it does not do yet: a key that goes nowhere does not make the words flash
+([#1957](https://github.com/jackgeek/climon2/issues/1957)).
 
 ### Reading a session that ended or is not connected
 
@@ -2802,11 +2823,17 @@ sessions of 16 lost ones at most, beside those that are connected. If other
 web views took all 16 places meanwhile, its page is refused when it comes back,
 and its session is kept for the rest of its 15 seconds.
 
-What it does not do yet:
+**What sends nothing else.** Scrolling back, selecting text and opening a
+panel send nothing by themselves. For these the page sends `acted`
+([#2181](https://github.com/jackgeek/climon2/issues/2181),
+`page/src/acted.ts`). It lists no such acts: it hears a click, a lifted
+finger, the wheel and a key, and says `acted` when nothing that counts was sent
+in the last 10 seconds. So a new part of the page needs nothing for it, but a
+new message that the page sends *by itself* joins `OWN` there, as it joins the
+list in `src/views/seats.rs`.
 
-- The page never sends `acted`. A user who only scrolls or reads in a web view
-  has not used it since they last typed, clicked in a session or changed
-  something.
+- A web view may count as used up to 10 seconds earlier than it was.
+- A user who only looks at a web view, and touches nothing, does not use it.
 
 ### Memory for web views
 
@@ -3646,6 +3673,18 @@ The licences of the packages, the font and the icons are in
   are simulated: Chromium's DevTools protocol puts touches in where a touch
   screen's come in, and the browser makes its own events of them. No test runs
   on a touch screen, or in a phone's browser.
+- `crates/climon2-e2e/browser/tests/acted.spec.ts` holds, in the three
+  browsers beside a real session, that scrolling back, selecting text and
+  opening a panel each send one `acted`, at most one in 10 seconds; that output,
+  a new size, typing and connecting again send none; and that nothing is sent
+  while the connection is lost.
+- `crates/climon2-e2e/browser/tests/too-small.spec.ts` holds WTERM-09 at the
+  Page layer, in the three browsers beside a real session. A window of two and
+  a half rows and one of under five columns, the drawers, and an on-screen
+  keyboard as the browser tells of it each leave too little room. The program
+  says that nothing typed or pasted then reached it, the web monitor that it
+  still has control, and the page's reports that no invalid size was sent. No
+  real on-screen keyboard has a part in it.
 - `crates/climon2-e2e/browser/tests/large.spec.ts` holds the Page layer of
   WLIM-06 in Chromium, at the smallest and the largest value of
   `web.limits.show_bytes`. The screen of a real session is made exactly as
@@ -4280,7 +4319,7 @@ scenario say `supplement` there instead of a layer.
 | WLIM-07 (supplement, #1382): the arithmetic of the window and of the queue at each limit and a byte past it; a violation; what an older `show` still counts; one new `show` for one falling behind, none meanwhile, and at once when nothing is unacknowledged; no wait that returns at once while a web view waits for an `ack`; only the newest state for a connection that takes nothing | `wlim_07_the_window_has_room_for_512_kib_that_are_not_acknowledged`, `wlim_07_what_an_older_show_was_sent_counts_until_the_new_one_is_acknowledged`, `wlim_07_a_restoration_is_whole_at_its_last_byte_and_once`, `wlim_07_an_ack_of_what_was_not_sent_or_that_falls_is_refused` (`src/views/window.rs`), `wlim_07_bytes_that_wait_are_held_in_whole_messages`, `wlim_07_a_message_is_said_when_the_window_has_room_for_all_of_it`, `wlim_07_over_1_mib_everything_that_waits_is_dropped_until_one_new_show` (`src/showing.rs`), `wlim_07_a_restoration_larger_than_the_window_is_sent_as_it_is_acknowledged`, `wlim_07_one_new_show_is_asked_for_when_acknowledgements_resume`, `wlim_07_a_new_show_waits_for_no_ack_and_its_bytes_do` (`src/views/showing.rs`), `wlim_07_a_web_view_that_is_behind_still_takes_keys_and_has_one_new_show`, `wlim_07_keys_while_behind_are_for_the_session_that_was_seen` (`src/library/viewers.rs`), `a_browser_that_takes_nothing_holds_one_message_and_slows_no_other` (`src/views.rs`) |
 | WLIM-06 Web: at the setting's smallest and largest value, a session whose restoration is exactly the limit is sent whole; a byte over it loses its oldest row of history, whole, and the web view is told that older history is not shown; a screen that alone is exactly the limit is sent with none of its history; a byte over it nothing is sent, the web view is told the words, and what is typed and pasted there reaches no session; a byte less again it is shown with nothing asked for. At the smallest value a monitor in a terminal shows it meanwhile. No text of the session is in the log | `wlim_06_a_session_over_the_smallest_limit_is_cut_or_said_to_be_too_large`, `wlim_06_a_session_over_the_largest_limit_is_cut_or_said_to_be_too_large` (`climon2-e2e/tests/web_large.rs`) |
 | WLIM-06 (supplement, #1381): what the `selection` says of a session that is too large; when it is asked for again: at once for a new size or a replaced screen, after 64 turns when it wrote something, never when it wrote nothing, and at once in a new control period | `wlim_06_a_session_that_was_too_large_is_shown_when_it_fits_again`, `wlim_06_a_session_that_was_too_large_is_asked_for_in_a_new_control_period`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be` (`src/library/viewers.rs`) |
-| WLIM-01 Web, on the test's clock, beside a real session: with 16 web views of two paired browsers open, each one more that the user opens displaces one, those that are not visible first and of either kind the one used longest ago; it is closed with 4005 and the others are still answered; the session of one that held it is at once at the web view that held it before, or given up; a page that connects by itself is closed with 4005 and displaces nobody, and one whose own connection still stands is let in; the terminal has one line for each displaced web view and none for the refused one | `wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago` (`climon2-e2e/tests/web_sixteen.rs`) |
+| WLIM-01 Web, on the test's clock, beside a real session: with 16 web views of two paired browsers open, each one more that the user opens displaces one, those that are not visible first and of either kind the one used longest ago, where one that was only scrolled (`acted`) counts as used then; it is closed with 4005 and the others are still answered; the session of one that held it is at once at the web view that held it before, or given up; a page that connects by itself is closed with 4005 and displaces nobody, and one whose own connection still stands is let in; the terminal has one line for each displaced web view and none for the refused one | `wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago` (`climon2-e2e/tests/web_sixteen.rs`) |
 | WLIM-01 (supplement, #1383), in the crate: the order, also for a tapped notification; that a displaced web view has no grace; that a refused one asks nothing; which connections count; the place of a page that is back; what is a use; how many pages are remembered; the record and the line | `wlim_01_one_opened_by_hand_displaces_the_hidden_first_then_the_longest_unused`, `wlim_01_one_that_connects_by_itself_displaces_nobody_and_is_refused`, `wlim_01_only_a_connected_web_view_counts`, `wlim_01_a_page_that_is_back_takes_its_own_place`, `wlim_01_coming_back_by_itself_is_no_use`, `wlim_01_what_a_user_does_is_a_use_and_what_a_page_reports_is_none`, `when_the_latest_64_pages_were_used_is_remembered` (`src/views/seats.rs`), `wlim_01_a_displaced_web_view_is_one_record_and_one_line` (`src/records.rs`) |
 | WLIM-02 Web, beside real sessions: a second web view has the history of a session that ended shortened from its oldest rows, and nobody gives way; the third, which the user opened, has the web view that is not seen closed with 4005; one that connects by itself is closed with 4006 and told nothing, and nobody gives way; what a web view held is free once it is gone; where sessions leave too little and no web view is there, one that the user opened is closed with 4006 and is let in once they ended; the terminal names the setting to raise in each case; a total one byte short of one session and one web view, at the default and the largest `web.limits.show_bytes`, stops `c2 web` with 125 and names the total, and the exact total starts it and shows a session | `wlim_02_history_yields_first_then_a_web_view_then_the_new_one_is_refused`, `wlim_02_with_nobody_to_give_way_one_opened_by_hand_is_refused`, `wlim_02_limits_that_cannot_hold_a_session_and_a_web_view_stop_the_start` (`climon2-e2e/tests/web_memory.rs`) |
 | WLIM-02 Contract: what each connected web view reserves, byte for byte; that one without room asks nothing, is told nothing and is read no further; who gives way, that one does at most and never one without room; the room of a page that is back; that history yields as much as is needed, and that what is refused changes nothing; that a session's client cannot have what is reserved; the least total | `wlim_02_each_connected_web_view_reserves_all_it_may_hold`, `wlim_02_one_with_no_room_is_told_what_it_lacks` (`src/library/reserving.rs`), `wlim_02_a_web_view_without_room_asks_nothing`, `wlim_02_room_is_held_while_the_connection_lasts` (`src/showing/room.rs`), `wlim_02_one_opened_by_hand_displaces_in_the_order_of_the_seats`, `wlim_02_one_web_view_gives_way_for_another_and_no_more`, `wlim_02_one_with_no_room_is_closed_with_4006_and_nobody_gives_way`, `wlim_02_one_that_waits_for_room_does_not_give_way`, `wlim_02_a_web_view_is_served_once_it_has_room`, `wlim_02_a_page_that_is_back_takes_its_own_room` (`src/views/memory.rs`), `wlim_02_what_is_free_is_reserved_to_the_byte`, `wlim_02_history_yields_what_is_needed_and_no_more`, `wlim_02_past_what_history_gives_a_reservation_is_refused` (`climon2-monitor/src/monitor/reserving.rs`), `what_the_consumer_reserved_is_taken_from_admission` (`climon2-monitor/src/supervisor.rs`), `wlim_02_a_web_monitors_total_holds_one_session_and_one_web_view` (`climon2-config/src/lib.rs`) |

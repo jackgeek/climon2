@@ -19,6 +19,8 @@ export class Frames {
 
   /** Each size that the page reported and that was another than the last, in order. */
   readonly sizes: { columns: number; rows: number }[] = [];
+  /** The size that the page reported last: null with no room for a session. */
+  room: { columns: number; rows: number } | null | undefined;
   /** How much of its session the page last said that it shows. */
   presence: string | undefined;
   /** Whether the page last said that it can be seen. */
@@ -27,6 +29,8 @@ export class Frames {
   scrolled: boolean | undefined;
   /** The type of each request about a session that the page sent, in order. */
   readonly requests: string[] = [];
+  /** How often the page said that its user did something that sends nothing else. */
+  acted = 0;
   /** What the page last answered for a toast. */
   toasted: string | undefined;
   /** The status of each session that the page was told of, by its session reference. */
@@ -57,6 +61,9 @@ export class Frames {
     if (type === "ack") {
       this.acknowledged = { restoration, bytes };
     }
+    if (type === "acted") {
+      this.acted += 1;
+    }
     if (type.startsWith("toast_")) {
       this.toasted = type;
     }
@@ -67,6 +74,7 @@ export class Frames {
       this.visible = visible;
       this.presence = presence;
       this.scrolled = scrolled;
+      this.room = size;
       const last = this.sizes[this.sizes.length - 1];
       if (size && !(last && last.columns === size.columns && last.rows === size.rows)) {
         this.sizes.push(size);

@@ -7,8 +7,8 @@ import type { Selection, Show } from "../src/messages";
 import { Showing } from "../src/showing";
 import { KEYS, POINTER } from "../src/typed";
 
-/** A web view's session, what it sent, and its screen, which still has the picture of a lost connection when it is `stale`. */
-function view(stale?: boolean) {
+/** A web view's session, what it sent, and its screen, which still has the picture of a lost connection when it is `stale`, and is too `small` for a session or not. */
+function view(stale?: boolean, small?: boolean) {
   const sent: unknown[] = [];
   const asked: string[] = [];
   const waiting: (() => void)[] = [];
@@ -41,6 +41,7 @@ function view(stale?: boolean) {
     screen,
     pasting,
     stale,
+    small,
   );
   return {
     showing,
@@ -334,4 +335,64 @@ test("wloss_03: a new connection that shows history leaves the terminal without 
   showing.told(show(1));
   does();
   expect(asked()).toEqual(["begin 80x24"]);
+});
+
+test("WTERM-09: with too little room nothing typed, pasted or done with the mouse is sent, and the picture stays", () => {
+  const { showing, sent, asked, does } = view();
+  showing.told(selection("a"));
+  showing.told(show(1));
+  does();
+  sent();
+  asked();
+  showing.fits(false);
+  expect(asked()).toEqual(["freeze"]);
+  expect(showing.drives).toBe(false);
+  showing.typed(KEYS, input);
+  showing.typed(POINTER, input);
+  showing.pasted("text");
+  expect(sent()).toEqual([]);
+  // What comes of the session is drawn, and nothing that comes thaws it.
+  showing.bytes(new Uint8Array(3));
+  does();
+  showing.told({ ...selection("a"), control: "restoring" });
+  showing.told(show(2));
+  does();
+  expect(asked()).toEqual(["draw 3", "begin 80x24"]);
+  expect(sent()).toEqual([ack(1, 3), ack(2, 0)]);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([]);
+  showing.fits(true);
+  expect(asked()).toEqual(["thaw"]);
+  expect(showing.drives).toBe(true);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([[0, 0, 0, 2, 0, 0x61]]);
+});
+
+test("WTERM-09: room alone does not have history or a stale picture take input", () => {
+  const { showing, asked, does } = view();
+  showing.told(selection("a", "history"));
+  showing.told(show(1));
+  does();
+  asked();
+  showing.fits(false);
+  showing.fits(true);
+  expect(asked()).toEqual([]);
+  expect(showing.drives).toBe(false);
+  const stale = view(true);
+  stale.showing.fits(true);
+  expect(stale.asked()).toEqual([]);
+});
+
+test("WTERM-09: a connection that begins with too little room takes no input until there is some", () => {
+  const { showing, sent, asked, does } = view(false, true);
+  showing.told(selection("a"));
+  showing.told(show(1));
+  does();
+  expect(asked()).toEqual(["freeze", "begin 80x24"]);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([ack(1, 0)]);
+  showing.fits(true);
+  expect(asked()).toEqual(["thaw"]);
+  showing.typed(KEYS, input);
+  expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
 });

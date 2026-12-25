@@ -56,7 +56,15 @@ export class Showing {
     private readonly pasting: Pick<Pasting, "types" | "pastes">,
     /** Whether the screen still has the picture of a connection that was lost. It takes no input before it has one of this. */
     private stale = false,
+    /** Whether the page has too little room for a session. No input is taken then. */
+    private small = false,
   ) {}
+
+  /** The page has room for a session or not. The picture stays as it is. */
+  fits(fits: boolean): void {
+    this.small = !fits;
+    this.freezes();
+  }
 
   /** Takes `message`. */
   told(message: Selection | Show): void {
@@ -83,7 +91,7 @@ export class Showing {
   }
 
   private freezes(): void {
-    this.screen.freeze(this.stale || this.view === "history");
+    this.screen.freeze(this.stale || this.small || this.view === "history");
   }
 
   private shown({ restoration, session, columns, rows }: Show): void {
@@ -125,13 +133,13 @@ export class Showing {
   /** The picture that the screen shows, when input may be for its session. */
   private get driven(): Picture | undefined {
     const { seen } = this;
-    return seen && !seen.over && this.view !== "history" ? seen : undefined;
+    return seen && !seen.over && !this.small && this.view !== "history" ? seen : undefined;
   }
 
   /**
    * The user made `input` on what the screen shows. It goes nowhere when
-   * that is no session or only what was kept of one, or in the middle of a
-   * paste.
+   * that is no session or only what was kept of one, with too little room
+   * for one, or in the middle of a paste.
    */
   typed(kind: Kind, input: Uint8Array): void {
     const seen = this.driven;
@@ -140,7 +148,7 @@ export class Showing {
     }
   }
 
-  /** Whether what the user does now is for a session: its live picture is on the screen. */
+  /** Whether what the user does now is for a session: its live picture is on the screen, which has room for it. */
   get drives(): boolean {
     return this.driven !== undefined;
   }

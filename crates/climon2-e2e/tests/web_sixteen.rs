@@ -170,8 +170,12 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
     gets(&package, "Alpha", "ab");
 
     // The visible ones, by when they were used: 0, 1, 2, 4, 5, 8 to 11, 13
-    // to 15, and then 7.
-    for (number, expected) in [(19, 0), (20, 1), (21, 2)] {
+    // to 15, and then 7. The user of 2 only scrolls now (#2181), so 4 is
+    // used longer ago than 2, though it was opened later.
+    views.later();
+    views.page(2).view.say(r#"{"type":"acted"}"#);
+    views.page(2).caught_up();
+    for (number, expected) in [(19, 0), (20, 1)] {
         views.opens(number);
         views.displaced(expected);
     }
@@ -186,7 +190,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
     *views.page(4) = page;
     views.all_there();
     views.later();
-    views.opens(22);
+    views.opens(21);
     views.displaced(4);
 
     // 7 types last of all, and is hidden: the session is given up at once.
@@ -194,7 +198,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
     views.page(7).types(2, "c");
     gets(&package, "Alpha", "abc");
     hides(views.page(7));
-    views.opens(23);
+    views.opens(22);
     views.displaced(7);
     give_up::wait_for("the session to be given up", || {
         let sessions = package.list();
@@ -208,7 +212,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
         .lines()
         .filter(|line| line.contains("closed"))
         .collect();
-    let displaced = [12, 3, 6, 0, 1, 2, 4, 7].map(|number| {
+    let displaced = [12, 3, 6, 0, 1, 4, 7].map(|number| {
         let name = ["Phone", "Laptop"][number % 2];
         let id = &ids[number % 2];
         format!("web view of \"{name}\" ({id}) closed: more than 16 were open")

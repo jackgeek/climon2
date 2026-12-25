@@ -165,6 +165,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
     assert_eq!(
         own,
         [
+            "src/acted.ts",
             "src/admitting.ts",
             "src/alternate.ts",
             "src/attempts.ts",

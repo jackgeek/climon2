@@ -564,6 +564,15 @@ body {
   margin: 0;
 }
 
+/* With too little room for a session there is little for these words too.
+   Where they do not fit, their beginning is seen. */
+#vacant.small {
+  align-items: safe center;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
 /* Each of its lines is one of the monitor's. */
 #vacant p {
   overflow-wrap: anywhere;

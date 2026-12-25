@@ -218,7 +218,8 @@ The web monitor decides which input reaches a session:
 - A change of size restores the session again and brings a new `show`. Keys
   typed on the picture before it, or on the new one before it is
   acknowledged, are kept and reach the session in order and once when the
-  new restoration is ready. At most 64 KiB is kept. This holds only when the
+  new restoration is ready. At most 64 KiB is kept. A `size` of null and then
+  the size of before is a change of size too. This holds only when the
   picture before was acknowledged whole, and only within one
   [control period](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
 - A mouse report is never kept. It is dropped unless it was made on the
