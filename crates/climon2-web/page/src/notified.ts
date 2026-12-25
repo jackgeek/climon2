@@ -16,6 +16,7 @@
 //   It is shown as fixed words that name no session.
 // - A tap opens the page at its own address, and never another address,
 //   whatever the notification holds.
+import { OWN_SCRIPT } from "./own";
 
 /** The mark of the declarative format of Web Push. */
 const FORMAT = 8030;
@@ -64,6 +65,47 @@ export function numbered(hash: string): number | null {
   const found = NUMBERED.exec(hash);
   const number = found ? Number(found[1]) : null;
   return Number.isSafeInteger(number) ? number : null;
+}
+
+/** What the browser's address is to the page (link.ts). */
+type Address = { hash: string; path: string; replace(path: string): void };
+
+/**
+ * Takes the number of a notification out of `address`, when it holds one,
+ * and gives it: a tap on that notification opened the page. The address
+ * is left without it, in the same entry of the tab's history. Null when
+ * the address holds none, and when it could not be taken out. An address
+ * that holds no such number is left as it is.
+ */
+export function taken(address: Address): number | null {
+  const number = numbered(address.hash);
+  if (number === null) {
+    return null;
+  }
+  try {
+    address.replace(address.path);
+  } catch {
+    return null;
+  }
+  return number;
+}
+
+/** What `data` holds as its `notification`, when it holds that and nothing else. */
+function carried(data: unknown): unknown {
+  const held = Object.entries((data ?? {}) as object);
+  return held.length === 1 && held[0][0] === "notification" ? held[0][1] : null;
+}
+
+/**
+ * The number of the notification that the user tapped, as the worker of
+ * the page at `origin` told a page that was open: `data` from the worker
+ * `source`. Null for anything that is not exactly the number, and for
+ * what any other script sent.
+ */
+export function tapped({ data, source }: { data: unknown; source: unknown }, origin: string): number | null {
+  const own = (source as { scriptURL?: unknown } | null)?.scriptURL === `${origin}${OWN_SCRIPT}`;
+  const number = own ? carried(data) : null;
+  return Number.isSafeInteger(number) && (number as number) >= 0 ? (number as number) : null;
 }
 
 /** Where a tap goes: an address of the page's own, and the number that it carries, if any. */

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { PLAIN, goes, numbered, shown } from "../src/notified";
+import { PLAIN, goes, numbered, shown, taken, tapped } from "../src/notified";
 
 // Each expectation is written from WPUSH-09 and WPUSH-10 of the web monitor
 // acceptance documents, from resolution #927, items 26, 27 and 34, and from
@@ -165,5 +165,78 @@ test("the number of a notification is read from the end of an address, and nothi
     "#pair=7KQ2M4XP",
   ]) {
     expect(numbered(hash), hash).toBeNull();
+  }
+});
+
+/** A tab at `hash`, and what its address became. */
+function tab(hash: string, replace?: (path: string) => void) {
+  const replaced: string[] = [];
+  return { replaced, address: { hash, path: "/?a=1", replace: replace ?? ((path: string) => replaced.push(path)) } };
+}
+
+test("WPUSH-09 a page that a tap opened takes the number out of its address", () => {
+  for (const [hash, number] of [
+    ["#notification=4821093377190", 4821093377190],
+    ["#notification=0", 0],
+    ["#notification=9007199254740991", Number.MAX_SAFE_INTEGER],
+  ] as const) {
+    const { replaced, address } = tab(hash);
+    expect(taken(address)).toBe(number);
+    // The address is left without it, in the same entry of the tab's history.
+    expect(replaced).toEqual(["/?a=1"]);
+  }
+});
+
+test("WPUSH-09 an address that holds no notification's number is left as it is", () => {
+  for (const hash of ["", "#", "#pair=7KQ2M4XP", "#notification=", "#notification=abc", "#notification=1&x", "#notification=9007199254740992", "#notification=-1", "#Notification=1"]) {
+    const { replaced, address } = tab(hash);
+    expect(taken(address), hash).toBeNull();
+    expect(replaced, hash).toEqual([]);
+  }
+});
+
+test("WPUSH-09 a number that cannot be taken out of the address is not used", () => {
+  const { address } = tab("#notification=7", () => {
+    throw new Error("no");
+  });
+  expect(taken(address)).toBeNull();
+});
+
+test("WPUSH-09 an open page takes a tap only from the web monitor's own worker, and only a number", () => {
+  const own = { scriptURL: `${HERE}/notify/worker.js` };
+  for (const number of [0, 41, Number.MAX_SAFE_INTEGER]) {
+    expect(tapped({ data: { notification: number }, source: own }, HERE)).toBe(number);
+  }
+  const not: unknown[] = [
+    null,
+    undefined,
+    7,
+    "7",
+    [7],
+    {},
+    { notification: "7" },
+    { notification: null },
+    { notification: -1 },
+    { notification: 1.5 },
+    { notification: Number.MAX_SAFE_INTEGER + 1 },
+    { notification: 7, session: "0b7c" },
+    { number: 7 },
+  ];
+  for (const data of not) {
+    expect(tapped({ data, source: own }, HERE), JSON.stringify(data)).toBeNull();
+  }
+  // What another script sent is no tap: another worker, a window, or nobody.
+  const data = { notification: 7 };
+  const others: unknown[] = [
+    { scriptURL: `${HERE}/sw.js` },
+    { scriptURL: `${HERE}/notify/worker.js?x` },
+    { scriptURL: "https://evil.example.com/notify/worker.js" },
+    { scriptURL: `${HERE}.evil.example/notify/worker.js` },
+    {},
+    null,
+    undefined,
+  ];
+  for (const source of others) {
+    expect(tapped({ data, source }, HERE), JSON.stringify(source)).toBeNull();
   }
 });

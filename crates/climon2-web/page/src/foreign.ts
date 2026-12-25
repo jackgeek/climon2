@@ -45,11 +45,7 @@
 // that opened this address while another program answered should be paired
 // again.
 
-/** The scope of the web monitor's own worker, below the page's address. */
-const OWN_SCOPE = "/notify/";
-
-/** The script of the web monitor's own worker, below the page's address. */
-const OWN_SCRIPT = "/notify/worker.js";
+import { OWN_SCOPE, OWN_SCRIPT } from "./own";
 
 /** The marker's name. It holds nothing but that the page reloaded itself. */
 const MARKER = "released";

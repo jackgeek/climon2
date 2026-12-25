@@ -55,6 +55,7 @@ import {
 } from "./messages";
 import { PairDialog } from "./pair-dialog";
 import { Answers } from "./paired";
+import { NotificationsPanel } from "./notifications-panel";
 import { PasskeysPanel } from "./passkeys-panel";
 import { Pasting } from "./pasting";
 import { Reports, reported, room, tooSmall } from "./report";
@@ -83,6 +84,8 @@ export type Around = {
    * browser.
    */
   forgets: (revoke: () => void) => void;
+  /** The number of the notification whose tap opened the page, the first time it is asked for. */
+  tapped: () => number | null;
 };
 
 /** What a connection has of the web monitor's settings before the web monitor says them. */
@@ -111,6 +114,7 @@ type Parts = {
   settled: Settled<Fitted>;
   browsers: BrowsersPanel;
   passkeys: PasskeysPanel;
+  notifications: NotificationsPanel;
   dialog: PairDialog;
   /** The terminal on the page, once the web view is shown. */
   screen: Opened;
@@ -160,7 +164,7 @@ export type WebView = {
   close(): void;
 };
 
-export function webView({ bar, outage, violations, forgets }: Around): WebView {
+export function webView({ bar, outage, violations, forgets, tapped }: Around): WebView {
   /** The latest connection: the one that is there or on its way, or was lost last. */
   let link: Link | undefined;
   let shown: { view: View; layout: Layout; choices: Choices; setup: Setup } | undefined;
@@ -231,6 +235,12 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     // What the passkeys ask, and what the user is told of it. Their panel asks only while the connection is there.
     make: (type: string, fields: object) => (link as Link).requests.make(type, fields),
     say: (text: string) => parts.said.say(text),
+    // The user tapped a notification while the page was open: the web monitor is handed its number.
+    tapped(notification: number) {
+      if (!thrown()) {
+        link?.send(JSON.stringify({ type: "notification_tap", notification }));
+      }
+    },
   };
 
   /** Makes what the web view has on the page, with nothing in it. */
@@ -276,6 +286,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       }),
       browsers: new BrowsersPanel(asks, () => shown?.setup ?? link?.setup ?? UNSAID),
       passkeys: new PasskeysPanel(asks),
+      notifications: new NotificationsPanel(asks),
       dialog: new PairDialog(asks),
       screen: { measures() {}, close: () => emulator.terminal.dispose() },
     };
@@ -284,7 +295,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { settled, history, pane, said, toasts, toast, screen, browsers, passkeys, dialog } = parts;
+    const { settled, history, pane, said, toasts, toast, screen, browsers, passkeys, notifications, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
@@ -294,6 +305,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     screen.close();
     browsers.close();
     passkeys.close();
+    notifications.close();
     dialog.close();
     shown?.view.close();
   };
@@ -463,8 +475,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     parts.browsers.loses(false);
     parts.passkeys.loses(false);
     parts.passkeys.lists(link.passkeys);
+    parts.notifications.offers(link.setup);
+    parts.notifications.loses(false);
     if (link.browsers) {
       parts.browsers.lists(link.browsers);
+      parts.notifications.lists(link.browsers, link.setup);
     }
     invites(link);
     if (shown) {
@@ -528,6 +543,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         undone(link.answers.answered(message));
         if (link.loss.there) {
           parts.passkeys.answered(message);
+          parts.notifications.answered(message);
         }
         break;
       case "browsers":
@@ -536,6 +552,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
         if (link.loss.there) {
           parts.browsers.lists(message.browsers);
           parts.passkeys.lists(message.passkeys);
+          parts.notifications.lists(message.browsers, link.setup);
         }
         return;
       case "pairing":
@@ -592,6 +609,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     });
     parts.browsers.loses(true);
     parts.passkeys.loses(true);
+    parts.notifications.loses(true);
     parts.dialog.loses(true);
     shown?.view.draw();
     bar.show(outage.ends(code, heard));
@@ -655,7 +673,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       const first = report();
       const next = linked(wire, first);
       link = next;
-      return begin(wire, hello(first, id, resumes ? { session } : undefined, asked), {
+      return begin(wire, hello(first, id, resumes ? { session } : undefined, asked, tapped()), {
         heard: () => next.loss.heard(),
         quiet: () => next.loss.quiet,
         told: (message) => hears(next, message),

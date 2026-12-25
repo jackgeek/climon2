@@ -50,19 +50,20 @@ const scope = self as unknown as Scope;
 
 /**
  * The user tapped a notification that held `navigate`. A page that is open
- * comes to the front and is handed the number. With none open, or none
- * that can be brought to the front, the page is opened at its own address.
+ * is handed the number and comes to the front, where the browser lets it.
+ * With none open, the page is opened at its own address.
  */
 async function tapped(navigate: unknown): Promise<void> {
   const { address, number } = goes(navigate, scope.location.origin);
   const pages = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
-  const page = pages.find(({ focused }) => focused) ?? pages[0];
-  try {
-    await page.focus();
-    page.postMessage({ notification: number });
-  } catch {
+  const page = pages.find(({ focused }) => focused) ?? pages.at(0);
+  if (!page) {
     await scope.clients.openWindow(address);
+    return;
   }
+  page.postMessage({ notification: number });
+  // The page has the number either way.
+  await page.focus().catch(() => undefined);
 }
 
 // A new build's worker takes the place of the old one at once.
