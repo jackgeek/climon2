@@ -502,7 +502,7 @@ test("WANN-06: what was typed and pasted is stored whole, up to both limits @all
 test("WANN-12: every field that the user types into asks the browser not to remember, suggest, correct or spell-check @all", async ({ page, web }) => {
   await stands(page, web);
   const own = { id: "5f2c91ab", name: "Chrome, Linux", address: "http://localhost:7280", paired: 1, last_used: 1, views: 1, since: 1 };
-  await tell(page, [{ type: "browsers", browsers: [{ ...own, notifications: false, notifications_ended: false, hide_names: false }], passkeys: [] }]);
+  await tell(page, [{ type: "browsers", browsers: [{ ...own, notifications: false, notifications_working: false, notifications_ended: false, hide_names: false }], passkeys: [] }]);
   // The field of a browser's new name is there once it is asked for.
   await page.locator("#settings").click();
   await page.locator("#browser-rename").click();
