@@ -297,6 +297,7 @@ mod tests {
                 socket: crate::socket::Socket::after(Vec::new()),
                 browser: paired.clone(),
                 since: signed,
+                challenge: 0,
             };
             let now = Now {
                 monotonic: admitted,

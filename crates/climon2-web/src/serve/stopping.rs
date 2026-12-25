@@ -145,6 +145,7 @@ mod tests {
             socket: Socket::after(Vec::new()),
             browser: paired,
             since: Duration::ZERO,
+            challenge: 0,
         };
         hall.views.admit(vec![signed], at(Duration::ZERO));
         end

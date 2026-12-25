@@ -191,7 +191,10 @@ mod tests {
             Asked, Kind, Presence, Report,
             tests::{VIEWED, show},
         },
-        socket::{MESSAGE_MOST, tests::framed},
+        socket::{
+            MESSAGE_MOST,
+            tests::{framed, roomy},
+        },
     };
     use climon2_test_term::give_up;
     use serde_json::json;
@@ -306,6 +309,7 @@ mod tests {
     fn wlim_07_a_restoration_larger_than_the_window_is_sent_as_it_is_acknowledged() {
         let mut hall = Hall::new();
         let (mut browser, view) = opened(&mut hall);
+        roomy(browser.get_ref());
         hall.lines.show(view, show(1, &vec![b'r'; 589_829]));
         hall.turn(&[false], AT);
         assert_eq!(browser.read().unwrap(), Message::text("show 1"));
@@ -381,6 +385,7 @@ mod tests {
     fn wlim_07_a_new_show_waits_for_no_ack_and_its_bytes_do() {
         let mut hall = Hall::new();
         let (mut browser, view) = opened(&mut hall);
+        roomy(browser.get_ref());
         hall.lines.show(view, show(1, &vec![b'r'; 524_288]));
         hall.turn(&[false], AT);
         assert_eq!(browser.read().unwrap(), Message::text("show 1"));

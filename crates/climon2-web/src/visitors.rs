@@ -165,6 +165,8 @@ struct Visitor {
     stage: Stage,
     /// When the connection was accepted, on the monotonic clock.
     since: Duration,
+    /// Which challenge it was sent ([`Signed::challenge`]), once it was.
+    challenge: Option<u64>,
 }
 
 /// What attending to a visitor came to.
@@ -426,6 +428,8 @@ pub(crate) struct Visitors {
     /// The addresses the web monitor is served at, which every request is
     /// held to.
     addresses: Addresses,
+    /// How many of them were sent a challenge so far.
+    challenges: u64,
 }
 
 impl Visitors {
@@ -434,6 +438,7 @@ impl Visitors {
         Self {
             visitors: VecDeque::new(),
             addresses,
+            challenges: 0,
         }
     }
 
@@ -459,6 +464,7 @@ impl Visitors {
             stream,
             stage: Stage::Asking(Vec::new()),
             since: now,
+            challenge: None,
         });
     }
 
@@ -497,7 +503,9 @@ impl Visitors {
         let mut signed = Vec::new();
         for mut visitor in mem::take(&mut self.visitors) {
             let ready = ready.next().unwrap_or(false);
-            match visitor.attended(ready, now, addresses, desk) {
+            let attended = visitor.attended(ready, now, addresses, desk);
+            visitor.counts(&mut self.challenges);
+            match attended {
                 Attended::Stays => self.visitors.push_back(visitor),
                 Attended::Over => {}
                 Attended::SignedIn(browser) => signed.extend(visitor.signed(browser)),

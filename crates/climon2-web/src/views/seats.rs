@@ -18,6 +18,9 @@
 //!   no use, so it counts as used when it was before, also when the earlier
 //!   connection is over already ([`Uses`]). A page that is not known, as
 //!   after the web monitor was started again, was used longest ago.
+//! - What a page sent on a connection that it gave up can arrive after its
+//!   newer connection was let in, as when a network that was away gives
+//!   back what it held. That connection takes nothing: it is over.
 //! - A use is whatever a user does in a web view, not only what brings
 //!   control: typing, a mouse report, every request, and `acted` for what
 //!   sends nothing else. What a page sends by itself is none.
@@ -161,9 +164,13 @@ impl Views {
     }
 
     /// The web view at `index` said `hello`: it is let in if there is a
-    /// seat for it, and closed otherwise.
+    /// seat for it, and closed otherwise. One that its page gave up is over.
     fn seats(&mut self, index: usize, hello: &Hello, news: &mut News<'_>) {
         let now = news.now.monotonic;
+        if self.given_up(index, hello) {
+            self.views[index].stage = Stage::Closing(now);
+            return;
+        }
         let Some(seat) = self.seat_for(index, hello, now) else {
             records::web_view_refused(&self.views[index].browser.paired);
             self.views[index].closes(close::DISPLACED, now);
@@ -173,6 +180,17 @@ impl Views {
         let line = news.lines.opens(hello.report());
         remembering::opens(hello, &line, browser, news);
         *stage = Stage::Open(Box::new(Open::at(now, line, seat)));
+    }
+
+    /// Whether the page of the web view at `index`, which said `hello`, has
+    /// a seat on a newer connection already. A page says `hello` only once
+    /// it has its challenge, and makes another connection only after it
+    /// gave this one up: so the newer one is the one challenged later.
+    fn given_up(&self, index: usize, hello: &Hello) -> bool {
+        let view = &self.views[index];
+        let page = Page::of(&view.browser.paired.browser, hello.page());
+        let mut newer = self.views.iter().filter(|of| of.challenge > view.challenge);
+        newer.any(|of| of.seat().is_some_and(|seat| seat.page == page))
     }
 
     /// The seat of the web view at `index`, which said `hello` at `now`.
@@ -269,7 +287,7 @@ pub(super) mod tests {
         showing::{Viewing, tests::show},
         signin::tests::{HERE, paired_at},
         socket::tests::{browser as socket, framed},
-        views::tests::{AT, FIRST, Frame, Hall, MILLI, quiet, said},
+        views::tests::{AT, FIRST, Frame, Hall, MILLI, quiet, said, set},
     };
     use climon2_test_term::give_up;
     use serde_json::{Value, json};
@@ -538,6 +556,56 @@ pub(super) mod tests {
             newer.push(opens(&mut hall, "user", 104, at(34)));
             assert_eq!(closed(&mut browsers), [0; 0], "{session:?}");
             assert_eq!(ends(&mut back[0]), 4005, "{session:?}");
+        }
+    }
+
+    /// WLIM-01, WLOSS-10: a page gives up a connection and makes another,
+    /// and what it sent on the first arrives after the second was let in.
+    /// The second stays, whoever opened either and whether or not the page
+    /// comes back to a session. The first is over without a word: it takes
+    /// no place, displaces nobody at the cap, and is nothing for the
+    /// library's thread. Another page's older connection is let in.
+    #[test]
+    fn wlim_01_a_connection_that_its_page_gave_up_takes_nothing_from_the_newer_one() {
+        let kinds = ["itself", "user", "notification"];
+        for (first, second) in kinds.iter().flat_map(|a| kinds.iter().map(move |b| (a, b))) {
+            for session in [Some("0b7c"), None] {
+                let what = format!("{first} {second} {session:?}");
+                let mut hall = Hall::new();
+                let mut browsers = sixteen(&mut hall);
+                browsers.truncate(14);
+                give_up::wait_for("two web views to be let go", || {
+                    hall.turn(&vec![true; hall.views.len()], at(16));
+                    (hall.views.len() == 14).then_some(())
+                });
+                let answers = |hall: &mut Hall, challenge, opened, page| {
+                    let index = hall.views.len();
+                    let stream = hall.answers(challenge, paired_at(HERE, "Phone"), at(20));
+                    let hello = hello(opened, page, session).to_string();
+                    sends(hall, index, &stream, Frame::text(hello), at(20));
+                    socket(stream)
+                };
+                let mut newer = answers(&mut hall, 9, second, 50);
+                browsers.push(answers(&mut hall, 7, "itself", 51));
+                assert_eq!(hall.views.len(), 16, "{what}");
+                let before = parted(&hall);
+
+                let mut older = answers(&mut hall, 8, first, 50);
+                hall.turn(&[false; 17], at(20));
+                assert_eq!(hall.views.len(), 16, "{what}");
+                assert_eq!(parted(&hall), before, "{what}");
+                assert!(older.read().is_err(), "{what}");
+                sends(
+                    &mut hall,
+                    14,
+                    newer.get_ref(),
+                    set(3, "sidebar", json!("closed")),
+                    at(21),
+                );
+                let told =
+                    std::iter::repeat_with(|| said(&mut newer)).find(|kind| kind == "result");
+                assert!(told.is_some(), "{what}");
+            }
         }
     }
 

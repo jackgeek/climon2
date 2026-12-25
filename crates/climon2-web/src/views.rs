@@ -207,6 +207,8 @@ struct View {
     browser: Member,
     /// When its connection was accepted, in seconds since the Unix epoch.
     since: u64,
+    /// Which challenge it answered ([`Signed::challenge`]).
+    challenge: u64,
     stage: Stage,
 }
 
@@ -556,6 +558,7 @@ impl View {
             socket,
             browser,
             since,
+            challenge,
         } = signed;
         let ago = now.monotonic.saturating_sub(since);
         let place = Starter::browser(&browser.browser);
@@ -567,6 +570,7 @@ impl View {
                 place,
             },
             since: now.wall.saturating_sub(ago).as_secs(),
+            challenge,
             stage: Stage::Greeting {
                 until: now.monotonic + HELLO_WITHIN,
                 hello: None,
@@ -1720,12 +1724,24 @@ mod tests {
         /// A web view of `paired` that signs in at `now`: its browser's
         /// end.
         pub(super) fn signs_in_as(&mut self, paired: Paired, now: Duration) -> TcpStream {
+            self.answers(0, paired, now)
+        }
+
+        /// As [`Self::signs_in_as`], in answer to the challenge with this
+        /// number.
+        pub(super) fn answers(
+            &mut self,
+            challenge: u64,
+            paired: Paired,
+            now: Duration,
+        ) -> TcpStream {
             let (browser, stream) = connected();
             let signed = Signed {
                 stream,
                 socket: Socket::after(Vec::new()),
                 browser: paired,
                 since: now,
+                challenge,
             };
             let now = Now {
                 monotonic: now,
