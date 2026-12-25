@@ -17,6 +17,14 @@
 // browser is asked to end its subscription and to unregister the worker:
 // a worker is there only while notifications are on.
 //
+// A push service can end a subscription. The web monitor then says so of
+// this browser, which makes another as soon as it has a connection, in the
+// same steps but the first (WPUSH-06; resolution #927, item 32). Nobody
+// pressed anything for it. So it happens only while the browser's permission
+// stands, the user is never asked for it, and is told nothing when it fails:
+// their notifications are then off, as the switch shows. It is tried once on
+// each connection.
+//
 // A step waits for the answer on its own connection. A lost connection
 // ends what was under way, and a subscription that was made meanwhile is
 // ended.
@@ -88,12 +96,13 @@ function refusal(error: NonNullable<Result["error"]>): string {
  * How far a change is. It waits for the answer to the request `id`, or it
  * has no request: then it waits for the user's answer to the browser, or
  * for the browser's push service. The request asked for what `waits`
- * names, or to `hide` session names or to show them.
+ * names, or to `hide` session names or to show them. A `quiet` one is not
+ * its user's: they are told nothing of it.
  */
-type Step = { waits?: "key" | "on" | "off"; id?: number; hide?: boolean };
+type Step = { waits?: "key" | "on" | "off"; id?: number; hide?: boolean; quiet?: boolean };
 
-/** How a browser's notifications stand at the web monitor. */
-type Mine = { on: boolean; hide: boolean };
+/** How a browser's notifications stand at the web monitor, and whether they are off because its push service `ended` its subscription. */
+type Mine = { on: boolean; hide: boolean; ended?: boolean };
 
 /** Whether the web monitor said that the notifications of `mine` are off. */
 const off = (mine: Mine | undefined) => mine?.on === false;
@@ -111,6 +120,8 @@ export class Notifications {
   private step: Step | undefined;
   /** Whether there is no connection to ask on: so it is until the page is told otherwise. */
   private lost = true;
+  /** Whether the browser tried on this connection to make another subscription for one that ended. */
+  private tried = false;
 
   constructor(private readonly around: Around) {}
 
@@ -126,27 +137,45 @@ export class Notifications {
    */
   lists(browsers: readonly Browser[], { browser, address }: Pick<Setup, "browser" | "address">): void {
     const own = browsers.find((one) => one.id === browser && one.address === address);
-    this.tells(own && { on: own.notifications, hide: own.hide_names });
+    this.tells(own && { on: own.notifications, hide: own.hide_names, ended: own.notifications_ended });
   }
 
   /**
    * This browser's notifications stand as `mine` says. When the web
    * monitor says that they are off, and they were not known to be, the
-   * browser keeps no subscription and no worker.
+   * browser keeps no subscription and no worker, unless it is to make
+   * another subscription.
    */
   private tells(mine: Mine | undefined): void {
     const went = off(mine) && !off(this.mine) && !this.step;
     this.mine = mine;
-    if (went) {
+    if (went && !this.renewable) {
       void this.around.withdraw();
     }
+    this.renews();
     this.around.changed();
+  }
+
+  /** Whether the browser is to make another subscription for one that ended, now or once it has a connection. */
+  private get renewable(): boolean {
+    const allowed = this.said().switches && this.around.permission() === "granted";
+    return this.mine?.ended === true && allowed && !this.tried;
+  }
+
+  /** Has the browser make another subscription for one that ended, when it can now. */
+  private renews(): void {
+    if (this.free && this.renewable) {
+      this.tried = true;
+      this.step = { waits: "key", id: this.around.make("notifications_key", {}), quiet: true };
+    }
   }
 
   /** The connection is `lost`, or there again. What was under way on it is over. */
   loses(lost: boolean): void {
     this.lost = lost;
     this.step = undefined;
+    this.tried = false;
+    this.renews();
     this.around.changed();
   }
 
@@ -271,19 +300,26 @@ export class Notifications {
     this.around.changed();
   }
 
-  /** The change is over and came to nothing: the user is told `text`. What the browser `made` for it is taken back. */
+  /**
+   * The change is over and came to nothing: the user is told `text`, when
+   * it was theirs. What the browser `made` for it is taken back, and what
+   * is left of a subscription that ended.
+   */
   private fails(made: boolean, text: string): void {
+    const quiet = this.step?.quiet === true;
     this.step = undefined;
-    if (made) {
+    if (made || quiet) {
       void this.around.withdraw();
     }
-    this.around.say(text);
+    if (!quiet) {
+      this.around.say(text);
+    }
     this.around.changed();
   }
 
   /** Has the browser subscribe with `key`, and hands the subscription to the web monitor. */
   private subscribes(key: string): void {
-    const mine: Step = {};
+    const mine: Step = { quiet: this.step?.quiet };
     this.step = mine;
     const { around } = this;
     const made = new Promise<Subscription>((resolve) => {
@@ -292,7 +328,7 @@ export class Notifications {
     void made.then(
       ({ endpoint, key, secret }) => {
         if (this.step === mine) {
-          this.step = { waits: "on", id: around.make("notifications_on", { endpoint, key, secret }) };
+          this.step = { ...mine, waits: "on", id: around.make("notifications_on", { endpoint, key, secret }) };
         } else {
           // The connection that asked is gone: nobody is told of this subscription.
           void around.withdraw();

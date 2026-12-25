@@ -56,6 +56,7 @@ import {
 import { PairDialog } from "./pair-dialog";
 import { Answers } from "./paired";
 import { NotificationsPanel } from "./notifications-panel";
+import { MORE } from "./notified";
 import { PasskeysPanel } from "./passkeys-panel";
 import { Pasting } from "./pasting";
 import { Reports, reported, room, tooSmall } from "./report";
@@ -240,6 +241,9 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     // The user tapped a notification while the page was open: the web monitor is handed its number.
     tapped(notification: number) {
       if (!thrown()) {
+        if (notification === MORE) {
+          shown?.view.visits(null);
+        }
         link?.send(JSON.stringify({ type: "notification_tap", notification }));
       }
     },

@@ -36,6 +36,7 @@ const BROWSER = {
   views: 1,
   since: 1797498720,
   notifications: true,
+  notifications_ended: false,
   hide_names: false,
 };
 const RELAY = { relay: "9f3a", name: "desk", down: false };
@@ -195,7 +196,7 @@ test("wmsg_02: a value is taken only within its range", () => {
   ];
   const browser = (field: string, value: unknown) =>
     takes({ ...plain("browsers"), browsers: [{ ...BROWSER, [field]: value }] });
-  for (const field of ["notifications", "hide_names"]) {
+  for (const field of ["notifications", "notifications_ended", "hide_names"]) {
     expect([browser(field, true), browser(field, false)], field).toEqual([true, true]);
     expect([browser(field, null), browser(field, 1), browser(field, "true")], field).toEqual([false, false, false]);
   }
