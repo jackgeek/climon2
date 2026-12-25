@@ -18,11 +18,12 @@ impl Paired {
     /// a pairing lasts `life` without use: it ends in [`WARNED`] or less,
     /// and has not ended.
     pub(crate) fn ends_soon(&self, life: Life, now: Duration) -> bool {
-        let unused = now.as_secs().saturating_sub(self.last_used());
-        let Some(soon) = life.seconds.checked_sub(WARNED.as_secs()) else {
+        if life.seconds <= WARNED.as_secs() {
             return false;
-        };
-        soon > 0 && unused >= soon && unused < life.seconds
+        }
+        let unused = now.as_secs().saturating_sub(self.last_used());
+        let soon = life.seconds - WARNED.as_secs();
+        unused >= soon && unused < life.seconds
     }
 }
 

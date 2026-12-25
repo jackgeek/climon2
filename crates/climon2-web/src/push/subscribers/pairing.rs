@@ -299,6 +299,11 @@ mod tests {
         assert_eq!(home.subscribers.mute("00000000"), Ok(false));
         assert_eq!(home.subscribers.mute(""), Ok(false));
         assert!(home.untold());
+        // One that is subscribed at one address alone.
+        let mut once = super::super::tests::home(&[entry(HERE)]);
+        assert_eq!(once.subscribers.mute(&id), Ok(true));
+        assert_eq!(once.file(), Some(json!([])));
+        assert_eq!(once.told(), (Vec::new(), None));
     }
 
     /// A browser that cannot be muted is muted nowhere, and the web view
