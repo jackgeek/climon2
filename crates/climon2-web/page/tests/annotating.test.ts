@@ -1,7 +1,7 @@
-// WANN-01, WANN-02 and WANN-04 of the web monitor acceptance documents in the
+// WANN-01, WANN-02, WANN-04 and WANN-07 of the web monitor acceptance documents in the
 // page's logic: which session the annotations drawer is on, and what it
 // saves. Each expectation is written from those rows, from resolution #1138
-// (items 5 to 9 and 14 to 16) and from the owner's decisions on #1455.
+// (items 5 to 9, 14 to 16 and 19 to 22) and from the owner's decisions on #1455.
 import { expect, test } from "bun:test";
 import { Annotating } from "../src/annotating";
 import type { Row } from "../src/messages";
@@ -15,6 +15,7 @@ function drawer() {
     ["a", "b", "c"].map((session) => [session, row(session, { name: `name ${session}`, note: `note ${session}` })]),
   );
   const asked: [string, string, string | null][] = [];
+  const said: string[] = [];
   const now = { selected: "a" as string | null, lost: false, flashed: 0, id: 0 };
   const mine = new Annotating({
     thrown() {
@@ -26,6 +27,7 @@ function drawer() {
       now.id += 1;
       return now.id;
     },
+    says: (text) => said.push(text),
   });
   const told = () => mine.told([...rows.values()], now.selected, now.lost);
   told();
@@ -34,6 +36,8 @@ function drawer() {
     now,
     told,
     asked: () => asked.splice(0),
+    /** What the user was told over the session since that was last read. */
+    said: () => said.splice(0),
     opens(session: string, follows = session === now.selected) {
       mine.opens(rows.get(session) as Row, follows);
       told();
@@ -378,4 +382,123 @@ test("WANN-02: a drawer that is closed with a text to save does not follow the s
   expect(asked()).toEqual([["a", "name", "api"]]);
   answers();
   expect(mine.row).toBeUndefined();
+});
+
+test("WANN-07: a colour is saved as it is chosen, for the session of the drawer, and shows", () => {
+  const { mine, opens, lists, asked, answers } = drawer();
+  lists("b", { colour: "red" });
+  expect(mine.colour).toBeNull();
+  opens("b");
+  expect([mine.colour, mine.recoloured]).toEqual(["red", false]);
+  mine.chooses("blue");
+  expect([asked(), mine.colour, mine.recoloured]).toEqual([[["b", "colour", "blue"]], "blue", true]);
+  answers();
+  lists("b", { colour: "cyan" });
+  expect([mine.colour, mine.recoloured]).toEqual(["cyan", false]);
+  mine.chooses(null);
+  expect(asked()).toEqual([["b", "colour", null]]);
+});
+
+test("WANN-07: Revert chooses the colour from when the keyboard came to the picker, and nothing when that is chosen", () => {
+  const { mine, opens, asked, answers } = drawer();
+  opens("a");
+  mine.recolours();
+  expect(asked()).toEqual([]);
+  mine.chooses("red");
+  answers();
+  mine.picks();
+  expect(mine.recoloured).toBe(false);
+  mine.chooses("blue");
+  mine.recolours();
+  // It waits as any choice does.
+  expect([asked(), mine.colour]).toEqual([[["a", "colour", "red"], ["a", "colour", "blue"]], "red"]);
+  answers();
+  expect([asked(), mine.recoloured]).toEqual([[["a", "colour", "red"]], false]);
+});
+
+test("WANN-07: a drawer that is to go waits for every colour that was chosen, and takes no more", () => {
+  for (const goes of ["closes", "follows"]) {
+    const { mine, opens, selects, asked, answers } = drawer();
+    opens("a");
+    mine.chooses("red");
+    mine.chooses("blue");
+    if (goes === "closes") {
+      expect(mine.closes()).toBe(true);
+    } else {
+      selects("b");
+    }
+    mine.chooses("green");
+    expect([asked(), mine.goes, mine.colour]).toEqual([[["a", "colour", "red"]], true, "blue"]);
+    answers();
+    expect([asked(), mine.goes, mine.row?.session]).toEqual([[["a", "colour", "blue"]], true, "a"]);
+    answers();
+    expect([mine.goes, mine.row?.session, mine.colour]).toEqual([false, goes === "closes" ? undefined : "b", null]);
+  }
+});
+
+test("WANN-07: why a colour was not saved stands beside the texts that were not, until the next choice", () => {
+  const { mine, opens, asked, answers, said } = drawer();
+  opens("a");
+  mine.types("note", "text");
+  mine.saves("note");
+  answers(ERROR);
+  mine.chooses("red");
+  answers(ERROR);
+  expect([mine.colour, mine.says]).toEqual([null, "Note not saved: Not connected\nColour not saved: Not connected"]);
+  expect([said(), mine.changed("note")]).toEqual([[], true]);
+  asked();
+  mine.chooses("red");
+  expect([mine.says, asked()]).toEqual(["Note not saved: Not connected", [["a", "colour", "red"]]]);
+});
+
+test("WANN-07: a colour that is not saved holds up no drawer that is to go, and the user is told whose it was", () => {
+  const { mine, opens, selects, answers, said, asked } = drawer();
+  opens("a");
+  mine.chooses("red");
+  mine.chooses("blue");
+  selects("b");
+  answers(ERROR);
+  expect([mine.row?.session, mine.goes, mine.says]).toEqual(["b", false, ""]);
+  expect(said()).toEqual(["Colour of name a not saved: Not connected"]);
+  expect(asked()).toEqual([["a", "colour", "red"]]);
+  // A text that was not saved keeps it all the same.
+  mine.chooses("red");
+  mine.types("name", "api");
+  mine.closes();
+  answers(ERROR, 2);
+  answers(ERROR, 3);
+  expect([mine.row?.session, mine.goes, mine.value("name")]).toEqual(["b", false, "api"]);
+  expect(said()).toEqual(["Colour of name b not saved: Not connected"]);
+});
+
+test("WANN-07: while the connection is lost no colour can be chosen, and what was not answered is not chosen", () => {
+  const { mine, now, opens, told, asked } = drawer();
+  opens("a");
+  mine.chooses("red");
+  mine.chooses("blue");
+  mine.closes();
+  now.lost = true;
+  told();
+  expect([mine.colour, mine.goes, asked()]).toEqual([null, false, [["a", "colour", "red"]]]);
+  mine.chooses("green");
+  expect([mine.colour, now.flashed, asked()]).toEqual([null, 1, []]);
+  // The colour that it is on is no choice, and nobody is told.
+  mine.chooses(null);
+  expect(now.flashed).toBe(1);
+  // Nothing goes by itself when there is a connection again, and a colour can be chosen.
+  now.lost = false;
+  told();
+  expect(asked()).toEqual([]);
+  mine.chooses("green");
+  expect(asked()).toEqual([["a", "colour", "green"]]);
+});
+
+test("a drawer that forgets has no colour left", () => {
+  const { mine, opens, lists, answers } = drawer();
+  lists("a", { colour: "red" });
+  opens("a");
+  mine.chooses("blue");
+  mine.forgets();
+  answers(ERROR);
+  expect([mine.colour, mine.recoloured, mine.says]).toEqual([null, false, ""]);
 });

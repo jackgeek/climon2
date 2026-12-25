@@ -1,6 +1,7 @@
 /* The annotations drawer (resolutions #916 and #1139, items 32 and 33): under
-   the session and beside the sidebar. The name is in the left column, whose
-   lower part is the colour's (#1405), and the note fills the rest. */
+   the session and beside the sidebar. The name and under it the colour are in
+   the left column, and the note fills the rest. At its least height of 180
+   pixels the drawer holds the left column exactly. */
 #annotations-drawer {
   display: flex;
   position: relative;
@@ -68,21 +69,29 @@
 #annotations-fields {
   display: grid;
   flex: 1;
-  grid-template: auto minmax(0, 1fr) / minmax(120px, 240px) minmax(0, 1fr);
-  grid-auto-flow: column;
-  gap: 2px 16px;
+  grid-template: minmax(0, 1fr) / 240px minmax(0, 1fr);
+  gap: 16px;
   min-height: 0;
   padding: 0 16px 8px;
 }
 
+#annotations-fields .column {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+}
+
 #annotations-fields .caption {
   display: flex;
+  flex: none;
   justify-content: space-between;
   height: 20px;
   color: #a9aebb;
 }
 
-#annotations-fields .caption:has(+ :focus) label {
+#annotations-fields .caption:has(+ :focus) :is(label, #annotations-colour-caption) {
   color: #d8dbe2;
   font-weight: 600;
 }
@@ -115,7 +124,8 @@
 }
 
 #annotations-fields textarea {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   resize: none;
 }
 
@@ -124,12 +134,60 @@
   outline-offset: -1px;
 }
 
+#annotations-colour-name {
+  margin-inline-start: 6px;
+  color: #d8dbe2;
+}
+
+/* Two rows of nine places. There is no swatch under none. */
+.swatches {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(9, 24px);
+  gap: 2px;
+  justify-content: space-between;
+  border-radius: 0.25rem;
+}
+
+.swatches:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: 1px;
+}
+
+/* A finger needs all of the 24 pixels, of which the colour fills the inside. */
+.swatches [role="option"] {
+  box-sizing: border-box;
+  height: 24px;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 0.25rem;
+  background-clip: content-box;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.swatches [role="option"]:nth-child(10) {
+  grid-column: 2;
+}
+
+/* A line round each colour, by which black is seen on the dark ground. */
+.swatches [style] {
+  outline: 1px solid #8d94a3;
+  outline-offset: -5px;
+}
+
+/* The frame tells the chosen one by its shape, and its name is in the caption. */
+.swatches [aria-selected="true"] {
+  border-color: #d8dbe2;
+}
+
 /* It takes room from the note only while it says something, so the session
    keeps its size. */
 #annotations-says {
   flex: none;
   margin: 0;
-  padding: 0 16px 8px;
+  padding: 4px 0 0;
   color: #d58b91;
   overflow-wrap: anywhere;
   white-space: pre-line;

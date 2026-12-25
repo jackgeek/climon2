@@ -37,8 +37,6 @@ const LATER = new Set([
   // #1986
   "selection.copy",
   "session.snapshot",
-  // #1405
-  "session.colour",
   // #1401
   "bell.toggle",
   // #1409
@@ -89,6 +87,7 @@ const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined
   // The phone's sheet is #1406's.
   "session.annotations": wide,
   "session.rename": wide,
+  "session.colour": wide,
   "session.note": wide,
   "session.revert_field": ({ editing }) => (editing ? null : EDITOR_ONLY),
   "web.font_smaller": (now) => (now.enlarges(-1) ? undefined : "This is the smallest size"),

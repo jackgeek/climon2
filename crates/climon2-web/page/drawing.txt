@@ -5,6 +5,7 @@
 # Rust. One file a line, by its path here.
 src/annotations-drawer.ts
 src/browsers-panel.ts
+src/colour-picker.ts
 src/compose-panel.ts
 src/copy-grid.ts
 src/copy-panel.ts

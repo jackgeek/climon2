@@ -2180,9 +2180,10 @@ the user opens it.
 
 ### The annotations drawer
 
-The **annotations drawer** is where the wide layout edits a session's name and
-note, two of its [annotations](../../GLOSSARY.md#annotations)
-([#1404](https://github.com/jackgeek/climon2/issues/1404)). It lies under the
+The **annotations drawer** is where the wide layout edits a session's
+[annotations](../../GLOSSARY.md#annotations): its name, its colour and its note
+([#1404](https://github.com/jackgeek/climon2/issues/1404),
+[#1405](https://github.com/jackgeek/climon2/issues/1405)). It lies under the
 session, beside the sidebar, and makes the session shorter. It is no
 [panel](#panels): the session stays live and controlled above it, and can be
 typed into while the drawer is open.
@@ -2191,6 +2192,7 @@ typed into while the drawer is open.
 |---|---|
 | Edit annotations, `Ctrl+E`, or a click on the header's label | The name |
 | Rename session, `Ctrl+R` | The name |
+| Colour session, `Ctrl+U` | The [colour picker](#the-colour-picker) |
 | Edit session note, prefix `N` | The note |
 
 `Escape`, the Close button and Hide all drawers close it. After `Escape` and
@@ -2198,7 +2200,7 @@ Close the keyboard is where it was before the drawer opened.
 
 What it promises:
 
-- **There is no Save button.** A field is saved when the keyboard leaves it
+- **There is no Save button.** A name or a note is saved when the keyboard leaves it
   for another place of the page, and when the drawer closes. Only a field that
   was changed is sent. Leaving the window or hiding the tab saves nothing, and
   the text stays in its field.
@@ -2235,7 +2237,6 @@ the place of a text that was not saved.
 
 What it does not do yet:
 
-- The colour is not in it ([#1405](https://github.com/jackgeek/climon2/issues/1405)).
 - The phone layout has no editor
   ([#1406](https://github.com/jackgeek/climon2/issues/1406)). A drawer that is
   open while the window gets narrow is hidden, and is there again with its
@@ -2248,10 +2249,46 @@ What it does not do yet:
   session that is selected right after a field was left is asked for once that
   save is answered.
 
+#### The colour picker
+
+The picker shows none and the sixteen colours in two rows. The first holds
+none and the colours from black to white, and the second the bright form of
+each under it. The name of the colour that the picker is on stands beside its
+caption, such as `bright blue`.
+
+| Key, with the keyboard in the picker | What it does |
+|---|---|
+| Left, Right | Chooses the previous or the next colour of the row, whose ends meet |
+| Up, Down | Each chooses the bright form of a colour, or the colour of a bright form. On none they do nothing. |
+| Enter, Tab | Goes on to the note |
+| Revert field, `Ctrl+R` | Chooses the colour from when the keyboard came to the picker |
+
+A click or a tap on a colour chooses it too, and brings the keyboard to the
+picker. What it promises:
+
+- **A colour is saved the moment it is chosen.** The picker is on it at once.
+  The drawer's heading and the session's row show it when it is stored.
+- **One save at a time.** While one is not answered no other is sent, and then
+  only the latest colour that was chosen. So a held arrow key saves the colour
+  that it stops on, and few of those before it.
+- **A save that fails puts the picker back on the stored colour**, drops one
+  that still waits, and says why under the note, such as
+  `Colour not saved: Not connected`.
+- **A drawer that closes or goes to another session waits for the latest
+  colour**, and for nothing after a failure. The line over the session then
+  names the session whose colour was not saved.
+- **A colour that was changed elsewhere shows at once**, with no message, in
+  place of a choice that still waits. Revert chooses that one from then on.
+- **While the connection is lost no colour can be chosen**, and a choice that
+  was not answered is given up without a word. After the reconnect the picker
+  shows what is stored.
+
 In `page/src/`, `annotating.ts` decides which session the drawer is on and
 what is saved when, `annotation-text.ts` holds the limits, and
-`drawer-height.ts` the height. `annotations-drawer.ts` draws them, with the
-styles in `annotations.css`.
+`drawer-height.ts` the height. `colouring.ts` holds the colour and when it is
+saved, and `swatches.ts` the choices, their names and where the arrow keys go.
+`annotations-drawer.ts` draws them, with the styles in `annotations.css`.
+`colour-picker.ts` draws the picker in any element that it is given.
 
 ### Settings shared with the terminal monitor
 
@@ -3700,7 +3737,7 @@ that the web monitor told, and what removes it:
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
 | The text in the composer's field | `compose-panel.ts` | The view's `close`, which leaves the field empty. What the composer holds stays, as said below. |
-| The texts of the annotations drawer, saved or not | `annotations-drawer.ts`, `annotating.ts` | The view's `close`, which closes the drawer and leaves its fields empty. |
+| The texts and the colour of the annotations drawer, saved or not | `annotations-drawer.ts`, `annotating.ts`, `colouring.ts` | The view's `close`, which closes the drawer and leaves its fields empty. |
 | A snapshot in the copy panel, as lines and as cells | `copy-panel.ts`, `copy-grid.ts` | The view's `close`, which closes the panel. What had come of one on its way goes as the connection is lost. |
 | The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
 | What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
@@ -4792,6 +4829,13 @@ The licences of the packages, the font and the icons are in
   browser sends then. `page/tests/annotating.test.ts`,
   `page/tests/annotation-text.test.ts` and `page/tests/drawer-height.test.ts`
   hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/colour.spec.ts` holds WANN-07 at the Page
+  layer in Chromium, Firefox and WebKit, with Revert in the picker. One test
+  sees a colour of a real session in a second web view and after a reload. The
+  others feed the page, so that an answer is late or a failure when the test
+  says so. The finger is simulated, in Chromium alone.
+  `page/tests/colouring.test.ts`, `page/tests/swatches.test.ts` and
+  `page/tests/annotating.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/copy.spec.ts` holds WTERM-08 at the Page
   layer, and what WLOSS-03 says of an open snapshot. A real session of several
   hundred rows is read, copied and refreshed. A rectangle is marked by mouse

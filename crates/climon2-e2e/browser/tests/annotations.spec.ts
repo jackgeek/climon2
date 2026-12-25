@@ -8,9 +8,9 @@
 // so. That the web monitor holds what it is sent to the limits is held at the
 // Web layer (`tests/web_annotations.rs`).
 import type { Locator, Page } from "@playwright/test";
-import { drawer, error, field, heading, leavesWindow, revert, saves, top } from "../annotations";
+import { FAILED, ROWS, drawer, error, field, heading, inSidebar, leavesWindow, result, revert, saves, selection, stands, stores, terminal, top } from "../annotations";
 import { choose, drawing, shows } from "../drawn";
-import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
+import { asked, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { does, pastes } from "../input-method";
@@ -18,29 +18,8 @@ import { signedIn } from "../pairing";
 import { Program } from "../program";
 import { keepsSize, long, resizesOnce } from "../resizing";
 import { shown } from "../shown";
-import type { WebMonitor } from "../web-monitor";
 
 const PREFIX = "Control+5";
-const terminal = (page: Page) => page.locator("#terminal textarea");
-const inSidebar = (page: Page, session: string) => page.locator(`#sessions [data-session="${session}"]`);
-
-/** The message that `session` is selected and stands as `view`. */
-const selection = (session: string | null, view = "live", control = "controlling") => ({ type: "selection", session, view, control, message: null, older_omitted: false });
-
-/** The answer to the request `id`. */
-const result = (id: unknown, error: object | null = null) => ({ type: "result", id, error });
-const FAILED = { code: "unavailable", text: "Not connected" };
-
-const ROWS = ["alpha", "beta", "gamma"].map((session, order) =>
-  row(session, { title: `title ${session}`, name: `name ${session}`, note: `note ${session}`, order }),
-);
-
-/** Has `page` show `alpha` among three sessions, on a socket of the test's. */
-async function stands(page: Page, web: WebMonitor): Promise<void> {
-  await fed(page, web, [PREFERENCES, sessions(ROWS), selection("alpha")]);
-  await expect(page.locator("#load-screen")).toBeHidden();
-  await terminal(page).focus();
-}
 
 /** Opens the drawer on the note by its key, or on the name. */
 async function opens(page: Page, name: "Name" | "Note" = "Name"): Promise<Locator> {
@@ -52,13 +31,6 @@ async function opens(page: Page, name: "Name" | "Note" = "Name"): Promise<Locato
   }
   await expect(field(page, name)).toBeFocused();
   return field(page, name);
-}
-
-/** Answers the last save, and tells what the session's row says then, as a web monitor does. */
-async function stores(page: Page): Promise<void> {
-  const { id, session, ...change } = (await saves(page)).at(-1) as Record<string, unknown>;
-  const at = ROWS.find((one) => (one as { session: string }).session === session);
-  await tell(page, [result(id), { type: "sessions", rows: [{ ...at, ...change }], gone: [], complete: true }]);
 }
 
 /** Lets frames pass until `ready`, which another program brings about. */
@@ -486,6 +458,8 @@ test("WANN-06: what was typed and pasted is stored whole, up to both limits @all
   await shown(page, web, clocks, used);
   await opens(page);
   await pastes(page, `${name}over`);
+  // Past the colour to the note.
+  await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await pastes(page, `${note}over`);
   await page.keyboard.press("Escape");
@@ -502,7 +476,7 @@ test("WANN-06: what was typed and pasted is stored whole, up to both limits @all
 test("WANN-12: every field that the user types into asks the browser not to remember, suggest, correct or spell-check @all", async ({ page, web }) => {
   await stands(page, web);
   const own = { id: "5f2c91ab", name: "Chrome, Linux", address: "http://localhost:7280", paired: 1, last_used: 1, views: 1, since: 1 };
-  await tell(page, [{ type: "browsers", browsers: [{ ...own, notifications: false, notifications_ended: false, hide_names: false }], passkeys: [] }]);
+  await tell(page, [{ type: "browsers", browsers: [{ ...own, notifications: false, notifications_working: false, notifications_ended: false, hide_names: false }], passkeys: [] }]);
   // The field of a browser's new name is there once it is asked for.
   await page.locator("#settings").click();
   await page.locator("#browser-rename").click();

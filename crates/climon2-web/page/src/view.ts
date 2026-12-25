@@ -3,7 +3,7 @@
 // (sheet.ts), the sessions list in one of them (large-list.ts) and the strip
 // of the phone layout (strip.ts) draw themselves. What each does to the
 // layout is decided in layout.ts, and what the header says in header.ts.
-import type { Typed } from "./annotation-text";
+import type { Annotation } from "./annotation-text";
 import { AnnotationsDrawer } from "./annotations-drawer";
 import { Awake } from "./awake";
 import { beside, step, stepped } from "./browsing";
@@ -64,7 +64,7 @@ export type Page = Composing & Copying & {
   /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
   remove(session: string, offer: string): number;
   /** The user changed one field of the annotations of `session`, or unset it: the request's number. */
-  annotate(session: string, field: Typed, value: string | null): number;
+  annotate(session: string, field: Annotation, value: string | null): number;
   /** The user changes the keys of the commands: the request's number. */
   rebinds(this: void, change: Change): number;
   /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
@@ -188,6 +188,7 @@ export class View {
     "focus.previous": () => this.crosses(-1),
     "session.annotations": ({ target }) => this.annotates("name", target),
     "session.rename": ({ target }) => this.annotates("name", target),
+    "session.colour": ({ target }) => this.annotates("colour", target),
     "session.note": ({ target }) => this.annotates("note", target),
     "session.revert_field": () => this.drawer.reverts(),
     "session.delete": ({ target }) => this.asksDelete(target),
@@ -256,6 +257,7 @@ export class View {
       {
         thrown: page.thrown,
         save: page.annotate,
+        says: page.says,
         holds: page.holds,
         draws: () => this.draw(),
         closes: () => this.closesDrawer(),
@@ -570,7 +572,7 @@ export class View {
    * The user edits the `field` of the annotations of `session`, on which the
    * drawer opens. One that has the keyboard stays on its session.
    */
-  private annotates(field: Typed, session: string | null): void {
+  private annotates(field: Annotation, session: string | null): void {
     const row = this.rows.find((row) => row.session === session);
     if (row && !this.drawer.at) {
       this.before = this.spot;
