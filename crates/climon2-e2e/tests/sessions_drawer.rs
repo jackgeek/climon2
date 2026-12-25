@@ -279,7 +279,7 @@ fn drw_01_ctrl_s_opens_focuses_and_collapses_the_drawer_and_a_restart_keeps_it()
 /// the drawer opens act on its end state at once: they go to the drawer,
 /// which has the focus, and never reach the session. The session is
 /// resized once when the drawer stops, and once, to the whole host, when
-/// every drawer is hidden. The frames in between are proven by the monitor's pure
+/// every drawer is hidden, which gives the session the keys. The frames in between are proven by the monitor's pure
 /// tests.
 #[test]
 fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
@@ -315,6 +315,11 @@ fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
     assert_eq!(resized, expected, "once per change");
     assert!(!got(&package, "Alpha").contains(&b'a'));
     assert!(!got(&package, "Alpha").contains(&b'b'));
+    // The hidden drawer has given up the keys (#2259).
+    terminal.send("z").unwrap();
+    receives(&package, "Alpha", "the key typed once hidden", |got| {
+        got.ends_with(b"z")
+    });
     exited(terminal);
     finished(&package);
 }

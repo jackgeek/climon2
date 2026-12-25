@@ -530,6 +530,12 @@ impl Package {
         )
     }
 
+    /// The sessions `<program> list --json` reports, once `<program> list`
+    /// right before it showed the first of them, or that there are none. In
+    /// a test build both probe on the CLI's clock, which stands still
+    /// (`give_up::session_limits`), so neither leaves out a session whose
+    /// daemon a loaded machine lets answer late (#2248). A release archive
+    /// has no such clock: there a probe ends after two seconds (ADR 0001).
     fn list_with_program(&self, program: &str) -> Vec<Value> {
         let report = self.isolation.home().join("list.json");
         let mut command = self.command("/bin/bash");
@@ -542,21 +548,19 @@ impl Package {
         ));
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
         assert_eq!(terminal.wait_exit().unwrap(), 0);
-        let sessions: Vec<Value> = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
-        if let Some(session) = sessions.first() {
-            assert!(
-                terminal
-                    .screen()
-                    .contains(session["session_id"].as_str().unwrap()),
-                "table must show the live session's full GUID"
-            );
-        } else {
-            assert!(
-                terminal.screen().contains("No climon2 sessions running."),
-                "{}",
-                terminal.screen()
-            );
-        }
+        let json = fs::read_to_string(report).unwrap();
+        let sessions: Vec<Value> = serde_json::from_str(&json).unwrap();
+        let expected = sessions
+            .first()
+            .map_or("No climon2 sessions running.", |session| {
+                session["session_id"].as_str().unwrap()
+            });
+        let table = terminal.screen();
+        assert!(
+            table.contains(expected),
+            "`c2 list` does not show {expected:?}, though `c2 list --json` right after it reports so.\n\
+             The table's screen:\n{table}\nThe JSON:\n{json}"
+        );
         sessions
     }
 

@@ -31,6 +31,9 @@ struct Motion {
     from: u16,
     started: Instant,
     duration: Duration,
+    /// Whether it changes width in its place, its left edge still, rather
+    /// than moving in or out whole.
+    folds: bool,
 }
 
 impl Extent {
@@ -43,21 +46,19 @@ impl Extent {
         }
     }
 
-    /// Where it is heading.
-    pub(crate) fn to(&self) -> u16 {
-        self.to
-    }
-
     /// The extent the session's size leaves room for.
     pub(crate) fn sized(&self) -> u16 {
         self.sized
     }
 
-    /// The widest it is during its slide, which is how far it is drawn
-    /// before being clipped to [`Extent::shown`].
-    pub(crate) fn full(&self) -> u16 {
-        self.motion
-            .map_or(self.to, |motion| motion.from.max(self.to))
+    /// How wide it is drawn at `now`, before being clipped to
+    /// [`Extent::shown`]: its widest while it moves in or out, and as wide
+    /// as it shows while it collapses or is restored.
+    pub(crate) fn full(&self, now: Instant) -> u16 {
+        match self.motion {
+            Some(motion) if !motion.folds => motion.from.max(self.to),
+            _ => self.shown(now),
+        }
     }
 
     /// How far it shows at `now`: in proportion to the time elapsed, and
@@ -94,8 +95,32 @@ impl Extent {
                 from,
                 started: now,
                 duration,
+                folds: false,
             }),
         };
+    }
+
+    /// [`Extent::slide`], for a drawer that collapses or is restored, which
+    /// never makes it appear or leave. Already heading there, as on a host
+    /// that shows it collapsed either way, it goes on as it was.
+    fn fold(&mut self, to: u16, now: Instant, duration: Duration) {
+        if self.to != to {
+            self.slide(to, now, duration);
+            self.motion = self.motion.map(|motion| Motion {
+                folds: true,
+                ..motion
+            });
+        }
+    }
+
+    /// Heads for `to` from `now`: sliding in or out over `duration`, and to
+    /// another width at once. Already heading there, it goes on as it was.
+    fn head(&mut self, to: u16, now: Instant, duration: Duration) {
+        if slides(self.to, to) {
+            self.slide(to, now, duration);
+        } else if self.to != to {
+            *self = Self::rest(to);
+        }
     }
 
     /// Slides in from nothing to where it is heading, the session already
@@ -130,9 +155,10 @@ pub(super) fn shifted(drawn: &Buffer, source: Rect, buffer: &mut Buffer, (x, y):
     }
 }
 
-/// Whether moving from `from` to `to` cells slides: only a drawer that
-/// appears or leaves does. A drawer that changes size, as at the status
-/// drawer's 8-row threshold or a width change, jumps.
+/// Whether moving from `from` to `to` cells slides in or out: only a drawer
+/// that appears or leaves does. A drawer that changes size, as at the status
+/// drawer's 8-row threshold or a width change, jumps, unless it collapses or
+/// is restored ([`Extent::fold`]).
 pub(crate) fn slides(from: u16, to: u16) -> bool {
     (from == 0) != (to == 0)
 }
@@ -175,13 +201,19 @@ impl super::Screen {
         let duration = self.slide_time;
         let extents = [&mut self.status_slide, &mut self.drawer_slide];
         for (extent, to) in extents.into_iter().zip(targets) {
-            let unchanged = extent.to() == to;
             match now {
-                Some(now) if slides(extent.to(), to) => extent.slide(to, now, duration),
-                Some(_) if unchanged => {}
-                _ => *extent = Extent::rest(to),
+                Some(now) => extent.head(to, now, duration),
+                None => *extent = Extent::rest(to),
             }
         }
+    }
+
+    /// The small sessions drawer, collapsed or restored, slides from `now`
+    /// to the width the layout now gives it, which
+    /// [`Screen::retarget`](super::Screen::retarget) then leaves it to do.
+    pub(super) fn refold(&mut self, now: Instant) {
+        let to = self.left();
+        self.drawer_slide.fold(to, now, self.slide_time);
     }
 
     /// [`Screen::chrome`](super::Screen::chrome), a drawer that appears or
@@ -191,7 +223,7 @@ impl super::Screen {
     }
 
     /// [`Screen::sessions`](super::Screen::sessions), the drawer sliding
-    /// from `now` as it opens or closes.
+    /// from `now` as it opens, closes, collapses or is restored.
     pub(crate) fn sessions_at(&mut self, beside: Option<crate::drawer::Beside>, now: Instant) {
         self.resessioned(beside, Some(now));
     }
@@ -230,25 +262,21 @@ impl super::Screen {
     }
 
     /// Where the sessions drawer is drawn whole: the large one centred, and
-    /// the small one below `top`, at its widest while it is `sliding`,
-    /// otherwise as wide as `drawer` shows while the layout gives it
+    /// the small one below `top`, as [`Extent::full`] says while it is
+    /// `sliding` at a moment, otherwise as wide as `drawer` shows while the layout gives it
     /// columns; nowhere while it takes none or the host is too small.
     pub(super) fn drawer_place(
         &self,
         drawer: &crate::drawer::SessionsDrawer,
-        sliding: bool,
+        sliding: Option<Instant>,
         top: u16,
     ) -> Option<crate::drawer::Place> {
         if drawer.is_large() {
             return self.drawer(drawer);
         }
         let open = (self.left() != 0).then(|| drawer.shown(self.size.cols));
-        let width = if sliding {
-            self.drawer_slide.full()
-        } else {
-            open.unwrap_or(0)
-        };
-        self.small_place((width, drawer.shape(self.size)), top)
+        let width = sliding.map_or(open.unwrap_or(0), |now| self.drawer_slide.full(now));
+        self.small_place((width, drawer.drawn_shape(self.size, width)), top)
     }
 
     /// Where the drawer beside the session is drawn `width` columns wide
@@ -298,7 +326,7 @@ mod tests {
         extent.slide(12, start, SLIDE);
         let frames = [0, 50, 75, 149, 150, 400].map(|at| extent.shown(ms(start, at)));
         assert_eq!(frames, [0, 4, 6, 11, 12, 12]);
-        assert_eq!((extent.to(), extent.sized(), extent.full()), (12, 0, 12));
+        assert_eq!((extent.to, extent.sized(), extent.full(start)), (12, 0, 12));
         assert!(extent.sliding(ms(start, 149)));
         assert!(!extent.settle(ms(start, 149)));
         assert_eq!(extent.sized(), 0);
@@ -316,7 +344,7 @@ mod tests {
         let start = epoch();
         let mut extent = Extent::rest(12);
         extent.slide(0, start, SLIDE);
-        assert_eq!((extent.sized(), extent.full()), (0, 12));
+        assert_eq!((extent.sized(), extent.full(start)), (0, 12));
         let frames = [0, 75, 150].map(|at| extent.shown(ms(start, at)));
         assert_eq!(frames, [12, 6, 0]);
         assert!(!extent.settle(ms(start, 150)), "already resized");
@@ -334,7 +362,7 @@ mod tests {
         extent.slide(0, ms(start, 75), SLIDE);
         assert_eq!(extent.shown(ms(start, 75)), 6);
         assert_eq!(extent.shown(ms(start, 150)), 3);
-        assert_eq!(extent.full(), 6);
+        assert_eq!(extent.full(ms(start, 75)), 6);
         assert!(!extent.settle(ms(start, 225)));
         assert_eq!(extent.shown(ms(start, 225)), 0);
     }
@@ -505,28 +533,106 @@ mod tests {
         );
     }
 
-    /// DRW-01 and DRW-11 (pure supplement, #1478): collapsing the drawer
-    /// and restoring it jump, resizing the session once; the collapsed
-    /// drawer slides out as it is, its blocks clipped at the host's edge.
+    /// The drawer's right edge at `at`: how many cells of rule lie before
+    /// the session frame's top edge, and the columns the session is given.
+    fn edge(
+        screen: &mut Screen,
+        drawer: &crate::drawer::SessionsDrawer,
+        at: (Instant, u64),
+    ) -> (usize, u16, bool) {
+        let (desire, rule, resized) = self::at(screen, drawer, at, 1);
+        let cells = rule.chars().take_while(|cell| *cell == '─').count();
+        (cells, desire.0, resized)
+    }
+
+    /// DRW-01 and DRW-11 (pure supplement, #1455): collapsing gives the
+    /// session its room at once, then the drawer narrows to its blocks, its
+    /// left edge still; restoring widens it back, the session resized once,
+    /// when it stops. Turned back, it goes on from where it shows.
     #[test]
-    fn drw_01_collapsing_jumps_and_the_collapsed_drawer_slides_out_whole() {
+    fn drw_11_the_drawer_narrows_to_its_blocks_and_widens_back() {
         let start = epoch();
         let mut screen = screen(ON);
         let mut drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
         screen.sessions(drawer.committed());
         drawer.fold();
         screen.sessions_at(drawer.committed(), start);
-        let (desire, rule, resized) = at(&mut screen, &drawer, (start, 0), 1);
-        assert_eq!((desire, resized), ((63, 5), false));
-        assert!(rule.starts_with("─────▄"), "{rule}");
-        let (_, band, _) = at(&mut screen, &drawer, (start, 0), 0);
+        let frames = [0, 50, 100, 149, 150].map(|ms| edge(&mut screen, &drawer, (start, ms)));
+        let wide = 63;
+        assert_eq!(
+            frames,
+            [12, 10, 8, 6, 5].map(|cells| (cells, wide, false)),
+            "narrows"
+        );
+        let (_, band, _) = at(&mut screen, &drawer, (start, 150), 0);
         assert!(band.starts_with("  ≫   Paint"), "{band}");
-        let drawer = crate::drawer::SessionsDrawer::new(false, Width::Cells(12)).folded(true);
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), ms(start, 200));
+        let frames = [200, 250, 300, 350].map(|ms| edge(&mut screen, &drawer, (start, ms)));
+        assert_eq!(
+            frames,
+            [
+                (5, 63, false),
+                (7, 63, false),
+                (9, 63, false),
+                (12, 56, true)
+            ],
+            "widens"
+        );
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), ms(start, 400));
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), ms(start, 500));
+        assert_eq!(edge(&mut screen, &drawer, (start, 500)).0, 8);
+        assert_eq!(edge(&mut screen, &drawer, (start, 575)).0, 10);
+    }
+
+    /// DRW-11 (pure supplement, #1455): collapsed by the user while it
+    /// slides in on a host too narrow for it, where it shows collapsed
+    /// either way, the drawer goes on sliding in as it was.
+    #[test]
+    fn drw_11_collapsing_a_drawer_that_shows_collapsed_starts_no_slide() {
+        let start = epoch();
+        let mut screen = screen(ON);
+        let mut drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        screen.resize(TerminalSize { cols: 40, rows: 24 });
         screen.sessions_at(drawer.committed(), start);
-        let (desire, rule, _) = at(&mut screen, &drawer, (start, 60), 1);
-        assert_eq!(desire, (68, 5));
-        assert!(rule.starts_with("───▄"), "{rule}");
-        let place = screen.drawer_place(&drawer, true, 1).unwrap();
+        let before = screen.drawer_slide;
+        assert_eq!((before.to, before.shown(ms(start, 90))), (5, 3));
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), ms(start, 60));
+        assert_eq!(screen.drawer_slide, before);
+    }
+
+    /// DRW-11 (pure supplement, #1455): with animations off the drawer
+    /// collapses and is restored at once, the session resized with it.
+    #[test]
+    fn drw_11_with_animations_off_collapsing_is_immediate() {
+        let start = epoch();
+        let mut screen = screen(ON);
+        screen.slide_time(Duration::ZERO);
+        let mut drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        screen.sessions(drawer.committed());
+        for expected in [(5, 63, false), (12, 56, false)] {
+            drawer.fold();
+            screen.sessions_at(drawer.committed(), start);
+            assert_eq!(edge(&mut screen, &drawer, (start, 0)), expected);
+        }
+    }
+
+    /// DRW-01 (pure supplement, #1478): the collapsed drawer slides out as
+    /// it is, its blocks clipped at the host's edge.
+    #[test]
+    fn drw_01_the_collapsed_drawer_slides_out_whole() {
+        let start = epoch();
+        let mut screen = screen(ON);
+        let folded = |open| crate::drawer::SessionsDrawer::new(open, Width::Cells(12)).folded(true);
+        screen.sessions(folded(true).committed());
+        let drawer = folded(false);
+        screen.sessions_at(drawer.committed(), start);
+        assert_eq!(edge(&mut screen, &drawer, (start, 60)), (3, 68, false));
+        let place = screen.drawer_place(&drawer, Some(ms(start, 60)), 1);
+        let place = place.unwrap();
         assert_eq!(
             (place.area.width, place.shape()),
             (5, crate::drawer::Shape::Blocks)

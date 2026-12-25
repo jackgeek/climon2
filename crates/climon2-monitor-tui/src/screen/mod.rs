@@ -474,10 +474,16 @@ impl Screen {
     }
 
     /// [`Screen::sessions`], the drawer sliding from `now`, if given, as it
-    /// opens or closes (#860).
+    /// opens, closes, collapses or is restored (#860).
     fn resessioned(&mut self, beside: Option<crate::drawer::Beside>, now: Option<Instant>) {
         if beside != self.sessions {
-            self.sessions = beside;
+            let before = std::mem::replace(&mut self.sessions, beside);
+            let folds = beside
+                .zip(before)
+                .is_some_and(|(beside, before)| beside.folds(before));
+            if let Some(now) = now.filter(|_| folds) {
+                self.refold(now);
+            }
             self.retarget(now);
             self.repaint();
             self.coherent = None;

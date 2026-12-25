@@ -41,13 +41,14 @@ fn configure(package: &Package, tui: &str) {
 }
 
 /// A kept session titled `title`, by its ID, that asks for attention each
-/// time `$HOME/<title>.asks` appears and works on at each key it gets
-/// ([`Host::raise`]), until `$HOME/finish` exists.
+/// time `$HOME/<title>.asks` appears and works on at each key it gets,
+/// which it then adds to `$HOME/<title>.keys` ([`Host::raise`]), until `$HOME/finish` exists.
 fn announcer(package: &Package, title: &'static str) -> Announcer {
     let works = "printf '\\033]7501;state=working\\033\\\\'";
     let script = format!(
         "{works}; printf '\\033]2;{title}\\007'; stty raw -echo; printf READY; \
-         while IFS= read -rsn1 key; do {works}; done </dev/tty & \
+         while IFS= read -rsn1 key; do {works}; \
+         printf %s \"$key\" >> \"$HOME/{title}.keys\"; done </dev/tty & \
          until [ -e \"$HOME/finish\" ]; do \
          if [ -e \"$HOME/{title}.asks\" ]; then rm \"$HOME/{title}.asks\"; \
          printf '\\033]7501;state=blocked\\033\\\\'; fi; sleep 0.05; done; kill $!"
@@ -65,6 +66,38 @@ struct Announcer {
     id: String,
 }
 
+/// How many times the [`announcer`] titled `title` got `key`.
+fn got(package: &Package, title: &str, key: char) -> usize {
+    let keys = package.isolation.home().join(format!("{title}.keys"));
+    let keys = fs::read_to_string(keys).unwrap_or_default();
+    keys.matches(key).count()
+}
+
+/// Types `key` to the [`announcer`] titled `title` at `client`, once, and
+/// waits until it got it, and so every key typed before it: none is left on
+/// its way to end a later need for attention (#2258).
+fn typed(package: &Package, title: &str, client: &mut Terminal, key: char) {
+    let before = got(package, title, key);
+    client.send(key.to_string()).unwrap();
+    give_up::wait_for(&format!("{title} to get {key}"), || {
+        (got(package, title, key) > before).then_some(())
+    });
+}
+
+/// Waits until `client`, attached to the [`announcer`] titled `title`,
+/// passes keys on: it discards one typed before it is ready, so `r` is typed
+/// until one arrives. The `k` after it takes every other `r` along.
+fn passes_keys(package: &Package, title: &str, client: &mut Terminal) {
+    let before = got(package, title, 'r');
+    give_up::retrying(&format!("{title} to get keys"), |again| {
+        if again {
+            client.send("r").unwrap();
+        }
+        (got(package, title, 'r') > before).then_some(())
+    });
+    typed(package, title, client, 'k');
+}
+
 /// A packaged monitor that controls the session `Alpha`, on a host whose
 /// every frame can be asked about.
 struct Host<'a> {
@@ -80,7 +113,7 @@ struct Host<'a> {
 
 impl<'a> Host<'a> {
     /// `c2 monitor` on a host `rows` by `cols`, once it controls `Alpha`,
-    /// beside a client attached to each of `announcers`.
+    /// beside a client attached to each of `announcers`, which passes keys on.
     fn start(package: &'a Package, announcers: &[&Announcer], (rows, cols): (u16, u16)) -> Self {
         let mut command = package.command("c2");
         command.arg("monitor");
@@ -105,6 +138,7 @@ impl<'a> Host<'a> {
             client.args(["attach", &announcer.id]);
             let mut client = Terminal::spawn(client, 24, 80).unwrap();
             client.wait_for_text("READY").unwrap();
+            passes_keys(package, announcer.title, &mut client);
             (announcer.title, client)
         });
         Self {
@@ -162,13 +196,10 @@ impl<'a> Host<'a> {
         give_up::wait_for(&format!("{title} to need attention"), || {
             (self.titled(" (1)") > before[1]).then_some(())
         });
-        let titled = |(named, _): &(&str, Terminal)| *named == title;
-        let at = self.attached.iter().position(titled).unwrap();
-        // A client discards a key typed before it is ready for one.
-        give_up::retrying(&format!("{title} to work on"), |again| {
-            if again {
-                self.attached[at].1.send("k").unwrap();
-            }
+        let mut attached = self.attached.iter_mut();
+        let (_, client) = attached.find(|(named, _)| *named == title).unwrap();
+        typed(self.package, title, client, 'k');
+        give_up::wait_for(&format!("{title} to work on"), || {
             (self.titled("") > before[0]).then_some(())
         });
         self.raised += 1;

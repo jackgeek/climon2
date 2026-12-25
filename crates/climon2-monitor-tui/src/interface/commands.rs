@@ -102,19 +102,26 @@ impl Interface {
         }
     }
 
-    /// A command that opens a drawer first brings back every hidden one
-    /// (CHR-04).
+    /// Hide all drawers: hides them, a small drawer that had the keys
+    /// giving them to the session, or brings them back (#2259).
+    fn hide_drawers(&mut self) {
+        self.toggle(preferences::Switch::DrawersHidden);
+        if self.device.drawer.is_focused() {
+            self.keys_to_session();
+        }
+    }
+
+    /// A command that gives the small drawer or the editor the keys first
+    /// brings back every hidden drawer (CHR-04).
     pub(super) fn unhide(&mut self) {
         if self.device.chrome().hidden {
             self.toggle(preferences::Switch::DrawersHidden);
         }
     }
 
-    /// Opens the sessions drawer large over the state it is in, bringing
-    /// back any hidden drawer first; from hidden the session is narrowed
-    /// to the small width first, once (DRW-01).
+    /// Opens the sessions drawer large over the state it is in, as a dialog:
+    /// hidden drawers stay hidden (DRW-01; owner decision of 2026-12-25).
     pub(super) fn session_list(&mut self) {
-        self.unhide();
         let rows = self.monitor.rows();
         let selected = self.monitor.selected().cloned();
         self.device.drawer.enlarge(&rows, selected.as_ref());
@@ -188,7 +195,7 @@ const HANDLERS: [(ConsumerCommand, Handler); 29] = [
         None
     }),
     (ConsumerCommand::HideDrawers, |interface, _| {
-        interface.toggle(preferences::Switch::DrawersHidden);
+        interface.hide_drawers();
         None
     }),
     (ConsumerCommand::FocusNext, |interface, _| {
@@ -334,9 +341,9 @@ mod tests {
     /// CHR-03 and CHR-04 (#855): Toggle chrome switches between the status
     /// drawer and the status bar, and Hide all drawers gives the session
     /// the whole host, each saved at once; Toggle chrome while hidden saves
-    /// the choice and leaves the drawers hidden; a second hide, or opening
-    /// the sessions list, brings them back as they were. Hiding is
-    /// unavailable while a modal element is open.
+    /// the choice and leaves the drawers hidden, as the sessions list opened
+    /// and closed over them does; a second hide brings them back as they
+    /// were. Hiding is unavailable while a modal element is open.
     #[test]
     fn chr_04_toggle_chrome_and_hide_all_drawers_are_saved() {
         use crate::screen::Top;
@@ -367,9 +374,15 @@ mod tests {
         interface.command(hide);
         interface.input(b"\x07").unwrap();
         assert!(interface.device.drawer.is_large());
-        assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
+        let hidden = (Top::Hidden, Some(12), false, true);
+        assert_eq!(state(interface), hidden);
         interface.command(hide);
-        assert_eq!(state(interface).0, Top::Bar, "unavailable under a modal");
+        assert_eq!(state(interface), hidden, "unavailable under a modal");
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(!interface.device.drawer.is_large());
+        assert_eq!(state(interface), hidden);
+        interface.command(hide);
+        assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         let saved = crate::preferences::Preferences::read(
             &climon2_core::layout::HomeLayout::at(&home).unwrap(),
             &mut climon2_platform::patience::Patience::default(),

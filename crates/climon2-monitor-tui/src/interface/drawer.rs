@@ -11,9 +11,8 @@ impl Interface {
     /// the keys go back to the session, whose attention is acknowledged
     /// once it is viewed.
     pub(super) fn sessions_drawer(&mut self) {
-        let hidden = self.device.chrome().hidden;
         self.unhide();
-        if !hidden && self.device.drawer.shrink() {
+        if self.device.drawer.shrink() {
             self.drawer_shrunk();
         } else {
             self.enter_drawer();
@@ -318,6 +317,38 @@ pub(super) mod tests {
         assert_eq!(highlighted(interface), None);
     }
 
+    /// DRW-01 and CHR-04 (Monitor supplement, #1455; owner decision of
+    /// 2026-12-25): with the small drawer open and every drawer hidden,
+    /// `Ctrl+G` and the palette open the sessions list and bring nothing else
+    /// into view: no small drawer's row, no band, and the session keeps the whole
+    /// host. Escape leaves the drawers hidden, and hiding again brings
+    /// them back.
+    #[test]
+    fn drw_01_the_sessions_list_leaves_hidden_drawers_hidden() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x13\x1b\x1b[I").unwrap();
+        assert_eq!(state(interface), (Some(66), Presence::Viewed, false));
+        interface.input(b"\x0f").unwrap();
+        for open in [&b"\x07"[..], b"\x10Open sessions list\r"] {
+            interface.input(open).unwrap();
+            assert_eq!(state(interface), (Some(100), Presence::Covered, true));
+            assert!(interface.device.drawer.is_large());
+            let screen = &interface.device.screen;
+            assert_eq!((screen.left(), screen.band()), (0, 0));
+            assert!(saved(interface).drawers_hidden);
+            paint(interface);
+            interface.input(b"\x1b\x1b[I").unwrap();
+            assert_eq!(state(interface), (Some(100), Presence::Viewed, false));
+            assert!(saved(interface).drawers_hidden);
+        }
+        interface.input(b"\x0f").unwrap();
+        assert_eq!(state(interface).0, Some(66));
+    }
+
     /// DRW-11 (Monitor supplement, #860): with animations on, `Ctrl+S`
     /// puts the focus in the drawer at once, so keys go to it, while the
     /// session keeps its 100 columns until the drawer stops; it is then
@@ -406,6 +437,35 @@ pub(super) mod tests {
         assert!(!interface.device.chrome().hidden);
         assert_eq!(state(interface), small);
         assert_eq!(kept(interface), (Saved::Small, false, false));
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// CHR-04 (Monitor supplement, #2259): every drawer hidden while the
+    /// small or the collapsed one had the keys gives them to the session,
+    /// which is viewed, also after the sessions list opened and closed over
+    /// it; hidden again, the drawers come back with the keys still there.
+    #[test]
+    fn chr_04_hiding_the_drawer_with_the_keys_gives_them_to_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        bound(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let viewed = |cols| (Some(cols), Presence::Viewed, false);
+        interface.input(b"\x13").unwrap();
+        for (toggle, cols) in [(&b""[..], 66), (TOGGLE, 91)] {
+            interface.input(toggle).unwrap();
+            assert_eq!(state(interface), (Some(cols), Presence::Glanced, true));
+            interface.input(b"\x0f").unwrap();
+            assert_eq!(state(interface), viewed(100));
+            interface.input(b"\x07\x1b\x1b[I").unwrap();
+            assert_eq!(state(interface), viewed(100));
+            interface.input(b"\x0f").unwrap();
+            assert_eq!(state(interface), viewed(cols));
+            interface.input(b"\x13").unwrap();
+        }
         interface.collected();
         interface.show().unwrap();
     }
@@ -641,7 +701,8 @@ pub(super) mod tests {
     /// DRW-11 and DRW-12 (Monitor supplement, #1479): with animations on,
     /// the large drawer opened from hidden closes to collapsed with the
     /// keys at once, and the session keeps its 96 columns until the drawer
-    /// stops, then has 91; over the small drawer it has them at once.
+    /// stops, then has 91; restored, it keeps them until the drawer stops
+    /// too, and over the small drawer it has them at once.
     #[test]
     fn drw_12_with_animations_the_session_is_resized_once_the_drawer_stops() {
         let directory = tempfile::tempdir().unwrap();
@@ -660,6 +721,8 @@ pub(super) mod tests {
         interface.settle(later);
         assert_eq!(state(interface), drawer(91));
         interface.input(TOGGLE).unwrap();
+        assert_eq!(state(interface), drawer(91));
+        interface.settle(later + std::time::Duration::from_secs(3600));
         assert_eq!(state(interface), drawer(66));
         interface.input(b"/").unwrap();
         interface.input(TOGGLE).unwrap();

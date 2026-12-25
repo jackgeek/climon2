@@ -51,6 +51,12 @@
   border-right: 1px solid #5b6270;
 }
 
+/* With the drawers hidden the view has no band. A heading in its first row
+   would make one, and take that height from the session. */
+#view:not(.phone):has(> #header[hidden]) > .docked:not([hidden]) {
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+
 #view:not(.phone) > .docked.right {
   justify-self: end;
   width: min(880px, 92%);

@@ -312,8 +312,9 @@ tab frame.
 One command, in the command palette and with a key binding, hides every
 drawer, the band included. The session then gets the whole host, with no
 status bar; toasts still appear, and notices the band would have shown
-appear as toasts. Running it again, or any command that opens a drawer,
-restores each drawer to its previous state. It is unavailable while the large
+appear as toasts. Running it again, or any command that gives the small
+drawer or the annotations editor the keys, restores each drawer to its previous
+state; the sessions list opens over the whole host and leaves them hidden. It is unavailable while the large
 sessions drawer or the annotations editor is open. The hidden state is saved and survives restarts, with a notice
 toast at start-up saying how to bring the drawers back; see the
 [chrome specification](../for-humans/behaviour/monitor/chrome.md#hiding-every-drawer).
@@ -322,13 +323,16 @@ toast at start-up saying how to bring the drawers back; see the
 
 When animations are on (`tui.animations`, see [colours](colours.md#settings)):
 
-- **A drawer that covers** never moves: its text fades in from the background
-  colour where it opens, and closing fades it out before the drawer goes.
+- **A drawer that covers** never moves: it opens at once, as every dialog
+  does, and closing fades its text out before the drawer goes. A
+  `drawer_text_fade_in` over 0 fades its text in as well.
 - **A drawer that shrinks** slides in while the session's canvas slides right
   with it, clipped at the right edge. The session is resized once, when the
   slide ends, and its text reflows then. Closing resizes the session to full
   width first, then slides the drawer out while the canvas slides left.
   Resizing on every frame would make the application redraw at the frame rate.
+  Collapsing it narrows it to its blocks and restoring it widens it back in
+  the same way, its left edge still.
 
 Without RGB values for the colours involved, fades are not attempted: the
 small drawer still slides, and the large one is simply there or gone. With animations off every change is immediate.
@@ -348,7 +352,7 @@ large = { width = "80%" }
 [tui.animation_ms]
 drawer_slide = 150
 drawer_text_fade_out = 100
-drawer_text_fade_in = 100
+drawer_text_fade_in = 0
 toast_border = 400
 toast_hold = 2000
 toast_fade = 300

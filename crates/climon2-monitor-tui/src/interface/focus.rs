@@ -16,11 +16,11 @@ enum Area {
 }
 
 impl Interface {
-    /// The area that has the keys: a drawer hidden with them has not.
+    /// The area that has the keys.
     fn area(&self) -> Area {
         if self.device.editing() {
             Area::Editor
-        } else if self.device.drawer.is_focused() && !self.device.chrome().hidden {
+        } else if self.device.drawer.is_focused() {
             Area::Drawer
         } else {
             Area::Session
@@ -536,7 +536,8 @@ mod tests {
         interface.input(b"\x13\x1b\x1b[I\x0f").unwrap();
         assert!(interface.device.chrome().hidden);
         passes(interface);
-        // Hidden with the keys in it, the drawer comes back with them.
+        // Hidden with the keys in it, the drawer gave them up, and a focus
+        // command brings it back with them.
         interface.input(b"\x0f\x13\x0f").unwrap();
         walks(interface, &[(NEXT, DRAWER)]);
         assert!(!interface.device.chrome().hidden);

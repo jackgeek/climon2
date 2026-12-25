@@ -269,7 +269,7 @@ impl Default for AnimationMs {
         Self {
             drawer_slide: 150,
             drawer_text_fade_out: 100,
-            drawer_text_fade_in: 100,
+            drawer_text_fade_in: 0,
             toast_border: 400,
             toast_hold: 2000,
             toast_fade: 300,

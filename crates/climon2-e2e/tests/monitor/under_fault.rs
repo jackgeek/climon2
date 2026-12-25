@@ -485,11 +485,15 @@ impl Beside {
     }
 
     /// Waits until a whole frame shows the drawer in its form, with the
-    /// keys and no dialog.
+    /// keys and no dialog: the small one at its full width, its mark where
+    /// a click finds it, as it slides there from the collapsed one.
     fn has_keys(&self) {
         whole_frame_shows(&self.terminal, "the drawer with the keys", |screen| {
             let collapsed = look::blocks(screen).is_some();
-            screen.contains("Keys go to the sessions drawer")
+            let mark = screen.chars().nth(self.columns - 2);
+            let whole = collapsed || mark == Some('≪');
+            whole
+                && screen.contains("Keys go to the sessions drawer")
                 && !screen.contains("Delete session")
                 && collapsed == (self.form == Form::Collapsed)
         });

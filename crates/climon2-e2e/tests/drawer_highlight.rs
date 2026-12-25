@@ -370,6 +370,47 @@ fn drw_05_attention_waits_until_the_keys_return_to_the_session() {
     finished(&package);
 }
 
+/// CHR-04 and DRW-05 (Monitor, #2259): Hide all drawers pressed in the
+/// session leaves the attention it asked for while viewed; pressed with the
+/// keys in the small drawer it gives them to the session, which
+/// acknowledges it, and which keeps them as the drawers come back.
+#[test]
+fn chr_04_hiding_the_drawers_acknowledges_only_as_it_returns_the_keys() {
+    let host = Host {
+        chrome: true,
+        answers: true,
+    };
+    let package = Package::new();
+    configure(&package, host.chrome, "");
+    session(&package, "Alpha", &[]);
+    session(&package, "B", &[]);
+    let mut terminal = monitor(&package, host);
+    let hidden_and_back = |terminal: &mut Terminal| {
+        terminal.send("\x0f").unwrap();
+        until(terminal, "the drawers hidden", || {
+            row(terminal, "B").is_none()
+        });
+        terminal.send("\x0f").unwrap();
+        until(terminal, "the drawers back", || {
+            row(terminal, "B").is_some()
+        });
+    };
+    select(&mut terminal, "B");
+    say(&package, &terminal, "B", ("blocked", "Needs attention"));
+    hidden_and_back(&mut terminal);
+    // What Alpha says next arrives after an answer about B would.
+    say(&package, &terminal, "Alpha", ("blocked", "Needs attention"));
+    let beta = row(&terminal, "B").unwrap();
+    assert_eq!(beta.status, "Needs attention", "hiding acknowledges");
+    terminal.send("\x13").unwrap();
+    until(&terminal, "the drawer has the keys", || says_cue(&terminal));
+    hidden_and_back(&mut terminal);
+    has_status(&terminal, "B", "Acknowledged");
+    assert!(!says_cue(&terminal), "{}", terminal.screen());
+    exited(terminal);
+    finished(&package);
+}
+
 /// Whether the line that says `text` has, in the cell before it, the fill
 /// of a highlight: brightened, or reversed.
 fn highlighted(terminal: &Terminal, text: &str) -> Option<(bool, bool)> {

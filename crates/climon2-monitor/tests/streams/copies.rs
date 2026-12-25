@@ -20,7 +20,7 @@ const FETCHING: &str = "Fetching the copy…";
 /// passed.
 pub(super) struct Stepped {
     /// The monitor's home, which must outlive it.
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     root: std::path::PathBuf,
     pub(super) monitor: Monitor,
     clock: Manual,

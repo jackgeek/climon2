@@ -133,6 +133,7 @@ pub(super) mod tests {
     };
     use climon2_core::protocol::TerminalSize;
     use climon2_embed::instance::Declined;
+    use climon2_test_home::TempHome;
     use std::cell::Cell;
 
     pub(in crate::monitor) const SMALL: TerminalSize = TerminalSize { cols: 40, rows: 10 };
@@ -197,7 +198,7 @@ pub(super) mod tests {
         pub(in crate::monitor) monitor: Monitor,
         pub(in crate::monitor) holders: [HolderId; 2],
         pub(in crate::monitor) views: Views,
-        _home: tempfile::TempDir,
+        _home: TempHome,
     }
 
     /// Several views, by the holder each is.

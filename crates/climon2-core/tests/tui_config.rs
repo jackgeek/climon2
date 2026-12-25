@@ -94,7 +94,7 @@ fn set02_every_default_is_the_documented_one() {
             ms.toast_fade,
             ms.key_dropped
         ],
-        [150, 100, 100, 400, 2000, 300, 350]
+        [150, 100, 0, 400, 2000, 300, 350]
     );
     assert_eq!(
         defaults.toast.position,

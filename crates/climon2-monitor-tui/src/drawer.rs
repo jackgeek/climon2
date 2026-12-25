@@ -249,6 +249,12 @@ impl SessionsDrawer {
         self.beside().shape(size)
     }
 
+    /// How it is drawn `width` columns wide beside the session, as it
+    /// slides or rests, on a host of `size`.
+    pub(crate) fn drawn_shape(&self, size: TerminalSize, width: u16) -> Shape {
+        self.beside().drawn(size, width)
+    }
+
     /// Whether the large drawer is open.
     pub(crate) fn is_large(&self) -> bool {
         self.large.is_some()
