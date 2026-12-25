@@ -73,10 +73,11 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 /// here a focus report, which is never a key. ConPTY drops a raw Escape
 /// byte when a focus report is right behind it in one read (#1853), so the
 /// Escape goes as a sequence of its own, as each real host sends it to the
-/// monitor: Windows Terminal as win32-input-mode key records, and VS Code
-/// as the kitty keyboard protocol's `CSI 27 u`, once the monitor has turned
-/// that on. Until then, or if the host's answer came after the monitor's
-/// 1 second wait for it, VS Code's goes as key records too, so a slow
+/// monitor: an older Windows Terminal as win32-input-mode key records, and
+/// Windows Terminal 1.25 and VS Code as the kitty keyboard protocol's
+/// `CSI 27 u`, once the monitor has turned that on. Until then, or if the
+/// host's answer came after the monitor's 1 second wait for it, theirs goes
+/// as key records too, so a slow
 /// machine loses none. Nothing waits for the pseudoconsole to read the
 /// Escape: a host that asks its input pipe how much is unread waits as long
 /// as the pseudoconsole's own read of that pipe does, which with nothing

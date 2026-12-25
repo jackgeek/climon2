@@ -392,6 +392,15 @@ fn opens_lists_switches_and_types_only_into_the_selected_session_under_windows_t
 }
 
 #[test]
+fn opens_lists_switches_and_types_only_into_the_selected_session_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        opens_lists_switches_and_types_only_into_the_selected_session(
+            HostModel::OlderWindowsTerminal,
+        );
+    }
+}
+
+#[test]
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code() {
     if !rerun_outside() {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::VsCode);
