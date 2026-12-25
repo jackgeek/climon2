@@ -20,6 +20,8 @@ export type Around = {
   choose(session: string): void;
   /** The user asks to delete `session`. */
   remove(session: string): void;
+  /** The user asks what else can be done with `session`. */
+  more(session: string): void;
   /** What is wrong with the session of `row`, if something is. */
   wrong(row: Row): string | null;
 };
@@ -68,11 +70,12 @@ export class LargeList {
       { signal },
     );
     element("pane-sessions").addEventListener("keydown", (event) => this.key(event), { signal });
-    // A row that is reached with Tab is highlighted.
+    // A row that is reached with Tab is highlighted, by either of its buttons.
     this.host.addEventListener(
       "focusin",
       ({ target }) => {
-        this.browsing.point(String((target as HTMLElement).dataset.session));
+        const row = (target as Element).closest("li")?.querySelector<HTMLElement>("[data-session]");
+        this.browsing.point(String(row?.dataset.session));
         this.shows();
       },
       { signal },
@@ -108,6 +111,10 @@ export class LargeList {
     if (compact !== this.compact) {
       this.compact = compact;
       this.host.classList.toggle("compact", compact);
+      // Its rows have a second button then, which a listbox may not hold.
+      const role = compact ? "grid" : "listbox";
+      this.host.setAttribute("role", role);
+      this.field.setAttribute("aria-haspopup", role);
       // A row of the other kind has other parts, so each is made anew.
       this.draws([]);
       this.shows(true);
@@ -154,7 +161,7 @@ export class LargeList {
       // In the wide layout the header says what is wrong.
       lines: compact ? (row) => lines(row, this.around.wrong(row)) : columns,
       refuge: field,
-      more: compact,
+      more: compact ? (session) => this.around.more(session) : undefined,
     });
   }
 

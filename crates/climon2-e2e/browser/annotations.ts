@@ -1,17 +1,21 @@
-// The annotations drawer: its parts, a page that a test feeds with sessions
+// The annotations drawer, and the sheet that it is on a phone: its parts, a page that a test feeds with sessions
 // to annotate, and what that page asks to be saved.
 import { type Page, expect } from "@playwright/test";
 import { PREFERENCES, asked, fed, row, sessions, tell } from "./fed";
 import type { WebMonitor } from "./web-monitor";
 
 export const drawer = (page: Page) => page.getByRole("region", { name: "Annotations" });
-export const field = (page: Page, name: "Name" | "Note") => drawer(page).getByRole("textbox", { name, exact: true });
+/** The drawer as the sheet of the phone layout. */
+export const sheet = (page: Page) => page.getByRole("dialog", { name: "Annotations" });
+/** Either of the two: they are one part of the document. */
+const editor = (page: Page) => page.locator("#annotations-drawer");
+export const field = (page: Page, name: "Name" | "Note") => editor(page).getByRole("textbox", { name, exact: true });
 export const heading = (page: Page) => page.locator("#annotations-label");
 export const error = (page: Page) => page.locator("#annotations-says");
-export const revert = (page: Page) => drawer(page).getByRole("button", { name: "Revert" });
+export const revert = (page: Page) => editor(page).getByRole("button", { name: "Revert" });
 
 /** The colour picker, its choices in order, and the name that its caption says. */
-export const picker = (page: Page) => drawer(page).getByRole("listbox", { name: "Colour" });
+export const picker = (page: Page) => editor(page).getByRole("listbox", { name: "Colour" });
 export const swatch = (page: Page, name: string) => picker(page).getByRole("option", { name, exact: true });
 export const colour = (page: Page) => page.locator("#annotations-colour-name");
 

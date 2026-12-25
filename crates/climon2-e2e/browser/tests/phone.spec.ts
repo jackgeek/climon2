@@ -440,11 +440,7 @@ test("WUI-04: what a finger presses is large enough, and a session's texts are t
   await pressed("#list :is(button, input):visible");
   await expect(page.locator("#list-rows .name").first()).toHaveText(named.name);
   await expect(page.locator("#view img")).toHaveCount(0);
-  // What `⋯` opens is #1406's: until then it cannot be pressed.
   await expect(page.locator("#list-rows .more")).toHaveText(["⋯", "⋯"]);
-  for (const more of await page.locator("#list-rows .more").all()) {
-    await expect(more).toBeDisabled();
-  }
   // Every row is as high as the next, and a field's text is large enough that no phone zooms in on it.
   const heights = await page.locator("#list-rows li").evaluateAll((rows) => rows.map((one) => one.clientHeight));
   expect(heights).toEqual([60, 60]);
@@ -475,7 +471,7 @@ test("#2211: what is wrong with a session is said on its row of the sheet, and n
     expect(await one.evaluate(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth)).toBe(true);
   }
   await expect(option("alpha").locator(".error")).toHaveText(refused);
-  await expect(page.getByRole("option", { name: `alpha • vim Idle ${refused}`, exact: true })).toHaveCount(1);
+  await expect(page.getByRole("gridcell", { name: `alpha • vim Idle ${refused}`, exact: true })).toHaveCount(1);
   await expect(option("gamma").locator(".title")).toHaveText("top");
   const heights = await page.locator("#list-rows li").evaluateAll((all) => all.map((one) => one.clientHeight));
   expect(heights).toEqual([60, 60, 60]);

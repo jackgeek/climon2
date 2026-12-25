@@ -21,6 +21,7 @@ src/keys-panel.ts
 src/large-list.ts
 src/links-slot.ts
 src/main.ts
+src/note-height.ts
 src/notifications-panel.ts
 src/pair-dialog.ts
 src/pairing-page.ts
@@ -30,6 +31,7 @@ src/row-editor.ts
 src/screen.ts
 src/settings.ts
 src/sheet.ts
+src/sidebar.ts
 src/strip.ts
 src/toast-box.ts
 src/view.ts

@@ -18,6 +18,7 @@ export type Panel =
   | "passkeys"
   | "compose"
   | "copy"
+  | "annotations"
   | "delete"
   | "rebind"
   | "pair";
@@ -28,8 +29,8 @@ export const SHEETS: readonly (readonly Panel[])[] = [
   ["this-browser", "notifications", "key-row", "paired-browsers", "passkeys"],
 ];
 
-/** The panels of every sheet: those of tabs, and each that has a sheet of its own and no tab: the composer, the copy panel, each confirmation, and the pairing of another browser, which lies over all. */
-export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["compose"], ["copy"], ["delete"], ["rebind"], ["pair"]];
+/** The panels of every sheet: those of tabs, and each that has a sheet of its own and no tab: the composer, the copy panel, the annotations sheet of the phone layout, each confirmation, and the pairing of another browser, which lies over all. */
+export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["compose"], ["copy"], ["annotations"], ["delete"], ["rebind"], ["pair"]];
 
 /** An open sheet: the panel that it shows, what had the keyboard before it, and the sheet it lies over. */
 type Open<Name, From> = { panel: Name; from: From; over: Open<Name, From> | undefined };
@@ -78,6 +79,13 @@ export class Panels<Name extends string, From> {
     const closed = this.last;
     this.last = closed?.over;
     return closed?.from;
+  }
+
+  /** Closes the sheet that shows `panel`, wherever it lies. The others stay as they are. */
+  drops(panel: Name): void {
+    const without = (at: Open<Name, From> | undefined): Open<Name, From> | undefined =>
+      at?.panel === panel ? at.over : at && { ...at, over: without(at.over) };
+    this.last = without(this.last);
   }
 
   /** Which sheet `panel` is on. */

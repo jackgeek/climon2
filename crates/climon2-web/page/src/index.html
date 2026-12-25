@@ -114,7 +114,8 @@ little room for one. -->
 <section id="vacant" hidden>
 <p id="vacant-says" role="status"></p>
 </section>
-<!-- The annotations drawer of the wide layout. -->
+<!-- The annotations drawer of the wide layout, which is a sheet in the phone layout
+(annotations-drawer.ts). -->
 <section id="annotations-drawer" aria-labelledby="annotations-title annotations-label" hidden>
 <div id="annotations-edge" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the annotations"></div>
 <div class="title">
@@ -126,7 +127,7 @@ little room for one. -->
 <div id="annotations-fields">
 <div class="column">
 <div class="caption"><label for="annotations-name">Name</label><button type="button" id="revert-name" class="revert" tabindex="-1" hidden>Revert</button></div>
-<input id="annotations-name" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<input id="annotations-name" type="text" enterkeyhint="next" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <div class="caption"><span><span id="annotations-colour-caption">Colour</span> <span id="annotations-colour-name"></span></span><button type="button" id="revert-colour" class="revert" tabindex="-1" hidden>Revert</button></div>
 <div id="annotations-colour" class="swatches" role="listbox" tabindex="0" aria-labelledby="annotations-colour-caption"></div>
 </div>
@@ -158,7 +159,7 @@ over a panel. The script writes its words once, when the connection is lost. -->
 </div>
 </div>
 <!-- The status strip of the phone layout. The script makes the status items
-of both layouts. A tap on the label opens nothing until #1406. -->
+of both layouts. A tap on the label opens the annotations sheet. -->
 <section id="strip" aria-label="Status" hidden>
 <div id="strip-items" class="status-items"></div>
 <p id="strip-prefix" class="prefix" hidden></p>

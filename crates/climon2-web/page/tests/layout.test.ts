@@ -175,6 +175,19 @@ test("the pairing's dialog opens over Settings, which is there again when it clo
   expect(mine.close()).toBe(beside);
 });
 
+test("WANN-08: the annotations sheet closes by itself, and leaves the keyboard to a pairing's dialog that lies over it", () => {
+  const { mine } = layout({}, false);
+  const row = spot();
+  mine.open("sessions", spot());
+  mine.open("annotations", row);
+  expect(mine.shuts("annotations")).toBe(row);
+  expect(mine.panel).toBe("sessions");
+  mine.open("annotations", row);
+  mine.open("pair", spot());
+  expect(mine.shuts("annotations")).toBeUndefined();
+  expect(mine.panels.open).toEqual(["sessions", "pair"]);
+});
+
 test("the panels of one sheet are its tabs", () => {
   const { mine } = layout({}, false);
   mine.open("sessions", spot());

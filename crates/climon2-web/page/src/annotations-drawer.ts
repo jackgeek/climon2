@@ -6,8 +6,9 @@
 // annotation-text.ts's, the picker of the colour colour-picker.ts's, and its
 // height drawer-height.ts's.
 //
-// In the phone layout the drawer is hidden, and what it holds stays (#1406
-// has the sheet that shows it there).
+// In the phone layout it is a sheet instead, which is a panel (sheet.ts), as
+// high as what it holds (item 13; WANN-08). It is the same part of the
+// document, with the same fields, in both layouts.
 import { type Around as Saving, Annotating } from "./annotating";
 import { type Annotation, Entry, TYPED, type Typed } from "./annotation-text";
 import { ColourPicker } from "./colour-picker";
@@ -16,6 +17,7 @@ import type { DrawerHeight } from "./drawer-height";
 import { type Dragged, hearsEdge } from "./edge";
 import { STEP } from "./layout";
 import type { Result, Row } from "./messages";
+import { NoteHeight } from "./note-height";
 import { hearsPlain } from "./plain-keys";
 import { full } from "./rows";
 import type { Colour } from "./swatches";
@@ -34,11 +36,13 @@ export type Around = Saving &
 /** The height of the session's column, of which the drawer has a part. */
 const column = () => element("view").clientHeight;
 
-/** Shows `text` in `host`. A screen reader is told when it changes, and not when it is told again. */
-function says(host: HTMLElement, text: string): void {
-  if (host.textContent !== text) {
+/** Shows `text` in `host`. A screen reader is told when it changes, and not when it is told again. Whether it is another one. */
+function says(host: HTMLElement, text: string): boolean {
+  const news = host.textContent !== text;
+  if (news) {
     host.textContent = text;
   }
+  return news;
 }
 
 export class AnnotationsDrawer {
@@ -53,6 +57,9 @@ export class AnnotationsDrawer {
     note: new Entry("note", this.fields.note),
   };
   private readonly picker: ColourPicker;
+  private readonly noteHeight = new NoteHeight(this.fields.note);
+  /** Whether it is a drawer, and not a sheet. */
+  private wide = true;
   /** The field that had the keyboard last. */
   private last: Annotation = "name";
   /** Whether the keyboard is in the picker, also while the window has lost it. */
@@ -73,6 +80,10 @@ export class AnnotationsDrawer {
     this.hearsKeys(signal);
     this.hearsLeaving(signal);
     element("close-annotations").addEventListener("click", () => around.closes(), { signal });
+    // An on-screen keyboard leaves the sheet less room, or the note takes more: the field that is edited stays in sight.
+    const room = new ResizeObserver(() => this.wide || this.at?.scrollIntoView({ block: "nearest" }));
+    room.observe(element("annotations-fields"));
+    signal.addEventListener("abort", () => room.disconnect());
     const bottom = () => element("view").getBoundingClientRect().top + column();
     const drags = ({ clientY }: PointerEvent) => height.drag(bottom() - clientY, column());
     const { holds, draws } = around;
@@ -130,14 +141,23 @@ export class AnnotationsDrawer {
     this.shows(undefined);
   }
 
-  /** Draws the drawer, where the layout is `wide`. The sessions are `rows`, of which `selected` is selected. */
+  /** Draws the drawer of the `wide` layout, or the sheet of the other. The sessions are `rows`, of which `selected` is selected. */
   draw(rows: readonly Row[], selected: string | null, lost: boolean, wide: boolean): void {
     const { annotating, host } = this;
-    annotating.told(rows, selected, lost);
+    annotating.told(rows, selected, lost, wide);
     const { row } = annotating;
-    host.hidden = !row || !wide;
-    host.style.height = `${this.height.in(column())}px`;
+    this.wide = wide;
+    host.hidden = !row;
+    host.style.height = wide ? `${this.height.in(column())}px` : "";
+    for (const [name, value] of Object.entries({ role: "dialog", "aria-modal": "true" })) {
+      if (wide) {
+        host.removeAttribute(name);
+      } else {
+        host.setAttribute(name, value);
+      }
+    }
     this.shows(row);
+    this.noteHeight.draw(!wide);
   }
 
   /** Shows the annotations of `row`, or nothing of any session. */
@@ -156,7 +176,11 @@ export class AnnotationsDrawer {
     }
     this.picker.draw(annotating.colour);
     element("revert-colour").hidden = !annotating.recoloured;
-    says(element("annotations-says"), annotating.says);
+    const line = element("annotations-says");
+    if (says(line, annotating.says) && !this.wide) {
+      // It says why the sheet stays, and may be under its lower edge.
+      line.scrollIntoView({ block: "nearest" });
+    }
   }
 
   /** The picker of the colour. Has what is chosen in it heard, and its Revert. */
@@ -197,6 +221,8 @@ export class AnnotationsDrawer {
     input.addEventListener("compositionstart", () => (this.composing = true), { signal });
     input.addEventListener("compositionend", done, { signal });
     input.addEventListener("input", () => this.composing || done(), { signal });
+    // An input method's text is in the field before it is done.
+    input.addEventListener("input", () => this.noteHeight.draw(!this.wide), { signal });
     input.addEventListener(
       "paste",
       (event) => {
@@ -214,8 +240,10 @@ export class AnnotationsDrawer {
   }
 
   private hearsKeys(signal: AbortSignal): void {
-    hearsPlain(this.host, { Escape: () => this.around.closes() }, signal);
-    hearsPlain(this.fields.name, { Enter: () => this.enter("colour") }, signal);
+    // A sheet closes as every panel does, which hears its key too.
+    hearsPlain(this.host, { Escape: () => this.wide && this.around.closes() }, signal);
+    // It is the Next of an on-screen keyboard too, which a finger's colour needs none of.
+    hearsPlain(this.fields.name, { Enter: () => this.enter(this.wide ? "colour" : "note") }, signal);
     hearsPlain(element("annotations-colour"), { Enter: () => this.enter("note") }, signal);
     const grows = (by: number) => () => {
       this.height.grow(by, column());
@@ -247,13 +275,14 @@ export class AnnotationsDrawer {
       { signal },
     );
     // A press on the drawer beside its controls brings the keyboard to the
-    // field that had it last, or leaves it where it is in the drawer.
+    // field that had it last, or leaves it where it is in the drawer. In the
+    // sheet it would bring up an on-screen keyboard that was put away.
     host.addEventListener(
       "mousedown",
       (event) => {
         if (!(event.target as Element).closest("input, textarea, label, button, [tabindex]")) {
           event.preventDefault();
-          if (!this.at) {
+          if (this.wide && !this.at) {
             this.enter();
           }
         }
