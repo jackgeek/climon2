@@ -29,7 +29,7 @@ export class Swipe {
     if (Math.abs(across) < least) {
       return false;
     }
-    this.goes(across < 0 ? 1 : -1);
+    this.goes(-Math.sign(across) as 1 | -1);
     return true;
   }
 
