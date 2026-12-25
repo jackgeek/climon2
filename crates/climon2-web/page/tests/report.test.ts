@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Reports, reported, room } from "../src/report";
+import { Reports, reported, room, tooSmall } from "../src/report";
 
 test("the size to report is one a session can have, or none", () => {
   const sizes: [number, number, [number, number] | null][] = [
@@ -20,6 +20,22 @@ test("the size to report is one a session can have, or none", () => {
     expect(room({ cols, rows })).toEqual(size && { columns: size[0], rows: size[1] });
   }
   expect(room(undefined)).toBeNull();
+});
+
+test("WTERM-09: less than five columns or three rows is too small, and what was not measured is not", () => {
+  const sizes: [number, number, boolean][] = [
+    [120, 40, false],
+    [5, 3, false],
+    [4, 3, true],
+    [5, 2, true],
+    [2, 1, true],
+    [5000, 5000, false],
+    [Number.NaN, Number.NaN, false],
+  ];
+  for (const [cols, rows, small] of sizes) {
+    expect(tooSmall({ cols, rows }), `${cols} by ${rows}`).toBe(small);
+  }
+  expect(tooSmall(undefined)).toBe(false);
 });
 
 test("a page with room for a terminal shows as much of its session as nothing covers", () => {

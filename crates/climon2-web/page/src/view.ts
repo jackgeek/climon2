@@ -223,7 +223,7 @@ export class View {
     while (this.layout.close()) {
       // Each panel holds something of a session's.
     }
-    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null, relays: [] };
+    const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null, small: false, relays: [] };
     this.told = { ...this.told, ...nothing, back: false, pairing: false };
     this.draw();
     settings(undefined);
@@ -326,6 +326,7 @@ export class View {
     element("too-large-says").textContent = refused?.says ?? "";
     const nothing = vacant(this.told).join("\n");
     element("vacant").hidden = nothing === "";
+    element("vacant").classList.toggle("small", this.told.small);
     // Written anew, the same words would be read out again.
     if (element("vacant-says").textContent !== nothing) {
       element("vacant-says").textContent = nothing;

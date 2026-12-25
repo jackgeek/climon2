@@ -28,6 +28,11 @@ export function room(fitted: { cols: number; rows: number } | undefined): Size |
   };
 }
 
+/** Whether there is too little room for a terminal where `fitted` cells fit. What could not be measured is not said to be too small. */
+export function tooSmall(fitted: { cols: number; rows: number } | undefined): boolean {
+  return fitted !== undefined && (fitted.cols < LEAST.columns || fitted.rows < LEAST.rows);
+}
+
 /** What the browser, the layout and the terminal say of the page. */
 export type Seen = Omit<Report, "highlighted">;
 

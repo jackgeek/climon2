@@ -55,11 +55,11 @@ import {
 import { PairDialog } from "./pair-dialog";
 import { Answers } from "./paired";
 import { Pasting } from "./pasting";
-import { Reports, reported, room } from "./report";
+import { Reports, reported, room, tooSmall } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { Said } from "./said";
-import { type Opened, opened } from "./screen";
+import { type Fitted, type Opened, opened } from "./screen";
 import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
@@ -106,7 +106,7 @@ type Parts = {
   said: Said;
   toasts: Toasts;
   toast: ToastBox;
-  settled: Settled<Size | null>;
+  settled: Settled<Fitted>;
   browsers: BrowsersPanel;
   dialog: PairDialog;
   /** The terminal on the page, once the web view is shown. */
@@ -182,6 +182,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     back: false,
     starting: null,
     incomplete: null,
+    small: false,
     lost: false,
     pairing: false,
     relays: [],
@@ -258,8 +259,11 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       said: new Said(element("said"), says),
       toasts,
       toast,
-      settled: new Settled<Size | null>((fits) => {
-        size = fits;
+      settled: new Settled<Fitted>((fitted) => {
+        size = room(fitted);
+        told.small = tooSmall(fitted);
+        link?.showing.fits(!told.small);
+        shown?.view.draw();
         says();
       }),
       browsers: new BrowsersPanel(asks, () => shown?.setup ?? link?.setup ?? UNSAID),
@@ -317,7 +321,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       requests,
       reports: new Reports(first, send),
       pasting,
-      showing: new Showing(send, screen, pasting, told.lost),
+      showing: new Showing(send, screen, pasting, told.lost, told.small),
       rows: new Rows(),
       // The dialog of a pairing stays as it is until this connection says how the pairing stands.
       news: {
@@ -388,7 +392,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
     parts.screen = opened(
       element("terminal"),
       emulator,
-      (fitted) => settled.changed(room(fitted)),
+      (fitted) => settled.changed(fitted),
       () => shown?.view.ready(),
     );
   };
@@ -591,6 +595,7 @@ export function webView({ bar, outage, violations, forgets }: Around): WebView {
       back: false,
       starting: null,
       incomplete: null,
+      small: false,
       pairing: false,
       relays: [],
       unfollowed: false,

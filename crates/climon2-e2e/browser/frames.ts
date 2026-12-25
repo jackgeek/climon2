@@ -19,6 +19,8 @@ export class Frames {
 
   /** Each size that the page reported and that was another than the last, in order. */
   readonly sizes: { columns: number; rows: number }[] = [];
+  /** The size that the page reported last: null with no room for a session. */
+  room: { columns: number; rows: number } | null | undefined;
   /** How much of its session the page last said that it shows. */
   presence: string | undefined;
   /** Whether the page last said that it can be seen. */
@@ -72,6 +74,7 @@ export class Frames {
       this.visible = visible;
       this.presence = presence;
       this.scrolled = scrolled;
+      this.room = size;
       const last = this.sizes[this.sizes.length - 1];
       if (size && !(last && last.columns === size.columns && last.rows === size.rows)) {
         this.sizes.push(size);

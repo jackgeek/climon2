@@ -1539,9 +1539,6 @@ What it does not do yet:
   the last selection. Before the first click it selects nothing.
 - A choice the web monitor refuses changes nothing, and the page does not
   say so.
-- With less room than five columns by three rows the page reports no size,
-  and says nothing about it
-  ([#1379](https://github.com/jackgeek/climon2/issues/1379)).
 - While the terminal has the keyboard, every key it knows goes to the
   session, `Tab` too, but for the three keys of
   [the wide layout](#the-wide-layout) and the two that
@@ -1703,6 +1700,30 @@ nothing to press in that place: the ways to the sessions are beside it.
 What it does not do yet: the terminal monitor also says
 `Discovery incomplete: some sessions are still starting` once its start has
 ended without them. The web monitor does not send that.
+
+### Too little room for a session
+
+With less room than five columns or three rows, whatever took it, the page says
+`Terminal too small`, as the terminal monitor does
+([#1379](https://github.com/jackgeek/climon2/issues/1379)). It says so once the
+room has kept its size for 150 ms, and shows the session again in the same way.
+
+- The web view keeps control of the session, and the program keeps the size it
+  had. The page reports no size, so no session is ever given an invalid one.
+- Nothing typed, pasted or done with the mouse is sent, and nothing of it is
+  kept. The composer keeps its text, and its Insert waits.
+- The session does not count as viewed.
+- The page's commands, panels and buttons work as before.
+- The words lie over all that stands in the session's place, the take control
+  screen too. Its button cannot be seen or clicked then, but still works by the
+  keyboard, as the take-control key of the terminal monitor does.
+
+The page alone decides it: `room` and `tooSmall` in `page/src/report.ts`, the
+words in `page/src/vacant.ts`, and that no input is sent in
+`page/src/showing.ts`.
+
+What it does not do yet: a key that goes nowhere does not make the words flash
+([#1957](https://github.com/jackgeek/climon2/issues/1957)).
 
 ### Reading a session that ended or is not connected
 
@@ -3555,6 +3576,13 @@ The licences of the packages, the font and the icons are in
   opening a panel each send one `acted`, at most one in 10 seconds; that output,
   a new size, typing and connecting again send none; and that nothing is sent
   while the connection is lost.
+- `crates/climon2-e2e/browser/tests/too-small.spec.ts` holds WTERM-09 at the
+  Page layer, in the three browsers beside a real session. A window of two and
+  a half rows and one of under five columns, the drawers, and an on-screen
+  keyboard as the browser tells of it each leave too little room. The program
+  says that nothing typed or pasted then reached it, the web monitor that it
+  still has control, and the page's reports that no invalid size was sent. No
+  real on-screen keyboard has a part in it.
 - `crates/climon2-e2e/browser/tests/large.spec.ts` holds the Page layer of
   WLIM-06 in Chromium, at the smallest and the largest value of
   `web.limits.show_bytes`. The screen of a real session is made exactly as
