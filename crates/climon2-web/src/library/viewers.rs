@@ -36,8 +36,9 @@
 //!   Until the picture is drawn that waits, and a panel that opens over
 //!   the session meanwhile ends it ([`Presence`]).
 //! - Any other new `show`, of another session, of another control period
-//!   or of the same size again, begins anew: input for an older `show` is
-//!   dropped and reaches no session.
+//!   or with no change of size, begins anew: input for an older `show` is
+//!   dropped and reaches no session. A web view that had no room for a
+//!   while and has its size of before again did change its size.
 //!
 //! What was kept of a session that is not connected, or that ended, is
 //! drawn by the same rules, but for its size and that it takes no input
@@ -302,6 +303,9 @@ pub(super) struct Screen {
     /// The web view has drawn its restoration whole.
     painted: bool,
     pub(super) course: Course,
+    /// The web view reported another size, or that it has no room, since
+    /// this `show`. It may have reported the size of before again.
+    resized: bool,
     /// The oldest `show` whose picture this one continues, by changes of
     /// size and falling behind alone, when that one was drawn whole.
     since: Option<u32>,
@@ -344,13 +348,13 @@ impl Screen {
         }
     }
 
-    /// What the next `show`, at `size`, continues of this screen: the
-    /// `show` its keys count from, when that is made for another size or
-    /// because the web view fell behind. Anything else begins anew. A
+    /// What the next `show` continues of this screen: the `show` its keys
+    /// count from, when that is made for a change of size or because the
+    /// web view fell behind. Anything else begins anew. A
     /// screen of another session or control period is there no longer when
     /// a `show` is made ([`Viewer::keeps`]).
-    fn continued(&self, size: (u16, u16)) -> Option<u32> {
-        let continues = self.size != size || self.course == Course::Behind;
+    fn continued(&self) -> Option<u32> {
+        let continues = self.resized || self.course == Course::Behind;
         self.keys_from().filter(|_| continues)
     }
 }
@@ -499,6 +503,8 @@ impl<H> Viewer<H> {
         let resized = self.report.size != report.size;
         self.report = report;
         self.toast.reported();
+        let screen = self.screen.iter_mut();
+        screen.for_each(|screen| screen.resized |= resized);
         self.due |= resized;
         resized
     }
@@ -637,7 +643,7 @@ impl<H> Viewer<H> {
         let session = standing.session.clone().unwrap_or_default();
         let (columns, rows) = restored.size;
         let before = self.screen.as_ref();
-        let since = before.and_then(|screen| screen.continued(restored.size));
+        let since = before.and_then(Screen::continued);
         // No run reaches the last number: none is ever used twice.
         self.numbered = self.numbered.saturating_add(1);
         let mut filter = Filter::default();
@@ -655,6 +661,7 @@ impl<H> Viewer<H> {
             number: self.numbered,
             painted: false,
             course: Course::Followed,
+            resized: false,
             since,
             older_omitted: restored.older_omitted,
             filter,
@@ -1919,6 +1926,40 @@ pub(super) mod tests {
             [""; 0]
         );
         assert_eq!(shown.asks([keys(2, "b")]).len(), 1);
+    }
+
+    /// WTERM-09: a web view that had too little room for its session, and has
+    /// the room of before again, continues its picture as over any change of
+    /// size. Keys typed there from then on reach the session, on the
+    /// picture of before and on the new one until it is drawn, and a mouse
+    /// report made meanwhile does not.
+    #[test]
+    fn wterm_09_keys_typed_once_there_is_room_again_are_kept() {
+        let mut shown = Shown::painted();
+        let none = Report {
+            size: None,
+            presence: Presence::Covered,
+            ..VIEWED
+        };
+        assert_eq!(shown.asks([Ask::Report(none)]).len(), 1);
+        assert_eq!(shown.presence(), Presence::Covered);
+        shown.resizes(SIZE);
+        assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
+        assert_eq!(shown.presence(), Presence::Glanced);
+        let asked = shown.asks([keys(1, "a"), keys(2, "b"), pointer(1, "M"), pointer(2, "M")]);
+        let answered = "Glanced true Some((80, 24))";
+        assert_eq!(
+            asked,
+            [
+                format!("Keys 1 a: {answered}"),
+                format!("Keys 1 b: {answered}")
+            ]
+        );
+        // What follows at the same size with no change of it begins anew.
+        shown.superseded(SESSION);
+        assert_eq!(shown.said()[0], show(3, SESSION, SIZE));
+        assert_eq!(shown.presence(), Presence::Undrawn);
+        assert_eq!(shown.asks([keys(1, "old"), keys(2, "old")]), [""; 0]);
     }
 
     /// What begins anew: a `show` of another session, of the same session in
