@@ -91,4 +91,8 @@ test("a code is entered once", () => {
   expect(once.take()).toBeNull();
   expect(once.take()).toBeNull();
   expect(new Once(null).take()).toBeNull();
+  // So is the number of a notification, of which 0 is one.
+  const number = new Once(0);
+  expect(number.take()).toBe(0);
+  expect(number.take()).toBeNull();
 });

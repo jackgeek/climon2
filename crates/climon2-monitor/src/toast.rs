@@ -17,8 +17,10 @@
 //! (ADR 0011): the queue asks, and never places one. A consumer whose
 //! layout no longer has room for the shown toast hands it back
 //! ([`Toasts::requeue`]), to show again later without a second bell.
-use crate::machine::SessionAt;
-use crate::registry::News;
+//! A tip ([`Toasts::tip`], #2082) is outside that queue: it takes none of
+//! its places, shows only when nothing in it waits, for a hold of its own,
+//! and leaves for good once another toast can show.
+use crate::{SessionState, machine::SessionAt, registry::News};
 use std::{
     collections::{BTreeSet, VecDeque},
     time::{Duration, Instant},
@@ -53,7 +55,10 @@ pub enum Kind {
     Copy,
     Overflow,
     Notice,
-    /// The first-run toast.
+    /// A link toast: a relay's link is now in this state, whose label the
+    /// toast says (#1492).
+    Link(SessionState),
+    /// The first-run toast, or a tip.
     Hint,
 }
 
@@ -81,6 +86,11 @@ impl Kind {
 pub struct Toast {
     pub kind: Kind,
     pub session: Option<SessionAt>,
+    /// The relay the toast names, by the name this monitor remembers it
+    /// by: a remote session's copy, or a link toast's relay (#1474). Its
+    /// consumer shows it apart from the label, never as part of that text;
+    /// the machine of any other toast about a session is its row's.
+    pub machine: Option<String>,
     pub label: String,
     pub detail: Option<String>,
 }
@@ -98,6 +108,8 @@ pub struct Toasts {
     left_out: Views,
     /// The announcements waiting to show, before every other toast.
     announcements: VecDeque<Queued>,
+    /// The tip waiting for a moment when nothing else does.
+    tip: Option<Queued>,
     /// Every view there is.
     views: Views,
     shown: Option<Shown>,
@@ -129,6 +141,7 @@ impl Toasts {
             more: false,
             left_out: Views::new(),
             announcements: VecDeque::new(),
+            tip: None,
             views: Views::from([HolderId::SOLE]),
             shown: None,
         }
@@ -144,7 +157,8 @@ impl Toasts {
     }
 
     /// [`Toasts::announce`] of news that `viewer` viewed as it arrived, if
-    /// any view did: the toast is for every other view.
+    /// any view did: the toast is for every other view. With no view at all
+    /// it counts as announced, so that no view that comes later is shown it.
     pub(crate) fn announced(
         &mut self,
         id: &SessionAt,
@@ -155,14 +169,15 @@ impl Toasts {
         let views = self.all_but(viewer);
         let viewed = views.is_empty();
         let kind = Kind::of(news);
-        let quiet = viewed && kind == Kind::Attention;
-        if quiet || !self.ledger.insert((id.clone(), news)) {
+        let eligible = viewer.is_some_and(|_| kind == Kind::Attention);
+        if viewed && eligible || !self.ledger.insert((id.clone(), news)) {
             return;
         }
         if !viewed {
             let toast = Toast {
                 kind,
                 session: Some(id.clone()),
+                machine: None,
                 label,
                 detail: None,
             };
@@ -171,12 +186,19 @@ impl Toasts {
     }
 
     /// `id`'s clipboard copy's toast (#476): `label`, with `detail` below
-    /// it if any. Each copy toasts, whatever the ledger holds or the
-    /// monitor views, within the queue's bound.
-    pub(crate) fn copied(&mut self, id: &SessionAt, label: String, detail: Option<String>) {
+    /// it if any, naming `machine` for a remote session. Each copy toasts,
+    /// whatever the ledger holds or the monitor views, within the queue's
+    /// bound.
+    pub(crate) fn copied(
+        &mut self,
+        id: &SessionAt,
+        machine: Option<String>,
+        (label, detail): (String, Option<String>),
+    ) {
         self.queue(Toast {
             kind: Kind::Copy,
             session: Some(id.clone()),
+            machine,
             label,
             detail,
         });
@@ -185,9 +207,40 @@ impl Toasts {
     /// A notice of `kind` saying `text`, about no session (#859): one the
     /// same as a toast queued or shown is dropped.
     pub fn notice(&mut self, kind: Kind, text: String) {
+        self.noticed(kind, None, text);
+    }
+
+    /// A notice saying the label of `state`, the state the link of the relay
+    /// this monitor remembers as `machine` is now in (toasts.md, "Link
+    /// toasts"): for every view, and merged as any notice is.
+    pub fn link(&mut self, machine: String, state: SessionState) {
+        self.noticed(Kind::Link(state), Some(machine), state.text().to_owned());
+    }
+
+    /// A tip saying `text`, about no session, to hold for `hold` whatever
+    /// the timings say (#2082). It waits outside the queue, so it takes none
+    /// of its places, and begins only once nothing in the queue waits. When
+    /// another toast can show, a tip on screen leaves at once and does not
+    /// come back.
+    pub fn tip(&mut self, text: String, hold: Duration) {
+        let toast = Toast {
+            kind: Kind::Hint,
+            session: None,
+            machine: None,
+            label: text,
+            detail: None,
+        };
+        self.tip = Some(Queued {
+            tip: Some(hold),
+            ..Queued::new(toast, self.views.clone())
+        });
+    }
+
+    fn noticed(&mut self, kind: Kind, machine: Option<String>, text: String) {
         let toast = Toast {
             kind,
             session: None,
+            machine,
             label: text,
             detail: None,
         };
@@ -215,7 +268,7 @@ impl Toasts {
             toast: &shown.content,
             elapsed: shown.elapsed(now),
             schedule: shown.schedule(self.timings),
-            timings: self.timings,
+            timings: shown.timings(self.timings),
         })
     }
 }
@@ -224,6 +277,7 @@ fn more() -> Toast {
     Toast {
         kind: Kind::Overflow,
         session: None,
+        machine: None,
         label: MORE.to_owned(),
         detail: None,
     }
@@ -302,6 +356,7 @@ mod tests {
         let attention = |label: &str, id: &SessionAt| Toast {
             kind: Kind::Attention,
             session: Some(id.clone()),
+            machine: None,
             label: label.to_owned(),
             detail: None,
         };
@@ -535,6 +590,42 @@ mod tests {
         kinds
     }
 
+    /// STA-10, CLP-01 (pure supplement, #1474): a remote session's copy and
+    /// a link toast name their relay apart from their text, which never
+    /// holds it; a link toast merges with one the same, and not with a
+    /// notice that says the same of no relay or of another.
+    #[test]
+    fn a_toast_names_its_relay_apart_from_its_text() {
+        let mut toasts = Toasts::default();
+        let copy = ("vim: copied 2 B".to_owned(), None);
+        toasts.copied(&id(1), Some("laptop".to_owned()), copy);
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.notice(Kind::Notice, "Link lost".to_owned());
+        let queued: Vec<_> = toasts.waiting.iter().map(|q| q.toast.clone()).collect();
+        let named = |toast: &Toast| (toast.kind, toast.machine.clone(), toast.label.clone());
+        assert_eq!(
+            queued.iter().map(named).collect::<Vec<_>>(),
+            [
+                (
+                    Kind::Copy,
+                    Some("laptop".to_owned()),
+                    "vim: copied 2 B".to_owned()
+                ),
+                (
+                    Kind::Link(SessionState::LinkLost),
+                    Some("laptop".to_owned()),
+                    "Link lost".to_owned()
+                ),
+                (Kind::Notice, None, "Link lost".to_owned()),
+            ]
+        );
+        let mut others = Toasts::default();
+        others.link("laptop".to_owned(), SessionState::LinkLost);
+        others.link("yak".to_owned(), SessionState::LinkLost);
+        assert_eq!(others.waiting.len(), 2);
+    }
+
     /// TST-06, TST-07 (Library, #859): every toast carries its kind and
     /// session; attention and final outcomes ring, once each, and copies,
     /// notices, the first-run toast and the overflow toast never do. All
@@ -549,7 +640,7 @@ mod tests {
             "a".to_owned(),
             false,
         );
-        toasts.copied(&beta, "b: copied 2 B".to_owned(), None);
+        toasts.copied(&beta, None, ("b: copied 2 B".to_owned(), None));
         toasts.notice(Kind::Hint, "Press Ctrl+P for commands".to_owned());
         toasts.notice(Kind::Notice, "Bell off".to_owned());
         toasts.announce(
@@ -591,6 +682,61 @@ mod tests {
                 (Kind::Notice, false),
             ]
         );
+    }
+
+    /// LNK-08 (pure supplement; toasts.md, "Link toasts"): a link toast
+    /// names its relay apart from its text, which is the label of the state
+    /// its link is in and never holds the relay's name. It is for every
+    /// view, merges with one the same, and not with a notice that says the
+    /// same of no relay, nor with one of another relay or another state.
+    #[test]
+    fn lnk_08_a_link_toast_names_its_relay_apart_from_its_text() {
+        let mut toasts = Toasts::default();
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.notice(Kind::Notice, "Link lost".to_owned());
+        toasts.link("yak".to_owned(), SessionState::LinkLost);
+        let queued = toasts.waiting.iter().map(|queued| {
+            let Toast {
+                kind,
+                session,
+                machine,
+                label,
+                detail,
+            } = queued.toast.clone();
+            assert_eq!((session, detail), (None, None));
+            assert_eq!(queued.views, toasts.views, "it is for every view");
+            (kind, machine, label)
+        });
+        let link = |machine: &str, state, label: &str| {
+            (
+                Kind::Link(state),
+                Some(machine.to_owned()),
+                label.to_owned(),
+            )
+        };
+        assert_eq!(
+            queued.collect::<Vec<_>>(),
+            [
+                link("laptop", SessionState::LinkLost, "Link lost"),
+                (Kind::Notice, None, "Link lost".to_owned()),
+                link("yak", SessionState::LinkLost, "Link lost"),
+            ]
+        );
+        let mut states = Toasts::default();
+        states.link("yak".to_owned(), SessionState::LinkLost);
+        states.link("yak".to_owned(), SessionState::RelayFull);
+        let said = states
+            .waiting()
+            .map(|toast| (toast.kind, toast.label.as_str()));
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [
+                (Kind::Link(SessionState::LinkLost), "Link lost"),
+                (Kind::Link(SessionState::RelayFull), "Relay full"),
+            ]
+        );
+        assert!(!Kind::Link(SessionState::LinkLost).rings());
     }
 
     /// TST-06 (Library, #859): a notice with the kind and text of one
@@ -736,5 +882,111 @@ mod tests {
         title(&mut toasts, start);
         assert!(!begins(&mut toasts, start));
         assert!(toasts.shown().is_none());
+    }
+
+    const TIP: Duration = Duration::from_millis(8000);
+
+    /// What shows after a frame at `now`.
+    fn showing_at(toasts: &mut Toasts, now: Instant) -> Option<String> {
+        toasts.advance(now, |_| true);
+        toasts.shown().map(|toast| toast.label.clone())
+    }
+
+    /// The default timings with a hold of none, which a tip's own outlasts.
+    fn tipping() -> Toasts {
+        let mut toasts = Toasts::new(Timings {
+            hold: Duration::ZERO,
+            ..Timings::default()
+        });
+        toasts.tip("a tip".to_owned(), TIP);
+        toasts
+    }
+
+    /// TST-09 (Library, #2082): a tip is a silent hint that holds for its
+    /// own time from when its text was written, whatever the timings' hold
+    /// is, and shows once; the toast after it holds as they say.
+    #[test]
+    fn tst_09_a_tip_holds_for_its_own_time_in_silence() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        assert_eq!(toasts.shown().unwrap().kind, Kind::Hint);
+        assert!(!title(&mut toasts, start + DRAW));
+        let showing = toasts.showing(start).unwrap();
+        assert_eq!(showing.timings, Timings { hold: TIP, ..T });
+        assert_eq!(showing.schedule.fade, DRAW + TIP);
+        let end = DRAW + TIP + ms(300) + DRAW;
+        let shown = |toasts: &mut Toasts, at| showing_at(toasts, start + at);
+        assert_eq!(shown(&mut toasts, end - ms(1)).as_deref(), Some("a tip"));
+        assert_eq!(shown(&mut toasts, end), None);
+        toasts.notice(Kind::Notice, "Bell on".to_owned());
+        assert!(begins(&mut toasts, start + end));
+        title(&mut toasts, start + end + DRAW);
+        assert_eq!(toasts.showing(start).unwrap().schedule.fade, DRAW);
+    }
+
+    /// TST-09 (Library, #2082): a tip shows after every toast that waits,
+    /// the overflow toast included, and until it has room.
+    #[test]
+    fn tst_09_a_tip_shows_after_every_other_toast() {
+        let start = epoch();
+        let mut toasts = tipping();
+        for number in 1..=4 {
+            episode(&mut toasts, number);
+        }
+        let shown = shown_in_turn(&mut toasts, start);
+        assert_eq!(shown.len(), 5, "{shown:?}");
+        assert_eq!(shown[3..], [MORE, "a tip"]);
+
+        let mut toasts = tipping();
+        episode(&mut toasts, 1);
+        toasts.advance(start, |toast| toast.label == "a tip");
+        assert_eq!(toasts.shown(), None, "the first waits, so the tip does");
+        let mut toasts = tipping();
+        toasts.advance(start, |_| false);
+        assert_eq!(toasts.shown(), None);
+        assert!(begins(&mut toasts, start));
+    }
+
+    /// TST-09 (Library, #2082): a tip on screen takes no place in the queue,
+    /// so three toasts still queue without the overflow toast. It leaves in
+    /// the frame that has room for one of them, not before, and never comes
+    /// back.
+    #[test]
+    fn tst_09_a_tip_gives_way_for_good() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        for number in 1..=3 {
+            episode(&mut toasts, number);
+        }
+        toasts.advance(start + ms(1), |_| false);
+        assert_eq!(toasts.shown().unwrap().label, "a tip");
+        let shown = shown_in_turn(&mut toasts, start + ms(2));
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        let ours = |label: &String| label == "a tip" || label == MORE;
+        assert!(!shown.iter().any(ours), "{shown:?}");
+    }
+
+    /// TST-04 and TST-09 (Library, #2082): a tip its consumer has no more
+    /// room for waits as it did before, behind any other toast, and shows
+    /// again in full with its own hold.
+    #[test]
+    fn tst_09_a_requeued_tip_waits_behind_the_others() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        title(&mut toasts, start + DRAW);
+        toasts.requeue(start + ms(1000));
+        assert_eq!(toasts.shown(), None);
+        episode(&mut toasts, 1);
+        let shown = shown_in_turn(&mut toasts, start + ms(1000));
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_eq!(shown[1], "a tip");
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        toasts.requeue(start);
+        assert!(begins(&mut toasts, start + ms(1)));
+        assert_eq!(toasts.showing(start).unwrap().timings.hold, TIP);
     }
 }

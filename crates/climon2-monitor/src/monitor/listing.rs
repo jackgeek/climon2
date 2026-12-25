@@ -1,15 +1,17 @@
 //! What a consumer that shows no session yet asks of the monitor (#1337):
 //! the web monitor lists sessions to its web views, each of which selects
 //! for itself.
-use super::Monitor;
+use super::{HolderId, Monitor};
 use crate::{machine::SessionAt, registry::Detail};
 
 impl Monitor {
     /// From now on the monitor selects nothing by itself, so it takes
     /// control of no session that its consumer did not ask for. Its
-    /// startup progress is reported as ever.
+    /// startup progress is reported as ever. The holder it starts with is
+    /// no view of the consumer's, so no toast is for it.
     pub fn selects_nothing(&mut self) {
         self.initial.selects_nothing();
+        self.toasts.part(HolderId::SOLE);
     }
 
     /// While the initial collection lasts: how many sessions it connects

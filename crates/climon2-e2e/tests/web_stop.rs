@@ -27,16 +27,15 @@ use climon2_test_term::{
     hook_clock::StillClock,
     web::{State, WebClock, WebMonitor, loopback_addresses, state_file},
 };
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::Pid,
-};
+use nix::sys::signal::Signal;
 use serde_json::Value;
-use std::{fs, net::TcpStream, process::Command};
+use std::{fs, net::TcpStream};
 use support::{
     Package,
+    between::Between,
+    frozen::Frozen,
     library::archive,
-    remote::{VIEWED_ELSEWHERE, finish, ordinary, sessions_until, shows, watched},
+    remote::{VIEWED_ELSEWHERE, finish, kept, ordinary, sessions_until, shows, watched},
     scripted,
     view::{Page, gets, got, says},
     web::{c2, config, pair, pair_at, refusal, terminal, unhurried, unhurried_command},
@@ -402,36 +401,6 @@ fn wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other() {
     package.assert_clean();
 }
 
-/// The daemon of the session `id`, stopped, which goes on when this is
-/// dropped.
-struct Frozen(Pid);
-
-impl Frozen {
-    fn daemon(package: &Package, id: &str) -> Self {
-        let sessions = package.isolation.climon2_home().join("sessions");
-        let metadata = fs::read(sessions.join(format!("{id}.pty"))).unwrap();
-        let metadata: Value = serde_json::from_slice(&metadata).unwrap();
-        let pid = metadata["daemon_pid"].as_i64().unwrap();
-        let frozen = Self(Pid::from_raw(i32::try_from(pid).unwrap()));
-        kill(frozen.0, Signal::SIGSTOP).unwrap();
-        give_up::wait_for("the daemon to stop", || {
-            let output = Command::new("/bin/ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            let state = String::from_utf8_lossy(&output.stdout);
-            state.trim().starts_with('T').then_some(())
-        });
-        frozen
-    }
-}
-
-impl Drop for Frozen {
-    fn drop(&mut self) {
-        let _ = kill(self.0, Signal::SIGCONT);
-    }
-}
-
 /// WLIFE-02 (PS7), a paste under way: a paste that the web monitor took
 /// whole goes to its session in parts, and its session's daemon takes none
 /// when the web monitor is stopped. Its web view is closed at once, and
@@ -540,5 +509,60 @@ fn wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_ses
     held_as(&package, &beta, (0, false));
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
+    package.assert_clean();
+}
+
+/// WLIFE-02 (PS4, PS7) with WSEL-08, on a shutdown clock that stands still:
+/// web views that read history as the web monitor stops, of a session that
+/// ended and of one whose connection is lost, are closed with 4002 as any
+/// other. Neither session is waited for: nothing of the second is there to
+/// leave until its next retry. What was typed on the history reaches
+/// nobody, and the second session runs on. A retry that is under way at the
+/// stop, to a daemon that does not answer, is a client as any other: the
+/// monitor waits for it until its own deadline (EXT-02).
+#[test]
+fn wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    climon2_test_term::blanket::web::session_text("Alpha");
+    let alpha = kept(
+        &package,
+        "printf '\\033]2;Alpha\\007'; p=; until [ -e \"$HOME/alpha-ends\" ]; do s=$(stty size); \
+         if [ \"$s\" != \"$p\" ]; then printf 'SIZE %s\\r\\n' \"$s\"; p=$s; fi; sleep 0.05; done",
+    );
+    let beta = watched(&package, "Beta");
+    let between = Between::on(&package, &beta);
+    // No retry begins before the stop.
+    let later = "monitor.limits.retry.initial_ms = 600000\nmonitor.limits.retry.cap_ms = 600000";
+    let (web, _clocks) = Clocks::still(&package, later);
+    let browser = pair(&package, &web, "Phone");
+    let mut pages = Vec::new();
+    for id in [&alpha, &beta] {
+        let mut before = controls(&browser, id);
+        let holder = controls(&browser, id);
+        assert_eq!(before.loses(id), VIEWED_ELSEWHERE);
+        pages.extend([before, holder]);
+    }
+    fs::write(package.isolation.home().join("alpha-ends"), "").unwrap();
+    between.loses();
+    for page in &mut pages {
+        page.until("history", |page| page.selection["view"] == "history");
+        page.types(1, "typed");
+        page.caught_up();
+    }
+    web.signal(Signal::SIGTERM);
+    for page in &mut pages {
+        closed(&mut page.view);
+    }
+    let ended = web.ended();
+    assert_eq!(ended.status.code(), Some(143), "{ended:?}");
+    between.mends();
+    held_as(&package, &beta, (0, false));
+    assert_eq!(got(&package, "Beta"), "");
+    finish(&package);
+    sessions_until(&package, <[String]>::is_empty);
+    drop(between);
     package.assert_clean();
 }

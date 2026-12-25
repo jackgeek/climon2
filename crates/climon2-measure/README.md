@@ -18,7 +18,10 @@ The harness drives the monitor's
 [large sessions drawer](../../docs/for-humans/behaviour/monitor/sessions-drawer.md),
 which replaced the selector, and a hub monitor's links dialog. It finds them
 on the host screen with the readers the packaged suites use
-(`climon2-test-term`'s `drawer` and `dialog`).
+(`climon2-test-term`'s `drawer` and `dialog`). It finds the header, the small
+drawer and toasts with `look`, which the monitor's own unit tests hold to the
+frames they draw, so a change of the look fails a fast test and not a
+measurement ([#1920](https://github.com/jackgeek/climon2/issues/1920)).
 
 ```sh
 cargo xtask dist
@@ -115,7 +118,7 @@ probe tokens are uppercase, so only the terminal's echo can show them.
 | passive-idle | Nothing; only sampling. |
 | background-output | Input probe on `s001`; sessions list and Escape every 5 s; every 5 s the next unselected session that has not yet done so reports attention (toast shown, its text shown, toast gone), then works again: a monitor toasts each attention episode once. |
 | cold-warm-loading | The client(s) start, until every session is connected, then exit (prefix+x) or detach, repeatedly; the first start is cold. |
-| restoration-switching | Select the next session through the large sessions drawer's search and a click on its row, until the status drawer's top border names it and its restored start line shows; sessions list and Escape every 5 s. |
+| restoration-switching | Select the next session through the large sessions drawer's search and a click on its row, until the header names it and its restored start line shows; sessions list and Escape every 5 s. |
 | selected-sustained-output | Sessions list and Escape; at the start a heuristic session `h001` arrives, titled, and falls silent, until its attention toast shows (STA-02). Typed input is not probed: its echo scrolls away between frames. |
 | reconnect-storm | Every 15 s from the fifth: every daemon stopped for 3 s (sessions list probed meanwhile), then resumed, until typed input echoes (recovery); input probes otherwise. |
 | continuous-arrivals | Every 2 s a new session `aNNN`, until a client is connected to it (standalone: a new attach for it); input probes. |
@@ -155,9 +158,10 @@ remote, in place of local ones:
    `s001`..., are local and write at the background rate.
 2. That user runs `c2 relay --listen 127.0.0.1:0` at the default
    `relay.limits`. The case's hub monitor pairs with it as `c2 monitor pair`
-   does, with the PIN its pair box shows, and names it `relay`: the host name
-   it suggests can be 64 bytes long, which leaves the sessions drawer's rows
-   no room for the titles the harness finds sessions by (#1214).
+   does, with the PIN its pair box shows, and names it `r`: its chip then
+   leaves the sessions drawer's rows room for the titles the harness finds
+   sessions by, beside the widest status on 80 columns. The host name the
+   relay suggests can be 64 bytes long and leave none (#1214).
 3. The hub monitor dials a loopback forwarder in the harness rather than the
    relay. The forwarder carries the hub monitor's bytes at once and the
    relay's at 65536 B/s, a quarter of one remote session's output, with a
@@ -227,9 +231,9 @@ hold text). It runs the monitor three times:
    the baseline cost.
 
 Each run selects `s001`, focuses the small drawer with `Ctrl+S`, then once a
-second moves it to large with `/` and back with `Escape`: text fading out,
-the move, text fading in, over session cells that fade as they are covered.
-Each change is a `drawer-change` sample (a designed 350 ms, not a stall),
+second opens the large drawer with `/` and closes it with `Escape`: its text
+fading in where it opens, and out before it goes.
+Each change is a `drawer-change` sample (a designed 100 ms, not a stall),
 timed from its key until its end state shows with nothing faded: the large
 drawer drawn whole, or the small drawer at its resting width. One host row,
 a quarter of the way down, is watched for a faded cell (one drawn in a
@@ -267,9 +271,9 @@ per run. `report.json` keeps every latency sample.
 - **Latency** (`evaluate.rs`), from the probe's keys or trigger to the first
   host bytes or screen state that show the result on an emulated host terminal
   (`climon2-test-term`): input (echo round trip, an upper bound on dispatch),
-  sessions list (prefix+g until the large drawer starts to slide in; its
+  sessions list (Ctrl+G until the large drawer starts to slide in; its
   designed 150 ms slide is not latency), global action (Escape, until it
-  starts to slide out), links dialog (prefix+l until it is drawn), attention
+  starts to slide out), links dialog (Ctrl+L until it is drawn), attention
   (until the toast starts to show, its top-left corner drawn: the redesigned
   toast rings its bell only after its 400 ms border draw, so the bell no
   longer marks it), exit start (prefix+x until the host leaves the alternate
@@ -305,7 +309,7 @@ per run. `report.json` keeps every latency sample.
 | LIM-13 outcome: the relay within its memory total and remote sessions measured; no latency or throughput target | `relay::tests::the_relay_is_held_to_its_memory_total_and_remote_sessions_are_measured`, `the_memory_total_is_read_from_the_relay_limits`, `report::tests::a_relay_flood_is_held_only_to_its_relay_staying_within_relay_limits` |
 | LIM-13 record: the relay's row and JSON, and its streams from its log | `report::tests::the_report_shows_each_relay_beside_its_runs`, `relay::tests::the_relay_log_counts_streams_opened_fallen_behind_and_ended` |
 | LIM-13 slow reading: the forwarder's pace and both directions; the relay's address and PIN read from its screen | `harness::forward::tests::*`, `harness::remote::tests::*` |
-| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::drawer::tests::the_row_to_click_is_the_one_labelled_with_the_title`, `a_session_shows_once_the_status_drawer_names_it` |
+| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::drawer::tests::the_row_to_click_is_the_one_labelled_with_the_title`, `a_session_shows_once_the_header_names_it` |
 | Clicking a session's row where the whole frame lists it, never where the frame before did (#1228) | `harness::drawer::tests::the_row_to_click_is_read_from_a_whole_frame` |
 | Switching only among admitted sessions, and closing the drawer after a try that stopped | `harness::tests::only_admitted_sessions_are_probed`, `harness::drawer::tests::a_switch_that_stops_closes_the_drawer` |
 | Probes left out, and switches that stopped, in the report | `report::tests::a_probe_left_out_at_capacity_is_reported_as_not_measured`, `gaps::tests::switches_that_stopped_are_summed_by_step` |

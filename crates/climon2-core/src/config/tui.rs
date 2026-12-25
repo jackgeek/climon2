@@ -26,6 +26,8 @@ use toml::Value;
 pub struct TuiSettings {
     /// Whether the palette hint and the first-run toast show.
     pub show_key_hints: bool,
+    /// Whether each start may share a tip in a toast (#2082).
+    pub show_tips: bool,
     /// Whether anything moves; false also means colours are not queried.
     pub animations: bool,
     pub color: ColorSetting,
@@ -43,6 +45,7 @@ impl Default for TuiSettings {
     fn default() -> Self {
         Self {
             show_key_hints: true,
+            show_tips: true,
             animations: true,
             color: ColorSetting::Auto,
             session_drawer: DrawerWidths::default(),
@@ -70,6 +73,10 @@ impl TuiSettings {
                 &|s| {
                     let shown = tui.boolean("show_key_hints", s.show_key_hints);
                     shown.map(|shown| s.show_key_hints = shown)
+                },
+                &|s| {
+                    tui.boolean("show_tips", s.show_tips)
+                        .map(|shown| s.show_tips = shown)
                 },
                 &|s| {
                     tui.boolean("animations", s.animations)
@@ -185,17 +192,21 @@ fn percent(text: &str) -> Option<u8> {
     (1..=100).contains(&number).then_some(number)
 }
 
-/// `chrome_dimensions.session_drawer`: the sessions drawer's two widths.
+/// `chrome_dimensions.session_drawer`: the sessions drawer's two widths,
+/// and the least cells a percentage gives the small one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DrawerWidths {
     pub small: Width,
+    /// `small.min_width`: it never raises a width in cells.
+    pub small_min: u16,
     pub large: Width,
 }
 
 impl Default for DrawerWidths {
     fn default() -> Self {
         Self {
-            small: Width::Percent(20),
+            small: Width::Percent(15),
+            small_min: 30,
             large: Width::Percent(80),
         }
     }
@@ -215,6 +226,12 @@ impl DrawerWidths {
             Self::default(),
             &[
                 &|s| width("small", s.small).map(|small| s.small = small),
+                &|s| {
+                    let least = drawer.within("small", |size| {
+                        size.integer("min_width", s.small_min, (DRAWER_CELLS, u16::MAX))
+                    });
+                    least.map(|least| s.small_min = least)
+                },
                 &|s| width("large", s.large).map(|large| s.large = large),
             ],
         )
@@ -231,6 +248,8 @@ pub struct AnimationMs {
     pub toast_border: u16,
     pub toast_hold: u16,
     pub toast_fade: u16,
+    /// How long a dropped key's flash lasts, with animations off too.
+    pub key_dropped: u16,
 }
 
 impl Default for AnimationMs {
@@ -242,6 +261,7 @@ impl Default for AnimationMs {
             toast_border: 400,
             toast_hold: 2000,
             toast_fade: 300,
+            key_dropped: 350,
         }
     }
 }
@@ -252,7 +272,7 @@ impl AnimationMs {
     fn read(section: &Section<'_>) -> Result<Self, String> {
         let ms = |name, field: &mut u16| {
             section
-                .integer(name, *field, MOST_MS)
+                .integer(name, *field, (0, MOST_MS))
                 .map(|value| *field = value)
         };
         built(
@@ -264,6 +284,7 @@ impl AnimationMs {
                 &|s| ms("toast_border", &mut s.toast_border),
                 &|s| ms("toast_hold", &mut s.toast_hold),
                 &|s| ms("toast_fade", &mut s.toast_fade),
+                &|s| ms("key_dropped", &mut s.key_dropped),
             ],
         )
     }
@@ -324,7 +345,7 @@ impl ToastSettings {
         let refusal = format!("must be one of {}", names.join(", "));
         let margin = |name, field: &mut u16| {
             toast.within("margin", |margin| {
-                let value = margin.integer(name, *field, MOST_MARGIN);
+                let value = margin.integer(name, *field, (0, MOST_MARGIN));
                 value.map(|value| *field = value)
             })
         };
@@ -394,14 +415,17 @@ impl<'a> Section<'a> {
         })
     }
 
-    /// A whole number from 0 to `most`.
-    fn integer(&self, name: &str, default: u16, most: u16) -> Result<u16, String> {
+    /// A whole number from `least` to `most`.
+    fn integer(&self, name: &str, default: u16, (least, most): (u16, u16)) -> Result<u16, String> {
         self.get(name).map_or(Ok(default), |value| {
             value
                 .as_integer()
                 .and_then(|number| u16::try_from(number).ok())
-                .filter(|number| *number <= most)
-                .ok_or_else(|| format!("{} must be an integer from 0 to {most}", self.path(name)))
+                .filter(|number| (least..=most).contains(number))
+                .ok_or_else(|| {
+                    let path = self.path(name);
+                    format!("{path} must be an integer from {least} to {most}")
+                })
         })
     }
 

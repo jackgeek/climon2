@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "Feeds the probe's output to xterm.js, the terminal VS Code draws with (#1471). Not shipped.",
+  "type": "module",
+  "dependencies": {
+    "@xterm/headless": "6.0.0"
+  }
+}

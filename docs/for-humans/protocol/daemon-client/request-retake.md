@@ -98,7 +98,7 @@ connection stays what it was. The daemon declines when:
 - `period` is one the session never issued.
 
 A monitor whose Retake is declined shows the
-[placeholder](../../../../GLOSSARY.md#attachment-and-control), and its user
+[take control screen](../../../../GLOSSARY.md#attachment-and-control), and its user
 takes control with an explicit [Acquire](request-acquire.md), which is
 granted as always.
 

@@ -103,9 +103,20 @@ generation 3: kind 1, copy number 3, size 5, and no bytes.
 - Events are allowed after [Stream opened](stream-opened.md) and before
   [Stream ended](stream-ended.md).
 - The relay sends events in the order the library delivered them. It never
-  invents, repeats, reorders or drops one while the stream lives.
+  invents, repeats or reorders one while the stream lives, and drops none that
+  the hub monitor can accept.
 - Each event uses [credit](credit.md) equal to its record's length. The relay
   waits for credit; it does not split an event across what credit it has.
+- So that every event can cross, the relay starts each stream's client with a
+  chunk limit that fits the link: a Display or Clipboard event is never longer
+  as a record than the hub monitor's [Hello](hello.md) ceiling, nor than the
+  first credit of its stream. The client splits longer output into several
+  events, in order
+  ([#2203](https://github.com/jackgeek/climon2/issues/2203)). No other event
+  can be split. With the default `relay.limits` none is longer than the least
+  ceiling. A relay whose own payload limits are raised can hold one that is
+  longer than the hub monitor's ceiling: it does not send that event, and logs
+  "event too long to relay".
 - An event may be far larger than a [unit](README.md#units). It then travels
   as several units, and stream-0 records may overtake it.
 - The session's status and notifications arrive only as events on its stream.

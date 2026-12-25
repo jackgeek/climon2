@@ -45,11 +45,7 @@
 // that opened this address while another program answered should be paired
 // again.
 
-/** The scope of the web monitor's own worker, below the page's address. */
-const OWN_SCOPE = "/notify/";
-
-/** The script of the web monitor's own worker, below the page's address. */
-const OWN_SCRIPT = "/notify/worker.js";
+import { OWN_SCOPE, OWN_SCRIPT } from "./own";
 
 /** The marker's name. It holds nothing but that the page reloaded itself. */
 const MARKER = "released";
@@ -168,6 +164,24 @@ async function foreign(address: string, workers: Workers): Promise<Registration[
 async function unregistered(address: string, workers: Workers): Promise<void> {
   const found = await foreign(address, workers).catch(() => []);
   await Promise.allSettled(found.map((registration) => registration.unregister()));
+}
+
+/**
+ * Asks the browser to unregister the web monitor's own worker at `address`,
+ * the notification worker, as "Forget this browser" does (resolution #1014,
+ * item 24). It is over when the browser has answered for each registration
+ * of it. A browser with no workers, or one that does not list them, has
+ * none to unregister.
+ */
+export async function withdrawn(address: string, workers: Workers | undefined): Promise<void> {
+  if (!workers) {
+    return;
+  }
+  const ours = await workers.getRegistrations().then(
+    (found) => found.filter((registration) => own(registration, address)),
+    () => [],
+  );
+  await Promise.allSettled(ours.map((registration) => registration.unregister()));
 }
 
 /**

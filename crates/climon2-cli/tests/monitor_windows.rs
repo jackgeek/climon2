@@ -94,6 +94,28 @@ const WORKING: &[u8] = b"\x1b]7501;state=working:app=climon2-monitor\x1b\\";
 const BLOCKED: &[u8] = b"\x1b]7501;state=blocked:kind=question:app=climon2-monitor\x1b\\";
 const CLEAR: &[u8] = b"\x1b]7501;state=clear\x1b\\";
 
+/// Whether `bytes` set exactly the monitor's own title (#1504), `🔗 climon2`
+/// or `🔗 climon2 (n)` with n at least 1, ended by BEL or ST.
+fn own_title(bytes: &[u8]) -> bool {
+    let text = str::from_utf8(bytes).unwrap_or_default();
+    let Some(title) = text.strip_prefix("\x1b]2;").and_then(|text| {
+        text.strip_suffix('\x07')
+            .or_else(|| text.strip_suffix("\x1b\\"))
+    }) else {
+        return false;
+    };
+    let count = title
+        .strip_prefix("\u{1f517} climon2 (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|count| count.parse::<usize>().ok())
+        .filter(|count| *count > 0);
+    let expected = match count {
+        Some(count) => format!("\u{1f517} climon2 ({count})"),
+        None => "\u{1f517} climon2".to_owned(),
+    };
+    title == expected
+}
+
 /// The host model's settings, with no job around the shell.
 fn hosted(model: HostModel) -> HostSettings {
     HostSettings {
@@ -109,6 +131,7 @@ fn setup() -> Option<(Package, Home, PathBuf)> {
     let (package, home) = (Package::new(), Home::new());
     fs::create_dir_all(home.home()).unwrap();
     fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
+    fs::write(home.home().join("config.toml"), "tui.show_tips = false\n").unwrap();
     fs::create_dir_all(work(&home)).unwrap();
     let script = support::handed::reading(WATCHED);
     fs::write(work(&home).join("watched.ps1"), script).unwrap();
@@ -215,7 +238,7 @@ fn top_row_starts(terminal: &mut Terminal, home: &Home, start: &str) {
 /// starting row's label is its whole command line, which the search may
 /// match whatever `name` is (#390).
 fn select(terminal: &mut Terminal, home: &Home, name: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| choosable(screen, name));
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());
@@ -240,21 +263,8 @@ fn choosable(screen: &str, name: &str) -> bool {
     let Some(large) = support::drawer::large(screen) else {
         return false;
     };
-    let rows: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
-    let running = rows.iter().all(|row| row.starts_with("Running "));
-    running && rows.contains(&format!("Running {name}"))
-}
-
-/// `text` with each run of spaces one space: a drawer row pads its status
-/// column.
-fn squeezed(text: &str) -> String {
-    let mut squeezed = String::new();
-    for character in text.trim().chars() {
-        if character != ' ' || !squeezed.ends_with(' ') {
-            squeezed.push(character);
-        }
-    }
-    squeezed
+    let running = large.rows.iter().all(|row| row.status == "Running");
+    running && large.rows.iter().any(|row| row.label == name)
 }
 
 /// Exits the monitor with prefix+x and waits until the outer shell says its
@@ -455,7 +465,7 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     terminal
         .wait_for_screen(|screen| {
             screen.lines().next().is_some_and(|row| {
-                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: commands")
+                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: Commands")
             })
         })
         .unwrap();
@@ -485,9 +495,9 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session_under_vs_code()
 
 /// WINM-15 and NOT-04 (Monitor, terminal-facing): a background session that
 /// needs attention is toasted, with one bell, and the host hears the
-/// monitor's own attention report, never the session's; prefix+j jumps to
+/// monitor's own attention report, never the session's; Ctrl+F jumps to
 /// it and acknowledges it. On exit the host hears the root clear last.
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostModel) {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
@@ -511,7 +521,7 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
                 && signals.contains(&HostSignal::Osc7501(BLOCKED.to_vec()))
         })
         .unwrap();
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     top_row_starts(&mut terminal, &home, "Beta");
     terminal
         .wait_for_screen(|screen| {
@@ -523,7 +533,15 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
         .unwrap();
     exit_monitor(&mut terminal, &home);
     let mut signals = terminal.host_signals();
-    signals.retain(|signal| *signal != HostSignal::Bell);
+    // The monitor's own titles, and its push and pop, may reach the host
+    // through the console (#1504); no other title does.
+    signals.retain(|signal| match signal {
+        HostSignal::Bell => false,
+        HostSignal::TitlePush(bytes) => bytes != b"\x1b[22;0t",
+        HostSignal::TitlePop(bytes) => bytes != b"\x1b[23;0t",
+        HostSignal::Title(bytes) => !own_title(bytes),
+        HostSignal::Osc7501(_) => true,
+    });
     assert_eq!(signals.last(), Some(&HostSignal::Osc7501(CLEAR.to_vec())));
     let reports = [WORKING, BLOCKED, CLEAR].map(|report| HostSignal::Osc7501(report.to_vec()));
     assert!(
@@ -540,16 +558,16 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
 }
 
 #[test]
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_windows_terminal() {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps_under_windows_terminal() {
     if !rerun_outside() {
-        attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::WindowsTerminal);
+        attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_vs_code() {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps_under_vs_code() {
     if !rerun_outside() {
-        attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::VsCode);
+        attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(HostModel::VsCode);
     }
 }
 
@@ -702,7 +720,7 @@ impl Drop for Oplock {
 /// turns a focus report into a focus record, which the console reader
 /// drops.
 fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
             .is_some_and(|large| large.texts().iter().any(|row| row.contains(label)))
@@ -745,7 +763,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let limits = "monitor.limits.deadlines.load_ms = 1000\n";
+    let limits = "tui.show_tips = false\nmonitor.limits.deadlines.load_ms = 1000\n";
     fs::write(home.home().join("config.toml"), limits).unwrap();
     let oplock = Oplock::on(&package.version().join("climon2_client.dll"));
     let mut terminal = outer(
@@ -758,10 +776,10 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     // Created once the monitor runs, so its row is listed before the load
     // it waits for turns slow.
     kept(&package, &home, &pwsh, "Alpha");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
-            .is_some_and(|large| large.texts().iter().any(|row| row.starts_with("Starting")))
+            .is_some_and(|large| large.rows.iter().any(|row| row.status == "Starting"))
     });
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());

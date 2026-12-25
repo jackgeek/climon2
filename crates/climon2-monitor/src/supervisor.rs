@@ -255,6 +255,9 @@ pub(crate) struct Context {
     /// The bytes of `memory.total_bytes` the monitor holds outside
     /// admission: its one parser.
     pub(crate) outside: u64,
+    /// The bytes that the monitor's consumer reserved for itself
+    /// (`Monitor::reserve`), which no session's client may have.
+    pub(crate) consumer: Arc<AtomicU64>,
     /// The remembered relays' session streams (#503).
     pub(crate) relays: Relays,
     /// What the links to them hold, beside every admitted reservation:
@@ -336,6 +339,8 @@ pub(crate) struct Supervisor {
     backlog: Arc<Backlog<SessionAt>>,
     /// The bytes every admitted reservation holds (#120).
     reserved: Arc<AtomicU64>,
+    /// The bytes that the consumer reserved ([`Context::consumer`]).
+    consumer: Arc<AtomicU64>,
     /// The sessions shutdown still waits for, each round.
     waiting: Receiver<Vec<SessionAt>>,
     /// `deadlines.shutdown_ms`.
@@ -358,6 +363,7 @@ impl Supervisor {
         let (waits, waiting) = mpsc::channel();
         let (shutdown, deadlines) = (context.shutdown, Arc::clone(&context.deadlines));
         let runtime = context.runtime.clone();
+        let consumer = Arc::clone(&context.consumer);
         let backlog = Arc::new(Backlog::<SessionAt>::default());
         let reserved = Arc::new(AtomicU64::new(0));
         let rounds = Arc::new(Rounds::default());
@@ -381,6 +387,7 @@ impl Supervisor {
             reports,
             backlog,
             reserved,
+            consumer,
             waiting,
             shutdown,
             deadlines,
@@ -396,6 +403,17 @@ impl Supervisor {
     /// relays (#503).
     pub(crate) fn reserved(&self) -> u64 {
         self.reserved.load(Ordering::Relaxed)
+    }
+
+    /// The bytes that the consumer reserved.
+    pub(crate) fn consumers(&self) -> u64 {
+        self.consumer.load(Ordering::Relaxed)
+    }
+
+    /// The consumer reserves `bytes` from now on: what reservations are
+    /// admitted against is less by that.
+    pub(crate) fn reserve(&self, bytes: u64) {
+        self.consumer.store(bytes, Ordering::Relaxed);
     }
 
     /// The bytes every client's reports not yet processed hold together.
@@ -1538,13 +1556,14 @@ impl State {
     }
 
     /// What reservations may hold now: `memory.total_bytes` less what the
-    /// monitor holds outside admission, and the operating system's
+    /// monitor holds outside admission and its consumer reserved, and the operating system's
     /// descriptor limit, read afresh, less `resources.descriptor_headroom`.
     fn capacity(&self) -> Capacity {
         let admission = &self.context.admission;
         let links = self.context.links.held();
         let listings = self.context.relays.listings();
-        let outside = [self.context.outside, links.bytes, listings]
+        let consumer = self.context.consumer.load(Ordering::Relaxed);
+        let outside = [self.context.outside, consumer, links.bytes, listings]
             .into_iter()
             .fold(0, u64::saturating_add);
         let headroom = u64::from(admission.descriptor_headroom).saturating_add(links.descriptors);
@@ -3654,6 +3673,7 @@ mod tests {
             first,
             admission: climon2_core::config::Limits::default().admission(),
             outside: 0,
+            consumer: Arc::default(),
             relays: Relays::default(),
             links: crate::remote::Links::new(Amount::default()),
             clock: Arc::new(crate::System),
@@ -3735,7 +3755,7 @@ mod tests {
         }
 
         /// Shuts down and waits for what that proved.
-        fn stop(&mut self) -> shutdown::Report {
+        pub(crate) fn stop(&mut self) -> shutdown::Report {
             self.shut_down();
             crate::give_up::wait_for("the supervisor to finish", || self.report())
         }
@@ -6812,6 +6832,33 @@ mod tests {
             panic!("{event:?}");
         };
         assert!(why.ends_with(", 0 bytes available"), "{why}");
+        supervisor.stop();
+    }
+
+    /// WLIM-02 (#1384): what the monitor's consumer reserved is no
+    /// session's client's to have. One byte too much of it blocks an
+    /// instance, and what it gives back admits that one.
+    #[test]
+    fn what_the_consumer_reserved_is_taken_from_admission() {
+        let id = session(0x71, 3);
+        let mut supervised = adjusted(8, fake_library(), |context| {
+            context.admission.total_bytes = RELEASE + INSTANCE + 1000;
+            context.admission.admission_ms = 1;
+            context.consumer.store(1001, Ordering::Relaxed);
+        });
+        let supervisor = &mut supervised.supervisor;
+        assert_eq!(supervisor.consumers(), 1001);
+        supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
+        let why = format!(
+            "not enough memory: {INSTANCE} bytes needed, {} bytes available",
+            INSTANCE - 1
+        );
+        let blocked = ClientEvent::AwaitingResources(why);
+        assert_eq!(next(supervisor), (id.clone(), blocked));
+        supervisor.reserve(1000);
+        assert_eq!(next(supervisor), (id.clone(), ClientEvent::Starting));
+        let opened = ClientEvent::Opened { status: false };
+        assert_eq!(next(supervisor), (id, opened));
         supervisor.stop();
     }
 

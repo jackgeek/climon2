@@ -6,7 +6,8 @@ sessions, and how many of them need attention. See the
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1337](https://github.com/jackgeek/climon2/issues/1337)).**
+([#1337](https://github.com/jackgeek/climon2/issues/1337),
+[#1374](https://github.com/jackgeek/climon2/issues/1374)).**
 
 ## The web monitor sends
 
@@ -27,6 +28,10 @@ fields:
   newest alone, so it may never see a value that lasted a short time.
 - `attention` counts the sessions whose `state` in [`sessions`](sessions.md)
   is `needs_attention`. A session that is not connected is not counted.
+- While no session is selected the web view shows, in the place of one, how far
+  the start has come: `Connecting to 3 sessions (1 ready)`. Its sessions list
+  says so too, because the list may cover that place.
+- A web view shows `discovery_error` after the words `Discovery incomplete: `.
 - It has no answer.
 
 ## Example
