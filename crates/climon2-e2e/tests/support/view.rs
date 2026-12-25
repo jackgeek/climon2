@@ -49,6 +49,8 @@ pub struct Page {
     /// How many `ping` messages it answered.
     pub pings: usize,
     pongs: usize,
+    /// It was told the last of what follows its `hello`.
+    greeted: bool,
     /// The toast it was told to show last: null for none.
     pub toast: Value,
     /// The latest `relays`: null before the first.
@@ -116,6 +118,7 @@ impl Page {
             texts: Vec::new(),
             pings: 0,
             pongs: 0,
+            greeted: false,
             toast: Value::Null,
             relays: Value::Null,
             discarded: 0,
@@ -184,6 +187,7 @@ impl Page {
                 }
             }
             "pong" => self.pongs += 1,
+            "pairing" => self.greeted = true,
             "toast" => self.toast = message["toast"].clone(),
             "relays" => self.relays = message,
             "input_discarded" => self.discarded += 1,
@@ -218,11 +222,12 @@ impl Page {
     }
 
     /// Reads everything that the web monitor sent before it answers a
-    /// `ping` of the page's own.
+    /// `ping` of the page's own, and all that follows a `hello`: a `pong`
+    /// goes before what is still to be told.
     pub fn caught_up(&mut self) {
         let pongs = self.pongs;
         self.view.say("{\"type\":\"ping\"}");
-        self.until("the pong", |page| page.pongs > pongs);
+        self.until("the pong", |page| page.greeted && page.pongs > pongs);
     }
 
     /// The rows of the picture, as text.

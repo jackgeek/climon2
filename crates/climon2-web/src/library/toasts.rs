@@ -211,18 +211,20 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
-    /// Has every web view that there is now say each announcement that
-    /// the loop left on `exchange`, in the order they were left. With no
-    /// web view they are dropped: none is kept for one that comes later.
+    /// Has each announcement that the loop left on `exchange` said, in the
+    /// order they were left, by every web view that was connected when it
+    /// was left and still is. With none it is dropped.
     pub(super) fn announces<S: Sessions<Holder = H>>(
         &mut self,
         sessions: &mut S,
         exchange: &Exchange,
     ) {
-        let holders: Vec<H> = self.views.values().map(|viewer| viewer.holder).collect();
-        for text in exchange.announced() {
+        for announced in exchange.announcements() {
+            let views = self.views.iter();
+            let there = views.filter(|(view, _)| announced.is_for(**view));
+            let holders: Vec<H> = there.map(|(_, viewer)| viewer.holder).collect();
             if !holders.is_empty() {
-                sessions.announce(&holders, text, self);
+                sessions.announce(&holders, announced.text, self);
             }
         }
     }
@@ -607,11 +609,10 @@ mod tests {
     }
 
     /// WSIGN-09, D20: an announcement is for every web view that there is
-    /// when the library's thread takes it, one that cannot be seen among
-    /// them: the library keeps it until that one has room. One that is
-    /// away and holds no session is there no more. It is asked for once.
-    /// With no web view it is dropped, and one that comes later hears
-    /// nothing of it.
+    /// when the loop leaves it, one that cannot be seen among them: the
+    /// library keeps it until that one has room. One that is away and holds
+    /// no session is there no more. It is asked for once. With no web view
+    /// it is dropped, and one that connects later hears nothing of it.
     #[test]
     fn wsign_09_an_announcement_is_for_every_web_view_there_is_and_is_not_kept() {
         let mut shown = Shown::new();
@@ -642,6 +643,16 @@ mod tests {
         let asked = played.asked();
         assert_eq!(asked[0], "join 1");
         assert!(!asked.iter().any(|asked| asked.starts_with("announce")));
+
+        // It is no other when the library's thread sees both in one turn:
+        // who connected after the change hears nothing of it.
+        assert!(exchange.announces("Revoked".to_owned()));
+        let _last = exchange.line(VIEWED);
+        views.turn(&mut played, &exchange);
+        let asked = played.asked();
+        assert!(asked.contains(&"join 2".to_owned()), "{asked:?}");
+        let announced = asked.iter().filter(|asked| asked.starts_with("announce"));
+        assert_eq!(announced.collect::<Vec<_>>(), ["announce [1] Revoked"]);
     }
 
     /// WTOAST-03, WSIGN-09 (BH, D18), with the monitor library itself: an
