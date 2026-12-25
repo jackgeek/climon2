@@ -144,19 +144,18 @@ function shown(host: HTMLElement, before: Drawn | undefined, row: Row, choice: C
 /** Makes the list `host` show `rows` and nothing else. */
 export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
   const before = lists.get(host) ?? new Map<string, Drawn>();
-  const left = held(host, before);
+  const left = held(host, before, choice.deleted);
   const drawn = new Map(rows.map((row) => [row.session, shown(host, before.get(row.session), row, choice)]));
   lists.set(host, drawn);
   placed(host, [...drawn.values()].map(({ item }) => item), choice.refuge);
-  if (left !== undefined && choice.deleted?.has(left)) {
+  if (left !== undefined) {
     enter(host, heir([...before.keys()], [...drawn.keys()], left));
   }
 }
 
-/** The session of the row of `host` that has the keyboard, if one of the `drawn` ones has it. */
-function held(host: HTMLElement, drawn: Map<string, Drawn>): string | undefined {
-  const { activeElement } = host.ownerDocument;
-  return [...drawn].find(([, { button }]) => button === activeElement)?.[0];
+/** Of the sessions `deleted` the one whose row in the list `host` has the keyboard, if one is `drawn` and has it. */
+function held(host: HTMLElement, drawn: Map<string, Drawn>, deleted: Iterable<string> = []): string | undefined {
+  return [...deleted].find((session) => drawn.get(session)?.button === host.ownerDocument.activeElement);
 }
 
 /** Gives the keyboard to the row of `session` in the list `host`, if it has one. */

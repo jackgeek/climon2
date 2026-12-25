@@ -88,6 +88,7 @@ test("#2211: a row that the user deleted leaves its place to the row that is the
   expect(heir(["a", "b", "c"], ["a", "c"], "b")).toBe("c");
   expect(heir(["a", "b", "c"], ["b", "c"], "a")).toBe("b");
   expect(heir(["a", "b", "c"], ["a", "b"], "c")).toBe("b");
+  expect(heir(["a", "b", "c", "d"], ["a", "b", "c"], "d")).toBe("c");
   // The place counts, whatever else changed.
   expect(heir(["a", "b", "c"], ["c", "x", "a"], "b")).toBe("x");
   expect(heir(["a"], [], "a")).toBeNull();
