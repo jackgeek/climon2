@@ -16,8 +16,8 @@
 // `DIALOGS`; a button of it with the class `close` closes it, its Cancel
 // calls `Around.close`, and `FIRST` names what gets the keyboard as it opens.
 // What a panel holds is its own file's, as the sessions list is
-// large-list.ts's, the palette palette-panel.ts's, the composer compose-panel.ts's, the copy panel
-// copy-panel.ts's, the confirmation of a
+// large-list.ts's, the palette palette-panel.ts's, the composer
+// compose-panel.ts's, the copy panel copy-panel.ts's, the confirmation of a
 // Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
