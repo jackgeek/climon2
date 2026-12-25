@@ -214,7 +214,9 @@ const CASES: {
 );
 
 test("WUI-06: the search finds what the monitor library finds, and never reorders @all", async ({ page, web }) => {
-  const rows = CASES.rows.map(({ label, ...rest }, order) => row(`${order}`, { ...rest, title: label, order }));
+  const rows = CASES.rows.map(({ label, status, machine, name }, order) =>
+    row(`${order}`, { status, machine, name, title: label, order }),
+  );
   await fed(page, web, [PREFERENCES, sessions(rows)]);
   await page.getByRole("button", { name: "Sessions list" }).click();
   const search = page.getByRole("combobox", { name: "Search sessions" });

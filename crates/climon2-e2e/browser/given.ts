@@ -45,7 +45,13 @@ export async function given(page: Page, web: WebMonitor, output: string, older =
       const selected = { control: "controlling", message: null, older_omitted: older };
       says({ type: "selection", session: "1", view: "live", ...selected });
       says({ type: "show", restoration: 1, session: "1", ...size });
-      globalThis.gives = (output) => socket.onmessage?.({ data: new TextEncoder().encode(output).buffer });
+      // In messages that are no longer than the protocol allows, as the web monitor sends them.
+      globalThis.gives = (output) => {
+        const { buffer } = new TextEncoder().encode(output);
+        for (let from = 0; from < buffer.byteLength; from += 65_536) {
+          socket.onmessage?.({ data: buffer.slice(from, from + 65_536) });
+        }
+      };
       gives(output);
     },
     { script: script as string, output, size, setup: SETUP, preferences: PREFERENCES, older },

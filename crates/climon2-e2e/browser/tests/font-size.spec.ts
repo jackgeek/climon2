@@ -137,6 +137,7 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
   // They are at the right, before Settings (resolution #1139, item 6).
   expect(await page.locator("#key-row button:visible").evaluateAll((all) => all.map((one) => one.id))).toEqual([
     "key-sessions",
+    "key-compose",
     "key-smaller-font",
     "key-larger-font",
     "key-full-screen",
