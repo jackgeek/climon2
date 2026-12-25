@@ -85,30 +85,48 @@ fn carried(
     clock: &mut dyn Clock,
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
-    let name = edits.name.map(|name| Supplied::name(name).ok_or(NO_NAME));
-    let name = name.transpose().map_err(failure)?;
     let mut over = None;
     let waits = &mut || lock::waits(clock, &mut over);
-    let (id, were) = edited(folder, named, name.as_ref(), waits)?;
-    for was in &were {
-        let was = &was.browser.name;
-        if let Some(name) = &name {
-            writeln!(said, "Renamed {was} to {name} (browser ID {id}).")?;
-        }
+    let (gone, lines) = changed(folder, named, &edits, waits)?;
+    for line in lines {
+        writeln!(said, "{line}")?;
     }
+    let unconfirmed = unconfirmed(edits.name.is_some(), edits.notifications_off);
+    let read_again = question::read_again(folder, clock);
+    ended(named, gone, read_again.then_some(()).ok_or(unconfirmed))
+}
+
+/// The name `name` as it would be kept, when the command gave one. One
+/// with nothing left of it is refused.
+fn wanted(name: Option<&str>) -> Result<Option<Supplied>, Error> {
+    let name = name.map(|name| Supplied::name(name).ok_or(NO_NAME));
+    name.transpose().map_err(failure)
+}
+
+/// Changes the browser that `named` names in the `web` folder `folder` as
+/// `edits` say, with the lock waited for as `waits` says. Whether that
+/// browser was gone from the file by then, and the lines that say what
+/// was done: what was renamed first, then what became of the
+/// notifications.
+fn changed(
+    folder: &Path,
+    named: &str,
+    edits: &Edits<'_>,
+    waits: &mut dyn FnMut() -> bool,
+) -> Result<(bool, Vec<String>), Error> {
+    let name = wanted(edits.name)?;
+    let (id, were) = edited(folder, named, name.as_ref(), waits)?;
+    let renamed = |was: &Paired| {
+        let was = &was.browser.name;
+        let line = |name| format!("Renamed {was} to {name} (browser ID {id}).");
+        name.as_ref().map(line)
+    };
+    let mut lines: Vec<String> = were.iter().filter_map(renamed).collect();
     if edits.notifications_off {
         let muted = push::mute(folder, &were, waits).map_err(unmuted)?;
-        for line in muted_lines(&were, &muted, name.as_ref()) {
-            writeln!(said, "{line}")?;
-        }
+        lines.extend(muted_lines(&were, &muted, name.as_ref()));
     }
-    let unconfirmed = unconfirmed(name.is_some(), edits.notifications_off);
-    let read_again = question::read_again(folder, clock);
-    ended(
-        named,
-        were.is_empty(),
-        read_again.then_some(()).ok_or(unconfirmed),
-    )
+    Ok((were.is_empty(), lines))
 }
 
 /// What the command says of the notifications of each of `were`, the
@@ -141,14 +159,12 @@ fn edited(
 ) -> Result<(String, Vec<Paired>), Error> {
     let mut paired = browsers::read(folder)?;
     let id = browsers::named(&paired, named).map_err(|unnamed| refusal(named, unnamed))?;
-    let were = match name {
-        Some(name) => browsers::rename(folder, &id, name, waits).map_err(unrenamed)?,
-        None => {
-            paired.retain(|paired| paired.id() == id);
-            paired
-        }
+    let Some(name) = name else {
+        paired.retain(|paired| paired.id() == id);
+        return Ok((id, paired));
     };
-    Ok((id, were))
+    let were = browsers::rename(folder, &id, name, waits).map_err(unrenamed);
+    were.map(|were| (id, were))
 }
 
 /// Why the command fails when the file was not changed, for `failed`. Of

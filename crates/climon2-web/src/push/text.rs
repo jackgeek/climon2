@@ -95,9 +95,17 @@ impl Kind {
             Self::Attention => "attention",
             Self::Succeeded | Self::Failed => "outcome",
             Self::Test => "test",
-            Self::More => "more",
+            other => other.apart(),
+        }
+    }
+
+    /// The kind a record names for one that is about no one session and
+    /// is no test.
+    fn apart(self) -> &'static str {
+        match self {
             Self::Paired => "pairing",
             Self::Expiry => "expiry",
+            _ => "more",
         }
     }
 }

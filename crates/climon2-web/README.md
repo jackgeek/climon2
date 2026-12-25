@@ -1349,6 +1349,7 @@ to 24; threat model, THR-05 and THR-18). The parts:
 | `src/push/commanded.rs` | What a command does to the file with no web monitor's help: `c2 web edit --notifications off` and `c2 web revoke`. |
 | `src/push/subscribers/pairing.rs` | What the web monitor's loop does at the end of each turn: it deletes, turns off, tells of a pairing and warns. |
 | `src/push/outbox/pairing.rs` | What the thread that sends does of it: who is told at once, and who is sent nothing because its address is not served. |
+| `src/serve/following.rs` | The last step of the loop's turn: it hands the pairings that were made and ended to the notifications. |
 | `src/push/stands.rs` | How one browser's notifications stand, for the lists. |
 | `src/browsers/ending.rs` | When a pairing is close to its end. |
 | `src/views/notifications.rs` | [`browser_mute`](../../docs/for-humans/protocol/web-view/browser-mute.md), a web view's request to turn a browser's notifications off. |

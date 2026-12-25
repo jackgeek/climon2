@@ -38,7 +38,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(test)]
 mod following;
 mod stopping;
 mod withdrawing;
@@ -344,7 +343,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     records.visitors(now, hall.site.refused());
     records.violations(now, &mut hall.violations);
     announced(hall, now, records);
-    followed(hall, now);
+    following::followed(hall, now);
     listed(hall, now);
     told_status(hall, now);
     Ok(())
@@ -381,18 +380,6 @@ fn announced(hall: &mut Hall<'_>, now: Now, records: &mut Records) {
             records::not_announced();
         }
     }
-}
-
-/// The end of a turn at `now`: the notifications follow the pairings
-/// ([`crate::push`]). The subscription of each pairing that ended in the
-/// turn, or that the turn found gone, is deleted; the other subscribed
-/// browsers are told of each browser that was paired; and a browser whose
-/// pairing is close to its end is warned of it, once.
-fn followed(hall: &mut Hall<'_>, now: Now) {
-    let followed = hall.access.followed();
-    hall.notifications.ended(&followed.ended);
-    hall.notifications.paired(&followed.paired);
-    hall.notifications.warns(hall.life, now.wall);
 }
 
 /// The end of a turn at `now`: answers each command that asked how the web

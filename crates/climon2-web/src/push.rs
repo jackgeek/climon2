@@ -142,13 +142,10 @@ pub(crate) struct Given {
 /// the same.
 fn subscribed(folder: &Path) -> io::Result<(KeyStore, Kept, Vec<Subscription>)> {
     let store = KeyStore::open(folder)?;
-    let kept = match subscriptions::started(&store, &mut lock::briefly()) {
-        Ok(kept) => kept,
-        Err(error) => {
-            tracing::warn!(%error, "subscriptions of browsers paired no more not removed");
-            subscriptions::read(&store)?
-        }
-    };
+    let kept = subscriptions::started(&store, &mut lock::briefly()).or_else(|error| {
+        tracing::warn!(%error, "subscriptions of browsers paired no more not removed");
+        subscriptions::read(&store)
+    })?;
     let paired = browsers::read(folder)?;
     let counting = kept.held.iter().filter(|one| one.of(&paired));
     let counting = counting.cloned().collect();

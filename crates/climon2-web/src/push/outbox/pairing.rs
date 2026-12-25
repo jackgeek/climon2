@@ -11,7 +11,7 @@
 //!   told is dropped, and not sent when the address is served again.
 //!   Where the web monitor is served is known from its start, so what
 //!   happens before its loop's first turn is told as anything else is.
-use super::{Message, NOT_SERVED, Outbox, withheld};
+use super::{Message, NOT_SERVED, Outbox, Told, withheld};
 use crate::{
     pairing::Whose,
     push::{subscriptions::Subscription, text::Kind},
@@ -22,6 +22,17 @@ impl Outbox {
     /// Whether `to` was paired at an address that is not served now.
     pub(super) fn is_unserved(&self, to: &Subscription) -> bool {
         !self.pairings.served.serves(&to.address)
+    }
+
+    /// What `told` says of the pairings: who is told of one, or where the
+    /// web monitor is served from now on.
+    pub(super) fn follows(&mut self, told: Told, now: Duration) {
+        match told {
+            Told::Alone { kind, to } => self.alone(kind, &to, now),
+            Told::Serves(addresses) => self.pairings.served = addresses,
+            // Only the clock went on.
+            _ => {}
+        }
     }
 
     /// Each subscribed browser of `to` is to be told `kind`, which is about

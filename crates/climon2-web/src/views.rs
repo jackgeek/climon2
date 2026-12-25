@@ -360,7 +360,6 @@ impl Open {
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
         let message = self.notifies(message, browser, news)?;
-        let message = self.silences(message, news)?;
         let requests = &mut self.requests;
         self.passkey.keeps(message, requests, browser, news)
     }
@@ -456,7 +455,8 @@ impl Open {
     }
 
     /// Takes `message` when it is a request that changes the notifications
-    /// of the web view's `browser`. Gives whether it was taken, as an
+    /// of the web view's `browser`, or one that turns another browser's
+    /// off ([`Self::silences`]). Gives whether it was taken, as an
     /// error, and otherwise the message back.
     fn notifies(
         &mut self,
@@ -484,7 +484,7 @@ impl Open {
                 let hides = || Some(notifications::hides(hide, browser, news));
                 Err(self.requests.answers(id, hides))
             }
-            other => Ok(other),
+            other => self.silences(other, news),
         }
     }
 

@@ -275,10 +275,7 @@ impl Outbox {
                 // The next notification reads the home's key anew.
                 self.composer.key = None;
             }
-            Told::Alone { kind, to } => self.alone(kind, &to, now),
-            Told::Serves(addresses) => self.pairings.served = addresses,
-            // Only the clock went on.
-            _ => {}
+            told => self.follows(told, now),
         }
     }
 

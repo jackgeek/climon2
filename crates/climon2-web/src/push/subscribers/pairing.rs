@@ -30,6 +30,48 @@ use crate::{
 use std::time::Duration;
 
 impl Offered {
+    /// Judges the pairings at the date `now`, unless they were judged in
+    /// this second or nobody is subscribed, and warns those that are due.
+    fn judges(&mut self, life: Life, now: Duration) {
+        let second = Some(now.as_secs());
+        if self.judged == second || self.kept.held.is_empty() {
+            return;
+        }
+        self.judged = second;
+        let paired = browsers::read(self.store.directory()).unwrap_or_default();
+        let due = self.due(&paired, life, now);
+        if !due.is_empty() {
+            self.warn(&due);
+        }
+    }
+
+    /// Marks each of `due` as warned for its end, and then has it warned.
+    /// One that cannot be marked is not warned.
+    fn warn(&mut self, due: &[(Whose, u64)]) {
+        match self.keep(|kept| warned(kept, due)) {
+            Ok(warned) => {
+                self.tells(None);
+                self.says(Kind::Expiry, warned);
+            }
+            Err(error) => tracing::warn!(?error, "the end of a pairing not warned of"),
+        }
+    }
+
+    /// Turns off the notifications of the browser with the browser ID
+    /// `id`, whose entries are `named`. The thread that sends is told
+    /// when any were on.
+    fn silences(&mut self, id: &str, named: &[Whose]) -> Result<(), Refused> {
+        let forgets = |kept: &mut Kept| named.iter().filter(|named| kept.forgets(named)).count();
+        if self.keep(forgets)? > 0 {
+            self.tells(None);
+            tracing::info!(
+                browser = id,
+                "notifications turned off from another browser"
+            );
+        }
+        Ok(())
+    }
+
     /// Tells the thread that sends that each of `to` is to be told `kind`.
     fn says(&self, kind: Kind, to: Vec<Whose>) {
         if !to.is_empty() {
@@ -103,15 +145,7 @@ impl Subscribers {
         if named.is_empty() {
             return Ok(false);
         }
-        let forgets = |kept: &mut Kept| named.iter().filter(|named| kept.forgets(named)).count();
-        if offered.keep(forgets)? > 0 {
-            offered.tells(None);
-            tracing::info!(
-                browser = id,
-                "notifications turned off from another browser"
-            );
-        }
-        Ok(true)
+        offered.silences(id, &named).map(|()| true)
     }
 
     /// The browsers `new` were paired: every other subscribed browser is
@@ -145,25 +179,8 @@ impl Subscribers {
     /// warned for that end. The pairings are judged once in each second of
     /// the date, and only while a browser is subscribed.
     pub(crate) fn warns(&mut self, life: Life, now: Duration) {
-        let Ok(offered) = &mut self.0 else {
-            return;
-        };
-        let second = Some(now.as_secs());
-        if offered.judged == second || offered.kept.held.is_empty() {
-            return;
-        }
-        offered.judged = second;
-        let paired = browsers::read(offered.store.directory()).unwrap_or_default();
-        let due = offered.due(&paired, life, now);
-        if due.is_empty() {
-            return;
-        }
-        match offered.keep(|kept| warned(kept, &due)) {
-            Ok(warned) => {
-                offered.tells(None);
-                offered.says(Kind::Expiry, warned);
-            }
-            Err(error) => tracing::warn!(?error, "the end of a pairing not warned of"),
+        if let Ok(offered) = &mut self.0 {
+            offered.judges(life, now);
         }
     }
 }

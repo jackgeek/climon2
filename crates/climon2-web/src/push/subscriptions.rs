@@ -278,6 +278,12 @@ pub(crate) fn write(store: &KeyStore, kept: &Kept) -> io::Result<()> {
     store.store(FILE, text(kept).as_bytes())
 }
 
+/// Who is paired in the home whose key files `store` keeps, and what it
+/// keeps of subscriptions, as the two files are now.
+fn held(store: &KeyStore) -> io::Result<(Vec<Paired>, Kept)> {
+    Ok((browsers::read(store.directory())?, read(store)?))
+}
+
 /// Changes what the home whose key files `store` keeps of subscriptions as
 /// `change` does, and gives what `change` made of it and what is kept from
 /// now on.
@@ -299,8 +305,7 @@ pub(crate) fn changed<T>(
 ) -> io::Result<(T, Kept)> {
     let folder = store.directory();
     let _alone = lock::had(&browsers::lock(folder), waits)?;
-    let paired = browsers::read(folder)?;
-    let were = read(store)?;
+    let (paired, were) = held(store)?;
     let mut kept = were.clone();
     let made = change(&mut kept);
     kept.follows(&paired);
