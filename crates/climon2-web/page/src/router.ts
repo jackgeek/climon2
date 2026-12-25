@@ -112,7 +112,7 @@ export class Router {
     if (run !== undefined) {
       return { used: true, run };
     }
-    if (this.fields(key, place) || this.browsers(press, key)) {
+    if (this.left(press, key, place)) {
       return ON;
     }
     const { sentOn } = this;
@@ -131,6 +131,11 @@ export class Router {
   /** The command that `key` has on the take control screen, while that is `asking`. */
   private asked(key: string | undefined, asking: boolean): string | undefined {
     return asking && !this.sentOn ? this.keymap.command("placeholder", key) : undefined;
+  }
+
+  /** Whether `press`, named `key`, is left to what has the keyboard at `place`, and is nobody's here. */
+  private left(press: Key, key: string | undefined, place: Place): boolean {
+    return this.fields(key, place) || this.browsers(press, key);
   }
 
   /** Whether `key` is a text field's at `place`, whatever command has it. A prefix is itself there too, and decides the key after it. */

@@ -26,7 +26,7 @@ export type Matched = { score: number; letters: readonly number[] };
 /** A query of which nothing is found yet. */
 const START: Matched = { score: 0, letters: [] };
 /** One that is not found. */
-const NOWHERE: Matched = { score: -Infinity, letters: [] };
+const NOWHERE: Matched = { ...START, score: -Infinity };
 
 /** `way`, which counts `score` more. */
 const and = ({ score, letters }: Matched, more: number): Matched => ({ score: score + more, letters });

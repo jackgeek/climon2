@@ -49,3 +49,9 @@ test("a query that is not there in its order is not found", () => {
   expect([matched("ba", "ab"), matched("abc", "ab"), matched("a", "")]).toEqual([undefined, undefined, undefined]);
   expect(matched("", "ab")).toEqual({ score: 0, letters: [] });
 });
+
+test("with a query the commands that were run do not come first", () => {
+  const commands = ["one", "two"].map((id) => ({ id, name: "Same name" }));
+  const order = (query: string) => ranked(query, commands, ["two"]).map(({ command }) => command.id);
+  expect([order(""), order("same")]).toEqual([["two", "one"], ["one", "two"]]);
+});

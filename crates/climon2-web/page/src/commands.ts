@@ -96,17 +96,20 @@ export function unable(command: Command, aim: Aim, now: Now): string | undefined
   return LATER.has(command.id) ? NOT_YET : (HERE[command.id]?.(now) ?? astray(command, aim, now));
 }
 
+/** Why `command` cannot run on its session of `aim`. The web monitor judges the session that is selected now. */
+function astray(command: Command, aim: Aim, now: Now): string | undefined {
+  const { id, session } = command;
+  const on = session ? aim[session] : now.selected;
+  return on === now.selected ? now.told.get(id) : beside(command, now.listed(on));
+}
+
 /**
- * Why `command` cannot run on its session of `aim`. The web monitor judges
- * the session that is selected now. A command that sends a key is for no
- * other, and one whose session is gone is for none.
+ * Why a command cannot run on a session that is not selected now, `listed`
+ * or not. One that sends a key is for no such session, and one whose session
+ * is gone is for none.
  */
-function astray({ id, session }: Command, aim: Aim, { told, selected, listed }: Now): string | undefined {
-  const on = session ? aim[session] : selected;
-  if (on === selected) {
-    return told.get(id);
-  }
-  if (session === "selected" || !listed(on)) {
+function beside({ id, session }: Command, listed: boolean): string | undefined {
+  if (session === "selected" || !listed) {
     return NO_SESSION;
   }
   // The take control screen is the selected session's alone.

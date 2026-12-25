@@ -88,9 +88,11 @@ const PLAIN: Record<string, string | undefined> = { Enter: "\r", Escape: "\x1b",
  * to an end. A Mac has the first six on its command key, which is no
  * command's here.
  */
-const EDITING = {
-  mac: /^(Ctrl\+[ABDEFHKTY]|Alt\+(Left|Right|Delete))$/,
-  other: /^Ctrl\+([ACVXYZ]|Shift\+Z|Left|Right|Home|End|Delete)$/,
+const EDITING: Record<"mac" | "other", ReadonlySet<string | undefined>> = {
+  mac: new Set("Ctrl+A Ctrl+B Ctrl+D Ctrl+E Ctrl+F Ctrl+H Ctrl+K Ctrl+T Ctrl+Y Alt+Left Alt+Right Alt+Delete".split(" ")),
+  other: new Set(
+    "Ctrl+A Ctrl+C Ctrl+V Ctrl+X Ctrl+Y Ctrl+Z Ctrl+Shift+Z Ctrl+Left Ctrl+Right Ctrl+Home Ctrl+End Ctrl+Delete".split(" "),
+  ),
 };
 
 const LETTER = /^[a-z]$/i;
@@ -106,8 +108,8 @@ export function counts(press: Key): boolean {
 }
 
 /** Whether the key that the library calls `name` edits text in a text field, on a `mac` or elsewhere. */
-export function edits(name = "", mac: boolean): boolean {
-  return EDITING[mac ? "mac" : "other"].test(name);
+export function edits(name: string | undefined, mac: boolean): boolean {
+  return EDITING[mac ? "mac" : "other"].has(name);
 }
 
 /** The name of the character `character`, typed without `Ctrl` and `Alt`. A capital is `Shift` and its letter. */

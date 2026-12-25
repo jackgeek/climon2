@@ -58,3 +58,10 @@ test("the commands that were run come first, the latest before the others, and e
   // Another palette that has the same list goes on from there.
   expect(listed(palette(recent))).toEqual(["quit", "text", "next"]);
 });
+
+test("it lists nothing before it is told a command", () => {
+  const list = new Palette([]);
+  expect([list.listed, list.highlighted]).toEqual([[], undefined]);
+  list.search("");
+  expect(list.listed).toEqual([]);
+});
