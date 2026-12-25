@@ -33,6 +33,8 @@ export type Facts = {
   relays: Relay[];
   /** Whether changes to the relays are not followed. */
   unfollowed: boolean;
+  /** The key of the palette, where it is to be named. */
+  hint: string;
 };
 
 /** The text of each status item, empty for one with nothing to say. */
@@ -89,7 +91,7 @@ export function cue({ mode, waits }: Pick<Facts, "mode" | "waits">): string {
 
 /**
  * What the header says now. Its links slot is drawn apart from its items
- * (relays.ts), and the hint of the palette comes with the palette (#1396).
+ * (relays.ts).
  */
 export function header(facts: Facts): Texts {
   const { row, selection, back, mode, waits } = facts;
@@ -103,7 +105,7 @@ export function header(facts: Facts): Texts {
     // What is wrong with the session comes before what is wrong elsewhere.
     error: wrong(facts) ?? lacking(facts) ?? "",
     links: "",
-    palette_hint: "",
+    palette_hint: facts.hint,
   };
 }
 
