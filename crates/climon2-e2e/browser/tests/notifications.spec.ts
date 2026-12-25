@@ -143,10 +143,10 @@ function registered(page: Page): Promise<string[]> {
   });
 }
 
-/** The row of this browser, as a fed page is told it. */
-function browsers(notifications: boolean, hide = false): object {
+/** The row of this browser, as a fed page is told it: with `ended`, its push service ended its subscription. */
+function browsers(notifications: boolean, hide = false, ended = false): object {
   const own = { id: SETUP.browser, name: "Phone", address: SETUP.address, paired: 1_890_000_000, last_used: 1_890_000_000, views: 1, since: 1_890_000_000 };
-  return { type: "browsers", browsers: [{ ...own, notifications, hide_names: hide }], passkeys: [] };
+  return { type: "browsers", browsers: [{ ...own, notifications, notifications_ended: ended, hide_names: hide }], passkeys: [] };
 }
 
 /** A web view that shows the session `alpha`, of a browser whose notifications are `on`. */
@@ -525,6 +525,56 @@ test("WPUSH-10: a browser whose notifications another browser or the serving mac
   await fed(page, web, live(false));
   await expect.poll(() => registered(page)).toEqual([]);
 });
+
+for (const declared of [false, true]) {
+  test(`WPUSH-06: a browser whose subscription is gone subscribes again when it next opens, with no press: ${declared ? "without" : "with"} a worker @all`, async ({
+    page,
+    web,
+  }) => {
+    await standIn(page, "granted", declared);
+    // The user allowed notifications the last time that the browser was open.
+    await page.addInitScript(() => void Notification.requestPermission());
+    await fed(page, web, [...live(false).slice(0, -1), browsers(false, false, true)]);
+    const key = await request(page, "notifications_key");
+    await tell(page, [{ type: "result", id: key, error: null, key: KEY }]);
+    const taken = await request(page, "notifications_on");
+    await tell(page, [{ type: "result", id: taken, error: null }, browsers(true)]);
+    expect((await page.evaluate(() => pushed)).map(({ did }) => did)).toEqual(["subscribe"]);
+    expect(await registered(page)).toEqual(declared ? [] : [`${origin(web)}/notify/ ${origin(web)}/notify/worker.js`]);
+    await expect(page.locator("#said")).toBeHidden();
+    await settings(page, "Notifications");
+    await expect(tab(page).on).toHaveAttribute("aria-checked", "true");
+  });
+}
+
+test("WPUSH-06: a browser whose subscription is gone is not asked for a permission that it does not give @all", async ({ page, web }) => {
+  await standIn(page, "granted");
+  await fed(page, web, [...live(false).slice(0, -1), browsers(false, false, true)]);
+  await settings(page, "Notifications");
+  await expect(tab(page).on).toHaveAttribute("aria-disabled", "false");
+  await expect(tab(page).on).toHaveAttribute("aria-checked", "false");
+  expect(await page.evaluate(() => Notification.permission)).toBe("default");
+  expect(await asked(page, "notifications_key")).toEqual([]);
+  expect(await registered(page)).toEqual([]);
+});
+
+for (const layout of [{ name: "wide", width: 1280, height: 720 }, { name: "phone", ...PHONE }]) {
+  test(`WPUSH-05: a tap on the notification that says more occurred opens the sessions list of an open page: ${layout.name} @all`, async ({ page, web }) => {
+    await page.setViewportSize(layout);
+    await fed(page, web, live(false));
+    const search = page.getByRole("combobox", { name: "Search sessions" });
+    await page.evaluate(() => {
+      location.hash = "#notification=77";
+    });
+    await expect.poll(() => asked(page, "notification_tap")).toHaveLength(1);
+    await expect(search).toBeHidden();
+    await page.evaluate(() => {
+      location.hash = "#notification=0";
+    });
+    await expect(search).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+  });
+}
 
 test("WPUSH-10: a browser that shows a declared notification by itself gets no worker @all", async ({ page, web }) => {
   await standIn(page, "granted", true);

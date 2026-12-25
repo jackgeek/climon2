@@ -25,6 +25,7 @@ function browser(rest: Partial<Browser> = {}): Browser {
     views: 0,
     since: null,
     notifications: false,
+    notifications_ended: false,
     hide_names: false,
     ...rest,
   };

@@ -23,7 +23,10 @@ and a notification goes only to a browser that is paired at that moment
 subscription is taken, and a notification sent, only at a known push host
 or at one the user listed
 ([#1420](https://github.com/jackgeek/climon2/issues/1420)). Removing the
-subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
+subscription of a pairing that ended is not. How many notifications one
+browser receives is limited, and what is tried again
+([#1422](https://github.com/jackgeek/climon2/issues/1422)). The notification
+of a new pairing is not built yet. Of [THR-12](#thr-12), the list
 on the serving machine, `c2 web list`, and the list that a web view is told
 are implemented
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), and the page
@@ -515,6 +518,11 @@ and recorded in
 - **Stated limit:** whoever holds a paired browser can use a tap to switch
   to another session. That grants nothing new, because the same browser can
   choose any session from the list.
+- A push service that says that a subscription is gone ends it: the web
+  monitor deletes it, and the browser makes another when it is next open, if
+  its user still allows notifications. **Stated limit:** so a push service can
+  end the notifications of its own browsers until then. It can also deliver
+  nothing at all, and the web monitor cannot tell.
 - When it starts, the web monitor states how many browsers have notifications
   on, which companies it will contact, and each host the user has listed.
 - A notification that the web monitor never sent can show any text and open

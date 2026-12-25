@@ -8,7 +8,7 @@ use crate::{
     pairing::AWAY_MOST,
     parts,
     passkeys::{self, challenge::GOOD_FOR},
-    push::{HOLD_SECONDS, SENT_WITHIN},
+    push::{AGAIN, AT_ONCE, HOLD_SECONDS, MOST, SENT_WITHIN, WAITING_MOST},
     serve::ANSWER_WITHIN,
     socket,
     views::{CLOSE_WITHIN, GRACE, PASTE_MOST, UNACKNOWLEDGED_BYTES_MOST},
@@ -23,6 +23,10 @@ pub(crate) fn fixed() -> Value {
         "message_bytes_most": socket::MESSAGE_MOST,
         "notification_hold_seconds_most": HOLD_SECONDS,
         "notification_send_ms_most": millis(SENT_WITHIN),
+        "notification_retries_ms": AGAIN.map(millis),
+        "notifications_a_minute_most": MOST,
+        "notifications_at_once_most": AT_ONCE,
+        "notifications_waiting_most": WAITING_MOST,
         "paired_browsers_most": browsers::MOST,
         "pairing_away_ms_most": millis(AWAY_MOST),
         "passkey_challenge_ms_most": millis(GOOD_FOR),
@@ -44,7 +48,7 @@ fn millis(limit: Duration) -> u64 {
 mod tests {
     use super::*;
 
-    /// M2, M37: the limits, each with the value the resolutions give it.
+    /// M2, M33, M36, M37: the limits, each with the value the resolutions give it.
     #[test]
     fn wlim_08_the_limits_the_release_fixes_are_named_with_their_values() {
         let expected = json!({
@@ -52,6 +56,10 @@ mod tests {
             "message_bytes_most": 65_536,
             "notification_hold_seconds_most": 3_600,
             "notification_send_ms_most": 10_000,
+            "notification_retries_ms": [5_000, 30_000],
+            "notifications_a_minute_most": 5,
+            "notifications_at_once_most": 4,
+            "notifications_waiting_most": 7,
             "paired_browsers_most": 32,
             "pairing_away_ms_most": 300_000,
             "passkey_challenge_ms_most": 120_000,

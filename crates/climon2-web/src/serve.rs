@@ -393,11 +393,14 @@ fn told_status(hall: &mut Hall<'_>, now: Now) {
 
 /// The end of a turn at `now`: makes the list of paired browsers and
 /// passkeys for the web views, and answers each command that asked for it.
+/// Each subscription that a push service said is gone is deleted first, so
+/// that its browser is told.
 fn listed(hall: &mut Hall<'_>, now: Now) {
+    hall.notifications.settles();
     let asked = hall.control.asks(Asked::List);
     let notifications = &*hall.notifications;
-    let hides = |paired: &Paired| notifications.hides(&paired.browser);
-    if let Some(list) = (hall.listing).turn(&hall.views.viewing(), asked, now.wall, &hides) {
+    let stands = |paired: &Paired| notifications.stands(&paired.browser);
+    if let Some(list) = (hall.listing).turn(&hall.views.viewing(), asked, now.wall, &stands) {
         hall.control.answer(Asked::List, &list);
     }
 }
@@ -2104,6 +2107,7 @@ pub(crate) mod tests {
             message["type"] = "browsers".into();
             for row in message["browsers"].as_array_mut().unwrap() {
                 row["notifications"] = false.into();
+                row["notifications_ended"] = false.into();
                 row["hide_names"] = false.into();
             }
             let message = framed_by_the_monitor(&message.to_string());
@@ -2196,6 +2200,32 @@ pub(crate) mod tests {
             assert_eq!(told(&mut hall), [(true, true)]);
             assert_eq!(hall.notifications.turn_off(browser), Ok(()));
             assert_eq!(told(&mut hall), [(false, false)]);
+        }
+
+        /// WPUSH-06 (N32): a subscription that the push service says is gone
+        /// is deleted by the next turn.
+        #[test]
+        fn wpush_06_a_turn_deletes_a_subscription_that_is_gone() {
+            use crate::push::{
+                Stands,
+                tests::{Kept, SUBSCRIPTION, offered_by},
+            };
+            use crate::signin::tests::{HERE, paired_at};
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let phone = paired_at(HERE, "Phone").browser;
+            let web = place.folder().join("kept");
+            climon2_platform::private::private_directory(&web).unwrap();
+            crate::browsers::add(&web, &phone, Duration::from_secs(5)).unwrap();
+            place.notifications = offered_by(&web, &Kept::answering(Some(410)));
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let [endpoint, key, secret] = SUBSCRIPTION;
+            let on = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            assert_eq!(on, Some(Ok(())));
+            give_up::wait_for("the end of the subscription", || {
+                turn_of(&mut hall);
+                (hall.notifications.stands(&phone) == Stands::Ended).then_some(())
+            });
         }
 
         /// The one frame in which the web monitor sends the text `text`.

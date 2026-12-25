@@ -81,15 +81,31 @@ fn subscribe(package: &Package, subscribed: &[(&Value, &Subscription, bool)]) {
 /// `c2 web` in the package's home again, at the port its `config.toml`
 /// already names, on a clock that stands still, told where `service`
 /// listens.
-fn started_again(package: &Package, service: &PushService) -> WebMonitor {
+fn started_again(package: &Package, service: &PushService) -> (WebMonitor, WebClock) {
     let clock = WebClock::stopped(package.isolation.home().join("web-clock-again"));
     let mut command = c2(package, &["web"]);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
     for (variable, value) in service.variables() {
         command.env(variable, value);
     }
-    WebMonitor::start(&package.isolation, &command)
-        .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"))
+    let web = WebMonitor::start(&package.isolation, &command)
+        .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
+    (web, clock)
+}
+
+/// `received`, in which two browsers are told of each event before the next,
+/// as one pair for each event: what `first` opens, and what the other does.
+/// The two are sent to at the same time, so either may have come first.
+fn in_pairs<'a>(received: &'a [Received], first: &Subscription) -> Vec<[&'a Received; 2]> {
+    let pairs = received.chunks(2).map(|pair| {
+        let [one, other] = [&pair[0], &pair[1]];
+        if first.open(&one.body).is_ok() {
+            [one, other]
+        } else {
+            [other, one]
+        }
+    });
+    pairs.collect()
 }
 
 /// What `to` reads in `request`: the notification, after the checks that
@@ -197,11 +213,12 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
         &[(&browsers[0], &phone, false), (&browsers[1], &tablet, true)],
     );
     let service = PushService::start();
-    let web = started_again(&hub, &service);
+    let (mut web, clock) = started_again(&hub, &service);
     assert!(service.received().is_empty());
     assert!(!web_folder(&hub).join("notification.key").exists());
 
-    // Each event is awaited before the next, so their order is known.
+    // Each event is awaited before the next, so their order is known. The
+    // last is told a minute later: a browser is told of five in a minute.
     let events = [
         (&hub, "named", "blocked"),
         (&hub, "named", "succeed"),
@@ -211,6 +228,9 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
         (&relay.package, "remote", "succeed"),
     ];
     for (count, (package, file, what)) in events.into_iter().enumerate() {
+        if count == 5 {
+            web.move_clock(&clock, 60_000);
+        }
         steer(package, file, what);
         let _ = service.awaited(2 * (count + 1));
     }
@@ -250,9 +270,9 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
         ),
     ];
     let mut tags = Vec::new();
-    for (pair, (title, status, fixed)) in received.chunks(2).zip(expected) {
-        // The two browsers are told in the order they subscribed.
-        let (named, hidden) = (read(&pair[0], &phone), read(&pair[1], &tablet));
+    let pairs = in_pairs(&received, &phone);
+    for (pair, (title, status, fixed)) in pairs.iter().zip(expected) {
+        let (named, hidden) = (read(pair[0], &phone), read(pair[1], &tablet));
         let members = |payload: &Value| {
             let notification = payload["notification"].as_object().unwrap();
             assert_eq!(payload.as_object().unwrap().len(), 2);
@@ -316,7 +336,7 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
             headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
             (request.method.clone(), request.path.clone(), headers)
         };
-        let theirs: Vec<_> = received.iter().skip(of_one_browser).step_by(2).collect();
+        let theirs: Vec<_> = pairs.iter().map(|pair| pair[of_one_browser]).collect();
         assert!(
             theirs
                 .iter()
@@ -578,8 +598,8 @@ fn sends(web: &WebMonitor, count: usize) -> Vec<String> {
 /// WLOG-07 (D11): two browsers turn notifications on, a session needs
 /// attention and ends, the push service refuses a notification, and then
 /// cannot be reached. Each send is one record with the browser's ID, the
-/// push host, the kind, the session reference and the result, and holds
-/// nothing else of the subscription or the session. A notification that
+/// push host, the kind, the session reference, the result and how long until
+/// it is tried again, if it is, and holds nothing else of the subscription or the session. A notification that
 /// is withheld, because its browser is no longer in the file of paired
 /// browsers, is recorded at the most detailed level alone.
 ///
@@ -615,7 +635,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     // two tests, attention to both, then an outcome that is refused.
     steer(&hub, "one", "blocked");
     let _ = service.awaited(4);
-    service.answer_with(410);
+    service.answer_with(403);
     steer(&hub, "one", "fail");
     let _ = service.awaited(6);
     let records = sends(&web, 6);
@@ -630,19 +650,21 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     let attention = format!("kind=\"attention\" session=\"{one}\" result=\"accepted\"");
     let refused = format!("kind=\"outcome\" session=\"{one}\" result=\"refused\"");
     let tested = "kind=\"test\" result=\"accepted\"";
-    let expected = [
-        record("INFO", "notification sent", &phone, tested),
-        record("INFO", "notification sent", &tablet, tested),
-        record("INFO", "notification sent", &phone, &attention),
-        record("INFO", "notification sent", &tablet, &attention),
-        record("WARN", "notification not sent", &phone, &refused),
-        record("WARN", "notification not sent", &tablet, &refused),
-    ];
-    for (record, (level, text)) in records.iter().zip(&expected) {
-        assert!(
-            record.contains(level) && record.ends_with(text),
-            "{text}\n{record}"
-        );
+    // The two browsers are sent to at the same time, each in this order.
+    for browser in [&phone, &tablet] {
+        let expected = [
+            record("INFO", "notification sent", browser, tested),
+            record("INFO", "notification sent", browser, &attention),
+            record("WARN", "notification not sent", browser, &refused),
+        ];
+        let id = browser.browser_id();
+        let its = records.iter().filter(|record| record.contains(&id));
+        for (record, (level, text)) in its.zip(&expected) {
+            assert!(
+                record.contains(level) && record.ends_with(text),
+                "{text}\n{record}"
+            );
+        }
     }
 
     // The tablet is no longer among the paired browsers: it is sent
@@ -702,7 +724,8 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     // The session still needs attention, which this web monitor tells
     // of when it first sees it.
     let records = sends(&web, 1);
-    let unreachable = format!("kind=\"attention\" session=\"{two}\" result=\"unreachable\"");
+    let unreachable =
+        format!("kind=\"attention\" session=\"{two}\" result=\"unreachable\" again_ms=5000");
     let (level, text) = record("WARN", "notification not sent", &phone, &unreachable);
     assert!(
         records[0].contains(&level) && records[0].ends_with(&text),
@@ -770,7 +793,7 @@ fn a_notification_opens_the_address_its_browser_was_paired_at() {
         ],
     );
     let service = PushService::start();
-    let web = started_again(&package, &service);
+    let (web, _clock) = started_again(&package, &service);
     steer(&package, "job", "blocked");
     let received = service.awaited(2);
     assert_eq!(received.len(), 2);
@@ -780,9 +803,10 @@ fn a_notification_opens_the_address_its_browser_was_paired_at() {
         let navigate = notification["navigate"].as_str().expect("an address");
         (navigate.to_owned(), tag)
     };
-    let (to_public, tag) = navigate(&received[0], &public_one);
+    let [of_public, of_local] = in_pairs(&received, &public_one)[0];
+    let (to_public, tag) = navigate(of_public, &public_one);
     assert_eq!(to_public, format!("{public}/#notification={tag}"));
-    let (to_local, tag) = navigate(&received[1], &local_one);
+    let (to_local, tag) = navigate(of_local, &local_one);
     assert_eq!(to_local, format!("{local}/#notification={tag}"));
     web.stop(Signal::SIGTERM);
 }
@@ -1029,7 +1053,7 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     // needs attention, which a web monitor tells of when it first sees it.
     let config_file = hub.isolation.climon2_home().join("config.toml");
     fs::write(&config_file, config(port, LISTED)).unwrap();
-    let web = started_again(&hub, &service);
+    let (web, _clock) = started_again(&hub, &service);
     let withheld = format!(
         "notification withheld browser=\"{browser}\" host=\"listed.example.org\" \
          kind=\"attention\""
@@ -1084,7 +1108,7 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     // The host is listed again: the same subscription works as before.
     // The session still needs attention, and its notification is sent.
     fs::write(&config_file, config(port, both)).unwrap();
-    let web = started_again(&hub, &service);
+    let (web, _clock) = started_again(&hub, &service);
     let received = service.awaited(taken.len() + 2);
     assert_eq!(received.len(), taken.len() + 2, "one notification");
     let last = &received[taken.len() + 1];

@@ -182,6 +182,11 @@ export type Browser = {
   since: number | null;
   /** Whether its notifications are on. */
   notifications: boolean;
+  /**
+   * Whether they were on and its push service ended the browser's
+   * subscription: the browser is to make another. Then they are off.
+   */
+  notifications_ended: boolean;
   /** Whether they say fixed words in place of a session's name. Only while they are on. */
   hide_names: boolean;
 };

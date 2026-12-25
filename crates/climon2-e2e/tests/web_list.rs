@@ -139,6 +139,7 @@ fn entry(browser: &Browser, [name, address]: [&str; 2], file: &Value, live: (u64
 /// socket's list does not say it (#1423).
 fn in_view(mut entry: Value) -> Value {
     entry["notifications"] = json!(false);
+    entry["notifications_ended"] = json!(false);
     entry["hide_names"] = json!(false);
     entry
 }
@@ -546,6 +547,7 @@ fn wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast() {
             "last_used",
             "name",
             "notifications",
+            "notifications_ended",
             "paired",
             "since",
             "views"

@@ -7,6 +7,10 @@
 //! subscription counts only while its browser is paired at that address:
 //! who is paired is asked each time one is to be used ([`Subscription::of`]).
 //!
+//! The file also holds the browsers whose subscription a push service said is
+//! gone ([`Ended`]; resolution #927, item 32): not the subscription, which is
+//! deleted, but that the browser had one and is to make another.
+//!
 //! A file that is missing means that no browser subscribed. One that is
 //! not a whole, valid file is damage: an error, never read as empty and
 //! never repaired.
@@ -44,6 +48,11 @@ impl Subscription {
         (&self.browser, self.address.as_str()) == (browser, address)
     }
 
+    /// Whether it is `other`, and not one that the same browser made since.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.whose() == other.whose() && self.endpoint == other.endpoint
+    }
+
     /// The browser it is of.
     pub(crate) fn whose(&self) -> Whose {
         Whose::of(self.browser, &self.address)
@@ -70,6 +79,44 @@ impl Subscription {
     }
 }
 
+/// A browser whose subscription ended at its push service. It is told so,
+/// and makes another when it is next open.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Ended {
+    pub(crate) whose: Whose,
+    /// Whether its notifications hid session names, as the next ones will.
+    pub(crate) hide_names: bool,
+}
+
+impl Ended {
+    /// That `subscription` ended.
+    pub(crate) fn of(subscription: &Subscription) -> Self {
+        Self {
+            whose: subscription.whose(),
+            hide_names: subscription.hide_names,
+        }
+    }
+
+    /// It as the file holds it.
+    fn written(&self) -> Value {
+        let (browser, address) = self.whose.texts();
+        json!({ "browser": browser, "address": address, "hide_names": self.hide_names })
+    }
+
+    fn read(entry: &Value) -> Option<Self> {
+        let (browser, address) = browser(entry)?;
+        Some(Self {
+            whose: Whose::of(browser, &address),
+            hide_names: hidden(entry)?,
+        })
+    }
+}
+
+/// Whether `entry` hides session names.
+fn hidden(entry: &Value) -> Option<bool> {
+    entry.get("hide_names").and_then(Value::as_bool)
+}
+
 /// The subscription `entry` holds.
 fn subscription(entry: &Value) -> Option<Subscription> {
     let (browser, address) = browser(entry)?;
@@ -79,7 +126,7 @@ fn subscription(entry: &Value) -> Option<Subscription> {
         address,
         endpoint,
         to,
-        hide_names: entry.get("hide_names").and_then(Value::as_bool)?,
+        hide_names: hidden(entry)?,
     })
 }
 
@@ -97,13 +144,60 @@ fn sent(entry: &Value) -> Option<(Endpoint, Receiver)> {
     Some((Endpoint::read(endpoint)?, Receiver::read(key, secret)?))
 }
 
-/// The subscriptions that the file's `bytes` hold.
-fn parsed(bytes: &[u8]) -> Option<Vec<Subscription>> {
+/// What the file holds: every subscription, and the browsers whose
+/// subscription ended.
+#[derive(Clone, Default)]
+pub(crate) struct Kept {
+    pub(crate) held: Vec<Subscription>,
+    pub(crate) ended: Vec<Ended>,
+}
+
+impl Kept {
+    /// Whether the subscription of `whose` ended at its push service.
+    pub(crate) fn has_ended(&self, whose: &Whose) -> bool {
+        self.ended.iter().any(|ended| ended.whose == *whose)
+    }
+
+    /// Takes out that the subscription of `whose` ended, if it did: whether
+    /// its notifications hid session names.
+    pub(crate) fn takes_ended(&mut self, whose: &Whose) -> Option<bool> {
+        let place = self.ended.iter().position(|ended| ended.whose == *whose)?;
+        Some(self.ended.remove(place).hide_names)
+    }
+
+    /// `gone` ended at its push service: only that is kept of it. Whether it
+    /// was still held.
+    pub(crate) fn ends(&mut self, gone: &Subscription) -> bool {
+        let Some(place) = self.held.iter().position(|held| held.is_same(gone)) else {
+            return false;
+        };
+        let ended = Ended::of(&self.held.remove(place));
+        self.ended.push(ended);
+        true
+    }
+
+    /// Keeps nothing of `whose`. Whether anything was kept.
+    pub(crate) fn forgets(&mut self, whose: &Whose) -> bool {
+        let held = self.held.len();
+        self.held.retain(|held| held.whose() != *whose);
+        self.takes_ended(whose).is_some() || self.held.len() < held
+    }
+}
+
+/// What each entry of the list `entries` holds, by `read`.
+fn each<T>(entries: &Value, read: fn(&Value) -> Option<T>) -> Option<Vec<T>> {
+    entries.as_array()?.iter().map(read).collect()
+}
+
+/// What the file's `bytes` hold.
+fn parsed(bytes: &[u8]) -> Option<Kept> {
     let file = json::object(bytes)?;
     let known = json::number(&file, "version") == Some(VERSION);
-    let entries = file.get("subscriptions")?.as_array()?;
-    let subscriptions: Option<Vec<_>> = entries.iter().map(subscription).collect();
-    subscriptions.filter(|_| known)
+    let kept = Kept {
+        held: each(file.get("subscriptions")?, subscription)?,
+        ended: each(file.get("ended").unwrap_or(&json!([])), Ended::read)?,
+    };
+    known.then_some(kept)
 }
 
 /// The damage that a file which is not a whole, valid one is.
@@ -113,19 +207,24 @@ fn damaged() -> io::Error {
 }
 
 /// Every subscription of the home whose key files `store` keeps, in the
-/// file's order, whether or not its browser is still paired.
-pub(crate) fn read(store: &KeyStore) -> io::Result<Vec<Subscription>> {
+/// file's order, whether or not its browser is still paired, and the browsers
+/// whose subscription ended.
+pub(crate) fn read(store: &KeyStore) -> io::Result<Kept> {
     let Some(bytes) = store.load(FILE)? else {
-        return Ok(Vec::new());
+        return Ok(Kept::default());
     };
     parsed(&bytes).ok_or_else(damaged)
 }
 
-/// Makes `subscriptions` the subscriptions of the home whose key files
-/// `store` keeps: the file is replaced whole, owner-only.
-pub(crate) fn write(store: &KeyStore, subscriptions: &[Subscription]) -> io::Result<()> {
-    let entries: Vec<Value> = subscriptions.iter().map(Subscription::written).collect();
-    let file = json!({ "version": VERSION, "subscriptions": entries });
+/// Makes `kept` what the home whose key files `store` keeps has: the file is
+/// replaced whole, owner-only.
+pub(crate) fn write(store: &KeyStore, kept: &Kept) -> io::Result<()> {
+    let held: Vec<Value> = kept.held.iter().map(Subscription::written).collect();
+    let ended: Vec<Value> = kept.ended.iter().map(Ended::written).collect();
+    let mut file = json!({ "version": VERSION, "subscriptions": held });
+    if !ended.is_empty() {
+        file["ended"] = ended.into();
+    }
     store.store(FILE, file.to_string().as_bytes())
 }
 
@@ -167,6 +266,14 @@ pub(crate) mod tests {
         })
     }
 
+    /// The subscriptions that `entries` are.
+    pub(in crate::push) fn listed(entries: &[Value]) -> Vec<Subscription> {
+        entries
+            .iter()
+            .map(|entry| subscription(entry).unwrap())
+            .collect()
+    }
+
     /// The subscription of [`paired`]'s browser at `address`, which is
     /// sent to `endpoint`.
     pub(crate) fn subscription_at(address: &str, endpoint: &str) -> Subscription {
@@ -184,7 +291,7 @@ pub(crate) mod tests {
     #[test]
     fn a_home_with_no_file_has_no_subscription() {
         let (_folder, store) = store();
-        assert!(read(&store).unwrap().is_empty());
+        assert!(read(&store).unwrap().held.is_empty());
     }
 
     #[test]
@@ -194,7 +301,7 @@ pub(crate) mod tests {
         hidden["hide_names"] = json!(true);
         hidden["endpoint"] = json!("https://push.example.net/push/two");
         store.store(FILE, &file(&[entry(HERE), hidden])).unwrap();
-        let read = read(&store).unwrap();
+        let read = read(&store).unwrap().held;
         assert_eq!(read.len(), 2);
         assert!(read[0].browser == PublicKey::nobody());
         assert_eq!(read[0].address, HERE);
@@ -213,7 +320,7 @@ pub(crate) mod tests {
         store
             .store(FILE, &file(&[entry(HERE), entry("http://localhost:1")]))
             .unwrap();
-        let read = read(&store).unwrap();
+        let read = read(&store).unwrap().held;
         assert_eq!(read.len(), 2, "kept, whoever is paired");
         assert!(!read[0].of(&[]));
         assert!(read[0].of(&[paired("http://localhost:1"), paired(HERE)]));
@@ -244,12 +351,16 @@ pub(crate) mod tests {
         let written = std::fs::read(store.directory().join(FILE)).unwrap();
         let written: Value = serde_json::from_slice(&written).unwrap();
         assert_eq!(written, json!({ "version": 1, "subscriptions": entries }));
-        write(&store, &held[1..]).unwrap();
-        let left = read(&store).unwrap();
+        let one = Kept {
+            held: held.held[1..].to_vec(),
+            ended: Vec::new(),
+        };
+        write(&store, &one).unwrap();
+        let left = read(&store).unwrap().held;
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].address, "https://c2.example.org");
-        write(&store, &[]).unwrap();
-        assert!(read(&store).unwrap().is_empty());
+        write(&store, &Kept::default()).unwrap();
+        assert!(read(&store).unwrap().held.is_empty());
     }
 
     /// Anything that is not a whole, valid file is damage, with every
@@ -277,6 +388,12 @@ pub(crate) mod tests {
                 .into_bytes(),
             json!({ "subscriptions": [] }).to_string().into_bytes(),
             json!({ "version": 1 }).to_string().into_bytes(),
+            json!({ "version": 1, "subscriptions": [], "ended": {} })
+                .to_string()
+                .into_bytes(),
+            json!({ "version": 1, "subscriptions": [], "ended": [{ "address": HERE }] })
+                .to_string()
+                .into_bytes(),
             json!({ "version": 1, "subscriptions": {} })
                 .to_string()
                 .into_bytes(),
@@ -305,6 +422,37 @@ pub(crate) mod tests {
             assert_eq!(std::fs::read(store.directory().join(FILE)).unwrap(), damage);
         }
         store.store(FILE, &file(&[])).unwrap();
-        assert!(read(&store).unwrap().is_empty());
+        assert!(read(&store).unwrap().held.is_empty());
+    }
+
+    /// N32: which browsers had a subscription that ended is written and read
+    /// with their choice of names, by address, and is no longer there once it
+    /// is taken out.
+    #[test]
+    fn a_subscription_that_ended_leaves_its_browser_and_its_choice() {
+        let (_folder, store) = store();
+        let mut hidden = entry("https://c2.example.org");
+        hidden["hide_names"] = json!(true);
+        store.store(FILE, &file(&[entry(HERE), hidden])).unwrap();
+        let mut kept = read(&store).unwrap();
+        let [here, there] = [&kept.held[0], &kept.held[1]].map(Clone::clone);
+        assert!(here.is_same(&here) && !here.is_same(&there));
+        let newer = Subscription {
+            endpoint: Endpoint::read("https://push.example.net/push/two").unwrap(),
+            ..there.clone()
+        };
+        assert!(!newer.is_same(&there));
+        assert!(!kept.ends(&newer), "another of the same browser");
+        assert!(kept.ends(&there));
+        assert!(!kept.ends(&there), "once");
+        assert_eq!(kept.held.len(), 1);
+        write(&store, &kept).unwrap();
+        let mut kept = read(&store).unwrap();
+        assert!(kept.has_ended(&there.whose()) && !kept.has_ended(&here.whose()));
+        assert_eq!(kept.takes_ended(&here.whose()), None);
+        assert_eq!(kept.takes_ended(&there.whose()), Some(true));
+        assert_eq!(kept.takes_ended(&there.whose()), None);
+        assert!(!kept.forgets(&there.whose()));
+        assert!(kept.forgets(&here.whose()) && kept.held.is_empty());
     }
 }

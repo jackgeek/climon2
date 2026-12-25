@@ -294,9 +294,8 @@ impl Seen {
 /// attention.
 fn quiet(state: SessionState) -> Standing {
     match state {
-        SessionState::Acknowledged | SessionState::Running | SessionState::Idle => {
-            Standing::Unremarkable
-        }
+        SessionState::Acknowledged => Standing::Acknowledged,
+        SessionState::Running | SessionState::Idle => Standing::Unremarkable,
         _ => Standing::Unreached,
     }
 }
@@ -843,7 +842,7 @@ pub(crate) mod tests {
             (SessionState::FailedSignal, true, Standing::Failed),
             (SessionState::NeedsAttention, true, Standing::NeedsAttention),
             (SessionState::Running, false, Standing::Unremarkable),
-            (SessionState::Acknowledged, false, Standing::Unremarkable),
+            (SessionState::Acknowledged, false, Standing::Acknowledged),
             (SessionState::Idle, false, Standing::Unremarkable),
             (SessionState::Disconnected, false, Standing::Unreached),
         ] {

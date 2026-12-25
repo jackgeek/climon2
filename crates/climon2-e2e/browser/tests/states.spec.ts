@@ -357,6 +357,7 @@ const BROWSER = {
   views: 1,
   since: 1_890_000_000,
   notifications: false,
+  notifications_ended: false,
   hide_names: false,
 };
 

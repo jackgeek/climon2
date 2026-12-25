@@ -217,15 +217,16 @@ export class View {
   }
 
   /**
-   * The user goes to `session` from a toast: every panel closes, a
+   * The user goes to `session` from a toast, or with null to the sessions
+   * list from the notification that says more occurred: every panel closes, a
    * confirmation unanswered, and the session has the keyboard. Only the
    * dialog of a pairing stays, over the session. One that is not listed any
    * more has the sessions list open in its place.
    */
-  visits(session: string): void {
+  visits(session: string | null): void {
     const { layout } = this;
     const there = this.rows.some((row) => row.session === session);
-    if (there) {
+    if (session !== null && there) {
       this.page.choose(session);
     }
     // With no panel to close, a touch device keeps its keyboard as it is.
