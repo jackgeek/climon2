@@ -4,7 +4,7 @@
 // those of the terminal monitor's hosts (docs/tui/keyboard.md, "Default
 // keys") and of xterm's documents on control sequences.
 import { expect, test } from "bun:test";
-import { character, counts, named, sent } from "../src/keys";
+import { character, counts, named, sent, spoken } from "../src/keys";
 import type { Key } from "../src/typing";
 
 type Held = Partial<Pick<Key, "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "keyCode" | "isComposing">>;
@@ -150,4 +150,27 @@ test("a key that is sent on has the bytes that a terminal gives it", () => {
   for (const [key, name, given] of all) {
     expect([name, sent({ key }, name)]).toEqual([name, given]);
   }
+});
+
+test("a key that has no name of the library's is called by its modifiers and the browser's name", () => {
+  const names = [
+    // These have one.
+    press("Tab", { shiftKey: true }),
+    ctrl("s"),
+    // And these none.
+    press("F5"),
+    press("Escape"),
+    press("Home", { ctrlKey: true, shiftKey: true }),
+    press("ArrowUp", { shiftKey: true }),
+    ctrl("t", { altKey: true }),
+    ctrl(";"),
+    press(" "),
+    press(" ", { altKey: true }),
+    ctrl("Enter"),
+  ];
+  expect(names.map((key) => spoken(key, false))).toEqual([
+    ...["Shift+Tab", "Ctrl+S", "F5", "Escape", "Ctrl+Shift+Home", "Shift+Up"],
+    ...["Ctrl+Alt+T", "Ctrl+;", "Space", "Alt+Space", "Ctrl+Enter"],
+  ]);
+  expect([spoken(alt("å"), true), spoken(alt("t"), true)]).toEqual(["å", "Alt+T"]);
 });

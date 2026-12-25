@@ -60,6 +60,7 @@ import { NotificationsPanel } from "./notifications-panel";
 import { MORE } from "./notified";
 import { PasskeysPanel } from "./passkeys-panel";
 import { Pasting } from "./pasting";
+import type { Change } from "./rebinding";
 import { Reports, reported, room, tooSmall } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
@@ -414,6 +415,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       (link as Link).requests.make("session_delete", { session, offer }),
     annotate: (session: string, field: Typed, value: string | null) =>
       (link as Link).requests.make("annotations_set", { session, [field]: value }),
+    rebinds: ([type, fields]: Change) => (link as Link).requests.make(type, fields),
     unpair() {
       told.pairing = false;
       if (!thrown()) {

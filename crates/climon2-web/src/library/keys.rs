@@ -7,18 +7,25 @@
 //!   bindings file over them. The file is read once, when the web monitor
 //!   starts, and never refuses a start: what is wrong in it is ignored and
 //!   said once.
+//! - A web view changes them, and every web view is told the change at
+//!   once. The library checks each key and saves the change.
 //! - What can run is judged for each web view and the session that it
 //!   selected. What else decides it, such as an open panel, is the page's
 //!   to know.
 //! - Two commands of the library's never run in a web view. They are told
 //!   as unavailable, with why, whatever is selected.
 use super::{library, saved};
+use crate::{
+    asked::{Answer, Code, Refusal},
+    records,
+};
 use climon2_core::{config::web::WebConfig, layout::HomeLayout};
 use climon2_monitor::command::{
-    Bindings, Command, ConsumerCommand, Context, Keymap, Mark, Scope, Unavailable, marks,
+    Bindings, Command, ConsumerCommand, Context, Key, Mark, Scope, Unavailable, marks,
 };
 use climon2_platform::patience::Patience;
 use serde_json::{Value, json};
+use std::io;
 
 /// The most cells of what is said of the file: it may quote an entry.
 const NOTICE_MOST: usize = 300;
@@ -35,11 +42,14 @@ const NEVER: [(Command, &str); 2] = [
     ),
 ];
 
-/// The keys of every command, as web views are told them.
+/// The keys of every command, as web views are told them and change them.
 #[derive(Debug)]
 pub(crate) struct Keys {
-    message: String,
+    bindings: Bindings,
+    take_control: Key,
+    /// What is wrong in the file, while that is so.
     problem: Option<String>,
+    message: String,
 }
 
 impl Keys {
@@ -52,18 +62,14 @@ impl Keys {
         let (bindings, problem) = Bindings::load(opened, monitor.escape_prefix(), take);
         let problem =
             problem.map(|problem: String| library::truncate(&problem, NOTICE_MOST).into_owned());
-        let keymap = bindings.keymap();
-        let message = json!({
-            "type": "bindings",
-            "prefix": keymap.prefix().to_string(),
-            "take_control": take.key().to_string(),
-            "commands": Command::all().map(|command| keys(command, keymap)).collect::<Value>(),
-            "notice": problem,
-        });
-        Self {
-            message: message.to_string(),
+        let mut keys = Self {
+            bindings,
+            take_control: take.key(),
             problem,
-        }
+            message: String::new(),
+        };
+        keys.message = keys.written();
+        keys
     }
 
     /// The `bindings` message.
@@ -71,14 +77,105 @@ impl Keys {
         &self.message
     }
 
-    /// The first problem of the saved key bindings file, if it had one.
+    /// The first problem of the saved key bindings file, if it had one that
+    /// no change has mended.
     pub(crate) fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
     }
+
+    /// Gives the command `id` the key named `key`. One that another command
+    /// has is refused with that command's ID, unless it is to `replace` it
+    /// there. None for an ID that no command has.
+    pub(crate) fn binds(&mut self, id: &str, key: &str, replace: bool) -> Option<Answer> {
+        let command = Command::by_id(id)?;
+        let checked = self.bindings.check_named(command, key);
+        Some(checked.map_err(invalid).and_then(
+            |capture| match capture.taken.filter(|_| !replace) {
+                Some(taken) => Err(refused(Code::Conflict, taken.from.id())),
+                None => self.changes(|bindings| bindings.bind(command, capture.key)),
+            },
+        ))
+    }
+
+    /// Takes the key named `key` from the command `id`. One that it does not
+    /// have is as the request wants. None for an ID that no command has.
+    pub(crate) fn removes(&mut self, id: &str, key: &str) -> Option<Answer> {
+        let command = Command::by_id(id)?;
+        if let Some(refusal) = Bindings::unchangeable(command) {
+            return Some(Err(invalid(refusal)));
+        }
+        Some(Key::named(key).map_or(Ok(()), |key| {
+            self.changes(|bindings| bindings.unbind(command, key))
+        }))
+    }
+
+    /// Gives the command `id` its default keys again, or every command with
+    /// none. None for an ID that no command has.
+    pub(crate) fn resets(&mut self, id: Option<&str>) -> Option<Answer> {
+        let Some(id) = id else {
+            return Some(self.changes(Bindings::reset_all));
+        };
+        let command = Command::by_id(id)?;
+        Some(self.changes(|bindings| bindings.reset(command)))
+    }
+
+    /// Has the library make `change`, which holds for every web view whether
+    /// or not it can be saved.
+    fn changes(&mut self, change: impl FnOnce(&mut Bindings) -> io::Result<()>) -> Answer {
+        let ignored = self.bindings.ignored().len();
+        let before = self.commands();
+        let saved = change(&mut self.bindings);
+        let left = self.bindings.ignored().len();
+        // With no entry ignored the file as a whole could not be used, and
+        // the first change that is saved writes a new one.
+        let afresh = left == 0 && saved.is_ok() && self.commands() != before;
+        if left != ignored || afresh {
+            self.problem = None;
+        }
+        self.message = self.written();
+        saved.map_err(|error| {
+            records::key_bindings_not_saved(&error);
+            refused(Code::NotSaved, &error.to_string())
+        })
+    }
+
+    /// The `bindings` message as it is now.
+    fn written(&self) -> String {
+        json!({
+            "type": "bindings",
+            "prefix": self.bindings.keymap().prefix().to_string(),
+            "take_control": self.take_control.to_string(),
+            "commands": self.commands(),
+            "notice": self.problem,
+        })
+        .to_string()
+    }
+
+    /// Every command, in the order of the library's table.
+    fn commands(&self) -> Value {
+        let commands = Command::all();
+        commands
+            .map(|command| told(command, &self.bindings))
+            .collect()
+    }
 }
 
-/// `command` with its name, the session it acts on and its keys in `keymap`.
-fn keys(command: Command, keymap: &Keymap) -> Value {
+/// The refusal of a key, with the library's reason.
+fn invalid(refusal: climon2_monitor::command::Refusal) -> Refusal {
+    refused(Code::Invalid, &refusal.to_string())
+}
+
+fn refused(code: Code, text: &str) -> Refusal {
+    Refusal {
+        code,
+        text: Some(text.to_owned()),
+    }
+}
+
+/// `command` with its name, the session it acts on and its keys in
+/// `bindings`.
+fn told(command: Command, bindings: &Bindings) -> Value {
+    let keymap = bindings.keymap();
     let keys = keymap.keys(command).iter().map(|(key, source)| {
         // A browser tells the keys apart that only some terminals do.
         let marks = marks(*key).into_iter().filter(|mark| *mark != Mark::Kitty);
@@ -88,8 +185,11 @@ fn keys(command: Command, keymap: &Keymap) -> Value {
     json!({
         "id": command.id(),
         "name": command.name(),
+        "group": command.group().name(),
         "session": about(command),
         "scope": within(command.scope()),
+        "source": keymap.source(command).name(),
+        "ignored": bindings.ignored().contains(&command),
         "keys": keys.collect::<Value>(),
     })
 }
@@ -190,10 +290,11 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(ids, Command::all().map(Command::id).collect::<Vec<_>>());
         let mac = "May not work on macOS unless Option sends Alt";
-        for (id, name, session, scope, keys) in [
+        for (id, name, group, session, scope, keys) in [
             (
                 "sessions.focus",
                 "Open sessions drawer",
+                "Sessions",
                 None,
                 "everywhere",
                 vec![key("Ctrl+S", "default", &[])],
@@ -201,6 +302,7 @@ pub(crate) mod tests {
             (
                 "sessions.next",
                 "Next session",
+                "Sessions",
                 None,
                 "everywhere",
                 vec![key("Alt+Down", "default", &[]), key("Down", "default", &[])],
@@ -208,6 +310,7 @@ pub(crate) mod tests {
             (
                 "sessions.collapse",
                 "Toggle collapsed sessions drawer",
+                "Sessions",
                 None,
                 "everywhere",
                 vec![],
@@ -215,6 +318,7 @@ pub(crate) mod tests {
             (
                 "focus.next",
                 "Focus next area",
+                "Screen",
                 None,
                 "everywhere",
                 vec![key("Tab", "fixed", &[])],
@@ -222,6 +326,7 @@ pub(crate) mod tests {
             (
                 "session.send_key",
                 "Send next key to session",
+                "Session",
                 Some("selected"),
                 "everywhere",
                 vec![],
@@ -229,6 +334,7 @@ pub(crate) mod tests {
             (
                 "session.take_control",
                 "Take control",
+                "Session",
                 Some("target"),
                 "placeholder",
                 vec![key("T", "default", &[])],
@@ -236,6 +342,7 @@ pub(crate) mod tests {
             (
                 "session.revert_field",
                 "Revert field",
+                "Session",
                 Some("target"),
                 "annotations_editor",
                 vec![key("Ctrl+R", "default", &[])],
@@ -243,13 +350,20 @@ pub(crate) mod tests {
             (
                 "links.pair",
                 "Pair relay",
+                "Links dialog",
                 None,
                 "links_dialog",
                 vec![key("P", "default", &[])],
             ),
         ] {
+            let source = if id == "focus.next" {
+                "fixed"
+            } else {
+                "default"
+            };
             let expected = json!({
-                "id": id, "name": name, "session": session, "scope": scope, "keys": keys,
+                "id": id, "name": name, "group": group, "session": session, "scope": scope,
+                "source": source, "ignored": false, "keys": keys,
             });
             assert_eq!(command(&message, id), &expected);
         }
@@ -318,6 +432,132 @@ pub(crate) mod tests {
         );
         let (_, problem) = read("", Some(&long));
         assert_eq!(problem.unwrap().chars().count(), NOTICE_MOST);
+    }
+
+    /// The keys of a home whose saved key bindings file holds `file`, and
+    /// the home.
+    fn kept(file: Option<&str>) -> (Keys, HomeLayout, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let home = HomeLayout::at(folder.path()).unwrap();
+        if let Some(file) = file {
+            fs::write(home.keybindings(), file).unwrap();
+        }
+        (keys_in(folder.path()), home, folder)
+    }
+
+    fn message(keys: &Keys) -> Value {
+        serde_json::from_str(keys.message()).unwrap()
+    }
+
+    const DONE: Option<Answer> = Some(Ok(()));
+
+    /// WKEY-04: an ignored entry is marked at its command, whose keys are the
+    /// defaults, until that command is changed. What is said of the file is
+    /// said until then, and no longer.
+    #[test]
+    fn wkey_04_an_ignored_entry_is_marked_until_it_is_replaced() {
+        let damaged = "version = 1\n[bindings]\nexit = \"Ctrl+\"\npalette = \"Ctrl+Y\"\n";
+        let (mut keys, home, _folder) = kept(Some(damaged));
+        let marked = |keys: &Keys| -> Vec<String> {
+            let message = message(keys);
+            let commands = message["commands"].as_array().unwrap().iter();
+            let ignored = commands.filter(|command| command["ignored"] == true);
+            ignored
+                .map(|command| command["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(marked(&keys), ["exit"]);
+        assert_eq!(command(&message(&keys), "exit")["source"], "default");
+        assert_eq!(command(&message(&keys), "palette")["source"], "saved");
+        // A change of another command mends nothing of it.
+        assert_eq!(keys.binds("palette", "Ctrl+A", false), DONE);
+        assert_eq!(marked(&keys), ["exit"]);
+        assert!(keys.problem().is_some());
+        assert_eq!(keys.resets(Some("exit")), DONE);
+        assert_eq!(marked(&keys), [""; 0]);
+        assert_eq!(keys.problem(), None);
+        assert_eq!(message(&keys)["notice"], Value::Null);
+        assert!(
+            !fs::read_to_string(home.keybindings())
+                .unwrap()
+                .contains("exit")
+        );
+    }
+
+    /// WKEY-04: a file that is none is said until a change writes a new one,
+    /// and a change that changes nothing writes none.
+    #[test]
+    fn wkey_04_a_file_that_is_none_is_said_until_a_change_writes_one() {
+        let (mut keys, home, _folder) = kept(Some("="));
+        assert_eq!(keys.resets(None), DONE);
+        assert_eq!(keys.removes("exit", "Q"), DONE);
+        assert!(keys.problem().is_some());
+        assert_eq!(keys.binds("exit", "Q", false), DONE);
+        assert_eq!(keys.problem(), None);
+        assert!(
+            fs::read_to_string(home.keybindings())
+                .unwrap()
+                .contains("exit")
+        );
+    }
+
+    /// WKEY-04: a key that cannot be saved holds all the same, and why it was
+    /// not saved is the reason of the system.
+    #[test]
+    fn wkey_04_a_key_that_cannot_be_saved_holds() {
+        let (mut keys, home, _folder) = kept(None);
+        fs::create_dir(home.keybindings()).unwrap();
+        let Some(Err(refusal)) = keys.binds("exit", "Ctrl+A", false) else {
+            panic!("it was saved");
+        };
+        assert_eq!(refusal.code, Code::NotSaved);
+        assert!(!refusal.text.unwrap().is_empty());
+        let told = message(&keys);
+        assert_eq!(command(&told, "exit")["source"], "saved");
+        assert_eq!(command(&told, "exit")["keys"][1]["key"], "Ctrl+A");
+        // What was wrong before stays said while no file could be written.
+        let (mut keys, home, _folder) = kept(Some("="));
+        fs::remove_file(home.keybindings()).unwrap();
+        fs::create_dir(home.keybindings()).unwrap();
+        assert!(matches!(keys.binds("exit", "Q", false), Some(Err(_))));
+        assert!(keys.problem().is_some());
+    }
+
+    /// WKEY-03: a key is taken from the command that has it only to replace
+    /// it there. No key of take control or of a command whose key is fixed is
+    /// removed, and one that a command does not have needs nothing.
+    #[test]
+    fn wkey_03_what_the_library_refuses_is_refused() {
+        let (mut keys, _home, _folder) = kept(None);
+        let before = keys.message().to_owned();
+        let refusal = |code, text: &str| Some(Err(refused(code, text)));
+        assert_eq!(
+            keys.binds("exit", "Ctrl+S", false),
+            refusal(Code::Conflict, "sessions.focus")
+        );
+        assert_eq!(
+            keys.removes("session.take_control", "T"),
+            refusal(Code::Invalid, "Set client.take_control_key instead")
+        );
+        assert_eq!(
+            keys.removes("focus.next", "Tab"),
+            refusal(Code::Invalid, "Its key is fixed")
+        );
+        assert_eq!(keys.removes("exit", "Hyper+Q"), DONE);
+        assert_eq!(keys.message(), before);
+        assert_eq!(keys.binds("exit", "Ctrl+S", true), DONE);
+        assert_eq!(
+            command(&message(&keys), "sessions.focus")["keys"],
+            json!([])
+        );
+        assert_eq!(keys.removes("exit", "X"), DONE);
+        assert_eq!(command(&message(&keys), "exit")["keys"][0]["key"], "Ctrl+S");
+        let none = [
+            keys.binds("no", "Q", true),
+            keys.removes("no", "Q"),
+            keys.resets(Some("no")),
+        ];
+        assert_eq!(none, [None, None, None]);
     }
 
     /// WKEY-06: a web view is told each command that cannot run, with why,

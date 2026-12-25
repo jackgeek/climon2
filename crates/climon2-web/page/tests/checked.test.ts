@@ -43,7 +43,16 @@ const BROWSER = {
 const RELAY = { relay: "9f3a", name: "desk", down: false };
 const TEXT_ROW = { text: "one", wrapped: false };
 const BOUND = { key: "Ctrl+P", source: "default", warnings: [] };
-const COMMAND = { id: "palette", name: "Command palette", session: null, scope: "everywhere", keys: [BOUND] };
+const COMMAND = {
+  id: "palette",
+  name: "Command palette",
+  group: "Monitor",
+  session: null,
+  scope: "everywhere",
+  source: "default",
+  ignored: false,
+  keys: [BOUND],
+};
 const UNAVAILABLE = { id: "exit", reason: "The web monitor does not end from a web view" };
 const PASSKEY = { id: "5f2c91ab", name: "Key", added: 1797498720, last_used: null };
 const TOAST = {
@@ -246,12 +255,12 @@ test("wmsg_02: the words of a session, a toast and an error are those of their l
   }
   expect(bound({ session: "0b7c" })).toBe(false);
   for (const source of ["default", "settings", "saved", "fixed"]) {
-    expect(bound({}, { source }), source).toBe(true);
+    expect([bound({}, { source }), bound({ source })], source).toEqual([true, true]);
   }
   expect(bound({}, { warnings: ["This key may not reach the web monitor"] })).toBe(true);
-  expect([bound({ scope: "sidebar" }), bound({}, { source: "user" }), bound({}, { warnings: [1] })]).toEqual(
-    Array(3).fill(false),
-  );
+  expect(bound({ ignored: true })).toBe(true);
+  const wrong = [{ scope: "sidebar" }, { source: "user" }, { ignored: null }, { group: null }].map((of) => bound(of));
+  expect([...wrong, bound({}, { source: "user" }), bound({}, { warnings: [1] })]).toEqual(Array(6).fill(false));
   const toast = (kind: string) => takes({ type: "toast", toast: { ...TOAST, kind } });
   for (const kind of "attention failed succeeded copy overflow notice hint announcement link".split(" ")) {
     expect(toast(kind), kind).toBe(true);

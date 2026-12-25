@@ -56,7 +56,11 @@ export const BINDINGS = (() => {
     .filter(({ keymap }) => keymap === "default")
     .map(({ id, scope, keys }) => ({
       ...(named.find((command) => command.id === id) as Named),
+      // The case file has no groups. The key bindings screen lists them as one.
+      group: "Commands",
       scope,
+      source: "default",
+      ignored: false,
       keys: keys.map((key) => ({ key, source: "default", warnings: [] })),
     }));
   return { type: "bindings", prefix: "Ctrl+5", take_control: "T", commands, notice: null };

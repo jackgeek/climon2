@@ -9,6 +9,9 @@ import type { Key } from "../src/typing";
 const everywhere = (id: string, ...keys: string[]) => ({
   id,
   name: id,
+  group: "Monitor",
+  source: "default" as const,
+  ignored: false,
   session: null,
   scope: "everywhere" as const,
   keys: keys.map((key) => ({ key, source: "default" as const, warnings: [] })),

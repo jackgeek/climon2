@@ -380,6 +380,13 @@ pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
     tracing::warn!(field, %error, "web view preference not saved");
 }
 
+/// A change of the key bindings could not be saved (F20). The web view that
+/// made it says so to its user, and the terminal does not. The record names
+/// no command and no key.
+pub(crate) fn key_bindings_not_saved(error: &io::Error) {
+    tracing::warn!(%error, "key bindings not saved");
+}
+
 /// Pairings that ended could not be taken from the file of paired
 /// browsers (P13). They sign in no more all the same, and each second
 /// tries again; this is recorded when it begins.
@@ -890,6 +897,22 @@ pub(crate) mod tests {
         assert!(log.contains(" WARN "), "{log}");
         assert!(
             log.ends_with("web view preference not saved field=\"bell\" error=no room\n"),
+            "{log}"
+        );
+        assert_eq!(printed, "");
+    }
+
+    /// WKEY-04 (F20): a change of the key bindings that cannot be saved is
+    /// one record, with why, and no line on the terminal.
+    #[test]
+    fn wkey_04_a_key_not_saved_is_one_record() {
+        let (log, printed) = recorded(usize::MAX, |_| {
+            key_bindings_not_saved(&io::Error::other("no room"));
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains(" WARN "), "{log}");
+        assert!(
+            log.ends_with("key bindings not saved error=no room\n"),
             "{log}"
         );
         assert_eq!(printed, "");

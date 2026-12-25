@@ -69,8 +69,8 @@ pub(crate) struct Doors<'a> {
     pub(crate) board: &'a Board,
     /// What each web view is told of the configuration.
     pub(crate) setup: &'a Setup,
-    /// The keys of the commands.
-    pub(crate) keys: &'a Keys,
+    /// The keys of the commands, which a web view may change.
+    pub(crate) keys: &'a mut Keys,
     /// The web view preferences, which a web view may change.
     pub(crate) preferences: &'a mut Preferences,
     /// Who is subscribed to notifications, which a web view may change
@@ -101,7 +101,7 @@ struct Hall<'a> {
     passkeys: Passkeys,
     board: &'a Board,
     setup: &'a Setup,
-    keys: &'a Keys,
+    keys: &'a mut Keys,
     preferences: &'a mut Preferences,
     /// The paired browsers, for what revokes one.
     revoking: Revoking,
@@ -589,7 +589,7 @@ pub(crate) mod tests {
                 life: self.life,
                 board: &self.board,
                 setup: &self.setup,
-                keys: &self.keys,
+                keys: &mut self.keys,
                 preferences: &mut self.preferences,
                 notifications: &mut self.notifications,
                 facts: &self.facts,

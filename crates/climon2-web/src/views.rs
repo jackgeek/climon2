@@ -62,6 +62,7 @@ use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod annotating;
+mod binding;
 mod browsers;
 mod copying;
 mod counted;
@@ -120,8 +121,8 @@ pub(crate) struct News<'a> {
     /// Where a web view asks for a session, and is told what it shows.
     pub(crate) lines: &'a Exchange,
     pub(crate) setup: &'a Setup,
-    /// The keys of the commands.
-    pub(crate) keys: &'a Keys,
+    /// The keys of the commands, which a web view may change.
+    pub(crate) keys: &'a mut Keys,
     pub(crate) preferences: &'a mut Preferences,
     /// The paired browsers, of which a web view may revoke one.
     pub(crate) revoking: &'a mut Revoking,
@@ -359,6 +360,7 @@ impl Open {
             .and_then(|message| self.deletes(message))
             .and_then(|message| self.toasts(message))
             .and_then(|message| self.taps(message, news))
+            .and_then(|message| self.binds(message, news))
             .and_then(|message| self.settles(message, browser, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -1207,6 +1209,33 @@ mod tests {
                     ],
                 },
                 Built {
+                    kind: "binding_set",
+                    request: |id| json!({ "type": "binding_set", "id": id, "command": "exit", "key": "Ctrl+A", "replace": false }),
+                    before: |_| {},
+                    fails: vec![
+                        ("conflict", |hall| {
+                            hall.keys.binds("palette", "Ctrl+A", true);
+                        }),
+                        ("not_saved", bindings_unwritable),
+                    ],
+                },
+                Built {
+                    kind: "binding_remove",
+                    request: |id| json!({ "type": "binding_remove", "id": id, "command": "exit", "key": "X" }),
+                    before: |_| {},
+                    fails: vec![("not_saved", bindings_unwritable)],
+                },
+                Built {
+                    kind: "binding_reset",
+                    request: |id| json!({ "type": "binding_reset", "id": id, "command": null }),
+                    before: |_| {},
+                    fails: vec![("not_saved", |hall| {
+                        hall.keys.binds("exit", "Ctrl+A", true);
+                        bindings_unwritable(hall);
+                        hall.keys.binds("exit", "Ctrl+X", true);
+                    })],
+                },
+                Built {
                     kind: "preference_set",
                     request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
                     before: |_| {},
@@ -1454,6 +1483,15 @@ mod tests {
             assert_eq!(turned, Some(Ok(())));
         }
 
+        /// The keys are the defaults, and their file cannot be written: a
+        /// folder is in its place.
+        fn bindings_unwritable(hall: &mut Hall) {
+            hall.keys.resets(None);
+            let file = hall.home.path().join(climon2_core::layout::KEYBINDINGS);
+            let _ = std::fs::remove_file(&file);
+            std::fs::create_dir(&file).unwrap();
+        }
+
         /// The file of subscriptions cannot be replaced: a folder that is
         /// not empty is in its place.
         fn unwritable(hall: &mut Hall) {
@@ -1479,6 +1517,18 @@ mod tests {
                         let name = "n".repeat(65);
                         json!({ "type": "annotations_set", "id": id, "session": "0b7c", "name": name })
                     },
+                    "invalid",
+                ),
+                // A key that moves between areas, and the key of a command
+                // that a setting decides.
+                (
+                    "binding_set",
+                    |id| json!({ "type": "binding_set", "id": id, "command": "exit", "key": "Tab", "replace": true }),
+                    "invalid",
+                ),
+                (
+                    "binding_remove",
+                    |id| json!({ "type": "binding_remove", "id": id, "command": "session.take_control", "key": "T" }),
                     "invalid",
                 ),
                 // No passkey was begun on its connection.
@@ -1859,7 +1909,7 @@ mod tests {
                 shown: &self.shown,
                 lines: &self.lines,
                 setup: &self.setup,
-                keys: &self.keys,
+                keys: &mut self.keys,
                 preferences: &mut self.preferences,
                 site: &mut self.site,
                 revoking: &mut self.revoking,

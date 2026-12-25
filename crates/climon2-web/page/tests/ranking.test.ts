@@ -4,7 +4,7 @@
 // a link here.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { matched, ranked } from "../src/ranking";
+import { grouped, matched, ranked } from "../src/ranking";
 
 type Cases = {
   commands: { id: string; name: string }[];
@@ -54,4 +54,13 @@ test("with a query the commands that were run do not come first", () => {
   const commands = ["one", "two"].map((id) => ({ id, name: "Same name" }));
   const order = (query: string) => ranked(query, commands, ["two"]).map(({ command }) => command.id);
   expect([order(""), order("same")]).toEqual([["two", "one"], ["one", "two"]]);
+});
+
+test("the entries of a group are together, the best first, and the groups in the order of the commands", () => {
+  const commands = [["Open list", "One"], ["Next list", "Two"], ["List", "One"], ["Quit", "Two"]].map(([name, group]) => ({ id: name, name, group }));
+  const names = (query: string) => grouped(query, commands, []).map(({ command }) => command.name);
+  expect(names("")).toEqual(["Open list", "List", "Next list", "Quit"]);
+  expect(names("list")).toEqual(["List", "Open list", "Next list"]);
+  expect(names("nextlist")).toEqual(["Next list"]);
+  expect(grouped("list", commands, [])[0].letters).toEqual([0, 1, 2, 3]);
 });

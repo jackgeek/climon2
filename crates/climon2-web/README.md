@@ -1518,6 +1518,7 @@ times of every climon2 log. So far it holds, at the normal level:
 | `web monitor restarting for an upgrade` | `into`, the version that was installed |
 | `web monitor not restarting yet` | `into`, and `why`: the words with which a start would be refused. At the warning level, once for each reason. See [Which settings the restarted web monitor has](#which-settings-the-restarted-web-monitor-has) |
 | `saved key bindings not used as they are` | Nothing of the file. At the warning level. The terminal says what is wrong with it. See [Keys](#keys) |
+| `key bindings not saved` | `error`. At the warning level. The web view that made the change says so. See [the key bindings screen](#the-key-bindings-screen) |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -2287,7 +2288,9 @@ The web monitor tells the page two things
   command of the monitor library with its keys. They are the library's
   defaults with the user's `keybindings.toml` over them, and the prefix and
   the take-control key of `config.toml`. The file is read once, when the web
-  monitor starts.
+  monitor starts. A change that a web view makes on
+  [the key bindings screen](#the-key-bindings-screen) is told to every web
+  view.
 - [`availability`](../../docs/for-humans/protocol/web-view/availability.md):
   the commands that cannot run now, and why, for this web view and the session
   that it selected.
@@ -2352,6 +2355,76 @@ In `page/src/`, `keys.ts` names a key press and says what a terminal sends for
 it. `routing.ts` has the library's rules, `router.ts` brings each press and
 each paste to them, and `view.ts` runs the commands (`commands`).
 
+### The key bindings screen
+
+The **key bindings screen** shows every command of the monitor library with
+its keys, and changes them
+([#1395](https://github.com/jackgeek/climon2/issues/1395)). It opens with its
+key, `Ctrl+B` unless the user bound another, with the Keys button of the
+toolbar, from the palette as Key bindings, and as the Keys tab of the phone's
+sheet. In the wide layout it is a dialog in the middle of the page.
+
+There is one set of keys for each climon2 home. The terminal monitor's screen
+of the same name changes the same set, and this one works as that one does.
+
+| What the user does | What happens |
+|---|---|
+| Types in the search | The commands whose names match stay, under the headings of their groups, the closest first. |
+| `Enter`, or Change | The next key is captured for the highlighted command. `Escape` captures nothing. |
+| `Delete`, or Remove | The command's last key is removed. |
+| Reset | The command has its default keys again. |
+| Reset all | Every command has, once the user confirms it. |
+
+For each command the screen shows its keys in both key modes and where they
+come from. A `*` marks a key that there is something to know of. The line
+under the list says what, for the highlighted command: the browser's function
+that the key takes the place of, such as Save page for `Ctrl+S`, or why the
+key may not arrive. Below that are the prefix and the keys that a browser tab
+never passes on to a page. No page can ask a browser which keys these are, so
+the page has them from the browsers' documentation (`page/src/browser-keys.ts`).
+
+What it promises:
+
+- **A change is every web view's at once,** and is in `keybindings.toml`. A
+  terminal monitor has it when it next starts. Only the entries that changed
+  are written, so what another program wrote in the file stays.
+- **Another command's key is not taken silently.** The screen names the
+  command that has it, and asks. Cancel has the keyboard. It also says when
+  that was the command's only key.
+- **A key that cannot be bound is refused with the terminal monitor's
+  reason,** and the screen waits for another key. `Tab` and `Shift+Tab` move
+  between areas and are never a command's.
+- **Reset all says whose keys it changes:** those of every web view at once,
+  and of every terminal monitor when it next starts.
+- **A damaged entry is shown.** What is wrong with the file stands above the
+  list. The command of an entry that cannot be used is marked until it is
+  changed or reset. No toast says so.
+- **A change that cannot be saved holds** in every web view until the web
+  monitor restarts. The screen that made it says that it could not be saved,
+  and why. The log has a record.
+
+What it does not do:
+
+- On a device that is used by touch the keys can be read and not changed, also
+  with a keyboard attached to it.
+- A change that a terminal monitor saves is not told to the web monitor, which
+  reads the file when it starts.
+- The key of Take control is the setting `client.take_control_key`, and the
+  prefix is `client.escape_prefix`. The screen changes neither.
+- Doing the same change again does not try to save it again. Another change of
+  that command does.
+- Between the question whether a key may be taken and its answer, another web
+  view may give the key to another command. It is then taken from that one.
+- A key that the browser or the system keeps cannot be captured. A user who
+  gave the browser other keys sees the functions of the usual ones.
+- The web view's own commands, such as Compose, have no keys and are not
+  listed.
+
+The web monitor judges and saves each change with the library's `Bindings`
+(`src/views/binding.rs`, `src/library/keys.rs`). In `page/src/`,
+`rebinding.ts` holds what is captured, asked and said, and `keys-panel.ts`
+draws it. The styles are in `keys-panel.css`.
+
 ### The command palette
 
 The **command palette** lists every command, finds one by its name and runs it
@@ -2363,8 +2436,8 @@ page.
 
 Its key opens it from another panel too, also from a text field. The sessions
 list and the key bindings turn to it. Any other panel closes first, as by its
-Close button, so the composer keeps its text. A confirmation, of a Delete or of
-a pairing, stays, and the key does nothing there.
+Close button, so the composer keeps its text. A confirmation, of a Delete, of
+a change to the keys or of a pairing, stays, and the key does nothing there.
 
 It holds the commands of the monitor library in the order of its table, and
 then the web view's own: Compose, Select and copy, Smaller font, Larger font
@@ -2450,8 +2523,6 @@ The styles are in `phone.css`, and those of the rows in `rows.css`.
 
 What it does not do yet:
 
-- Keys ([#1395](https://github.com/jackgeek/climon2/issues/1395)) holds one
-  line that says it is not there yet.
 - Each row's `⋯` is disabled, and a tap on the strip's label does nothing
   ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
 - A second swipe before the web monitor has answered the first starts from the
@@ -2733,12 +2804,6 @@ true of every open panel, and `spot.ts` what gets the keyboard back.
 `sheet.ts` draws the panels, and its head says how to add one. The styles are
 in `panels.css`.
 
-What it does not do yet:
-
-- No button of the wide layout opens Keys. It is there only when it was open
-  as the page became wide
-  ([#1395](https://github.com/jackgeek/climon2/issues/1395)).
-
 ### Deleting a session
 
 `Del` on a highlighted session in the sidebar or in the sessions list asks to
@@ -2779,8 +2844,6 @@ What it does not do yet:
 - Without a keyboard, [the palette](#the-command-palette) is the only way to
   it. A row's `⋯` in the phone layout comes with
   [#1406](https://github.com/jackgeek/climon2/issues/1406).
-- Its key can be changed only in `keybindings.toml`, until
-  [#1395](https://github.com/jackgeek/climon2/issues/1395).
 
 In `page/src/`, `delete.ts` decides what the confirmation shows and asks for,
 and `delete-panel.ts` draws it. `src/library/deleting.rs` compares the offer
@@ -4495,7 +4558,7 @@ The licences of the packages, the font and the icons are in
   text is drawn as text, what each command does to the layouts, which panel is
   open and what every open one does, what is a swipe, and when a size has
   settled. `main.ts`, `web-view.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
-  `delete-panel.ts`, `palette-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
+  `delete-panel.ts`, `palette-panel.ts`, `keys-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
   which status items are cut and dropped, for WUI-07. `search.test.ts` holds
   the sessions half of WUI-06 at
   Contract: it runs the monitor library's
@@ -4639,8 +4702,8 @@ The licences of the packages, the font and the icons are in
   touch device and puts in the taps and swipes. The on-screen keyboard is the
   test's: it has the visual viewport say what a real one would, so no real
   phone or keyboard has a part in it. Key bindings that are
-  view-only on a touch device, the last part of WUI-01, come with
-  [#1395](https://github.com/jackgeek/climon2/issues/1395).
+  view-only on a touch device, the last part of WUI-01, are in
+  `key-bindings.spec.ts`.
 - `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
   WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix, which
   `keys.spec.ts` holds. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
@@ -4651,12 +4714,20 @@ The licences of the packages, the font and the icons are in
   It presses every default key of the library's own table in both key modes.
   For each it asks the browser whether its own action was prevented, and the
   page what it sent. In the composer it undoes, redoes, selects all, cuts and
-  pastes by their keys. That a bound key replaces a browser's function by name is
-  the rest of WKEY-02, and comes with the key bindings screen
-  ([#1395](https://github.com/jackgeek/climon2/issues/1395)). WKEY-01 at the
+  pastes by their keys. The bound key, the rest of WKEY-02, is in `key-bindings.spec.ts`. WKEY-01 at the
   Contract layer is `page/tests/routing.test.ts`: every case of
   `climon2-monitor/key-and-search-cases.json`, which the library generates,
   goes through the page's routing.
+- `crates/climon2-e2e/browser/tests/key-bindings.spec.ts` holds WKEY-03, WKEY-04
+  and the bound key of WKEY-02 at the Page layer, in Chromium, Firefox and
+  WebKit. In web views of two paired browsers of a real web monitor a key is
+  bound, taken from another command, removed and reset, and both show it. The
+  test reads `keybindings.toml`, puts a folder in its place so that it cannot
+  be written, and starts the web monitor with a damaged entry. A stand-in says
+  that the page is on no Mac. The browser is asked whether its own action was
+  prevented; which keys it never passes on is not tested, because Playwright
+  gives those to the page. That a touch device changes nothing is Chromium's
+  alone. `page/tests/rebinding.test.ts` holds the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/shared-settings.spec.ts` holds WCMD-10 at
   the Page layer in Chromium, Firefox and WebKit, but for the clipboard limit,
   which is WCLIP-05's. A real web monitor reads each setting from
@@ -5462,7 +5533,10 @@ scenario say `supplement` there instead of a layer.
 | WPREF-02 (supplement, #1345): the same cases, each kind of mistake in each field, and a key row that is mended without a problem | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`) |
 | WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, where the web view that chose it says so in a toast, is `browser/tests/preferences.spec.ts`, above | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345, #1399): the choice that is held and tried again, its answer, its one record, and the toast in the web view that chose it alone | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`), `wpref_03_a_choice_that_was_not_saved_is_said_in_a_toast` (`src/views/toasts.rs`) |
-| WKEY-04 Web, the damaged entry: with one in `keybindings.toml` the web monitor starts, says the first problem once on its terminal, records once that there is one, and tells its web views; the command of the entry keeps its default, the other entries hold, and a default key that the user gave to another command is no longer the first one's. What the key bindings screen shows, and a file that cannot be written, come with #1395 | `wkey_04_a_damaged_entry_is_said_and_refuses_no_start` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-04 Web, the damaged entry: with one in `keybindings.toml` the web monitor starts, says the first problem once on its terminal, records once that there is one, and tells its web views; the command of the entry keeps its default, the other entries hold, and a default key that the user gave to another command is no longer the first one's. What the key bindings screen shows is `browser/tests/key-bindings.spec.ts`, above | `wkey_04_a_damaged_entry_is_said_and_refuses_no_start` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-03 Web: a key bound, taken from another command, removed and reset by one web view is told to a web view of another browser at once and is in `keybindings.toml`, where every other entry stays; a key that another command has is refused with that command's ID, and `Tab`, `Shift+Tab` and a key outside the vocabulary with the terminal monitor's reasons, and nothing changes. Its Page layer is in the prose above | `wkey_03_a_changed_key_is_every_web_views_and_the_files` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-04 Web, the file that cannot be written: the key is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is gone after a restart | `wkey_04_a_key_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-03 and WKEY-04 (supplement, #1395), in the crate: the three requests as the protocol has them, each told to every web view after its `result`; a command that is none closes the web view; an ignored entry is marked until it is replaced, and what is wrong with the file is said for as long as it is so; a key not saved is one record | `the_binding_requests_are_read_as_the_protocol_says` (`src/hello.rs`), `wkey_03_a_change_is_every_web_views_and_the_files`, `wkey_03_a_refused_key_changes_nothing`, `a_command_that_is_none_is_a_protocol_violation` (`src/views/binding.rs`), `wkey_03_what_the_library_refuses_is_refused`, `wkey_04_an_ignored_entry_is_marked_until_it_is_replaced`, `wkey_04_a_file_that_is_none_is_said_until_a_change_writes_one`, `wkey_04_a_key_that_cannot_be_saved_holds` (`src/library/keys.rs`), `wkey_04_a_key_not_saved_is_one_record` (`src/records.rs`) |
 | #1391, for the Page layer of the palette and the keys: what a web view is told of what can run. With no session selected no command about one can run; with two web views on one session, the one that lost it can take control and the one that holds it cannot; Exit the monitor and Toggle chrome never can. Each command comes with its name and the session that it acts on (#1396) | `each_web_view_is_told_what_can_run_there`, `a_web_view_is_told_the_commands_by_their_names` (`climon2-e2e/tests/web_keys.rs`) |
 | WKEY-02, WKEY-04 and WKEY-06 (supplement, #1391), in the crate: every command of the library in its order, with its name, the session it acts on, where its keys act, each key, where that comes from and what may be wrong with it, but nothing that a browser does better than a terminal; the prefix and the take-control key of the settings; a damaged entry, a file that is none and an entry of 100,000 characters are each said in at most 300; a problem is one line on the terminal and one record that quotes nothing; each command that cannot run with why; both messages come before the preferences, and again only when they are others | `wkey_02_the_default_keys_are_the_librarys_table`, `wkey_02_the_users_keys_are_told_with_where_they_come_from`, `wkey_04_a_damaged_file_is_said_and_never_refused`, `wkey_06_what_cannot_run_is_told_with_why` (`src/library/keys.rs`), `wkey_04_a_damaged_key_bindings_file_is_one_record_and_one_line` (`src/records.rs`), `wkey_02_the_keys_and_what_can_run_are_told_before_the_preferences` (`src/telling.rs`) |
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |

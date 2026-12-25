@@ -16,6 +16,7 @@ src/history.ts
 src/input.ts
 src/items.ts
 src/key-row.ts
+src/keys-panel.ts
 src/large-list.ts
 src/links-slot.ts
 src/main.ts

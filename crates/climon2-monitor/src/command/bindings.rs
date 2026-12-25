@@ -33,6 +33,7 @@ type Entries = Vec<(Command, Vec<Key>)>;
 
 /// Every command's keys, from the defaults, the take-control setting and
 /// the saved key bindings file, and that file.
+#[derive(Debug)]
 pub struct Bindings {
     file: SavedFile,
     prefix: ControlKey,
@@ -78,6 +79,21 @@ impl Bindings {
         &self.keymap
     }
 
+    /// The commands whose saved entries are ignored, and that no change has
+    /// replaced since.
+    pub fn ignored(&self) -> &[Command] {
+        &self.ignored
+    }
+
+    /// Why `command`'s keys cannot be changed here, whatever the key, if
+    /// they cannot.
+    pub fn unchangeable(command: Command) -> Option<Refusal> {
+        if command == TAKE {
+            return Some(Refusal::TakeControl);
+        }
+        command.fixed().then_some(Refusal::FIXED)
+    }
+
     /// What capturing `key` for `command` would do on a host whose keys
     /// are `enhanced` (the kitty keyboard protocol) or legacy: the key to
     /// bind, with its notes and the command it would take it from, or why
@@ -105,19 +121,15 @@ impl Bindings {
     /// `keybindings.toml` uses, as a web view names the key it captured:
     /// text that names no key in the shared vocabulary is outside it, and
     /// a key the terminal or the shell keeps is refused with the same
-    /// reasons, after the prefix, as a key the host sent.
-    pub fn check_named(
-        &self,
-        command: Command,
-        name: &str,
-        enhanced: bool,
-    ) -> Result<Capture, Refusal> {
-        self.check(command, Key::named(name), enhanced)
+    /// reasons, after the prefix, as a key the host sent. No terminal sent
+    /// it, so none can have made two keys one.
+    pub fn check_named(&self, command: Command, name: &str) -> Result<Capture, Refusal> {
+        self.check(command, Key::named(name), true)
     }
 
     /// `key`, if `command` may have it.
     fn allowed(&self, command: Command, key: Option<Key>) -> Result<Key, Refusal> {
-        if let Some(refusal) = unchangeable(command) {
+        if let Some(refusal) = Self::unchangeable(command) {
             return Err(refusal);
         }
         let key = key.ok_or(Refusal::Outside)?;
@@ -160,10 +172,18 @@ impl Bindings {
     /// Removes `command`'s last key, but no key of a command whose keys
     /// cannot be changed.
     pub fn remove(&mut self, command: Command) -> io::Result<()> {
+        let last = self.held(command).pop();
+        last.map_or(Ok(()), |key| self.unbind(command, key))
+    }
+
+    /// Removes `key` from `command`, if it has it and its keys can be
+    /// changed.
+    pub fn unbind(&mut self, command: Command, key: Key) -> io::Result<()> {
         let mut keys = self.held(command);
-        if unchangeable(command).is_some() || keys.pop().is_none() {
+        if Self::unchangeable(command).is_some() || !keys.contains(&key) {
             return Ok(());
         }
+        keys.retain(|each| *each != key);
         self.set(command, Some(keys));
         self.write(&[command])
     }
@@ -413,15 +433,6 @@ fn saved_key(id: &str, text: &str) -> Result<Key, String> {
         KeyError::Invalid => format!("{id}: invalid key string \"{text}\""),
         KeyError::Unbindable(key, why) => format!("{id}: {key} cannot be bound: {why}"),
     })
-}
-
-/// Why `command`'s keys cannot be changed here, whatever the key, if they
-/// cannot.
-fn unchangeable(command: Command) -> Option<Refusal> {
-    if command == TAKE {
-        return Some(Refusal::TakeControl);
-    }
-    command.fixed().then_some(Refusal::FIXED)
 }
 
 /// Why a captured key that is not bindable is refused.

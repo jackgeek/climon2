@@ -128,6 +128,7 @@ test("#2211: a session that the user deleted is told of once, when the rows have
 
 test("Left and Right go to Cancel and to the other button", () => {
   const key = { keyCode: 0, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
+  expect(aimed({ ...key, key: "ArrowRight" }, "rebind")).toBe("rebind-confirm");
   expect(aimed({ ...key, key: "ArrowLeft" })).toBe("delete-cancel");
   expect(aimed({ ...key, key: "ArrowRight" })).toBe("delete-confirm");
   expect(aimed({ ...key, key: "ArrowUp" })).toBeUndefined();

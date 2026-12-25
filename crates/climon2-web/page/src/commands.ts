@@ -8,7 +8,7 @@
 import type { Bindings } from "./messages";
 import { type Mode, alone } from "./routing";
 
-export type Command = Bindings["commands"][number];
+export type Command = Pick<Bindings["commands"][number], "id" | "name" | "session" | "scope" | "keys">;
 
 /** What the palette says of a command that is not built yet. */
 const NOT_YET = "Not in the web view yet";
@@ -41,8 +41,6 @@ const LATER = new Set([
   "session.colour",
   // #1401
   "bell.toggle",
-  // #1395
-  "keys.list",
   // #1409
   "links.open",
   // #1958
@@ -56,7 +54,7 @@ const LATER = new Set([
 ]);
 
 /** Every command of the web view, in the order of the palette: the library's of `bindings`, and then its own. */
-export function commands(bindings: Pick<Bindings, "commands"> | undefined): Command[] {
+export function commands(bindings: { commands: readonly Command[] } | undefined): Command[] {
   return [...(bindings?.commands ?? []), ...OWN];
 }
 
@@ -140,7 +138,7 @@ export function spelled({ id, scope, keys }: Command, mode: Mode, prefix: string
 }
 
 /** The hint of the palette, which names its first key. Empty where it has none. */
-export function hint(bindings: Bindings | undefined, mode: Mode): string {
+export function hint(bindings: { prefix: string; commands: readonly Command[] } | undefined, mode: Mode): string {
   const palette = bindings?.commands.find(({ id }) => id === "palette");
   const [key] = bindings && palette ? spelled(palette, mode, bindings.prefix) : [];
   return key === undefined ? "" : `${key}: Commands`;

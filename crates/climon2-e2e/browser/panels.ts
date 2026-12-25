@@ -24,8 +24,13 @@ export type Panel = {
 export const PANELS: readonly Panel[] = [
   { name: "Sessions", dialog: "#list", tab: "tab-sessions", shows: "#search" },
   { name: "Commands", dialog: "#list", tab: "tab-commands", shows: "#palette-search", controls: ["palette-search"] },
-  // The key bindings screen is #1395's.
-  { name: "Keys", dialog: "#list", tab: "tab-keys", shows: "text=The key bindings are not shown on this page yet." },
+  {
+    name: "Keys",
+    dialog: "#list",
+    tab: "tab-keys",
+    shows: "#keys-search",
+    controls: ["keys-search", "keys-change", "keys-remove", "keys-reset", "keys-reset-all"],
+  },
   ...[
     { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget"] },
     // In a browser that has notifications. One that has none is told so in their place (notifications.spec.ts).

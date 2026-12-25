@@ -569,12 +569,7 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
     let home = home();
     let bindings = home.load();
     let exit = command("exit");
-    let refused = |name: &str| {
-        bindings
-            .check_named(exit, name, true)
-            .unwrap_err()
-            .to_string()
-    };
+    let refused = |name: &str| bindings.check_named(exit, name).unwrap_err().to_string();
     assert_eq!(refused("F5"), "The monitor cannot bind this key");
     assert_eq!(refused("Ctrl+Up+"), "The monitor cannot bind this key");
     assert_eq!(refused("Ctrl+C"), "Ctrl+C is interrupt");
@@ -583,9 +578,9 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
     assert_eq!(refused("Tab"), "Tab moves between areas");
     assert_eq!(refused("Shift+Tab"), "Shift+Tab moves between areas");
     assert_eq!(refused("Ctrl+I"), "Ctrl+I is Tab");
-    let take = bindings.check_named(command("session.take_control"), "U", true);
+    let take = bindings.check_named(command("session.take_control"), "U");
     assert_eq!(take, Err(Refusal::TakeControl));
-    let taken = bindings.check_named(exit, "Ctrl+S", true).unwrap();
+    let taken = bindings.check_named(exit, "Ctrl+S").unwrap();
     assert_eq!(
         taken.taken,
         Some(Taken {
@@ -598,18 +593,80 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
         "Ctrl+S is bound to Open sessions drawer. Replace it? Open sessions drawer \
          will lose this key. It will then be reachable only from the command palette."
     );
-    let free = bindings.check_named(exit, "alt+q", true).unwrap();
+    let free = bindings.check_named(exit, "alt+q").unwrap();
     assert_eq!(free.key, key("Alt+Q"));
     assert_eq!(free.taken, None);
     assert_eq!(
         free.notes,
         ["May not work on macOS unless Option sends Alt"]
     );
-    let legacy = bindings.check_named(exit, "Ctrl+U", false).unwrap();
-    assert_eq!(legacy.notes, ["Your terminal sends this as Ctrl+U"]);
+    // One that some terminals send as another key is itself here.
+    let itself = bindings.check_named(exit, "Ctrl+U").unwrap();
+    assert_eq!(itself.notes, [""; 0]);
     let (enter, _) = home.load_with("Ctrl+M");
-    let prefix = enter.check_named(exit, "Ctrl+M", true).unwrap_err();
+    let prefix = enter.check_named(exit, "Ctrl+M").unwrap_err();
     assert_eq!(prefix, Refusal::Prefix);
+}
+
+/// #1395: a web view removes the key that its user sees, whichever of the
+/// command's two it is. A key the command does not have, as after another
+/// web view removed it, changes and writes nothing, and no key of a command
+/// whose keys cannot be changed is removed.
+#[test]
+fn wkey_03_a_named_key_of_a_command_is_removed() {
+    let home = home();
+    let mut bindings = home.load();
+    let next = command("sessions.next");
+    bindings.unbind(next, key("Q")).unwrap();
+    for (id, held) in [("session.take_control", "T"), ("focus.next", "Tab")] {
+        let kept = Key::named(held).unwrap();
+        bindings.unbind(command(id), kept).unwrap();
+        assert_eq!(shown(&bindings, id).0, [held]);
+    }
+    assert!(!home.layout.keybindings().exists(), "nothing to save");
+    bindings.unbind(next, key("Alt+Down")).unwrap();
+    let left = keys(&["Down"], Source::Saved);
+    assert_eq!(shown(&bindings, "sessions.next"), left);
+    assert_eq!(shown(&home.load(), "sessions.next"), left);
+    bindings.unbind(next, key("Down")).unwrap();
+    assert_eq!(
+        shown(&home.load(), "sessions.next"),
+        keys(&[], Source::Saved)
+    );
+}
+
+/// #1395: a consumer can ask whether the keys of a command can be changed
+/// at all, before any key is captured.
+#[test]
+fn wkey_03_a_command_says_whether_its_keys_can_be_changed() {
+    for (id, expected) in [
+        ("exit", None),
+        ("session.take_control", Some(Refusal::TakeControl)),
+        ("focus.previous", Some(Refusal::FIXED)),
+    ] {
+        assert_eq!(Bindings::unchangeable(command(id)), expected, "{id}");
+    }
+}
+
+/// #1395: the commands whose saved entries are ignored can be told, until a
+/// change of a command replaces its entry.
+#[test]
+fn wkey_04_the_commands_with_ignored_entries_are_told() {
+    let home = home();
+    assert_eq!(home.load().ignored(), []);
+    home.write(
+        "version = 1\n[bindings]\nexit = \"Ctrl+\"\npalette = 5\n\
+         \"clipboard.copy\" = \"Ctrl+U\"\n\"focus.next\" = \"Q\"\n",
+    );
+    let (mut bindings, _) = home.load_with("Ctrl+]");
+    let [exit, palette, focus] = ["exit", "palette", "focus.next"].map(command);
+    assert_eq!(bindings.ignored(), [exit, palette, focus]);
+    bindings.bind(exit, key("Q")).unwrap();
+    assert_eq!(bindings.ignored(), [palette, focus]);
+    bindings.reset(palette).unwrap();
+    assert_eq!(bindings.ignored(), [focus]);
+    bindings.reset_all().unwrap();
+    assert_eq!(bindings.ignored(), []);
 }
 
 /// KEY-08: a key that needs the kitty protocol, that browsers keep, or

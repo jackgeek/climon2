@@ -28,6 +28,9 @@ function keymap(name: string): Keymap {
     .map(({ id, scope, keys }) => ({
       id,
       name: id,
+      group: "Monitor",
+      source: "default" as const,
+      ignored: false,
       session: null,
       scope,
       keys: keys.map((key) => ({ key, source: "default" as const, warnings: [] })),
