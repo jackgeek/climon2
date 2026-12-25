@@ -57,6 +57,9 @@ pub enum Key {
     Right,
     Home,
     End,
+    PageUp,
+    PageDown,
+    Delete,
     /// The Break key, pressed with Ctrl: Windows reports Ctrl+Break as
     /// `VK_CANCEL` (0x03) with scan code 0x46, typing ETX (0x03).
     Break,
@@ -129,6 +132,9 @@ impl Key {
             Self::Right => (enhanced(0x27, 0x4D), false, 0),
             Self::Home => (enhanced(0x24, 0x47), false, 0),
             Self::End => (enhanced(0x23, 0x4F), false, 0),
+            Self::PageUp => (enhanced(0x21, 0x49), false, 0),
+            Self::PageDown => (enhanced(0x22, 0x51), false, 0),
+            Self::Delete => (enhanced(0x2E, 0x53), false, 0),
             Self::Break => (key(0x03, 0x46), false, 0),
             Self::F(number @ 1..=12) => (function(number), false, 0),
             Self::F(_) => return None,
@@ -287,6 +293,9 @@ pub(crate) fn vt(key: Key, modifiers: Modifiers, application_cursor: bool) -> Ve
         Key::Left => return cursor(b'D'),
         Key::Home => return cursor(b'H'),
         Key::End => return cursor(b'F'),
+        Key::PageUp => return tilde(5, modifiers),
+        Key::PageDown => return tilde(6, modifiers),
+        Key::Delete => return tilde(3, modifiers),
         // VT has no Break: a plain-VT host such as the VS Code terminal
         // sends nothing for it.
         Key::Break => return Vec::new(),
@@ -332,6 +341,15 @@ pub(crate) fn kitty(key: Key, modifiers: Modifiers) -> Vec<u8> {
         (false, _) => vt(key, modifiers, false),
         (true, 1) => format!("\x1b[{code}u").into_bytes(),
         (true, _) => format!("\x1b[{code};{parameter}u").into_bytes(),
+    }
+}
+
+/// An editing key as xterm sends it: `CSI n ~`, or `CSI n ; m ~` with
+/// modifiers.
+fn tilde(number: u8, modifiers: Modifiers) -> Vec<u8> {
+    match modifiers.parameter() {
+        1 => format!("\x1b[{number}~").into_bytes(),
+        parameter => format!("\x1b[{number};{parameter}~").into_bytes(),
     }
 }
 
@@ -475,6 +493,14 @@ mod tests {
             text(win32(Key::Up, Modifiers::NONE)),
             "\x1b[38;72;0;1;256;1_\x1b[38;72;0;0;256;1_"
         );
+        for (key, vk, scan) in [
+            (Key::PageUp, 33, 73),
+            (Key::PageDown, 34, 81),
+            (Key::Delete, 46, 83),
+        ] {
+            let records = format!("\x1b[{vk};{scan};0;1;256;1_\x1b[{vk};{scan};0;0;256;1_");
+            assert_eq!(text(win32(key, Modifiers::NONE)), records);
+        }
     }
 
     #[test]
@@ -505,6 +531,9 @@ mod tests {
         assert_eq!(vt(Key::F(5), Modifiers::NONE, false), b"\x1b[15~");
         assert_eq!(vt(Key::F(12), Modifiers::CTRL, false), b"\x1b[24;5~");
         assert!(vt(Key::F(13), Modifiers::NONE, false).is_empty());
+        assert_eq!(vt(Key::PageUp, Modifiers::NONE, true), b"\x1b[5~");
+        assert_eq!(vt(Key::PageDown, Modifiers::SHIFT, false), b"\x1b[6;2~");
+        assert_eq!(vt(Key::Delete, Modifiers::NONE, false), b"\x1b[3~");
     }
 
     #[test]

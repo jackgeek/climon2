@@ -129,27 +129,25 @@ pub enum Offer {
     Remove,
 }
 
-/// A confirmed Delete under way, as its row shows it.
+/// A confirmed Delete under way, as its row shows it: the row keeps the
+/// ordering group it had then and the time it sorted by, whatever becomes
+/// of its session, until it goes or the Delete fails (ST-17, ST-18; #2078).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Deleting {
-    Terminating,
-    Removing,
+struct Deleting {
+    state: SessionState,
+    group: Group,
+    at: SystemTime,
 }
 
 impl Deleting {
-    /// The Delete under way once `offer` is confirmed.
-    fn of(offer: Offer) -> Self {
-        match offer {
-            Offer::TerminateAndRemove => Deleting::Terminating,
-            Offer::Remove => Deleting::Removing,
-        }
-    }
-
-    fn state(self) -> SessionState {
-        match self {
-            Self::Terminating => SessionState::Terminating,
-            Self::Removing => SessionState::Removing,
-        }
+    /// The Delete under way once `offer` is confirmed on a row that sorts
+    /// by `at` in `group`.
+    fn of(offer: Offer, group: Group, at: SystemTime) -> Self {
+        let state = match offer {
+            Offer::TerminateAndRemove => SessionState::Terminating,
+            Offer::Remove => SessionState::Removing,
+        };
+        Self { state, group, at }
     }
 }
 
@@ -438,25 +436,22 @@ impl Row {
     }
 
     /// The row's ordering group, the time it sorts by within it, and its
-    /// display status, which a confirmed Delete under way replaces (#117).
-    fn standing(&self) -> (Group, SystemTime, Labelled) {
-        self.standing_while(None)
-    }
-
-    /// [`Row::standing`], while the row's relay may be down: what its rows
-    /// say, and since when, if it is.
+    /// display status, while its relay may be down: what its rows say, and
+    /// since when, if it is. A confirmed Delete under way holds all three
+    /// (#117, #2078).
     fn standing_while(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, Labelled) {
-        let (group, at, status) = self.undeleted(down);
-        let deleting = self.deleting.map(|deleting| deleting.state().into());
-        (group, at, deleting.unwrap_or(status))
+        match self.deleting {
+            Some(held) => (held.group, held.at, held.state.into()),
+            None => self.undeleted(down),
+        }
     }
 
     /// The row's ordering group, the time it sorts by within it, and its
-    /// status: a final outcome first, then the label of its relay's link
-    /// being down, since `down`, then a connected row's current status,
-    /// otherwise its not-connected condition since the monitor recorded
-    /// entering it. A down relay's rows sort where Disconnected rows sort
-    /// (#199, item 2).
+    /// status, whatever Delete is under way: a final outcome first, then
+    /// the label of its relay's link being down, since `down`, then a
+    /// connected row's current status, otherwise its not-connected condition
+    /// since the monitor recorded entering it. A down relay's rows sort
+    /// where Disconnected rows sort (#199, item 2).
     fn undeleted(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, Labelled) {
         let connected = matches!(self.connection, Connection::Connected { .. });
         match (self.ended, down, self.status.filter(|_| connected)) {
@@ -476,6 +471,16 @@ impl Row {
                 self.connection.state().into(),
             ),
         }
+    }
+
+    /// When its daemon's change to needing attention was, while the row is
+    /// connected, not final and needs attention now. The place a Delete
+    /// under way holds never counts: the attention jump, and whatever counts
+    /// as it does, goes by this and not by the group the row sorts in
+    /// (#2078).
+    fn needing_since(&self, down: Option<(Label, SystemTime)>) -> Option<SystemTime> {
+        let (group, at, _) = self.undeleted(down);
+        (group == Group::Status(State::NeedsAttention)).then_some(at)
     }
 
     /// The latest nonempty title, otherwise command plus arguments.
@@ -533,7 +538,7 @@ impl Row {
                 | Connection::LoadingSlowly
                 | Connection::Connected { status: true }
         );
-        waiting && self.recovery.is_none() && self.standing().0 == Group::Disconnected
+        waiting && self.recovery.is_none() && self.undeleted(None).0 == Group::Disconnected
     }
 
     /// What Enter does on this row, and what its canvas shows without a view.
@@ -681,7 +686,7 @@ impl Row {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
     /// Connected and not known to be final: selected and acquired, and the
-    /// non-controller placeholder while the monitor does not control it.
+    /// take control screen while the monitor does not control it.
     Connected,
     /// Starting, or Unavailable with no connected client: selected
     /// but never acquired, with no terminal content to show.
@@ -955,10 +960,12 @@ impl Registry {
     /// shows the Delete under way. Returns what its client is for and the
     /// offer confirmed, unless nothing was offered.
     pub(crate) fn confirm(&mut self, id: &SessionAt) -> Option<(Subject, Offer)> {
+        let down = self.down_since(id.machine);
         let row = self.rows.get_mut(id)?;
         let offer = row.offer()?;
         let subject = row.listing.subject(id.machine);
-        row.deleting = Some(Deleting::of(offer));
+        let (group, at, _) = row.undeleted(down);
+        row.deleting = Some(Deleting::of(offer, group, at));
         row.kill_error = None;
         Some((subject, offer))
     }
@@ -992,7 +999,7 @@ impl Registry {
 
     /// The first row in row order that initial selection may take (spec
     /// #73, "Initial selection"): connected, its status known and not
-    /// final. The own session has no row.
+    /// final, whatever place its Delete holds. The own session has no row.
     pub(crate) fn eligible(&self) -> Option<SessionAt> {
         self.ordered()
             .into_iter()
@@ -1001,16 +1008,30 @@ impl Registry {
     }
 
     /// The attention jump target (spec #73, "Attention jump target"): the
-    /// first row needing attention in row order, so the connected one whose
-    /// daemon change is newest, the lower full session ID on a tie. Only a
-    /// connected row that is not final shows its status, so acknowledged,
-    /// final, disconnected and not-connected rows never qualify. Whether
-    /// there is one is the host attention state.
+    /// connected row needing attention whose daemon change is newest, the
+    /// lower full session ID on a tie. Acknowledged, final, disconnected and
+    /// not-connected rows never qualify, nor does one for the place its
+    /// Delete holds ([`Row::needing_since`]).
     pub(crate) fn attention(&self) -> Option<SessionAt> {
-        self.ordered()
-            .into_iter()
-            .find(|(group, _)| *group == Group::Status(State::NeedsAttention))
-            .map(|(_, view)| view.id)
+        self.attentive().next()
+    }
+
+    /// The host attention count (#1504): how many rows qualify as that jump
+    /// target. Whether any does is the host attention state.
+    pub(crate) fn needing_attention(&self) -> usize {
+        self.attentive().count()
+    }
+
+    /// Every row that needs attention, the newest daemon change first, then
+    /// by ascending full session ID.
+    fn attentive(&self) -> impl Iterator<Item = SessionAt> + use<> {
+        let needing = self.rows.iter().filter_map(|(id, row)| {
+            let since = row.needing_since(self.down_since(id.machine))?;
+            Some((Reverse(since), id.clone()))
+        });
+        let mut needing: Vec<_> = needing.collect();
+        needing.sort();
+        needing.into_iter().map(|(_, id)| id)
     }
 
     /// Whether `id`'s row still awaits its client: Starting, also once
@@ -1019,13 +1040,16 @@ impl Registry {
         self.rows.get(id).is_some_and(Row::starting)
     }
 
-    /// Every row as shown, with its ordering group, in row order.
+    /// Every row as shown, in row order, with the ordering group of its
+    /// status now: the one it sorts in, unless a Delete holds its place.
     fn ordered(&self) -> Vec<(Group, View)> {
         let mut rows: Vec<_> = self
             .rows
             .iter()
             .map(|(id, row)| {
-                let (group, at, status) = row.standing_while(self.down_since(id.machine));
+                let down = self.down_since(id.machine);
+                let (group, at, status) = row.standing_while(down);
+                let (now, changed, _) = row.undeleted(down);
                 let view = View {
                     id: id.clone(),
                     status: status.text,
@@ -1034,16 +1058,14 @@ impl Registry {
                     label: row.label(),
                     // A not-connected row's status holds since it sorts by:
                     // its relay's link going down, when that names it.
-                    since: [row.since, at][usize::from(group == Group::Disconnected)],
+                    since: [row.since, changed][usize::from(now == Group::Disconnected)],
                     annotations: crate::annotations::Annotations::default(),
                 };
-                ((group, Reverse(at)), view)
+                ((group, Reverse(at)), now, view)
             })
             .collect();
-        rows.sort_by(|(left, a), (right, b)| (left, &a.id).cmp(&(right, &b.id)));
-        rows.into_iter()
-            .map(|((group, _), view)| (group, view))
-            .collect()
+        rows.sort_by(|(left, _, a), (right, _, b)| (left, &a.id).cmp(&(right, &b.id)));
+        rows.into_iter().map(|(_, now, view)| (now, view)).collect()
     }
 }
 
@@ -1325,13 +1347,16 @@ mod tests {
         let starting = metadata(&id(8), "2026-11-13T12:00:00.000Z", "starting", &[]);
         registry.discovered(starting, Found::Live, at(4));
         assert_eq!(registry.attention().as_ref(), Some(&keys["tied low"]));
+        assert_eq!(registry.needing_attention(), 3);
         let acknowledged = status(State::Acknowledged, 300);
         registry.client(&keys["tied low"], acknowledged.clone(), at(5));
         assert_eq!(registry.attention().as_ref(), Some(&keys["tied high"]));
         registry.client(&keys["tied high"], acknowledged, at(6));
         assert_eq!(registry.attention().as_ref(), Some(&keys["older"]));
+        assert_eq!(registry.needing_attention(), 1);
         registry.client(&keys["older"], ended(Outcome::Signal(9), None), at(7));
         assert_eq!(registry.attention(), None);
+        assert_eq!(registry.needing_attention(), 0);
     }
 
     /// NOT-01 (pure supplement; owner decision on #115): each status needing
@@ -2365,6 +2390,203 @@ mod tests {
                 .iter()
                 .filter(|row| labels.contains(&row.status.as_str()));
             assert_eq!(still.count(), 0, "a relay linked again: {rows:?}");
+        }
+    }
+
+    mod held {
+        //! ST-17 and ST-18 (pure supplements, #2078): a row under a confirmed Delete
+        //! keeps the group and place it had, whatever becomes of its session, until
+        //! it goes or the Delete fails.
+        use super::*;
+
+        /// A row that needs attention since 300, one Running since 200 and one Idle
+        /// since 100, in that order.
+        fn three() -> (Registry, [SessionAt; 3]) {
+            let mut registry = Registry::new(None);
+            let ids = [
+                (3, "asks", status(State::NeedsAttention, 300)),
+                (2, "works", status(State::Running, 200)),
+                (1, "rests", status(State::Idle, 100)),
+            ]
+            .map(|(suffix, command, report)| {
+                let id = opened(&mut registry, (suffix, command), true, 1);
+                registry.client(&id, report, at(2));
+                id
+            });
+            (registry, ids)
+        }
+
+        fn unconfirmed() -> ClientEvent {
+            ClientEvent::Termination(Termination::Unconfirmed("lost".into()))
+        }
+
+        fn refused() -> ClientEvent {
+            ClientEvent::Termination(Termination::Refused("busy".into()))
+        }
+
+        /// Its command ending, either way, its status changing, its connection lost
+        /// or its Kill unconfirmed never moves a Terminating row, up or down; it goes
+        /// from its place.
+        #[test]
+        fn st_17_a_terminating_row_keeps_its_place_whatever_its_session_does() {
+            for event in [
+                ended(Outcome::Exit(1), Some(900)),
+                ended(Outcome::Exit(0), None),
+                ended(Outcome::Signal(9), Some(1)),
+                status(State::NeedsAttention, 900),
+                status(State::Running, 900),
+                status(State::Idle, 1),
+                ClientEvent::Ended,
+                unconfirmed(),
+            ] {
+                let (mut registry, [_, works, _]) = three();
+                registry.confirm(&works);
+                registry.client(&works, event.clone(), at(950));
+                assert_eq!(
+                    shown(&registry),
+                    ["Needs attention|asks", "Terminating|works", "Idle|rests"],
+                    "{event:?}"
+                );
+                registry.dismiss(&works);
+                assert_eq!(shown(&registry), ["Needs attention|asks", "Idle|rests"]);
+            }
+        }
+
+        /// A relay's link going down, its label changing or it linking again never
+        /// moves a Terminating row, nor one confirmed while the link was down.
+        #[test]
+        fn st_17_a_terminating_row_keeps_its_place_whatever_its_link_does() {
+            let mut registry = Registry::new(None);
+            registry.relay(FIRST, "buildbox".to_owned());
+            for (suffix, command, state) in [
+                (1, &b"vim"[..], State::Running),
+                (2, b"top", State::Idle),
+                (3, b"make", State::Idle),
+            ] {
+                let id = remote(FIRST, suffix);
+                registry.advertised(FIRST, advertisement(suffix, command, &[]), at(1));
+                registry.client(&id, ClientEvent::Opened { status: true }, at(1));
+                registry.client(&id, status(state, 10 - u64::from(suffix)), at(2));
+            }
+            registry.confirm(&remote(FIRST, 1));
+            let retrying = Recovery::Retrying("lost".to_owned());
+            registry.down(FIRST, &retrying, Label::LinkLost, at(20));
+            let lost = ["Terminating|vim", "Link lost|top", "Link lost|make"];
+            assert_eq!(shown(&registry), lost);
+            registry.confirm(&remote(FIRST, 2));
+            registry.down(FIRST, &retrying, Label::OnHold, at(30));
+            let held = ["Terminating|vim", "On hold|make", "Terminating|top"];
+            assert_eq!(shown(&registry), held);
+            registry.relinked(FIRST, at(40));
+            let relinked = ["Terminating|vim", "Disconnected|make", "Terminating|top"];
+            assert_eq!(shown(&registry), relinked);
+        }
+
+        /// A Delete that fails gives the row the group and place of its status at
+        /// that moment, not the ones it had; an unconfirmed Kill is no failure yet.
+        /// Deleting it again holds the place it has then.
+        #[test]
+        fn st_17_a_failed_delete_gives_the_row_its_status_place() {
+            let (mut registry, [asks, _, _]) = three();
+            registry.confirm(&asks);
+            registry.client(&asks, status(State::Idle, 50), at(4));
+            registry.client(&asks, unconfirmed(), at(5));
+            let held = ["Terminating|asks", "Running|works", "Idle|rests"];
+            assert_eq!(shown(&registry), held);
+            registry.client(&asks, refused(), at(6));
+            assert_eq!(
+                shown(&registry),
+                ["Running|works", "Idle|rests", "Idle|asks"]
+            );
+            registry.confirm(&asks);
+            registry.client(&asks, status(State::NeedsAttention, 900), at(7));
+            let again = ["Running|works", "Idle|rests", "Terminating|asks"];
+            assert_eq!(shown(&registry), again);
+        }
+
+        /// A Removing row whose relay advertises its session again keeps its place
+        /// too.
+        #[test]
+        fn st_18_a_removing_row_keeps_its_place() {
+            let mut registry = Registry::new(None);
+            for suffix in [1, 2] {
+                let id = remote(FIRST, suffix);
+                registry.advertised(FIRST, advertisement(suffix, b"vim", &[]), at(1));
+                registry.client(&id, ClientEvent::Opened { status: true }, at(1));
+                registry.client(&id, ClientEvent::Ended, at(10 - u64::from(suffix)));
+                registry.withdrawn(FIRST, id.id.bytes());
+            }
+            let (_, offer) = registry.confirm(&remote(FIRST, 2)).unwrap();
+            assert_eq!(offer, Offer::Remove);
+            let held = ["Disconnected|vim", "Removing|vim"];
+            assert_eq!(shown(&registry), held);
+            registry.advertised(FIRST, advertisement(2, b"vim", &[]), at(50));
+            assert_eq!(shown(&registry), held);
+        }
+
+        /// The attention jump and the host attention count go by what a session's
+        /// daemon says now, never by the place its Delete holds: the row counts
+        /// while it is connected and needs attention, by the time that began, and
+        /// no longer once it is acknowledged, final, disconnected or behind a link
+        /// that is down.
+        #[test]
+        fn a_held_row_counts_for_the_jump_only_while_it_needs_attention_now() {
+            for (event, needing) in [
+                (unconfirmed(), 1),
+                (status(State::NeedsAttention, 900), 1),
+                (status(State::Acknowledged, 900), 0),
+                (ended(Outcome::Exit(0), Some(900)), 0),
+                (ClientEvent::Ended, 0),
+            ] {
+                let (mut registry, [asks, _, _]) = three();
+                registry.confirm(&asks);
+                assert_eq!(registry.attention().as_ref(), Some(&asks));
+                registry.client(&asks, event.clone(), at(950));
+                assert_eq!(shown(&registry)[0], "Terminating|asks", "{event:?}");
+                assert_eq!(registry.needing_attention(), needing, "{event:?}");
+                let target = (needing == 1).then_some(&asks);
+                assert_eq!(registry.attention().as_ref(), target, "{event:?}");
+            }
+            let (mut registry, [asks, works, _]) = three();
+            registry.confirm(&works);
+            registry.client(&works, status(State::NeedsAttention, 900), at(950));
+            assert_eq!(shown(&registry)[1], "Terminating|works");
+            assert_eq!(registry.needing_attention(), 2);
+            assert_eq!(
+                registry.attention(),
+                Some(works),
+                "the newest: not {asks:?}"
+            );
+
+            let mut registry = Registry::new(None);
+            let id = remote(FIRST, 1);
+            registry.advertised(FIRST, advertisement(1, b"vim", &[]), at(1));
+            registry.client(&id, ClientEvent::Opened { status: true }, at(1));
+            registry.client(&id, status(State::NeedsAttention, 2), at(2));
+            registry.confirm(&id);
+            assert_eq!(registry.needing_attention(), 1);
+            let retrying = Recovery::Retrying("lost".to_owned());
+            registry.down(FIRST, &retrying, Label::LinkLost, at(3));
+            assert_eq!(registry.needing_attention(), 0);
+            assert_eq!(registry.attention(), None);
+        }
+
+        /// Initial selection never takes a session that ended, or waits for one
+        /// that has reported, because of the place its Delete holds.
+        #[test]
+        fn initial_selection_goes_by_a_held_rows_status_now() {
+            let (mut registry, [asks, works, _]) = three();
+            registry.confirm(&asks);
+            assert_eq!(registry.eligible().as_ref(), Some(&asks));
+            registry.client(&asks, ended(Outcome::Exit(0), None), at(5));
+            assert_eq!(shown(&registry)[0], "Terminating|asks");
+            assert_eq!(registry.eligible(), Some(works));
+
+            let new = opened(&mut registry, (4, "new"), true, 5);
+            registry.confirm(&new);
+            assert!(registry.starting(&new));
+            registry.client(&new, status(State::Idle, 6), at(6));
+            assert!(!registry.starting(&new));
         }
     }
 }

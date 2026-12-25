@@ -72,7 +72,7 @@ const DISCOVERY: Options = Options {
 
 /// Diagnostics are logged here, on the caller's thread, so its subscriber records them.
 pub fn discover_live(home: &Path) -> io::Result<Vec<LiveSession>> {
-    discover_live_on(home, &climon2_discovery::System)
+    discover_live_on(home, &crate::deadlines::probes())
 }
 
 /// [`discover_live`] on `clock`.

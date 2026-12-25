@@ -246,7 +246,7 @@ passive client has its own owner thread. Clients start eagerly, newest created
 first, with bounded concurrent starts; continuous discovery adds clients for
 new sessions, and background clients never take control. Native client crashes
 can terminate the entire monitor. Ratatui draws the permanent top row, the
-body and the basic [selector](../../../GLOSSARY.md#attachment-and-control).
+body and the [sessions drawer](../../../GLOSSARY.md#monitor-interface).
 
 **Current (#108):** Enter acquires the selected session through its client,
 which relays its control, restorations and display. The monitor parses them
@@ -287,11 +287,12 @@ scrollback inspection and reconnects passively without automatic takeover.
 Known completion stops retries. These relationships do not introduce a session
 survival guarantee or a persisted archive of completed sessions.
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md), implemented by #116 to #118, adds exponential
-passive recovery, read-only disconnected history with a `Reconnecting...` overlay,
+passive recovery, read-only disconnected history under a tab such as
+`Disconnected · Reconnecting... · read-only history`,
 and coordinated concurrent shutdown. Local instance cleanup and joins precede
-run-local selector dismissal; stalled cleanup ends the whole monitor process,
+run-local dismissal of the row; stalled cleanup ends the whole monitor process,
 never an individual thread or loaded library. Connected revoked sessions show
-their placeholder, not cached history. Selector Delete uses the existing Kill
+their take control screen, not cached history. Delete in the sessions drawer uses the existing Kill
 semantics and adds confirmed termination/removal, not another runtime artifact.
 
 The agreed [operational limits](../behaviour/monitor/operational-limits.md), implemented as

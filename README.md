@@ -22,11 +22,15 @@ that tracks every session:
   output. When a busy session goes quiet, such as a build that finished or an
   agent waiting for an answer, it needs your attention. A notice pops up in the
   corner, the bell rings, and the session moves to the top of the list.
-- **Jump straight to it.** One command takes you to the session that most
+- **Jump straight to it.** One key takes you to the session that most
   recently started needing attention.
 - **Leave sessions running.** Sessions keep going when you switch away, or
   when you close the monitor. Open it again later and pick up where you left
   off.
+
+<p align="center">
+  <img src="assets/monitor.png" alt="The monitor: on the left a list of four sessions, one of them marked Needs attention; on the right the session being viewed, a test run; in the corner a notice naming the session that needs attention" width="800">
+</p>
 
 ## Quick start
 
@@ -66,26 +70,32 @@ c2 monitor
 
 ## Monitor keys
 
-Some commands have a key of their own. The rest follow the **escape prefix**,
-Ctrl+]: press Ctrl+], let go, then press the next key. The monitor's screen
-calls it Ctrl+5, which most terminals send as the same key.
+A monitor command has a key of its own, or one that follows the **escape
+prefix**, Ctrl+]: press Ctrl+] (or Ctrl+5, the same key to a terminal), let go,
+then press the key.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+P | Open the command palette, which lists every command and its keys |
-| Ctrl+G | Open the sessions list |
-| Ctrl+S | Show the sessions beside the one you are viewing |
+| Ctrl+P | Open the command palette, which lists every command |
+| Ctrl+S | Show the sessions beside the one you are viewing, in the **sessions drawer**; press it again to shrink the drawer to a narrow column |
+| Ctrl+G | Open the sessions list, with a search |
 | Alt+Down, Alt+Up | Go to the next or previous session |
-| Ctrl+] then `j` | Jump to the session that needs attention |
+| Ctrl+F | Jump to the session that most recently started needing attention |
+| Ctrl+L | Open the links dialog, for [other machines](#sessions-on-other-machines) |
 | Ctrl+Y | Send the session's last copy to your clipboard |
-| Ctrl+] then `l` | Open the links dialog, for [other machines](#sessions-on-other-machines) |
-| Ctrl+] then `?` | Show the keys, and change them |
+| Ctrl+E | Name the session, colour it or give it a note |
+| Ctrl+B | Show and change the keys |
 | Ctrl+] then `x` | Exit the monitor; sessions keep running |
 
 In the sessions list, type to search by status, machine, name or title, use the
 arrow keys to move, Enter to switch, Esc to cancel, and Del to end a session.
 Everything else you type goes to the session you are viewing. To send that
 session a key the monitor uses, such as Ctrl+P, press Ctrl+] first.
+
+To copy text, select it with the mouse and right-click. If the program in the
+session uses the mouse itself, first run **Toggle snapshot mode** from the
+command palette: it freezes the screen, so you can select anything on it. The
+[monitor guide](docs/for-humans/guide/monitor.md) has the rest.
 
 ## Sessions on other machines
 
@@ -108,7 +118,7 @@ name in its own column, and you control it as you do a local one. A copy a
 remote session makes is announced with the machine's name, and Ctrl+Y sends it
 to your clipboard.
 
-Ctrl+] then `l` opens the **links dialog**, where you pair, disconnect,
+Ctrl+L opens the **links dialog**, where you pair, disconnect,
 reconnect, rename and forget relays; the `c2 monitor` verbs `pair`, `list`,
 `edit`, `disconnect`, `reconnect` and `forget` (`p`, `l`, `e`, `d`, `r`, `f`)
 do the same from a shell. A session whose link is lost shows why in place of

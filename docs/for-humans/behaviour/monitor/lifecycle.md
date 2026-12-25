@@ -116,7 +116,7 @@ of them loses its control and does not get it back by itself.
 
 **Losing control is never a reason to take it back.** When another client
 takes control of the session a monitor shows, that monitor shows the
-[placeholder](../../../../GLOSSARY.md#attachment-and-control), saying the
+[take control screen](../../../../GLOSSARY.md#attachment-and-control), saying the
 session is viewed elsewhere, until its user presses the take-control key or
 chooses the session again. So two monitors that show the same session
 settle: the one whose user acted last controls it, and the other waits.
@@ -143,7 +143,7 @@ their records come back in the session daemon's order:
 | The connection or the session daemon ends in between. | The Yield ends with the connection. A session not shown stays as it is on its next connection, and choosing it takes control of it. |
 | The session's command ends while it is yielded. | Its row shows the outcome, and the session shows its last screen (below). |
 | The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session, and a Take control for it waits. |
-| The Yield is refused for another reason. | The monitor logs it and holds nothing. The session daemon may still count the monitor as the controller until another client takes control. If the session was chosen again meanwhile, it shows the refusal and the placeholder. Whenever control of it is asked for next, a new Yield goes first. |
+| The Yield is refused for another reason. | The monitor logs it and holds nothing. The session daemon may still count the monitor as the controller until another client takes control. If the session was chosen again meanwhile, it shows the refusal and the take control screen. Whenever control of it is asked for next, a new Yield goes first. |
 
 **Consequences.** A yielded session runs on with no controller. An
 [ordinary session](../../../../GLOSSARY.md#sessions) whose only monitor
@@ -185,20 +185,44 @@ applies to them as to local sessions.
 
 ## History and passive recovery
 
-Disconnected sessions expose their retained terminal/history read-only. Overlay
-exactly `Reconnecting...` while an automatic passive attempt is scheduled or
-running. If permanent rejection stops recovery, show an explicit disconnected/
-error overlay instead. Missing cache shows a truthful placeholder. Completed and
+Disconnected sessions expose their retained terminal/history read-only, under
+the read-only history tab. Missing cache says so truthfully, with exactly
+`Reconnecting...` under it while an automatic passive attempt is scheduled or
+running, or why recovery stopped. Completed and
 failed sessions allow retained history without retry.
 
-A connected session controlled elsewhere shows the normal placeholder, not its
+**The read-only history tab** (agreed in
+[#1455](https://github.com/jackgeek/climon2/issues/1455), implemented by
+[#1483](https://github.com/jackgeek/climon2/issues/1483)) is a tab over a
+final, disconnected or link-lost session's retained history, which names its
+status, what happens next (`Reconnecting...` during a scheduled or running
+attempt, `Not reconnecting: <why>` once recovery stops) and
+`read-only history`. [Chrome](chrome.md#read-only-history) gives its look and
+its exact wording for each state. The line that marks discarded older history
+is unchanged. The `Reconnecting...` wording of
+[ADR 0007](../../../adr/0007-daemon-owned-virtual-terminal.md) now lives in
+this tab.
+
+A connected session controlled elsewhere shows the normal
+[take control screen](../../../../GLOSSARY.md#attachment-and-control), not its
 revoked cached terminal. There is no separate revoked-cache inspection route.
 This removes the earlier planned requirement for such a route. No prefix+h,
-prefix+r or additional history/retry binding is added.
+prefix+r or additional history/retry binding is added. Wherever the
+take control screen is not shown, Take control is unavailable with the reason `Only on the take control screen`.
 
 Selector Enter retains its agreed behavior: acquire a connected nonfinal session,
 or explicitly open disconnected/final retained history read-only. Read-only
 inspection sends no application input, acquisition or acknowledgement.
+
+A key meant for the session that goes nowhere flashes the reason already on
+screen, as [dropped keys](keys.md#dropped-keys) describes
+([#1503](https://github.com/jackgeek/climon2/issues/1503)). That holds on the take control screen
+(the take-control key included, where it cannot act), over read-only history,
+on a session not yet connected and on a host too small. The key is still
+thrown away.
+
+[Snapshot mode](text-selection.md#snapshot-mode) ends when the session it shows ends or loses its link, as it
+does on a switch of session or a resize.
 
 Use automatic exponential backoff for uncertain transport loss, recoverable
 startup failures (including a missing library), and safely contained worker
@@ -226,8 +250,9 @@ for the session the monitor has selected. A session the monitor
 yielded is taken again when the monitor next shows it
 ([control follows showing](#control-follows-showing)).
 Remove the
-reconnection overlay after reconnect; a selected non-controller shows its
-connected placeholder until explicit acquisition. Daemon-initiated passive
+reconnection overlay (with #1455, the read-only history tab) after
+reconnect; a selected non-controller shows its connected take control
+screen until explicit acquisition. Daemon-initiated passive
 succession remains valid under the agreed wire rules, not a monitor takeover
 request. Control, current restoration and readiness still gate live input.
 
@@ -277,8 +302,10 @@ and no other session of the link waits for that. The hub monitor then
 opens the session again by itself, as it does after any recoverable end.
 
 On the hub monitor, every remote session of that relay becomes Disconnected
-and keeps its retained history read-only, under exactly `Reconnecting...`
-while the relay is redialled, or under the reason once the ending is final.
+and keeps its retained history read-only, under the
+[read-only history tab](#history-and-passive-recovery):
+`Link lost · Reconnecting... · read-only history` while the relay is
+redialled, or the reason once the ending is final.
 Input typed during the gap is discarded, and a Kill in flight is never
 replayed: its outcome is learned passively after the reconnect.
 
@@ -345,7 +372,7 @@ In three cases the monitor does not take control then:
 The first two hold however often the connection is lost and comes back
 meanwhile, and end if the session daemon gives the monitor control by a
 [promotion](../../../../GLOSSARY.md#attachment-and-control). While one of
-them holds, the session shows the placeholder.
+them holds, the session shows the take control screen.
 
 For a remote session the relay's
 [Stream opened](../../protocol/monitor-link/stream-opened.md) still says
@@ -364,7 +391,7 @@ end ([#2139](https://github.com/jackgeek/climon2/issues/2139)):
 - with a Retake for the control period it held, which the session daemon
   grants only if nobody has controlled the session since the relay yielded
   it. A monitor that took control in between keeps it, and the view shows
-  the placeholder until its user takes control.
+  the take control screen until its user takes control.
 
 The monitor knows that a stream fell behind only from the reason the relay
 gives for the stream's end. After any other end of a client with no link
@@ -375,7 +402,7 @@ carry Yield and Retake.
 leaves the session to the session daemon's succession, which may give
 control to another attached client, and each reconnect takes it back for
 the monitor. A user at that other client sees the session come alive when
-the link drops and the placeholder return when it comes back. Their own
+the link drops and the take control screen return when it comes back. Their own
 take-control key ends this: the monitor then no longer controls the session
 when its link next drops, so it takes nothing back.
 
@@ -395,6 +422,11 @@ session creation in the selector remains out of scope.
 
 Default to **Cancel**. Offer explicit **Terminate and remove**, or **Remove** for
 an already-final session. Cancel/Escape makes no request and changes nothing.
+As agreed in #1455, the confirmation is a
+[dialog](chrome.md#dialogs) that ends with the buttons
+`[ Cancel ] [ Terminate and remove ]`, the second in red, and a click outside
+it is Cancel. A remote session's machine shows in it as a
+[machine chip](chrome.md#the-machine-chip).
 Rows reordering never retargets the dialog; dialog input never leaks to a session.
 If the captured session becomes final while the dialog is open, confirmation may
 skip Kill, but it still concerns the same GUID. Unknown/disconnected is not proof
@@ -462,7 +494,15 @@ Prefix+x and catchable SIGINT/SIGTERM/SIGHUP enter one shutdown path:
    thread. Never successfully destroy an instance with outstanding deliveries.
 5. Restore the host terminal and emit the specified root attention `clear` before
    final shell diagnostics. Restoration failure must be reported, not described
-   as success.
+   as success. Next to that `clear`, write
+   `🔗 climon2` and pop the host's title from the title stack (see the host's
+   title below).
+
+**The host's title** (#1504). While it sets up the host terminal, the monitor
+pushes the host's title on the title stack; once that is done, it writes
+[its own title](chrome.md#the-hosts-title). At orderly exit it writes `🔗 climon2` without a count, then pops the title stack, next
+to the root attention `clear`, so the host's title comes back. A host without
+a title stack keeps `🔗 climon2` after exit.
 
 Record separate evidence for daemon-accepted deliberate detach/passive
 deregistration, connection closure, final client outcome, worker cleanup and
@@ -580,8 +620,10 @@ manual screenshots or assertions about this documentation:
 - Exponential passive recovery after transport/startup/panic failure, permanent
   rejection and final stopping, no overlapping instances, takeover or work replay.
 - Disconnected read-only cache with exact reconnecting/error overlay, cache loss,
-  recovery to non-controller placeholder and prohibited connected revoked history.
-- Terminal modes/termios and root attention clear on orderly exit; broken output,
+  recovery to non-controller take control screen and prohibited connected
+  revoked history.
+- Terminal modes/termios and root attention clear on orderly exit, with
+  the title stack's push at start and pop at exit; broken output,
   shared failure, signals and repeated shutdown with truthful exit outcomes.
 - Identity-safe default-Cancel Delete, completion racing with confirmation,
   duplicate suppression, kill rejection/indeterminate outcome, cleanup before

@@ -548,7 +548,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         redials(clocks.hub.as_ref(), &hub, 0);
 
         relay.wait_for(&format!(" Linked with {}", host_name()));
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(&mut monitor, &running());
         chosen(&mut monitor, "Gamma");
         shows(&mut monitor, &hub_size());
@@ -607,7 +607,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
         );
 
         relay.start_again();
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(&mut monitor, &running());
         chosen(&mut monitor, "Gamma");
         shows(&mut monitor, &hub_size());

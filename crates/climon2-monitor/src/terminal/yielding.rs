@@ -195,7 +195,7 @@ impl Terminal {
     /// held is over from this moment, before the Yield is answered, since
     /// no revocation follows a Yield: nothing more is asked under it and
     /// no view of it is kept. Nothing is known from here on of who
-    /// controls the session, so its placeholder no longer says it is
+    /// controls the session, so its take control screen no longer says it is
     /// viewed elsewhere (#400). Control wanted that still waits for a
     /// Yield's answer is wanted no more.
     pub(crate) fn leave(&mut self) -> Option<Request> {

@@ -6,7 +6,7 @@ use crate::{
     action::{Action, Choice, Drive},
     command::{self, Command, Context, LibraryCommand, Situation, Unavailable},
     machine::SessionAt,
-    session::placeholder,
+    session::take_control_screen,
 };
 
 impl Monitor {
@@ -19,7 +19,7 @@ impl Monitor {
     /// Whether `command` can run now, and if not, why: under a modal
     /// element only exit, the jump and the element's own commands act, an
     /// element's commands only inside it, a session command only with a
-    /// target, and take control only on the placeholder.
+    /// target, and take control only on the take control screen.
     pub fn available(&self, command: Command, context: &Context) -> Result<(), Unavailable> {
         self.situated(command, context, self.selected())
     }
@@ -58,13 +58,13 @@ impl Monitor {
         context: &Context,
         selected: Option<&SessionAt>,
     ) -> Result<(), Unavailable> {
-        let placeholder = |id: &SessionAt| {
+        let shows = |id: &SessionAt| {
             let kind = self.registry.kind(id);
-            kind.is_some_and(|kind| placeholder(kind, self.control(id)))
+            kind.is_some_and(|kind| take_control_screen(kind, self.control(id)))
         };
         let situation = Situation {
             selected,
-            placeholder: &placeholder,
+            take_control_screen: &shows,
         };
         command::availability(command, context, &situation)
     }

@@ -1,16 +1,16 @@
 # Monitor library seams for the redesign
 
 Decided 2026-12-10 on [#618](https://github.com/jackgeek/climon2/issues/618)
-(map [#604](https://github.com/jackgeek/climon2/issues/604)). Presence is
-built (#847); the other seams are not yet.
-The redesigned TUI needs the monitor library to offer more, and keeps some
+(map [#604](https://github.com/jackgeek/climon2/issues/604)). The seams are
+built; the library's README says what of each.
+The TUI needed the monitor library to offer more, and keeps some
 work for itself. The decisions are published in three places:
 
 - **The library's contract**, seam by seam: presence (`Covered`, `Glanced`,
   `Viewed`), status state values, toast kinds, notices and requeue, the bell,
   the command registry and key resolver, the scored matcher and the drawer
   search string, and annotations. In
-  [`crates/climon2-monitor/README.md`](../../crates/climon2-monitor/README.md#seams-for-the-redesigned-tui-618-decided-not-yet-built).
+  [`crates/climon2-monitor/README.md`](../../crates/climon2-monitor/README.md#seams-for-the-redesigned-tui-618).
 - **The moves across the seam**: notices, the bell, key bindings, consumer
   commands, the key resolver and availability, each with its reason. In
   [ADR 0011, "Amended 2026-12-10"](../adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10).

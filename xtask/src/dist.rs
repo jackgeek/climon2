@@ -99,7 +99,7 @@ fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
         for (package, _) in release::PACKAGES {
             messages += &release::build(root, &build, package, Some(target))?;
         }
-        licences::verify(&licences, &messages, &build.join(target))?;
+        licences::verify(root, &licences, &messages, &build, target)?;
     }
     let name = format!("climon2-{version}-{}", platform.suffix);
     let payload = scratch.path().join(&name);

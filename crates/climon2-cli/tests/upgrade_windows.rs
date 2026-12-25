@@ -369,7 +369,7 @@ fn loss_02_the_upgrade_restart_hands_the_session_shown_back_to_its_attachment() 
         let alpha = watched(&relay, "Alpha");
         let mut attached = attach(&relay, &alpha);
         shows(&mut attached, "SIZE 24 80");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(&mut monitor, &[&["yak", "Alpha"], &["yak", RELAYED]]);
         support::hub::escape(&mut monitor);
         enter(&mut monitor, "Alpha");
@@ -414,7 +414,7 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
         let gamma = ordinary(&relay, "Gamma");
         let mut attached = attach(&relay, &alpha);
         shows(&mut attached, "SIZE 24 80");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(
             &mut monitor,
             &[&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]],

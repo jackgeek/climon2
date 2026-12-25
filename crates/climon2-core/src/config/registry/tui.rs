@@ -15,6 +15,10 @@ const MARGIN: Range = Range {
     min: 0,
     max: MOST_MARGIN as u64,
 };
+const CELLS: Range = Range {
+    min: DRAWER_CELLS as u64,
+    max: u16::MAX as u64,
+};
 const DRAWER: Kind = Kind::Width {
     least: DRAWER_CELLS,
 };
@@ -38,12 +42,19 @@ const fn animation(path: &'static str, default: u64, description: &'static str) 
 }
 
 /// Everything under `tui` before the theme.
-pub(super) const TUI: [Setting; 15] = [
+pub(super) const TUI: [Setting; 18] = [
     Setting::new(
         "tui.show_key_hints",
         Kind::Boolean,
         Value::Boolean(true),
         "Whether the command palette hint and the first-run toast show.",
+    )
+    .to(MONITOR),
+    Setting::new(
+        "tui.show_tips",
+        Kind::Boolean,
+        Value::Boolean(true),
+        "Whether a toast shares a tip when the monitor starts, each at most twice.",
     )
     .to(MONITOR),
     Setting::new(
@@ -63,8 +74,15 @@ pub(super) const TUI: [Setting; 15] = [
     Setting::new(
         "tui.chrome_dimensions.session_drawer.small.width",
         DRAWER,
-        Value::Text("20%"),
+        Value::Text("15%"),
         "Width of the small sessions drawer: cells, or a percentage of the terminal.",
+    )
+    .to(MONITOR),
+    Setting::integer(
+        "tui.chrome_dimensions.session_drawer.small.min_width",
+        CELLS,
+        30,
+        "Fewest cells a percentage small.width gives; a width in cells may be under it.",
     )
     .to(MONITOR),
     Setting::new(
@@ -86,7 +104,7 @@ pub(super) const TUI: [Setting; 15] = [
     ),
     animation(
         "tui.animation_ms.drawer_text_fade_in",
-        100,
+        0,
         "Milliseconds a drawer's text takes to fade in; 0 is immediate.",
     ),
     animation(
@@ -97,12 +115,17 @@ pub(super) const TUI: [Setting; 15] = [
     animation(
         "tui.animation_ms.toast_hold",
         2000,
-        "Milliseconds a toast stays before it fades.",
+        "Milliseconds a toast stays before it fades; a tip always stays 8 seconds.",
     ),
     animation(
         "tui.animation_ms.toast_fade",
         300,
         "Milliseconds a toast takes to fade; 0 is immediate.",
+    ),
+    animation(
+        "tui.animation_ms.key_dropped",
+        350,
+        "Milliseconds a key that goes nowhere flashes the reason on screen, with animations off too; 0 turns the flash off.",
     ),
     Setting::new(
         "tui.toast.position",
@@ -129,10 +152,10 @@ pub(super) const TUI: [Setting; 15] = [
         path: "tui.status_bar.items",
         kind: Kind::StatusItems,
         default: SettingDefault::Unset {
-            meaning: "The status drawer and the status bar show their default items.",
+            meaning: "The band and the status bar show their default items.",
             example: Example::Toml(r#"[{ item = "status" }, { item = "label", width = "50%" }]"#),
         },
-        description: "What the status drawer and the status bar show, in order, and how wide.",
+        description: "What the band and the status bar show, in order, and how wide.",
         checked_by: &[],
         given_to: MONITOR,
     },
@@ -141,7 +164,7 @@ pub(super) const TUI: [Setting; 15] = [
 const fn style(
     path: &'static str,
     color: &'static str,
-    [bold, inverted, italic]: [bool; 3],
+    [bold, inverted, italic, fill, brighten]: [bool; 5],
     description: &'static str,
 ) -> Setting {
     let default = Value::Style {
@@ -149,6 +172,8 @@ const fn style(
         bold,
         inverted,
         italic,
+        fill,
+        brighten,
     };
     Setting::new(path, Kind::Style, default, description).to(MONITOR)
 }
@@ -157,35 +182,43 @@ const fn border(path: &'static str, color: &'static str, description: &'static s
     Setting::new(path, Kind::Border, Value::Border { color }, description).to(MONITOR)
 }
 
-const PLAIN: [bool; 3] = [false, false, false];
-const BOLD: [bool; 3] = [true, false, false];
-const INVERTED: [bool; 3] = [false, true, false];
-const ITALIC: [bool; 3] = [false, false, true];
+const PLAIN: [bool; 5] = [false; 5];
+const BOLD: [bool; 5] = [true, false, false, false, false];
+const INVERTED: [bool; 5] = [false, true, false, false, false];
+const BRIGHTENED: [bool; 5] = [false, true, false, false, true];
+const ITALIC: [bool; 5] = [false, false, true, false, false];
+const FILL: [bool; 5] = [false, false, false, true, false];
 
-/// `tui.theme`: 35 settings, one for each style.
-pub(super) const THEME: [Setting; 35] = [
+/// `tui.theme`: 36 settings, one for each style.
+pub(super) const THEME: [Setting; 36] = [
+    style(
+        "tui.theme.machine",
+        "default",
+        INVERTED,
+        "How the chip that names a remote session's machine is drawn.",
+    ),
     style(
         "tui.theme.status.needs_attention",
         "yellow",
-        [true, true, false],
+        [true, true, false, false, false],
         "How a session that needs attention is drawn.",
     ),
     style(
         "tui.theme.status.acknowledged",
         "cyan",
-        INVERTED,
+        PLAIN,
         "How a session whose attention was acknowledged is drawn.",
     ),
     style(
         "tui.theme.status.running",
-        "blue",
-        INVERTED,
+        "green",
+        FILL,
         "How a running session is drawn.",
     ),
     style(
         "tui.theme.status.idle",
-        "default",
-        INVERTED,
+        "white",
+        PLAIN,
         "How an idle session is drawn.",
     ),
     style(
@@ -220,7 +253,7 @@ pub(super) const THEME: [Setting; 35] = [
     ),
     style(
         "tui.theme.status.disconnected",
-        "bright-black",
+        "white",
         PLAIN,
         "How a session whose daemon is not connected is drawn.",
     ),
@@ -244,13 +277,13 @@ pub(super) const THEME: [Setting; 35] = [
     ),
     style(
         "tui.theme.status.link_disconnected",
-        "bright-black",
+        "white",
         PLAIN,
         "How a session whose link is disconnected is drawn.",
     ),
     style(
         "tui.theme.status.dialling",
-        "cyan",
+        "white",
         PLAIN,
         "How a session whose link is dialling is drawn.",
     ),
@@ -274,7 +307,7 @@ pub(super) const THEME: [Setting; 35] = [
     ),
     style(
         "tui.theme.status.pair_again",
-        "bright-black",
+        "white",
         PLAIN,
         "How a session whose link must be paired again is drawn.",
     ),
@@ -301,14 +334,14 @@ pub(super) const THEME: [Setting; 35] = [
     style(
         "tui.theme.drawer.highlight",
         "default",
-        INVERTED,
+        BRIGHTENED,
         "How the highlighted row of a drawer is drawn.",
     ),
     style(
         "tui.theme.drawer.selected",
-        "magenta",
+        "bright-black",
         BOLD,
-        "How the selected session is drawn in the sessions drawer.",
+        "The selected session: the frame's colour without a session colour, and the title's style.",
     ),
     style(
         "tui.theme.drawer.title",
@@ -338,7 +371,7 @@ pub(super) const THEME: [Setting; 35] = [
     style(
         "tui.theme.palette.highlight",
         "default",
-        INVERTED,
+        BRIGHTENED,
         "How the command palette draws its highlighted command.",
     ),
     style(

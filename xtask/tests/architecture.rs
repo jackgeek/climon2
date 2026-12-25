@@ -25,6 +25,7 @@ const PACKAGES: &[&str] = &[
     "climon2-link-peers",
     "climon2-test-term",
     "climon2-test-net",
+    "climon2-test-home",
     "climon2-fixtures",
     "climon2-e2e",
     "climon2-second-release",
@@ -95,6 +96,7 @@ fn is_test_only(name: &str) -> bool {
         name,
         "climon2-test-term"
             | "climon2-test-net"
+            | "climon2-test-home"
             | "climon2-link-peers"
             | "climon2-fixtures"
             | "climon2-e2e"

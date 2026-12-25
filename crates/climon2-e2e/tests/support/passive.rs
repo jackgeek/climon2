@@ -147,6 +147,26 @@ pub fn kept_at(millis: u64, log: &Path) -> Value {
     step
 }
 
+/// The step that waits until the instance that logs to `log` ended but for
+/// its Kill: its stream is over, or shutdown was seen, and the Kill's
+/// outcome is all it waits for (#2191).
+pub fn awaits_kill(log: &Path) -> Value {
+    json!({
+        "do": "await_log",
+        "path": log.to_str().unwrap(),
+        "says": "client instance ends once its Kill has an outcome",
+    })
+}
+
+/// Every wait for an instance's log heard what it waited for.
+pub fn assert_logged(report: &Value, steps: &Value) {
+    for (index, waited) in steps.as_array().unwrap().iter().enumerate() {
+        if waited["do"] == "await_log" {
+            assert_eq!(*step(report, index), true, "{waited}: {report:#}");
+        }
+    }
+}
+
 /// Every step of the library's clock did what it says; against a release
 /// archive, whose library has no such clock, none did, and its limits run
 /// out in real time.
