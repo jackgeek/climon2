@@ -609,6 +609,9 @@ mod tests {
         let lower = Rect::new(0, 5, 40, 7);
         assert_eq!(kept(&[lower], ALL[4]), Some(2));
         assert_eq!(kept(&[lower, row(2)], ALL[4]), None);
+        let all_but_the_top = Rect::new(0, 3, 40, 9);
+        assert_eq!(kept(&[all_but_the_top], ALL[4]), Some(0));
+        assert_eq!(kept(&[all_but_the_top], ALL[7]), Some(0));
         assert_eq!(kept(&[row(2), row(5), row(8)], ALL[8]), None);
         assert_eq!(kept(&[Rect::new(0, 9, 5, 1)], ALL[8]), Some(8));
     }
