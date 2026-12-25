@@ -6,7 +6,8 @@ The [toast](../../../../GLOSSARY.md#status-and-attention) that a
 
 **Status: implemented
 ([#1399](https://github.com/jackgeek/climon2/issues/1399),
-[#1408](https://github.com/jackgeek/climon2/issues/1408)).**
+[#1408](https://github.com/jackgeek/climon2/issues/1408),
+[#1400](https://github.com/jackgeek/climon2/issues/1400)).**
 
 ## The web monitor sends
 
@@ -42,7 +43,7 @@ none any more. A web view begins with none, so none is said after
 | `overflow` | `More events occurred. Check sessions list`: it stands for those that found the queue full. |
 | `notice` | Something about what the user of this web view did, such as a preference that could not be saved. |
 | `hint` | The first-run hint. It is not sent yet. |
-| `announcement` | Somebody was paired or revoked. It is not sent yet ([#1400](https://github.com/jackgeek/climon2/issues/1400)). |
+| `announcement` | Who can get in changed: see [Announcements](#announcements). |
 
 ## The web view answers
 
@@ -81,6 +82,49 @@ itself and for every other.
   shows goes when its time is over by the page's own clock.
 - What changes in a session's row while its toast shows changes nothing of the
   toast.
+
+## Announcements
+
+An `announcement` says that who can get in changed. The web monitor raises
+one for each of these, in the turn in which it happens:
+
+| What happened | `text` |
+|---|---|
+| A browser was paired with a pairing code. | `Paired "Phone" (9ce2277e) at http://localhost:7280, with a pairing code` |
+| A browser was paired with a passkey. | `Paired "Phone" (9ce2277e) at https://host.example, with the passkey "Keys" (1fe5bd18)` |
+| A web view revoked a paired browser. | `Revoked "Phone" (9ce2277e) at http://localhost:7280, in "Laptop" (93f48a3c)` |
+| A command on the serving machine revoked it. | `Revoked "Phone" (9ce2277e) at http://localhost:7280, on this machine` |
+| A pairing ended because it was not used. | `Pairing expired: "Phone" (9ce2277e) at http://localhost:7280 was not used` |
+| A web view added a passkey. | `Passkey added: "Keys" (1fe5bd18) for https://host.example, in "Laptop" (93f48a3c)` |
+| A passkey was removed. | `Passkey removed: "Keys" (1fe5bd18), in "Laptop" (93f48a3c)`, or `…, on this machine` |
+| Several were revoked on the serving machine at once, and nobody is left. | `Revoked all on this machine. Paired browsers: 3. Passkeys: 1.` No web view is left to be sent it. |
+
+- A paired browser is named by its name and its
+  [browser ID](../../../../GLOSSARY.md#web-monitor), and a passkey by its name
+  and its passkey ID. The address is the one the pairing or the passkey is
+  for. After `in` comes the paired browser whose web view made the change.
+- A name is text that a browser supplied. It stands in double quotes. A
+  double quote or a backslash in it is written with a backslash before it,
+  and a character that would not be seen is written as `\u{…}`. So a name
+  never ends its quotes, and the words outside the quotes are the web
+  monitor's own.
+- `session`, `machine`, `state` and `detail` are null.
+- An `announcement` is for every web view that is connected when it is raised.
+  It is sent ahead of every other toast and of a full queue, takes the place
+  of the toast that shows, and is never replaced by an `overflow` toast. The
+  toast it interrupted is sent again afterwards, under a new `id`, for a full
+  3,000 ms.
+- A [`toast_dismissed`](toast-dismissed.md) from one web view ends an
+  `announcement` for that web view only. Every other web view it is for keeps
+  being sent it until that one has answered [`toast_shown`](toast-shown.md)
+  and the three seconds are over, or has dismissed it, or is gone.
+- A web view that is not `visible` is sent the `announcement` once it can be
+  seen again, however much later that is, as long as its connection lasts.
+- Nothing is kept for a web view that connects later, or for one whose
+  connection was lost. With no web view connected no `announcement` is
+  raised. The same words are always printed on the serving machine's
+  terminal and recorded in its log.
+- A browser that is revoked is closed, and is sent no `announcement` of it.
 
 ## Example
 

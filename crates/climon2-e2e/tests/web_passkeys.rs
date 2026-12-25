@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Output};
 use support::{
     Package, scripted,
-    web::{listing, next, pair, pair_at, paired, quiet, unhurried},
+    web::{announced, listing, next, pair, pair_at, paired, quiet, unhurried},
 };
 
 /// A device that verifies its user, and one that does not.
@@ -167,6 +167,13 @@ fn wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user() {
         answered(&mut view, &made.request(5, "Phone's key")),
         done(5)
     );
+    // It is announced in the web views that are connected (WTOAST-03).
+    let added = format!(
+        "Passkey added: \"Phone's key\" ({}) for {here}, in \"Phone\" ({})",
+        made.passkey_id(),
+        phone.browser_id()
+    );
+    announced(&mut view, &added);
     let all = kept(&package);
     assert_eq!(all.len(), 1);
     assert_eq!(all, [entry_of(&made, "Phone's key", &here, &all[0])]);
@@ -235,6 +242,16 @@ fn wlim_03_a_33rd_passkey_is_refused_when_it_is_begun() {
         let name = format!("Key {count}");
         let added = answered(&mut view, &made.request(2 * count + 1, &name));
         assert_eq!(added, done(2 * count + 1), "passkey {count}");
+        if count == 0 {
+            // The first is announced, and stays unanswered: the others
+            // wait behind it.
+            let added = format!(
+                "Passkey added: \"Key 0\" ({}) for {here}, in \"Phone\" ({})",
+                made.passkey_id(),
+                phone.browser_id()
+            );
+            announced(&mut view, &added);
+        }
         credentials.push(made.credential);
     }
     let all = kept(&package);
@@ -320,6 +337,16 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
             answered(&mut view, &made.request(id + 1, name)),
             done(id + 1)
         );
+        if id == 0 {
+            // The first is announced there, and stays unanswered:
+            // whatever else is announced waits behind it.
+            let added = format!(
+                "Passkey added: \"First\" ({}) for {here}, in \"Phone\" ({})",
+                made.passkey_id(),
+                phone.browser_id()
+            );
+            announced(&mut view, &added);
+        }
         made
     });
 
@@ -363,13 +390,19 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
     assert_eq!(revoked.status.code(), Some(0), "{revoked:?}");
     assert_eq!(paired(&package).len(), 2);
 
-    // One record of the web monitor for the passkey a web view removed.
+    // One record of the web monitor for the passkey a web view removed,
+    // and one for the passkey the command removed while it ran.
     let log = web.log();
     let records: Vec<&str> = log
         .lines()
         .filter(|line| line.contains("passkey removed"))
         .collect();
-    assert_eq!(records.len(), 1, "{log}");
+    assert_eq!(records.len(), 2, "{log}");
+    let there = format!(
+        "passkey removed passkey=\"Second\" id=\"{}\" by=\"this machine\"",
+        second.passkey_id()
+    );
+    assert!(records[1].ends_with(&there), "{log}");
     let record = format!(
         "passkey removed passkey=\"First\" id=\"{}\" by=\"Laptop\" browser=\"{}\"",
         first.passkey_id(),

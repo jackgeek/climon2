@@ -33,7 +33,7 @@ use support::{
     Package,
     library::archive,
     scripted, scripted_with,
-    web::{c2, next, pair, paired, quiet, started, unhurried},
+    web::{announced, c2, next, pair, paired, quiet, started, unhurried},
 };
 
 /// The one frame a browser that is not paired gets: a close with code
@@ -152,6 +152,13 @@ fn wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more() {
     assert_closed(&mut greeting, "a web view that had not said hello");
     assert_signs_in_no_more(&phone, "revoked by the command");
     assert_eq!(keys(&package), [laptop.key_text(), tablet.key_text()]);
+    // Another browser's web view stays, and is told of it (WTOAST-03).
+    let gone = format!(
+        "Revoked \"Phone\" ({}) at {}, on this machine",
+        phone.browser_id(),
+        phone.origin()
+    );
+    announced(&mut other, &gone);
     assert!(quiet(&mut other), "another browser's web view stays");
 
     // From another paired browser, by its browser ID.

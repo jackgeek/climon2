@@ -334,6 +334,14 @@ meet.
   it shows what the page asks for and hands on, and what the web monitor
   does with it. What Firefox and Safari themselves do with a passkey is
   untested.
+- **Announcements.** A scenario shows an announcement only in a web view
+  that was connected when who can get in changed. Nothing is kept for one
+  that connects later: the serving machine's terminal and its log have it.
+  What changes while no web monitor runs is announced nowhere. That an
+  added passkey is announced (WSIGN-10) passes through the browser's own
+  passkey support in Chromium alone, as every passkey does. No web view
+  rings a bell yet, so WTOAST-03 shows the interrupted toast coming back,
+  and not that it stays silent.
 - **Windows.** No scenario delivers a sign-out or a shutdown to the web
   monitor: a test cannot. It handles both as a closed console, which
   `WLIFE-02-W` does deliver. Only the Windows set of the Page layer runs

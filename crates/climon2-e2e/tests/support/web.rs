@@ -133,6 +133,20 @@ pub fn next(view: &mut Socket) -> Value {
     panic!("nothing but pings and lists of browsers came");
 }
 
+/// Holds that the next message of `view` has it show the announcement
+/// that says `text`: who can get in changed (WTOAST-03). A web view that
+/// does not answer it is told of no other toast after it.
+///
+/// # Panics
+///
+/// When the next message is anything else.
+pub fn announced(view: &mut Socket, text: &str) {
+    let told = next(view);
+    let toast = &told["toast"];
+    let about = [&told["type"], &toast["kind"], &toast["text"]];
+    assert_eq!(about, ["toast", "announcement", text], "{told}");
+}
+
 /// Whether the web monitor holds `view`'s socket and had nothing to tell it
 /// but what [`next`] passes over: the very next message is the answer to a
 /// `ping` of the web view's own.

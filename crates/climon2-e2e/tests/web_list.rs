@@ -34,10 +34,11 @@ use support::{
 };
 
 /// What a web view is told after its `hello`, in this order.
-const FIRST: [&str; 7] = [
+const FIRST: [&str; 8] = [
     "setup",
     "monitor",
     "sessions",
+    "relays",
     "selection",
     "preferences",
     "browsers",
@@ -62,7 +63,7 @@ fn opened(browser: &Browser) -> (Socket, Value) {
     let mut view = browser.view();
     let first = FIRST.map(|_| told(&mut view));
     assert_eq!(first.clone().map(|message| message["type"].clone()), FIRST);
-    (view, first[5].clone())
+    (view, first[6].clone())
 }
 
 /// The next `browsers` message of `view` in which `holds`: each one
