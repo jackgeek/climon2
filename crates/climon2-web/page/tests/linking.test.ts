@@ -19,7 +19,7 @@ const RELAYS = [relay(YAK, "yak"), relay(DESK, "desk", ["pair", "edit", "reconne
 /** A dialog that is open on `relays`, and what it asked for: each request by its number, from 1. */
 function made(relays = RELAYS, connected = () => true) {
   const asked: [string, Record<string, string | null>][] = [];
-  const linking = new Linking((type, fields) => (connected() ? asked.push([type, fields]) : undefined));
+  const linking = new Linking((type, fields) => (connected() ? asked.push([type, fields]) : undefined), []);
   linking.told(relays);
   linking.opens();
   return { asked, linking };
@@ -122,6 +122,11 @@ test("wlink_03: a pairing with a relay that forgot this monitor names the relay,
   keyed.keyed("pair");
   expect(keyed.form).toEqual({ kind: "pair", relay: null, address: "" });
   keyed.cancels();
+  keyed.keyed("edit");
+  expect(keyed.form?.kind).toBe("edit");
+  // Only the key of Pair pairs again.
+  keyed.cancels();
+  keyed.highlights(OLD);
   keyed.keyed("edit");
   expect(keyed.form?.kind).toBe("edit");
   const { linking: none } = made([]);
@@ -252,6 +257,42 @@ test("wlink_03: once the connection is lost, a pairing that runs is not heard of
   expect([closed.error, closed.said]).toEqual([undefined, UNHEARD]);
   expect(closed.answered(refused(2, "gone", null))).toBe(false);
   expect(closed.said).toBe(UNHEARD);
+  // Another form that is open by then is not where a pairing's end is said.
+  const { linking: other } = made();
+  other.runs("pair");
+  other.submits("desk.lan:7222", "12345678");
+  other.cancels();
+  other.runs("edit");
+  other.lost();
+  expect([other.form?.kind, other.error, other.said]).toEqual(["edit", undefined, UNHEARD]);
+});
+
+test("wlink_03: only the pairing form submits a pairing, and the texts are the terminal monitor's", () => {
+  const { asked, linking } = made();
+  expect(linking.submits("desk.lan:7222", "12345678")).toBe(false);
+  linking.runs("edit");
+  expect(linking.submits("desk.lan:7222", "12345678")).toBe(false);
+  expect(asked).toEqual([]);
+  expect([NO_ADDRESS, NOT_A_PIN]).toEqual(["type the address that reaches the relay", "a PIN is 8 digits; hyphens and spaces are ignored"]);
+  expect(FORGOTTEN).toBe("this relay is no longer remembered");
+  expect(TOO_LONG).toBe("that is too long: at most 255 bytes");
+  expect(UNHEARD).toBe("The connection was lost. If the pairing succeeds, the relay appears in the list.");
+});
+
+test("wlink_04: a refusal says the web monitor's words, or else those of its code", () => {
+  const { linking } = made();
+  linking.runs("disconnect");
+  linking.runs("disconnect");
+  linking.runs("disconnect");
+  linking.runs("disconnect");
+  expect(linking.answered(refused(1, "unavailable", "the store is busy"))).toBe(true);
+  expect(linking.said).toBe("the store is busy");
+  linking.answered(refused(2, "busy", null));
+  expect(linking.said).toBe("a pairing is already under way");
+  linking.answered(refused(3, "gone", null));
+  expect(linking.said).toBe("this relay is no longer remembered");
+  linking.answered(refused(4, "unavailable", null));
+  expect(linking.said).toBe("The web monitor could not do that");
 });
 
 test("wlink_04: Disconnect and Reconnect are asked for at once, where the web monitor says that they apply", () => {

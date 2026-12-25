@@ -284,7 +284,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       again: () => link?.loss.there && link.reports.again(report()),
       changed: says,
       goes: (session) => shown?.view.visits(session),
-      links: (name) => shown?.view.linked(name),
+      links: (name) => shown?.view.linked(name ?? ""),
     });
     return {
       emulator,

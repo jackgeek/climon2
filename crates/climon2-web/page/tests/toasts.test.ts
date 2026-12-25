@@ -118,7 +118,7 @@ test("wlink_03: a tap on a link toast goes to its relay in the links dialog", ()
   toasts.tells(toast(2, { session: null, kind: "link", machine: null }));
   took();
   toasts.tapped();
-  expect(took()).toEqual(["toast_dismissed 2", "quiet", "clear", 'links ""']);
+  expect(took()).toEqual(["toast_dismissed 2", "quiet", "clear", "links null"]);
   // A toast about a session goes to the session, whatever its machine.
   toasts.tells(toast(3, { machine: "yak" }));
   took();

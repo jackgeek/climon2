@@ -111,7 +111,7 @@ export class LinksDialog {
     private readonly mac: boolean,
     signal: AbortSignal,
   ) {
-    this.linking = new Linking(around.asks);
+    this.linking = new Linking(around.asks, []);
     const { linking } = this;
     const hears = (id: string, type: string, does: (event: Event) => void) =>
       element(id).addEventListener(

@@ -42,8 +42,8 @@ export const TOO_LONG = "that is too long: at most 255 bytes";
 const TYPED_MOST = 255;
 
 /** Why what was typed cannot be asked for, if one of `typed` is too long. */
-function long(...typed: (string | null)[]): string | undefined {
-  const bytes = typed.map((one) => new TextEncoder().encode(one ?? "").length);
+function long(...typed: string[]): string | undefined {
+  const bytes = typed.map((one) => new TextEncoder().encode(one).length);
   return Math.max(...bytes) > TYPED_MOST ? TOO_LONG : undefined;
 }
 
@@ -87,11 +87,14 @@ export class Linking {
   said: string | undefined;
   /** The number of the pairing that this web view submitted, and that is not answered. */
   private pairing: number | undefined;
-  /** What each other request that is not answered was, and whether its form waits for it. */
-  private readonly waiting = new Map<number, Form | undefined>();
-  private relays: readonly Listed[] = [];
+  /** What each other request that is not answered was, and whether its form waits for it. One that could not be sent has no number, and nothing answers it. */
+  private readonly waiting = new Map<number | undefined, Form | undefined>();
 
-  constructor(private readonly send: Send) {}
+  /** `relays` are the relays that are listed as the dialog is made. */
+  constructor(
+    private readonly send: Send,
+    private relays: readonly Listed[],
+  ) {}
 
   /** Whether a pairing that this web view submitted runs. */
   get pairs(): boolean {
@@ -109,18 +112,22 @@ export class Linking {
     this.error = undefined;
     this.said = undefined;
     this.highlighted = this.relays.find((relay) => relay.name === name)?.relay ?? this.highlighted;
-    this.told(this.relays);
   }
 
   /** The relays are `relays` now. A form whose relay is gone closes, and says so. */
   told(relays: readonly Listed[]): void {
     this.relays = relays;
-    this.highlighted = (this.relay ?? relays[0] ?? { relay: null }).relay;
-    const of = this.form?.relay;
-    if (typeof of === "string" && relays.every(({ relay }) => relay !== of)) {
+    this.highlighted = (this.relay ?? relays[0])?.relay ?? null;
+    if (this.orphaned) {
       this.cancels();
       this.said = FORGOTTEN;
     }
+  }
+
+  /** Whether the open form is of a relay that is listed no more. */
+  private get orphaned(): boolean {
+    const of = this.form?.relay;
+    return typeof of === "string" && this.relays.every(({ relay }) => relay !== of);
   }
 
   /** The user highlights the relay `relay`. */
@@ -207,14 +214,15 @@ export class Linking {
   saves(name: string, address: string): void {
     const { form } = this;
     if (form?.kind === "naming") {
-      this.edits(form, changed(name.trim(), form.name), null);
+      this.edits(form, long(name), changed(name.trim(), form.name), null);
     } else if (form?.kind === "edit") {
-      this.edits(form, changed(name, form.name), changed(address, form.address));
+      this.edits(form, long(name, address), changed(name, form.name), changed(address, form.address));
     }
   }
 
-  private edits(form: Form, name: string | null, address: string | null): void {
-    this.error = long(name, address);
+  /** Asks for the new `name` and `address` of the relay of `form`, unless what was typed is too long, which `error` then says. */
+  private edits(form: Form, error: string | undefined, name: string | null, address: string | null): void {
+    this.error = error;
     if (name === null && address === null) {
       this.form = undefined;
     } else if (this.error === undefined) {
@@ -232,10 +240,7 @@ export class Linking {
   }
 
   private asks(type: string, fields: Record<string, string | null>, form: Form | undefined): void {
-    const id = this.send(type, fields);
-    if (id !== undefined) {
-      this.waiting.set(id, form);
-    }
+    this.waiting.set(this.send(type, fields), form);
   }
 
   /** The open form is closed with nothing asked. A pairing that was submitted goes on. */
@@ -271,7 +276,7 @@ export class Linking {
   /** A request of `form`, or of none, ended as `result`: a refusal is said, and a form that waited for it closes. */
   private ended(result: Result, form: Form | undefined): void {
     if (result.error) {
-      this.tells(refusal(result), form);
+      this.tells(refusal(result.error), form);
     } else if (form === this.form) {
       this.cancels();
     }
@@ -281,7 +286,7 @@ export class Linking {
   private paired(result: Result): void {
     const pairing = this.form?.kind === "pair" ? this.form : undefined;
     if (result.error) {
-      this.tells(refusal(result), pairing);
+      this.tells(refusal(result.error), pairing);
       return;
     }
     this.highlighted = (result as Linked).relay;
@@ -313,6 +318,6 @@ export class Linking {
 }
 
 /** What a refused request says: the web monitor's words, or those of its code. */
-function refusal({ error }: Result): string {
-  return error?.text ?? REFUSED[error?.code ?? ""] ?? "The web monitor could not do that";
+function refusal(error: NonNullable<Result["error"]>): string {
+  return error.text ?? REFUSED[error.code] ?? "The web monitor could not do that";
 }

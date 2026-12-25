@@ -314,7 +314,7 @@ mod tests {
     use crate::{
         library::Pin,
         linking::tests::who,
-        showing::{Ask, Line, Request},
+        showing::{Ask, Line, Listed, Request},
     };
     use climon2_test_term::give_up;
 
@@ -322,7 +322,7 @@ mod tests {
     const NOWHERE: &str = "127.0.0.1:1";
 
     fn asks(linking: Linking) -> Ask {
-        Ask::Request(Request::Relay(Asked { by: who(), linking }))
+        Ask::Request(Request::Listed(Listed::Relay(Asked { by: who(), linking })))
     }
 
     /// What `line` is answered when it asks for `change` of the relay with

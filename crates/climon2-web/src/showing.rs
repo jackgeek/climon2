@@ -146,11 +146,10 @@ pub(crate) enum Request {
     /// It is about any session that is listed, whether the web view shows it
     /// or not.
     Listed(Listed),
-    /// It is about the relays that the home remembers.
-    Relay(crate::linking::Asked),
 }
 
-/// A request about a session that is listed.
+/// A request about what is listed: a session, or a relay that the home
+/// remembers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Listed {
     /// `annotations_set`: its user saves this. It is answered once its
@@ -162,6 +161,9 @@ pub(crate) enum Listed {
     /// session reference. What it came to is there later
     /// ([`Line::pulled`]), under its number.
     Pull { id: u64, session: String },
+    /// It is about the relays. A change has its answer at once, and a
+    /// pairing has it once it ended.
+    Relay(crate::linking::Asked),
 }
 
 /// What a web view asks of the library's thread.

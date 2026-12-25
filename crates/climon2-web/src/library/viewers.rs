@@ -1012,7 +1012,6 @@ impl<H: Copy + Eq> Viewers<H> {
             Request::Listed(listed) => {
                 return self.listed((view, holder), listed, sessions, exchange);
             }
-            Request::Relay(asked) => return sessions.link((view, holder), asked, self),
         };
         Some(answer)
     }
@@ -1034,6 +1033,7 @@ impl<H: Copy + Eq> Viewers<H> {
                 None
             }
             Listed::Delete(delete) => Some(sessions.delete(holder, delete, self)),
+            Listed::Relay(asked) => sessions.link((view, holder), asked, self),
             Listed::Save(save) => {
                 sessions.save(holder, save, self);
                 None

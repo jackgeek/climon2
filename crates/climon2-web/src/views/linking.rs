@@ -13,9 +13,33 @@ use super::{Member, Open};
 use crate::{
     asked::{Code, Refusal, Requests},
     hello::Message,
-    linking::{Asked, Change, Linking, RelayEdit, RelayPair, UNDER_WAY, Who},
-    showing::{Ask, Request},
+    linking::{Asked, Change, Key, Linking, RelayEdit, RelayPair, UNDER_WAY, Who},
+    showing::{Ask, Listed, Request},
 };
+
+/// What `linking` asks of the library's thread for the paired browser
+/// `browser`.
+fn relays(browser: &Member, linking: Linking) -> Ask {
+    let by = who(browser);
+    Ask::Request(Request::Listed(Listed::Relay(Asked { by, linking })))
+}
+
+/// The number, the relay and the change of `message`, if it asks for a
+/// change to a relay. The message back as an untaken one otherwise.
+fn changes(message: Message) -> Result<(u64, Key, Change), Result<Message, bool>> {
+    match message {
+        Message::RelayEdit(RelayEdit {
+            id,
+            relay,
+            name,
+            address,
+        }) => Ok((id, relay, Change::Edit { name, address })),
+        Message::RelayDisconnect { id, relay } => Ok((id, relay, Change::Disconnect)),
+        Message::RelayReconnect { id, relay } => Ok((id, relay, Change::Reconnect)),
+        Message::RelayForget { id, relay } => Ok((id, relay, Change::Forget)),
+        other => Err(Ok(other)),
+    }
+}
 
 /// The paired browser `browser`, as a record names it.
 fn who(browser: &Member) -> Who {
@@ -31,20 +55,13 @@ impl Open {
     pub(super) fn links(&mut self, message: Message, browser: &Member) -> Result<Message, bool> {
         let (id, relay, change) = match message {
             Message::RelayPair(pair) => return Err(self.pairs_relay(pair, browser)),
-            Message::RelayEdit(RelayEdit {
-                id,
-                relay,
-                name,
-                address,
-            }) => (id, relay, Change::Edit { name, address }),
-            Message::RelayDisconnect { id, relay } => (id, relay, Change::Disconnect),
-            Message::RelayReconnect { id, relay } => (id, relay, Change::Reconnect),
-            Message::RelayForget { id, relay } => (id, relay, Change::Forget),
-            other => return Ok(other),
+            other => match changes(other) {
+                Ok(change) => change,
+                Err(other) => return other,
+            },
         };
         let linking = Linking::Relay(relay, change);
-        let by = who(browser);
-        Err(self.asks(id, Ask::Request(Request::Relay(Asked { by, linking }))))
+        Err(self.asks(id, relays(browser, linking)))
     }
 
     /// Takes the `relay_pair` `pair`. False for one that names both a
@@ -65,9 +82,7 @@ impl Open {
         let taken = self.requests.begins(id);
         if taken {
             self.pairing = Some(id);
-            let by = who(browser);
-            let pair = Request::Relay(Asked { by, linking });
-            self.shows.line().ask(Ask::Request(pair));
+            self.shows.line().ask(relays(browser, linking));
         }
         taken
     }
@@ -128,7 +143,7 @@ mod tests {
     fn asked(linking: Linking) -> Ask {
         let by = by();
         assert_eq!(by.id.len(), 8);
-        Ask::Request(Request::Relay(Asked { by, linking }))
+        Ask::Request(Request::Listed(Listed::Relay(Asked { by, linking })))
     }
 
     fn pair(id: u64, address: &str) -> Value {

@@ -82,17 +82,21 @@ impl Stepped {
     }
 
     /// Keeps what `events` say of a session's bytes, what they answer to a
-    /// save of annotations, and the clipboard copy that a web view asked
-    /// for (`pulling`). The other events are about what no web view has
+    /// save of annotations, the clipboard copy that a web view asked for
+    /// (`pulling`), and what they say of a pairing or of a change to a
+    /// relay (`linking`). The other events are about what no web view has
     /// yet: a toast, a bell.
     pub(super) fn hears(&mut self, events: Vec<Event>) {
-        for event in events {
-            match event {
-                Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
-                Event::Clipboard(copy) => self.copied = Some(copy),
-                Event::Link(news) => self.linking.heard(news),
-                other => self.heard.extend(of_bytes(other)),
-            }
+        events.into_iter().for_each(|event| self.hears_one(event));
+    }
+
+    /// Keeps what `event` says, each kind where it is read from.
+    fn hears_one(&mut self, event: Event) {
+        match event {
+            Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+            Event::Clipboard(copy) => self.copied = Some(copy),
+            Event::Link(news) => self.linking.heard(news),
+            other => self.heard.extend(of_bytes(other)),
         }
     }
 
