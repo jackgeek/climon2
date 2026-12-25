@@ -48,9 +48,24 @@ export async function keepsCopies(page: Page, refuses = false): Promise<void> {
 /** What `page` copied since this was last asked. */
 export const copies = (page: Page): Promise<string[]> => page.evaluate(() => copied.splice(0));
 
-/** Answers the latest snapshot that a page of `fed` or `given` asked for, with `rows` that do not wrap. */
+/** How many rows a part has: few enough for a message of the size that a page takes. */
+const PART = 100;
+
+/**
+ * Answers the latest snapshot that a page of `fed` or `given` asked for, with
+ * `rows` that do not wrap, in parts as the web monitor sends them. The panel
+ * holds them then: a key that is pressed before that marks nothing.
+ */
 export async function snaps(page: Page, rows: string[], older = false): Promise<void> {
   const id = (await asked(page, "snapshot_take")).at(-1)?.id;
-  const part = { type: "part", id, number: 0, rows: rows.map((text) => ({ text, wrapped: false })), last: true };
-  await tell(page, [part, { type: "result", id, error: null, older_omitted: older }]);
+  const parts = Array.from({ length: Math.ceil(rows.length / PART) }, (_, number) => ({
+    type: "part",
+    id,
+    number,
+    rows: rows.slice(number * PART, (number + 1) * PART).map((text) => ({ text, wrapped: false })),
+    last: (number + 1) * PART >= rows.length,
+  }));
+  await tell(page, [...parts, { type: "result", id, error: null, older_omitted: older }]);
+  // Refresh can be pressed again once they are drawn.
+  await expect(push(page, "Refresh")).toHaveAttribute("aria-disabled", "false");
 }
