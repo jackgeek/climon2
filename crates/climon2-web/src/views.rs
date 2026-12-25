@@ -1121,6 +1121,14 @@ mod tests {
                     fails: vec![("gone", |hall| hall.answers = Some(Err(Code::Gone)))],
                 },
                 Built {
+                    kind: "attention_jump",
+                    request: |id| json!({ "type": "attention_jump", "id": id }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
+                    })],
+                },
+                Built {
                     kind: "session_take_control",
                     request: |id| json!({ "type": "session_take_control", "id": id, "session": "0b7c" }),
                     before: |hall| hall.answers = Some(Ok(())),
@@ -1650,10 +1658,8 @@ mod tests {
         /// The messages that carry an action and are still to come: the web
         /// monitor reads none of them yet. A ticket that builds one takes it off
         /// this list, and may add none: the list only gets shorter, and is gone
-        /// when the last request is built. Jump to attention (#1397) empties it
-        /// of the first, and Monitor links (#1409) of the others.
-        const TO_COME: [Asked; 6] = [
-            Asked::Request("attention_jump"),
+        /// when the last request is built, by Monitor links (#1409).
+        const TO_COME: [Asked; 5] = [
             Asked::Request("relay_disconnect"),
             Asked::Request("relay_edit"),
             Asked::Request("relay_forget"),

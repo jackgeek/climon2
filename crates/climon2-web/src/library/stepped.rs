@@ -214,6 +214,10 @@ impl Sessions for Stepped {
         Ok(())
     }
 
+    fn jump(&mut self, holder: HolderId, views: &Viewers<HolderId>) -> Result<String, Refusal> {
+        self.jumps(holder, views)
+    }
+
     /// Nothing is known of a session before the monitor's first look for
     /// sessions is over. One that is not listed then, or has ended, is no
     /// session to go to. Any other is the web view's from now on, and is

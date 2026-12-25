@@ -137,6 +137,9 @@ pub(crate) enum Act {
 pub(crate) enum Request {
     /// `session_select` for this session reference.
     Select(String),
+    /// `attention_jump`: its user goes to the newest session that needs
+    /// attention.
+    Jump,
     /// What it asks of the session it selected, by this session reference.
     /// Of any other session it is not available.
     OfSelected(Act, String),
@@ -278,6 +281,9 @@ struct Slot {
     /// `paste`, `annotations_set`, `session_delete` or `snapshot_take`,
     /// until the loop takes it.
     answer: Option<Answer>,
+    /// The session that its `attention_jump` went to, until the loop takes
+    /// it.
+    jumped: Option<String>,
     /// The snapshot that the loop sends it (`copied`).
     snapshot: Option<copied::Copied>,
     /// What its `clipboard_pull` came to, until the loop has said it
@@ -307,6 +313,7 @@ impl Slot {
             availability: unselected(),
             toast: String::new(),
             answer: None,
+            jumped: None,
             snapshot: None,
             pulled: None,
             discarded: None,
@@ -460,6 +467,12 @@ impl Exchange {
         self.with(view, |slot| slot.answer = Some(answer));
     }
 
+    /// The `attention_jump` of `view` went to `session`. Its answer comes
+    /// after this ([`Self::answer`]).
+    pub(crate) fn jumped(&self, view: Viewing, session: String) {
+        self.with(view, |slot| slot.jumped = Some(session));
+    }
+
     /// The session of `view` could not take some of its input: it is lost.
     pub(crate) fn discards(&self, view: Viewing) {
         self.with(view, |slot| slot.discarded = Some(()));
@@ -549,6 +562,11 @@ impl Line {
     /// there.
     pub(crate) fn answer(&self) -> Option<Answer> {
         self.exchange.with(self.view, |slot| slot.answer.take())?
+    }
+
+    /// The session that the web view's `attention_jump` went to, once.
+    pub(crate) fn jumped(&self) -> Option<String> {
+        self.exchange.with(self.view, |slot| slot.jumped.take())?
     }
 
     /// That the session could not take some of the web view's input since
