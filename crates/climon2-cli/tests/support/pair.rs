@@ -454,9 +454,13 @@ impl Launch<'_> {
     }
 }
 
-/// The listen address a relay's detail row starts with.
+/// The listen address a relay's detail row starts with, once the row has
+/// all arrived: it ends with the count of hub monitors remembered. A row
+/// cut in the middle of its port still starts with an address (#2185).
 pub fn listen_address(detail: &str) -> Option<SocketAddr> {
-    detail.trim().split(" · ").next()?.parse().ok()
+    let detail = detail.trim();
+    let whole = detail.ends_with(" remembered");
+    detail.split(" · ").next().filter(|_| whole)?.parse().ok()
 }
 
 /// Where the relayed session's program keeps its files.

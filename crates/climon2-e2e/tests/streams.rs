@@ -458,3 +458,41 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     relay.stop();
     hub.assert_clean();
 }
+
+/// LIM-14 at the Pair layer (#2203): a session whose screen takes more
+/// bytes to restore than the least a link allows is shown whole. Its cells
+/// each have a colour of their own, so the session daemon restores them in
+/// Displays of far more than 16,384 bytes. The hub monitor accepts records
+/// of at most that, and then, with records of any size accepted, has room
+/// for only that much in its event queue. The session writes nothing once
+/// it is shown, so what the relay did not send would never come.
+#[test]
+fn lim_14_a_screen_longer_than_the_least_ceilings_is_shown_whole() {
+    let (hub, relay) = linked(&["yak"]);
+    kept(
+        &relay.package,
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Colours\\007'; \
+         for ((n = 0; n < 1600; n++)); do \
+         printf '\\033[38;2;%d;%d;200mx' $((100 + n % 100)) $((100 + n / 100)); done; \
+         printf '\\033[m\\r\\nTHE LAST LINE'; \
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done",
+    );
+    let queues = json!({"event_bytes": 16384, "progress_bytes": 8192});
+    let transfer = json!({"chunk_bytes": 4096});
+    for payload in [
+        json!({"wire_frame_bytes": 16384, "metadata_record_bytes": 4096}),
+        json!({"metadata_record_bytes": 4096}),
+    ] {
+        let least = json!({"payload": payload, "queues": queues, "transfer": transfer});
+        let mut monitor = hub_monitor_with(&hub, json!({"limits": least}));
+        enter(&mut monitor, "Colours");
+        shows(&mut monitor, "THE LAST LINE");
+        leave(monitor);
+    }
+    finish(&relay.package);
+    let relay = relay.stopped();
+    let log = logged(&relay, "relay-");
+    assert!(!log.contains("too long to relay"), "{log}");
+    assert!(!log.contains("fell behind"), "{log}");
+    hub.assert_clean();
+}
