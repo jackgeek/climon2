@@ -5,42 +5,29 @@
 //! credit. So each client is made to split what can be split, a Display's
 //! bytes and a pulled copy's, into records that fit both.
 use climon2_core::native::Limits;
-use climon2_link::{
-    RelayStream,
-    client::{Clipboard, Data, Event},
-};
+
+/// The most bytes an Event's record adds to those it carries: a Clipboard's
+/// framing, which is longer than a Display's.
+const FRAMING: u32 = 33;
 
 /// `limits` for the client of a stream whose Events may be at most `most`
 /// bytes long as records: the lesser of the hub monitor's ceiling and the
 /// stream's first credit. Neither is ever under 16,384 bytes.
 pub(super) fn fitted(limits: Limits, most: u32) -> Limits {
-    let bytes = most.saturating_sub(framing()).max(1);
     Limits {
-        chunk_bytes: limits.chunk_bytes.min(bytes),
+        chunk_bytes: limits.chunk_bytes.min(most.saturating_sub(FRAMING)),
         ..limits
     }
-}
-
-/// The most an Event adds to the bytes it carries: a Clipboard's framing,
-/// which is longer than a Display's.
-fn framing() -> u32 {
-    let empty = Event {
-        generation: 0,
-        data: Data::Clipboard(Clipboard {
-            kind: 0,
-            number: 0,
-            size: 0,
-            bytes: Vec::new(),
-        }),
-    };
-    RelayStream::Event(empty).length() as u32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use climon2_core::config::RelayLimits;
-    use climon2_link::client::{Barrier, Display};
+    use climon2_link::{
+        RelayStream,
+        client::{Barrier, Clipboard, Data, Display, Event},
+    };
 
     fn defaults() -> Limits {
         RelayLimits::default().library()
