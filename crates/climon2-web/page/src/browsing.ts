@@ -101,15 +101,12 @@ export class Browsing {
   told(rows: Row[], deleted: ReadonlySet<string> = new Set()): void {
     const before = this.listed;
     this.lists(rows, this.query);
-    if (this.highlighted !== null && deleted.has(this.highlighted)) {
-      this.highlighted = heir(named(before), named(this.listed), this.highlighted);
-      return;
-    }
     if (this.highlighted === null) {
       this.highlighted = this.lost ? null : this.first();
     } else if (!this.has(this.highlighted)) {
-      this.highlighted = null;
-      this.lost = true;
+      const own = deleted.has(this.highlighted);
+      this.highlighted = own ? heir(named(before), named(this.listed), this.highlighted) : null;
+      this.lost = !own;
     }
   }
 

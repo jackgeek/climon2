@@ -44,43 +44,48 @@ async function locks(keyboard: KeyboardLock | undefined): Promise<boolean> {
   }
 }
 
-/** Has each of the buttons do so until `signal`. A browser with no full screen for a page has none of them. */
+/** Whether a page fills the screen. */
+const full = (document: Document) => Boolean(document.fullscreenElement);
+
+/** Shows on each of the buttons what the browser says. A browser with no full screen for a page has none of them. */
+function draw({ document, buttons }: Around): void {
+  for (const button of buttons) {
+    button.hidden = !document.fullscreenEnabled;
+    button.setAttribute("aria-pressed", `${full(document)}`);
+  }
+}
+
+/** Enters full screen, or leaves it. */
+function press(document: Document): void {
+  const done = full(document) ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  // A browser that refuses changes nothing, and nothing is said of it.
+  done.catch(() => {});
+}
+
+/** The page fills the screen now: Escape is the session's if it can be, and the user is told how to leave. */
+async function entered({ document, keyboard, touch, says }: Around, signal: AbortSignal): Promise<void> {
+  const locked = await locks(keyboard);
+  // It may be over by now, and so may the view.
+  if (full(document) && !signal.aborted) {
+    says(wayOut(locked, touch()));
+  }
+}
+
+/** Has each of the buttons do so until `signal`. */
 export function fullScreen(around: Around, signal: AbortSignal): void {
-  const { document, keyboard, buttons, touch, says } = around;
-  const full = () => Boolean(document.fullscreenElement);
-  const draw = () => {
-    for (const button of buttons) {
-      button.hidden = !document.fullscreenEnabled;
-      button.setAttribute("aria-pressed", `${full()}`);
-    }
-  };
-  const press = () => {
-    const done = full() ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-    // A browser that refuses changes nothing, and nothing is said of it.
-    done.catch(() => {});
-  };
-  const enters = async () => {
-    const locked = await locks(keyboard);
-    // It may be over by now, and so may the view.
-    if (full() && !signal.aborted) {
-      says(wayOut(locked, touch()));
-    }
-  };
+  const { document, keyboard, buttons } = around;
+  const unlocks = () => keyboard?.unlock();
   const changes = () => {
-    draw();
-    if (full()) {
-      void enters();
-    } else {
-      keyboard?.unlock();
-    }
+    draw(around);
+    void (full(document) ? entered(around, signal) : unlocks());
   };
   for (const button of buttons) {
-    button.addEventListener("click", press, { signal });
+    button.addEventListener("click", () => press(document), { signal });
   }
   document.addEventListener("fullscreenchange", changes, { signal });
-  signal.addEventListener("abort", () => keyboard?.unlock());
-  draw();
-  if (full()) {
+  signal.addEventListener("abort", unlocks);
+  draw(around);
+  if (full(document)) {
     // The user was told as they entered it.
     void locks(keyboard);
   }

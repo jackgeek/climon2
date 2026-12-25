@@ -126,26 +126,28 @@ export function optionId(session: string): string {
   return `row-${session}`;
 }
 
+/** Draws `row` in the list `host`, in the row `before` if it was drawn already. */
+function shown(host: HTMLElement, before: Drawn | undefined, row: Row, choice: Choice): Drawn {
+  const { session } = row;
+  const { selected, highlighted } = choice;
+  const texts = choice.lines(row);
+  const drawn = before ?? made(host, session, texts, choice);
+  filled(drawn.cells, texts, row);
+  circled(drawn.button, texts, row);
+  drawn.button.setAttribute("aria-current", `${session === selected}`);
+  if (highlighted !== undefined) {
+    option(drawn, session, highlighted);
+  }
+  return drawn;
+}
+
 /** Makes the list `host` show `rows` and nothing else. */
 export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
-  const { selected, highlighted, lines, refuge } = choice;
   const before = lists.get(host) ?? new Map<string, Drawn>();
   const left = held(host, before);
-  const drawn = new Map<string, Drawn>();
-  for (const row of rows) {
-    const { session } = row;
-    const texts = lines(row);
-    const shown = before.get(session) ?? made(host, session, texts, choice);
-    filled(shown.cells, texts, row);
-    circled(shown.button, texts, row);
-    shown.button.setAttribute("aria-current", `${session === selected}`);
-    if (highlighted !== undefined) {
-      option(shown, session, highlighted);
-    }
-    drawn.set(session, shown);
-  }
+  const drawn = new Map(rows.map((row) => [row.session, shown(host, before.get(row.session), row, choice)]));
   lists.set(host, drawn);
-  placed(host, [...drawn.values()].map(({ item }) => item), refuge);
+  placed(host, [...drawn.values()].map(({ item }) => item), choice.refuge);
   if (left !== undefined && choice.deleted?.has(left)) {
     enter(host, heir([...before.keys()], [...drawn.keys()], left));
   }
