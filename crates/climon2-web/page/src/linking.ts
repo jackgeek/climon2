@@ -65,6 +65,14 @@ function digits(pin: string): string | undefined {
   return /^[0-9]{8}$/u.test(typed) ? typed : undefined;
 }
 
+/** Why a pairing with the address `to` and the PIN digits `typed` cannot be asked for, if it cannot. */
+function unfit(to: string, typed: string | undefined): string | undefined {
+  if (to === "") {
+    return NO_ADDRESS;
+  }
+  return typed === undefined ? NOT_A_PIN : long(to);
+}
+
 /** `now` where it differs from what the form opened with, as the request has a field that is to stay as it is. */
 const changed = (now: string, opened: string): string | null => (now === opened ? null : now);
 
@@ -107,14 +115,10 @@ export class Linking {
   /** The relays are `relays` now. A form whose relay is gone closes, and says so. */
   told(relays: readonly Listed[]): void {
     this.relays = relays;
-    const has = (key: string | null) => relays.some(({ relay }) => relay === key);
-    if (!has(this.highlighted)) {
-      this.highlighted = relays[0]?.relay ?? null;
-    }
-    const of = this.form?.relay ?? null;
-    if (of !== null && !has(of)) {
-      this.form = undefined;
-      this.error = undefined;
+    this.highlighted = (this.relay ?? relays[0] ?? { relay: null }).relay;
+    const of = this.form?.relay;
+    if (typeof of === "string" && relays.every(({ relay }) => relay !== of)) {
+      this.cancels();
       this.said = FORGOTTEN;
     }
   }
@@ -178,20 +182,25 @@ export class Linking {
    * kept nowhere.
    */
   submits(address: string, pin: string): boolean {
-    const { form } = this;
-    if (form?.kind !== "pair" || this.pairs) {
+    const form = this.pairable;
+    if (!form) {
       return false;
     }
     const to = form.relay === null ? address.trim() : form.address;
     const typed = digits(pin);
-    this.error = to === "" ? NO_ADDRESS : typed === undefined ? NOT_A_PIN : long(to);
-    if (this.error !== undefined) {
-      return false;
+    this.error = unfit(to, typed);
+    if (this.error === undefined) {
+      const named = form.relay === null ? { relay: null, address: to } : { relay: form.relay, address: null };
+      this.pairing = this.send("relay_pair", { ...named, pin: typed as string });
+      form.address = to;
     }
-    const named = form.relay === null ? { relay: null, address: to } : { relay: form.relay, address: null };
-    this.pairing = this.send("relay_pair", { ...named, pin: typed as string });
-    form.address = to;
     return this.pairs;
+  }
+
+  /** The open pairing form, while no pairing of this web view runs. */
+  private get pairable(): (Form & { kind: "pair" }) | undefined {
+    const { form } = this;
+    return form?.kind === "pair" && !this.pairs ? form : undefined;
   }
 
   /** The user saves the open form with `name` and `address` as typed. Only what changed is asked for, and nothing where nothing did. */
@@ -252,13 +261,20 @@ export class Linking {
       return true;
     }
     const mine = this.waiting.has(result.id);
-    if (mine && result.error) {
-      this.tells(refusal(result), this.waiting.get(result.id));
-    } else if (mine && this.waiting.get(result.id) === this.form) {
+    if (mine) {
+      this.ended(result, this.waiting.get(result.id));
+      this.waiting.delete(result.id);
+    }
+    return mine;
+  }
+
+  /** A request of `form`, or of none, ended as `result`: a refusal is said, and a form that waited for it closes. */
+  private ended(result: Result, form: Form | undefined): void {
+    if (result.error) {
+      this.tells(refusal(result), form);
+    } else if (form === this.form) {
       this.cancels();
     }
-    this.waiting.delete(result.id);
-    return mine;
   }
 
   /** The pairing ended as `result`: a new relay is named next, and a refusal leaves the form as it is. */
@@ -268,13 +284,20 @@ export class Linking {
       this.tells(refusal(result), pairing);
       return;
     }
-    const { relay, name, suggested, fingerprint, known } = result as Linked;
-    this.highlighted = relay;
+    this.highlighted = (result as Linked).relay;
     this.error = undefined;
+    if (pairing) {
+      // Its own form gives way. Another form that is open stays.
+      this.form = undefined;
+    }
+    this.names(result as Linked);
+  }
+
+  /** The relay of `linked` was paired with: one that was known says so, and a new one is named, unless another form is open. */
+  private names({ relay, name, suggested, fingerprint, known }: Linked): void {
     if (known) {
-      this.form = pairing ? undefined : this.form;
       this.said = `paired with ${name} (key fingerprint ${fingerprint})`;
-    } else if (!this.form || pairing) {
+    } else if (!this.form) {
       this.form = { kind: "naming", relay, name, suggested, fingerprint };
     }
   }
