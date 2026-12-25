@@ -121,14 +121,10 @@ impl Bindings {
     /// `keybindings.toml` uses, as a web view names the key it captured:
     /// text that names no key in the shared vocabulary is outside it, and
     /// a key the terminal or the shell keeps is refused with the same
-    /// reasons, after the prefix, as a key the host sent.
-    pub fn check_named(
-        &self,
-        command: Command,
-        name: &str,
-        enhanced: bool,
-    ) -> Result<Capture, Refusal> {
-        self.check(command, Key::named(name), enhanced)
+    /// reasons, after the prefix, as a key the host sent. No terminal sent
+    /// it, so none can have made two keys one.
+    pub fn check_named(&self, command: Command, name: &str) -> Result<Capture, Refusal> {
+        self.check(command, Key::named(name), true)
     }
 
     /// `key`, if `command` may have it.

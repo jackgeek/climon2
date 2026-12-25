@@ -88,7 +88,7 @@ impl Keys {
     /// there. None for an ID that no command has.
     pub(crate) fn binds(&mut self, id: &str, key: &str, replace: bool) -> Option<Answer> {
         let command = Command::by_id(id)?;
-        let checked = self.bindings.check_named(command, key, true);
+        let checked = self.bindings.check_named(command, key);
         Some(checked.map_err(invalid).and_then(
             |capture| match capture.taken.filter(|_| !replace) {
                 Some(taken) => Err(refused(Code::Conflict, taken.from.id())),

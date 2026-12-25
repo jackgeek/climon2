@@ -569,12 +569,7 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
     let home = home();
     let bindings = home.load();
     let exit = command("exit");
-    let refused = |name: &str| {
-        bindings
-            .check_named(exit, name, true)
-            .unwrap_err()
-            .to_string()
-    };
+    let refused = |name: &str| bindings.check_named(exit, name).unwrap_err().to_string();
     assert_eq!(refused("F5"), "The monitor cannot bind this key");
     assert_eq!(refused("Ctrl+Up+"), "The monitor cannot bind this key");
     assert_eq!(refused("Ctrl+C"), "Ctrl+C is interrupt");
@@ -583,9 +578,9 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
     assert_eq!(refused("Tab"), "Tab moves between areas");
     assert_eq!(refused("Shift+Tab"), "Shift+Tab moves between areas");
     assert_eq!(refused("Ctrl+I"), "Ctrl+I is Tab");
-    let take = bindings.check_named(command("session.take_control"), "U", true);
+    let take = bindings.check_named(command("session.take_control"), "U");
     assert_eq!(take, Err(Refusal::TakeControl));
-    let taken = bindings.check_named(exit, "Ctrl+S", true).unwrap();
+    let taken = bindings.check_named(exit, "Ctrl+S").unwrap();
     assert_eq!(
         taken.taken,
         Some(Taken {
@@ -598,17 +593,18 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
         "Ctrl+S is bound to Open sessions drawer. Replace it? Open sessions drawer \
          will lose this key. It will then be reachable only from the command palette."
     );
-    let free = bindings.check_named(exit, "alt+q", true).unwrap();
+    let free = bindings.check_named(exit, "alt+q").unwrap();
     assert_eq!(free.key, key("Alt+Q"));
     assert_eq!(free.taken, None);
     assert_eq!(
         free.notes,
         ["May not work on macOS unless Option sends Alt"]
     );
-    let legacy = bindings.check_named(exit, "Ctrl+U", false).unwrap();
-    assert_eq!(legacy.notes, ["Your terminal sends this as Ctrl+U"]);
+    // One that some terminals send as another key is itself here.
+    let itself = bindings.check_named(exit, "Ctrl+U").unwrap();
+    assert_eq!(itself.notes, [""; 0]);
     let (enter, _) = home.load_with("Ctrl+M");
-    let prefix = enter.check_named(exit, "Ctrl+M", true).unwrap_err();
+    let prefix = enter.check_named(exit, "Ctrl+M").unwrap_err();
     assert_eq!(prefix, Refusal::Prefix);
 }
 
