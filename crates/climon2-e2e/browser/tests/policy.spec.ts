@@ -210,9 +210,13 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
     async use(page, clocks, web) {
       process.kill(web.pid, "SIGSTOP");
       try {
-        // Nothing comes for 15 seconds of the page's clock alone.
-        await page.clock.runFor(15_000);
-        await expect(page.locator("#lost-trying")).toBeVisible();
+        // Nothing comes for 15 seconds of the page's clock alone. What was
+        // on its way when the web monitor stopped may still arrive, and the
+        // 15 seconds begin again with it.
+        await expect(async () => {
+          await page.clock.runFor(15_000);
+          await expect(page.locator("#lost-trying")).toBeVisible({ timeout: 1000 });
+        }).toPass();
         await page.locator("#terminal").click();
         await page.keyboard.type("k");
         await expect(page.locator("#lost")).toHaveClass("flash");
