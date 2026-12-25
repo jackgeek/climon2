@@ -206,6 +206,11 @@ jobs:
       - name: Check the pinned-key handshake's reference and frozen vectors
         if: runner.os == 'Linux'
         run: python3 -I crates/climon2-link/tests/vectors/handshake_reference.py
+      # The coordinator's scripts run only on Linux. Each test puts a fake
+      # `gh` first on PATH, so none reaches GitHub (#2205).
+      - name: Test the merge loop's scripts
+        if: runner.os == 'Linux'
+        run: for test in tools/agents/tests/*-test.sh; do bash "$test" || exit 1; done
       # The whole workspace's tests on both legs: on macOS, the full suite a
       # push to main, a tag or a release runs (#1662), and a pull request that
       # changes a test file only macOS compiles (#2009).

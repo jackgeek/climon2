@@ -21,6 +21,8 @@ stack=
 # and macOS, against the feature branch; the feature branch on every platform,
 # against main. Neither is gated on a push: one manual run gates a whole stack
 # of ticket branches from its top (owner decisions, 2026-11-27 and 2026-12-18).
+# tools/agents/ci-failure.sh names tui-look/* too: any other branch whose push
+# selected no gate still needs a manual run to land (#2205).
 case "$REF" in
   refs/heads/tui-look/*)
     gates=linux,macos
