@@ -1745,7 +1745,8 @@ pub(crate) mod tests {
 
         /// WTOAST-03: when as many announcements wait for the web views as
         /// may, a change is still one line, and that it was not announced
-        /// is one warning in the log.
+        /// is one warning in the log. A change that was left for them is
+        /// no warning.
         #[test]
         fn wtoast_03_a_change_that_cannot_wait_for_the_web_views_is_printed_and_recorded() {
             use crate::log::tests::{Held, logged};
@@ -1756,12 +1757,13 @@ pub(crate) mod tests {
             let pairings = [
                 paired_at(HERE, "Phone"),
                 paired_at("http://there", "Laptop"),
+                paired_at("http://elsewhere", "Tablet"),
             ];
             for paired in &pairings {
                 browsers::add(&folder, &paired.browser, THEN).unwrap();
             }
             let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
-            for waiting in 0..63 {
+            for waiting in 0..62 {
                 assert!(hall.board.lines().announces(format!("Waiting {waiting}")));
             }
             let printed = Printed::default();
@@ -1772,12 +1774,13 @@ pub(crate) mod tests {
             });
             let announced = hall.board.lines().announced();
             assert_eq!(announced.len(), 64);
-            assert!(announced[63].starts_with("Pairing expired: \"Phone\""));
-            assert_eq!(printed.text().matches("pairing expired: ").count(), 2);
+            assert!(announced[62].starts_with("Pairing expired: \"Phone\""));
+            assert!(announced[63].starts_with("Pairing expired: \"Laptop\""));
+            assert_eq!(printed.text().matches("pairing expired: ").count(), 3);
             let log = held.text();
             let lost = "a change to who can get in was not announced in the web views";
             assert_eq!(log.matches(lost).count(), 1, "{log}");
-            assert_eq!(log.matches("pairing expired").count(), 2, "{log}");
+            assert_eq!(log.matches("pairing expired").count(), 3, "{log}");
         }
 
         /// WREV-03 (P13), evidence for THR-02: a pairing whose bound passed
