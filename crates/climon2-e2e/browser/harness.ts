@@ -1,9 +1,11 @@
 // What a page test gets besides Playwright's own `page`: a web monitor of its
 // own, and the clocks of both, which stand still until the test moves them.
-// Every test ends with the two blanket checks (blanket.ts).
+// Every test ends with the two blanket checks (blanket.ts), and one that
+// fails keeps what its web monitor printed and its connections (kept.ts).
 import { type Page, test as base, expect } from "@playwright/test";
 import { Requests, Used, found } from "./blanket";
 import { Crashes } from "./crashes";
+import { keep } from "./kept";
 import { WebMonitor } from "./web-monitor";
 
 export { expect } from "@playwright/test";
@@ -114,10 +116,17 @@ function scenarios(judge: (faults: string[]) => void) {
     addresses: [[], { option: true }],
     settings: [[], { option: true }],
     reported: [[], { option: true }],
-    web: async ({ addresses, settings, reported }, use) => {
+    web: async ({ addresses, settings, reported, used }, use, info) => {
       const web = await WebMonitor.start(addresses, settings, reported);
       await use(web);
-      await web.stop();
+      try {
+        // It still runs, unless the blanket checks stopped it.
+        if (info.errors.length > 0) {
+          await keep(web, used, info);
+        }
+      } finally {
+        await web.stop();
+      }
       await web.remove();
     },
     // Every test's clocks are stopped, whether or not it moves them.
