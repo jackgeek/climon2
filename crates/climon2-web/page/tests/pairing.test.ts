@@ -363,7 +363,7 @@ test("a device that gives no passkey, or a browser that refuses to ask, pairs no
 });
 
 test("a web monitor that gives no challenge has no device asked", async () => {
-  const answers: Answer[] = [{ result: "refused" }, { result: "challenge" }, { result: "challenge", challenge: 7 }, {}];
+  const answers: Answer[] = [{ result: "refused" }, { result: "paired", challenge: "AAAAAAACmBC0" }, { result: "challenge" }, { result: "challenge", challenge: 7 }, {}];
   for (const answer of answers) {
     const browser = new Fake();
     browser.answers.push(answer);

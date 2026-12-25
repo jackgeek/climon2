@@ -2293,8 +2293,9 @@ What the user sees:
   name is typed, and Enter in the field presses it. The browser then shows
   its own passkey prompt, and the device verifies its user: a fingerprint,
   a face or the device's PIN. The page says `Waiting for the passkey`
-  meanwhile, and then `The passkey <name> was added.`, or why none was. A
-  name cannot be changed afterwards. Add a passkey in the tab This browser,
+  meanwhile, and then `The passkey <name> was added.`, or why none was. The
+  field is emptied once the passkey is added, and keeps the name when none
+  was. A name cannot be changed afterwards. Add a passkey in the tab This browser,
   and on this browser's card, leads to this field.
 - **Remove** removes the passkey for every browser, with nothing asked
   first. It ends no pairing.

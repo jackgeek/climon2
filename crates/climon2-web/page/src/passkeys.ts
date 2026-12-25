@@ -92,12 +92,17 @@ export type Around = {
   say(text: string): void;
   /** Whether a passkey is being added has changed. */
   changed(): void;
+  /** The passkey was added: the name that was typed for it is used up. */
+  added(): void;
 };
 
-/** How far an adding is: it waits for the answer to the request `id`, or for the device, which `abandon` ends. */
-type Step =
-  | { at: "begun" | "handed"; id: number; name: string }
-  | { at: "device"; abandon: AbortController };
+/**
+ * How far the adding of the passkey `name` is. It waits for the answer to
+ * the request `id`: to the one that began it, or, once `handed`, to the one
+ * that handed the passkey over. Between the two it has no request, and
+ * waits for the device, which `abandon` ends.
+ */
+type Step = { name: string; id?: number; handed?: true; abandon?: AbortController };
 
 export class Passkeys {
   /** The adding that is under way, if one is. */
@@ -118,7 +123,7 @@ export class Passkeys {
     if (this.adding || name === "") {
       return;
     }
-    this.step = { at: "begun", id: this.around.make("passkey_begin", {}), name };
+    this.step = { name, id: this.around.make("passkey_begin", {}) };
     this.around.changed();
   }
 
@@ -141,26 +146,24 @@ export class Passkeys {
   /** Moves the adding on, if `result` answers the request that it waits for. */
   private waited(result: Result): void {
     const { step } = this;
-    if (step && step.at !== "device" && step.id === result.id) {
+    if (step?.id === result.id) {
       this.moves(step, result);
     }
   }
 
   /** The connection is lost: what was under way on it is over, and its device is asked no longer. */
   loses(): void {
-    if (this.step?.at === "device") {
-      this.step.abandon.abort();
-    }
+    this.step?.abandon?.abort();
     this.step = undefined;
     this.removing.clear();
     this.around.changed();
   }
 
   /** `result` answers the request that the adding at `step` waits for. */
-  private moves({ at, name }: Extract<Step, { id: number }>, result: Result): void {
+  private moves({ handed, name }: Step, result: Result): void {
     const { error } = result;
-    if (at === "handed") {
-      this.ends(error ? refusal(error) + KEPT : `The passkey ${name} was added.`);
+    if (handed) {
+      this.handed(name, error);
     } else if ("challenge" in result) {
       void this.makes(name, result as Result & Begun);
     } else {
@@ -170,13 +173,14 @@ export class Passkeys {
 
   /** Has a device make the passkey `name` for what the web monitor gave in `begun`, and hands it over. */
   private makes(name: string, begun: Begun): Promise<void> {
-    const mine: Step = { at: "device", abandon: new AbortController() };
+    const abandon = new AbortController();
+    const mine: Step = { name, abandon };
     this.step = mine;
     const { around } = this;
     // The browser is asked at once. A challenge that is not as the protocol
     // writes it fails as a device does that made nothing.
     const asked = new Promise((resolve) => {
-      resolve(around.create(creation(begun, name, around.host), mine.abandon.signal));
+      resolve(around.create(creation(begun, name, around.host), abandon.signal));
     });
     return asked.then(
       (returned) => this.hands(mine, name, made(returned)),
@@ -196,12 +200,22 @@ export class Passkeys {
   private hands(mine: Step, name: string, fields: ReturnType<typeof made>): void {
     const { around } = this;
     if (this.step === mine && fields) {
-      this.step = { at: "handed", id: around.make("passkey_add", { name, ...fields }), name };
+      this.step = { name, id: around.make("passkey_add", { name, ...fields }), handed: true };
     } else if (this.step === mine) {
       this.ends(UNABLE);
     } else if (fields) {
       around.say(UNKNOWN);
     }
+  }
+
+  /** The web monitor answered what was handed over of the passkey `name`: with `error`, or that it is added. */
+  private handed(name: string, error: Result["error"]): void {
+    if (error) {
+      this.ends(refusal(error) + KEPT);
+      return;
+    }
+    this.around.added();
+    this.ends(`The passkey ${name} was added.`);
   }
 
   /** The adding is over, and the user is told `text` of it. */

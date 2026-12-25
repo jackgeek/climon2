@@ -83,6 +83,9 @@ export class PasskeysPanel {
       create: (options, signal) => navigator.credentials.create({ publicKey: options, signal }),
       say: asks.say,
       changed: () => this.draw(),
+      added: () => {
+        name.value = "";
+      },
     });
     const name = element("passkey-name") as HTMLInputElement;
     name.maxLength = NAME_MOST;

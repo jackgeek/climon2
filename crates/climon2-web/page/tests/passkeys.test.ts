@@ -76,6 +76,13 @@ class Fake implements Around {
   changed(): void {
     this.changes += 1;
   }
+
+  /** How often the name that was typed was said to be used up. */
+  used = 0;
+
+  added(): void {
+    this.used += 1;
+  }
 }
 
 /** Passkeys whose user asked for one named Phone, which the web monitor let begin: the device is asked. */
@@ -126,10 +133,11 @@ test("wsign_10: a passkey is begun, made by the device for the web monitor's cha
   page.returns(RETURNED);
   await settled();
   expect(page.sent[1]).toEqual({ type: "passkey_add", name: "Phone", ...FIELDS });
-  expect([passkeys.adding, page.said]).toEqual([true, []]);
+  expect([passkeys.adding, page.said, page.used]).toEqual([true, [], 0]);
 
   passkeys.answered(done(2));
-  expect(page.said).toEqual([ADDED]);
+  // The name was used: the page keeps it for no next passkey.
+  expect([page.said, page.used]).toEqual([[ADDED], 1]);
   expect([passkeys.adding, page.changes]).toEqual([false, 2]);
   expect(page.sent.length).toBe(2);
   // Another can be added then.
@@ -208,6 +216,8 @@ test("a passkey that the web monitor does not take is not said to be added", asy
     await settled();
     passkeys.answered(result);
     expect([page.said, passkeys.adding, page.changes]).toEqual([[says], false, 2]);
+    // The name stays for another try.
+    expect(page.used).toBe(0);
   }
 });
 

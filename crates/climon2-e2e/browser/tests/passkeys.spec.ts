@@ -125,6 +125,9 @@ test("WSIGN-10 a paired browser adds a passkey with Chromium's simulated device,
   expect(records.length).toBe(1);
   expect(records[0]).toContain(`passkey="Phone's key" id="${id}" by="${SUGGESTED.chromium}"`);
 
+  // The name was used, and none is left for a next passkey.
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Add a passkey" })).toBeDisabled();
   // The device holds one for this web monitor, and makes no second.
   await adds(page, "Second");
   await expect(said(page)).toHaveText("That device holds a passkey of this web monitor already.");
@@ -227,6 +230,9 @@ test("WSIGN-10 the page asks a device for a passkey of its own address with its 
   const [kept] = await web.passkeys();
   expect(Object.keys(kept).sort()).toEqual(["added", "address", "credential", "key", "name"]);
 
+  // The name was used, and none is left for a next passkey.
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Add a passkey" })).toBeDisabled();
   // A second one names the first, so that a device which holds it makes no other.
   await adds(page, "Second");
   await expect(said(page)).toHaveText("That device holds a passkey of this web monitor already.");
