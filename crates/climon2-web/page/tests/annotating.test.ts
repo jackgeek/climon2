@@ -16,7 +16,7 @@ function drawer() {
   );
   const asked: [string, string, string | null][] = [];
   const said: string[] = [];
-  const now = { selected: "a" as string | null, lost: false, flashed: 0, id: 0 };
+  const now = { selected: "a" as string | null, lost: false, wide: true, flashed: 0, id: 0 };
   const mine = new Annotating({
     thrown() {
       now.flashed += now.lost ? 1 : 0;
@@ -29,7 +29,7 @@ function drawer() {
     },
     says: (text) => said.push(text),
   });
-  const told = () => mine.told([...rows.values()], now.selected, now.lost);
+  const told = () => mine.told([...rows.values()], now.selected, now.lost, now.wide);
   told();
   return {
     mine,
@@ -501,4 +501,28 @@ test("a drawer that forgets has no colour left", () => {
   mine.forgets();
   answers(ERROR);
   expect([mine.colour, mine.recoloured, mine.says]).toEqual([null, false, ""]);
+});
+
+test("WANN-08: in the phone layout it stays on its session whichever is selected, and goes when that one is gone", () => {
+  const { mine, now, opens, selects, lists, holds, asked, answers } = drawer();
+  now.wide = false;
+  opens("a");
+  mine.types("note", "draft");
+  selects("b");
+  selects(null);
+  expect([holds(), asked()]).toEqual([["a", "name a", "draft"], []]);
+  mine.saves("note");
+  answers();
+  lists("a", { note: "draft" });
+  expect(holds()).toEqual(["a", "name a", "draft"]);
+  lists("a");
+  expect(holds()).toEqual([undefined, "", ""]);
+  // One that was opened on the selected session goes with the selection again once it is a drawer.
+  selects("b");
+  opens("b");
+  selects("c");
+  expect(holds()[0]).toBe("b");
+  now.wide = true;
+  selects("c");
+  expect(holds()[0]).toBe("c");
 });

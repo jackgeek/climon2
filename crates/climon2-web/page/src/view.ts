@@ -6,15 +6,13 @@
 import type { Annotation } from "./annotation-text";
 import { AnnotationsDrawer } from "./annotations-drawer";
 import { Awake } from "./awake";
-import { beside, step, stepped } from "./browsing";
+import { beside } from "./browsing";
 import type { Choices } from "./choices";
 import { type Aim, type Command, commands, hint, spelled, unable } from "./commands";
 import { ComposePanel, type Around as Composing } from "./compose-panel";
 import { CopyPanel, type Around as Copying } from "./copy-panel";
-import { deletes } from "./delete";
 import { DeletePanel } from "./delete-panel";
 import { DrawerHeight } from "./drawer-height";
-import { hearsEdge } from "./edge";
 import { type Entry, HEADER } from "./fit";
 import { drawFonts, hearsFonts } from "./font-buttons";
 import { type KeyboardLock, fullScreen } from "./full-screen";
@@ -22,10 +20,10 @@ import { cue, fault, type Facts, header, strip } from "./header";
 import { Items } from "./items";
 import { KeyRow } from "./key-row";
 import { KeysPanel } from "./keys-panel";
-import { type Layout, type Place, STEP } from "./layout";
-import { LargeList, inSight } from "./large-list";
+import { type Layout, type Place } from "./layout";
+import { LargeList } from "./large-list";
 import { draw as drawSlot } from "./links-slot";
-import { draw, enter } from "./list";
+import { draw } from "./list";
 import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
 import { PalettePanel } from "./palette-panel";
 import type { Panel } from "./panels";
@@ -38,6 +36,7 @@ import { RowEditor } from "./row-editor";
 import { lines } from "./rows";
 import { settings } from "./settings";
 import { Sheet } from "./sheet";
+import { enters as entersSidebar, hears as hearsSidebar } from "./sidebar";
 import type { Taken } from "./snapshot";
 import { Spot } from "./spot";
 import { Strip } from "./strip";
@@ -118,6 +117,7 @@ export class View {
     {
       choose: (session) => this.chosen(session),
       remove: (session) => this.asksDelete(session),
+      more: (session) => this.annotates(undefined, session),
       wrong: (row) => fault(row, this.told.selection),
     },
     this.heard.signal,
@@ -139,6 +139,8 @@ export class View {
   private readonly drawer: AnnotationsDrawer;
   /** What had the keyboard before the annotations drawer. */
   private before: Spot | undefined;
+  /** Whether the session keeps its size, as it does under the annotations sheet. */
+  private keeps = false;
   private readonly items: Items;
   /** Whether the header and the strip may name a key. */
   private readonly showsHints: boolean;
@@ -186,7 +188,7 @@ export class View {
     },
     "focus.next": () => this.crosses(1),
     "focus.previous": () => this.crosses(-1),
-    "session.annotations": ({ target }) => this.annotates("name", target),
+    "session.annotations": ({ target }) => this.annotates(this.layout.wide ? "name" : undefined, target),
     "session.rename": ({ target }) => this.annotates("name", target),
     "session.colour": ({ target }) => this.annotates("colour", target),
     "session.note": ({ target }) => this.annotates("note", target),
@@ -217,7 +219,7 @@ export class View {
     this.router = new Router(choices.now.key_mode, isMac(navigator.platform));
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
     this.items = this.headed(setup.header_items ?? HEADER);
-    this.strip = new Strip((by) => this.goesOn(by), setup.strip_items, this.heard.signal);
+    this.strip = new Strip((by) => this.goesOn(by), () => this.annotates(undefined, this.told.selection?.session ?? null), setup.strip_items, this.heard.signal);
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
     this.palette = new PalettePanel(
@@ -375,8 +377,8 @@ export class View {
    * The user goes to `session` from a toast, or with null to the sessions
    * list from the notification that says more occurred: every panel closes, a
    * confirmation unanswered, and the session has the keyboard. Only the
-   * dialog of a pairing stays, over the session. The annotations drawer
-   * closes too, and saves. One that is not listed any
+   * dialog of a pairing stays, over the session. The annotations drawer or
+   * sheet closes too, once it has saved. A session that is not listed any
    * more has the sessions list open in its place.
    */
   visits(session: string | null): void {
@@ -495,6 +497,18 @@ export class View {
       this.moved(this.back);
       return;
     }
+    const sheet = this.drawer.shown && !wide;
+    if (sheet !== panels.has("annotations")) {
+      const place = sheet ? layout.open("annotations", this.spot) : layout.shuts("annotations");
+      // A field that has the keyboard keeps it.
+      this.moved(this.drawer.at ? undefined : place);
+      return;
+    }
+    if (sheet !== this.keeps) {
+      // An on-screen keyboard that comes for the sheet goes with it.
+      this.keeps = sheet;
+      this.page.holds(sheet);
+    }
     this.sheet.draw(panels.open, !wide);
     this.composes();
     this.rowEditor.draw(panels.has("key-row"), this.choices.now.key_row);
@@ -570,23 +584,29 @@ export class View {
 
   /**
    * The user edits the `field` of the annotations of `session`, on which the
-   * drawer opens. One that has the keyboard stays on its session.
+   * drawer opens, or in the phone layout the sheet: that gives the keyboard to
+   * what every panel does if no field is named. One that has the keyboard
+   * stays on its session.
    */
-  private annotates(field: Annotation, session: string | null): void {
+  private annotates(field: Annotation | undefined, session: string | null): void {
     const row = this.rows.find((row) => row.session === session);
     if (row && !this.drawer.at) {
       this.before = this.spot;
-      this.choices.choose("drawers_hidden", false);
+      if (this.layout.wide) {
+        this.choices.choose("drawers_hidden", false);
+      }
       this.drawer.opens(row, session === this.told.selection?.session);
       this.moved();
     }
-    this.drawer.enter(field);
+    if (field) {
+      this.drawer.enter(field);
+    }
     this.awaited = false;
   }
 
-  /** The user closes the annotations drawer, and the keyboard goes to what had it before, if the drawer has it. */
+  /** The user closes the annotations drawer, and the keyboard goes to what had it before, if the drawer has it. A sheet gives it back as it goes. */
   private closesDrawer(): void {
-    const typing = this.drawer.at;
+    const typing = this.layout.wide && this.drawer.at;
     const closes = this.drawer.closes();
     this.moved(closes && typing ? this.back : undefined);
   }
@@ -614,7 +634,7 @@ export class View {
     } else if (place === "session") {
       this.page.focus();
     } else if (place === "sidebar") {
-      this.enter();
+      entersSidebar();
     } else if (place === "panel" && this.layout.panel) {
       this.sheet.enter(this.layout.panel, this.layout.touch);
     } else if (place === "rest") {
@@ -637,6 +657,10 @@ export class View {
 
   /** The user closes the top panel. */
   private closes(): void {
+    if (this.layout.panel === "annotations") {
+      this.closesDrawer();
+      return;
+    }
     if (this.layout.panel === "pair") {
       this.page.unpair();
     }
@@ -688,16 +712,6 @@ export class View {
     window.addEventListener("resize", () => this.sizes(), { signal });
     window.visualViewport?.addEventListener("resize", () => this.fits(), { signal });
     window.visualViewport?.addEventListener("scroll", () => this.fits(), { signal });
-  }
-
-  /** Moves the keyboard to the selected row of the sidebar, or to what else it has. */
-  private enter(): void {
-    const sidebar = element("sidebar");
-    const at =
-      sidebar.querySelector('[aria-current="true"]') ??
-      sidebar.querySelector("li button") ??
-      sidebar.querySelector("button");
-    (at as HTMLElement).focus();
   }
 
   /** Has the sidebar's drag and `+` and `-` keys, its commands and buttons heard. */
@@ -817,8 +831,18 @@ export class View {
     const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };
     const buttons = ["full-screen", "key-full-screen"].map(element);
     fullScreen({ document, keyboard, buttons, touch: () => layout.touch, says: page.says, unsays: page.unsays }, signal);
-    element("sidebar").addEventListener("keydown", (event) => this.sidebarKey(event), { signal });
-    this.hearsEdge(signal);
+    hearsSidebar(
+      layout,
+      {
+        rows: () => this.rows,
+        returns: () => this.returns("session"),
+        searches: () => this.opens("sessions"),
+        remove: (session) => this.asksDelete(session),
+        holds: page.holds,
+        draws: () => this.draw(),
+      },
+      signal,
+    );
   }
 
   /** A key was pressed, on a keyboard or by the key row. Whether that is used up. A key of the row is the session's wherever the keyboard is, but in the sidebar. */
@@ -905,7 +929,8 @@ export class View {
 
   /**
    * Runs the command `id` by its key, if it can run now. None runs under a
-   * panel, but the palette, to which every panel but a confirmation gives way.
+   * panel, but the palette, to which every panel gives way but a confirmation
+   * and the annotations sheet, and Revert field in that sheet.
    */
   private runs(id: string): void {
     const { panel } = this.layout;
@@ -914,17 +939,18 @@ export class View {
       return;
     }
     const command = commands(this.told.bindings).find((command) => command.id === id);
-    if (!panel && command && this.unable(command, this.aimed) === undefined) {
+    const free = !panel || (panel === "annotations" && id === "session.revert_field");
+    if (free && command && this.unable(command, this.aimed) === undefined) {
       this.commands[id]?.(this.aimed);
     }
   }
 
-  /** `panel` gives way to the palette: it turns its sheet to that tab, or closes as by its button. Closing a confirmation would answer it. */
+  /** `panel` gives way to the palette: it turns its sheet to that tab, or closes as by its button. Closing a confirmation would answer it, and in the annotations sheet nothing else acts (resolution #1138, item 31). */
   private gives(panel: Panel): void {
     if (panel === "sessions" || panel === "keys") {
       this.turns("commands");
       this.sheet.enter("commands", this.layout.touch);
-    } else if (!["commands", "delete", "rebind", "pair"].includes(panel)) {
+    } else if (!["commands", "annotations", "delete", "rebind", "pair"].includes(panel)) {
       this.closes();
       this.opens("commands");
     }
@@ -1000,47 +1026,5 @@ export class View {
     this.layout.open(panel, this.spot);
     this.moved();
     this.sheet.keeps(panel);
-  }
-
-  private sidebarKey(event: KeyboardEvent): void {
-    const { key, ctrlKey, metaKey } = event;
-    const sessions = element("sessions");
-    const by = step(event, inSight(sessions), true);
-    // The highlighted row is the one that has the keyboard.
-    const at = (event.target as HTMLElement).dataset.session;
-    if (ctrlKey || metaKey) {
-      // The browser's own, such as its zoom.
-    } else if (key === "Escape") {
-      this.returns("session");
-    } else if (key === "+" || key === "-") {
-      this.layout.widen(key === "+" ? STEP : -STEP, innerWidth);
-      this.draw();
-    } else if (key === "/") {
-      // It opens the search and is not typed into it.
-      event.preventDefault();
-      this.opens("sessions");
-    } else if (by !== undefined) {
-      event.preventDefault();
-      enter(sessions, stepped(this.rows, at ?? null, by));
-    } else if (deletes(event) && at !== undefined) {
-      event.preventDefault();
-      this.asksDelete(at);
-    }
-  }
-
-  /** The sidebar's edge can be dragged. */
-  private hearsEdge(signal: AbortSignal): void {
-    const { layout, page } = this;
-    hearsEdge(
-      element("edge"),
-      {
-        drags: ({ clientX }) => layout.drag(clientX, innerWidth),
-        drops: () => layout.drop(),
-        cancels: () => layout.cancel(),
-        holds: page.holds,
-        draws: () => this.draw(),
-      },
-      signal,
-    );
   }
 }

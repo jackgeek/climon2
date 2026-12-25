@@ -3,9 +3,8 @@
    lies over the view in panels.css, the command palette in palette.css, what
    the phone layout has of its own in phone.css, the key row in key-row.css
    and its editor in row-editor.css, the annotations drawer in
-   annotations.css, a toast in toasts.css, and the
-   lost-connection bar in
-   lost.css. A font is named by
+   annotations.css, the sheet that it is on a phone in annotations-sheet.css, a
+   toast in toasts.css, and the lost-connection bar in lost.css. A font is named by
    its plain name under /assets/, and the build writes the name with its
    content hash in its place. */
 @import "@xterm/xterm/css/xterm.css";
@@ -17,6 +16,7 @@
 @import "./key-row.css";
 @import "./row-editor.css";
 @import "./annotations.css";
+@import "./annotations-sheet.css";
 @import "./toasts.css";
 @import "./lost.css";
 

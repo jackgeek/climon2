@@ -100,8 +100,12 @@ test("Revert field runs while the annotations drawer has the keyboard, whatever 
 });
 
 test("the drawers are the wide layout's, and the text has a smallest and a largest size", () => {
-  for (const id of ["drawers.toggle", "sessions.collapse", "session.annotations", "session.rename", "session.note"]) {
+  for (const id of ["drawers.toggle", "sessions.collapse"]) {
     expect([why(id), why(id, { wide: false })]).toEqual([undefined, "Only in the wide layout"]);
+  }
+  // The annotations are edited in both.
+  for (const id of ["session.annotations", "session.rename", "session.colour", "session.note"]) {
+    expect([why(id), why(id, { wide: false })]).toEqual([undefined, undefined]);
   }
   const larger = { enlarges: (by: number) => by === 1 };
   const smaller = { enlarges: (by: number) => by === -1 };

@@ -15,8 +15,8 @@ test("the panels of the page are the tabs of two sheets, in their order", () => 
   ]);
 });
 
-test("WUI-08: the composer, the copy panel and each confirmation have a sheet of their own, beside those of tabs, and the pairing of another browser one over all", () => {
-  expect(ALL).toEqual([...SHEETS, ["compose"], ["copy"], ["delete"], ["rebind"], ["pair"]]);
+test("WUI-08: the composer, the copy panel, the annotations sheet and each confirmation have a sheet of their own, beside those of tabs, and the pairing of another browser one over all", () => {
+  expect(ALL).toEqual([...SHEETS, ["compose"], ["copy"], ["annotations"], ["delete"], ["rebind"], ["pair"]]);
 });
 
 test("a panel opens and closes, and gives back where the keyboard was", () => {
@@ -97,4 +97,23 @@ test("the arrow keys walk the tabs round, and Home and End go to an end", () => 
   for (const key of ["ArrowDown", "ArrowUp", "Enter", "x"]) {
     expect(turned(tabs, "b", key)).toBeUndefined();
   }
+});
+
+test("a sheet closes wherever it lies, and those over and under it stay as they are", () => {
+  const mine = panels();
+  mine.drops("a");
+  expect(mine.open).toEqual([]);
+  mine.show("b", "session");
+  mine.show("d", "sidebar");
+  mine.show("e", "button");
+  mine.drops("d");
+  expect(mine.open).toEqual(["b", "e"]);
+  mine.drops("d");
+  expect(mine.open).toEqual(["b", "e"]);
+  expect(mine.close()).toBe("button");
+  mine.show("d", "sidebar");
+  mine.drops("b");
+  expect(mine.open).toEqual(["d"]);
+  mine.drops("d");
+  expect([mine.open, mine.close()]).toEqual([[], undefined]);
 });

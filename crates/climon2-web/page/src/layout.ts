@@ -217,6 +217,15 @@ export class Layout {
     return this.panel ? "panel" : this.home;
   }
 
+  /** Closes `panel`, over which another may lie: that one stays, and keeps the keyboard. Else returns where the keyboard goes. */
+  shuts(panel: Panel): Place | Spot | undefined {
+    if (this.panel === panel) {
+      return this.close();
+    }
+    this.panels.drops(panel);
+    return undefined;
+  }
+
   /**
    * The user chose a session, in a panel, which closes, or beside the
    * session. Returns where the keyboard goes: on a touch device the

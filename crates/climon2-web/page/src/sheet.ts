@@ -19,7 +19,9 @@
 // large-list.ts's, the palette palette-panel.ts's, the composer
 // compose-panel.ts's, the key bindings and their confirmation
 // keys-panel.ts's, the copy panel copy-panel.ts's, the confirmation of a
-// Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's.
+// Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's. The
+// annotations drawer is a panel only in the phone layout: annotations-drawer.ts
+// makes it a dialog there.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
 
@@ -40,6 +42,7 @@ const DIALOGS: Record<Panel, string> = {
   passkeys: "settings-panel",
   compose: "compose-panel",
   copy: "copy-panel",
+  annotations: "annotations-drawer",
   delete: "delete-panel",
   rebind: "rebind-panel",
   pair: "pair-panel",
@@ -60,11 +63,12 @@ const FIRST: Partial<Record<Panel, string>> = {
   pair: "pair-cancel",
 };
 
-/** What has the keyboard as a panel with a search opens: its field, or its rows where the field would bring up an on-screen keyboard. */
-const SEARCHED: Partial<Record<Panel, { field: string; rows: string }>> = {
-  sessions: { field: "search", rows: "list-rows" },
-  commands: { field: "palette-search", rows: "palette-rows" },
-  keys: { field: "keys-search", rows: "keys-rows" },
+/** What has the keyboard as a panel with a field opens: that, or what takes no text where the field would bring up an on-screen keyboard. */
+const FIELDS: Partial<Record<Panel, { field: string; rest: string }>> = {
+  sessions: { field: "search", rest: "list-rows" },
+  commands: { field: "palette-search", rest: "palette-rows" },
+  keys: { field: "keys-search", rest: "keys-rows" },
+  annotations: { field: "annotations-name", rest: "close-annotations" },
 };
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
@@ -197,8 +201,8 @@ export class Sheet {
    * that would bring up an on-screen keyboard on a `touch` device.
    */
   enter(panel: Panel, touch: boolean): void {
-    const searched = SEARCHED[panel];
-    const first = searched ? searched[touch ? "rows" : "field"] : FIRST[panel];
+    const fields = FIELDS[panel];
+    const first = fields ? fields[touch ? "rest" : "field"] : FIRST[panel];
     if (first) {
       element(first).focus();
     } else {

@@ -12,6 +12,9 @@
 // text. A save that fails gives the draft back, with why, and the drawer
 // stays until the user has settled it. The session above it never waits.
 //
+// In the phone layout the drawer is a sheet over the session. It stays on
+// its session, whichever is selected, and goes once that one is gone.
+//
 // The colour is colouring.ts's. The drawer waits for it as for a text, but a
 // colour that was not saved leaves nothing to settle: a drawer that was to go
 // goes, and the user is told over the session.
@@ -175,8 +178,8 @@ export class Annotating {
     }
   }
 
-  /** The sessions are `rows` now, of which `selected` is selected. While the connection is `lost` no save is answered. */
-  told(rows: readonly Row[], selected: string | null, lost: boolean): void {
+  /** The sessions are `rows` now, of which `selected` is selected. While the connection is `lost` no save is answered. Only in the `wide` layout does the drawer go with the selection. */
+  told(rows: readonly Row[], selected: string | null, lost: boolean, wide: boolean): void {
     const turned = selected !== this.selected;
     this.selected = selected;
     if (lost) {
@@ -188,7 +191,7 @@ export class Annotating {
       const now = at(row.session);
       this.hears(now);
       if (turned || this.saved) {
-        this.strays(row, now, at(selected));
+        this.strays(row, now, at(selected), wide);
       }
     }
   }
@@ -289,11 +292,11 @@ export class Annotating {
   }
 
   /** The drawer, on the session of `row`, may be on another one than it is to be: its own is listed as `now` and the selected one as `selected`, if they are. */
-  private strays({ session }: Row, now: Row | undefined, selected: Row | undefined): void {
+  private strays({ session }: Row, now: Row | undefined, selected: Row | undefined, wide: boolean): void {
     if (this.goal === AWAY) {
       return;
     }
-    if (this.follows) {
+    if (this.follows && wide) {
       this.follow(session, selected);
     } else if (!now) {
       this.closes();

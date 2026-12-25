@@ -74,7 +74,7 @@ export type Now = {
   wide: boolean;
   /** Whether the session's text can be `by` pixels larger, or smaller if negative. */
   enlarges(by: number): boolean;
-  /** Whether the annotations drawer has the keyboard. */
+  /** Whether the annotations drawer, or the sheet that it is on a phone, has the keyboard. */
   editing: boolean;
 };
 
@@ -84,11 +84,6 @@ const wide = ({ wide }: Now) => (wide ? undefined : WIDE_ONLY);
 const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined> = {
   "drawers.toggle": wide,
   "sessions.collapse": wide,
-  // The phone's sheet is #1406's.
-  "session.annotations": wide,
-  "session.rename": wide,
-  "session.colour": wide,
-  "session.note": wide,
   "session.revert_field": ({ editing }) => (editing ? null : EDITOR_ONLY),
   "web.font_smaller": (now) => (now.enlarges(-1) ? undefined : "This is the smallest size"),
   "web.font_larger": (now) => (now.enlarges(1) ? undefined : "This is the largest size"),

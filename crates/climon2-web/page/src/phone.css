@@ -22,9 +22,18 @@
   gap: 8px;
 }
 
-/* What follows the label is at the right, beside the button. */
+/* What follows the label is at the right, beside the button. A tap on the
+   label opens the annotations: it is as high as the strip for that. */
+#strip-items,
 #strip-label {
+  align-self: stretch;
+}
+
+#strip-label {
+  display: flex;
+  align-items: center;
   margin-inline-end: auto;
+  cursor: pointer;
 }
 
 #strip button {
@@ -166,6 +175,10 @@
 .phone #list-rows button[data-session] {
   flex: 1;
   min-width: 0;
+}
+
+.phone #list-rows li > span {
+  display: flex;
 }
 
 .phone #list-rows .more {
