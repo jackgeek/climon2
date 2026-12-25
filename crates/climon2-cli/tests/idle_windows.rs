@@ -231,8 +231,7 @@ impl Quiet {
         let line = format!("status=\"{STATUS:#010x}\"");
         let heard = give_up::poll_for(|| self.home.logs().contains(&line).then_some(()));
         assert!(heard.is_some(), "no {line}:\n{}", self.home.logs());
-        // The drain and the final flush run on the timers clock.
-        self.timers.set(3_600_000);
+        self.timers.set(millis);
         give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
         assert!(self.home.sessions().is_empty(), "{}", self.home.logs());
     }
@@ -296,8 +295,9 @@ fn a_command_that_left_its_console_leaves_its_daemon_asleep_until_it_ends() {
 /// then reads, still learns the command's result, and then reads the end of
 /// the connection. Windows discards what a client had not read once it
 /// writes to a connection the daemon closed, so the daemon closes it only
-/// after the client did. With the clocks still, the daemon's last second
-/// never runs out. This is the order in which `c2 exec` lost the status of
+/// after the client did. The timers clock moves far enough to end the drain
+/// of the command's output, and stands 1 ms short of the second the daemon
+/// then waits at most, whenever that began. This is the order in which `c2 exec` lost the status of
 /// a command that ended just as its client became ready.
 #[test]
 fn a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result() {
@@ -306,7 +306,7 @@ fn a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result()
     }
     let quiet = Quiet::start(false);
     let mut watcher = quiet.watcher();
-    quiet.ends();
+    quiet.ends_at(999);
     let late = Acquire {
         request_id: Counter::new(2).unwrap(),
     };
