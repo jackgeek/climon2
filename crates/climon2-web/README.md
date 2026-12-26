@@ -5777,7 +5777,9 @@ The licences of the packages, the font and the icons are in
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
   sessions that move and go, and compares colours and heights with those
-  written by hand, at three widths of the sidebar. The search is typed the
+  written by hand, at three widths of the sidebar. A row is pressed in the
+  sidebar and in the large list, the rows are moved before it is let go, and
+  the click still chooses it (#2452). The search is typed the
   library's cases, and pasted text of several lines and of too many bytes. On
   real sessions one is searched for and switched to by the keyboard alone.
   The palette's half of WUI-06 is `palette.spec.ts`'s.

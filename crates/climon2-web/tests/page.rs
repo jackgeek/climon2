@@ -275,6 +275,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/plain-keys.ts",
             "src/plain-text.ts",
             "src/pointer.ts",
+            "src/pressed.ts",
             "src/ranking.ts",
             "src/reader-rows.ts",
             "src/reading.ts",
