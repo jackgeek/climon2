@@ -237,6 +237,18 @@ JavaScript Object Notation, a text format for objects, arrays, strings, numbers,
 booleans, and null. JSON wire examples in this reference show message bodies,
 not their length prefixes or type bytes.
 
+## JSON lines
+
+A stream of [JSON](#json) values with one value on each line, so that a line
+feed ends each message.
+
+## JSON-RPC
+
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification), a small format for
+calls written in [JSON](#json). A request names a method and carries an id, and
+its response repeats that id with a result or an error. A notification names a
+method, carries no id and gets no response.
+
 ## TOML
 
 [Tom's Obvious Minimal Language](https://toml.io/en/v1.0.0), a text format of
@@ -384,7 +396,9 @@ A message reporting the outcome of a request.
 ## Sandboxing
 
 Restricting what executing code can access or change.
-The future plugin system's isolation model is not specified by this reference.
+[Transport plugins](../../../GLOSSARY.md#protocol-and-plugin-concepts) are not
+sandboxed. The isolation of any other kind of plugin is not specified by this
+reference.
 
 ## Schema
 

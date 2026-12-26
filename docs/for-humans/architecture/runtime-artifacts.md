@@ -286,10 +286,17 @@ progress metadata, and explicit [viewing](../../../GLOSSARY.md#status-and-attent
 without control, not raw [OSC](../protocol/TERMS.md#osc) passthrough to host terminals. Root program status
 and shell lifecycle choose explicit detection or heuristic fallback.
 Plugin implementation, configuration, and interface examples are deferred; the earlier title-plugin
-release prerequisite is superseded. No new plugin executable or dynamic library
-is specified. The session daemon (#91, #92, #98), the client library (#95,
+release prerequisite is superseded. That revision specifies no plugin executable or
+dynamic library. The session daemon (#91, #92, #98), the client library (#95,
 #98) and the monitor (#107, #114, #115) implement these mechanics; only
 plugins remain deferred.
+
+**Planned:** four [transport plugins](../../../GLOSSARY.md#protocol-and-plugin-concepts),
+`tailscale`, `devtunnel`, `ngrok` and `ssh`, each a separate executable installed with
+climon2. The program that uses one, a monitor, the web monitor or a relay, starts it as
+its own process and talks to it over standard input and output
+([ADR 0028](../../adr/0028-transport-plugins-are-separate-programs.md)). None is built yet,
+so no diagram here shows them.
 
 The monitor retains a `climon2-vt` model per session for disconnected terminal/
 scrollback inspection and reconnects passively without automatic takeover.
