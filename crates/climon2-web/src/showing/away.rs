@@ -13,10 +13,11 @@ use super::{Exchange, Line, Slot, Viewing};
 
 impl Slot {
     /// Its connection was lost: nothing of its session waits for it any
-    /// more, and no answer does.
+    /// more, no snapshot of it, and no answer.
     fn lingers(&mut self) {
         self.away = true;
         self.answer = None;
+        self.snapshot = None;
         self.discarded = None;
         self.drop_waiting();
     }

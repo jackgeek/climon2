@@ -18,17 +18,21 @@
 //! subscription: neither its address beyond the host nor its keys.
 use super::{
     BODY,
+    holding::Release,
     hosts::Hosts,
-    news::Event,
     post::{Carrier, Post},
     sealed::{self, Drawn},
     subscriptions::Subscription,
+    tags::Tags,
     text::{self, Kind},
     token::{Key, Random},
 };
-use crate::browsers;
+use crate::{
+    browsers::{self, Paired},
+    pairing::Whose,
+};
 use climon2_platform::key_storage::KeyStore;
-use std::{collections::BTreeMap, io, sync::mpsc::Receiver, time::Duration};
+use std::{io, sync::mpsc::Receiver, time::Duration};
 
 /// The bits of 64 random ones that a session's number leaves out: it keeps
 /// 53, the most a number of a page holds exactly.
@@ -36,8 +40,8 @@ const TAG_SPARE_BITS: u32 = 11;
 
 /// What the thread that sends is told.
 pub(super) enum Told {
-    /// Something happened to a session.
-    News(Event),
+    /// Something happened to a session, and it is to be told now.
+    News(Release),
     /// Who is subscribed from now on, and the one that has just turned
     /// notifications on, if that is what changed.
     Subscribed {
@@ -94,10 +98,20 @@ pub(super) struct Outbox {
     pub(super) wall: fn() -> Duration,
     /// The home's notification key, once the first notification needed it.
     pub(super) key: Option<Key>,
-    /// The number that stands for each session in its notifications.
-    pub(super) tags: BTreeMap<String, u64>,
+    /// The number that stands for each session in its notifications. This
+    /// thread alone draws them.
+    pub(super) tags: Tags,
     /// The hosts a notification may be sent to.
     pub(super) hosts: Hosts,
+}
+
+/// Why `to` is not told of an event now, with `paired` as the paired
+/// browsers and `but` as those whose web views say it, if so.
+fn passed_over(to: &Subscription, paired: &[Paired], but: &[Whose]) -> Option<&'static str> {
+    if !to.of(paired) {
+        return Some(NOT_PAIRED);
+    }
+    but.contains(&to.whose()).then_some(SAID_THERE)
 }
 
 impl Outbox {
@@ -123,15 +137,10 @@ impl Outbox {
     /// older notification. A notification about no session has a number
     /// of its own.
     fn tag(&mut self, session: Option<&str>) -> io::Result<u64> {
-        let Some(session) = session else {
-            return self.drawn();
-        };
-        if let Some(tag) = self.tags.get(session) {
-            return Ok(*tag);
+        match session {
+            Some(session) => self.tags.of(session, || self.drawn()),
+            None => self.drawn(),
         }
-        let tag = self.drawn()?;
-        self.tags.insert(session.to_owned(), tag);
-        Ok(tag)
     }
 
     /// The request that tells `to` of `kind` under `label`, with the
@@ -174,23 +183,29 @@ impl Outbox {
         record(to, kind, session, &outcome);
     }
 
-    /// Tells every subscribed browser that is paired now of `event`. One
-    /// that is not is sent nothing. When the paired browsers cannot be
+    /// The paired browsers of the home. None when they cannot be read, which
+    /// is recorded.
+    fn paired(&self) -> Option<Vec<Paired>> {
+        let read = browsers::read(self.store.directory());
+        read.inspect_err(|error| {
+            tracing::warn!(%error, "notifications not sent: who is paired is not known");
+        })
+        .ok()
+    }
+
+    /// Tells every subscribed browser that is paired now of the event that
+    /// is released, but for those whose web views say it. One that is not
+    /// paired is sent nothing. When the paired browsers cannot be
     /// read nobody is sent anything.
-    fn tell(&mut self, event: &Event) {
-        let paired = match browsers::read(self.store.directory()) {
-            Ok(paired) => paired,
-            Err(error) => {
-                tracing::warn!(%error, "notifications not sent: who is paired is not known");
-                return;
-            }
+    fn tell(&mut self, Release { event, but }: &Release) {
+        let Some(paired) = self.paired() else {
+            return;
         };
         let session = Some(event.session.as_str());
         for to in self.subscriptions.clone() {
-            if to.of(&paired) {
-                self.send(&to, event.kind, session, &event.label);
-            } else {
-                withheld(&to, event.kind, session, NOT_PAIRED);
+            match passed_over(&to, &paired, but) {
+                None => self.send(&to, event.kind, session, &event.label),
+                Some(reason) => withheld(&to, event.kind, session, reason),
             }
         }
     }
@@ -198,7 +213,7 @@ impl Outbox {
     /// Does what `told` says.
     pub(super) fn hears(&mut self, told: Told) {
         match told {
-            Told::News(event) => self.tell(&event),
+            Told::News(release) => self.tell(&release),
             Told::Subscribed { all, test } => {
                 self.subscriptions = all;
                 if let Some(to) = test {
@@ -250,6 +265,9 @@ fn record(to: &Subscription, kind: Kind, session: Option<&str>, outcome: &Outcom
 /// Why a notification is withheld from a subscription whose browser is
 /// not paired.
 const NOT_PAIRED: &str = "not paired";
+/// Why a notification is withheld from a subscription whose browser has a
+/// web view that can be seen, or that showed the toast.
+const SAID_THERE: &str = "web view open";
 /// Why a notification is withheld from a subscription whose push host is
 /// neither known nor listed.
 const HOST_NOT_KNOWN: &str = "push host not known";
@@ -276,6 +294,7 @@ mod tests {
         log::tests::{Held, logged, logged_at},
         push::{
             hosts::tests::listing,
+            news::Event,
             subscribed,
             subscriptions::tests::{HERE, entry, paired},
             tests::{Kept, home, hosts, read, wall},
@@ -295,17 +314,24 @@ mod tests {
             random,
             wall,
             key: None,
-            tags: BTreeMap::new(),
+            tags: Tags::default(),
             hosts: hosts(),
         }
     }
 
     fn news(session: &str) -> Told {
-        Told::News(Event {
+        let event = Event {
             session: session.to_owned(),
             kind: Kind::Failed,
             label: "make-secret".to_owned(),
-        })
+        };
+        released(event)
+    }
+
+    /// `event`, to be told to every subscribed browser.
+    fn released(event: Event) -> Told {
+        let but = Vec::new();
+        Told::News(Release { event, but })
     }
 
     /// The entry of [`entry`]'s browser at `address`, sent to `endpoint`.
@@ -340,7 +366,7 @@ mod tests {
         let mut outbox = outbox(&web, &kept, |_| Err(io::Error::other("no random bytes")));
         outbox.hears(news("a"));
         assert!(kept.posts().is_empty());
-        assert!(outbox.tags.is_empty());
+        assert_eq!(outbox.tags.count(), 0);
         assert!(!web.join(token::FILE).exists());
         let error = outbox.tag(Some("a")).unwrap_err();
         assert_eq!(error.to_string(), "no random bytes");
@@ -363,10 +389,10 @@ mod tests {
         let mut outbox = outbox(&web, &kept, token::tests::counted);
         assert_eq!(outbox.tag(Some("a")).unwrap(), 0x0102_0304_0506_0708 >> 11);
         assert_eq!(outbox.tag(None).unwrap(), 0x0102_0304_0506_0708 >> 11);
-        assert_eq!(outbox.tags.len(), 1, "kept for the session alone");
+        assert_eq!(outbox.tags.count(), 1, "kept for the session alone");
         outbox.random = |_| panic!("drawn once");
         assert_eq!(outbox.tag(Some("a")).unwrap(), 0x0102_0304_0506_0708 >> 11);
-        assert_eq!(outbox.tags.len(), 1);
+        assert_eq!(outbox.tags.count(), 1);
         // The largest is the largest number a page holds exactly.
         outbox.random = |bytes| {
             bytes.fill(0xff);
@@ -406,7 +432,7 @@ mod tests {
             },
         });
         assert_eq!(said, expected);
-        assert!(outbox.tags.is_empty(), "it stands for no session");
+        assert_eq!(outbox.tags.count(), 0, "it stands for no session");
         assert_eq!(outbox.subscriptions.len(), 2);
 
         // Nobody is subscribed any more: nobody is told.
@@ -502,7 +528,8 @@ mod tests {
     fn wrev_01_a_revoked_browser_is_sent_no_notification() {
         let id = paired(HERE).id();
         let by_request: fn(&Path, &str) = |web, id| {
-            let done = crate::views::Revoking::of(web).revokes(id);
+            let (by, mut access) = (paired(HERE).browser, crate::access::Access::default());
+            let done = crate::views::Revoking::of(web).revokes(id, &by, &mut access);
             assert!(done.is_ok(), "{done:?}");
         };
         let by_command: fn(&Path, &str) = crate::revoke::tests::revoked_by_the_command;
@@ -524,7 +551,7 @@ mod tests {
     /// `status` and whose random bytes come from `random`, for the
     /// records that pass `filter`.
     fn recorded(filter: &str, status: Option<u16>, random: Random, told: Vec<Told>) -> String {
-        let elsewhere = sent_to("http://localhost:1", "https://other.example.org:8443/x");
+        let elsewhere = sent_to("http://localhost:1", "https://other.example.org/x");
         let (_folder, web) = home(&[entry(HERE), elsewhere]);
         let mut outbox = outbox(&web, &Kept::answering(status), random);
         let held = Held::with_room(usize::MAX);
@@ -608,7 +635,7 @@ mod tests {
         let record = format!("notification sent {who} kind=\"test\" result=\"accepted\"");
         assert!(log.trim_end().ends_with(&record), "{log}");
         // Attention is the other kind of an event.
-        let attention = Told::News(Event {
+        let attention = released(Event {
             session: "a".to_owned(),
             kind: Kind::Attention,
             label: String::new(),
@@ -636,6 +663,47 @@ mod tests {
              session=\"a\" reason=\"not paired\""
         );
         assert!(records[1].ends_with(&record), "{log}");
+    }
+
+    /// WPUSH-04 (N17): a browser that is left out, because its web view says
+    /// it, is sent nothing, which is recorded at the most detailed level
+    /// alone. The same browser as it is paired at another address is
+    /// another paired browser.
+    #[test]
+    fn wpush_04_a_browser_whose_web_view_says_it_is_sent_nothing() {
+        let (_folder, web) = home(&[entry(HERE)]);
+        let kept = Kept::answering(Some(201));
+        let mut outbox = outbox(&web, &kept, randomness::fill);
+        let release = |but| {
+            let kind = Kind::Attention;
+            let (session, label) = ("a".to_owned(), String::new());
+            let event = Event {
+                session,
+                kind,
+                label,
+            };
+            Told::News(Release { event, but })
+        };
+        let here = paired(HERE).browser.whose();
+        let elsewhere = paired("https://elsewhere.example").browser.whose();
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| {
+            outbox.hears(release(vec![elsewhere.clone(), here]));
+        });
+        assert_eq!(kept.posts().len(), 0);
+        let log = held.text();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        let id = paired(HERE).browser.key.browser_id();
+        let record = format!(
+            "notification withheld browser=\"{id}\" host=\"push.example.net\" \
+             kind=\"attention\" session=\"a\" reason=\"web view open\""
+        );
+        assert!(
+            log.contains(" TRACE ") && log.trim_end().ends_with(&record),
+            "{log}"
+        );
+        outbox.hears(release(vec![elsewhere]));
+        assert_eq!(kept.posts().len(), 1);
     }
 
     /// WPUSH-03 (K14): the host is asked about again for every send. A

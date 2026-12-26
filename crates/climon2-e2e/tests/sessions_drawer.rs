@@ -618,20 +618,22 @@ fn read_reaches(
 }
 
 /// LIM-02, CTL-05 and FOC-01 (Monitor, Fault; #1266): while the session's
-/// daemon is stopped, typing fills the three operations the client library
+/// daemon is stopped, typing fills the four operations the client library
 /// allows, so more typing is shown as not sent, and the Resize, Focus and
 /// Set viewing that opening the drawer brings find no room. Once the daemon
 /// answers again, the session is narrowed and its program gets the
 /// focus-out, after the typing accepted before it, with nothing pressed
 /// since. The typing refused never arrives, and the session takes input
-/// again.
+/// again. Returning the focus to it sends a Focus, a Set viewing and an
+/// Acknowledge, and the program can read the focus-in before the monitor has
+/// their answers: the fourth operation is for the key typed then (#2237).
 #[test]
 fn lim_02_what_opening_the_drawer_brings_reaches_a_session_whose_operations_were_full() {
     const TYPED: &[u8] = b"abcdefghijklmnop";
     let package = Package::new();
     configure(&package, "");
     // The daemon stays stopped for less than any limit ends a wait here.
-    let limits = "[monitor.limits]\ntransfer.chunk_bytes = 2\nqueues.operations = 3\n\
+    let limits = "[monitor.limits]\ntransfer.chunk_bytes = 2\nqueues.operations = 4\n\
                   deadlines.load_ms = 600000\ndeadlines.start_ms = 600000\n\
                   deadlines.operation_ms = 600000\n";
     let home = package.isolation.climon2_home();

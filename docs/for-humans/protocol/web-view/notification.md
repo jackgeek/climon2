@@ -12,7 +12,10 @@ device. See the [shared rules](README.md), the
 **Status: the payload, its encryption and the request are implemented
 ([#1418](https://github.com/jackgeek/climon2/issues/1418)), and so are the
 test notification and the record of each send
-([#1419](https://github.com/jackgeek/climon2/issues/1419)). It is sent
+([#1419](https://github.com/jackgeek/climon2/issues/1419)), what a tap
+brings ([#1424](https://github.com/jackgeek/climon2/issues/1424)), and that
+one is sent only when nobody is looking
+([#1421](https://github.com/jackgeek/climon2/issues/1421)). It is sent
 over HTTPS by a web monitor that
 [offers notifications](notifications-key.md#where-notifications-are-offered).**
 
@@ -49,7 +52,17 @@ for no session.
 - **The number** is drawn at random when a session is first told of, and
   stays the same while the web monitor runs. It means nothing to anybody
   else. A page that was opened by a tap gives it back in
-  [`hello`](hello.md).
+  [`hello`](hello.md), and a page that was open already in
+  [`notification_tap`](notification-tap.md).
+- **In the browser.** A browser that shows a declared payload itself
+  needs no worker, and gets none. In any other, the page registers the
+  notification worker of [`/notify/worker.js`](http.md) when its user
+  turns notifications on, and unregisters it when they are off. The
+  worker shows the title, the body and the tag of a payload that is
+  exactly as above, and fixed words that name no session for anything
+  else. On a tap it opens or focuses the page at the page's own address,
+  with the number when `navigate` is exactly that address and a number,
+  and never any other address. It keeps nothing and answers no request.
 - **Encryption.** The payload is encrypted to the subscription's key as
   [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) says, with a new
   sender key and salt each time, as one record of the `aes128gcm` content
@@ -74,7 +87,20 @@ for no session.
   opens the web view, which signs in as always.
 - **Who is sent one.** Only a browser that is paired at that moment, at
   the address it was paired at. A subscription whose browser is no longer
-  paired is sent nothing.
+  paired is sent nothing. Nor is a browser with a web view that is
+  `visible` by its last [`report`](report.md): that web view shows the
+  [toast](toast.md). Nor is one whose web view said
+  [`toast_shown`](toast-shown.md) of that event while it was held.
+- **When it is sent.** At once when no web view of any browser is `visible`
+  and `focused`. While one is, it is held for the seconds of
+  `web.notifications.hold_seconds`, or until none is. A web view whose
+  connection was lost or closed is neither.
+- **When it is dropped.** While it is held, a notification is dropped for
+  every browser when a web view sends
+  [`toast_dismissed`](toast-dismissed.md) for its toast, when its session is
+  viewed in a web view, when a session that needed attention no longer
+  does, and when its session is no longer listed.
+- The test notification is sent at once, whoever is looking.
 - **Where it is sent.** Only to a known push host or to a host the user
   listed, as [`notifications_on`](notifications-on.md) says, and the host
   is checked again for each one. A subscription whose host is no longer

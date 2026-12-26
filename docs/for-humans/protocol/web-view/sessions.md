@@ -7,8 +7,9 @@ longer listed. See the
 
 **Status: implemented
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)). `history`
-is always false and `copy` always null until a web view can show a session
-and fetch a copy.**
+is always false so far: [`selection`](selection.md) says of the session that
+a web view selected whether it is history. `copy` is always null until a web
+view can fetch a copy.**
 
 ## The web monitor sends
 
@@ -41,7 +42,9 @@ A row has exactly these fields:
 | `order` | whole number from 0 | Its place among the monitor's groups. |
 | `history` | true or false | Whether its earlier output is kept for this monitor. |
 | `copy` | object or null | `number` and `size` of its latest clipboard copy. |
-| `delete` | text | What Delete offers: `terminate`, `remove`, or `pending` while one is under way. |
+| `delete` | text | What Delete offers: `terminate`, `remove`, or `pending` while one is under way. See [`session_delete`](session-delete.md). |
+| `delete_label` | text or null | What the button that confirms the Delete says, in the monitor's own words. Null while one is under way. |
+| `delete_error` | text or null | Why the latest Delete did not end the session, or that nobody can tell whether it did. Null otherwise. Cut to 1,000 bytes as JSON. |
 | `annotate` | text or null | Why its annotations cannot be changed now, if they cannot. |
 
 `state` is one of `needs_attention`, `acknowledged`, `running`, `idle`,
@@ -83,7 +86,8 @@ A row has exactly these fields:
 <- {"type":"sessions","rows":[{"session":"0b7c…","machine":null,"name":"api","title":null,
     "command":"cargo watch","colour":"bright-blue","note":null,
     "state":"running","letter":"R","status":"Running","changed":1797498720123,"order":2,
-    "history":false,"copy":null,"delete":"terminate","annotate":null}],
+    "history":false,"copy":null,"delete":"terminate",
+    "delete_label":"Terminate and remove","delete_error":null,"annotate":null}],
     "gone":[],"complete":true}
 <- {"type":"sessions","rows":[],"gone":["0b7c…"],"complete":true}
 ```

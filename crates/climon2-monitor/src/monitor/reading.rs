@@ -481,7 +481,9 @@ mod tests {
     }
 
     /// A Delete of a session several views read takes it from each: every
-    /// selection falls as the holder's does, the holder's first.
+    /// selection falls as the holder's does, the holder's first. That one
+    /// holds the session it falls to, so the others only have it selected
+    /// (WSEL-11).
     #[test]
     fn a_delete_takes_the_session_from_every_reader() {
         let (mut three, alpha) = Three::with(Returning::Retake);
@@ -493,15 +495,12 @@ mod tests {
         three.chooses(1, &alpha);
         three.monitor.dismiss(&alpha);
         assert_eq!(three.selected(2), Some(&beta));
-        assert_eq!(three.selected(1), None, "Beta is connected, and held");
+        assert_eq!(three.selected(1), Some(&beta));
+        assert_eq!(three.monitor.holders.showing(&beta), Some(three.holders[2]));
         let events = three.monitor.events();
-        let refused = Event::Refused {
-            holder: three.holders[1],
-            id: beta,
-        };
-        assert_eq!(events[0], refused);
-        assert!(matches!(&events[1], Event::Removed { id, .. } if *id == alpha));
-        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[..], [Event::Removed { id, .. }] if *id == alpha));
+        let acquires = |(_, request): &(SessionAt, Request)| *request == Request::Acquire;
+        assert!(!three.asked().iter().any(acquires), "nobody takes it");
     }
 
     /// The next and the previous session are those beside the one read.

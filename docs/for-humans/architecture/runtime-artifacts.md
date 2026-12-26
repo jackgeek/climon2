@@ -518,12 +518,24 @@ file, the web monitor's own included, is made while holding
 `web/browsers.lock`, an empty owner-only file, so that no two of them lose
 each other's change.
 
+**Current (#1413):** `c2 web status` is the same executable run with
+`status`. It reads `web/state.json` for the command socket's path and asks
+there: only a web monitor that answers, with the process ID and the start
+that the file names, is running. A file that a killed web monitor left
+behind therefore reads as not running. The command changes no file.
+
 **Current (#1358):** `web/browsers.json` also holds when each browser was
 last used: the last moment that a web view of it was connected. The web
 monitor saves it when the browser connects, once an hour while it stays
 and when its last web view leaves. A pairing that was not used for the
 days of `web.pairing_days` is refused from then on, and the web monitor
 takes it from the file.
+
+**Current (#1370):** `web/browsers.json` also holds the session ID or
+session reference of the session that each paired browser showed last, or
+null. The web monitor saves it when a user of that browser selects a session
+or takes control of one, and reads it when that browser's user opens the
+page. It goes with the browser's entry.
 
 **Current (#1361):** the same command, given a passkey ID, removes that
 passkey from `web/passkeys.json`, and a web view can ask for the same. The

@@ -40,20 +40,28 @@ fn relay(text: &[u8], _: Held) -> Result<Vec<Fitted>, ConfigError> {
     RelayConfig::parse(text).map(|config| config.limits.fitted())
 }
 
-/// The monitor's read reports the limits that gave way, which are the web
-/// monitor's too.
+/// The limits that gave way are those of the monitor's read, but for a
+/// total that only a web view's own memory raises.
 fn web(text: &[u8], held: Held) -> Result<Vec<Fitted>, ConfigError> {
-    WebConfig::parse(text).and_then(|config| config.admitted(held))?;
-    Ok(Vec::new())
+    let config = WebConfig::parse(text).and_then(|config| config.admitted(held))?;
+    Ok(config.monitor().settings().limits.fitted())
 }
 
 /// What the reads make of a whole file.
 #[derive(Debug, Default)]
 pub(in crate::config) struct Reads {
     /// Each limit the file leaves unset that gave way, in every read that
-    /// accepts the file.
+    /// accepts the file. One that two reads moved is as the first has it.
     pub(in crate::config) fitted: Vec<Fitted>,
     pub(in crate::config) refusal: Option<Refusal>,
+}
+
+impl Reads {
+    fn fits(&mut self, limit: Fitted) {
+        if !self.fitted.iter().any(|known| known.path == limit.path) {
+            self.fitted.push(limit);
+        }
+    }
 }
 
 /// Why some reads refuse a file.
@@ -71,7 +79,7 @@ pub(in crate::config) fn reads(text: &[u8], held: Held) -> Reads {
     let mut reads = Reads::default();
     for (command, read) in READS {
         match read(text, held) {
-            Ok(fitted) => reads.fitted.extend(fitted),
+            Ok(fitted) => fitted.into_iter().for_each(|limit| reads.fits(limit)),
             Err(error) => {
                 let refusal = reads.refusal.get_or_insert_default();
                 let error = error.to_string();

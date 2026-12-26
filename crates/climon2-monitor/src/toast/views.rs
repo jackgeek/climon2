@@ -158,6 +158,15 @@ impl Toasts {
         }
     }
 
+    /// The user of some view chose the session `id`: the shown toast goes in
+    /// every view if it is about that one, shown in that view or not.
+    pub(crate) fn chosen(&mut self, id: &SessionAt, now: Instant) {
+        let about = self.shown.as_ref().map(|shown| &shown.content.session);
+        if about == Some(&Some(id.clone())) {
+            self.dismiss(now);
+        }
+    }
+
     /// `view` has no room for the shown toast any more: once no view has,
     /// it goes back to the queue ([`Toasts::requeue`]).
     pub(crate) fn requeue_in(&mut self, view: HolderId, now: Instant) {
@@ -657,5 +666,20 @@ mod tests {
         two.toasts.part(two.views[0]);
         assert!(two.toasts.more);
         assert_eq!(two.toasts.left_out, Views::from([two.views[1]]));
+    }
+
+    /// WTOAST-02: what is raised while there is no view at all, its
+    /// attention too, was announced: a view that comes later is not shown
+    /// it when it is announced again.
+    #[test]
+    fn what_nobody_was_there_for_is_shown_to_nobody_later() {
+        let mut none = several::<0>();
+        none.attention(1, "A", None);
+        let late = HolderId(9);
+        none.toasts.join(late);
+        none.attention(1, "A", None);
+        assert_eq!(none.waiting(), [""; 0]);
+        none.attention(2, "B", None);
+        assert_eq!(none.waiting(), ["B"]);
     }
 }

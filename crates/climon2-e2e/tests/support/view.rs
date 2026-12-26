@@ -1,16 +1,19 @@
 //! A browser stand-in's page, as far as it shows a session (web view
-//! protocol, `session_select`, `session_take_control`, `paste`, `show`,
-//! `ack`, `report` and Terminal bytes),
+//! protocol, `session_select`, `session_take_control`, `session_acknowledge`,
+//! `session_delete`, `paste`, `show`, `ack`, `report` and Terminal bytes),
 //! and the [`watched`](super::remote::watched) session it shows. It draws
 //! what it is sent into a terminal model of its own.
 use super::Package;
 use climon2_test_term::{
     blanket::web::session_text,
     browser_pairing::Browser,
-    browser_signin::{BINARY, Heard, PONG_MESSAGE, Socket},
+    browser_signin::{BINARY, CLOSE, Heard, PONG_MESSAGE, Socket},
     give_up,
 };
-use climon2_vt::{Geometry, Limits, Model, Parser, view::Screen};
+use climon2_vt::{
+    Geometry, Limits, Model, Parser,
+    view::{MouseReporting, Screen},
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
@@ -46,17 +49,64 @@ pub struct Page {
     /// How many `ping` messages it answered.
     pub pings: usize,
     pongs: usize,
+    /// It was told the last of what follows its `hello`.
+    greeted: bool,
+    /// The toast it was told to show last: null for none.
+    pub toast: Value,
+    /// The latest `relays`: null before the first.
+    pub relays: Value,
     /// How often it was told that its session could not take input.
     pub discarded: usize,
     /// The number of each `part_ack` it was sent.
     pub acknowledged: Vec<u64>,
+    /// Every `part` it was sent, in the order they came.
+    pub parts: Vec<Value>,
 }
 
 impl Page {
     /// A web view of `browser` that reports `columns` by `rows`.
     pub fn open(browser: &Browser, columns: u16, rows: u16) -> Self {
-        let mut page = Self {
-            view: browser.view(),
+        Self::on(browser.view(), columns, rows)
+    }
+
+    /// As [`Self::open`], for a page that the user opened or reloaded by
+    /// hand: it goes to the session that `browser` showed last.
+    pub fn by_hand(browser: &Browser, columns: u16, rows: u16) -> Self {
+        Self::on(browser.view_by_hand(), columns, rows)
+    }
+
+    /// The page with the identifier `id`, which connects by itself and
+    /// showed `session` last, if it showed one: it comes back to that one.
+    /// Its `hello` says all of its report.
+    pub fn again(
+        browser: &Browser,
+        id: &str,
+        session: Option<&str>,
+        (columns, rows): (u16, u16),
+    ) -> Self {
+        let hello = json!({
+            "type": "hello", "opened": "itself", "page": id, "session": session,
+            "notification": null,
+            "report": {
+                "visible": true, "focused": true, "presence": "viewed",
+                "size": { "columns": columns, "rows": rows }, "scrolled": false,
+                "highlighted": null,
+            },
+        });
+        Self::with(browser.view_saying(&hello.to_string()))
+    }
+
+    /// The page with the web view `view`.
+    fn on(view: Socket, columns: u16, rows: u16) -> Self {
+        let mut page = Self::with(view);
+        page.reports(columns, rows);
+        page
+    }
+
+    /// The page with the web view `view`, which has reported itself.
+    pub fn with(view: Socket) -> Self {
+        Self {
+            view,
             show: Value::Null,
             model: None,
             drawn: 0,
@@ -68,21 +118,40 @@ impl Page {
             texts: Vec::new(),
             pings: 0,
             pongs: 0,
+            greeted: false,
+            toast: Value::Null,
+            relays: Value::Null,
             discarded: 0,
             acknowledged: Vec::new(),
-        };
-        page.reports(columns, rows);
-        page
+            parts: Vec::new(),
+        }
     }
 
     /// Reports that the page is seen, focused and `columns` by `rows`.
     pub fn reports(&mut self, columns: u16, rows: u16) {
-        let report = json!({
+        self.presents(columns, rows, &json!({}));
+    }
+
+    /// As [`Self::reports`], but for the fields that `but` has, which the
+    /// report has as they are there.
+    pub fn presents(&mut self, columns: u16, rows: u16, but: &Value) {
+        let mut report = json!({
             "type": "report", "visible": true, "focused": true, "presence": "viewed",
             "size": { "columns": columns, "rows": rows }, "scrolled": false,
             "highlighted": null,
         });
+        for (field, value) in but.as_object().unwrap() {
+            report[field] = value.clone();
+        }
         self.view.say(&report.to_string());
+    }
+
+    /// Says with the request number `id` that its user came back to
+    /// `session` from browsing the sessions, and gives the error of its
+    /// one `result`.
+    pub fn acknowledges(&mut self, id: u64, session: &str) -> Value {
+        let back = json!({ "type": "session_acknowledge", "id": id, "session": session });
+        self.answered(id, &[back])
     }
 
     /// Takes the next frame: a `show` begins a blank picture of its size,
@@ -118,8 +187,12 @@ impl Page {
                 }
             }
             "pong" => self.pongs += 1,
+            "pairing" => self.greeted = true,
+            "toast" => self.toast = message["toast"].clone(),
+            "relays" => self.relays = message,
             "input_discarded" => self.discarded += 1,
             "part_ack" => self.acknowledged.push(message["number"].as_u64().unwrap()),
+            "part" => self.parts.push(message),
             "result" => self.results.push(message),
             "selection" => self.selection = message,
             "show" => {
@@ -149,11 +222,12 @@ impl Page {
     }
 
     /// Reads everything that the web monitor sent before it answers a
-    /// `ping` of the page's own.
+    /// `ping` of the page's own, and all that follows a `hello`: a `pong`
+    /// goes before what is still to be told.
     pub fn caught_up(&mut self) {
         let pongs = self.pongs;
         self.view.say("{\"type\":\"ping\"}");
-        self.until("the pong", |page| page.pongs > pongs);
+        self.until("the pong", |page| page.greeted && page.pongs > pongs);
     }
 
     /// The rows of the picture, as text.
@@ -164,6 +238,20 @@ impl Page {
             Screen::Normal { rows, .. } | Screen::Alternate { rows } => rows,
         };
         rows.iter().map(|row| row.text()).collect()
+    }
+
+    /// The rows of its history and then those of the picture, as text.
+    pub fn all_rows(&self) -> Vec<String> {
+        let (model, _) = self.model.as_ref().expect("no show yet");
+        [model.history(), model.screen()].concat()
+    }
+
+    /// Whether the picture has the mouse reported, and shows a cursor.
+    pub fn terminal(&self) -> (bool, bool) {
+        let (model, _) = self.model.as_ref().expect("no show yet");
+        let view = model.view();
+        let mouse = view.modes().mouse_reporting != MouseReporting::Off;
+        (mouse, view.cursor().visible)
     }
 
     pub fn shows(&self, text: &str) -> bool {
@@ -228,6 +316,38 @@ impl Page {
         self.answered(id, &[set])
     }
 
+    /// Asks to delete `session` as `offer`, with the request number `id`,
+    /// and gives the error of its one `result`.
+    pub fn deletes(&mut self, id: u64, session: &str, offer: &str) -> Value {
+        let delete = json!({
+            "type": "session_delete", "id": id, "session": session, "offer": offer,
+        });
+        self.answered(id, &[delete])
+    }
+
+    /// Reads until it is told to show the toast that says `text`.
+    pub fn is_shown_toast(&mut self, text: &str) {
+        self.until(text, |page| page.toast["text"] == text);
+    }
+
+    /// Reads until it is told to show no toast.
+    pub fn is_shown_no_toast(&mut self) {
+        self.until("the toast to go", |page| page.toast.is_null());
+    }
+
+    /// Says of the toast it was told to show last what `how`, the type of
+    /// a message, says: `toast_shown`, `toast_blocked` or
+    /// `toast_dismissed`.
+    pub fn answers_toast(&mut self, how: &str) {
+        let answer = json!({ "type": how, "toast": self.toast["id"] });
+        self.view.say(&answer.to_string());
+    }
+
+    /// Reads until `session` is not listed any more.
+    pub fn unlists(&mut self, session: &str) {
+        self.until("the row to go", |page| !page.listed.contains_key(session));
+    }
+
     /// Reads until the row of `session` has `value` as `field`.
     pub fn lists(&mut self, session: &str, field: &str, value: &Value) {
         self.until("the row", |page| {
@@ -244,18 +364,41 @@ impl Page {
         self.view.say(&take.to_string());
     }
 
-    /// Reads until the one `result` of the request `id`, and gives its
-    /// error.
-    pub fn result(&mut self, id: u64) -> Value {
-        let of = |page: &Self| page.results.iter().any(|result| result["id"] == id);
-        self.until("the result", of);
+    /// Whether the `result` of the request `id` came.
+    pub fn is_answered(&self, id: u64) -> bool {
+        self.results.iter().any(|result| result["id"] == id)
+    }
+
+    /// Reads until the one `result` of the request `id`, and gives it.
+    pub fn whole_result(&mut self, id: u64) -> Value {
+        self.until("the result", |page| page.is_answered(id));
         let results: Vec<_> = self
             .results
             .iter()
             .filter(|result| result["id"] == id)
             .collect();
         assert_eq!(results.len(), 1, "{results:?}");
-        results[0]["error"].clone()
+        results[0].clone()
+    }
+
+    /// Reads until the one `result` of the request `id`, and gives its
+    /// error.
+    pub fn result(&mut self, id: u64) -> Value {
+        self.whole_result(id)["error"].clone()
+    }
+
+    /// Asks with the request number `id` for a snapshot of `session`,
+    /// without reading what comes of it.
+    pub fn asks_snapshot(&mut self, id: u64, session: &str) {
+        let take = json!({ "type": "snapshot_take", "id": id, "session": session });
+        self.view.say(&take.to_string());
+    }
+
+    /// Acknowledges the part `number` of the request `id`, and every one
+    /// before it.
+    pub fn acknowledges_part(&mut self, id: u64, number: u64) {
+        let ack = json!({ "type": "part_ack", "id": id, "number": number });
+        self.view.say(&ack.to_string());
     }
 
     /// Presses Take control for `session` with the request number `id`,
@@ -401,4 +544,65 @@ pub fn says(package: &Package, title: &str, text: &str) {
     let staged = home.join(format!("{title}.say.new"));
     fs::write(&staged, text).unwrap();
     fs::rename(staged, home.join(format!("{title}.say"))).unwrap();
+}
+
+/// The page `number` of `browser`, which connects as `opened` says after it
+/// showed `session`. Its `hello` says that it is seen, at the size it has.
+pub fn connects(
+    browser: &Browser,
+    opened: &str,
+    number: usize,
+    session: Option<&str>,
+    (columns, rows): (u16, u16),
+) -> Page {
+    let hello = json!({
+        "type": "hello", "opened": opened, "page": format!("{number:032x}"),
+        "session": session, "notification": null,
+        "report": {
+            "visible": true, "focused": true, "presence": "viewed",
+            "size": { "columns": columns, "rows": rows }, "scrolled": false,
+            "highlighted": null,
+        },
+    });
+    Page::with(browser.view_saying(&hello.to_string()))
+}
+
+/// Reads whatever `page` was told before the web monitor closed it, and
+/// gives the code it was closed with, which came with no reason. The
+/// connection ends after that.
+pub fn closed(page: &mut Page) -> u16 {
+    loop {
+        let Heard::Frame(frame) = page.view.hear() else {
+            panic!("the connection ended with no close frame");
+        };
+        if frame.kind == CLOSE {
+            let _ = page.view.send(CLOSE, &frame.payload);
+            assert_eq!(page.view.hear(), Heard::Ended, "after the close");
+            return frame.close_code().expect("a code and no reason");
+        }
+    }
+}
+
+/// The web monitor's library has attended to every web view twice more, and
+/// `page` has read all that it was told until then: asking for a session
+/// that is not listed is answered by the library, after all that it did
+/// before. `ids` is the number of the page's last request.
+///
+/// # Panics
+///
+/// When the request is answered otherwise.
+pub fn settled(page: &mut Page, ids: &mut u64) {
+    let gone = json!({ "code": "gone", "text": null });
+    for _ in 0..2 {
+        *ids += 1;
+        assert_eq!(page.selects(*ids, "0000"), gone);
+    }
+    page.caught_up();
+}
+
+/// The session titled `title` asks for attention, and `page` hears of it.
+pub fn raises(package: &Package, page: &mut Page, title: &str, session: &str) {
+    page.lists(session, "title", &json!(title));
+    super::remote::report_state(package, title, "idle");
+    page.lists(session, "state", &json!("needs_attention"));
 }

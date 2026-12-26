@@ -20,7 +20,7 @@ mod support;
 use climon2_test_term::{
     browser_pairing::Browser,
     browser_passkey::Device,
-    browser_signin::{PONG_MESSAGE, Socket},
+    browser_signin::{GREETING, PONG_MESSAGE, Socket},
     web::{WebMonitor, lines},
 };
 use nix::sys::signal::Signal;
@@ -32,17 +32,6 @@ use support::{
     scripted,
     web::{c2, pair, paired, quiet, unhurried},
 };
-
-/// What a web view is told after its `hello`, in this order.
-const FIRST: [&str; 7] = [
-    "setup",
-    "monitor",
-    "sessions",
-    "selection",
-    "preferences",
-    "browsers",
-    "pairing",
-];
 
 /// The next message of `view`, whatever it is but a `ping` on a release
 /// archive's clock, which is answered as a page does.
@@ -60,9 +49,11 @@ fn told(view: &mut Socket) -> Value {
 /// the web view, and its `browsers` message.
 fn opened(browser: &Browser) -> (Socket, Value) {
     let mut view = browser.view();
-    let first = FIRST.map(|_| told(&mut view));
-    assert_eq!(first.clone().map(|message| message["type"].clone()), FIRST);
-    (view, first[5].clone())
+    let first = GREETING.map(|_| told(&mut view));
+    let types = first.each_ref().map(|message| &message["type"]);
+    assert_eq!(types, GREETING);
+    let browsers = first.iter().find(|one| one["type"] == "browsers");
+    (view, browsers.unwrap().clone())
 }
 
 /// The next `browsers` message of `view` in which `holds`: each one
@@ -141,6 +132,15 @@ fn entry(browser: &Browser, [name, address]: [&str; 2], file: &Value, live: (u64
         "views": live.0,
         "since": live.1,
     })
+}
+
+/// `entry` as a web view is told it: with what the web monitor holds of
+/// the browser's notifications, which nobody turned on here. The command
+/// socket's list does not say it (#1423).
+fn in_view(mut entry: Value) -> Value {
+    entry["notifications"] = json!(false);
+    entry["hide_names"] = json!(false);
+    entry
 }
 
 /// The rows of the table that `c2 web list` printed under the header
@@ -378,20 +378,18 @@ fn wrev_05_a_web_view_and_the_command_list_the_same_browsers_live() {
     let file = paired(&package);
     let since = row(&first, "Phone")["since"].clone();
     assert!(since.as_u64().is_some_and(|since| since > 0), "{first}");
+    let rows = [
+        entry(&phone, ["Phone", &here], &file[0], (1, since)),
+        entry(&laptop, ["Laptop", &here], &file[1], (0, Value::Null)),
+    ];
     let alone = json!({
         "type": "browsers",
-        "browsers": [
-            entry(&phone, ["Phone", &here], &file[0], (1, since)),
-            entry(&laptop, ["Laptop", &here], &file[1], (0, Value::Null)),
-        ],
+        "browsers": rows.clone().map(in_view),
         "passkeys": [],
     });
     assert_eq!(first, alone);
     let by_command = json_list(&package);
-    assert_eq!(
-        by_command["browsers"], first["browsers"],
-        "one list for both"
-    );
+    assert_eq!(by_command["browsers"], json!(rows), "one list for both");
     assert_eq!(by_command["passkeys"], first["passkeys"]);
 
     // Another browser connects, with two web views, and leaves.
@@ -543,9 +541,11 @@ fn wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast() {
         fields,
         [
             "address",
+            "hide_names",
             "id",
             "last_used",
             "name",
+            "notifications",
             "paired",
             "since",
             "views"

@@ -14,7 +14,12 @@
 //! A view that comes back to a session by itself, with no choice of its
 //! user's, takes it from no view either ([`Monitor::come_back`]): where
 //! another view holds the session it shows the placeholder, and has no
-//! claim to the session later, since it never held it.
+//! claim to the session later, since it never held it. Where another view
+//! held it since and let go of it, it shows the placeholder too: the views
+//! share the monitor's control periods, so the session daemon alone cannot
+//! tell that ([`Terminal::last_held`]). A view that was gone too long, so
+//! that its holder parted, comes back as the same holder
+//! ([`Monitor::rejoin`]).
 //!
 //! A view may be gone for a while and come back, as a web view whose
 //! connection was lost is. Its consumer says so ([`Monitor::lapse`]), and
@@ -22,27 +27,29 @@
 use super::*;
 
 impl Monitor {
-    /// The view that held `id` holds it no longer. While it is connected
+    /// The view of `from`, which held `id`, holds it no longer. While it is connected
     /// it goes back to the view that lost it most recently and still has
     /// it selected ([`Holders::heir`]), which holds it from now on as it
     /// stands: nothing is asked for it but that view's size, with the
     /// consumer's next report of sizes. With no such view nobody shows it:
     /// no view is said to have had it taken any more, and it is yielded
     /// ([`Monitor::hide`]).
-    pub(super) fn pass_on(&mut self, id: &SessionAt) {
+    pub(super) fn pass_on(&mut self, from: HolderId, id: &SessionAt) {
         let heir = self.holders.heir(id).filter(|_| self.live(id));
         match heir {
             Some(heir) => self.hold(heir, id),
             None => {
                 self.holders.left(id);
-                self.hide(id);
+                self.hide(from, id);
             }
         }
     }
 
-    /// `holder` comes back to `id`, a connected session that the view
-    /// `from` holds, without its user choosing it: it takes nothing from
-    /// that view (#239, item 6; #1137). It lets go of the session it
+    /// `holder` comes to `id`, a session that another view holds or held
+    /// since, without its user choosing it: by itself, or because its
+    /// selection falls to it. It takes nothing from that view (#239, item
+    /// 6; #1137).
+    /// It lets go of the session it
     /// showed before, has `id` selected and shows the placeholder, until
     /// its user chooses the session or takes control. One that shows that
     /// already is not changed.
@@ -60,8 +67,17 @@ impl Monitor {
     /// restoration are forgotten: none of it is sent later, whether the
     /// view comes back or its holder parts. While the view is gone its
     /// consumer answers for the holder that nothing is painted, focused
-    /// or placed, so the session takes no input and no size.
+    /// or placed, so the session takes no input and no size. No toast is
+    /// for the view until it is there again ([`Monitor::rejoin`]), and then
+    /// none that was raised before.
     pub fn lapse(&mut self, holder: HolderId) {
+        self.toasts.part(holder);
+        self.interrupt(holder);
+    }
+
+    /// What `holder` had under way for its session ends: a paste is cut,
+    /// and keys that waited for a restoration are forgotten.
+    pub(super) fn interrupt(&mut self, holder: HolderId) {
         self.cut(holder, None);
         let held = self.holds(holder).cloned();
         if let Some(terminal) = held.and_then(|id| self.terminals.get_mut(&id)) {
@@ -165,10 +181,10 @@ mod tests {
     }
 
     /// A view that came back to a session without ever holding it has no
-    /// claim to it: when its holder lets go, the session is yielded. The
-    /// view takes it then as any view takes a session nobody holds: by
-    /// its control period when it comes back by itself, and afresh when
-    /// its user takes control.
+    /// claim to it: when its holder lets go, the session is yielded. Coming
+    /// back by itself the view asks for nothing then either, though nobody
+    /// holds the session: another view held it last (#1388; #239, item 6;
+    /// WSEL-08). Its user takes control of it afresh.
     #[test]
     fn a_view_that_never_held_a_session_is_not_given_it() {
         for by_itself in [true, false] {
@@ -183,12 +199,136 @@ mod tests {
             assert_eq!(asked(&mut two), [yielded, (gamma, Request::Acquire)]);
             assert_eq!(shows(&two, back), "NotControlled, Not controlling");
             two.accepted(&alpha, Request::Yield);
-            let (action, request) = match by_itself {
-                true => (Choice::Return(alpha.clone()), Request::Retake(4)),
-                false => (Choice::Select(alpha.clone()), Request::Acquire),
+            if by_itself {
+                assert_eq!(two.returns(1, &alpha), []);
+                assert_eq!(asked(&mut two), []);
+                assert_eq!(shows(&two, back), "NotControlled, Not controlling");
+            } else {
+                chooses(&mut two, back, &alpha);
+                assert_eq!(asked(&mut two), [(alpha, Request::Acquire)]);
+            }
+        }
+    }
+
+    /// WLOSS-10, WSEL-05 (#1388; #239, item 6): a view was gone too long,
+    /// so its holder parted and its session was yielded. It is there again
+    /// as the same holder, with nothing selected, and comes back to the
+    /// session: that is retaken by the control period this view last held
+    /// it in, since no view held it after that.
+    #[test]
+    fn a_view_that_is_there_again_takes_back_what_it_held_last() {
+        let mut two = two(Returning::Retake);
+        let [alpha, beta] = two.showing();
+        let [gone, _] = two.holders;
+        two.monitor.part(gone);
+        two.accepted(&alpha, Request::Yield);
+        assert_eq!(asked(&mut two), [(alpha.clone(), Request::Yield)]);
+        two.monitor.rejoin(gone, Returning::Retake);
+        assert_eq!(two.monitor.holders(), two.holders);
+        assert_eq!(two.selected(0), None);
+        assert_eq!(two.returns(0, &alpha), []);
+        assert_eq!(asked(&mut two), [(alpha.clone(), Request::Retake(4))]);
+        assert_eq!(two.selected(0), Some(&alpha));
+        assert_eq!(two.selected(1), Some(&beta), "the other view stays");
+
+        // One that never went is not changed by it.
+        two.monitor.rejoin(gone, Returning::Retake);
+        assert_eq!(two.selected(0), Some(&alpha));
+    }
+
+    /// The same when another view held the session meanwhile and let go of
+    /// it, whether that view took it over within the control period or
+    /// after it was yielded: the view that comes back shows the
+    /// placeholder, and nothing is asked for. The view that held it last
+    /// takes it back.
+    #[test]
+    fn a_view_that_is_there_again_takes_nothing_another_view_held_since() {
+        for handed in [true, false] {
+            let mut two = two(Returning::Retake);
+            let [alpha, beta] = two.showing();
+            let [gone, other] = two.holders;
+            if handed {
+                chooses(&mut two, other, &alpha);
+                two.monitor.part(gone);
+            } else {
+                two.monitor.part(gone);
+                two.accepted(&alpha, Request::Yield);
+                chooses(&mut two, other, &alpha);
+                two.controls(&alpha, 5, "taken");
+            }
+            chooses(&mut two, other, &beta);
+            two.accepted(&alpha, Request::Yield);
+            asked(&mut two);
+            two.monitor.rejoin(gone, Returning::Retake);
+            two.returns(0, &alpha);
+            assert_eq!(asked(&mut two), [], "{handed}");
+            assert_eq!(shows(&two, gone), "NotControlled, Not controlling");
+
+            // It is in the way of nobody: the view that held the session
+            // last takes it back.
+            two.returns(1, &alpha);
+            let period = if handed { 4 } else { 5 };
+            let retake = (alpha, Request::Retake(period));
+            assert!(asked(&mut two).contains(&retake), "{handed}");
+        }
+    }
+
+    /// The same while the view that took it shows it still: the view that
+    /// comes back has the session selected behind the placeholder, is
+    /// refused nothing, and the other keeps it.
+    #[test]
+    fn a_view_that_is_there_again_leaves_a_session_to_the_view_that_shows_it() {
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        let [gone, other] = two.holders;
+        two.monitor.part(gone);
+        two.accepted(&alpha, Request::Yield);
+        chooses(&mut two, other, &alpha);
+        two.controls(&alpha, 5, "taken");
+        asked(&mut two);
+        two.monitor.rejoin(gone, Returning::Retake);
+        assert_eq!(two.returns(0, &alpha), []);
+        assert_eq!(asked(&mut two), []);
+        assert_eq!(two.selected(0), Some(&alpha));
+        assert_eq!(shows(&two, gone), "NotControlled, Not controlling");
+        assert_eq!(two.monitor.holders.showing(&alpha), Some(other));
+    }
+
+    /// WSEL-08 (#1388): the session's connection was lost while the view
+    /// held it, and then the view was gone too long. It comes back before
+    /// the session does: it reads its history, and has it back as the
+    /// session's next client opens. A view that did not hold it last does
+    /// not, and neither does one that comes back while another view has it.
+    #[test]
+    fn a_view_that_is_there_again_before_its_session_has_it_back_with_it() {
+        for (last, held) in [(true, false), (false, false), (true, true)] {
+            let mut two = two(Returning::Retake);
+            let [alpha, _] = two.showing();
+            let [gone, other] = two.holders;
+            two.monitor
+                .report(&alpha, ClientEvent::Ended, AT, &two.views);
+            two.monitor.part(gone);
+            let back = if last { 0 } else { 1 };
+            if last {
+                two.monitor.rejoin(gone, Returning::Retake);
+            }
+            if held {
+                chooses(&mut two, other, &alpha);
+            }
+            let of_alpha = |two: &mut Two| {
+                let asked = asked(two).into_iter().filter(|(id, _)| *id == alpha);
+                asked.map(|(_, request)| request).collect::<Vec<_>>()
             };
-            two.act(1, Action::Choose(action));
-            assert_eq!(asked(&mut two), [(alpha, request)], "{by_itself}");
+            two.returns(back, &alpha);
+            assert_eq!(of_alpha(&mut two), [], "it is not connected");
+            opens(&mut two.monitor, &alpha);
+            let takes = last && !held;
+            let expected = takes.then_some(Request::Retake(4));
+            assert_eq!(
+                of_alpha(&mut two),
+                Vec::from_iter(expected),
+                "{last} {held}"
+            );
         }
     }
 

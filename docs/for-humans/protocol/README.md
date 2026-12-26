@@ -37,7 +37,7 @@ and daemon wire pages assign exact agreed schemas, separately from implementatio
 | [monitor-host/](monitor-host/README.md) | The status reports and bell the monitor writes to its host. |
 | [monitor-link/](monitor-link/README.md) | The agreed link revision 1 between a hub monitor and a relay, implemented as far as pairing, the handshake, Hello, Close and units in a crate no release ships. |
 | [web-view/](web-view/README.md) | The agreed HTTP paths and messages between a web monitor and a browser. Implemented so far: the page's files, the checks every request passes, the two pairing requests, and the socket up to a browser that has signed in. |
-| [web-control/](web-control/README.md) | The agreed private socket between the `c2 web` commands and a running web monitor. Implemented so far: the socket, its opening, pairing at `localhost` and `reread`. |
+| [web-control/](web-control/README.md) | The agreed private socket between the `c2 web` commands and a running web monitor. Implemented so far: the socket, its opening, pairing, `reread`, `list` and `status`. |
 
 ## Status and scope
 

@@ -73,7 +73,7 @@ const FIELDS: [Field; 14] = [
         name: "sidebar",
         kind: Kind::Choice(&["expanded", "collapsed", "closed"]),
         default: FieldDefault::Text("expanded"),
-        changed_by: "Expanding, collapsing and closing the sidebar",
+        changed_by: "Expanding and collapsing the sidebar",
     },
     Field {
         name: "sidebar_width",

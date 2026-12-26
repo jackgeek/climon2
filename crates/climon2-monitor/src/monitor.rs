@@ -230,6 +230,8 @@ mod linking;
 mod listing;
 mod presenting;
 mod reading;
+mod recalling;
+mod reserving;
 mod sharing;
 mod showing;
 mod snapshotting;
@@ -238,6 +240,7 @@ mod toasting;
 
 use holder::Holders;
 pub use holder::{HolderId, Returning};
+pub use reserving::Short;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
 /// and the toasts.
@@ -422,13 +425,13 @@ impl Monitor {
         match choice {
             Choice::Select(id) => self.enter(holder, id, now, consumer),
             Choice::Return(id) => self.come_back(holder, &id, consumer),
-            Choice::Jump => self.jump(holder, now, consumer),
-            staying => self.choose_no_other(holder, staying, now, consumer),
+            Choice::Reopen(id) => self.reopen(holder, &id, consumer),
+            other => self.choose_otherwise(holder, other, now, consumer),
         }
     }
 
-    /// The choices that select no session.
-    fn choose_no_other(
+    /// Jumps to attention, deletes a row, or copies.
+    fn choose_otherwise(
         &mut self,
         holder: HolderId,
         choice: Choice,
@@ -436,9 +439,9 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match choice {
+            Choice::Jump => self.jump(holder, now, consumer),
             Choice::Delete(id) => self.delete(&id),
-            Choice::Copy => self.copy(holder, now, consumer),
-            Choice::Select(_) | Choice::Return(_) | Choice::Jump => {}
+            _ => self.copy(holder, now, consumer),
         }
     }
 
@@ -478,10 +481,19 @@ impl Monitor {
     /// queues an announcement for the views it names.
     fn toast(&mut self, holder: HolderId, toasting: Toasting, now: Instant) {
         match toasting {
-            Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
             Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
-            Toasting::Requeue => self.toasts.requeue_in(holder, now),
+            Toasting::Link(machine, state) => self.toasts.link(machine, state),
+            shown => self.toast_shown(holder, &shown, now),
+        }
+    }
+
+    /// Dismisses the toast that `holder`'s view shows, or hands it back to
+    /// the queue, at `now`.
+    fn toast_shown(&mut self, holder: HolderId, toasting: &Toasting, now: Instant) {
+        match toasting {
+            Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
+            _ => self.toasts.requeue_in(holder, now),
         }
     }
 
@@ -725,20 +737,25 @@ impl Monitor {
     /// pressure order ([`pressure::order`]). No cache ever gives up the
     /// chunk holding its newest page.
     fn relieve(&mut self) {
+        self.relieve_beside(0);
+    }
+
+    /// [`Self::relieve`], with `more` bytes taken of `total_bytes`.
+    fn relieve_beside(&mut self, more: usize) {
         let budgets = pressure::Budgets {
             per_session: within(self.memory.history_bytes_per_session),
             histories: within(self.memory.history_bytes_total),
             total: within(self.memory.total_bytes),
         };
         let caches = self.caches();
-        let unmodelled = self.unmodelled();
+        let unmodelled = self.unmodelled().saturating_add(more);
         pressure::relieve(&mut self.terminals, &caches, unmodelled, budgets);
     }
 
     /// What the monitor tracks of `memory.total_bytes` beside the models:
     /// the one parser, every unapplied report, every admitted reservation
-    /// (#120), the room for one pulled copy (#1273) and the snapshots its
-    /// consumer holds (#1318).
+    /// (#120), the room for one pulled copy (#1273), the snapshots its
+    /// consumer holds (#1318) and what its consumer reserved (#1384).
     fn unmodelled(&self) -> usize {
         let reserved = within(self.supervisor.reserved());
         let backlog = self.supervisor.backlog();
@@ -748,6 +765,7 @@ impl Monitor {
             reserved,
             self.copy_allowance,
             self.snapshots.bytes(),
+            within(self.supervisor.consumers()),
         ]
         .into_iter()
         .sum()
@@ -845,6 +863,13 @@ impl Monitor {
     /// under way or it has no row.
     pub fn offer(&self, id: &SessionAt) -> Option<Offer> {
         self.registry.offer(id)
+    }
+
+    /// Why the latest Delete of `id`'s row ended no session, if it did not:
+    /// it was refused, and is offered again, or its outcome is not known
+    /// and it is still under way.
+    pub fn undeleted(&self, id: &SessionAt) -> Option<&str> {
+        self.registry.error(id)
     }
 
     /// Why the latest discovery pass was incomplete, if it was.
@@ -969,6 +994,7 @@ fn context(
         first: first_identifiers(),
         admission: limits.admission(),
         outside: crate::startup::OUTSIDE.bytes,
+        consumer: Arc::default(),
         links,
         relays,
         clock,

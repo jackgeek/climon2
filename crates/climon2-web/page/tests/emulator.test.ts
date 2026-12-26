@@ -5,7 +5,8 @@
 // works in turns of its own, which come when the test moves the clock.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Emulator, FONT, FONT_SIZE } from "../src/emulator";
+import { Emulator, FONT } from "../src/emulator";
+import { KEYS } from "../src/typed";
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -104,15 +105,25 @@ test("what comes before a picture begins is drawn before it, and what comes afte
 });
 
 test("it is set up to draw cells as the program chose them, in the page's font", () => {
-  expect([FONT, FONT_SIZE]).toEqual(['"JetBrains Mono"', 15]);
+  expect(FONT).toBe('"JetBrains Mono"');
   expect(started().terminal.options).toMatchObject({
     // A click is no key, and bold text keeps its colour.
     altClickMovesCursor: false,
     drawBoldTextInBrightColors: false,
     fontFamily: '"JetBrains Mono", monospace',
-    fontSize: 15,
     theme: { background: "#14161b" },
   });
+});
+
+test("WUI-13: the text takes another size, and the user stays on the rows they read", () => {
+  const { emulator, terminal, begins, draws, rows, said } = started();
+  begins(20, 3);
+  draws("1\r\n2\r\n3\r\n4\r\n5\r\n6");
+  emulator.reading.by(-2);
+  said();
+  emulator.sizes(22);
+  expect(terminal.options.fontSize).toBe(22);
+  expect([rows(), said()]).toEqual([["2", "3", "4"], []]);
 });
 
 test("a blank screen has the size it had, and nothing in it", () => {
@@ -342,4 +353,21 @@ test("what passes the browser filter never has the emulator read a string", () =
       expect([line, at, read.has(parser.currentState)]).toEqual([line, at, false]);
     }
   }
+});
+
+test("a frozen picture keeps the user's place, and takes nothing typed or pasted", () => {
+  const { emulator, terminal, begins, draws, rows, said } = started();
+  begins(10, 2);
+  draws("one\r\ntwo\r\nthree\r\nfour");
+  emulator.freeze(true);
+  emulator.reading.by(-1);
+  said();
+  terminal.input("k");
+  emulator.pastes("text");
+  expect(said()).toEqual([]);
+  expect(rows()).toEqual(["two", "three"]);
+  emulator.freeze(false);
+  terminal.input("k");
+  emulator.pastes("text");
+  expect(said()).toEqual([false, [KEYS, "k"], ["pasted", "text"]]);
 });

@@ -846,6 +846,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   row's selection falls to the row now at its place, else the one before
   it, else none, and the open large sessions drawer's highlight likewise among the
   rows it lists. The monitor takes control of the row its selection falls to (`Monitor::fall`; owner decision, 2026-12-22) and routes no input by itself.
+  A holder that returns with `Returning::Retake`, as a web view does, takes no
+  control of it (#1373).
 - **Short of removal.** A refused Kill ends the Delete: the row is back to
   its status with `Termination refused: <why>`, a retry it held is
   started again, and Delete may ask again. A failed or lost one (or a
@@ -980,7 +982,9 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   unanswered, so each wait has an answer to end it. A relay's Request refused
   and the full pending ledger are the same refusal. Everything else keeps its
   refusal: Input, Acquire and Acknowledge are shown, and a paste is cut.
-- **Acknowledgement.** Enter on a connected row, prefix+j, and closing or
+- **Acknowledgement.** Enter on a connected row, prefix+j, Take control on
+  the placeholder ([#1371](https://github.com/jackgeek/climon2/issues/1371),
+  resolution #1137), and closing or
   cancelling the large sessions drawer back to the selected session (Escape or a click
   outside) each defer one Acknowledge for that session. It is submitted,
   after the viewing report, once the session is viewed: an action made
@@ -1077,6 +1081,19 @@ for one pulled copy, so the pressure policy counts them too; one over what is le
 refused whole (`Refused::NoRoom`), never cut to fit. `snapshot.rs` is
 pure; `monitor/snapshotting.rs` finds the view and the room. How many a
 consumer takes at once is the consumer's to bound.
+
+## What a consumer reserves (#1384)
+
+`Monitor::reserve(bytes)` counts buffers of the consumer's own in
+`memory.total_bytes`: `c2 web` reserves there what its web views may hold. It
+is one number, which takes the place of the one before, and it is taken from
+what sessions' clients, history and snapshots may have. When more is asked for
+than is free, history yields first, by the pressure policy's own order, and
+only as much as is needed. If that is not enough the number stays as it was
+and `Short` says how many bytes are missing. Fewer than before are always
+granted. A consumer that never calls it, as the terminal monitor, reserves
+nothing. `monitor/reserving.rs` decides, and the supervisor's admission reads
+the number.
 
 ## Toasts and bell (#115)
 
@@ -1313,7 +1330,11 @@ With `test-hooks` only, `CLIMON2_MONITOR_FAULT=draw` makes drawing fail,
 the kernel fails a wait given no descriptor table,
 `CLIMON2_MONITOR_FAULT=discovery` stalls discovery before its first pass for
 good, and `CLIMON2_MONITOR_FAULT=release`
-stalls the host's release for good. `CLIMON2_MONITOR_SHUTDOWN_CLOCK` names
+stalls the host's release for good. `CLIMON2_MONITOR_FAULT=hold-done:<file>`
+keeps the monitor from learning that the client of a session is destroyed
+while the file holds that session's ID (#2253); the log says `client joined`
+once the monitor waits for nothing more of a client.
+`CLIMON2_MONITOR_SHUTDOWN_CLOCK` names
 the file that moves the clock `deadlines.shutdown_ms` runs on
 (`shutdown_now`), in the forms the links' clock takes (below). On a clock
 that stands still the log says `test hook: shutdown kept at N ms` once the
@@ -2106,12 +2127,12 @@ A session is shown by one holder at most. `Monitor::show`
 (`src/monitor/showing.rs`) decides it for every way of selecting that is not
 the user's deliberate act: an automatic return, a selection that falls after
 a Delete, and initial selection. A connected session that another holder
-shows is refused to a fall and to initial selection with `Event::Refused`:
-nothing changes for either holder and the session is sent nothing. A
-selection that fell to it is left with none. An automatic return to such a
-session takes nothing either, but it is not refused: the holder lets go of
-its own session and has the one it came back to selected, shown as the
-placeholder that says `NotControlled`. `Monitor::let_go`, beside it, is the
+shows is refused to initial selection with `Event::Refused`:
+nothing changes for either holder and the session is sent nothing. An
+automatic return or a fall to such a session takes nothing either, but it is
+not refused: the holder lets go of its own session and has the other
+selected, shown as the placeholder that says `NotControlled`. After a Delete
+(#1373) this holds for each holder that had the session selected. `Monitor::let_go`, beside it, is the
 one place a holder stops showing a session.
 
 **Going back (#1369).** A session that its holder lets go of goes back to
@@ -2134,6 +2155,26 @@ when it comes to read another session.
   declines, and shows the placeholder. Nothing is taken from that client.
 - With no such holder, or when the session is not connected, the monitor
   yields the session as before.
+
+**Coming back (#1388).** A view that is there again without its user's act,
+such as a page that connects again by itself, shows its session again with
+`Choice::Return` (`Monitor::come_back` in `src/monitor/choosing.rs`). A
+consumer that knows the view gives it the holder that it was, with
+`Monitor::rejoin`: also one that has parted.
+
+- It has the session back only if it was the last of the monitor's holders
+  to hold it, and no other holder shows it. The session's terminal remembers
+  which holder that was, beside the control period. The session daemon then
+  declines the Retake if another client controlled the session since.
+- The period alone does not decide it, because the monitor's holders share
+  one: a session that another view held and let go of in between would
+  otherwise come back.
+- Any other holder has the session selected and only reads it. It shows the
+  placeholder and is in the way of nobody, so of two views that come back
+  the one that had the session has it, whichever is first.
+- A session that is not connected as its last holder comes back is retaken
+  so once its next client opens.
+- Nothing is acknowledged by it.
 
 `Monitor::lapse` is for a holder whose view is away for a time, such as a
 web view whose connection was lost. It ends what the holder had under way:
@@ -2165,6 +2206,13 @@ decided:
   the rest of a whole paste that still went in parts (#1376) too: it is
   dropped without `Event::Unsent`, and the holder that took the session
   types at once.
+- A view that its user opens or reloads goes to the session it left off at
+  with `Choice::Reopen` (#1370, `Monitor::reopen`). It takes the session from
+  another holder, as a choice does. Towards every other client it is an
+  automatic return: a session the monitor does not control is asked for with
+  a Retake, and the holder shows the placeholder when the session daemon
+  declines it or no control period is known. It takes a session from no other
+  client.
 - Take control acts for a holder that shows the placeholder, and does nothing
   for one that shows the session. Of several holders that take one session
   the last has it, and no holder takes a session back by itself while
@@ -2201,7 +2249,9 @@ How a holder takes control (ADR 0019) is the consumer's to choose:
 | The holder comes to show a session | `Returning::TakeControl` (the terminal interface) | `Returning::Retake` |
 |---|---|---|
 | Its user chose it (`Choice::Select`, `Choice::Jump`) | Take control | Take control |
-| An automatic return (`Choice::Return`) | Retake | Retake |
+| An automatic return (`Choice::Return`), if it held the session last | Retake | Retake |
+| An automatic return of any other holder | Nothing: it only reads | Nothing: it only reads |
+| Its user opens the view on it (`Choice::Reopen`) | Retake | Retake |
 | Its connection is back, and the monitor controlled it when that was lost | Take control | Retake |
 | The row it had selected went away | Take control | Nothing: selected only (#1137) |
 
@@ -2229,8 +2279,11 @@ With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
 | `Toasting::Notice` | The view that raised it |
 | `Toasting::Announce` | The views it names |
 
-An episode is still a toast once per run, in whichever views. One that no view
-was there to be shown, or that the only view viewed, stays eligible.
+An episode is still a toast once per run, in whichever views. One that the only
+view viewed stays eligible. One that no view was there to be shown is over: a
+view that comes later sees it in its rows, not in a toast (#1399). A view that
+lapsed (`Monitor::lapse`) is not there until `Monitor::rejoin`, and
+`HolderId::SOLE` is no view of a monitor that `selects_nothing`.
 
 What a consumer does for each view:
 
@@ -2243,6 +2296,10 @@ What a consumer does for each view:
 - **Dismissed.** `act_for(holder, …Toasting::Dismiss…)`. It is about whichever
   toast shows now, so a consumer that hears of a dismissal late first compares
   `toast_for`.
+- **Its session chosen.** Nothing: choosing or jumping to the session of the
+  toast that shows clears it in every view, whichever view did that (#1137).
+  A toast that covers the canvas of the session a view goes to is cleared as
+  well, whatever it is about, as in the terminal interface.
 - **No room any more.** `act_for(holder, …Toasting::Requeue…)`, for a view that
   is hidden or no longer answers too. The toast goes back to the queue once no
   view it is for has room. Until some view shows its title a toast has no end,
@@ -2263,11 +2320,12 @@ it, it waits again for those of its views that have not shown it.
 Status: built (#847).
 
 `Consumer::presence()` reports a `Presence` for the selected session, one of
-three; it replaced `Consumer::covered()`:
+four; it replaced `Consumer::covered()`:
 
 | Presence | Means | Viewing | The application | Toasts | History |
 |---|---|---|---|---|---|
 | `Covered` | Something modal hides the canvas | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
+| `Undrawn` | Nothing hides the canvas, and the consumer has not painted it yet ([#1371](https://github.com/jackgeek/climon2/issues/1371)) | Not viewed | Gets focus-out | As when covered | As when covered |
 | `Glanced` | The canvas is painted and input readiness is open, but the user's focus is elsewhere in the monitor | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
 | `Viewed` | The canvas has the user's focus | Viewed when painted, as today | Focus follows the host | As today | Available |
 
@@ -2279,8 +2337,10 @@ what `covered()` did: the session takes no input, a paste it covers
 part-way is cut, a deferred acknowledgement is cancelled, and
 `Monitor::history` offers nothing, so a wheel notch under a modal scrolls
 nothing. Its "Available" means the library keeps the history, not that it
-is offered while covered. Under `Glanced` a deferred acknowledgement waits
-for the session to be viewed instead of being cancelled. `tests/presence.rs`
+is offered while covered. Under `Undrawn` and `Glanced` a deferred
+acknowledgement waits for the session to be viewed instead of being
+cancelled. `Undrawn` is for a consumer that paints later than it is told,
+as a web view does; the TUI never reports it. `tests/presence.rs`
 drives the `Glanced` rules through a relay that plays the session's client.
 
 ### Status state values
@@ -2557,6 +2617,8 @@ library through its own interface.
 | Several holders (Contract; #1314), the stepped monitor told each report in a chosen order: each holder's control, size, focus, viewing, input, paste and acknowledgement reach its own session only; an explicit choice against an automatic return; the refusal of a session another holder shows, by a fall and initial selection; memory relief; the holder a monitor starts with is never refused. With real session daemons: `climon2-e2e/tests/holders_library.rs` | `src/monitor/showing.rs`, `src/monitor/holder.rs` |
 | Sharing a session between holders (Contract; #1368, resolution #239 items 3, 4, 8 and 9): a choice, the jump and Take control take a connected session from the holder that shows it, with a resize and no Acquire when the monitor controls it and one Acquire when another client does; while it is acquiring or restoring too; the input, paste, resize and acknowledgement of the holder that lost it reach nothing, its kept keys are forgotten and its paste is ended once, the rest of a whole paste too, after which the taker types at once; focus and viewing follow the taker; Take control acts once and nothing takes a session back; the words of the placeholder before and after the taker lets go; a return and a holder that parted take nothing. With real session daemons: `a_choice_takes_a_session_from_another_holder_in_the_same_control_period` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/sharing.rs`, `src/monitor/holder.rs` |
 | A session goes back between holders (Contract; #1369, resolution #239 items 6 and 7, #915 item 8): a session that its holder lets go of, by a choice, by parting or by reading another, goes to the holder that held it most recently and still has it selected, in order among three; one that selected another session or parted has no claim, and one that never held it is not given it; a return to a session another holder shows takes nothing and shows the placeholder; while another client controls the session nothing is taken; a grant for a session no holder shows is yielded at once; a session that is not connected goes back to nobody; a lapse forgets kept keys and ends a paste, whole or in parts, and nothing for a holder with no session. With real session daemons: `a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period` and `two_holders_show_two_sessions_and_a_return_takes_neither` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/succession.rs`, `src/monitor/holder/heir.rs` |
+| A view that is there again comes back to its session (Contract; #1388, resolutions #239 item 6 and #238 item 12): a holder that parted and joined again retakes by the control period what it held last; it takes nothing that another holder held since, also once that let go of it; a session that is not connected comes back with its connection, and only to the holder that had it last | `a_view_that_is_there_again_takes_back_what_it_held_last`, `a_view_that_is_there_again_takes_nothing_another_view_held_since`, `a_view_that_is_there_again_leaves_a_session_to_the_view_that_shows_it`, `a_view_that_is_there_again_before_its_session_has_it_back_with_it` (`monitor::succession::tests`) |
+| A view opens on the session its user left off at (Contract; #1370, resolutions #239 item 5 and #1137): the holder has it at once from the holder that shows it, with a resize and no Acquire, and the one that lost it shows the placeholder; one that another client controls gets no Acquire and stays there; one nobody holds is asked for with a Retake by its control period, and with no known period not at all | `a_view_that_opens_on_a_session_takes_it_from_the_view_that_holds_it`, `a_view_that_opens_on_a_session_takes_it_from_no_other_client`, `a_view_that_opens_on_a_session_nobody_holds_retakes_it` (`monitor::sharing::tests`) |
 | Several readers of retained history (Contract; #1315): three views of different sizes at positions of their own on a lost and on a finished session, which is asked nothing; rows given up under a reader; an unread session relieved first; a reconnect, a Delete, and readers that come and go. With a real session daemon, whose session keeps the one size its holder gave it: `three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/reading.rs`, `src/monitor/holder.rs` |
 | Toasts in several views (Contract; #1319), two and three views that answer for themselves, on a clock the test moves: who is shown each toast; its time from the first full display in any view, and its one bell; a dismissal in one view is one in all and acknowledges nothing; a view with no room delays nobody; an announcement interrupts, the interrupted toast returns for its full time without a second bell, and no view misses the announcement; nothing is replayed to a view that joins | `toast/views.rs` and `monitor/toasting.rs` unit tests |
 | CTL-02, CTL-04, CTL-09 and CTL-10 (pure supplement; #1310), one terminal: nothing is held from the moment a session is left; a grant before a Yield's answer is not held; control granted while not shown, or taken by another client, is yielded; a Yield waits for room and is otherwise given up; control wanted again goes only once the Yield is answered, whichever way that comes to it, and a waiting Ready, the Yield and that request never displace each other; the end of a connection ends its Yield; a session that ended is not yielded, and one that ends while yielded has no view unless its last screen came; without the family nothing changes | `src/terminal/yielding.rs` |
@@ -2640,6 +2702,7 @@ library through its own interface.
 | LNK-07 (pure supplement, #1211): the links slot's marks, this machine's then each relay's, the one the selected session comes from filled and its name after, `local` for this machine; no session selected; the store notice after the name; no down relay named; a down relay's mark in the `Link lost` colour, filled or not, in the drawer and on the tinted and the reversed bar, and like any other without colour; too narrow a row dropping the hint, then the name and the notice together, then the marks, and a slot with a set width cut instead | `lnk_07_the_slot_fills_the_mark_of_the_selected_sessions_machine_and_names_it`, `lnk_07_with_no_session_selected_no_mark_is_filled_and_no_name_follows`, `lnk_07_the_store_notice_follows_the_name`, `lnk_07_a_down_relay_is_not_named`, `lnk_07_a_down_relays_mark_is_in_the_link_lost_colour`, `lnk_07_without_colour_a_down_relays_mark_looks_like_any_other`, `lnk_07_too_narrow_a_row_drops_the_name_then_the_marks`, `lnk_07_the_hint_goes_before_the_name`, `lnk_07_a_listed_slot_gives_up_its_name_unless_its_width_is_set` (`../climon2-monitor-tui/src/screen/status/links_slot.rs`) |
 | LNK-07 (Monitor supplement, #1211): from a home's own pairing store, a relay its user disconnected is not drawn as down, though the library gives its reason as it does for one that forgot this home, which is | `lnk_07_a_relay_its_user_disconnected_is_not_drawn_as_down` (`../climon2-monitor-tui/src/interface/relays.rs`) |
 | LNK-07 (Monitor and Fault, #1211): the packaged hub monitor's status drawer has no links slot without a relay; with three, selecting a session of this machine and of each relay moves the filled mark and the name; a relay that cut its link has its mark in the `Link lost` colour, one its user disconnected does not; `changes not followed` follows the name while the pairing store is damaged; a click on the slot opens the links dialog | `lnk_07_the_links_slot_shows_where_the_selected_session_comes_from` (e2e, `tests/link_state.rs`) |
+| LNK-08 (library supplement, #1408): a link toast names its relay apart from its text, says the state of the link, and is one toast in every view | `lnk_08_a_link_toast_names_its_relay_apart_from_its_text` (`src/toast.rs`), `a_link_toast_is_a_toast_in_every_view` (`src/monitor/toasting.rs`) |
 | LNK-08 (pure supplement, #863): a linked relay going down for each reason but its user's raises `<relay>: <label>`, one marked `Pair again` `<relay>: Pair again`, and the store notice itself as it starts; a disconnect, a forget, a link coming back, a failed redial and a notice that holds raise none | `lnk_08_a_link_going_down_and_the_store_notice_raise_toasts` (`../climon2-monitor-tui/src/links/toasts.rs`) |
 | LNK-02, LNK-03, LNK-04, LNK-05, LNK-08 (Monitor, #863): the packaged hub monitor's dialog, chrome and key hints on, lists every state with its key bar, edits, forgets, pairs and pairs again through its relay commands' keys, and a relay's lost link raises `yak: Link lost` | `dlg_01_the_dialog_lists_every_relay_in_its_state`, `dlg_02_one_form_edits_a_relay_and_forget_asks_first`, `pair_09_the_dialog_pairs_names_and_pairs_again`, `loss_08_an_address_edit_and_reconnect_dial_at_once` (e2e, `tests/links_dialog.rs`) |
 | INP-01, INP-02, TRM-02 (Monitor), COM-04 (Monitor, typed), EXT-03 (Monitor, Ctrl+C): typed bytes reach the selected session exactly, binary, invalid UTF-8 and Ctrl+C included; one literal prefix for a doubled one, both bytes for e, f, w, J and Ctrl+T, which no command binds, nothing for prefix+j, replies and reports; identical when split into ten reads; cursor and keypad keys follow the application's modes and the host keypad follows it | `typed_bytes_reach_the_selected_session_exactly_however_reads_split` (e2e) |

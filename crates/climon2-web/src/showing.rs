@@ -20,15 +20,26 @@
 //! view's acknowledged window has room for (`views::window`), so a browser
 //! that draws slowly falls behind here and slows neither thread. Once it
 //! acknowledges again the loop asks for one new `show` for it.
-use crate::{annotating::Save, asked::Answer, socket::MESSAGE_MOST};
+use crate::{annotating::Save, asked::Answer, deleting::Delete, socket::MESSAGE_MOST};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 mod away;
+mod coming;
+mod copied;
+mod room;
 mod stopping;
+mod toasts;
 mod waiting;
+
+pub(crate) use coming::Page;
+#[cfg(test)]
+pub(crate) use coming::tests as coming_tests;
+pub(crate) use room::Room;
+pub(crate) use toasts::{How, NO_TOAST, Toasted};
 
 /// The `selection` of a web view that shows no session.
 pub(crate) const NO_SELECTION: &str = "{\"type\":\"selection\",\"session\":null,\"view\":\"none\",\
@@ -43,8 +54,11 @@ pub(crate) const LIVE_MOST: usize = 1 << 20;
 /// How a web view presents its session, from least to most.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Presence {
-    /// Nothing of it is seen.
+    /// Something hides it.
     Covered,
+    /// Nothing hides it, and its picture is not drawn yet. The web monitor
+    /// finds this: no web view reports it.
+    Undrawn,
     /// It is seen, and the user's focus is elsewhere.
     Glanced,
     /// It has the user's focus.
@@ -60,6 +74,8 @@ pub(crate) struct Report {
     /// The columns and rows it has room for, if it has room for a
     /// terminal.
     pub(crate) size: Option<(u16, u16)>,
+    /// Whether the page can be seen, whatever covers its session.
+    pub(crate) visible: bool,
 }
 
 /// What the bytes of a binary message are.
@@ -100,18 +116,41 @@ pub(crate) struct Pasted {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// What a web view asks of the session it selected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Act {
+    /// `session_take_control`.
+    TakeControl,
+    /// `session_acknowledge`: its user came back to the session.
+    Acknowledge,
+    /// `snapshot_take`. When that is done the snapshot is there
+    /// ([`Line::snapshot`]).
+    Copy,
+}
+
 /// A request of a web view that the library's thread answers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Request {
     /// `session_select` for this session reference.
     Select(String),
-    /// `session_take_control` for this session reference.
-    TakeControl(String),
+    /// What it asks of the session it selected, by this session reference.
+    /// Of any other session it is not available.
+    OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
+    /// It is about any session that is listed, whether the web view shows it
+    /// or not.
+    Listed(Listed),
+}
+
+/// A request about a session that is listed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Listed {
     /// `annotations_set`: its user saves this. It is answered once its
     /// session's daemon has answered.
     Save(Save),
+    /// `session_delete`: its user confirmed this.
+    Delete(Delete),
 }
 
 /// What a web view asks of the library's thread.
@@ -119,12 +158,31 @@ pub(crate) enum Request {
 pub(crate) enum Ask {
     /// It reports this of itself from now on.
     Report(Report),
+    /// Its user opened the page, and its paired browser showed the session
+    /// with this session reference last: it goes there, if it can. It has
+    /// no answer.
+    Opens(String),
+    /// Its user tapped a notification of the session with this session
+    /// reference: it is chosen as `session_select` chooses it, and so
+    /// taken. A session that is not listed is no session to go to. It has
+    /// no answer.
+    Taps(String),
+    /// It is this page. It has no answer.
+    Page(Page),
+    /// Its page connected again by itself, and showed the session with this
+    /// session reference last: it comes back to it, if nobody took it. It
+    /// has no answer.
+    Returns(String),
     /// A request, which is answered.
     Request(Request),
     /// Its user typed, or the mouse reported, this.
     Typed(Typed),
     /// It acknowledged what it drew, and by that this.
     Drew(Drew),
+    /// It did this with the toast it was told of. It has no answer.
+    Toast(Toasted),
+    /// It alone is to say this in a toast. It has no answer.
+    Notice(String),
 }
 
 /// What the loop says next to a web view of its session.
@@ -194,13 +252,24 @@ struct Slot {
     asks: VecDeque<Ask>,
     /// Its connection is over.
     gone: bool,
+    /// Whether it has room in the monitor's memory (`room`).
+    room: Room,
     /// Its connection was lost, and it is kept for a while (`away`).
     away: bool,
+    /// Its page is back, and how its session stands is not known yet
+    /// (`coming`).
+    coming: bool,
     /// The newest `selection` message.
     selection: String,
+    /// The newest `toast` message. Empty while it had none to show: a web
+    /// view begins with none.
+    toast: String,
     /// The answer to its `session_select`, `session_take_control`,
-    /// `paste` or `annotations_set`, until the loop takes it.
+    /// `paste`, `annotations_set`, `session_delete` or `snapshot_take`,
+    /// until the loop takes it.
     answer: Option<Answer>,
+    /// The snapshot that the loop sends it (`copied`).
+    snapshot: Option<copied::Copied>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
     discarded: Option<()>,
@@ -218,9 +287,13 @@ impl Slot {
         Self {
             asks: VecDeque::from([Ask::Report(report)]),
             gone: false,
+            room: Room::Wanted,
             away: false,
+            coming: false,
             selection: NO_SELECTION.to_owned(),
+            toast: String::new(),
             answer: None,
+            snapshot: None,
             discarded: None,
             show: None,
             restoration: Queue::default(),
@@ -274,6 +347,13 @@ struct Slots {
     slots: BTreeMap<Viewing, Slot>,
     /// The web monitor stops (`stopping`).
     stopping: bool,
+    /// It stops to restart in place (`stopping`).
+    restarting: bool,
+    /// What the web monitor's clock read last (`toasts`).
+    now: Duration,
+    /// The announcements that the library's thread has not taken yet
+    /// (`toasts`).
+    announced: Vec<toasts::Announced>,
 }
 
 /// Where the loop and the library's thread leave each other what the web
@@ -309,8 +389,9 @@ impl Exchange {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The line of a web view that said `hello` and reports `report`.
-    pub(crate) fn line(&self, report: Report) -> Line {
+    /// The line of a web view that said `hello` and reports `report`. It
+    /// wants room.
+    pub(crate) fn opens(&self, report: Report) -> Line {
         let mut slots = self.slots();
         let view = Viewing(slots.next);
         slots.next += 1;
@@ -331,7 +412,7 @@ impl Exchange {
 impl Exchange {
     /// What each web view asked since the last call, in the order they
     /// said `hello`. One whose connection is over is named for the last
-    /// time.
+    /// time. One that has no room yet is not named.
     pub(crate) fn asked(&self) -> Vec<Asked> {
         let mut slots = self.slots();
         let lasts = !slots.stopping;
@@ -341,7 +422,9 @@ impl Exchange {
             gone: slot.gone && lasts,
             away: slot.away && lasts,
         };
-        let asked = slots.slots.iter_mut().map(asked).collect();
+        let served = slots.slots.iter_mut();
+        let served = served.filter(|(_, slot)| slot.room == Room::Held);
+        let asked = served.map(asked).collect();
         slots.slots.retain(|_, slot| !slot.gone);
         asked
     }
@@ -351,8 +434,8 @@ impl Exchange {
         self.with(view, |slot| slot.selection = selection);
     }
 
-    /// The `session_select`, `session_take_control`, `paste` or
-    /// `annotations_set` of `view` came to `answer`.
+    /// The `session_select`, `session_take_control`, `paste`,
+    /// `annotations_set` or `session_delete` of `view` came to `answer`.
     pub(crate) fn answer(&self, view: Viewing, answer: Answer) {
         self.with(view, |slot| slot.answer = Some(answer));
     }
@@ -434,7 +517,8 @@ impl Line {
     }
 
     /// The answer to the web view's `session_select`,
-    /// `session_take_control` or `paste`, once it is there.
+    /// `session_take_control`, `paste` or `session_delete`, once it is
+    /// there.
     pub(crate) fn answer(&self) -> Option<Answer> {
         self.exchange.with(self.view, |slot| slot.answer.take())?
     }
@@ -483,6 +567,7 @@ pub(crate) mod tests {
         presence: Presence::Viewed,
         focused: true,
         size: Some((80, 24)),
+        visible: true,
     };
 
     /// Room for whatever waits.
