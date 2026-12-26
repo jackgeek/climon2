@@ -7,7 +7,8 @@ exchange over the plugin's [standard streams](../TERMS.md#standard-streams).
 **Status: agreed in
 [#2370](https://github.com/jackgeek/climon2/issues/2370), partly implemented.**
 The host's code keeps the rules of this page, holds the `hello` exchange
-(#2391), sends `start` and reads `state` (#2392), and stops, kills and
+(#2391), sends `start` and reads `state` (#2392), at the hub end sends
+`resolve` and `release` and reads `ready` (#2395), and stops, kills and
 restarts a plugin (#2393). No climon2 program starts a plugin yet, and no
 release contains any part of this. Until a release does, version 1 may still
 change.
@@ -51,9 +52,9 @@ messages of version 1 are:
 | [`hello`](hello.md) | Request | Host -> plugin | Agree the contract version, the role and end, and each side's capabilities. |
 | [`start`](start.md) | Request | Host -> plugin | Hand over the user's options and, except at the hub end, the port to make reachable. |
 | [`state`](state.md) | Notification | Plugin -> host | Say how the transport is doing and, except at the hub end, at which addresses. |
-| `resolve` | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
-| `release` | Notification | Host -> plugin, hub end | Say that one relay's path is no longer needed. |
-| `ready` | Notification | Plugin -> host, hub end | Say that candidates are ready, so the host may ask at once. |
+| [`resolve`](resolve.md) | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
+| [`release`](release.md) | Notification | Host -> plugin, hub end | Say that one relay's path is no longer needed. |
+| [`ready`](ready.md) | Notification | Plugin -> host, hub end | Say that candidates are ready, so the host may ask at once. |
 | `show` | Request | Plugin -> host | Show the user a message, such as a sign-in address. |
 | `ask` | Request | Plugin -> host | Ask the user for one line of text. |
 | `prompt-done` | Notification | Plugin -> host | Withdraw the open `show` or `ask`. |
@@ -160,7 +161,9 @@ happens when its process ends without a `stop` depends on whether it had one.
   the state `Restarting`, with `it exited unexpectedly` or
   `it broke the contract`, until the new process has acknowledged `start`.
   The new process is a fresh one: it gets `hello` and `start` again, with the
-  same options, and nothing the old process said is kept.
+  same options, and nothing the old process said is kept. At the hub end an
+  open `resolve` ends without candidates when the old process ends, and the
+  new process is asked under new handles.
 - **Before a good start** the plugin is `Not loaded`, with the same sentence,
   and is not started again until it is next wanted. This holds at a first
   start and at a restart alike.
@@ -265,8 +268,7 @@ working:
 ## Not settled here
 
 The names of the fields inside each message are chosen with that message's
-page. [`hello`](hello.md), [`start`](start.md), [`state`](state.md) and
-[`stop`](stop.md) have theirs. The two facts the web role adds to an `up` notice, who can read the
+page. The messages with a link under [Contents](#contents) have theirs. The two facts the web role adds to an `up` notice, who can read the
 traffic and who can reach the address, get their fields with the change that
 shows them ([#2412](https://github.com/jackgeek/climon2/issues/2412)).
 

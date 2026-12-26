@@ -77,6 +77,24 @@ impl Kept {
         plugins: impl IntoIterator<Item = StandIn>,
         launcher: Launcher,
     ) -> Self {
+        let serving = Serving::Web { port: PORT };
+        Self::serving(installed, plugins, launcher, serving)
+    }
+
+    /// `foo` loaded at the hub end of a link.
+    pub fn hub(plugins: impl IntoIterator<Item = StandIn>) -> Self {
+        let home = Self::home(super::harness::EVERYTHING);
+        let mut kept = Self::serving(home, plugins, Launcher::default(), Serving::Hub);
+        kept.load();
+        kept
+    }
+
+    fn serving(
+        installed: Installed,
+        plugins: impl IntoIterator<Item = StandIn>,
+        launcher: Launcher,
+        serving: Serving,
+    ) -> Self {
         // No moment is special: the clock does not begin at zero.
         let now = Duration::from_millis(172_800_456);
         launcher.0.borrow_mut().next.extend(plugins);
@@ -85,7 +103,7 @@ impl Kept {
             &installed.places,
             &installed.snapshot(),
             name("foo"),
-            Serving::Web { port: PORT },
+            serving,
             now,
         );
         Self {

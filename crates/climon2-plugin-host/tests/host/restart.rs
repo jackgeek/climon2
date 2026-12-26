@@ -8,12 +8,12 @@ use crate::support::{
     harness::EVERYTHING,
     kept::{Kept, Launcher},
     name,
-    stand_in::{Hello, StandIn, Start, Stop},
+    stand_in::{Hello, Resolve, StandIn, Start, Stop},
 };
 use climon2_platform::plugin_file::Kind;
 use climon2_plugin_host::{
     AtHello, Crash, Event, FIRST_DELAY, HelloRefusal, LONGEST_DELAY, LONGEST_LINE, NotLoaded,
-    Report, Role, STEADY_AFTER, STOP_WITHIN, Standing, Violation,
+    Report, Role, STEADY_AFTER, STOP_WITHIN, Standing, Unresolved, Violation,
 };
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -483,4 +483,46 @@ fn diagnostics_come_through_a_restart() {
     kept.pass(seconds(1));
     kept.last().borrow_mut().complain(b"back\n");
     assert_eq!(kept.turn(), [line("back")]);
+}
+
+/// A crash ends every open `resolve` in the turn that sees it, and the
+/// process started after it holds no path: a relay asked about again is
+/// named by a new handle, and a relay not asked about again is not
+/// mentioned to it.
+#[test]
+fn a_restarted_plugin_holds_no_path() {
+    let silent = || StandIn::exact().resolving(Resolve::Silent);
+    let mut kept = Kept::hub([silent(), silent()]);
+    let ask = |kept: &mut Kept, relay| {
+        let now = kept.now;
+        let host = kept.plugin.host().unwrap();
+        host.resolve(now, relay, "desk.example:7420", "desk")
+    };
+    assert!(ask(&mut kept, 7));
+    assert!(ask(&mut kept, 8));
+    let gone = [7, 8].map(|relay| Event::Resolved {
+        relay,
+        answer: Err(Unresolved::Gone),
+    });
+    assert_eq!(kept.crash(), gone);
+    assert!(kept.pass(seconds(1)).is_empty());
+    kept.load();
+    assert!(ask(&mut kept, 7));
+    kept.plugin.host().unwrap().release(8);
+    let handle = |nth: usize, line: usize| {
+        let heard = kept.nth(nth).borrow().heard[line].clone();
+        let message: Value = serde_json::from_str(&heard).unwrap();
+        message["params"]["relay"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(kept.nth(1).borrow().heard.len(), 3);
+    assert_ne!(handle(1, 2), handle(0, 2));
+    assert_ne!(handle(1, 2), handle(0, 3));
+    kept.last().borrow_mut().offer(&json!([]));
+    assert!(matches!(
+        kept.turn()[..],
+        [Event::Resolved {
+            relay: 7,
+            answer: Ok(_)
+        }]
+    ));
 }

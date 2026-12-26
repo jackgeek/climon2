@@ -38,6 +38,19 @@ pub enum Start {
     Exits,
 }
 
+/// What the stand-in does with `resolve`.
+#[derive(Clone, Debug)]
+pub enum Resolve {
+    /// Offers the stored address as its one candidate.
+    Exact,
+    /// Answers with this as the result's `candidates`.
+    Candidates(Value),
+    /// Answers with this error code and message.
+    Error(&'static str, &'static str),
+    /// Does not answer until [`StandIn::offer`].
+    Silent,
+}
+
 /// What the stand-in does when its host stops it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
@@ -60,6 +73,9 @@ pub struct StandIn {
     unacknowledged: Option<Value>,
     /// Whether it leaves the host's other requests unanswered until told.
     holds: bool,
+    resolve: Resolve,
+    /// Each `resolve` it has not answered, oldest first.
+    unresolved: Vec<Value>,
     /// Every line the host wrote to it, whole.
     pub heard: Vec<String>,
     unread: Vec<u8>,
@@ -86,6 +102,8 @@ impl StandIn {
             start: Start::Exact,
             unacknowledged: None,
             holds: false,
+            resolve: Resolve::Exact,
+            unresolved: Vec::new(),
             heard: Vec::new(),
             unread: Vec::new(),
             output: Vec::new(),
@@ -110,6 +128,11 @@ impl StandIn {
 
     pub fn start(mut self, start: Start) -> Self {
         self.start = start;
+        self
+    }
+
+    pub fn resolving(mut self, resolve: Resolve) -> Self {
+        self.resolve = resolve;
         self
     }
 
@@ -162,6 +185,30 @@ impl StandIn {
         self.send(&json!({"jsonrpc": "2.0", "id": id, "result": {}}));
     }
 
+    /// Answers the oldest `resolve` it left unanswered with `candidates`.
+    pub fn offer(&mut self, candidates: &Value) {
+        let id = self.unresolved.remove(0);
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"candidates": candidates}}));
+    }
+
+    fn resolves(&mut self, id: &Value, params: &Value) {
+        self.unresolved.push(id.clone());
+        match self.resolve.clone() {
+            Resolve::Exact => {
+                let stored = params["address"].as_str().unwrap();
+                let (host, port) = stored.rsplit_once(':').unwrap();
+                let port: u16 = port.parse().unwrap();
+                self.offer(&json!([{"host": host, "port": port}]));
+            }
+            Resolve::Candidates(candidates) => self.offer(&candidates),
+            Resolve::Error(code, message) => {
+                self.unresolved.pop();
+                self.error(id, code, message);
+            }
+            Resolve::Silent => {}
+        }
+    }
+
     fn error(&mut self, id: &Value, code: &str, message: &str) {
         self.send(&json!({
             "jsonrpc": "2.0",
@@ -191,6 +238,9 @@ impl StandIn {
         match method {
             Some("hello") => self.greet(id),
             Some("start") => self.started(id),
+            Some("resolve") if message["params"]["relay"].is_string() => {
+                self.resolves(id, &message["params"]);
+            }
             Some("stop") if self.stop == Stop::Exact => self.leave(),
             Some(_) if id.is_i64() && !self.holds => self.send(&json!({
                 "jsonrpc": "2.0",

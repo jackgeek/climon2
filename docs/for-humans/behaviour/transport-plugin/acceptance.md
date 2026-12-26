@@ -455,9 +455,9 @@ run. Struck through are those that exist:
   stand-ins in place of processes, with a standard error and a closable
   standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
 - the plugin stand-in: ~~its exact form in memory, with the defects of
-  WIRE-01 to WIRE-06 and WIRE-08 to WIRE-10~~ (#2391 and #2392, beside the
-  harness), ~~and those of WIRE-11 to WIRE-13 and of HST-04 but its
-  unanswered `resolve`~~ (#2393), and a program with one
+  WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
+  harness), ~~and those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), and
+  a program with one
   build per defect of the hostile catalogue and of KIT-01, which does not
   exist yet;
 - ~~the provider stand-in, its script format, and the command that records a

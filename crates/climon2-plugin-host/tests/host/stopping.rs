@@ -4,10 +4,11 @@
 //! everything it started. A crash and a contract break are killed at once.
 use crate::support::{
     harness::{EVERYTHING, Harness, LOADED},
-    stand_in::{Hello, StandIn, Start, Stop},
+    stand_in::{Hello, Resolve, StandIn, Start, Stop},
 };
 use climon2_plugin_host::{
-    AtHello, AtStart, HELLO_WITHIN, Role, START_WITHIN, STOP_WITHIN, State, Violation,
+    AtHello, AtStart, Event, HELLO_WITHIN, RESOLVE_WITHIN, Role, START_WITHIN, STOP_WITHIN, State,
+    Unresolved, Violation,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -359,4 +360,74 @@ fn the_time_of_a_good_start_is_kept() {
     assert_eq!(harness.host.loaded_at(), Some(harness.now));
     harness.pass(DAY);
     assert_eq!(harness.host.loaded_at(), Some(harness.now - DAY));
+}
+
+/// A hub-end plugin that leaves `resolve` unanswered and ignores a stop,
+/// asked about the relays 7 and 8.
+fn asked() -> Harness {
+    let plugin = StandIn::exact().resolving(Resolve::Silent);
+    let mut harness = Harness::loaded_for(plugin.stop(Stop::Ignores), Role::Hub);
+    for relay in [7, 8] {
+        let now = harness.now;
+        assert!(
+            harness
+                .host
+                .resolve(now, relay, "desk.example:7420", "desk")
+        );
+    }
+    harness
+}
+
+/// The events that end the questions about the relays 7 and 8 for `why`.
+fn ended(why: &Unresolved) -> [Event; 2] {
+    [7, 8].map(|relay| Event::Resolved {
+        relay,
+        answer: Err(why.clone()),
+    })
+}
+
+/// A stop and a kill end every open `resolve` at the next turn, as a
+/// plugin that has gone does: no answer is waited for, a late one is not
+/// read, and the plugin is told of no release.
+#[test]
+fn a_stop_and_a_kill_end_the_open_questions() {
+    let mut harness = asked();
+    harness.host.stop(harness.now);
+    assert_eq!(harness.turn(), ended(&Unresolved::Gone));
+    harness
+        .plugin
+        .borrow_mut()
+        .offer(&json!([{"host": "a", "port": 1}]));
+    assert!(harness.turn().is_empty());
+    let now = harness.now;
+    assert!(!harness.host.resolve(now, 7, "desk.example:7420", "desk"));
+    harness.host.release(8);
+    assert_eq!(harness.heard().len(), 5);
+    assert!(harness.pass(RESOLVE_WITHIN).is_empty());
+    assert!(harness.killed());
+
+    let mut harness = asked();
+    harness.host.kill();
+    assert_eq!(harness.turn(), ended(&Unresolved::Gone));
+    assert!(harness.pass(RESOLVE_WITHIN).is_empty());
+    assert_eq!(harness.heard().len(), 4);
+}
+
+/// HST-04: a plugin that never answers `resolve` and then ignores `stop`
+/// and its closed input. The question is given up on at 30 seconds on the
+/// test's clock and the plugin stays loaded; the stop that follows ends in
+/// a kill 5 seconds later, and neither a millisecond before.
+#[test]
+fn hst_04_an_unanswered_resolve_then_an_ignored_stop() {
+    let mut harness = asked();
+    assert!(harness.pass(RESOLVE_WITHIN - MILLISECOND).is_empty());
+    assert_eq!(harness.pass(MILLISECOND), ended(&Unresolved::Late));
+    assert!(matches!(harness.host.state(), State::Loaded(_)));
+    assert!(!harness.killed());
+    harness.host.stop(harness.now);
+    stopped(&harness, 5);
+    assert!(harness.pass(STOP_WITHIN - MILLISECOND).is_empty());
+    assert!(!harness.killed());
+    assert!(harness.pass(MILLISECOND).is_empty());
+    assert!(harness.killed());
 }

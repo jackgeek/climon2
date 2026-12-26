@@ -157,6 +157,13 @@ struct Request<'a, P> {
 }
 
 #[derive(Serialize)]
+struct Notice<'a, P> {
+    jsonrpc: &'static str,
+    method: &'a str,
+    params: &'a P,
+}
+
+#[derive(Serialize)]
 struct NotFound {
     jsonrpc: &'static str,
     id: Id,
@@ -180,6 +187,15 @@ pub(crate) fn request<P: Serialize>(id: Id, method: &str, params: &P) -> String 
     line(&Request {
         jsonrpc: JSON_RPC,
         id,
+        method,
+        params,
+    })
+}
+
+/// The line that tells a plugin `method`, which it does not answer.
+pub(crate) fn notice<P: Serialize>(method: &str, params: &P) -> String {
+    line(&Notice {
+        jsonrpc: JSON_RPC,
         method,
         params,
     })

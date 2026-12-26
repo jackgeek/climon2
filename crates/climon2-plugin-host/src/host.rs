@@ -10,6 +10,9 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
 
+mod resolve;
+pub use resolve::{Candidates, MOST_CANDIDATES, RESOLVE_WITHIN, RelayNumber, Unresolved};
+
 mod stop;
 
 pub use stop::STOP_WITHIN;
@@ -60,6 +63,14 @@ pub enum Event {
     /// The plugin sent a `state` notice, which replaced what
     /// [`State::Loaded`] held.
     Reported,
+    /// The question [`Host::resolve`] asked about `relay` is over: the
+    /// plugin's candidates, or why there are none.
+    Resolved {
+        relay: RelayNumber,
+        answer: Result<Candidates, Unresolved>,
+    },
+    /// The plugin, at the hub end, says that candidates are ready.
+    Ready,
     /// The plugin wrote a line to its standard error. It is for the
     /// host's log and is never shown: its control characters are gone and
     /// it is cut to a bounded length.
@@ -80,6 +91,8 @@ pub struct Host<P> {
     last: Id,
     /// The host's requests that have no answer yet.
     open: BTreeSet<Id>,
+    /// The relays the plugin holds a path for, at the hub end.
+    paths: resolve::Paths,
     /// Its process: whether it is being stopped, and its diagnostics.
     life: stop::Life,
 }
@@ -95,6 +108,7 @@ impl<P: Pipes> Host<P> {
             give_up: now + HELLO_WITHIN,
             last: 0,
             open: BTreeSet::new(),
+            paths: resolve::Paths::default(),
             started,
             life: stop::Life::default(),
         };
@@ -118,6 +132,7 @@ impl<P: Pipes> Host<P> {
         if now >= self.give_up {
             self.unanswered();
         }
+        self.end_questions(&mut events);
         self.wait(&mut events);
         events
     }
@@ -206,7 +221,7 @@ impl<P: Pipes> Host<P> {
             self.acknowledged(answer);
             return None;
         }
-        Some(Event::Answered { id, answer })
+        Some(self.answered(id, answer))
     }
 
     /// Whether the plugin may send `method` now. If not, it has broken the
@@ -226,10 +241,14 @@ impl<P: Pipes> Host<P> {
         }
     }
 
-    /// A `state` notice replaces the last. One the host cannot read, and
-    /// any other notification, is ignored.
+    /// A `state` notice replaces the last, and `ready` is passed on. A
+    /// `state` the host cannot read, and any other notification, is ignored.
     fn notified(&mut self, method: &str, params: &Value) -> Option<Event> {
-        let stated = self.in_order(method) && method == "state";
+        let in_order = self.in_order(method);
+        if in_order && method == "ready" {
+            return self.ready();
+        }
+        let stated = in_order && method == "state";
         let role = self.started.serving.role();
         let report = stated.then(|| report::read(params, role)).flatten()?;
         self.state = State::Loaded(report);

@@ -50,7 +50,9 @@ even before it has replied to `hello`.
   plugin writes to stdout. A [`state`](state.md) is not kept, a `show` or an
   `ask` is not answered, an answer to an open request is dropped, and a line
   that would have been a protocol violation is dropped too. What the plugin
-  last reported goes at once, addresses included.
+  last reported goes at once, addresses included. At the hub end every open
+  [`resolve`](resolve.md) ends without candidates, and the host sends no
+  [`release`](release.md): `stop` covers every path.
 - **It waits 5 seconds** for the plugin to exit. The host takes the closing
   of the plugin's stdout as its exit.
 - **It then ends everything the plugin started.** When the plugin has exited,

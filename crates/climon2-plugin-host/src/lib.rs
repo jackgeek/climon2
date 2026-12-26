@@ -3,9 +3,10 @@
 //! its name in one of two fixed places (#2388), checks that its files are
 //! the ones their user installed (#2389) and reads its metadata file, reads
 //! the options files of a home once (#2392), and talks to a started plugin:
-//! `hello` (#2391), then `start` and the plugin's `state` notices (#2392).
-//! It stops a plugin, kills one that breaks the contract and restarts one
-//! that crashed (#2393). It starts no process itself, creates nothing and
+//! `hello` (#2391), then `start` and the plugin's `state` notices (#2392),
+//! and at the hub end `resolve`, `release` and `ready` (#2395). It stops a
+//! plugin, kills one that breaks the contract and restarts one that
+//! crashed (#2393). It starts no process itself, creates nothing and
 //! prints nothing.
 //!
 //! [`Places::load`] and then [`Snapshot::of`] are the way to a plugin that
@@ -38,6 +39,7 @@ pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
 pub use envelope::{Code, Fault, Id};
 pub use hello::{HelloRefusal, Started};
+pub use host::{Candidates, MOST_CANDIDATES, RESOLVE_WITHIN, RelayNumber, Unresolved};
 pub use host::{Event, HELLO_WITHIN, Host, START_WITHIN, STOP_WITHIN, State};
 pub use line::{LONGEST_LINE, Lines, Violation};
 pub use metadata::{Metadata, Role};
