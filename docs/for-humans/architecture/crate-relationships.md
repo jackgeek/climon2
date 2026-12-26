@@ -146,6 +146,7 @@ flowchart TB
         test_net["climon2-test-net"]
         test_home["climon2-test-home"]
         link_peers["climon2-link-peers"]
+        provider_stand_in["climon2-provider-stand-in"]
         e2e["climon2-e2e"]
         fixtures["climon2-fixtures"]
         xtask["xtask"]
@@ -236,6 +237,7 @@ flowchart TB
 | `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-test-home` | Temporary climon2 homes for tests, whose runtime directories, which the product keeps outside the home, are removed with them. `climon2-test-term` depends on the monitor and the relay, so their own tests use this crate directly. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
+| `climon2-provider-stand-in` | The [provider stand-in](../../../GLOSSARY.md#testing), which plays scripted runs of the command-line tool a transport plugin drives, and the command that records such a script from the real tool. It has no edges yet: it depends on no workspace crate, and the first transport plugin's tests will be the first to use it. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |
 | `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library, session daemon and installer built as another release, for cross-release tests. |

@@ -448,14 +448,15 @@ evidence with the provider's version, the date and what was seen.
 ## Missing capabilities
 
 Each of the following must be built before the scenarios that need it can
-run:
+run. Struck through are those that exist:
 
 - the Host layer's harness: in-memory pipes, a supplied clock and supplied
   file facts;
 - the plugin stand-in, with one build per defect of the hostile catalogue and
   of KIT-01;
-- the provider stand-in, its script format, and the command that records a
-  script from a real provider program;
+- ~~the provider stand-in, its script format, and the command that records a
+  script from a real provider program~~ (#2415, in the test-only
+  [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
 - a clock input for each first-party plugin's own timers, and the test-build
   clock hook for Plugin-layer waits over 15 seconds;
 - the protocol transcripts, and the replay of the Python example plugin
