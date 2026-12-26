@@ -97,7 +97,7 @@ export class WebMonitor {
   /** The terminals of its home's commands, which end when it stops. */
   private readonly terminals: Terminal[] = [];
   /** What ends each of its home's sessions, which is done when it stops. */
-  private readonly endings: (() => Promise<void>)[] = [];
+  private readonly endings = new Map<string, () => Promise<void>>();
   /** All that every process of it has printed so far. */
   private output = "";
   private process: ChildProcess;
@@ -111,6 +111,8 @@ export class WebMonitor {
     readonly port: number,
     /** The public addresses it lists, each as `web.addresses` names it. */
     private readonly addresses: readonly string[],
+    /** Those that its transport reports when it starts, and may withdraw. */
+    private readonly reported: readonly string[],
   ) {
     this.process = this.spawned();
   }
@@ -122,7 +124,11 @@ export class WebMonitor {
   private spawned(): ChildProcess {
     const child = spawn(c2(), ["web"], {
       cwd: this.folder,
-      env: { ...environment(this.folder), CLIMON2_WEB_CLOCK: clockFile(this.folder) },
+      env: {
+        ...environment(this.folder),
+        CLIMON2_WEB_CLOCK: clockFile(this.folder),
+        CLIMON2_WEB_TRANSPORT: transportFile(this.folder),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     for (const stream of [child.stdout, child.stderr]) {
@@ -152,14 +158,16 @@ export class WebMonitor {
    * Starts `c2 web` on a free port, its clock stopped at its start. It
    * lists the public addresses `addresses`, each written as the
    * `web.addresses` setting has it: `https://` and a host name. Each of
-   * `settings` is one more line of its `config.toml`.
+   * `settings` is one more line of its `config.toml`. Its transport, which
+   * only a test build has, reports the addresses `reported`.
    */
   static async start(
     addresses: readonly string[] = [],
     settings: readonly string[] = [],
+    reported: readonly string[] = [],
   ): Promise<WebMonitor> {
     for (let tries = 1; ; tries += 1) {
-      const started = await WebMonitor.tried(await freePort(), addresses, settings);
+      const started = await WebMonitor.tried(await freePort(), addresses, settings, reported);
       if (started instanceof WebMonitor) {
         return started;
       }
@@ -174,15 +182,18 @@ export class WebMonitor {
     port: number,
     addresses: readonly string[],
     settings: readonly string[],
+    reported: readonly string[],
   ): Promise<WebMonitor | string> {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
     await mkdir(home);
     const listed = `web.addresses = ${JSON.stringify(addresses)}`;
-    const lines = [`web.port = ${port}`, listed, ...settings, ""];
+    const transport = `web.transport = "${reported.length > 0 ? "mytunnel" : "none"}"`;
+    const lines = [`web.port = ${port}`, listed, transport, ...settings, ""];
     await writeFile(join(home, "config.toml"), lines.join("\n"));
     await writeFile(clockFile(folder), "0");
-    const web = new WebMonitor(home, folder, port, addresses);
+    await writeFile(transportFile(folder), reported.join("\n"));
+    const web = new WebMonitor(home, folder, port, addresses, reported);
     if (await web.serves()) {
       return web;
     }
@@ -212,6 +223,13 @@ export class WebMonitor {
     this.paused = false;
   }
 
+  /** Its transport reports `reported` from now on, and withdraws what it reported before that is not among them. */
+  async reports(reported: readonly string[]): Promise<void> {
+    const file = transportFile(this.folder);
+    await writeFile(`${file}.new`, reported.join("\n"));
+    await rename(`${file}.new`, file);
+  }
+
   /** Where a browser finds the page. */
   get address(): string {
     return `http://localhost:${this.port}/`;
@@ -219,16 +237,16 @@ export class WebMonitor {
 
   /**
    * The names a browser has for it: each loopback host with the port, and
-   * the host of each public address it lists.
+   * the host of each public address it lists or its transport reports.
    */
   get hosts(): string[] {
     const local = ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
     return [...local, ...this.publicHosts];
   }
 
-  /** The host of each public address it lists, with its port when the address names one. */
+  /** The host of each public address, with its port when the address names one. */
   get publicHosts(): string[] {
-    return this.addresses.map((address) => new URL(address).host);
+    return [...this.addresses, ...this.reported].map((address) => new URL(address).host);
   }
 
   /**
@@ -244,16 +262,37 @@ export class WebMonitor {
   /**
    * Starts a session of its home that runs `script` in a shell, detached,
    * and returns its session ID. When the web monitor stops, `end` has the
-   * script end: `c2 kill` would first give it the grace of a hang-up.
+   * script end: `c2 kill` would first give it the grace of a hang-up. The
+   * clock of its daemon stands `later` ms after that of the others, so what
+   * changes there is newer than what changes in them.
    */
-  async session(script: string, end: () => Promise<void>): Promise<string> {
-    const clock = join(this.folder, "sessions-clock");
-    await writeFile(clock, `${SESSIONS_CLOCK}`);
+  async session(script: string, end: () => Promise<void>, later = 0): Promise<string> {
+    const clock = join(this.folder, `sessions-clock-${later}`);
+    await writeFile(clock, `${SESSIONS_CLOCK + later}`);
     const session = await this.c2(["exec", "--detached", "/bin/bash", "-c", script], {
       CLIMON2_DAEMON_CLOCK: clock,
     });
-    this.endings.push(end);
+    this.endings.set(session, end);
     return session;
+  }
+
+  /** `session` was deleted, and its program is gone: nothing is left to end it. Returns once nothing of it is kept. */
+  async deleted(session: string): Promise<void> {
+    this.endings.delete(session);
+    await waitFor(`${session} to be deleted`, async () => {
+      const left = await readdir(join(this.home, "sessions"));
+      return left.some((name) => name.includes(session)) ? undefined : true;
+    });
+  }
+
+  /** Whether somebody controls the session `session`, as `c2 list` has it. */
+  async controlled(session: string): Promise<boolean> {
+    const listed: { session_id: string; state: { controlled: boolean } }[] = JSON.parse(await this.c2(["list", "-j"]));
+    const found = listed.find(({ session_id }) => session_id === session);
+    if (!found) {
+      throw new Error("the session is not listed");
+    }
+    return found.state.controlled;
   }
 
   /** What `c2` prints for `args` in its home, with `more` in its environment. */
@@ -274,6 +313,12 @@ export class WebMonitor {
   async paired(): Promise<Record<string, unknown>[]> {
     const file = await contents(join(this.home, "web", "browsers.json"));
     return file === undefined ? [] : JSON.parse(file).browsers;
+  }
+
+  /** What its file of passkeys holds: each passkey as the file has it. None before the first is begun. */
+  async passkeys(): Promise<Record<string, unknown>[]> {
+    const file = await contents(join(this.home, "web", "passkeys.json"));
+    return file === undefined ? [] : JSON.parse(file).passkeys;
   }
 
   /** Its process. */
@@ -327,12 +372,12 @@ export class WebMonitor {
     if (!this.paused) {
       await this.end();
     }
-    for (const end of this.endings) {
+    for (const end of this.endings.values()) {
       await end();
     }
     const kept = join(this.home, "sessions");
     await waitFor("the sessions to end", async () => {
-      const left = this.endings.length > 0 ? await readdir(kept) : [];
+      const left = this.endings.size > 0 ? await readdir(kept) : [];
       return left.some((name) => name.endsWith(".pty")) ? undefined : true;
     });
   }
@@ -371,6 +416,11 @@ export class WebMonitor {
   private ended(): boolean {
     return this.process.exitCode !== null || this.process.signalCode !== null;
   }
+}
+
+/** The file that sets the transport of the web monitor of the test's `folder`: the addresses it reports, one on each line. */
+function transportFile(folder: string): string {
+  return join(folder, "web-transport");
 }
 
 /** The file its clock's test hook reads, in the test's own `folder`. */

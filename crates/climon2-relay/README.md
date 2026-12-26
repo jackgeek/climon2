@@ -132,7 +132,12 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   reading and H, after a link's step at that reading left the link
   established, H being when the link last heard a unit (#807), and
   `test hook: long timers kept at N ms` once the relay has looked at the
-  minute and the day at that reading and written what was due. The file's forms
+  minute and the day at that reading and written what was due. Of a
+  session stream whose events wait it says `test hook: session stream kept
+  at N ms, waiting for credit since S ms`, or `for room`: a wait for room
+  ends as the socket takes the link's bytes, and the next begins afresh, so
+  a test moves the clock for a flood that is read only once it waits for
+  credit (#2180). The file's forms
   are `climon2-platform`'s `hook_clock.rs`. In a test build
   `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
   relay's wall clock there for good: the event lines, the log's UTC times
@@ -248,7 +253,10 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   `memory.total_bytes` and the descriptor limit; a stream it cannot admit is
   refused as out of resources. Stream opened passes the
   library's capabilities on, and says the largest Input `relay.limits` allow
-  its client, by which the hub monitor cuts its input (#1281). A session that is not advertised, a missing
+  its client, by which the hub monitor cuts its input (#1281). The client's
+  chunk limit is lowered where a Display or a pulled copy's bytes would
+  otherwise be longer than the hub monitor's Hello ceiling or the stream's
+  first credit (`streams/fitting.rs`, #2203). A session that is not advertised, a missing
   version folder, a library that fails to load or a client that cannot be
   created refuses the stream with that cause. Each request is submitted as
   it arrives, a refusal answered Request refused with the library's code.

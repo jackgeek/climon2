@@ -10,10 +10,10 @@ mod common;
 use climon2_core::{native, protocol::TerminalSize};
 use climon2_link::{HubStream, PublicKey, RelayStream, RequestRefused, client, client::Arguments};
 use climon2_monitor::{
-    Action, Clock, Consumer, Drive, Monitor, Presence, SessionAt, Verdict, annotations::Change,
-    toast::Toast,
+    Action, Clock, Consumer, Drive, Look, Monitor, Presence, SessionAt, Verdict,
+    annotations::Change, toast::Toast,
 };
-use common::{give_up::wait_for, *};
+use common::{give_up::wait_for, leaving::left_on, *};
 use std::cell::Cell;
 
 /// A consumer whose window has focus, presenting the selected session and
@@ -54,7 +54,7 @@ impl Consumer for Presenting {
 /// played client holds its answers.
 struct Held {
     /// The monitor's home, which must outlive it.
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     monitor: Monitor,
     consumer: Presenting,
     clock: Manual,
@@ -185,9 +185,21 @@ impl Held {
         assert!(later.is_empty(), "sent before an answer: {later:?}");
     }
 
-    /// One change of title, each longer than the last so that its credit
-    /// is its own.
+    /// One change of title, which the monitor shows and grants its credit
+    /// back for.
     fn lap(&mut self) {
+        let (title, credit) = self.retitle();
+        wait_for("the title and its credit", || {
+            self.round();
+            let shown = self.monitor.rows()[0].label == title;
+            (self.credited(credit) && shown).then_some(())
+        });
+        self.round();
+    }
+
+    /// The session changes its title, each longer than the last so that its
+    /// credit is its own: the title and that credit.
+    fn retitle(&mut self) -> (String, u32) {
         self.laps += 1;
         let title = "t".repeat(self.laps);
         let titled = client::Data::Title(client::Title {
@@ -200,14 +212,23 @@ impl Held {
         });
         let credit = u32::try_from(event.length()).unwrap();
         self.served.send(1, event);
-        wait_for("the title and its credit", || {
-            self.round();
-            let credited = self.served.heard().into_iter().any(
-                |record| matches!(record.record, HubStream::Credit(amount) if amount == credit),
-            );
-            (credited && self.monitor.rows()[0].label == title).then_some(())
-        });
-        self.round();
+        (title, credit)
+    }
+
+    /// Whether the monitor has granted `credit` back.
+    fn credited(&self, credit: u32) -> bool {
+        self.sent(&HubStream::Credit(credit))
+    }
+
+    /// Whether the monitor has closed the session's stream.
+    fn closed(&self) -> bool {
+        self.sent(&HubStream::Close)
+    }
+
+    /// Whether the relay has heard `record`.
+    fn sent(&self, record: &HubStream) -> bool {
+        let heard = self.served.heard();
+        heard.iter().any(|heard| heard.record == *record)
     }
 
     /// Until the restoration is applied, with neither the Resize nor the
@@ -243,7 +264,10 @@ impl Held {
         self.seen = 0;
     }
 
-    /// Leaves, as a monitor whose sessions ended cleanly does.
+    /// Leaves, as a monitor whose sessions ended cleanly does. A shutdown
+    /// first waits for the answer to typing the session has accepted, and
+    /// here no time passes that would end that wait: the test has given
+    /// each such answer.
     fn leave(mut self) {
         assert_eq!(leave(&mut self.monitor), Verdict::Clean);
     }
@@ -289,6 +313,7 @@ fn named(request: &client::Request) -> String {
         Arguments::Focus(flag) => format!("Focus {}", flag.value),
         Arguments::Viewing(flag) => format!("Viewing {}", flag.value),
         Arguments::Input(input) => format!("Input {}", input.bytes.escape_ascii()),
+        Arguments::Acknowledge(_) => "Acknowledge".into(),
         Arguments::SetAnnotations(_) => "Set annotations".into(),
         other => format!("{other:?}"),
     }
@@ -391,6 +416,42 @@ fn a_refused_resize_goes_again_as_the_latest_size_and_typing_never_does() {
     held.accept(&input);
     held.next("Resize 90x20");
     held.nothing_sent();
+    held.leave();
+}
+
+/// LIM-02 (#2237): giving the session the focus back from the sessions
+/// drawer sends a Focus, a Set viewing and an Acknowledge. A key typed
+/// before they are answered, and refused because they fill the operations,
+/// is shown as not sent, also once they are answered, and does not go again
+/// by itself. The next key goes.
+#[test]
+fn a_key_refused_beside_what_a_return_from_the_drawer_sends_is_shown() {
+    let mut held = Held::new();
+    held.settled();
+    held.consumer.presence.set(Presence::Glanced);
+    for expected in ["Focus 0", "Viewing 0"] {
+        let request = held.next(expected);
+        held.accept(&request);
+    }
+    held.nothing_sent();
+
+    held.act(Action::Look(Look::Acknowledge));
+    held.consumer.presence.set(Presence::Viewed);
+    let returned = ["Focus 1", "Viewing 1", "Acknowledge"].map(|name| held.next(name));
+    held.typed(b"z");
+    let lost = held.next("Input z");
+    held.refuse(&lost);
+    held.nothing_sent();
+    for request in &returned {
+        held.accept(request);
+    }
+    held.nothing_sent();
+    let why = "Input not sent (1 bytes; earlier input was accepted): \
+               queue_full: the request does not fit";
+    assert_eq!(held.error().as_deref(), Some(why));
+    held.typed(b"y");
+    let next = held.next("Input y");
+    held.accept(&next);
     held.leave();
 }
 
@@ -504,6 +565,7 @@ fn keys_a_resizes_restoration_overtakes_go_under_it_and_mouse_reports_do_not() {
     held.nothing_sent();
     held.accept(&ready);
     let kept = held.next("Input ab");
+    held.accept(&kept);
     let Arguments::Input(input) = &kept.arguments else {
         unreachable!("named as input");
     };
@@ -511,8 +573,42 @@ fn keys_a_resizes_restoration_overtakes_go_under_it_and_mouse_reports_do_not() {
     held.next("Focus 1");
     held.next("Viewing 1");
     held.typed(b"c");
-    held.next("Input c");
+    let last = held.next("Input c");
+    held.accept(&last);
     held.nothing_sent();
     assert_eq!(held.error(), None);
     held.leave();
+}
+
+/// EXT-01 (#2234): a shutdown that begins while the session has yet to
+/// answer a key goes on taking in what the session sends, and closes its
+/// stream only once the answer has come, however long a slow machine takes
+/// over it; then it is clean. Only the shutdown's own clock, which stands
+/// still here, would end that wait.
+#[test]
+fn a_shutdown_waits_for_a_keys_late_answer_and_is_clean() {
+    let mut held = Held::new();
+    held.settled();
+    held.typed(b"a");
+    let key = held.next("Input a");
+    held.monitor.shut_down();
+    wait_for("the session waited for", || {
+        (held.monitor.waiting(Standing.now()) == Some(1)).then_some(())
+    });
+    // A closed stream grants no credit, so each credit is a round of the
+    // shutdown that still waited for the key's answer.
+    for _ in 0..3 {
+        let (_, credit) = held.retitle();
+        wait_for("the title's credit, or the stream's end", || {
+            (held.credited(credit) || held.closed()).then_some(())
+        });
+        assert!(!held.closed(), "closed before the key was answered");
+    }
+    held.accept(&key);
+    assert_eq!(
+        left_on(&mut held.monitor, &Standing),
+        Verdict::Clean,
+        "the key was answered"
+    );
+    assert!(held.closed());
 }

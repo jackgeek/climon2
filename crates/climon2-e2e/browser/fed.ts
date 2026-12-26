@@ -2,12 +2,16 @@
 // test's, on which the test sends what the web monitor would. It is for what
 // real sessions cannot be brought to, such as every status, and for text
 // that must be there at a moment the test chooses.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { WebMonitor } from "./web-monitor";
 
 declare global {
   /** Tells the page one more message on the test's socket. */
   var says: (message: object) => void;
+  /** Ends the test's socket as the web monitor does when it closes it with `code`, or as one that ends with none. */
+  var ends: (code?: number) => void;
 }
 
 /** The preferences of a user who chose none, as the web monitor tells them. */
@@ -29,14 +33,44 @@ export const PREFERENCES = {
   phone_zoom: false,
 };
 
-/** What the web monitor says first, with the least width of the wide layout as it is unless set. */
-export const SETUP = { type: "setup", wide_from_px: 700 };
+/** What the web monitor says first, for a user who set none of it. */
+export const SETUP = {
+  type: "setup",
+  browser: "5f2c91ab",
+  address: "http://localhost:7280",
+  wide_from_px: 700,
+  header_items: null,
+  strip_items: null,
+  show_key_hints: true,
+  limits: { clipboard_bytes: 1_048_576 },
+  notifications: true,
+};
+
+/** The default keys, as the monitor library generates them for its case file, and as the web monitor tells them. */
+export const BINDINGS = (() => {
+  type Bound = { keymap: string; id: string; scope: string; keys: string[] };
+  type Named = { id: string; name: string; session: string | null };
+  const file = join(__dirname, "../../climon2-monitor/key-and-search-cases.json");
+  const { commands: named, bindings }: { commands: Named[]; bindings: Bound[] } = JSON.parse(readFileSync(file, "utf8"));
+  const commands = bindings
+    .filter(({ keymap }) => keymap === "default")
+    .map(({ id, scope, keys }) => ({
+      ...(named.find((command) => command.id === id) as Named),
+      // The case file has no groups. The key bindings screen lists them as one.
+      group: "Commands",
+      scope,
+      source: "default",
+      ignored: false,
+      keys: keys.map((key) => ({ key, source: "default", warnings: [] })),
+    }));
+  return { type: "bindings", prefix: "Ctrl+5", take_control: "T", commands, notice: null };
+})();
 
 /** A row of `sessions` for `session`, with `rest` in place of what a plain one has. */
 export function row(session: string, rest: object = {}): object {
   const annotations = { name: null, colour: null, note: null, annotate: null };
   const status = { state: "idle", letter: "I", status: "Idle", changed: 1, order: 3 };
-  const kept = { history: false, copy: null, delete: "terminate" };
+  const kept = { history: false, copy: null, delete: "terminate", delete_label: "Terminate and remove", delete_error: null };
   return { session, machine: null, title: null, command: "bash", ...annotations, ...status, ...kept, ...rest };
 }
 
@@ -45,7 +79,7 @@ export function sessions(rows: object[]): object {
   return { type: "sessions", rows, gone: [], complete: true };
 }
 
-/** Has `page`, which is loaded, show a web view that is told `SETUP` and then `messages`. What the page sends is kept (`asked`). */
+/** Has `page`, which is loaded, show a web view that is told `SETUP`, `BINDINGS` and then `messages`. What the page sends is kept (`asked`). */
 export async function feed(page: Page, messages: object[]): Promise<void> {
   const script = await page.locator("script[type=module]").getAttribute("src");
   await page.evaluate(
@@ -54,14 +88,21 @@ export async function feed(page: Page, messages: object[]): Promise<void> {
       globalThis.sent = [];
       const socket = {
         onmessage: null as ((event: object) => void) | null,
+        onclose: null as ((event: object) => void) | null,
         send: (message: string) => sent.push(message),
-        close() {},
+        close(code?: number) {
+          // The page takes only whole messages of the protocol.
+          if (code === 4007) {
+            throw new Error("the test told the page what the protocol does not allow");
+          }
+        },
       };
       signedIn(socket, () => {});
       globalThis.says = (message) => socket.onmessage?.({ data: JSON.stringify(message) });
+      globalThis.ends = (code) => socket.onclose?.({ code });
       messages.forEach(says);
     },
-    [script, [SETUP, ...messages]] as const,
+    [script, [SETUP, BINDINGS, ...messages]] as const,
   );
 }
 

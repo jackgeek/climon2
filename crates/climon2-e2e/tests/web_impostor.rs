@@ -219,10 +219,16 @@ fn wreq_16_a_request_for_a_foreign_workers_script_gets_a_worker_that_removes_its
                 assert_eq!(answer.header("Content-Encoding"), None);
                 assert_eq!(answer.text(), REMOVER, "{named}{target}");
             }
-            // The web monitor's own worker's path is the one exception.
-            // That worker is not served yet (#1424).
+            // The web monitor's own worker's path is the one exception:
+            // it is answered with the notification worker, as it is
+            // without the mark.
             let own = visitor.ask(&marked("GET", "/notify/worker.js", named));
-            assert_eq!(own.status, NOT_FOUND, "{named}");
+            assert_eq!(own.status, OK, "{named}");
+            assert_ne!(own.text(), REMOVER, "{named}");
+            assert!(own.text().contains("showNotification"), "{named}");
+            assert_eq!(own.header("Service-Worker-Allowed"), None);
+            let plain = Request::new("GET", "/notify/worker.js").host(named);
+            assert_eq!(visitor.ask(&plain), own, "{named}");
             // Where the page was loaded from is not asked of such a
             // request: a browser names none.
             let named_origin = marked("GET", "/sw.js", named).origin("http://other.example.com");

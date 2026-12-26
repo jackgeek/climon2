@@ -236,7 +236,7 @@ fn shown<T>(monitor: &Monitor, look: impl FnOnce(Option<&Painted<'_>>) -> T) -> 
 fn placeholder(monitor: &Monitor) -> bool {
     let rows = monitor.rows();
     let session = monitor.session(&rows);
-    session.is_some_and(|session| matches!(session.canvas, Canvas::Placeholder(_)))
+    session.is_some_and(|session| matches!(session.canvas, Canvas::TakeControlScreen(_)))
 }
 
 /// Whether the session's model shows `text` on its screen.

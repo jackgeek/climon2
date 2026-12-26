@@ -48,9 +48,18 @@ fn state_is(package: &Package, id: &str, expected: &Value) {
 
 /// Selects the remote session `title` in the hub monitor and waits until
 /// it shows the session at the hub monitor's size, which it does only as
-/// the session's controller.
+/// the session's controller, and its top row says it controls the session:
+/// keys typed while it still says Restoring are discarded, whatever the
+/// session's daemon reports by then.
 fn controls(monitor: &mut Terminal, title: &str) {
     enter(monitor, title);
+    let controlling = |screen: &str| {
+        let top = screen.lines().next().unwrap_or_default();
+        support::names(top, title) && top.contains("   Controlling")
+    };
+    if monitor.wait_for_screen(controlling).is_err() {
+        panic!("{title} not controlled:\n{}", monitor.screen());
+    }
     shows(monitor, &hub_size());
 }
 
@@ -89,11 +98,12 @@ fn a_remote_session_the_hub_monitor_stops_showing_is_yielded() {
     hub.assert_clean();
 }
 
-/// A kept session that shows `RUNS`, and once `$HOME/<name>` exists shows
+/// A kept session that shows `RUNS` on its second row, as the read-only
+/// history tab covers the first, and once `$HOME/<name>` exists shows
 /// `LATER` on its next row and ends.
 fn ending(package: &Package, title: &str, name: &str) -> String {
     let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007RUNS'; \
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007\\r\\nRUNS'; \
          until [ -e \"$HOME/{name}\" ]; do sleep 0.05; done; printf '\\r\\nLATER'"
     );
     kept(package, &script)
@@ -101,7 +111,7 @@ fn ending(package: &Package, title: &str, name: &str) -> String {
 
 /// Finds the ended session `title` in the session finder and chooses it.
 fn chooses_ended(monitor: &mut Terminal, title: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send(title).unwrap();
     lists(monitor, &[&["Succeeded", title]]);
     monitor.send("\x1b[B").unwrap();

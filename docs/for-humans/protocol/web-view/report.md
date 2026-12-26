@@ -41,6 +41,14 @@ the web view shows a session that the web monitor controls.
 - A page that is not `visible` covers its session whatever `presence` says,
   and has no focus. A page that is `scrolled` back shows its session as
   `glanced` at most.
+- A page is `covered` by a panel, whatever of the session can still be seen
+  beside it. It is `glanced` while its keyboard is in the sidebar or in
+  the annotations drawer, or while something small, such as a notice, lies over the session's cells.
+- Only a session that is `visible`, `focused`, `viewed` and not `scrolled`
+  counts as viewed. Its program is told that it has the focus then alone,
+  and its attention can be acknowledged then alone
+  ([`session_acknowledge`](session-acknowledge.md)). None of it changes who
+  controls the session.
 - A report is what the page says of itself. The web monitor counts a session
   as seen by a web view only after that web view acknowledged its
   restoration whole ([`ack`](ack.md)), and as `glanced` at most while a

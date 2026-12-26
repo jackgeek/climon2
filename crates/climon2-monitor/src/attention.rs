@@ -1,46 +1,52 @@
 //! Attention as the monitor acts on it (spec #73, "Viewing, focus,
 //! acknowledgement and host signals"; #114): pure. An explicit action's
 //! acknowledgement waits until its target is viewed, the host hears whether
-//! any connected session needs attention, and prefix+j that finds nothing
+//! any connected session needs attention, and the attention jump that finds nothing
 //! says so for a while.
 use crate::machine::SessionAt;
+use crate::monitor::Event;
 use crate::terminal::{Authority, Control};
 use std::{
     borrow::Cow,
     time::{Duration, Instant},
 };
 
-/// What prefix+j says when no session qualifies.
+/// What the attention jump says when no session qualifies.
 pub const NO_ATTENTION: &str = "No sessions need attention";
 /// How long [`NO_ATTENTION`] shows (owner decision on #114, 2026-11-16).
 const NOTICE_FOR: Duration = Duration::from_secs(3);
 
-/// What the host was last told: nothing yet, or whether attention was
-/// pending.
+/// What the host was last told: nothing yet, or how many connected sessions
+/// needed attention.
 #[derive(Default)]
 pub(crate) struct HostReport {
-    pending: Option<bool>,
+    count: Option<usize>,
 }
 
 impl HostReport {
-    /// What the host is to hear now that attention is `pending` or not:
-    /// the initial state, then only changes. There is no heartbeat.
-    pub(crate) fn report(&mut self, pending: bool) -> Option<bool> {
-        let changed = self.pending.replace(pending) != Some(pending);
-        changed.then_some(pending)
+    /// What the host is to hear now that `count` connected sessions need
+    /// attention: whether any does, then how many, each initially and then
+    /// only when it changes. There is no heartbeat.
+    pub(crate) fn report(&mut self, count: usize) -> impl Iterator<Item = Event> + use<> {
+        let last = self.count.replace(count);
+        let pending = count > 0;
+        let state =
+            (last.map(|last| last > 0) != Some(pending)).then_some(Event::Attention(pending));
+        let counted = (last != Some(count)).then_some(Event::AttentionCount(count));
+        state.into_iter().chain(counted)
     }
 }
 
-/// [`NO_ATTENTION`], from when prefix+j found nothing until
+/// [`NO_ATTENTION`], from when the attention jump found nothing until
 /// [`NOTICE_FOR`] has passed.
-/// Prefix+c's confirmation shows the same way, with its own text (#476).
+/// Ctrl+Y's confirmation shows the same way, with its own text (#476).
 #[derive(Default)]
 pub(crate) struct Notice {
     since: Option<(Instant, Cow<'static, str>)>,
 }
 
 impl Notice {
-    /// Prefix+j found nothing at `now`: the notice shows afresh.
+    /// Ctrl+F found nothing at `now`: the notice shows afresh.
     pub(crate) fn show(&mut self, now: Instant) {
         self.say(now, NO_ATTENTION);
     }
@@ -50,7 +56,7 @@ impl Notice {
         self.since = Some((now, text.into()));
     }
 
-    /// Prefix+j found a session: no notice.
+    /// Ctrl+F found a session: no notice.
     pub(crate) fn clear(&mut self) {
         self.since = None;
     }
@@ -64,7 +70,7 @@ impl Notice {
     }
 }
 
-/// An explicit action's acknowledgement (Enter, prefix+j, or closing the
+/// An explicit action's acknowledgement (Enter, the attention jump, or closing the
 /// selector back to the session), deferred until its target is viewed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Deferred {
@@ -177,21 +183,23 @@ mod tests {
     /// change once; repeats send nothing.
     #[test]
     fn the_host_hears_the_initial_attention_state_and_changes_only() {
+        use Event::{Attention, AttentionCount};
         let mut host = HostReport::default();
-        let reports: Vec<_> = [false, false, true, true, false, true]
-            .into_iter()
-            .map(|pending| host.report(pending))
-            .collect();
-        assert_eq!(
-            reports,
-            [Some(false), None, Some(true), None, Some(false), Some(true)]
-        );
-        assert_eq!(HostReport::default().report(true), Some(true));
+        let mut heard = |count| host.report(count).collect::<Vec<_>>();
+        assert_eq!(heard(0), [Attention(false), AttentionCount(0)]);
+        assert_eq!(heard(0), []);
+        assert_eq!(heard(1), [Attention(true), AttentionCount(1)]);
+        assert_eq!(heard(1), []);
+        assert_eq!(heard(12), [AttentionCount(12)]);
+        assert_eq!(heard(2), [AttentionCount(2)]);
+        assert_eq!(heard(0), [Attention(false), AttentionCount(0)]);
+        let first: Vec<_> = HostReport::default().report(3).collect();
+        assert_eq!(first, [Attention(true), AttentionCount(3)]);
     }
 
     /// NOT-03 (pure supplement; owner decision on #114): `No sessions need
-    /// attention` shows from prefix+j for 3 seconds, up to the limit and
-    /// not at it; a later prefix+j that finds nothing shows it afresh, and
+    /// attention` shows from the attention jump for 3 seconds, up to the limit and
+    /// not at it; a later the attention jump that finds nothing shows it afresh, and
     /// one that finds a session clears it.
     #[test]
     fn the_notice_shows_for_three_seconds() {

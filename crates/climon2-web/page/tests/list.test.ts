@@ -198,6 +198,42 @@ test("news about a row changes it in place, so a click and the focus outlive it"
   expect(page.activeElement).toBeNull();
 });
 
+test("#2211: the keyboard goes from the row of a session that the user deleted to the row at its place", () => {
+  const { page, host, shows, refuge } = list();
+  const deleted = new Set(["2", "3"]);
+  shows([row("1"), row("2"), row("3")]);
+  host.buttons()[1].focus();
+  shows([row("1"), row("4"), row("3")], null, { deleted });
+  expect(page.activeElement).toBe(host.buttons()[1]);
+  // It stays on a row that is there, and what another user deleted leaves it to no row.
+  shows([row("4"), row("3")], null, { deleted });
+  expect(page.activeElement).toBe(host.buttons()[0]);
+  shows([row("3")], null, { deleted });
+  expect(page.activeElement).toBe(refuge);
+  // The keyboard is not brought to a list that has it not, nor to one without rows.
+  shows([row("1")], null, { deleted });
+  expect(page.activeElement).toBe(refuge);
+  shows([row("1"), row("2")]);
+  host.buttons()[1].focus();
+  shows([], null, { deleted });
+  expect(page.activeElement).toBe(refuge);
+});
+
+test("#2211: a row says what is wrong with its session, for as long as something is", () => {
+  const { host, shows } = list();
+  const wrong = (error: string | null) => ({ lines: (one: Row) => lines(one, error) });
+  const named = row("1", { name: "api", title: "vim", machine: "laptop" });
+  const cell = () => (host.buttons()[0].children[2] as Fake).children[0] as Fake;
+  shows([named], null, wrong(null));
+  expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
+  shows([named], null, wrong("Connection lost"));
+  expect([cell().attributes.class, cell().textContent]).toEqual(["error", "Connection lost"]);
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("api • vim\nIdle\nlaptop\nConnection lost");
+  shows([named], null, wrong(null));
+  expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
+  expect(host.buttons()[0].attributes.title).toBe("api • vim\nIdle\nlaptop");
+});
+
 test("a row is a circle too: its colour, its letter, and what it stands for in full", () => {
   const { host, shows } = list();
   const named = { name: "api", title: "vim", colour: "bright-black" };
@@ -300,13 +336,22 @@ test("the row with the keyboard never loses it for a moment, wherever it moves",
   expect(page.lost).toBe(0);
 });
 
-test("a row can have a button for more beside it, which does nothing yet and chooses nothing", () => {
+test("WANN-08: a row can have a button for more beside it, which names its session and chooses nothing", () => {
+  const asked: string[] = [];
   const { host, shows, chosen } = list();
-  shows([row("1", { title: "vim" })], null, { more: true });
+  const choice = { more: (session: string) => asked.push(session), highlighted: null };
+  shows([row("1", { name: "api", title: "vim" })], null, choice);
   const [item] = host.children as Fake[];
-  expect(item.outline()).toEqual(["li", ["button", ["span", ["bdi", "vim"], " ", ["bdi", "Idle"]]], ["button", "⋯"]]);
-  const more = item.children[1] as Fake;
-  expect(more.attributes).toEqual({ type: "button", class: "more", disabled: "", "aria-hidden": "true" });
-  expect(more.clicked).toEqual([]);
-  expect(chosen).toEqual([]);
+  const [button, cell] = item.children as Fake[];
+  const more = cell.children[0] as Fake;
+  expect(cell.outline()).toEqual(["span", ["button", "⋯"]]);
+  // A listbox may hold no button: in a grid each is a cell of its row.
+  expect([item, button, cell].map(({ attributes }) => attributes.role)).toEqual(["row", "gridcell", "gridcell"]);
+  expect(more.attributes).toEqual({ type: "button", class: "more", title: "Edit annotations", "aria-label": "Edit annotations\napi • vim" });
+  more.clicked.forEach((heard) => heard());
+  expect([asked, chosen]).toEqual([["1"], []]);
+  // The row's session has another name, and the button says so.
+  shows([row("1", { name: "db", title: "vim" })], null, choice);
+  expect((host.children[0] as Fake).children[1]).toBe(cell);
+  expect(more.attributes["aria-label"]).toBe("Edit annotations\ndb • vim");
 });

@@ -323,3 +323,17 @@ fn binding_puts_the_process_umask_back() {
     let after = text.lines().find_map(|line| line.strip_prefix("umask "));
     assert_eq!(after, Some("22"), "{text}");
 }
+
+/// #2224: a stream may be closed at once, whatever its peer does: nothing it
+/// wrote is lost, as `seam_runtime.rs` shows, so no caller waits for a peer
+/// that keeps its end open.
+#[test]
+fn a_stream_may_be_closed_though_its_peer_stays() {
+    let directory = directory();
+    let path = directory.path().join("s");
+    let listener = runtime::bind(&path).unwrap();
+    let peer = UnixStream::connect(&path).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    assert!(stream.may_close());
+    drop(peer);
+}

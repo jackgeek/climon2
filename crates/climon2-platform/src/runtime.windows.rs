@@ -8,8 +8,9 @@ use super::{SocketListener, SocketStream};
 use socket2::{Domain, SockAddr, Socket, Type};
 use std::{
     fs::{self, File, OpenOptions},
-    io,
+    io::{self, Read},
     marker::PhantomData,
+    net::Shutdown,
     os::windows::{
         fs::OpenOptionsExt,
         io::{AsRawHandle, AsSocket, BorrowedSocket},
@@ -44,6 +45,20 @@ pub(super) fn connect(path: &Path) -> io::Result<Stream> {
     let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
     socket.connect(&SockAddr::unix(path)?)?;
     Ok(socket)
+}
+
+/// How much of what the peer sent one [`may_close`] discards.
+const DISCARDED: usize = 4096;
+
+/// Ends the stream's own side, which changes nothing the second time, and
+/// reads on: only a peer that ended too, or a connection that failed, has
+/// nothing left to lose by the close.
+pub(super) fn may_close(stream: &mut Stream) -> bool {
+    let _ = stream.shutdown(Shutdown::Write);
+    match stream.read(&mut [u8::default(); DISCARDED]) {
+        Ok(count) => count == 0,
+        Err(error) => error.kind() != io::ErrorKind::WouldBlock,
+    }
 }
 
 /// The system's temporary folder, where a test build's tests put what must

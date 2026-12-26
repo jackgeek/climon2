@@ -1,11 +1,11 @@
 //! #1364 (spec #1300): nothing a visitor can use up refuses or slows a
 //! paired browser, at the Web layer: the packaged web monitor, the
 //! packaged `c2 web pair` in a terminal, and stand-ins with no browser.
-//! The scenarios are WLIM-04 and WLOG-03 of the web monitor acceptance
-//! documents (`docs/for-humans/behaviour/web-monitor/`), which are the
+//! The scenarios are WLIM-04, WLIM-08 and WLOG-03 of the web monitor
+//! acceptance documents (`docs/for-humans/behaviour/web-monitor/`), which are the
 //! evidence for the threat model's THR-13. Every expectation is written
-//! here from those rows, from resolutions #1134 (items 27, 30 and 39) and
-//! #1132 (items 5, 7 and 8) and from the web view protocol's HTTP paths
+//! here from those rows, from resolutions #1134 (items 2, 8, 13, 14, 27 to
+//! 30, 37, 39 and 40) and #1132 (items 5, 7 and 8) and from the web view protocol's HTTP paths
 //! page.
 //!
 //! Time passes only on the clock the test moves. A visitor's connection
@@ -19,12 +19,15 @@ mod support;
 use climon2_test_term::{
     browser::{Request, Visitor},
     browser_pairing::Browser,
-    browser_signin::{Answering, CLOSE, Heard, NOT_PAIRED, PONG_MESSAGE, RELOAD, Socket, opening},
+    browser_signin::{
+        Answering, CLOSE, GREETING, Heard, NOT_PAIRED, PONG_MESSAGE, RELOAD, Socket, opening,
+    },
     give_up,
     web::{self, Answer, lines},
 };
 use climon2_transport_stand_in::{Headers, Transport};
 use nix::sys::signal::Signal;
+use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -32,7 +35,8 @@ use std::{
 use support::{
     Package,
     library::archive,
-    web::{listing, pair, pair_at, stopped_clock, stopped_clock_logging},
+    scripted,
+    web::{announced, listing, pair, pair_at, stopped_clock, stopped_clock_logging},
 };
 
 /// The most connections that have not signed in (M30).
@@ -135,16 +139,8 @@ fn answered(view: &mut Socket) -> bool {
 
 /// The first messages a web view is sent once it has said `hello`.
 fn greeted(view: &mut Socket) {
-    let first = [
-        "setup",
-        "monitor",
-        "sessions",
-        "selection",
-        "preferences",
-        "browsers",
-        "pairing",
-    ];
-    assert_eq!(first.map(|_| view.message()["type"].clone()), first);
+    let told = GREETING.map(|_| view.message()["type"].clone());
+    assert_eq!(told, GREETING);
 }
 
 /// WLIM-04 (M27, M30), evidence for THR-13: with all 64 connections that
@@ -201,6 +197,12 @@ fn wlim_04_visitors_that_never_finish_refuse_no_paired_browser() {
     // the page loads, a new browser is paired, and both connect.
     let mut held = unfinished(&phone);
     let tablet = pair(&package, &web, "Tablet");
+    let paired = format!(
+        "Paired \"Tablet\" ({}) at {}, with a pairing code",
+        tablet.browser_id(),
+        tablet.origin()
+    );
+    announced(&mut view, &paired);
     let mut second = phone.view();
     greeted(&mut second);
     let mut third = tablet.view();
@@ -480,6 +482,174 @@ fn wlog_03_visitors_are_counted_in_one_summary_a_minute() {
     assert_eq!(single.len() as u64, listed, "no other single record");
     // A failed credential check is named only in the two summaries.
     assert_eq!(detailed.matches("not_paired").count(), 2);
+}
+
+/// The field `name` of the record `record`.
+fn field<'a>(record: &'a str, name: &str) -> &'a str {
+    let (_, rest) = record
+        .split_once(&format!(" {name}="))
+        .unwrap_or_else(|| panic!("no {name} in {record}"));
+    rest.split(' ').next().unwrap_or_default()
+}
+
+/// What `c2 web status -j` says of `package`'s web monitor, which runs.
+fn status(package: &Package) -> Value {
+    let done = scripted(package, "c2", &["web", "status", "-j"]);
+    assert_eq!(done.status.code(), Some(0), "{done:?}");
+    serde_json::from_slice(&done.stdout).expect("JSON")
+}
+
+/// WLIM-08 (M2, M37, M39-40), on the test's clock: the start record holds
+/// every effective setting and every limit that the release fixes, with
+/// the values of the resolutions. `c2 web status` counts web views and
+/// paired browsers against their limits. Each cap that a visitor can reach
+/// is then reached once or more: the number of connections, their 10
+/// seconds, the size of the headers, how many there are, and the size of a
+/// body. None is listed by itself: the minute's one summary counts them,
+/// by reason, and what status shows is as it was. A release archive has no
+/// clock to move, so this does not run against one.
+#[test]
+fn wlim_08_the_limits_are_recorded_shown_and_counted_when_reached() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let set = "web.pairing_days = 7\nweb.limits.show_bytes = 1048576";
+    let (mut web, clock) = stopped_clock_logging(&package, set, Some("info"));
+    // The record is written once the web monitor serves, which is after
+    // it can be found.
+    let log = give_up::wait_for("the start record", || {
+        Some(web.log()).filter(|log| log.contains("web monitor started"))
+    });
+    let started: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("web monitor started"))
+        .collect();
+    let [started] = started[..] else {
+        panic!("one start record: {log}");
+    };
+    let settings: Value = serde_json::from_str(field(started, "settings")).expect("JSON");
+    assert_eq!(settings["web.pairing_days"], 7);
+    assert_eq!(settings["web.limits.show_bytes"], 1_048_576);
+    for (name, limit) in [
+        ("visitors_most", 64),
+        ("visitor_ms_most", 10_000),
+        ("visitors_summary_ms", 60_000),
+        ("request_head_bytes_most", 32_768),
+        ("request_headers_most", 64),
+        ("request_body_bytes_most", 16_384),
+        ("pairing_code_ms_most", 120_000),
+        ("pairing_wrong_codes_most", 5),
+        ("pairing_approval_ms_most", 300_000),
+        ("commands_most", 16),
+        ("command_message_bytes_most", 65_536),
+        ("policy_cases_most", 8),
+        ("policy_records_minute_most", 16),
+        ("web_views_most", 16),
+        ("hello_ms_most", 10_000),
+        ("ping_ms", 5_000),
+        ("silence_ms_most", 15_000),
+    ] {
+        assert_eq!(field(started, name), limit.to_string(), "{name}");
+    }
+    let limits: Value = serde_json::from_str(field(started, "limits")).expect("JSON");
+    let expected = json!({
+        "close_ms_most": 10_000,
+        "stop_ms_most": 2_000,
+        "paired_browsers_most": 32,
+        "passkeys_most": 32,
+        "passkey_challenge_ms_most": 120_000,
+        "pairing_away_ms_most": 300_000,
+        "session_grace_ms": 15_000,
+        "message_bytes_most": 65_536,
+        "unacknowledged_bytes_most": 524_288,
+        "unacknowledged_parts_most": 8,
+        "paste_bytes_most": 1_048_576,
+        "notification_hold_seconds_most": 3_600,
+        "notification_send_ms_most": 10_000,
+        "notification_retries_ms": [5_000, 30_000],
+        "notifications_a_minute_most": 5,
+        "notifications_at_once_most": 4,
+        "notifications_waiting_most": 9,
+    });
+    assert_eq!(limits, expected);
+
+    let phone = pair(&package, &web, "Phone");
+    let mut view = phone.view();
+    greeted(&mut view);
+    // Ten seconds on, no connection of the pairing is still held.
+    web.move_clock(&clock, WITHIN);
+    assert!(answered(&mut view));
+    let counted = |package: &Package| {
+        let status = status(package);
+        [
+            "web_views",
+            "web_views_most",
+            "paired_browsers",
+            "paired_browsers_most",
+        ]
+        .map(|name| status[name].as_u64())
+    };
+    let gauges = [Some(1), Some(16), Some(1), Some(32)];
+    assert_eq!(counted(&package), gauges);
+
+    // One connection over the 64: the oldest is ended for it. The other
+    // 64 reach their 10 seconds.
+    let address = phone.address();
+    let mut held: Vec<Unfinished> = (0..MOST).map(|_| Unfinished::after(address, b"")).collect();
+    let mut last = phone.socket();
+    last.challenge();
+    held[0].ended();
+    web.move_clock(&clock, 2 * WITHIN);
+    held.iter_mut().skip(1).for_each(Unfinished::ended);
+    assert_eq!(last.hear(), Heard::Ended);
+    let request = || Request::new("GET", "/").host(phone.local());
+    let refused = |request: Request| {
+        let sent = web::ask(address, &request.bytes());
+        Answer::parse(&sent).expect("an HTTP answer").status
+    };
+    let too_large = "HTTP/1.1 431 Request Header Fields Too Large";
+    let filler = "a".repeat(32 * 1024);
+    assert_eq!(
+        refused(request().header(&format!("X-Filler: {filler}"))),
+        too_large
+    );
+    let many = (0..65).fold(request(), |request, one| {
+        request.header(&format!("X-{one}: 1"))
+    });
+    assert_eq!(refused(many), too_large);
+    let body = Request::new("POST", &format!("/pair?build={}", phone.build()))
+        .host(phone.local())
+        .origin(&phone.origin())
+        .header("Content-Type: application/json")
+        .header("Content-Length: 16385");
+    assert_eq!(refused(body), "HTTP/1.1 413 Content Too Large");
+    assert!(answered(&mut view));
+    assert_eq!(counted(&package), gauges);
+
+    web.move_clock(&clock, 59_999);
+    assert_eq!(summaries(&web.log()), Vec::<Vec<_>>::new());
+    web.move_clock(&clock, 60_000);
+    let log = web.log();
+    let [summary] = &summaries(&log)[..] else {
+        panic!("one summary: {log}");
+    };
+    let reached: Vec<(&str, u64)> = summary
+        .iter()
+        .filter(|(_, count)| *count != 0)
+        .map(|(name, count)| (name.as_str(), *count))
+        .collect();
+    let expected = [
+        ("total", 68),
+        ("headers", 2),
+        ("body", 1),
+        ("displaced", 1),
+        ("deadline", 64),
+    ];
+    assert_eq!(reached, expected);
+    assert_eq!(singles(&log), Vec::<String>::new(), "none is listed");
+    web.stop(Signal::SIGTERM);
+    package.isolation.assert_clean();
 }
 
 /// The host name the transport stand-in answers for.

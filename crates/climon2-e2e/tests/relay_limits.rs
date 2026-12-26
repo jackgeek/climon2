@@ -23,7 +23,7 @@ use std::{cell::Cell, fs, io, net::TcpStream, path::PathBuf, thread};
 use support::{
     Package, UNTIMED,
     falling::{
-        Dialled, STALL_MS, Seeded, asking, dialling, dialling_listing, falls_behind,
+        Dialled, Reader, STALL_MS, Seeded, asking, dialling, dialling_listing, falls_behind,
         monitor_process, relay_limits, still_relay,
     },
     kill_session,
@@ -89,8 +89,8 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
         let rows = rows(screen);
         let awaiting = rows
             .iter()
-            .filter(|row| row.starts_with("Awaiting resources"));
-        let mut idle = rows.iter().filter(|row| row.starts_with("Idle"));
+            .filter(|row| row.ends_with("Awaiting resources"));
+        let mut idle = rows.iter().filter(|row| row.ends_with("Idle"));
         let started = idle.next().filter(|_| idle.next().is_none())?;
         (rows.len() == 2 && awaiting.count() == 1).then(|| started.clone())
     };
@@ -212,7 +212,8 @@ fn stand_in(
     thread::scope(|scope| {
         if let Some(clock) = clock {
             let package = &relay.package;
-            scope.spawn(move || falls_behind(package, clock, flood));
+            let reader = [Reader::Reads, Reader::Stalls][usize::from(reading.stalls)];
+            scope.spawn(move || falls_behind(package, clock, flood, reader));
         }
         heard(hub, relay, flood, reading)
     })

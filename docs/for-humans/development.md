@@ -35,7 +35,7 @@ summary. `cargo xtask help <command>` explains one command in full, such as
 
 ## What you need
 
-- The pinned Rust toolchain, a C compiler and libclang.
+- The pinned Rust toolchain, a C compiler and clang.
 - ShellCheck, Python 3.11 or newer, GNU bash 5.x, vim and less.
 - `curl` and `unzip`, and the network for the first build: see
   [Bun, for the web monitor's page](#bun-for-the-web-monitors-page).
@@ -127,7 +127,9 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    `trace.zip`, a recording of what the browser did, goes to
    `target/page-tests/browser`. Open it at
    [trace.playwright.dev](https://trace.playwright.dev), which reads the file
-   in your browser and uploads nothing.
+   in your browser and uploads nothing. Beside it, `web-monitor.txt` has
+   what the test's web monitor had printed and
+   [the connections at its port](#a-request-that-gets-no-answer).
 
 A test also fails when its browser crashes, though neither the page nor the
 test need be at fault. The failure then has a second error that says so, below
@@ -150,6 +152,32 @@ find. On a system that keeps core dumps with systemd,
 a page, find the process in `coredumpctl list` by the time of the failure.
 [Issue #2106](https://github.com/jackgeek/climon2/issues/2106) describes a
 crash of Firefox: compare a new one with it.
+
+### A request that gets no answer
+
+When a page test ends at its limit because a request got no answer,
+`web-monitor.txt` shows which side was waiting. It has one line for each end of
+each connection at the web monitor's port:
+
+```text
+127.0.0.1:33189 from 0.0.0.0:0 LISTEN, unread 1, unsent 0, held by climon2-web (process 4711)
+127.0.0.1:33189 from 127.0.0.1:50122 ESTABLISHED, unread 512, unsent 0, held by no program
+```
+
+| What the lines show | What it means |
+|---|---|
+| An `ESTABLISHED` end at the port that no program holds | The web monitor has not accepted the connection. |
+| That end held by `climon2-web`, with bytes unread | The web monitor accepted the connection and has not read the request. |
+| That end held by `climon2-web`, with nothing unread | The web monitor read all that came. The request is not whole, or its answer is missing. |
+| The browser's end, with bytes unread | The browser has not read the answer. |
+| No end but the listeners | The browser has no connection. |
+
+The file holds no secret and no session text. What the web monitor printed
+goes through the [blanket check](behaviour/web-monitor/acceptance.md#blanket-checks)
+first, and is left out when that finds anything. The connections are
+addresses, states, byte counts and program names.
+
+### System libraries for WebKit
 
 WebKit needs system libraries that your machine may lack, and Playwright then
 names them. The step `Install Linux packages` in
@@ -210,6 +238,11 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   moves, so wait with `shows` or `drawing`, which move it. Until then what
   came for the page is not drawn, and `Frames` from `frames.ts` says what
   came.
+- `written` and `remembered` from `crates/climon2-e2e/browser/memory.ts`
+  say which texts a page still holds: in its document, hidden or not, and,
+  in Chromium, in the memory of its script. Use them where text must be
+  gone and not only out of sight, and never give the page the text that you
+  look for: it would be found there.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 
@@ -606,9 +639,9 @@ same universal archive. Published archives are built on Apple Silicon, by the
   they need.
 
 Every archive also holds `THIRD-PARTY-LICENSES.txt`, the licences of the crates
-built into it. `dist` makes it, and
+and of the Rust standard library built into it. `dist` makes it, and
 [Third-party licences](distribution.md#third-party-licences) says what to do
-when a new crate fails its check.
+when a new crate or a new toolchain fails its check.
 
 Both builds keep the packages without test hooks apart. They write the
 platform's archive, a stamped `install.sh` and `SHA256SUMS` to `target/dist/`.

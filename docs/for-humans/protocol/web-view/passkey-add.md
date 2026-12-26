@@ -11,10 +11,11 @@ device verified its user. It is the second step of
 [structures of a passkey](../TERMS.md#passkey-structures).
 
 **Status: implemented
-([#1361](https://github.com/jackgeek/climon2/issues/1361)). A passkey that
-was added is removed with [`passkey_revoke`](passkey-revoke.md). It cannot be
-used to pair yet, and no message lists the passkeys yet: those come with
-their own tickets.**
+([#1361](https://github.com/jackgeek/climon2/issues/1361)), and in the page
+([#1363](https://github.com/jackgeek/climon2/issues/1363)). A passkey that
+was added is listed in [`browsers`](browsers.md), removed with
+[`passkey_revoke`](passkey-revoke.md), and pairs a browser with
+[POST /passkey](post-passkey.md).**
 
 ## The web view sends
 

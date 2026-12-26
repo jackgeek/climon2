@@ -7,7 +7,9 @@ monitor reports its effective values
 ([#82](https://github.com/jackgeek/climon2/issues/82)). At startup the monitor
 alone also refuses limits that cannot hold one session's mandatory current
 model and recent page
-([#167](https://github.com/jackgeek/climon2/issues/167)). `exec` passes the
+([#167](https://github.com/jackgeek/climon2/issues/167)), and the web monitor
+limits that cannot hold one web view beside it
+([#1384](https://github.com/jackgeek/climon2/issues/1384)). `exec` passes the
 notification assembly limits to the session daemon, which enforces them
 with the release-constant notification text and record bounds
 ([#98](https://github.com/jackgeek/climon2/issues/98)). `exec` also passes
@@ -153,6 +155,17 @@ the page. Each total is checked before the budgets it contains, so a refusal
 names the limit to raise, with both byte counts. `exec` does not make this
 check: only the monitor has terminal models.
 
+`c2 web` checks, too, that `memory.total_bytes` holds one session and one web
+view at once ([#1384](https://github.com/jackgeek/climon2/issues/1384)): the
+parser, that session's model, page and library share, its client's stack
+(`resources.stack_bytes`), one release (`resources.release_bytes`), the room
+for one clipboard copy, and what a web view reserves
+([Web views in the total](#web-views-in-the-total)). That is 102,130,127 bytes
+by default. A total that the file leaves out rises to hold them. One that it
+sets lower stops `c2 web` at its start, naming the total. `c2 config` makes
+the same check, and `c2 config set` saves no value that fails it. The terminal
+monitor does not make it, as it has no web views.
+
 The check guarantees admission, not restoration. A restoration is staged in a
 second model beside the current one, whose first history chunk never yields
 to it, and a restoration carries history, so it admits its own first chunk:
@@ -277,7 +290,9 @@ Count owned allocation capacity, not only logical length: current/alternate
 screens, local history, auxiliary cell data, parser/assembly state, retained
 metadata and identities, requests, events, immutable deliveries,
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) staging and
-renderer/search/toast state. Ownership transfer moves accounting;
+renderer/search/toast state, the frozen screen [Snapshot mode](text-selection.md#snapshot-mode) holds and a
+[text selection](text-selection.md#copying)'s copy, at most 65,536 bytes,
+until it is written. Ownership transfer moves accounting;
 it does not duplicate it or let borrowed objects escape it. Copying does need
 capacity for both copies until the old allocation is released.
 All sub-budgets are included in the total, not added on top.
@@ -356,6 +371,37 @@ far above what memory admits.
 
 Admission reserves nothing for a session's terminal model, so this is what the
 limits admit, not a promise that every model fits beside the reservations.
+
+### Web views in the total
+
+The web monitor (`c2 web`) is held to the same `memory.total_bytes`
+([#1384](https://github.com/jackgeek/climon2/issues/1384)). Each connected web
+view reserves in it, at once and whole, the most that the web monitor ever
+holds for it:
+
+| What is held | Bytes |
+|---|---:|
+| One [`show`](../../protocol/web-view/show.md): `web.limits.show_bytes` | 4,194,304 by default |
+| What its session writes behind that | 1,048,576 |
+| One message each way at its socket, with 4,096 bytes of buffer | 139,264 |
+| One paste, until it is whole | 1,048,576 |
+| 16 messages of its page that wait for the monitor | 1,048,576 |
+| The last of each of eight state messages | 524,288 |
+| **Together** | **8,003,584** (7.63 MiB) |
+
+- The room is taken before the web view is told anything, and is free once its
+  connection is over or lost. Nothing is held for a lost web view in the 15
+  seconds for which its session is kept, so it reserves nothing then.
+- When a web view finds too little, history yields first, in the order below,
+  as much as is needed. Then a web view gives way or the new one is refused:
+  the web view protocol says [which](../../protocol/web-view/README.md#memory-for-a-web-view).
+  A session's client never gives way.
+- What web views reserve is not there for sessions. A session that no longer
+  fits waits as resource-blocked. Sessions that are connected first leave
+  less for web views, and nothing is kept free for the first web view.
+- While the web monitor makes a `show`, it holds copies of it for a moment.
+  These are not reserved, and neither are the operating system's socket
+  buffers.
 
 The total is an enforceable tracked-allocation/reservation budget, **not a hard
 whole-process resident-memory guarantee**. Report total process memory separately,
@@ -445,7 +491,9 @@ shortens history by the pressure policy above: a session's own history
 within its budget, then caches of sessions not connected, unselected ones
 least recently inspected first, the selected one last. It does not yet
 refuse a live model's growth for aggregate pressure before allocation, or
-charge renderer, search, toast and identity state to the total.
+charge renderer, search, toast and identity state to the total, nor the
+frozen screen of Snapshot mode, which is as large as the host's window, or a
+text selection's copy.
 
 ## Queues and transfers
 
@@ -944,7 +992,12 @@ What the relay does within these limits:
 
 - **Client instances.** Each client instance the relay creates for a session
   stream takes its startup limits from `relay.limits`, with the library's
-  share as its `client_bytes`.
+  share as its `client_bytes`. Its `transfer.chunk_bytes` is lowered where
+  the hub monitor accepts less: a chunk with its framing fits the hub
+  monitor's `payload.wire_frame_bytes` and its `queues.event_bytes`, so
+  output is split to cross the link and none is left out
+  ([#2203](https://github.com/jackgeek/climon2/issues/2203)). With the
+  default limits at both ends nothing is lowered.
 - **Admission.** Before a stream's client is made, the relay reserves what it
   needs as the monitor's admission does: a release's configured
   `resources.release_bytes` and `resources.descriptors_per_load` before it

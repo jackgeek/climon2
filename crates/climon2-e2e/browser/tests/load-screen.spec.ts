@@ -26,11 +26,18 @@ function at(screen: Locator, millis: number) {
       [right, bottom],
       [right / 2, bottom / 2],
     ];
+    const hit = () => points.filter(([x, y]) => element.contains(document.elementFromPoint(x, y))).length;
+    const clicked = hit();
+    // What lies on top is only found where it takes the pointer.
+    (element as HTMLElement).style.pointerEvents = "auto";
+    const covered = hit();
+    (element as HTMLElement).style.pointerEvents = "";
     return {
       animations: animations.length,
       opacity: Number(opacity),
       visible: visibility === "visible",
-      covered: points.filter(([x, y]) => element.contains(document.elementFromPoint(x, y))).length,
+      covered,
+      clicked,
     };
   }, millis);
 }
@@ -38,7 +45,7 @@ function at(screen: Locator, millis: number) {
 /** Checks that the load screen holds for a second, fades and is gone. */
 async function holdsAndFades(page: Page): Promise<void> {
   const screen = page.locator("#load-screen");
-  const whole = { animations: 1, opacity: 1, visible: true, covered: 5 };
+  const whole = { animations: 1, opacity: 1, visible: true, covered: 5, clicked: 0 };
   expect(await at(screen, 0)).toEqual(whole);
   expect(await at(screen, 1_000)).toEqual(whole);
   const fading = await at(screen, 1_300);
@@ -51,6 +58,7 @@ async function holdsAndFades(page: Page): Promise<void> {
     opacity: 0,
     visible: false,
     covered: 0,
+    clicked: 0,
   });
 }
 
@@ -113,6 +121,23 @@ test("WUI-10 with no script the document says that climon2 could not start and w
 
   await holdsAndFades(page);
   await saysItCouldNotStart(page);
+});
+
+// A browser that is slow to end the fade still has the load screen there,
+// unseen (#2287).
+test("WUI-10 a click goes to the page under the load screen, also when its fade does not end @all", async ({
+  page,
+  web,
+}) => {
+  await page.goto(web.address);
+  await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
+  for (const millis of [0, 1_599]) {
+    expect(await at(page.locator("#load-screen"), millis)).toMatchObject({
+      visible: true,
+      covered: 5,
+      clicked: 0,
+    });
+  }
 });
 
 test("WUI-10 the browser reads the agreed name, display and icons from the manifest", async ({
