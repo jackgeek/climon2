@@ -1,16 +1,8 @@
 //! The metadata file beside every plugin (#938, items 9 to 13; #977, item
 //! 22): which roles and ends the plugin supports, known without starting it.
-use crate::NotLoaded;
+use crate::{NotLoaded, toml_file};
 use serde::Deserialize;
-use std::{
-    collections::BTreeSet,
-    fs::{self, File},
-    io::{self, Read},
-    path::Path,
-};
-
-/// The most bytes a metadata file may hold.
-const LARGEST: usize = 16_384;
+use std::{collections::BTreeSet, path::Path};
 
 /// What a plugin is started for: the web role, or one end of the link role.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -59,28 +51,17 @@ impl Metadata {
         served.then_some(()).ok_or(NotLoaded::Lacks(role))
     }
 
-    /// The metadata file at `path`, never read past its cap. Only a regular
-    /// file, or a link to one, is opened: another kind could keep the host
-    /// waiting.
+    /// The metadata file at `path`, never read past its cap.
     pub(crate) fn read(path: &Path) -> Result<Self, NotLoaded> {
-        match fs::metadata(path) {
-            Ok(file) if file.is_file() => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(NotLoaded::MetadataMissing);
-            }
-            _ => return Err(NotLoaded::MetadataUnreadable),
+        match toml_file::text(path) {
+            Ok(None) => Err(NotLoaded::MetadataMissing),
+            Ok(Some(text)) => Self::parse(&text).ok_or(NotLoaded::MetadataUnreadable),
+            Err(_) => Err(NotLoaded::MetadataUnreadable),
         }
-        capped(path)
-            .ok()
-            .and_then(|bytes| Self::parse(&bytes))
-            .ok_or(NotLoaded::MetadataUnreadable)
     }
 
-    fn parse(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() > LARGEST {
-            return None;
-        }
-        let raw: Raw = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
+    fn parse(text: &str) -> Option<Self> {
+        let raw: Raw = toml::from_str(text).ok()?;
         let web = raw.web.then_some(Role::Web);
         let ends = raw.link.iter().filter_map(|end| end_named(end));
         Some(Self {
@@ -97,13 +78,4 @@ pub(crate) fn end_named(word: &str) -> Option<Role> {
         "relay" => Some(Role::Relay),
         _ => None,
     }
-}
-
-/// The file's bytes, up to one more than the cap.
-fn capped(path: &Path) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(LARGEST as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
 }

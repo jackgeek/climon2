@@ -1,7 +1,7 @@
 //! WIRE-03 (Host): the growth rules fixed at version 1, as the host keeps
 //! them.
 use crate::support::{
-    harness::{EVERYTHING, Harness},
+    harness::{EVERYTHING, Harness, LOADED},
     stand_in::{Hello, StandIn},
 };
 use climon2_plugin_host::{Role, State, Violation};
@@ -18,8 +18,9 @@ fn wire_03_unknown_fields_are_ignored() {
     });
     let plugin = StandIn::exact().hello(Hello::Raw(format!("{reply}\n").into_bytes()));
     let mut harness = Harness::start(plugin, Role::Web, EVERYTHING);
+    harness.greet();
     harness.turn();
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &LOADED);
 }
 
 /// WIRE-03: a request the host does not know gets JSON-RPC's "method not
@@ -37,10 +38,10 @@ fn wire_03_an_unknown_request_gets_method_not_found() {
         )
     };
     assert_eq!(
-        harness.heard()[1..],
+        harness.heard()[2..],
         [not_found("-7"), not_found("9007199254740993")]
     );
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &LOADED);
     assert!(!harness.killed());
 }
 
@@ -51,8 +52,8 @@ fn wire_03_an_unknown_notification_is_ignored() {
     let mut harness = Harness::loaded(StandIn::exact());
     let events = harness.says(b"{\"jsonrpc\":\"2.0\",\"method\":\"later\",\"params\":{\"a\":1}}\n");
     assert!(events.is_empty());
-    assert_eq!(harness.heard().len(), 1);
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.heard().len(), 2);
+    assert_eq!(harness.host.state(), &LOADED);
 }
 
 /// WIRE-03: a message without a field the envelope requires is an error:
@@ -109,6 +110,6 @@ fn wire_03_the_host_uses_no_capability_a_plugin_did_not_announce() {
     assert!(
         written
             .iter()
-            .all(|heard| heard == &written[0] && heard.len() == 1)
+            .all(|heard| heard == &written[0] && heard.len() == 2)
     );
 }

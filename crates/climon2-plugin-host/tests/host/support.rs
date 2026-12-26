@@ -3,7 +3,7 @@ pub mod harness;
 pub mod stand_in;
 
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
-use climon2_plugin_host::{Found, Metadata, Places};
+use climon2_plugin_host::{Found, Metadata, Places, Snapshot};
 use std::{
     env::consts::EXE_SUFFIX,
     fs,
@@ -33,6 +33,16 @@ impl Installed {
 
     pub fn home(&self) -> PathBuf {
         self.root.path().join("home")
+    }
+
+    /// What a host that starts now reads of the home's options files.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot::take(&HomeLayout::at(&self.home()).unwrap())
+    }
+
+    /// Writes `text` as the options file of the plugin `foo`.
+    pub fn write_options(&self, text: impl AsRef<[u8]>) {
+        fs::write(self.home().join("transport-foo.toml"), text).unwrap();
     }
 
     /// The home's `plugins` folder, made as its user makes it.

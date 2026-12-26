@@ -25,12 +25,28 @@ pub enum Hello {
     Exits,
 }
 
+/// What the stand-in does with `start`.
+#[derive(Clone, Copy, Debug)]
+pub enum Start {
+    /// Acknowledges at once.
+    Exact,
+    /// Does not acknowledge until [`StandIn::acknowledge`].
+    Silent,
+    /// Answers with this error code and message.
+    Error(&'static str, &'static str),
+    /// Exits without an acknowledgement.
+    Exits,
+}
+
 #[derive(Debug)]
 pub struct StandIn {
     name: &'static str,
     web: bool,
     link: Vec<&'static str>,
     hello: Hello,
+    start: Start,
+    /// The id of a `start` it has not answered.
+    unacknowledged: Option<Value>,
     /// Whether it leaves the host's other requests unanswered until told.
     holds: bool,
     /// Every line the host wrote to it, whole.
@@ -49,6 +65,8 @@ impl StandIn {
             web: true,
             link: vec!["hub", "relay"],
             hello: Hello::Exact,
+            start: Start::Exact,
+            unacknowledged: None,
             holds: false,
             heard: Vec::new(),
             unread: Vec::new(),
@@ -68,6 +86,11 @@ impl StandIn {
         self
     }
 
+    pub fn start(mut self, start: Start) -> Self {
+        self.start = start;
+        self
+    }
+
     pub fn holding(mut self) -> Self {
         self.holds = true;
         self
@@ -83,6 +106,35 @@ impl StandIn {
         self.say(format!("{message}\n").as_bytes());
     }
 
+    /// Sends the notification `method` with `params`.
+    pub fn notify(&mut self, method: &str, params: &Value) {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    /// Acknowledges the `start` it left unanswered.
+    pub fn acknowledge(&mut self) {
+        let id = self.unacknowledged.take().unwrap();
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": {}}));
+    }
+
+    fn error(&mut self, id: &Value, code: &str, message: &str) {
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32000, "message": message, "data": {"code": code}},
+        }));
+    }
+
+    fn started(&mut self, id: &Value) {
+        self.unacknowledged = Some(id.clone());
+        match self.start {
+            Start::Exact => self.acknowledge(),
+            Start::Silent => {}
+            Start::Error(code, message) => self.error(id, code, message),
+            Start::Exits => self.exit(),
+        }
+    }
+
     pub fn exit(&mut self) {
         self.exited = true;
     }
@@ -93,6 +145,7 @@ impl StandIn {
         let (id, method) = (&message["id"], message["method"].as_str());
         match method {
             Some("hello") => self.greet(id),
+            Some("start") => self.started(id),
             Some(_) if id.is_i64() && !self.holds => self.send(&json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -122,11 +175,7 @@ impl StandIn {
             }
             Hello::Raw(bytes) => return self.say(&bytes),
             Hello::Error(code, message) => {
-                self.send(&json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": {"code": -32000, "message": message, "data": {"code": code}},
-                }));
+                self.error(id, code, message);
                 return self.exit();
             }
             Hello::Silent => return,

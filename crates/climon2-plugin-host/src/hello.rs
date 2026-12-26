@@ -1,9 +1,10 @@
 //! The first exchange (#905, items 7 to 11; #938, item 13): what the host
 //! says in `hello`, and whether the plugin's reply is one it goes on with.
 use crate::{
-    AtHello, Metadata, NotLoaded, Role,
+    AtHello, Metadata, NotLoaded, Options, Role, Serving,
     envelope::{Code, Fault},
     metadata::end_named,
+    sentence::said,
 };
 use climon2_core::plugin::PluginName;
 use serde::Serialize;
@@ -13,16 +14,18 @@ use std::{collections::BTreeSet, fmt};
 /// The contract versions this host speaks.
 const VERSIONS: [u64; 1] = [1];
 
-/// What a plugin was started as: under which name, for which role or end,
-/// and what its metadata file says it supports.
+/// What a plugin was started as: under which name, for which role or end
+/// and port, what its metadata file says it supports, and the options its
+/// host read for it when the host itself started.
 #[derive(Clone, Debug)]
 pub struct Started {
     pub name: PluginName,
-    pub role: Role,
+    pub serving: Serving,
     pub metadata: Metadata,
+    pub options: Options,
 }
 
-/// Why a plugin was stopped at the first exchange: the host's sentence,
+/// Why a plugin was stopped at `hello` or at `start`: the host's sentence,
 /// then the plugin's own words if it sent an error with any.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HelloRefusal {
@@ -41,10 +44,7 @@ impl From<AtHello> for HelloRefusal {
 
 impl fmt::Display for HelloRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.says {
-            Some(says) => write!(formatter, "{}; the plugin says \"{says}\"", self.why),
-            None => self.why.fmt(formatter),
-        }
+        formatter.write_str(&said(&self.why.to_string(), self.says.as_deref()))
     }
 }
 
@@ -96,7 +96,7 @@ fn accept(reply: &Value, started: &Started) -> Result<(), NotLoaded> {
         return Err(AtHello::AnotherName.into());
     }
     let offered = offered(reply);
-    let needed = std::iter::once(started.role).chain(started.metadata.roles());
+    let needed = std::iter::once(started.serving.role()).chain(started.metadata.roles());
     let lacking = needed.into_iter().find(|role| !offered.contains(role));
     lacking.map_or(Ok(()), |role| Err(NotLoaded::Lacks(role)))
 }

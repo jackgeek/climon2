@@ -20,8 +20,12 @@ const LONGEST_MESSAGE: usize = 500;
 pub(crate) enum Message {
     Request {
         id: Id,
+        method: String,
     },
-    Notification,
+    Notification {
+        method: String,
+        params: Value,
+    },
     Answer {
         id: Id,
         answer: Result<Value, Fault>,
@@ -84,20 +88,34 @@ pub(crate) fn read(line: &str) -> Result<Message, Violation> {
 fn message(mut fields: Map<String, Value>) -> Result<Message, Violation> {
     let versioned = fields.get("jsonrpc").and_then(Value::as_str) == Some(JSON_RPC);
     let id = fields.remove("id").map(|id| id.as_i64());
-    let method = fields.remove("method").map(|method| method.is_string());
+    let method = fields.remove("method").map(named);
     match (versioned, method, id) {
-        (true, Some(true), Some(Some(id))) => Ok(Message::Request { id }),
-        (true, Some(true), None) => Ok(Message::Notification),
+        (true, Some(Some(method)), Some(Some(id))) => Ok(Message::Request { id, method }),
+        (true, Some(Some(method)), None) => Ok(notification(method, fields)),
         (true, None, Some(Some(id))) => answer(id, fields),
         _ => Err(Violation::NotAMessage),
     }
+}
+
+/// The method `given` names, if it is a name.
+fn named(given: Value) -> Option<String> {
+    match given {
+        Value::String(method) => Some(method),
+        _ => None,
+    }
+}
+
+/// A notification without `params` carries nothing.
+fn notification(method: String, mut fields: Map<String, Value>) -> Message {
+    let params = fields.remove("params").unwrap_or_default();
+    Message::Notification { method, params }
 }
 
 /// An answer is a result or an error, never both and never neither.
 fn answer(id: Id, mut fields: Map<String, Value>) -> Result<Message, Violation> {
     let answer = match (fields.remove("result"), fields.remove("error")) {
         (Some(result), None) => Ok(result),
-        (None, Some(Value::Object(error))) => Err(fault(&error)),
+        (None, Some(Value::Object(error))) => Err(error_read(&error)),
         _ => return Err(Violation::NotAMessage),
     };
     Ok(Message::Answer { id, answer })
@@ -105,11 +123,18 @@ fn answer(id: Id, mut fields: Map<String, Value>) -> Result<Message, Violation> 
 
 /// Of an error the host reads its code from the closed list and its
 /// message, and nothing else. An error without a code is an unknown one.
-fn fault(error: &Map<String, Value>) -> Fault {
+fn error_read(error: &Map<String, Value>) -> Fault {
     let code = error.get("data").and_then(|data| data.get("code"));
-    let says = error.get("message").and_then(Value::as_str).map(shown);
+    let code = code.and_then(Value::as_str).unwrap_or_default();
+    fault(code, error.get("message"))
+}
+
+/// The error `code` names with the plugin's `message` beside it, wherever
+/// a plugin sent the two.
+pub(crate) fn fault(code: &str, message: Option<&Value>) -> Fault {
+    let says = message.and_then(Value::as_str).map(shown);
     Fault {
-        code: Code::named(code.and_then(Value::as_str).unwrap_or_default()),
+        code: Code::named(code),
         says: says.filter(|says| !says.is_empty()),
     }
 }

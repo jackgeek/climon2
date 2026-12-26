@@ -2,7 +2,7 @@
 //! a reserved name the version folder climon2 runs from, any other name the
 //! climon2 home's `plugins` folder. Nothing here reads `PATH` or the
 //! working directory, or creates anything.
-use crate::{Metadata, NotLoaded, Role};
+use crate::{Metadata, NotLoaded, Role, options};
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use std::{
     collections::BTreeSet,
@@ -146,7 +146,7 @@ impl Places {
     /// The user's own settings for the plugin `name`, `transport-<name>.toml`
     /// in the climon2 home (#977, item 1), whether or not it exists.
     pub fn options_file(&self, name: &PluginName) -> PathBuf {
-        self.home.root().join(format!("transport-{name}.toml"))
+        self.home.root().join(options::file_name(name))
     }
 }
 

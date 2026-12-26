@@ -9,29 +9,42 @@
 //! [`Host`] talks to a started plugin through its [`Pipes`], on the time
 //! its caller passes in. Whatever a plugin writes is untrusted: it is cut
 //! into bounded lines by [`Lines`] and checked before it is used.
+mod address;
 mod envelope;
 mod hello;
 mod host;
 mod line;
 mod metadata;
+mod options;
 mod pipes;
 mod places;
+mod report;
+mod sentence;
+mod start;
+mod toml_file;
 mod uses;
 
+pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use envelope::{Code, Fault, Id};
 pub use hello::{HelloRefusal, Started};
-pub use host::{Event, HELLO_WITHIN, Host, State};
+pub use host::{Event, HELLO_WITHIN, Host, START_WITHIN, State};
 pub use line::{LONGEST_LINE, Lines, Violation};
 pub use metadata::{Metadata, Role};
+pub use options::{Options, Snapshot};
 pub use pipes::{Pipes, Read};
 pub use places::{Files, Found, Listed, NeverRun, Origin, Places};
+pub use report::{MOST_ADDRESSES, Report, Up};
+pub use sentence::UNUSABLE_ADDRESS;
+pub use start::{AtStart, Serving};
 pub use uses::Uses;
+
+use climon2_core::plugin::PluginName;
 
 use std::fmt;
 
 /// Why the host does not start a plugin: the state `Not loaded`, always a
 /// warning. Its text is the host's one sentence for the reason (#938).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NotLoaded {
     /// There is no file at the one place its name may be.
     NotInstalled,
@@ -43,6 +56,11 @@ pub enum NotLoaded {
     Lacks(Role),
     /// It was started and then stopped at the first exchange.
     AtHello(AtHello),
+    /// Its options file cannot be handed to it whole and exact (#977, item
+    /// 13), so it was not started.
+    BadOptions(PluginName),
+    /// It was started and then stopped before it acknowledged `start`.
+    AtStart(AtStart),
 }
 
 /// Why a started plugin was stopped at the first exchange (#905, item 11).
@@ -86,6 +104,8 @@ impl fmt::Display for NotLoaded {
         match self {
             Self::Lacks(role) => formatter.write_str(role.lacking()),
             Self::AtHello(why) => why.fmt(formatter),
+            Self::AtStart(why) => why.fmt(formatter),
+            Self::BadOptions(name) => formatter.write_str(&Code::BadOptions.sentence(name)),
             files => formatter.write_str(files.unstarted()),
         }
     }
@@ -93,7 +113,7 @@ impl fmt::Display for NotLoaded {
 
 impl NotLoaded {
     /// The sentence for a plugin whose own files kept it from a start.
-    fn unstarted(self) -> &'static str {
+    fn unstarted(&self) -> &'static str {
         match self {
             Self::NotInstalled => "not installed",
             Self::MetadataMissing => "its metadata file is missing",

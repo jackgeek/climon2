@@ -1,6 +1,9 @@
 //! WIRE-04 (Host): answers are matched by id in any order, and only
 //! integer ids and single messages are allowed.
-use crate::support::{harness::Harness, stand_in::StandIn};
+use crate::support::{
+    harness::{Harness, LOADED},
+    stand_in::StandIn,
+};
 use climon2_plugin_host::{Code, Event, Fault, State, Violation};
 use serde_json::{Value, json};
 
@@ -8,15 +11,15 @@ fn answered(id: i64, answer: Result<Value, Fault>) -> Event {
     Event::Answered { id, answer }
 }
 
-/// The host's requests 2, 3 and 4 open, with a plugin that answers none of
+/// The host's requests 3, 4 and 5 open, with a plugin that answers none of
 /// them until the test says so.
 fn three_open() -> Harness {
     let mut harness = Harness::loaded(StandIn::exact().holding());
-    for (method, id) in [("one", 2), ("two", 3), ("three", 4)] {
+    for (method, id) in [("one", 3), ("two", 4), ("three", 5)] {
         assert_eq!(harness.host.request(method, &json!({"n": id})), Some(id));
     }
-    let asked = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"two\",\"params\":{\"n\":3}}\n";
-    assert_eq!(harness.heard()[2], asked);
+    let asked = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"two\",\"params\":{\"n\":4}}\n";
+    assert_eq!(harness.heard()[3], asked);
     harness
 }
 
@@ -26,17 +29,17 @@ fn three_open() -> Harness {
 fn wire_04_answers_are_matched_by_id_in_any_order() {
     let mut harness = three_open();
     let events = harness.says(
-        b"{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":\"third\"}\n\
-          {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null}\n",
+        b"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":\"third\"}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":null}\n",
     );
     assert_eq!(
         events,
         [
-            answered(4, Ok(json!("third"))),
-            answered(2, Ok(Value::Null))
+            answered(5, Ok(json!("third"))),
+            answered(3, Ok(Value::Null))
         ]
     );
-    let error = json!({"jsonrpc": "2.0", "id": 3, "error":
+    let error = json!({"jsonrpc": "2.0", "id": 4, "error":
         {"code": -32000, "message": "not yet", "data": {"code": "not-ready"}}});
     let fault = Fault {
         code: Code::NotReady,
@@ -44,9 +47,9 @@ fn wire_04_answers_are_matched_by_id_in_any_order() {
     };
     assert_eq!(
         harness.says(format!("{error}\n").as_bytes()),
-        [answered(3, Err(fault))]
+        [answered(4, Err(fault))]
     );
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &LOADED);
 }
 
 /// WIRE-04: several of the plugin's requests may be open too, and the
@@ -57,10 +60,10 @@ fn wire_04_the_plugins_requests_are_answered_by_id() {
     harness.says(
         b"{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"later\"}\n\
           {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"later\"}\n\
-          {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":1}\n",
+          {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":1}\n",
     );
     let heard = harness.heard();
-    let ids = heard[4..].iter().map(|line| {
+    let ids = heard[5..].iter().map(|line| {
         serde_json::from_str::<Value>(line).unwrap()["id"]
             .as_i64()
             .unwrap()
@@ -70,7 +73,7 @@ fn wire_04_the_plugins_requests_are_answered_by_id() {
 
 /// An answer to no open request is ignored: a second answer to one id, one
 /// to an id the host never used, and one after the plugin was loaded to
-/// the id of `hello`.
+/// the id of `hello` or of `start`.
 #[test]
 fn an_answer_to_no_open_request_is_ignored() {
     let mut harness = three_open();
@@ -79,11 +82,12 @@ fn an_answer_to_no_open_request_is_ignored() {
           {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":2}\n\
           {\"jsonrpc\":\"2.0\",\"id\":77,\"result\":3}\n\
           {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":4}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":6}\n\
           {\"jsonrpc\":\"2.0\",\"id\":0,\"result\":5}\n",
     );
     assert_eq!(events, [answered(3, Ok(json!(1)))]);
-    assert_eq!(harness.host.state(), &State::Loaded);
-    assert_eq!(harness.heard().len(), 4);
+    assert_eq!(harness.host.state(), &LOADED);
+    assert_eq!(harness.heard().len(), 5);
 }
 
 /// WIRE-04: a batch is a protocol violation.
@@ -131,7 +135,7 @@ fn wire_04_an_id_that_is_no_integer_breaks_the_contract() {
                 "{line}"
             );
             assert!(harness.killed());
-            assert_eq!(harness.heard().len(), 4, "{line}");
+            assert_eq!(harness.heard().len(), 5, "{line}");
         }
     }
 }
@@ -148,7 +152,7 @@ fn an_answer_that_is_neither_a_result_nor_an_error_breaks_the_contract() {
         r#""params":{}"#,
     ] {
         let mut harness = three_open();
-        let events = harness.says(format!("{{\"jsonrpc\":\"2.0\",\"id\":2,{rest}}}\n").as_bytes());
+        let events = harness.says(format!("{{\"jsonrpc\":\"2.0\",\"id\":3,{rest}}}\n").as_bytes());
         assert!(events.is_empty());
         assert_eq!(
             harness.host.state(),
@@ -183,11 +187,11 @@ fn an_error_is_read_by_its_code_from_the_closed_list() {
         (Value::Null, Code::Internal),
     ] {
         let mut harness = three_open();
-        let error = json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32601, "data": data}});
+        let error = json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "data": data}});
         let events = harness.says(format!("{error}\n").as_bytes());
         assert_eq!(
             events,
-            [answered(2, Err(Fault { code, says: None }))],
+            [answered(3, Err(Fault { code, says: None }))],
             "{error}"
         );
     }
@@ -196,7 +200,7 @@ fn an_error_is_read_by_its_code_from_the_closed_list() {
 /// What the host keeps of an error's message `message`.
 fn kept(message: &Value) -> Option<String> {
     let mut harness = three_open();
-    let error = json!({"jsonrpc": "2.0", "id": 2, "error": {"message": message}});
+    let error = json!({"jsonrpc": "2.0", "id": 3, "error": {"message": message}});
     match harness.says(format!("{error}\n").as_bytes()).pop() {
         Some(Event::Answered {
             answer: Err(fault), ..
@@ -235,7 +239,7 @@ fn an_errors_message_is_made_safe_to_show() {
     }
 }
 
-/// A plugin that is not loaded is asked nothing, and one that goes away
+/// A plugin that has not acknowledged `start` is asked nothing, and one that goes away
 /// after it was loaded is no longer spoken to.
 #[test]
 fn a_plugin_that_goes_away_is_no_longer_asked() {
@@ -245,7 +249,9 @@ fn a_plugin_that_goes_away_is_no_longer_asked() {
         "web = true",
     );
     assert_eq!(harness.host.request("early", &Value::Null), None);
-    assert_eq!(harness.heard().len(), 1);
+    harness.greet();
+    assert_eq!(harness.host.request("early", &Value::Null), None);
+    assert_eq!(harness.heard().len(), 2);
 
     let mut harness = three_open();
     harness.plugin.borrow_mut().exit();
@@ -256,8 +262,8 @@ fn a_plugin_that_goes_away_is_no_longer_asked() {
 
     let mut harness = Harness::loaded(StandIn::exact());
     harness.plugin.borrow_mut().exit();
-    assert_eq!(harness.host.request("late", &Value::Null), Some(2));
+    assert_eq!(harness.host.request("late", &Value::Null), Some(3));
     assert_eq!(harness.host.state(), &State::Exited);
     assert!(harness.killed());
-    assert_eq!(harness.heard().len(), 1);
+    assert_eq!(harness.heard().len(), 2);
 }

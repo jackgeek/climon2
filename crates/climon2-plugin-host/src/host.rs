@@ -2,9 +2,9 @@
 //! calls [`Host::turn`] with the time it read from its own clock; nothing
 //! here reads a clock, waits or starts anything.
 use crate::{
-    AtHello, HelloRefusal, Lines, Pipes, Read, Started, Violation,
+    AtHello, AtStart, HelloRefusal, Lines, Pipes, Read, Report, Started, Violation,
     envelope::{self, Fault, Id, Message},
-    hello,
+    hello, report, start,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -13,15 +13,26 @@ use std::{collections::BTreeSet, time::Duration};
 /// How long a plugin has to answer `hello` (#905, item 11).
 pub const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
-/// Where the host is with its plugin. All but the first two are ends: the
-/// plugin has been killed, and the host reads and writes nothing more.
+/// How long a plugin has to acknowledge `start` (#905, item 17). Once it
+/// has, the host sets no deadline for its transport to come up.
+pub const START_WITHIN: Duration = Duration::from_secs(10);
+
+/// What a plugin sends only once `start` is acknowledged (#905, item 28).
+const AFTER_START: [&str; 4] = ["state", "show", "ask", "ready"];
+
+/// Where the host is with its plugin. All but the first three are ends:
+/// the plugin has been killed, and the host reads and writes nothing more.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum State {
     /// `hello` is sent and not yet answered.
     Greeting,
-    /// The first exchange was accepted.
-    Loaded,
-    /// Stopped at the first exchange: a warning, never retried by itself.
+    /// `hello` was accepted; `start` is sent and not yet acknowledged.
+    Unacknowledged,
+    /// `start` was acknowledged. It holds what the plugin last said of its
+    /// transport, which goes when the plugin does.
+    Loaded(Report),
+    /// Stopped at `hello` or at `start`: a warning, never retried by
+    /// itself.
     NotLoaded(HelloRefusal),
     /// It broke the contract, which the host treats as a crash.
     Broken(Violation),
@@ -37,6 +48,9 @@ pub enum Event {
         id: Id,
         answer: Result<Value, Fault>,
     },
+    /// The plugin sent a `state` notice, which replaced what
+    /// [`State::Loaded`] held.
+    Reported,
 }
 
 pub struct Host<P> {
@@ -44,7 +58,10 @@ pub struct Host<P> {
     started: Started,
     lines: Lines,
     state: State,
-    /// When the host stops waiting for the reply to `hello`.
+    /// The time of the turn in hand.
+    now: Duration,
+    /// When the host stops waiting for the reply to `hello`, then for the
+    /// acknowledgement of `start`.
     give_up: Duration,
     /// The last id the host gave a request.
     last: Id,
@@ -59,12 +76,13 @@ impl<P: Pipes> Host<P> {
             pipes,
             lines: Lines::default(),
             state: State::Greeting,
+            now,
             give_up: now + HELLO_WITHIN,
             last: 0,
             open: BTreeSet::new(),
             started,
         };
-        host.ask("hello", &hello::params(host.started.role));
+        host.ask("hello", &hello::params(host.started.serving.role()));
         host
     }
 
@@ -76,13 +94,24 @@ impl<P: Pipes> Host<P> {
     /// `now`. Each call reads the pipe once.
     pub fn turn(&mut self, now: Duration) -> Vec<Event> {
         let mut events = Vec::new();
+        self.now = now;
         if !self.ended() {
             self.look(&mut events);
         }
-        if self.state == State::Greeting && now >= self.give_up {
-            self.end(State::NotLoaded(AtHello::NoAnswer.into()));
+        if now >= self.give_up {
+            self.unanswered();
         }
         events
+    }
+
+    /// The deadline has come. It ends only a plugin that still owes the
+    /// reply to `hello` or the acknowledgement of `start`.
+    fn unanswered(&mut self) {
+        match self.state {
+            State::Greeting => self.end(State::NotLoaded(AtHello::NoAnswer.into())),
+            State::Unacknowledged => self.end(State::NotLoaded(AtStart::NoAnswer.into())),
+            _ => {}
+        }
     }
 
     fn look(&mut self, events: &mut Vec<Event>) {
@@ -94,15 +123,21 @@ impl<P: Pipes> Host<P> {
     }
 
     /// Asks the loaded plugin `method`, giving the id its answer will have.
-    /// A plugin that is not loaded is asked nothing.
+    /// A plugin that is not loaded is asked nothing: none is asked anything
+    /// before it has acknowledged `start`.
     pub fn request(&mut self, method: &str, params: &Value) -> Option<Id> {
-        (self.state == State::Loaded).then(|| self.ask(method, params))
+        matches!(self.state, State::Loaded(_)).then(|| self.ask(method, params))
     }
 
     fn ask<A: Serialize>(&mut self, method: &str, params: &A) -> Id {
+        self.send(envelope::request(self.last + 1, method, params))
+    }
+
+    /// Writes the request on `line`, which has the next id.
+    fn send(&mut self, line: String) -> Id {
         self.last += 1;
         self.open.insert(self.last);
-        self.write(&envelope::request(self.last, method, params));
+        self.write(&line);
         self.last
     }
 
@@ -127,10 +162,11 @@ impl<P: Pipes> Host<P> {
     fn hear(&mut self, message: Message, events: &mut Vec<Event>) {
         match message {
             _ if self.state == State::Greeting => self.reply(message),
-            // No request of a plugin's is known yet, and no notification.
-            Message::Request { id } => self.write(&envelope::not_found(id)),
-            Message::Notification => {}
             Message::Answer { id, answer } => events.extend(self.settle(id, answer)),
+            Message::Request { id, method } => self.asked(id, &method),
+            Message::Notification { method, params } => {
+                events.extend(self.notified(&method, &params));
+            }
         }
     }
 
@@ -143,15 +179,66 @@ impl<P: Pipes> Host<P> {
     }
 
     /// An answer to one of the host's open requests. Any other is ignored.
+    /// While `start` is unacknowledged it is the host's one open request.
     fn settle(&mut self, id: Id, answer: Result<Value, Fault>) -> Option<Event> {
-        let open = self.open.remove(&id);
-        open.then_some(Event::Answered { id, answer })
+        if !self.open.remove(&id) {
+            return None;
+        }
+        if self.state == State::Unacknowledged {
+            self.acknowledged(answer);
+            return None;
+        }
+        Some(Event::Answered { id, answer })
     }
 
+    /// Whether the plugin may send `method` now. If not, it has broken the
+    /// contract and is ended.
+    fn in_order(&mut self, method: &str) -> bool {
+        let early = self.state == State::Unacknowledged && AFTER_START.contains(&method);
+        if early {
+            self.end(State::Broken(Violation::OutOfOrder));
+        }
+        !early
+    }
+
+    /// No request of a plugin's is known yet.
+    fn asked(&mut self, id: Id, method: &str) {
+        if self.in_order(method) {
+            self.write(&envelope::not_found(id));
+        }
+    }
+
+    /// A `state` notice replaces the last. One the host cannot read, and
+    /// any other notification, is ignored.
+    fn notified(&mut self, method: &str, params: &Value) -> Option<Event> {
+        let stated = self.in_order(method) && method == "state";
+        let role = self.started.serving.role();
+        let report = stated.then(|| report::read(params, role)).flatten()?;
+        self.state = State::Loaded(report);
+        Some(Event::Reported)
+    }
+
+    /// `hello` was answered. A plugin the host goes on with is sent
+    /// `start` at once, and has from now to acknowledge it.
     fn greeted(&mut self, answer: Result<Value, Fault>) {
-        match hello::check(answer, &self.started) {
-            Ok(()) => self.state = State::Loaded,
-            Err(refusal) => self.end(State::NotLoaded(refusal)),
+        if let Err(refusal) = hello::check(answer, &self.started) {
+            return self.end(State::NotLoaded(refusal));
+        }
+        self.state = State::Unacknowledged;
+        self.give_up = self.now + START_WITHIN;
+        let params = start::params(&self.started);
+        self.send(envelope::request(self.last + 1, "start", &params));
+    }
+
+    /// `start` was answered: any result acknowledges it, and an error is a
+    /// refusal whatever its code.
+    fn acknowledged(&mut self, answer: Result<Value, Fault>) {
+        match answer {
+            Ok(_) => self.state = State::Loaded(Report::Starting),
+            Err(fault) => {
+                let refusal = start::refused(fault, &self.started.name);
+                self.end(State::NotLoaded(refusal));
+            }
         }
     }
 
@@ -159,13 +246,17 @@ impl<P: Pipes> Host<P> {
     fn gone(&mut self) {
         let exited = match self.state {
             State::Greeting => State::NotLoaded(AtHello::Exited.into()),
+            State::Unacknowledged => State::NotLoaded(AtStart::Exited.into()),
             _ => State::Exited,
         };
         self.end(exited);
     }
 
     fn ended(&self) -> bool {
-        !matches!(self.state, State::Greeting | State::Loaded)
+        !matches!(
+            self.state,
+            State::Greeting | State::Unacknowledged | State::Loaded(_)
+        )
     }
 
     fn end(&mut self, state: State) {

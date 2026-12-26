@@ -3,11 +3,18 @@
 //! process is started and no real time is read.
 use super::{metadata, name};
 use crate::support::stand_in::{Memory, StandIn};
-use climon2_plugin_host::{Event, Host, Role, Started, State};
+use climon2_plugin_host::{Event, Host, Options, Report, Role, Serving, Started, State};
+use serde_json::Value;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Both roles and both ends, as a metadata file declares them.
 pub const EVERYTHING: &str = "web = true\nlink = [\"hub\", \"relay\"]";
+
+/// A plugin that has acknowledged `start` and said nothing since.
+pub const LOADED: State = State::Loaded(Report::Starting);
+
+/// The port the harness names in `start` where the test names none.
+pub const PORT: u16 = 49_152;
 
 pub struct Harness {
     pub host: Host<Memory>,
@@ -18,26 +25,64 @@ pub struct Harness {
 
 impl Harness {
     /// The host starts `plugin` as `foo` for `role`, with a metadata file
-    /// that says `file`, and sends its first message.
+    /// that says `file` and no options, and sends its first message.
     pub fn start(plugin: StandIn, role: Role, file: &str) -> Self {
+        let serving = match role {
+            Role::Web => Serving::Web { port: PORT },
+            Role::Hub => Serving::Hub,
+            Role::Relay => Serving::Relay { port: PORT },
+        };
+        Self::serving(plugin, serving, file, Options::default())
+    }
+
+    /// The same for a port and options of the test's own.
+    pub fn serving(plugin: StandIn, serving: Serving, file: &str, options: Options) -> Self {
         // No moment is special: the clock does not begin at zero.
         let now = Duration::from_millis(86_400_123);
         let plugin = Rc::new(RefCell::new(plugin));
         let started = Started {
             name: name("foo"),
-            role,
+            serving,
             metadata: metadata(file),
+            options,
         };
         let host = Host::open(Memory(plugin.clone()), started, now);
         Self { host, plugin, now }
     }
 
-    /// An exact plugin that the host has loaded for the web role.
+    /// An exact plugin that the host has loaded for the web role: it has
+    /// replied to `hello` and acknowledged `start`.
     pub fn loaded(plugin: StandIn) -> Self {
-        let mut harness = Self::start(plugin, Role::Web, EVERYTHING);
+        Self::loaded_for(plugin, Role::Web)
+    }
+
+    pub fn loaded_for(plugin: StandIn, role: Role) -> Self {
+        let mut harness = Self::start(plugin, role, EVERYTHING);
+        harness.greet();
         harness.turn();
-        assert_eq!(harness.host.state(), &State::Loaded);
+        assert_eq!(harness.host.state(), &LOADED);
         harness
+    }
+
+    /// The host takes the turn in which it reads the reply to `hello`.
+    pub fn greet(&mut self) {
+        self.turn();
+        assert_eq!(self.host.state(), &State::Unacknowledged);
+    }
+
+    /// The plugin sends a `state` notice with `params`, and the host takes
+    /// a turn.
+    pub fn states(&mut self, params: &Value) -> Vec<Event> {
+        self.plugin.borrow_mut().notify("state", params);
+        self.turn()
+    }
+
+    /// What the plugin last said of its transport.
+    pub fn report(&self) -> &Report {
+        match self.host.state() {
+            State::Loaded(report) => report,
+            other => panic!("the plugin is {other:?}"),
+        }
     }
 
     /// The host takes one turn at the clock's time.

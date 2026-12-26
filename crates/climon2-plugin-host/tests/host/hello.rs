@@ -1,7 +1,7 @@
 //! WIRE-01 (Host): the first exchange, and each way it ends with the plugin
 //! not loaded.
 use crate::support::{
-    harness::{EVERYTHING, Harness},
+    harness::{EVERYTHING, Harness, LOADED},
     stand_in::{Hello, StandIn},
 };
 use climon2_plugin_host::{HELLO_WITHIN, Role, State, Violation};
@@ -18,8 +18,8 @@ const NO_HUB: &str = "it has no link role for a hub";
 const NO_RELAY: &str = "it has no link role for a relay";
 
 /// WIRE-01: the host's first message is `hello`, with its versions, the
-/// role, the end for a link and its capabilities, and an exact reply is
-/// accepted. The bytes are written here by hand.
+/// role, the end for a link and its capabilities. An exact reply is
+/// accepted: the host goes on to `start`. The bytes are written here by hand.
 #[test]
 fn wire_01_hello_is_the_first_message_and_an_exact_reply_is_accepted() {
     for (role, said) in [
@@ -35,11 +35,12 @@ fn wire_01_hello_is_the_first_message_and_an_exact_reply_is_accepted() {
         assert_eq!(harness.heard(), std::slice::from_ref(&hello));
         assert_eq!(harness.host.state(), &State::Greeting);
         assert!(harness.turn().is_empty());
-        assert_eq!(harness.host.state(), &State::Loaded);
+        assert_eq!(harness.host.state(), &State::Unacknowledged);
         harness.pass(DAY);
-        assert_eq!(harness.host.state(), &State::Loaded);
+        assert_eq!(harness.host.state(), &LOADED);
         assert!(!harness.killed());
-        assert_eq!(harness.heard(), [hello]);
+        assert_eq!(harness.heard().len(), 2);
+        assert_eq!(harness.heard()[0], hello);
     }
 }
 
@@ -55,7 +56,7 @@ fn wire_01_a_plugin_of_one_role_or_end_is_accepted_for_it() {
         let plugin = StandIn::exact().supporting(web, link);
         let mut harness = Harness::start(plugin, role, file);
         harness.turn();
-        assert_eq!(harness.host.state(), &State::Loaded, "{file}");
+        assert_eq!(harness.host.state(), &State::Unacknowledged, "{file}");
     }
 }
 
@@ -66,7 +67,7 @@ fn wire_01_a_reply_that_offers_more_than_the_file_is_accepted() {
     let plugin = StandIn::exact().hello(Hello::With("link", json!(["hub", "relay", "moon", 4])));
     let mut harness = Harness::start(plugin, Role::Web, "web = true");
     harness.turn();
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &State::Unacknowledged);
     assert!(!harness.killed());
 }
 
@@ -238,7 +239,7 @@ fn wire_01_silence_is_given_up_on_at_ten_seconds() {
 }
 
 /// WIRE-01: a reply one millisecond short of the bound is accepted, and
-/// the host then waits for nothing.
+/// once `start` is acknowledged the host waits for nothing.
 #[test]
 fn wire_01_a_reply_just_within_ten_seconds_is_accepted() {
     let plugin = StandIn::exact().hello(Hello::Silent);
@@ -247,10 +248,11 @@ fn wire_01_a_reply_just_within_ten_seconds_is_accepted() {
     let reply = json!({"jsonrpc": "2.0", "id": 1, "result":
         {"version": 1, "name": "foo", "web": true, "link": ["hub", "relay"]}});
     harness.plugin.borrow_mut().send(&reply);
+    harness.greet();
     harness.turn();
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &LOADED);
     harness.pass(DAY);
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &LOADED);
     assert!(!harness.killed());
 }
 

@@ -1,7 +1,7 @@
 //! WIRE-02 (Host), up to the kill: which lines of a plugin's the host
 //! accepts, and that it never writes a carriage return itself.
 use crate::support::{
-    harness::{EVERYTHING, Harness},
+    harness::{EVERYTHING, Harness, LOADED},
     stand_in::{Hello, StandIn},
 };
 use climon2_plugin_host::{LONGEST_LINE, Role, State, Violation};
@@ -39,11 +39,12 @@ fn wire_02_a_line_of_65_536_bytes_is_accepted() {
     assert_eq!(LONGEST_LINE, 65_536);
     let plugin = StandIn::exact().hello(Hello::Raw(reply_of(65_536)));
     let mut harness = Harness::start(plugin, Role::Web, EVERYTHING);
+    harness.greet();
     harness.turn();
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &LOADED);
     harness.says(&notice_of(65_536));
     harness.says(&notice_of(65_536));
-    assert_eq!(harness.host.state(), &State::Loaded);
+    assert_eq!(harness.host.state(), &LOADED);
     assert!(!harness.killed());
 }
 
@@ -163,7 +164,7 @@ fn wire_02_each_bad_line_breaks_the_contract_after_hello() {
         harness.says(&[&bytes[..], request.as_bytes()].concat());
         assert_eq!(harness.host.state(), &State::Broken(violation), "{case}");
         assert!(harness.killed(), "{case}");
-        assert_eq!(harness.heard().len(), 1, "{case}");
+        assert_eq!(harness.heard().len(), 2, "{case}");
     }
 }
 
@@ -174,10 +175,10 @@ fn wire_02_each_bad_line_breaks_the_contract_after_hello() {
 fn wire_02_the_host_never_writes_a_carriage_return() {
     let mut harness = Harness::loaded(StandIn::exact().holding());
     let text = json!({"text": "one\r\ntwo\ttab\u{0}nul\u{1b}[31m", "é": "\u{85}\u{2028}"});
-    assert_eq!(harness.host.request("later", &text), Some(2));
+    assert_eq!(harness.host.request("later", &text), Some(3));
     harness.says(b"{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"la\\r\\nter\"}\n");
     let heard = harness.heard();
-    assert_eq!(heard.len(), 3);
+    assert_eq!(heard.len(), 4);
     for line in heard {
         let (last, rest) = line.as_bytes().split_last().unwrap();
         assert_eq!(*last, b'\n');
