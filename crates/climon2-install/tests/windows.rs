@@ -146,12 +146,13 @@ mod support {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
     /// A version folder's files: the agreed archive layout
     /// (docs/for-humans/windows/distribution.md, "The archive").
-    pub const VERSION_FILES: [&str; 9] = [
+    pub const VERSION_FILES: [&str; 10] = [
         "climon2-cli.exe",
         "climon2-daemon.exe",
         "climon2-client.exe",
         "climon2-monitor.exe",
         "climon2-relay.exe",
+        "climon2-web.exe",
         "climon2_client.dll",
         "conpty.dll",
         "OpenConsole.exe",

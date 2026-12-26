@@ -45,6 +45,7 @@ pub fn version_files() -> Vec<String> {
         "climon2-client.exe",
         "climon2-monitor.exe",
         "climon2-relay.exe",
+        "climon2-web.exe",
     ]
     .map(str::to_owned)
     .into_iter()

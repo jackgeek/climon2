@@ -407,6 +407,7 @@ mod tests {
                 "1.2.3/climon2-client.exe",
                 "1.2.3/climon2-monitor.exe",
                 "1.2.3/climon2-relay.exe",
+                "1.2.3/climon2-web.exe",
                 "1.2.3/climon2_client.dll",
                 "1.2.3/conpty.dll",
                 "1.2.3/OpenConsole.exe",
@@ -419,7 +420,7 @@ mod tests {
             kinds,
             [
                 program, program, None, None, None, program, program, program, program, program,
-                library, library, program, None
+                program, library, library, program, None
             ]
         );
         assert_eq!(files[1].source, Source::Installer);
