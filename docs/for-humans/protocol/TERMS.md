@@ -320,6 +320,13 @@ in a length-delimited binary buffer.
 An identifier for library-owned state whose internal representation a caller
 must not inspect. Its interface specifies validity, permitted uses, and release.
 
+## Origin
+
+The part of a web address that names where a page comes from: a scheme, a
+host name and a port, as in `https://example.com:8443`. An origin has no path,
+query or user information. A port that is the scheme's usual one, 443 for
+`https`, is left out.
+
 ## OSC
 
 Operating System Command, a terminal escape-sequence family.

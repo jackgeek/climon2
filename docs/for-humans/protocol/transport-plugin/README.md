@@ -6,8 +6,8 @@ exchange over the plugin's [standard streams](../TERMS.md#standard-streams).
 
 **Status: agreed in
 [#2370](https://github.com/jackgeek/climon2/issues/2370), partly implemented.**
-The host's code keeps the rules of this page and holds the `hello` exchange
-(#2391). No climon2 program starts a plugin yet, and no release contains any
+The host's code keeps the rules of this page, holds the `hello` exchange
+(#2391), sends `start` and reads `state` (#2392). No climon2 program starts a plugin yet, and no release contains any
 part of this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
@@ -47,8 +47,8 @@ messages of version 1 are:
 | Message | Kind | Direction | Purpose |
 |---|---|---|---|
 | [`hello`](hello.md) | Request | Host -> plugin | Agree the contract version, the role and end, and each side's capabilities. |
-| `start` | Request | Host -> plugin | Hand over the user's options and, except at the hub end, the port to make reachable. |
-| `state` | Notification | Plugin -> host | Say how the transport is doing and, except at the hub end, at which addresses. |
+| [`start`](start.md) | Request | Host -> plugin | Hand over the user's options and, except at the hub end, the port to make reachable. |
+| [`state`](state.md) | Notification | Plugin -> host | Say how the transport is doing and, except at the hub end, at which addresses. |
 | `resolve` | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
 | `release` | Notification | Host -> plugin, hub end | Say that one relay's path is no longer needed. |
 | `ready` | Notification | Plugin -> host, hub end | Say that candidates are ready, so the host may ask at once. |
@@ -164,6 +164,30 @@ An error is an answer whose `error` field is an object:
 {"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"service returned 503","data":{"code":"provider-error"}}}
 ```
 
+A `code` and `message` in a [`state`](state.md) notice are read the same way.
+
+The host has one sentence of its own for each code, and shows the plugin's
+message in quotes after it:
+
+| Code | The host's sentence |
+|---|---|
+| `unsupported-version` | `it speaks no contract version this climon2 speaks` |
+| `unsupported` | `it does not support this` |
+| `bad-options` | `its options in transport-<name>.toml were not accepted` |
+| `not-signed-in` | `sign-in was refused for this relay` |
+| `provider-missing` | `the program it drives is missing or too old` |
+| `provider-error` | `its provider reported a fault` |
+| `not-ready` | `not ready yet` |
+| `internal`, or a code the host does not know | `the plugin failed` |
+| `cancelled` | None: it is the host's own answer to a plugin. From a plugin it shows as `internal` does. |
+
+```text
+its provider reported a fault; the plugin says "service returned 503"
+```
+
+The plugin's message can hold no `"` of its own once the host has read it, so
+it never passes for climon2's words.
+
 ## How the contract grows
 
 These rules are fixed at version 1, so that a plugin written for it keeps
@@ -186,7 +210,10 @@ working:
 ## Not settled here
 
 The names of the fields inside each message are chosen with that message's
-page. [`hello`](hello.md) has its page, and no other message has one yet.
+page. [`hello`](hello.md), [`start`](start.md) and [`state`](state.md) have
+theirs. The two facts the web role adds to an `up` notice, who can read the
+traffic and who can reach the address, get their fields with the change that
+shows them ([#2412](https://github.com/jackgeek/climon2/issues/2412)).
 
 The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md) say
 what automated evidence shows the contract is met.

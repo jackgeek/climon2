@@ -1,14 +1,17 @@
 //! The host's side of transport plugins (spec #2370): what every climon2
-//! program that names, lists or runs a plugin shares. So far it finds a
-//! plugin by its name in one of two fixed places and reads its metadata
-//! file (#2388), and holds the first exchange with a started one (#2391).
-//! It starts nothing, creates nothing and prints nothing.
+//! program that names, lists or runs a plugin shares. It finds a plugin by
+//! its name in one of two fixed places and reads its metadata file (#2388),
+//! reads the options files of a home once (#2392), and talks to a started
+//! plugin: `hello` (#2391), then `start` and the plugin's `state` notices
+//! (#2392). It starts nothing, creates nothing and prints nothing.
 //!
-//! [`Places::load`] is the way to a plugin that is to be started, and
-//! [`Places::list`] what `c2 plugin list` and the transport choosers show.
-//! [`Host`] talks to a started plugin through its [`Pipes`], on the time
-//! its caller passes in. Whatever a plugin writes is untrusted: it is cut
-//! into bounded lines by [`Lines`] and checked before it is used.
+//! [`Places::load`] and then [`Snapshot::of`] are the way to a plugin that
+//! is to be started, and [`Places::list`] what `c2 plugin list` and the
+//! transport choosers show. [`Host`] talks to a started plugin through its
+//! [`Pipes`], on the time its caller passes in. Whatever a plugin writes is
+//! untrusted: it is cut into bounded lines by [`Lines`] and checked before
+//! it is used, and its addresses are kept only in the shapes of
+//! [`Address`].
 mod address;
 mod envelope;
 mod hello;

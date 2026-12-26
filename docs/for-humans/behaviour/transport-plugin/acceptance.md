@@ -454,7 +454,8 @@ run. Struck through are those that exist:
   in the tests of `climon2-plugin-host`), and supplied file facts, which it
   does not have yet;
 - the plugin stand-in: ~~its exact form in memory, with the defects of
-  WIRE-01 to WIRE-04~~ (#2391, beside the harness), and a program with one
+  WIRE-01 to WIRE-06 and WIRE-08 to WIRE-10~~ (#2391 and #2392, beside the
+  harness), and a program with one
   build per defect of the hostile catalogue and of KIT-01, which does not
   exist yet;
 - ~~the provider stand-in, its script format, and the command that records a
