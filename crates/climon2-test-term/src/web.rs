@@ -12,7 +12,8 @@
 //!   listens on. [`WebMonitor::ask`] sends one request and reads the answer
 //!   to its end.
 //! - [`WebMonitor::stop`] signals it and returns how it ended, with what it
-//!   printed. One that a test leaves running is killed when dropped.
+//!   printed. [`WebMonitor::stopped`] does so for a test that only wants it
+//!   gone. One that a test leaves running is killed when dropped.
 //! - [`WebClock`] is the web monitor's clock in a test build, which stands
 //!   still until the test moves it. [`WebMonitor::move_clock`] moves it and
 //!   returns once the web monitor has done what was due at that time.
@@ -30,25 +31,28 @@
 //! Every wait is for an effect, with the give-up limit ([`give_up`]): no
 //! helper here waits for time to pass. The harness knows the web monitor
 //! only by what it leaves on disk and on the network: its state file in the
-//! home's `web` folder, and its listeners. It runs on macOS and Linux; the
-//! Windows web monitor comes with
-//! [#1433](https://github.com/jackgeek/climon2/issues/1433).
+//! home's `web` folder, and its listeners.
+//!
+//! It runs on macOS, Linux and Windows. What each asks of its own system is
+//! in `web/linux.rs`, `web/macos.rs` and `web/windows.rs`; `web/unix.rs`
+//! holds what the first two share. A [`Signal`] is one of Unix's there, and
+//! on Windows an event of the console that the web monitor runs in, which
+//! only a test binary that declares
+//! [`console_interrupter!`](crate::console_interrupter) can send.
 use crate::{Isolation, blanket, give_up, process_command};
-use nix::{
-    sys::signal::{self, Signal},
-    unistd::Pid,
-};
 use portable_pty::CommandBuilder;
 use std::{
     fs,
-    io::{self, Read, Write},
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
+    io::{self, Read},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     process::{Child, Output, Stdio},
     sync::Mutex,
     thread::{self, JoinHandle},
 };
 
+mod asked;
+mod clock;
 mod contacts;
 mod kept;
 #[cfg(target_os = "linux")]
@@ -57,9 +61,28 @@ mod native;
 #[cfg(target_os = "macos")]
 #[path = "web/macos.rs"]
 mod native;
+#[cfg(windows)]
+#[path = "web/windows.rs"]
+mod native;
+mod printed;
+#[cfg(unix)]
+#[path = "web/unix.rs"]
+mod run;
+#[cfg(windows)]
+use native as run;
 
+pub use asked::{Answer, ask, ask_in_pieces};
+pub use clock::WebClock;
 pub use contacts::{Held, beyond};
-pub use kept::{Kept, Kind, exposed, kept};
+#[cfg(unix)]
+pub use kept::exposed;
+pub use kept::{Kept, Kind, kept};
+#[cfg(windows)]
+pub use native::interrupter;
+pub use printed::{
+    ADVICE_LINE, NOTIFICATIONS_LINE, lines, localhost_lines, start_line, start_lines,
+};
+pub use run::{INTERRUPT, STOP, Signal};
 
 /// How often a start on a free port is tried again when another program
 /// took the port between the harness finding it free and the web monitor
@@ -147,9 +170,10 @@ fn free_port() -> u16 {
 
 /// A web monitor that runs in a test home.
 pub struct WebMonitor {
-    /// The process the test started: the web monitor itself, because the
-    /// launcher and the CLI become it without starting a new process.
-    /// Locked, so that a check can ask whether it has ended while the
+    /// The process the test started. On macOS and Linux it is the web
+    /// monitor itself, because the launcher and the CLI become it without
+    /// starting a new process. On Windows it is the launcher, which waits
+    /// for the web monitor and ends with its status. Locked, so that a check can ask whether it has ended while the
     /// test only borrows the web monitor.
     child: Mutex<Child>,
     stdout: JoinHandle<Vec<u8>>,
@@ -190,18 +214,21 @@ impl WebMonitor {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        run::prepared(&mut process);
+        let home = isolation.climon2_home();
+        let state_file = state_file(&home);
+        let read = || State::parse(&fs::read_to_string(&state_file).ok()?);
+        // One that runs already, or was killed, may have left its own.
+        let before = read();
         let mut child = process
             .spawn()
             .unwrap_or_else(|error| panic!("run {argv:?}: {error}"));
         let stdout = drain(child.stdout.take().expect("piped stdout"));
         let stderr = drain(child.stderr.take().expect("piped stderr"));
-        let home = isolation.climon2_home();
-        let state_file = state_file(&home);
         let pid = child.id();
         let started = give_up::wait_for("the web monitor to serve or to end", || {
-            let serving = fs::read_to_string(&state_file).ok();
-            let serving = serving.and_then(|text| State::parse(&text));
-            if let Some(state) = serving.filter(|state| state.pid == pid) {
+            let new = read().filter(|state| before.as_ref() != Some(state));
+            if let Some(state) = new.filter(|state| run::started(pid, state.pid)) {
                 return Some(Ok(state));
             }
             let ended = child.try_wait().expect("poll the web monitor");
@@ -259,8 +286,9 @@ impl WebMonitor {
         }
     }
 
+    /// The web monitor's own process, which its state file names.
     pub fn pid(&self) -> u32 {
-        self.child.lock().expect("the web monitor's process").id()
+        self.state.pid
     }
 
     /// The port its state file names.
@@ -359,15 +387,11 @@ impl WebMonitor {
     pub fn signal(&self, signal: Signal) {
         self.check_contacts();
         self.check_kept();
-        signal::kill(self.process(), signal).expect("signal the web monitor");
+        run::send(self.pid(), signal);
     }
 
     fn process_mut(&mut self) -> &mut Child {
         self.child.get_mut().expect("the web monitor's process")
-    }
-
-    fn process(&self) -> Pid {
-        Pid::from_raw(i32::try_from(self.pid()).expect("a process ID"))
     }
 
     /// Whether the process has ended.
@@ -404,7 +428,7 @@ impl WebMonitor {
     /// The blanket check that all the web monitor keeps is its user's
     /// alone (spec #1300, "owner-only files"): each file, folder and
     /// socket of [`Self::kept`] is owned by the user the test runs as, and
-    /// the group and everyone else have no permission on it. The harness
+    /// nobody else has any permission on it. The harness
     /// makes it before each signal it sends and when it ends a web monitor
     /// that its test left running, so no scenario makes it itself.
     ///
@@ -419,8 +443,7 @@ impl WebMonitor {
 
     /// What [`Self::check_kept`] fails with, when it fails.
     fn exposed(&self) -> Option<String> {
-        let user = nix::unistd::geteuid().as_raw();
-        let exposed = exposed(&self.kept(), user);
+        let exposed = kept::exposed_to_others(&self.kept());
         let all = exposed.join("; ");
         (!exposed.is_empty())
             .then(|| format!("the web monitor keeps what is not its user's alone: {all}"))
@@ -450,6 +473,19 @@ impl WebMonitor {
         self.signal(signal);
         let clock = self.clock.take();
         self.ends(|| clock.iter().for_each(|clock| clock.move_on(MOVES_ON)))
+    }
+
+    /// Stops it as [`Self::stop`] does, for a test that only wants it gone:
+    /// what it left, once it ended with the status of [`STOP`].
+    ///
+    /// # Panics
+    ///
+    /// When it ends with another status.
+    pub fn stopped(self) -> Output {
+        let (signal, status) = STOP;
+        let stopped = self.stop(signal);
+        assert_eq!(stopped.status.code(), Some(status), "{stopped:?}");
+        stopped
     }
 
     /// Waits for it to end by itself: its status, and all it printed, after
@@ -490,6 +526,9 @@ impl Drop for WebMonitor {
         }
         // Looked at while it runs, and said once it is ended.
         let exposed = self.exposed().filter(|_| !failed);
+        if matches!(self.process_mut().try_wait(), Ok(None)) {
+            run::end(self.state.pid);
+        }
         let _ = self.process_mut().kill();
         let _ = self.process_mut().wait();
         if let Some(exposed) = exposed {
@@ -530,137 +569,6 @@ fn check_printed(home: &Path, stdout: &[u8], stderr: &[u8]) {
     }
 }
 
-/// The web monitor's clock in a test build: the file that the test hook
-/// `CLIMON2_WEB_CLOCK` names to it, which the test writes before the web
-/// monitor starts. The clock stands still from the start, and reads the
-/// milliseconds past the start that the file holds; its date moves on as
-/// far from the system's date at the start. A release archive has no hook
-/// and reads no such file.
-///
-/// The web monitor writes each time it read to the file's `.ack` sibling
-/// once the turn that read it ends, which [`WebMonitor::move_clock`] waits
-/// for.
-pub struct WebClock {
-    file: PathBuf,
-}
-
-impl WebClock {
-    /// The clock of `file`, standing at the web monitor's start.
-    pub fn stopped(file: PathBuf) -> Self {
-        let clock = Self { file };
-        clock.set(0);
-        clock
-    }
-
-    /// The clock whose file `command` names, if it names one. The variable
-    /// is known by the end of its name: a hook's whole name in a library
-    /// is taken for a shipped one, which `xtask/tests/test_hooks.rs` would
-    /// then guard no longer.
-    fn named_in(command: &CommandBuilder) -> Option<Self> {
-        let mut set = command.iter_full_env_as_str();
-        let (_, file) = set.find(|(name, _)| name.ends_with("_WEB_CLOCK"))?;
-        let file = PathBuf::from(file);
-        Some(Self { file })
-    }
-
-    /// The file, for the hook variable that names it.
-    pub fn file(&self) -> &Path {
-        &self.file
-    }
-
-    /// From now on the clock reads `millis` past the start. The file holds
-    /// that all at once: no reading finds it half written.
-    pub fn set(&self, millis: u64) {
-        let written = self.file.with_extension("new");
-        fs::write(&written, millis.to_string()).expect("write the web clock");
-        fs::rename(&written, &self.file).expect("replace the web clock");
-    }
-
-    /// The clock reads `millis` more than it did.
-    fn move_on(&self, millis: u64) {
-        let stood = fs::read_to_string(&self.file).ok();
-        let stood = stood.and_then(|text| text.trim().parse::<u64>().ok());
-        self.set(stood.unwrap_or_default().saturating_add(millis));
-    }
-
-    /// The last time a turn of the web monitor read and ended at, if any.
-    fn acknowledged(&self) -> Option<String> {
-        let mut acknowledged = self.file.clone().into_os_string();
-        acknowledged.push(".ack");
-        fs::read_to_string(acknowledged).ok()
-    }
-}
-
-/// What a web monitor printed: each line without its local date and time,
-/// which every line starts with, as `2026-12-22 14:03:05 `.
-///
-/// # Panics
-///
-/// When a line does not start with a date and time.
-pub fn lines(printed: &[u8]) -> Vec<String> {
-    let text = String::from_utf8(printed.to_vec()).expect("UTF-8 on stdout");
-    let undated = |line: &str| {
-        let (stamp, rest) = line.split_at_checked(20).unwrap_or((line, ""));
-        let shape: String = stamp
-            .chars()
-            .map(|c| if c.is_ascii_digit() { '0' } else { c })
-            .collect();
-        assert_eq!(shape, "0000-00-00 00:00:00 ", "{text}");
-        rest.to_owned()
-    };
-    text.lines().map(undated).collect()
-}
-
-/// The line a web monitor on `port` prints once it listens, without its
-/// date and time (see [`lines`]).
-pub fn start_line(port: u16) -> String {
-    let addresses: Vec<_> = loopback_addresses(port)
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    format!(
-        "c2 web: listening on {}. Press Ctrl+C to stop.",
-        addresses.join(" and ")
-    )
-}
-
-/// The advice every start ends with (resolution #1014, item 31), as a line
-/// without its date and time.
-pub const ADVICE_LINE: &str = "c2 web: Stop the transport when you stop the web monitor, and \
-    take particular care on a machine other people can log in to.";
-
-/// The lines a web monitor on `port` prints of `localhost` when it starts,
-/// without their dates and times: the address, and what the web monitor
-/// cannot tell of it.
-pub fn localhost_lines(port: u16) -> [String; 2] {
-    [
-        format!("c2 web:   http://localhost:{port}"),
-        "c2 web:       The web monitor cannot tell what forwards to this port: whatever does \
-         is served as localhost, and only a paired browser gets in."
-            .to_owned(),
-    ]
-}
-
-/// What a web monitor prints of notifications when it starts in a home
-/// where no browser has them on and the setting lists no host, without
-/// its date and time (see [`lines`]).
-pub const NOTIFICATIONS_LINE: &str = "c2 web: notifications: browsers that have them on: 0. They \
-    go only to the push services of Apple, Google, Microsoft and Mozilla.";
-
-/// Everything a web monitor on `port` with no public address prints once
-/// it listens, without the dates and times: [`start_line`], the lines of
-/// `localhost`, the advice and [`NOTIFICATIONS_LINE`].
-pub fn start_lines(port: u16) -> Vec<String> {
-    let [address, forwarded] = localhost_lines(port);
-    vec![
-        start_line(port),
-        address,
-        forwarded,
-        ADVICE_LINE.to_owned(),
-        NOTIFICATIONS_LINE.to_owned(),
-    ]
-}
-
 /// Every TCP address the process `pid` listens on, as the operating system
 /// lists them, in order.
 ///
@@ -671,86 +579,6 @@ pub fn listeners(pid: u32) -> Vec<SocketAddr> {
     let mut listeners = native::listeners(pid);
     listeners.sort();
     listeners
-}
-
-/// Connects to `address`, sends `request` and reads the answer until the
-/// other side ends the connection. A connection it reset sent no more.
-///
-/// # Panics
-///
-/// When nothing listens at `address`, or the answer does not end within
-/// the give-up limit.
-pub fn ask(address: SocketAddr, request: &[u8]) -> Vec<u8> {
-    ask_in_pieces(address, request, request.len().max(1))
-}
-
-/// As [`ask`], with `request` written `piece` bytes at a time, each piece
-/// sent on its own, as a slow client's arrives. Nothing waits between
-/// the pieces.
-///
-/// # Panics
-///
-/// As [`ask`].
-pub fn ask_in_pieces(address: SocketAddr, request: &[u8], piece: usize) -> Vec<u8> {
-    let mut stream =
-        TcpStream::connect(address).unwrap_or_else(|error| panic!("connect to {address}: {error}"));
-    give_up::limit_tcp_reads(&stream);
-    stream
-        .set_nodelay(true)
-        .unwrap_or_else(|error| panic!("send pieces to {address} at once: {error}"));
-    // The other side may end the connection before it has read everything.
-    let _ = request
-        .chunks(piece)
-        .try_for_each(|piece| stream.write_all(piece));
-    let mut answer = Vec::new();
-    match stream.read_to_end(&mut answer) {
-        Err(error) if error.kind() != io::ErrorKind::ConnectionReset => {
-            panic!("read the answer of {address}: {error}")
-        }
-        _ => answer,
-    }
-}
-
-/// An HTTP answer, taken apart.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Answer {
-    /// The first line, such as `HTTP/1.1 404 Not Found`.
-    pub status: String,
-    /// Each header's name and value, in order, as sent.
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-impl Answer {
-    /// The answer `bytes` hold: a first line and headers, each ended by
-    /// CR LF, a blank line and the body. `None` for anything else.
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
-        let end = bytes.windows(4).position(|window| window == b"\r\n\r\n")?;
-        let top = std::str::from_utf8(&bytes[..end]).ok()?;
-        let mut lines = top.split("\r\n");
-        let status = lines.next()?.to_owned();
-        let headers = lines
-            .map(|line| {
-                let (name, value) = line.split_once(": ")?;
-                Some((name.to_owned(), value.to_owned()))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Self {
-            status,
-            headers,
-            body: bytes[end + 4..].to_vec(),
-        })
-    }
-
-    /// The value of the one header named `name`, whatever its case.
-    pub fn header(&self, name: &str) -> Option<&str> {
-        let mut named = self
-            .headers
-            .iter()
-            .filter(|(header, _)| header.eq_ignore_ascii_case(name));
-        let (_, value) = named.next()?;
-        named.next().is_none().then_some(value.as_str())
-    }
 }
 
 fn drain(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
@@ -765,6 +593,7 @@ fn drain(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpStream;
 
     #[test]
     fn a_state_is_exactly_its_six_members() {
@@ -796,31 +625,6 @@ mod tests {
         ] {
             assert_eq!(State::parse(wrong), None, "{wrong}");
         }
-    }
-
-    /// A web clock's file holds the milliseconds it was last set to, all
-    /// at once, and its acknowledgement is what the web monitor last wrote
-    /// beside it.
-    #[test]
-    fn a_web_clocks_file_holds_the_time_it_was_set_to() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("clock");
-        let clock = WebClock::stopped(file.clone());
-        assert_eq!(clock.file(), file);
-        assert_eq!(fs::read_to_string(&file).unwrap(), "0");
-        clock.set(86_400_000);
-        assert_eq!(fs::read_to_string(&file).unwrap(), "86400000");
-        let mut command = CommandBuilder::new("web");
-        assert!(WebClock::named_in(&command).is_none());
-        command.env("A_WEB_CLOCK", &file);
-        WebClock::named_in(&command).unwrap().move_on(1000);
-        assert_eq!(fs::read_to_string(&file).unwrap(), "86401000");
-        clock.set(86_400_000);
-        let left: Vec<_> = fs::read_dir(folder.path()).unwrap().collect();
-        assert_eq!(left.len(), 1, "{left:?}");
-        assert_eq!(clock.acknowledged(), None);
-        fs::write(folder.path().join("clock.ack"), "86400000").unwrap();
-        assert_eq!(clock.acknowledged().as_deref(), Some("86400000"));
     }
 
     #[test]
@@ -909,43 +713,5 @@ mod tests {
         assert_eq!(beyond(&[every]), Some(said));
         // One that has ended holds nothing, whatever the system lists.
         assert_eq!(reaches_beyond(std::process::id(), || true), None);
-    }
-
-    #[test]
-    fn an_answer_is_read_until_its_connection_ends() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0; 5];
-            stream.read_exact(&mut request).unwrap();
-            stream.write_all(b"answer to ").unwrap();
-            stream.write_all(&request).unwrap();
-        });
-        assert_eq!(ask(address, b"hello"), b"answer to hello");
-        server.join().unwrap();
-    }
-
-    #[test]
-    fn an_answer_is_taken_apart_at_its_blank_line() {
-        let answer = Answer::parse(
-            b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nX-Twice: 1\r\nx-twice: 2\r\n\r\nNot found\n",
-        )
-        .unwrap();
-        assert_eq!(answer.status, "HTTP/1.1 404 Not Found");
-        assert_eq!(answer.headers.len(), 3);
-        assert_eq!(answer.header("content-type"), Some("text/plain"));
-        assert_eq!(answer.header("Server"), None);
-        assert_eq!(answer.header("X-Twice"), None);
-        assert_eq!(answer.body, b"Not found\n");
-        let bare = Answer::parse(b"HTTP/1.1 204 No Content\r\n\r\n").unwrap();
-        assert_eq!((bare.headers.len(), bare.body.len()), (0, 0));
-        for wrong in [
-            &b""[..],
-            b"HTTP/1.1 200 OK\r\n",
-            b"HTTP/1.1 200 OK\r\nno colon\r\n\r\n",
-        ] {
-            assert_eq!(Answer::parse(wrong), None, "{}", wrong.escape_ascii());
-        }
     }
 }

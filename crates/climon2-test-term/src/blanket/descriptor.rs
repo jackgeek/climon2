@@ -43,7 +43,7 @@ const OWNER_AND_DACL: u32 = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATI
 
 /// What a checked path is, which decides its ACE's inheritance.
 #[derive(Clone, Copy)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     /// `links/`: its ACE is inherited by what is created in it.
     Folder,
     /// A file in `links/`: its ACE has no inheritance flags.
@@ -73,7 +73,7 @@ pub(super) fn assert_private(path: &Path, kind: Kind) {
 }
 
 /// The owner and DACL `path` itself holds, in SDDL.
-fn found(path: &Path) -> io::Result<String> {
+pub(crate) fn found(path: &Path) -> io::Result<String> {
     let file = OpenOptions::new()
         .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
@@ -82,7 +82,7 @@ fn found(path: &Path) -> io::Result<String> {
 }
 
 /// The private descriptor for `kind`, in SDDL as the conversion writes it.
-fn private(kind: Kind) -> io::Result<String> {
+pub(crate) fn private(kind: Kind) -> io::Result<String> {
     sddl(&descriptor(&private_sddl(kind)?)?)
 }
 
@@ -210,7 +210,7 @@ fn check(result: windows_sys::core::BOOL) -> io::Result<()> {
 /// creates it: a folder, or a file holding `contents`; for the tests of the
 /// check.
 #[cfg(test)]
-pub(super) fn create_private(path: &Path, kind: Kind, contents: &[u8]) {
+pub(crate) fn create_private(path: &Path, kind: Kind, contents: &[u8]) {
     use std::io::Write;
     use windows_sys::Win32::{
         Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE},

@@ -2,10 +2,7 @@
 //! product, a home of its own, and the `pwsh` shell profile they drive it
 //! from.
 //!
-//! The product comes from the release zip named by `CLIMON2_E2E_ARCHIVE`,
-//! as the Windows Test job builds it, or else from this build's binaries in
-//! the same layout. It writes the `current` file the launcher reads itself;
-//! installing with `install.ps1` is the Windows Archive job's (#329).
+//! The product is the harness's [`Package`].
 /// The large sessions drawer as a host shows it (#858).
 pub mod drawer;
 /// The files a test hands to a session program (#2156).
@@ -27,7 +24,8 @@ pub mod still;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;
-use climon2_test_term::{ConPty, Terminal, end_process, give_up, local_app_data};
+pub use climon2_test_term::Package;
+use climon2_test_term::{Terminal, end_process, give_up, local_app_data};
 use portable_pty::CommandBuilder;
 use std::{
     cell::RefCell,
@@ -44,108 +42,6 @@ use std::{
 /// must not fail for that.
 pub const TIMEOUT: Duration = Duration::from_secs(300);
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// The installed product: `c2.exe`, `current` and the version folder, from
-/// the release zip or from this build.
-pub struct Package {
-    _root: tempfile::TempDir,
-    pub folder: PathBuf,
-}
-
-impl Package {
-    pub fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let folder = match env::var_os("CLIMON2_E2E_ARCHIVE") {
-            Some(archive) => extracted(Path::new(&archive), root.path()),
-            None => built(root.path()),
-        };
-        assert!(folder.join(VERSION).join("climon2-cli.exe").is_file());
-        fs::write(folder.join("current"), format!("{VERSION}\n")).unwrap();
-        Self {
-            _root: root,
-            folder,
-        }
-    }
-
-    pub fn launcher(&self) -> PathBuf {
-        self.folder.join("c2.exe")
-    }
-
-    /// The version folder.
-    pub fn version(&self) -> PathBuf {
-        self.folder.join(VERSION)
-    }
-}
-
-/// The zip's one folder, unpacked into `root` with Windows' own `tar`.
-fn extracted(archive: &Path, root: &Path) -> PathBuf {
-    assert!(
-        archive.is_absolute(),
-        "CLIMON2_E2E_ARCHIVE must be absolute: {}",
-        archive.display()
-    );
-    let tar = Path::new(&env::var_os("SystemRoot").unwrap()).join(r"System32\tar.exe");
-    let status = Command::new(tar)
-        .arg("-xf")
-        .arg(archive)
-        .arg("-C")
-        .arg(root)
-        .status()
-        .unwrap();
-    assert!(status.success(), "cannot unpack {}", archive.display());
-    let folder = root.join(format!("climon2-{VERSION}-windows-x86_64-msvc"));
-    assert!(
-        folder.is_dir(),
-        "{} holds no {}",
-        archive.display(),
-        folder.display()
-    );
-    folder
-}
-
-/// The release layout from this build's binaries and the pinned ConPTY.
-fn built(root: &Path) -> PathBuf {
-    let cli = PathBuf::from(env!("CARGO_BIN_EXE_climon2-cli"));
-    let version = root.join(VERSION);
-    fs::create_dir_all(&version).unwrap();
-    let launcher = cli.with_file_name("c2.exe");
-    let conpty = ConPty::pinned().unwrap().folder();
-    // `cargo test` leaves the client library in deps.
-    let shipped = [
-        cli.clone(),
-        cli.with_file_name("climon2-daemon.exe"),
-        cli.with_file_name("climon2-client.exe"),
-        cli.with_file_name("climon2-monitor.exe"),
-        cli.with_file_name("climon2-relay.exe"),
-        cli.with_file_name("deps").join("climon2_client.dll"),
-        conpty.join("conpty.dll"),
-        conpty.join("OpenConsole.exe"),
-    ];
-    for file in [&launcher].into_iter().chain(&shipped) {
-        assert!(
-            file.is_file(),
-            "missing {}; build the launcher, daemon, client and monitor first \
-             (cargo test -p climon2-launcher -p climon2-daemon -p climon2-client \
-             -p climon2-monitor-tui)",
-            file.display()
-        );
-    }
-    place(&launcher, &root.join("c2.exe"));
-    for file in shipped {
-        place(&file, &version.join(file.file_name().unwrap()));
-    }
-    root.to_owned()
-}
-
-/// Puts a built file into a test install as a hard link, so Windows Defender
-/// scans it once, not on each install's first launch, which under the coverage
-/// build pushed daemon start-up past its five-second deadline. A copy where a
-/// link cannot be made, such as across volumes.
-fn place(from: &Path, to: &Path) {
-    if fs::hard_link(from, to).is_err() {
-        fs::copy(from, to).unwrap();
-    }
-}
 
 /// A climon2 home of its own, and a runtime root short enough for a socket
 /// path. Dropping it ends every daemon its sessions name, so a failed test

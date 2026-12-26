@@ -38,8 +38,6 @@ climon2-vt = { path = "../climon2-vt" }
 flate2 = "1.1.11"
 # Only to read the times the relay stamps on its log (#1158).
 time = { workspace = true, features = ["parsing"] }
-libc = "0.2.191"
-nix = { version = "0.31", features = ["fs", "signal", "process", "user"] }
 portable-pty = { version = "0.9.0", default-features = false }
 serde_json.workspace = true
 # Only to work out key fingerprints independently of the link code (#501).
@@ -49,3 +47,17 @@ toml = "1.2.3"
 # The transport stand-in: a local HTTPS front that gives the web monitor a
 # public address (#1351).
 climon2-transport-stand-in = { path = "../climon2-transport-stand-in" }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+nix = { version = "0.31", features = ["fs", "signal", "process", "user"] }
+
+# The Web layer alone runs on Windows (#1433). Its Windows scenarios bind the
+# web monitor's addresses with each socket option, and as a second account.
+[target.'cfg(windows)'.dev-dependencies]
+socket2 = "0.6.5"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+] }

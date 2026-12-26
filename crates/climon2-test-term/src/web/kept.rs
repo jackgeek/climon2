@@ -16,12 +16,20 @@
 //! it: the user may write that file by hand, and WREV-07 shows how the web
 //! monitor writes it.
 //!
+//! On macOS and Linux it reads each one's owner and permissions. On Windows
+//! it reads each one's descriptor, which has to be the private one
+//! (ADR 0013), but not the command socket's: that has what its folder gives
+//! it, and the folder is checked.
+//!
 //! **What it does not show.** A test cannot be a second user. That another
 //! user gets nothing rests on the permissions seen here and on the
 //! operating system holding to them.
+#[cfg(windows)]
+use crate::blanket::descriptor;
+#[cfg(unix)]
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::{
     fs, io,
-    os::unix::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
 };
 
@@ -41,9 +49,45 @@ pub struct Kept {
     pub path: PathBuf,
     pub kind: Kind,
     /// Its permission bits, the set-ID and sticky bits among them.
+    #[cfg(unix)]
     pub mode: u32,
     /// The user that owns it.
+    #[cfg(unix)]
     pub owner: u32,
+    /// Its owner and access list, as SDDL has them.
+    #[cfg(windows)]
+    pub descriptor: String,
+}
+
+/// What `metadata` says one name is.
+#[cfg(unix)]
+fn kind_of(metadata: &fs::Metadata) -> Kind {
+    let kind = metadata.file_type();
+    if kind.is_file() {
+        Kind::File
+    } else if kind.is_dir() {
+        Kind::Folder
+    } else if kind.is_socket() {
+        Kind::Socket
+    } else {
+        Kind::Other
+    }
+}
+
+/// What `metadata` says one name is. Windows has a socket as a file with a
+/// reparse point, which is no link.
+#[cfg(windows)]
+fn kind_of(metadata: &fs::Metadata) -> Kind {
+    use std::os::windows::fs::MetadataExt as _;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    let reparse = metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    let kind = metadata.file_type();
+    match (reparse, kind.is_dir(), kind.is_file()) {
+        (false, true, _) => Kind::Folder,
+        (false, _, true) => Kind::File,
+        (true, false, true) => Kind::Socket,
+        _ => Kind::Other,
+    }
 }
 
 impl Kept {
@@ -56,27 +100,52 @@ impl Kept {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
             Err(error) => panic!("look at {}: {error}", path.display()),
         };
-        let kind = metadata.file_type();
-        let kind = if kind.is_file() {
-            Kind::File
-        } else if kind.is_dir() {
-            Kind::Folder
-        } else if kind.is_socket() {
-            Kind::Socket
-        } else {
-            Kind::Other
+        #[cfg(windows)]
+        let descriptor = match descriptor::found(path) {
+            Ok(descriptor) => descriptor,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => panic!("read the descriptor of {}: {error}", path.display()),
         };
         Some(Self {
             path: path.to_owned(),
-            kind,
+            kind: kind_of(&metadata),
+            #[cfg(unix)]
             mode: metadata.mode() & 0o7777,
+            #[cfg(unix)]
             owner: metadata.uid(),
+            #[cfg(windows)]
+            descriptor,
+        })
+    }
+
+    /// Why this is not the test's user's alone, in words. None when it is:
+    /// a file or a folder with the private descriptor, or a socket, whose
+    /// folder keeps everybody else out.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn exposed(&self) -> Option<String> {
+        let place = self.path.display();
+        let kind = match self.kind {
+            Kind::File => descriptor::Kind::File,
+            Kind::Folder => descriptor::Kind::Folder,
+            Kind::Socket => return None,
+            Kind::Other => {
+                return Some(format!(
+                    "{place} is not a file, a folder or a socket of its own"
+                ));
+            }
+        };
+        let private = descriptor::private(kind).expect("the private descriptor");
+        (self.descriptor != private).then(|| {
+            let found = &self.descriptor;
+            format!("{place} has the descriptor {found}, and the private one is {private}")
         })
     }
 
     /// Why this is not `user`'s alone, in words. None when it is: a file,
     /// a folder or a socket that `user` owns, on which the group and
     /// everyone else have no permission.
+    #[cfg(unix)]
     #[must_use]
     pub fn exposed_to_others_than(&self, user: u32) -> Option<String> {
         let place = self.path.display();
@@ -153,7 +222,16 @@ pub fn kept(home: &Path, socket: &Path) -> Vec<Kept> {
     .concat()
 }
 
+/// Why each of `kept` that is not the test's user's alone is not.
+pub(super) fn exposed_to_others(kept: &[Kept]) -> Vec<String> {
+    #[cfg(unix)]
+    return exposed(kept, nix::unistd::geteuid().as_raw());
+    #[cfg(windows)]
+    kept.iter().filter_map(Kept::exposed).collect()
+}
+
 /// Why each of `kept` that is not `user`'s alone is not.
+#[cfg(unix)]
 #[must_use]
 pub fn exposed(kept: &[Kept], user: u32) -> Vec<String> {
     kept.iter()
@@ -161,7 +239,7 @@ pub fn exposed(kept: &[Kept], user: u32) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::{
@@ -305,5 +383,74 @@ mod tests {
             link.display()
         );
         assert_eq!(exposed(&kept(&home, &socket), user()), [said]);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::blanket::descriptor::{Kind as Made, create_private};
+
+    /// The list is found by listing, and what lacks the private descriptor
+    /// is said with its name: here a file and a folder made by hand, which
+    /// have what their folder gives them.
+    #[test]
+    fn what_is_kept_without_the_private_descriptor_is_said() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("home");
+        let runtime = folder.path().join("runtime");
+        fs::create_dir(&home).unwrap();
+        for made in [&home.join("web"), &home.join("logs"), &runtime] {
+            create_private(made, Made::Folder, b"");
+        }
+        create_private(&home.join("web/state.json"), Made::File, b"{}");
+        create_private(&home.join("logs/web-1-7.log"), Made::File, b"");
+        fs::write(home.join("logs/cli-1-8.log"), "").unwrap();
+        let socket = runtime.join("web.sock");
+        let found = kept(&home, &socket);
+        let names: Vec<_> = found
+            .iter()
+            .map(|kept| kept.path.strip_prefix(folder.path()).unwrap().to_owned())
+            .collect();
+        let expected = [
+            "home/web",
+            "home/web/state.json",
+            "runtime",
+            "home/logs",
+            "home/logs/web-1-7.log",
+        ];
+        assert_eq!(names, expected.map(PathBuf::from));
+        assert_eq!(exposed_to_others(&found), [""; 0]);
+
+        for made in ["home/web/later.json", "runtime/later"] {
+            let path = folder.path().join(made);
+            if path.extension().is_some() {
+                fs::write(&path, "").unwrap();
+            } else {
+                fs::create_dir(&path).unwrap();
+            }
+            let said = exposed_to_others(&kept(&home, &socket));
+            let named = format!("{} has the descriptor ", path.display());
+            assert!(said.len() == 1 && said[0].starts_with(&named), "{said:?}");
+            if path.is_dir() {
+                fs::remove_dir(&path).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+
+    /// A socket is told from a file, and its folder is what is judged.
+    #[test]
+    fn a_socket_is_judged_by_its_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = folder.path().join("r");
+        create_private(&runtime, Made::Folder, b"");
+        let socket = runtime.join("web.sock");
+        let _listener = climon2_platform::runtime::bind(&socket).unwrap();
+        let found = kept(folder.path(), &socket);
+        let kinds: Vec<Kind> = found.iter().map(|kept| kept.kind).collect();
+        assert_eq!(kinds, [Kind::Folder, Kind::Socket]);
+        assert_eq!(exposed_to_others(&found), [""; 0]);
     }
 }
