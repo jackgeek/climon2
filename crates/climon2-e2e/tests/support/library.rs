@@ -4,6 +4,7 @@
 
 use super::{CLIENT_CLOCK, LIBRARY, Package, hooked, run_installer_with};
 use climon2_core::layout::ExecutableHome;
+use climon2_embed::load::{self, Load};
 use climon2_fixtures::second_release;
 use climon2_test_term::{
     bin_path, copy_executable, hook_clock::StillClock, output, output_of_run, process_command,
@@ -142,6 +143,24 @@ pub fn alone(test: &str) -> bool {
     assert!(ended.status.success(), "{test}:\n{said}\n{failed}");
     assert!(said.contains("1 passed"), "{test} did not run:\n{said}");
     false
+}
+
+/// The loader of the client libraries in `executables`, for a test that
+/// loads them into this process, which [holds their clock](holds_client_clock).
+/// Every test here gets its loader from this file
+/// (`xtask/tests/conventions.rs`).
+pub fn loader(executables: ExecutableHome) -> Load {
+    assert!(
+        holds_client_clock(),
+        "a client library loaded here would run on real time: run the test `alone`"
+    );
+    load::loader(executables)
+}
+
+/// The loader of a monitor that connects to no session of its own machine,
+/// so loads no client library: a relay's sessions come over its link.
+pub fn no_library() -> Load {
+    Box::new(|version| panic!("the client library of {version} is loaded after all"))
 }
 
 /// One host scenario over the installed library, with `fault` selecting the

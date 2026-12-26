@@ -29,7 +29,7 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Choice, Clock, Consumer, Drive, Event, Inputs, Monitor, Presence, SessionAt,
-    SessionState, System, Verdict, load,
+    SessionState, System, Verdict,
     toast::{Timings, Toast},
     view::Screen,
 };
@@ -46,7 +46,7 @@ use std::{
 };
 use support::{
     Package,
-    library::{alone, archive, holds_client_clock},
+    library::{self, alone, archive},
     pair::{RelayHome, hub_monitor_in, pair, rename},
     remote::{
         enter, finish, kept, kept_hooked, local_monitor, ordinary_running, past_restoration,
@@ -210,13 +210,12 @@ struct Stepped {
 
 impl Stepped {
     fn controlling(package: &Package) -> Self {
-        assert!(holds_client_clock(), "the client library runs on real time");
         let clock = Arc::new(Still(Mutex::new(System.now()), System.wall()));
         let root = package.isolation.climon2_home();
         let executables = ExecutableHome::new(&package.executable_home()).unwrap();
         let monitor = Monitor::start(Inputs {
             home: HomeLayout::at(&root).unwrap(),
-            load: load::loader(executables),
+            load: library::loader(executables),
             config: MonitorConfig::parse(CONFIG.as_bytes()).unwrap(),
             own: None,
             filter: "info".to_owned(),
