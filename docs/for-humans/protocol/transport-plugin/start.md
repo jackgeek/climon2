@@ -102,9 +102,9 @@ A plugin that does not accept its options answers with the error
 After an acknowledgement the plugin is loaded. The host shows its state as
 `Starting` until a `state` says otherwise, and sets no deadline.
 
-Otherwise the host kills the plugin and shows it as `Not loaded`, with a
-warning and one sentence of its own. It does not try again until the plugin
-is next wanted.
+Otherwise the host [stops](stop.md) the plugin and shows it as `Not loaded`,
+with a warning and one sentence of its own. It does not try again until the
+plugin is next wanted.
 
 | The answer | The host's sentence |
 |---|---|

@@ -38,7 +38,7 @@ and daemon wire pages assign exact agreed schemas, separately from implementatio
 | [monitor-link/](monitor-link/README.md) | The agreed link revision 1 between a hub monitor and a relay, implemented as far as pairing, the handshake, Hello, Close and units in a crate no release ships. |
 | [web-view/](web-view/README.md) | The agreed, unimplemented HTTP paths and messages between a web monitor and a browser. |
 | [web-control/](web-control/README.md) | The agreed, unimplemented private socket between the `c2 web` commands and a running web monitor. |
-| [transport-plugin/](transport-plugin/README.md) | The agreed contract, version 1, between climon2 and a transport plugin. The host's code holds `hello` and `start` and reads `state`; no climon2 program starts a plugin yet. |
+| [transport-plugin/](transport-plugin/README.md) | The agreed contract, version 1, between climon2 and a transport plugin. The host's code holds `hello` and `start`, reads `state`, and stops and restarts a plugin; no climon2 program starts a plugin yet. |
 
 ## Status and scope
 

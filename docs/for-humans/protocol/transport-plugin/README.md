@@ -7,8 +7,10 @@ exchange over the plugin's [standard streams](../TERMS.md#standard-streams).
 **Status: agreed in
 [#2370](https://github.com/jackgeek/climon2/issues/2370), partly implemented.**
 The host's code keeps the rules of this page, holds the `hello` exchange
-(#2391), sends `start` and reads `state` (#2392). No climon2 program starts a plugin yet, and no release contains any
-part of this. Until a release does, version 1 may still change.
+(#2391), sends `start` and reads `state` (#2392), and stops, kills and
+restarts a plugin (#2393). No climon2 program starts a plugin yet, and no
+release contains any part of this. Until a release does, version 1 may still
+change.
 
 **Audience:** Integrators and Contributors.
 
@@ -55,7 +57,7 @@ messages of version 1 are:
 | `show` | Request | Plugin -> host | Show the user a message, such as a sign-in address. |
 | `ask` | Request | Plugin -> host | Ask the user for one line of text. |
 | `prompt-done` | Notification | Plugin -> host | Withdraw the open `show` or `ask`. |
-| `stop` | Notification | Host -> plugin | Take everything down and exit. |
+| [`stop`](stop.md) | Notification | Host -> plugin | Take everything down and exit. |
 
 No capability has been added since version 1 was agreed.
 
@@ -75,8 +77,9 @@ records the trust rules and why a plugin is a separate program.
 ## Messages on the wire
 
 - The plugin reads messages from stdin and writes them to stdout. stdout
-  carries nothing else. stderr is for diagnostics, which the host keeps in its
-  log and never shows as they are.
+  carries nothing else: a stray line of text there is a protocol violation.
+  stderr is for diagnostics, which the host keeps in its log and never shows
+  as they are ([Standard error](#standard-error)).
 - Messages are [JSON lines](../TERMS.md#json-lines): one object in
   [UTF-8](../TERMS.md#unicode-and-utf-8) on one line, ended by a single line
   feed ([byte](../TERMS.md#byte) `0a`).
@@ -136,12 +139,64 @@ answer with an error is shown under [Errors](#errors).
    with no deadline.
 4. `state` says how the transport is doing from then on. Each one replaces the
    last.
-5. The host sends `stop` and closes stdin. After `stop` it reads nothing more.
-   It waits 5 seconds for the plugin to exit, then kills it and everything it
-   started.
+5. The host sends [`stop`](stop.md) and closes stdin. After `stop` it reads
+   nothing more. It waits 5 seconds for the plugin to exit, then kills it and
+   everything it started.
 
 Stdin closing alone also means stop. The host may kill a plugin at any time
 without warning, and a plugin must tolerate that.
+
+## A crash and the restart
+
+A plugin has had a **good start** once it has acknowledged `start`. What
+happens when its process ends without a `stop` depends on whether it had one.
+
+- **A protocol violation** makes the host kill the plugin at once, with every
+  process it started. It gets no `stop` and no time. The host then treats it
+  as a plugin that crashed.
+- **A crash** is a plugin that closes its stdout, as a process that exits
+  does. The host kills whatever the plugin started and left behind.
+- **After a good start** the host starts the plugin again. Meanwhile it shows
+  the state `Restarting`, with `it exited unexpectedly` or
+  `it broke the contract`, until the new process has acknowledged `start`.
+  The new process is a fresh one: it gets `hello` and `start` again, with the
+  same options, and nothing the old process said is kept.
+- **Before a good start** the plugin is `Not loaded`, with the same sentence,
+  and is not started again until it is next wanted. This holds at a first
+  start and at a restart alike.
+
+The host waits before each restart. The delay is 1 second after the first
+crash and doubles with each crash that follows, up to 60 seconds: 1, 2, 4, 8,
+16, 32, 60, 60. It is counted from the moment the host sees the crash. Once a
+plugin has stayed up for 60 seconds after a good start, the delay after its
+next crash is 1 second again.
+
+Before every restart the host makes the same checks as before a first start:
+the plugin's files, its metadata file and its options. A plugin that fails
+one, and a restarted plugin that the host refuses at `hello` or `start`, is
+`Not loaded`, and the restarts end there.
+
+An established [monitor link](../../../../GLOSSARY.md#monitor-links) or web
+monitor session is not cut by any of this. A plugin's crash costs only what
+the plugin itself contributed.
+
+## Standard error
+
+A plugin writes diagnostics to stderr as lines of text. The host reads them
+from the first message until it kills the plugin, and keeps them only for its
+own log:
+
+- every [control character](../TERMS.md#c1-and-del) is removed, so a line
+  cannot move a cursor or change a colour where the log is read;
+- a line feed ends a line, and an empty line is not kept;
+- the first 500 bytes of a line are kept, and bytes that are not UTF-8 read
+  as U+FFFD;
+- at most 65,536 bytes of lines are kept from one plugin process. What it
+  writes after them is dropped.
+
+No surface shows a plugin's stderr: not a state line, a notice or a prompt.
+Text for the user goes in an error's `message`, and nothing a user must act
+on belongs on stderr. A plugin must not write a secret there.
 
 ## Errors
 
@@ -210,8 +265,8 @@ working:
 ## Not settled here
 
 The names of the fields inside each message are chosen with that message's
-page. [`hello`](hello.md), [`start`](start.md) and [`state`](state.md) have
-theirs. The two facts the web role adds to an `up` notice, who can read the
+page. [`hello`](hello.md), [`start`](start.md), [`state`](state.md) and
+[`stop`](stop.md) have theirs. The two facts the web role adds to an `up` notice, who can read the
 traffic and who can reach the address, get their fields with the change that
 shows them ([#2412](https://github.com/jackgeek/climon2/issues/2412)).
 

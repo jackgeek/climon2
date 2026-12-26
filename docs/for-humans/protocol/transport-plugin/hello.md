@@ -61,9 +61,10 @@ A plugin that knows none of the versions answers with the error
 
 ## What the host does with the reply
 
-The host goes on to `start` only after a reply it accepts. Otherwise it kills
-the plugin and shows it as `Not loaded`, with a warning and one sentence of its
-own. It does not try again until the plugin is next wanted.
+The host goes on to `start` only after a reply it accepts. Otherwise it
+[stops](stop.md) the plugin and shows it as `Not loaded`, with a warning and
+one sentence of its own. It does not try again until the plugin is next
+wanted.
 
 | The reply | The host's sentence |
 |---|---|
