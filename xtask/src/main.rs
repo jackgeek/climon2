@@ -428,6 +428,8 @@ const WINDOWS_TESTS: &[&[&str]] = &[
         "climon2-monitor-tui",
         "-p",
         "climon2-relay",
+        "-p",
+        "climon2-web",
         "--no-run",
     ],
     &["build", "--locked", "-p", "climon2-second-release"],

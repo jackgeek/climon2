@@ -13,9 +13,12 @@ use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::{fs, process::Output};
 
+/// The installed launcher.
+const LAUNCHER: &str = if cfg!(windows) { "c2.exe" } else { "c2" };
+
 /// `c2 <args>` of the package's executable home, for its test home.
 pub fn c2(package: &Package, args: &[&str]) -> CommandBuilder {
-    let mut command = package.command(package.executable_home().join("c2"));
+    let mut command = package.command(package.executable_home().join(LAUNCHER));
     command.args(args);
     command
 }

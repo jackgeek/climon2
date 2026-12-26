@@ -1,4 +1,4 @@
-//! #1432: what check.yml proves of the web monitor on Windows. The page built
+//! #1432, #1433: what check.yml proves of the web monitor on Windows. The page built
 //! there is the page the Page tests test on Linux, byte for byte, and a small
 //! set of those tests runs there, in Chromium, against the packaged programs.
 use super::{job, workflow};
@@ -80,6 +80,37 @@ fn the_windows_page_job_tests_the_exact_windows_zip_in_chromium() {
     at(
         &page,
         "CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence",
+    );
+}
+
+/// #1433: the Windows Test job runs the web monitor's own tests, and then the
+/// Web layer against the exact zip, with no scenario left to a build of the
+/// workspace.
+#[test]
+fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    in_order(
+        &test,
+        &[
+            "run: cargo test --locked -p climon2-web --no-fail-fast",
+            "name: release-dist-windows-x86_64-msvc",
+            "- name: Test the packaged web monitor",
+            "cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast",
+        ],
+    );
+    let web = at(&test, "- name: Test the packaged web monitor");
+    let step = &test[web..];
+    let names = at(
+        step,
+        r#"CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")""#,
+    );
+    assert!(
+        names
+            < at(
+                step,
+                "cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast"
+            )
     );
 }
 

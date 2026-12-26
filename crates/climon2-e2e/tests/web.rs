@@ -5,20 +5,22 @@
 //! WCMD-08, the "still running" record of WLOG-01, and
 //! WLOG-06. Every expectation is written here from those rows and the
 //! specification's settings table, never taken from the code under test.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     browser::{Request, Visitor},
     web::{self, WebClock, WebMonitor},
 };
-use nix::sys::signal::Signal;
 use std::{
     fs,
     net::{SocketAddr, TcpStream},
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::Output,
 };
@@ -28,6 +30,11 @@ use support::{
     scripted,
     web::{c2, config, refusal, refused, started},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
 
 /// The one refusal of a request for a path the web monitor has nothing
 /// at: a whole plain-HTTP answer, which the browser stand-in checks, that
@@ -39,9 +46,22 @@ fn assert_refused(address: SocketAddr) {
     assert_eq!(answer.text(), "Not found\n", "{address}");
 }
 
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).unwrap().permissions().mode() & 0o7777
+/// Holds that the folder `folder` and each of `files` in it have exactly
+/// the permissions that leave them to their owner.
+#[cfg(unix)]
+fn assert_owner_only(folder: &Path, files: &[&str]) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(folder), 0o700);
+    for file in files {
+        assert_eq!(mode(&folder.join(file)), 0o600, "{file}");
+    }
 }
+
+/// On Windows the harness holds each to the private descriptor before it
+/// stops the web monitor (`WebMonitor::check_kept`).
+#[cfg(windows)]
+fn assert_owner_only(_folder: &Path, _files: &[&str]) {}
 
 /// WREQ-01 (R1-3): `c2 web` listens on TCP loopback only, IPv4 and IPv6,
 /// and speaks plain HTTP. The operating system's list of the process's
@@ -69,8 +89,7 @@ fn wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http() {
         for address in addresses {
             assert_refused(address);
         }
-        let stopped = web.stop(Signal::SIGTERM);
-        assert_eq!(stopped.status.code(), Some(143), "c2 {launched}");
+        web.stopped();
     }
     package.isolation.assert_clean();
 }
@@ -119,7 +138,7 @@ fn wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other() {
         let address = refused_at(&package, held);
         assert_eq!(address.is_ipv6(), held == 1, "{address}");
     }
-    started(&package, "").stop(Signal::SIGTERM);
+    started(&package, "").stopped();
     package.isolation.assert_clean();
 }
 
@@ -132,9 +151,7 @@ fn c2_web_keeps_owner_only_files_and_stops_on_ctrl_c() {
     let package = Package::new();
     let web = started(&package, "");
     let folder = package.isolation.climon2_home().join("web");
-    assert_eq!(mode(&folder), 0o700);
-    assert_eq!(mode(&folder.join("web.lock")), 0o600);
-    assert_eq!(mode(web.state_file()), 0o600);
+    assert_owner_only(&folder, &["web.lock", "state.json"]);
     let state = web.state().clone();
     assert_eq!(state.pid, web.pid());
     assert_eq!(state.version, env!("CARGO_PKG_VERSION"));
@@ -146,7 +163,7 @@ fn c2_web_keeps_owner_only_files_and_stops_on_ctrl_c() {
     files.sort();
     assert_eq!(files, ["state.json", "web.lock"]);
     let port = web.port();
-    let stopped = web.stop(Signal::SIGINT);
+    let stopped = web.stop(web::INTERRUPT);
     assert_eq!(stopped.status.code(), Some(130));
     assert_eq!(
         web::lines(&stopped.stdout),
@@ -197,12 +214,12 @@ fn wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first() {
     assert_ne!(second.pid(), first.pid());
     assert_eq!(first.listeners(), before.2);
     assert_refused(second.addresses()[0]);
-    assert_eq!(first.stop(Signal::SIGTERM).status.code(), Some(143));
+    first.stopped();
     assert_refused(second.addresses()[0]);
-    assert_eq!(second.stop(Signal::SIGTERM).status.code(), Some(143));
+    second.stopped();
 
     // With the first gone, the home starts another.
-    started(&package, "").stop(Signal::SIGTERM);
+    started(&package, "").stopped();
     package.isolation.assert_clean();
     elsewhere.isolation.assert_clean();
 }
@@ -216,12 +233,19 @@ const RANGES: [(&str, i64, i64); 4] = [
     ("web.limits.show_bytes", 1_048_576, 67_108_864),
 ];
 
+/// A command that does nothing and ends.
+const NOTHING: &[&str] = if cfg!(windows) {
+    &["cmd.exe", "/d", "/c", "exit"]
+} else {
+    &["true"]
+};
+
 /// `c2 exec` in a home whose `config.toml` is `config`: what it left once
 /// it started a session, or did not.
 fn exec(package: &Package, config: &str) -> Output {
     let file = package.isolation.climon2_home().join("config.toml");
     fs::write(file, config).expect("write config.toml");
-    scripted(package, "c2", &["exec", "--detached", "true"])
+    scripted(package, "c2", &[&["exec", "--detached"], NOTHING].concat())
 }
 
 /// WCMD-08 (C17, C22, C24), `c2 exec`'s part: it reads no setting of
@@ -231,6 +255,11 @@ fn exec(package: &Package, config: &str) -> Output {
 /// message.
 #[test]
 fn wcmd_08_a_mistake_in_the_web_table_stops_c2_exec_too() {
+    // A session's daemon has to leave the job that cargo runs a test in.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let ports = ("web.port", 1, 65535);
     for (path, min, max) in RANGES.into_iter().chain([ports]) {
@@ -273,8 +302,7 @@ fn assert_exec_stops(package: &Package, config: &str, message: &str) {
 
 /// `c2 web` with `rest` in its `config.toml` starts, and is stopped.
 fn assert_accepted(package: &Package, rest: &str) {
-    let stopped = started(package, rest).stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143), "{rest}");
+    started(package, rest).stopped();
 }
 
 /// `c2 web` with `config` as its `config.toml` stops with the config
@@ -326,7 +354,7 @@ fn wcmd_08_c2_web_takes_each_end_of_the_port_range() {
         match WebMonitor::start(&package.isolation, &c2(&package, &["web"])) {
             Ok(web) => {
                 assert_eq!(web.port(), end);
-                web.stop(Signal::SIGTERM);
+                web.stopped();
             }
             Err(refused) => {
                 let said = refusal(&refused);
@@ -503,7 +531,7 @@ fn wcmd_08_with_no_config_file_c2_web_uses_port_7280() {
         Ok(web) => {
             assert_eq!(web.port(), 7280);
             assert_eq!(web.listeners(), web::loopback_addresses(7280));
-            web.stop(Signal::SIGTERM);
+            web.stopped();
         }
         Err(refused) => {
             let said = refusal(&refused);
@@ -557,13 +585,14 @@ fn wlog_01_a_still_running_record_comes_at_24_hours_and_not_before() {
         assert!(record.contains(" INFO "), "{record}");
         assert!(record.ends_with(" hours=24"), "{record}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }
 
 /// Moves the web monitor's clock on by three days, a "still running" record
 /// at a time, and has a request answered after each. A release archive has
 /// no clock hook, so no `clock` to move: only the requests are made.
+#[cfg(unix)]
 fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
     for day in 1..=3 {
         if let Some(clock) = clock {
@@ -578,8 +607,8 @@ fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
 /// about the log, on stderr either. The requests that show it still serves
 /// are refused ones, so a minute's summary of the visitors may be printed
 /// too (#1364): those lines are set aside.
+#[cfg(unix)]
 fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
-    assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
     let mut lines = web::lines(&stopped.stdout);
     lines.retain(|line| !line.starts_with("c2 web: visitors refused: "));
     // What the start says of notifications comes after a log's trouble
@@ -602,6 +631,7 @@ fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
 /// is told of once on the terminal, and the web monitor keeps serving. The
 /// start record holds the settings, so a list of push hosts longer than the
 /// log's 8 MiB fills it.
+#[cfg(unix)]
 #[test]
 fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
     let package = Package::new();
@@ -628,7 +658,7 @@ fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
     fs::remove_dir_all(file.parent().unwrap()).unwrap();
     serves_on(&mut web, (!archive()).then_some(&clock));
     assert_eq!(
-        told_of_the_log(&web.stop(Signal::SIGTERM), port),
+        told_of_the_log(&web.stopped(), port),
         "c2 web: the log is full, and nothing more is written to it. The web monitor keeps \
          serving."
     );
@@ -639,6 +669,7 @@ fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
 /// on the terminal, however many records are lost, and the web monitor keeps
 /// serving. The operating system lets the process write no file past its
 /// first 512 bytes, which the log's first line and the state file fit in.
+#[cfg(unix)]
 #[test]
 fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
     let package = Package::new();
@@ -655,7 +686,7 @@ fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
     let (port, log) = (web.port(), web.log());
     assert!(log.contains(" role=web "), "{log}");
     assert_eq!(still_running(&log), Vec::<&str>::new(), "{log}");
-    let told = told_of_the_log(&web.stop(Signal::SIGTERM), port);
+    let told = told_of_the_log(&web.stopped(), port);
     assert!(
         told.starts_with("c2 web: the log cannot be written (")
             && told.ends_with("), so records may be missing. The web monitor keeps serving."),

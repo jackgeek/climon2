@@ -424,12 +424,11 @@ jobs:
       - name: Test the relay and its fixture replay
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-relay --no-fail-fast
-      # Until #1433 builds the web monitor on Windows, its executable only
-      # says that it is not available there, and holds no page, which its unit
-      # tests ask for.
-      - name: Test the web monitor's Windows refusal
+      # The web monitor's own tests (#1433); this builds the climon2-web.exe
+      # that a test install without a zip holds.
+      - name: Test the web monitor
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p climon2-web --test windows --no-fail-fast
+        run: cargo test --locked -p climon2-web --no-fail-fast
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
         if: ${{ !cancelled() }}
@@ -455,6 +454,18 @@ jobs:
           # its dependents' tests.
           cargo build --locked -p climon2-second-release
           cargo test --locked -p climon2-launcher -p climon2-cli --no-fail-fast
+      # The Web layer (#1433): `c2 web` of the zip, by the scenarios that run
+      # on macOS and Linux too, and by those of Windows alone. The package's
+      # other tests build on macOS and Linux only.
+      - name: Test the packaged web monitor
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
+          export CLIMON2_E2E_ARCHIVE
+          cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer
@@ -1057,7 +1068,7 @@ jobs:
         run: |
           cargo test --locked -p climon2-daemon --test windows --no-run
           cargo test --locked -p climon2-client --test library_windows --no-run
-          cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay --no-run
+          cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay -p climon2-web --no-run
       - *second-release
       - name: Test the suites with a branch only a test build takes
         env:
