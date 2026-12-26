@@ -155,7 +155,7 @@ test("a lost connection leaves what is stored, and another session its own colou
   mine.chooses("green");
   mine.chooses("yellow");
   mine.loses();
-  expect([mine.now, mine.saved]).toEqual(["red", true]);
+  expect([mine.now, mine.saved, mine.error]).toEqual(["red", true, { code: "unavailable", text: null }]);
   expect(answers()).toBe(false);
   expect([mine.now, asked()]).toEqual(["red", ["green"]]);
   mine.chooses("green");

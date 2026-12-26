@@ -67,7 +67,7 @@ function drawer() {
 
 test("the drawer is closed, then on its session with what is stored, and then closed with nothing", () => {
   const { mine, opens, holds, asked } = drawer();
-  expect(holds()).toEqual([undefined, "", ""]);
+  expect([holds(), mine.barred, mine.says]).toEqual([[undefined, "", ""], undefined, ""]);
   opens("a");
   expect(holds()).toEqual(["a", "name a", "note a"]);
   expect([mine.changed("name"), mine.goes, mine.says]).toEqual([false, false, ""]);
@@ -566,6 +566,27 @@ test("WANN-09: a draft is marked while the connection is lost and after it, unti
   expect(marks(mine)).toEqual([false, false, ""]);
 });
 
+test("WANN-09: only a draft from when it could not be saved is marked", () => {
+  const { mine, now, opens, told } = drawer();
+  opens("a");
+  now.lost = true;
+  told();
+  now.lost = false;
+  told();
+  mine.types("name", "api");
+  told();
+  expect(marks(mine)).toEqual([false, false, ""]);
+  // Nor is one of a drawer that is opened after the loss.
+  mine.forgets();
+  now.lost = true;
+  told();
+  now.lost = false;
+  opens("b");
+  mine.types("name", "api");
+  told();
+  expect(marks(mine)).toEqual([false, false, ""]);
+});
+
 test("WANN-09: a draft whose save failed is marked, and one that is saved again is not", () => {
   const { mine, opens, told, answers } = drawer();
   opens("a");
@@ -943,6 +964,7 @@ test("WANN-07: a colour that waited for its answer as the connection was lost wa
 
 test("a drawer of nobody asks nothing and holds nothing", () => {
   const mine = new Annotating(NOBODY);
+  expect(mine.says).toBe("");
   mine.types("name", "api");
   mine.saves("name");
   expect([mine.changed("name"), mine.says]).toEqual([true, ""]);

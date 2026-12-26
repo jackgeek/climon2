@@ -51,7 +51,7 @@ const AWAY: Goal = {};
 const CLOSED: Goal = {};
 
 /** What bars a text while the connection is lost. The user is told by the lost-connection bar. */
-const LOST = "lost";
+const LOST = Symbol();
 /** What is said of a session that is not listed any more. */
 const GONE = "Session no longer exists";
 /** What the user is told who closes the drawer over a draft that cannot be saved. */
@@ -92,7 +92,7 @@ export class Annotating {
   /** Whether the session is not listed any more. */
   private gone = false;
   /** What kept a text from being saved when the sessions were told last, if something did. */
-  private bar: string | undefined;
+  private bar: string | symbol | undefined;
   private follows: boolean | undefined;
   /** Where the drawer goes once all is saved. */
   private goal: Goal | undefined;
@@ -104,7 +104,7 @@ export class Annotating {
   private asked: Save[] = [];
   /** Why a field was not saved. */
   private readonly wrong = new Map<Typed, string>();
-  /** The fields whose draft could not be saved. */
+  /** The fields whose draft, if they have one, could not be saved. */
   private readonly unsaved = new Set<Typed>();
   /** Whether the user was warned that closing again discards the drafts. */
   private warned = false;
@@ -334,10 +334,10 @@ export class Annotating {
     }
   }
 
-  /** Marks every draft: none can be saved now, for `bar`. */
-  private marks(bar: string): void {
+  /** Marks every draft that there is or comes: none can be saved now, for `bar`. */
+  private marks(bar: string | symbol): void {
     this.bar = bar;
-    TYPED.filter((field) => this.changed(field)).forEach((field) => this.unsaved.add(field));
+    TYPED.forEach((field) => this.unsaved.add(field));
   }
 
   /** Whether what the user does can be saved now. Where the connection is lost they are told so, and a drawer whose session bars it says why. */
@@ -415,14 +415,10 @@ export class Annotating {
     }
   }
 
-  /** Whether the drawer is about to go away, and not to another session. */
-  private get closing(): boolean {
-    return this.goal !== undefined && this.goal.row === undefined;
-  }
-
   /** The drawer, on `session`, may be on another one than it is to be: the selected one is listed as `selected`, if it is. */
   private strays(session: string, selected: Row | undefined, wide: boolean): void {
-    if (this.closing) {
+    if (this.goes) {
+      // Where it goes it looks again.
       return;
     }
     if (this.follows && wide) {
