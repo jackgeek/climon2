@@ -31,6 +31,7 @@ flowchart TB
     plugin_host["climon2-plugin-host"]
     plugin_base["climon2-plugin-base"]
     tailscale["climon2-transport-tailscale"]
+    devtunnel["climon2-transport-devtunnel"]
 
     cli --> core
     cli --> config
@@ -68,6 +69,7 @@ flowchart TB
     plugin_host --> core
     plugin_host --> platform
     tailscale --> plugin_base
+    devtunnel --> plugin_base
 ```
 
 | Crate | Purpose |
@@ -83,6 +85,7 @@ flowchart TB
 | `climon2-plugin-host` | The host's side of [transport plugins](../behaviour/transport-plugin/README.md), optional programs that make the web monitor or a relay reachable: it finds a plugin by its name in one of two fixed places, has the platform crate check that no other user could have replaced the plugin's files, reads the metadata file that says what the plugin supports, and reads the user's options files for plugins once, when its caller starts. It also holds the host's half of the messages a started plugin and climon2 exchange, and checks everything a plugin writes before using it. It starts a plugin's program through the platform crate on Linux and macOS, and reads no clock: its caller hands it the time. It is a crate of its own because `c2 plugin list` needs it, the monitor library and the relay will start plugins through it, and the CLI never depends on the monitor library. |
 | `climon2-plugin-base` | What climon2's own transport plugins share: a plugin's half of the messages it exchanges with climon2, the check of its options, the loop it runs in, on a clock a test can replace, and the running of its provider's program: finding it, reading what it prints and ending it. It depends on no workspace crate, so it holds the [platform files](platform-files.md) the plugins need. |
 | `climon2-transport-tailscale` | The `climon2-transport-tailscale` executable, climon2's own transport plugin for Tailscale. Beside a hub monitor it turns a relay's name on the user's Tailscale network into addresses to dial; its other roles are not built yet. It and every later plugin of climon2's may depend on `climon2-plugin-base` and no other workspace crate, so they use only what any plugin can: the [documented messages](../protocol/transport-plugin/README.md). |
+| `climon2-transport-devtunnel` | The `climon2-transport-devtunnel` executable, climon2's own transport plugin for Microsoft dev tunnels. It finds the user's `devtunnel` program and signs them in to the service with a code they type on a web page, shown through the program that started the plugin. It sets up no tunnel yet. It depends on `climon2-plugin-base` and no other workspace crate. |
 | `climon2-vt` | The virtual terminal of the session daemon and of the monitor library's per-session models: a pure, platform-neutral adapter around upstream Alacritty that keeps every engine type private. |
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
@@ -173,6 +176,7 @@ flowchart TB
         plugin_host["climon2-plugin-host"]
         plugin_base["climon2-plugin-base"]
         tailscale["climon2-transport-tailscale"]
+        devtunnel["climon2-transport-devtunnel"]
         relay["climon2-relay"]
         link["climon2-link"]
         platform["climon2-platform"]
@@ -203,6 +207,7 @@ flowchart TB
     plugin_host -.->|"dev, Unix"| plugin_stand_in
     plugin_host -.->|"dev, Unix"| provider_stand_in
     tailscale -.->|"dev"| provider_stand_in
+    devtunnel -.->|"dev"| provider_stand_in
     plugin_base -.->|"dev"| provider_stand_in
     link_peers --> core
     link_peers --> embed
