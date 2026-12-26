@@ -9,7 +9,7 @@ use checks::Shipped;
 use climon2_plugin_base::Kind;
 use climon2_provider_stand_in::{Program, ProviderStandIn};
 use climon2_transport_tailscale::PLUGIN;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::process::Command;
 
 /// Every option `tailscale` has ever shipped, as it first shipped. A line
@@ -67,25 +67,33 @@ fn out_01_run_by_hand_it_does_nothing() {
     assert!(provider.calls().is_empty());
 }
 
-/// Until #2417 to #2420 it says plainly that it sets up no path, and
-/// answers every relay so.
+/// Until #2419 and #2420 it says plainly that it sets up no path in the web
+/// role and at the relay end.
 #[test]
-fn started_it_says_that_it_cannot_serve_yet() {
+fn started_in_a_role_that_is_not_built_it_says_so() {
     let message = "this climon2 cannot set up a Tailscale path yet";
     let failed = json!({"jsonrpc": "2.0", "method": "state",
         "params": {"state": "failed", "code": "unsupported", "message": message}});
-    for (hello, start) in checks::servings() {
-        let said = checks::exchange(&program, &checks::opening(&hello, &start, json!({})));
+    let [web, relay, _] = checks::servings();
+    for (hello, start) in [web, relay] {
+        let opening = checks::opening(&hello, &start, json!({"program": checks::nowhere()}));
+        let said = checks::exchange(&program, &opening);
         assert_eq!((said.len(), &said[2]), (3, &failed));
     }
-    let [_, _, (hello, start)] = checks::servings();
-    let [hello, start] = checks::opening(&hello, &start, json!({}));
-    let relay = json!({"relay": "5f0c", "address": "my-pc:7222", "label": "my box"});
-    let resolve = json!({"jsonrpc": "2.0", "id": 3, "method": "resolve", "params": relay});
-    let said: Vec<Value> = checks::exchange(&program, &[hello, start, resolve]);
-    let error = json!({"code": -32000, "message": message, "data": {"code": "unsupported"}});
-    assert_eq!(
-        said[3..],
-        [json!({"jsonrpc": "2.0", "id": 3, "error": error})]
-    );
+}
+
+/// A program looked for from the working directory is refused in every
+/// role.
+#[test]
+fn a_program_that_is_no_full_path_is_bad_options() {
+    for (hello, start) in checks::servings() {
+        let options = json!({"program": "bin/tailscale"});
+        let said = checks::exchange(&program, &checks::opening(&hello, &start, options));
+        let error = json!({"code": -32000, "message": "program must be a full path",
+            "data": {"code": "bad-options"}});
+        assert_eq!(
+            said[1..],
+            [json!({"jsonrpc": "2.0", "id": 2, "error": error})]
+        );
+    }
 }

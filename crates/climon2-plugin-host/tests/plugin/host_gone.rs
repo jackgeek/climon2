@@ -22,6 +22,10 @@ const HOSTS: &str = "CLIMON2_TEST_PLUGIN_HOST";
 /// word to its plugins.
 const EXITS: &str = "CLIMON2_TEST_PLUGIN_HOST_EXITS";
 
+/// Set for a host that starts its plugins at the hub end, and not for the
+/// web role.
+pub const HUB: &str = "CLIMON2_TEST_PLUGIN_HOST_HUB";
+
 /// The host of the tests below, and nothing when run as a test. It starts
 /// each plugin it is told to, takes turns until each is loaded or not,
 /// says which with the host's sentence, then `ready`, and stays.
@@ -40,7 +44,10 @@ fn a_host_of_plugins() {
     let mut kept = Vec::new();
     for name in told {
         let launch = Programs::new(&layout);
-        let serving = Serving::Web { port: PORT };
+        let serving = match env::var_os(HUB) {
+            Some(_) => Serving::Hub,
+            None => Serving::Web { port: PORT },
+        };
         let name = PluginName::parse(name).unwrap();
         let mut plugin = Plugin::start(launch, &places, &snapshot, name.clone(), serving, now);
         let standing = wait_for("the plugin to be loaded or not", || {

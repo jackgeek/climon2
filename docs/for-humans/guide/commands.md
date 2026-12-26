@@ -719,8 +719,8 @@ looks on `PATH` or in the working directory:
 
 - `tailscale`, `devtunnel`, `ngrok` and `ssh` are reserved for climon2's own
   plugins, which belong in the folder of the climon2 version you run (`FROM`
-  is `climon2`). Only `tailscale` is installed so far, and it cannot set up a
-  connection yet.
+  is `climon2`). Only `tailscale` is installed so far, and no monitor or relay
+  uses it yet.
 - Any other plugin is in the `plugins` folder of the climon2 home (`FROM` is
   `plugins`). climon2 never creates that folder.
 

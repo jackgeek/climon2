@@ -1,0 +1,101 @@
+//! What `tailscale status --json` prints: the few fields this plugin reads,
+//! every other ignored.
+use climon2_plugin_base::{Code, State, Trouble};
+use serde::Deserialize;
+use std::{collections::BTreeMap, net::IpAddr};
+
+/// Tailscale on this machine, as it was when it was asked.
+#[derive(Debug, Deserialize)]
+pub struct Status {
+    #[serde(rename = "BackendState")]
+    backend: String,
+    #[serde(rename = "Self")]
+    this: Option<Machine>,
+    /// The tailnet's other machines, by their keys.
+    #[serde(rename = "Peer")]
+    peers: Option<BTreeMap<String, Machine>>,
+}
+
+/// One machine of the tailnet.
+#[derive(Debug, Deserialize)]
+struct Machine {
+    /// Its full name, which ends in a dot. It is there with MagicDNS off
+    /// too.
+    #[serde(rename = "DNSName", default)]
+    name: String,
+    #[serde(rename = "TailscaleIPs")]
+    addresses: Option<Vec<IpAddr>>,
+    /// Whether its key has expired. Absent when it has not.
+    #[serde(rename = "Expired", default)]
+    expired: bool,
+}
+
+impl Status {
+    pub fn read(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+
+    /// The state of the transport while Tailscale is like this.
+    pub fn state(&self) -> State {
+        let expired = self.this.as_ref().is_some_and(|machine| machine.expired);
+        match self.backend.as_str() {
+            "NeedsLogin" | "NeedsMachineAuth" => State::SignInNeeded,
+            "Running" if expired => State::SignInNeeded,
+            "Running" => State::Up,
+            other => State::Retrying(Trouble::new(Code::ProviderError, why_not_up(other))),
+        }
+    }
+
+    /// The addresses of the tailnet's machine that `host` is, IPv4 first:
+    /// its full name, its name in this machine's own tailnet, or one of its
+    /// addresses. None when no machine is.
+    pub fn addresses(&self, host: &str) -> Vec<IpAddr> {
+        let address = host.parse::<IpAddr>().ok();
+        let name = self.full_name(host);
+        let is_it = |machine: &&Machine| match address {
+            Some(address) => machine.addresses().contains(&address),
+            None => plain(&machine.name) == name,
+        };
+        let peers = self.peers.iter().flat_map(BTreeMap::values);
+        let machine = self.this.iter().chain(peers).find(is_it);
+        let mut addresses = machine.map_or_else(Vec::new, |machine| machine.addresses().to_vec());
+        // `IpAddr` orders every IPv4 address before any IPv6 one, but the
+        // order within each is Tailscale's.
+        addresses.sort_by_key(IpAddr::is_ipv6);
+        addresses
+    }
+
+    /// `host` as a machine's full name: one of a single word is in this
+    /// machine's own tailnet.
+    fn full_name(&self, host: &str) -> String {
+        let host = plain(host);
+        let this = self.this.as_ref().map(|machine| plain(&machine.name));
+        match this.as_ref().and_then(|name| name.split_once('.')) {
+            Some((_, tailnet)) if !host.contains('.') => format!("{host}.{tailnet}"),
+            _ => host,
+        }
+    }
+}
+
+/// What the user is told while Tailscale is in the state `backend`.
+fn why_not_up(backend: &str) -> &'static str {
+    match backend {
+        "Stopped" => {
+            "Tailscale is turned off on this machine; \
+             turn it on in its app or with: tailscale up"
+        }
+        "Starting" | "NoState" => "Tailscale is still starting",
+        _ => "Tailscale is in a state this plugin does not know",
+    }
+}
+
+impl Machine {
+    fn addresses(&self) -> &[IpAddr] {
+        self.addresses.as_deref().unwrap_or_default()
+    }
+}
+
+/// A DNS name as it is compared.
+fn plain(name: &str) -> String {
+    name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
+}

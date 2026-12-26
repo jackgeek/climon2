@@ -2,7 +2,7 @@ web = true
 link = ["hub", "relay"]
 
 [options.program]
-description = "Where the tailscale program is; found by itself when absent"
+description = "The full path of the tailscale program; found by itself when absent"
 example = "/usr/bin/tailscale"
 
 [options.https_port]

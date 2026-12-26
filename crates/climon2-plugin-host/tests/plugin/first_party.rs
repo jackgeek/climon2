@@ -1,19 +1,21 @@
 //! climon2's own plugins, packaged: the Plugin layer of FP-01, FP-02,
 //! OUT-01 and PLG-01's version folder. The host's real start code runs the
 //! executable a release ships from a version folder, and only the
-//! provider's program is a stand-in.
+//! provider's program is a stand-in. The plugin runs on the system's
+//! clock, so a test here waits for what it says and never for a time;
+//! the times are held to in the plugin's own tests.
 use crate::{
-    host_gone::Host,
+    host_gone::{HUB, Host},
     support::{Kept, PORT, Scenario, sentence},
 };
 use climon2_core::plugin::PluginName;
-use climon2_plugin_host::{Report, Serving, Snapshot, Standing};
+use climon2_plugin_host::{Event, Report, Serving, Snapshot, Standing};
 use climon2_plugin_stand_in::{EVERYTHING, wait_for};
-use climon2_provider_stand_in::{Program, ProviderStandIn};
+use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
 use std::{
-    fs,
+    env, fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -23,8 +25,8 @@ const ROLES: [Serving; 3] = [
     Serving::Hub,
 ];
 
-/// What `tailscale` says of itself until it drives Tailscale (#2417 to
-/// #2420).
+/// What `tailscale` says of itself in the roles that are not built yet
+/// (#2419 and #2420).
 const CANNOT_YET: &str = "it does not support this; \
                           the plugin says \"this climon2 cannot set up a Tailscale path yet\"";
 
@@ -52,20 +54,27 @@ impl Tailscale {
         }
     }
 
+    /// The provider plays its version 1.104.2, and `status` when it is
+    /// asked for its status from now on.
+    fn plays(&self, status: &str) {
+        self.provider.answer(&["version"], script("version"));
+        self.provider.answer(&["status", "--json"], script(status));
+    }
+
     fn start(&self, serving: Serving) -> Kept {
         let snapshot = Snapshot::take(&self.scenario.layout());
         self.scenario.start_named("tailscale", &snapshot, serving)
     }
 
-    /// Takes turns until the plugin has said that it gave up, and gives the
-    /// sentence its user reads.
+    /// Takes turns until the plugin has said that it gave up or tries
+    /// again, and gives the sentence its user reads.
     fn reported(&self, plugin: &mut Kept) -> String {
         let name = PluginName::parse("tailscale").unwrap();
         let mut why = None;
         self.scenario
             .until(plugin, "the plugin to report", |plugin, _| {
                 let standing = plugin.standing();
-                if let Standing::Running(report @ Report::Failed(_)) = &standing {
+                if let Standing::Running(report) = &standing {
                     why = report.why(&name);
                 }
                 assert!(matches!(standing, Standing::Running(_)), "{standing:?}");
@@ -73,6 +82,48 @@ impl Tailscale {
             });
         why.unwrap()
     }
+
+    /// Takes turns until the plugin says that candidates are ready.
+    fn ready(&self, plugin: &mut Kept) {
+        self.scenario
+            .until(plugin, "the plugin to be ready", |_, events| {
+                events.contains(&Event::Ready)
+            });
+        let standing = plugin.standing();
+        assert!(matches!(standing, Standing::Running(Report::Up(_))));
+    }
+
+    /// The candidates for `address`, as `host:port`, or none and why.
+    fn resolved(&self, plugin: &mut Kept, address: &str) -> Result<Vec<String>, String> {
+        const RELAY: u64 = 7;
+        let mut asked = plugin.host().unwrap();
+        assert!(asked.resolve(self.scenario.now, RELAY, address, "my box"));
+        let mut resolved = None;
+        self.scenario
+            .until(plugin, "the relay to be resolved", |_, events| {
+                resolved = events.iter().find_map(|event| match event {
+                    Event::Resolved { answer, .. } => Some(answer.clone()),
+                    _ => None,
+                });
+                resolved.is_some()
+            });
+        plugin.host().unwrap().release(RELAY);
+        let shown = |answer| format!("{answer:?}");
+        resolved.unwrap().map_err(shown).map(|candidates| {
+            assert!(!candidates.unusable);
+            let shown = candidates.addresses.iter();
+            shown
+                .map(|to| format!("{} {}", to.host(), to.port()))
+                .collect()
+        })
+    }
+}
+
+/// A script the plugin's own tests play too.
+fn script(name: &str) -> Script {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let scripts = packages.join("climon2-transport-tailscale/tests/scripts");
+    Script::read(&scripts.join(format!("{name}.json")))
 }
 
 /// The plugin serves every role and end its metadata file states: the host
@@ -82,13 +133,19 @@ impl Tailscale {
 fn fp_01_the_packaged_plugin_is_loaded_in_every_role_and_end() {
     for serving in ROLES {
         let packaged = Tailscale::new("");
+        packaged.plays("status-running");
         let mut plugin = packaged.start(serving);
-        assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
+        let hub = serving == Serving::Hub;
+        if hub {
+            packaged.ready(&mut plugin);
+        } else {
+            assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
+        }
         let program = format!("{} serve", packaged.executable.display());
         assert_eq!(packaged.scenario.processes(), [program]);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
-        assert!(packaged.provider.calls().is_empty());
+        assert_eq!(packaged.provider.calls().is_empty(), !hub);
     }
 }
 
@@ -117,6 +174,89 @@ fn fp_02_the_users_options_are_accepted_and_an_unknown_one_is_named() {
         );
         assert_eq!(sentence(&plugin), expected);
     }
+}
+
+/// TS-03: a machine of the tailnet comes back as its addresses, IPv4 first,
+/// with MagicDNS off, and any other host as it is. No relay is answered for
+/// while Tailscale is stopped, `ready` follows when it runs, and nothing the
+/// plugin runs forwards anything.
+#[test]
+fn ts_03_the_hub_end_resolves_a_machine_of_the_tailnet_once_tailscale_runs() {
+    let packaged = Tailscale::new("");
+    packaged.plays("status-stopped");
+    let mut plugin = packaged.start(Serving::Hub);
+    let why = packaged.reported(&mut plugin);
+    let stopped = "its provider reported a fault; \
+                   the plugin says \"Tailscale is turned off on this machine; \
+                   turn it on in its app or with: tailscale up\"";
+    assert_eq!(why, stopped);
+    let my_pc = "my-pc.tail0a1b2.ts.net:7222";
+    let refused = packaged.resolved(&mut plugin, my_pc).unwrap_err();
+    assert!(refused.contains("NotReady"), "{refused}");
+
+    packaged.plays("status-running-no-magicdns");
+    packaged.ready(&mut plugin);
+    let addresses = ["100.64.0.7 7222", "fd7a:115c:a1e0::7 7222"];
+    assert_eq!(packaged.resolved(&mut plugin, my_pc).unwrap(), addresses);
+    let elsewhere = packaged.resolved(&mut plugin, "relay.example:7420");
+    assert_eq!(elsewhere.unwrap(), ["relay.example 7420"]);
+    plugin.stop(packaged.scenario.now);
+    packaged.scenario.finish(&mut plugin);
+    for call in packaged.provider.calls() {
+        let arguments = call.arguments();
+        let reads = [&["version"][..], &["status", "--json"]];
+        assert!(reads.iter().any(|read| arguments == *read), "{arguments:?}");
+    }
+}
+
+/// FP-04, but for the 60 seconds, which are the plugin's own tests': the
+/// sentence the user reads.
+#[test]
+fn fp_04_a_program_that_is_too_old_is_told_with_what_to_do() {
+    let packaged = Tailscale::new("");
+    packaged.plays("status-running");
+    let old = script("version-too-old");
+    packaged.provider.answer(&["version"], old);
+    let mut plugin = packaged.start(Serving::Hub);
+    let why = packaged.reported(&mut plugin);
+    let begins = "the program it drives is missing or too old; \
+                  the plugin says \"tailscale is version 1.104.1, older than 1.104.2; install";
+    assert!(why.starts_with(begins), "{why}");
+    assert!(why.contains("set the option program"), "{why}");
+    let refused = packaged.resolved(&mut plugin, "my-pc:7222").unwrap_err();
+    assert!(refused.contains("NotReady"), "{refused}");
+    plugin.stop(packaged.scenario.now);
+    packaged.scenario.finish(&mut plugin);
+}
+
+/// FP-05: a plugin whose options name no program finds the one on `PATH`,
+/// and never the one in its working directory, which is the home. Its host
+/// is then killed while the program runs, and both are gone.
+#[test]
+fn fp_05_the_program_is_found_on_path_and_ends_with_a_host_that_is_killed() {
+    let packaged = Tailscale::new("");
+    let scenario = &packaged.scenario;
+    fs::remove_file(scenario.home().join("transport-tailscale.toml")).unwrap();
+    let decoy = ProviderStandIn::install(Program::Tailscale, &scenario.home());
+    packaged.plays("status-running");
+    let hangs = r#"{"program": "tailscale", "source": {"by-hand": "a hung program"},
+        "run": [], "then": "stays"}"#;
+    let status = &["status", "--json"];
+    let provider = &packaged.provider;
+    provider.answer(status, Script::parse(hangs).unwrap());
+    let mut command = Host::command(scenario, &["tailscale"]);
+    let path = [PathBuf::from("."), scenario.elsewhere()];
+    command
+        .env("PATH", env::join_paths(path).unwrap())
+        .env(HUB, "1");
+    let host = Host::start(command);
+    let call = provider.wait_for_call(status, 1);
+    host.signal("-KILL");
+    call.wait_for_end();
+    wait_for("the plugin to be gone", || {
+        scenario.processes().is_empty().then_some(())
+    });
+    assert!(decoy.calls().is_empty());
 }
 
 /// OUT-01: the installed files run as nobody but their user, and the

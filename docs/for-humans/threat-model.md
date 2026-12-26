@@ -91,6 +91,17 @@ Three other boundaries have their own records and are not repeated here:
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
+- **climon2's own `tailscale` plugin**, beside a hub monitor, only reads. It
+  asks the user's `tailscale` program for its version and its status and
+  changes nothing: it never turns Tailscale on or off, signs in or out, or
+  opens a port. It runs the program by its full path, from the `program`
+  option, `PATH` or Tailscale's usual place, never from the working directory,
+  and does not check who else could have replaced it: like any command the user
+  types, it is only as safe as the folders on `PATH`. The addresses it gives are
+  only places to dial. The relay at the other end still has to prove itself to
+  the hub monitor as on any other
+  [monitor link](../../GLOSSARY.md#monitor-links)
+  ([`climon2-transport-tailscale`](../../crates/climon2-transport-tailscale/README.md)).
 - **A transport plugin's prompts** are shown as the plugin's words and never
   as climon2's. A plugin may ask climon2 to show the user a message, or to
   ask them for one line, so that it can sign them in to its provider. climon2

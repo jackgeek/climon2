@@ -312,9 +312,14 @@ its own process and talks to it over standard input and output
 
 **Current (#2416):** the first, `climon2-transport-tailscale`, is installed in
 the version folder with `climon2-transport-tailscale.toml`, the metadata file
-that says what it supports. It loads and checks its options, but cannot set up
-a connection yet, and no monitor or relay starts a plugin yet, so the diagrams
-show it with no arrow. The other three are not built.
+that says what it supports. No monitor or relay starts a plugin yet, so the
+diagrams show it with no arrow. The other three are not built.
+
+**Current (#2417):** started beside a hub monitor, this plugin runs the user's own
+`tailscale` program for a moment at a time, to read its version and, every 5
+seconds, its status. It leaves nothing running between those, writes no file and
+listens on no port. In its other roles it says that it cannot set up a connection
+yet, and starts nothing.
 
 **Current (#2396):** the start itself exists on Linux and macOS, in
 `climon2-plugin-host`, though no monitor or relay uses it yet. On Linux each
