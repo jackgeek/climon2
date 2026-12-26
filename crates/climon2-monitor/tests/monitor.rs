@@ -268,6 +268,47 @@ fn a_link_toast_names_its_relay_apart_from_its_text() {
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
+/// TST-11 (Library, #2114): a toast about input that may not have arrived
+/// is about its session, by its label, once while an identical one shows
+/// or waits; one about a session without a row is not raised.
+#[test]
+fn tst_11_input_in_doubt_is_toasted_by_its_sessions_label() {
+    use climon2_monitor::toast::{Kind, unconfirmed};
+    let (_directory, root) = home();
+    let session: SessionId = "0d5c0000-0000-4000-8000-0000000004a1".parse().unwrap();
+    uncertain(&root, &session);
+    let id = SessionAt::local(session);
+    let mut monitor = started(&root);
+    let consumer = Fake;
+    until(&mut monitor, &consumer, |monitor| monitor.listed(&id));
+    let now = now();
+    let doubt = |monitor: &mut Monitor, id: &SessionAt| {
+        let toasting = Toasting::Unconfirmed(id.clone());
+        let events = monitor.act(Action::Look(Look::Toast(toasting)), now, &consumer);
+        assert_eq!(events, []);
+    };
+    let gone = "0d5c0000-0000-4000-8000-0000000004a2".parse().unwrap();
+    doubt(&mut monitor, &SessionAt::local(gone));
+    assert_eq!(monitor.toasts().waiting().count(), 0, "no row to name");
+    doubt(&mut monitor, &id);
+    doubt(&mut monitor, &id);
+    let label = monitor.rows()[0].label.clone();
+    let waiting: Vec<_> = monitor.toasts().waiting().cloned().collect();
+    assert_eq!(waiting.len(), 1, "once");
+    assert_eq!(waiting[0].kind, Kind::Unconfirmed);
+    assert_eq!(waiting[0].session, Some(id.clone()));
+    assert_eq!(waiting[0].label, label);
+    assert!(!label.is_empty());
+    monitor.frame(now, &consumer);
+    doubt(&mut monitor, &id);
+    assert_eq!(monitor.toasts().waiting().count(), 0, "it shows already");
+    assert_eq!(
+        unconfirmed("build"),
+        "Some keys may not have reached build. Check before typing them again."
+    );
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
 /// Spec #73 "Paste rules" and "Delete" through the library: a selected
 /// session the monitor does not control takes nothing that would drive it,
 /// and looking at it changes nothing it shows; a confirmed Delete is then

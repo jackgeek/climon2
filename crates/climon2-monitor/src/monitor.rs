@@ -442,13 +442,12 @@ impl Monitor {
         }
     }
 
-    /// Takes control of the selected session, sends its application input
-    /// or a paste, or keeps its size.
+    /// Takes control of the selected session, keeps its size, or gives it
+    /// what the user typed or did over it.
     fn drive(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
         match drive {
             Drive::TakeControl => self.take_control(holder, consumer),
             Drive::Resize => self.resize(consumer),
-            Drive::Paste(part) => self.paste(holder, part, consumer),
             typed => self.give(holder, typed, consumer),
         }
     }
@@ -480,15 +479,31 @@ impl Monitor {
         }
     }
 
-    /// Queues the toast `toasting` asks for, if any: a notice for `holder`'s
-    /// view, a link toast for every view, or an announcement for those it
-    /// names.
+    /// Queues the toast that says input typed into `id` may not have
+    /// arrived, for `holder`'s view, while `id` has a row to name it by.
+    fn doubt(&mut self, holder: HolderId, id: SessionAt) {
+        if let Some(label) = self.registry.label(&id) {
+            self.toasts.unconfirmed_in(holder, id, label);
+        }
+    }
+
+    /// Queues the toast `toasting` asks for, if any: a link toast for every
+    /// view, an announcement for those it names, or one for `holder`'s own.
     fn raise(&mut self, holder: HolderId, toasting: Toasting) {
         match toasting {
-            Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Link(machine, state) => self.toasts.link(machine, state),
             Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
-            Toasting::Dismiss | Toasting::Requeue => {}
+            own => self.raise_in(holder, own),
+        }
+    }
+
+    /// Queues the toast `toasting` asks for in `holder`'s view alone, if any:
+    /// a notice, or one about input that may not have arrived.
+    fn raise_in(&mut self, holder: HolderId, toasting: Toasting) {
+        match toasting {
+            Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
+            Toasting::Unconfirmed(id) => self.doubt(holder, id),
+            _ => {}
         }
     }
 

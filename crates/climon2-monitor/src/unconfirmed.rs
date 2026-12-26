@@ -21,7 +21,7 @@ pub(crate) fn unsettled(presentation: &Presentation) -> bool {
     let Presentation::Answered(request, Err(declined)) = presentation else {
         return false;
     };
-    typed(request) && !declined.rejected && !declined.full
+    typed(request) && !declined.rejected && !declined.unsent
 }
 
 /// Whether `event` is such an answer ([`unsettled`]).
@@ -45,7 +45,9 @@ mod tests {
     }
 
     /// #2114 (pure): only typed input that failed some other way than by a
-    /// refusal without effect may have arrived unknown.
+    /// refusal without effect may have arrived unknown. Input there was no
+    /// room for never did, whether or not an answer is to come that frees
+    /// some (#2244).
     #[test]
     fn only_typed_input_that_failed_is_unsettled() {
         let key = || Request::Input(HELD, b"k".to_vec());
@@ -55,7 +57,12 @@ mod tests {
         assert!(!answered(Request::Pointer(HELD, b"m".to_vec()), lost()));
         assert!(!answered(key(), Ok(())));
         assert!(!answered(key(), Err(Declined::rejected("stale".into()))));
-        assert!(!answered(key(), Err(Declined::full("full".into()))));
+        for never_sent in [
+            Declined::full("full".into()),
+            Declined::full("full".into()).lasting(),
+        ] {
+            assert!(!answered(key(), Err(never_sent)), "the error says it");
+        }
         assert!(!unsettled(&Presentation::Ended));
         let failed = Presentation::Answered(key(), lost());
         assert!(reports(&ClientEvent::Presentation(failed)));

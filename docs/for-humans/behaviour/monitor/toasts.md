@@ -52,8 +52,8 @@ bottom. `tui.toast.margin` (default 1 row and 2 columns, each 0 to 10) keeps
 the toast from the viewport's edges.
 
 A toast is its widest line plus 4 cells wide, at most 40% of the viewport's
-width, and 3 rows tall; one with a second line, or a tip of two or three
-lines, is as many rows taller. When the viewport cannot fit it with its margin, the
+width, and 3 rows tall; one with a second line, or one whose text breaks into
+more lines, is as many rows taller. When the viewport cannot fit it with its margin, the
 margin shrinks first; when it still cannot fit, the toast waits in the queue.
 The too-small and exit screens show no toast, and the queue waits, a tip with
 it.
@@ -81,8 +81,9 @@ bell.
 
 ## What a toast says
 
-One line of text, cut with `…` at a cell-safe width, inside the border. Only a
-[tip](#tips) is never cut and may take three lines.
+One line of text, cut with `…` at a cell-safe width, inside the border. Two
+kinds take more lines instead: a [tip](#tips), and a toast about
+[keys that may not have arrived](#keys-that-may-not-have-arrived).
 
 - **A session's toast:** its label, `name • title` with the name in the
   session's colour, or the title alone for an unnamed session. A remote
@@ -101,6 +102,23 @@ previous copy is still available`, when the monitor knows of an earlier
 copy. That line is information, not a key hint, and makes the toast 4 rows
 tall. [Clipboard copy toasts](selector.md#clipboard-copy-toasts) lists what
 each copy toast says.
+
+### Keys that may not have arrived
+
+When a session's connection is lost, or a paste is cut short, the monitor can
+be unable to tell whether the last keys typed into the session, or text pasted,
+arrived. It never sends them again, because they may have. A toast says so,
+whether or not the session is viewed
+([#2114](https://github.com/jackgeek/climon2/issues/2114)):
+
+`Some keys may not have reached build. Check before typing them again.`
+
+`build` stands for the session's name, or its title without one. A remote
+session's machine chip comes first. The text breaks at spaces into at most four
+lines, and where it does not fit, the name is cut with `…`, never the words
+around it. With no room for one cell of the name the toast waits, as any does.
+A toast identical to one shown or queued is not queued again. A session without
+a row has none, and neither has one whose command has ended.
 
 ## Toasts not about a session
 
@@ -204,6 +222,7 @@ Every toast has a rounded border (`╭─╮│╰╯`) in its colour:
 | A clipboard copy | cyan | `theme.toast.copy` |
 | The overflow toast | bright black | `theme.toast.overflow` |
 | A link toast about a relay's link or `Pair again` | its label's colour (`Link lost`'s, `Relay full`'s, `Pair again`'s, …) | the label's `theme.status` entry |
+| Keys that may not have arrived | the session's error's colour, red | `theme.bar.error` |
 | Any other notice, the store notice included | bright black | `theme.toast.notice` |
 | The first-run toast, or a tip | magenta | `theme.toast.hint` |
 

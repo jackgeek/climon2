@@ -39,6 +39,14 @@ pub fn wait_failure() -> io::Result<()> {
     Ok(())
 }
 
+/// The most bytes one read of host input takes: `CLIMON2_MONITOR_HOST_READ`,
+/// or `usual` without it. At 1 every read ends inside each key sequence and
+/// report, as a busy host's reads now and then do (#2316).
+pub fn host_read(usual: usize) -> usize {
+    let most = std::env::var("CLIMON2_MONITOR_HOST_READ").ok();
+    most.and_then(|most| most.parse().ok()).unwrap_or(usual)
+}
+
 /// The monitor's identifiers starting where `CLIMON2_MONITOR_FIRST_GENERATION`
 /// and `CLIMON2_MONITOR_FIRST_REQUEST` say, near exhaustion (LIM-05),
 /// otherwise as `defaults` start them.

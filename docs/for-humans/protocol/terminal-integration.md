@@ -121,8 +121,9 @@ paste cut short while its control period lasts (a new restoration, a host
 too small) owes its application the end marker, sent under the session's
 current authority once that restoration is ready (owner decision on #111);
 after revocation or disconnect the daemon closes it. A paste the
-client's input queue refuses partway shows `Paste truncated`; the rest is
-discarded and the application is sent the end marker (owner decision on
+client's input queue refuses partway shows `Paste truncated`, which
+[stays](../behaviour/monitor/operational-limits.md#queues-and-transfers)
+through later restorations; the rest is discarded and the application is sent the end marker (owner decision on
 #111). Mouse reports are hit-tested and translated below the top row, in
 the application's reporting mode and encoding; chrome and overlay events
 stay local, and each gesture keeps the target where it began. The host's
@@ -567,7 +568,9 @@ typing at the same session. Once a restoration of that period has taken input,
 keys typed while the session is restored again are kept, at most 64 KiB, and sent
 once, in order, when the new restoration is ready. Keys the daemon refused
 without effect because that restoration overtook them are sent again before
-them. Kept keys never outlive the control period. Mouse reports and pastes are
+them. The top row says so when more is typed, and that message
+[stays](../behaviour/monitor/operational-limits.md#queues-and-transfers) after
+the restoration. Kept keys never outlive the control period. Mouse reports and pastes are
 not kept.
 When a session's client ends with keys or a paste unanswered or kept, or a
 new restoration cuts a paste, the monitor library tells the interface that

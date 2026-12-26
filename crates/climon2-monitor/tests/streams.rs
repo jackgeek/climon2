@@ -947,7 +947,8 @@ fn str_02_the_monitor_open_asks_for_the_clipboard_and_annotations_families() {
             "progress-v1",
             "focus-v1",
             "clipboard-v1",
-            "annotations-v1"
+            "annotations-v1",
+            "break-v1"
         ]
     );
     assert_eq!(leave(&mut monitor), Verdict::Clean);

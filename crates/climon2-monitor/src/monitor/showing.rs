@@ -395,6 +395,11 @@ pub(super) mod tests {
         let input = Request::Input(second, b"kept".to_vec());
         assert_eq!(two.asked(), [(beta.clone(), input)]);
 
+        // INP-07: Ctrl+Break is for the view's own session taking input.
+        two.act(0, Action::Drive(Drive::Break));
+        two.act(1, Action::Drive(Drive::Break));
+        assert_eq!(two.asked(), [(beta.clone(), Request::Break(second))]);
+
         let pastes = |bytes: &[u8], starts, ends| {
             Action::Drive(Drive::Paste(Part {
                 starts,

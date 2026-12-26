@@ -829,12 +829,8 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
 }
 
 /// Explicit detach: [`DETACH`] sent exactly once, then status 0 and the
-/// reattach hint on stderr. The client must already have confirmed its
-/// restoration, or it discards the keys: a client just attached or granted
-/// control proves that first, by the session's answer to a harmless command
-/// ([`type_until`]), by live output ([`remote::past_restoration`]) or by an
-/// acknowledgement file. Text the session wrote before the client attached
-/// proves nothing: the restoration shows it too (#2154).
+/// reattach hint on stderr. It works while the client's screen is still
+/// being restored too (#2213).
 #[allow(dead_code)]
 pub fn detach(terminal: &mut Terminal, id: &str) {
     terminal.wait_for_input_ready().unwrap();
