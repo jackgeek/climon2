@@ -10,6 +10,7 @@ import type { Terminal } from "@xterm/xterm";
 import type { Told } from "./around";
 import type { Choices } from "./choices";
 import { ReaderRows, listed, ways } from "./reader-rows";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -55,7 +56,7 @@ export class ScreenReader {
     rows.forEach((text, at) => {
       const row = list.children[at] ?? list.appendChild(document.createElement("li"));
       if (row.textContent !== text) {
-        row.textContent = text;
+        plain(row, "reader-row", text);
       }
     });
   }

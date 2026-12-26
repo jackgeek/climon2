@@ -30,6 +30,7 @@ how to write one.
 | `input-method.ts` | The browser events that an input method, a dead key, an on-screen keyboard and a paste bring, where a test cannot have the real one. |
 | `drawn.ts` | What the page draws of a session: its cells and its cursor, read from the browser and never from xterm.js. |
 | `shown.ts` | A paired browser that shows a session, and one clear screen of it at a time. |
+| `supplied.ts` | Hostile text for every field that a session, a relay, a machine or another browser fills, and what the page made of it: where it stands, whether anything was made from it, and whether it keeps its direction to itself and says where it is cut. |
 | `given.ts` | A page that is given a session's bytes directly, on a socket of the test's: bytes that the web monitor would never let pass. |
 | `scrolling.ts` | The wheel and the fingers of a user who reads back in a session's history, and what the browser's own copy takes of a row. |
 | `annotations.ts` | The annotations drawer: its parts, its edge and its colour picker, a page that a test feeds with sessions to annotate, and what that page asked to be saved. |

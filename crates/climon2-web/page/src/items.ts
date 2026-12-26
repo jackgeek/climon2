@@ -5,6 +5,7 @@ import { type Entry, fit, need, takes } from "./fit";
 import type { Texts } from "./header";
 import { painted } from "./list";
 import type { Row } from "./messages";
+import { plain } from "./supplied";
 
 /** A drawn item: its place in the row, its text in that, and before the label the machine of its session. */
 type Drawn = { entry: Entry; box: HTMLElement; text: HTMLElement; machine?: HTMLElement };
@@ -50,9 +51,9 @@ export class Items {
   draw(texts: Texts, { row, links }: Beside): void {
     for (const { entry, box, text, machine } of this.drawn) {
       const said = texts[entry.item];
-      text.textContent = said;
+      plain(text, "status-item", said);
       if (machine) {
-        machine.textContent = row?.machine ?? "";
+        plain(machine, "status-machine", row?.machine);
       }
       if (entry.item === "links") {
         // The mark is a sign, and says in words what it stands for.

@@ -4,6 +4,7 @@
 // many cells as it has, whatever the width of its picture.
 import { Marks } from "./marks";
 import { type Cell, boxed, cells } from "./plain-text";
+import { sink } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -18,7 +19,8 @@ const NARROW = /^[ -~]$/;
 
 /** A row of the document that draws `text`. */
 function drawn(text: string): HTMLElement {
-  const row = document.createElement("div");
+  // The cells of a session's text: text nodes, and an element for each that is wide.
+  const row = sink(document.createElement("div"), "copy-cell");
   const all = cells(text);
   for (const [at, one] of all.entries()) {
     if (NARROW.test(one)) {

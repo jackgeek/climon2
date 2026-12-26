@@ -164,7 +164,8 @@ test("wlink_03: a new relay is named next, and one that was known says so under 
   linking.runs("pair_again");
   linking.error = "before";
   linking.submits("", "12345678");
-  linking.answered(paired(5, true, OLD));
+  // The name and the fingerprint lose what changes the direction of writing in the sentence that says them.
+  linking.answered({ ...paired(5, true, OLD), name: "de\u202esk", fingerprint: "1a2b\u2067-3c4d\u200f" } as Result);
   expect([linking.form, linking.error, linking.highlighted]).toEqual([undefined, undefined, OLD]);
   expect(linking.said).toBe("paired with desk (key fingerprint 1a2b-3c4d)");
 });

@@ -4,6 +4,8 @@
 // a queue, which is the web monitor's, and a place of its own. While the line
 // is shown it lies over the session (viewing.ts).
 
+import { plain } from "./supplied";
+
 /** How long it is shown, in ms. */
 export const SHOWN = 3000;
 
@@ -15,7 +17,7 @@ export class Said {
    * `changed` is called when it comes to be seen, and when its time is over.
    */
   constructor(
-    private readonly line: Pick<HTMLElement, "textContent">,
+    private readonly line: Pick<HTMLElement, "textContent" | "setAttribute">,
     private readonly changed: () => void,
   ) {}
 
@@ -27,7 +29,7 @@ export class Said {
   /** Tells `text`, in place of what was told before it. */
   say(text: string): void {
     clearTimeout(this.timer);
-    this.line.textContent = text;
+    plain(this.line, "said", text);
     this.timer = setTimeout(() => {
       this.clear();
       this.changed();

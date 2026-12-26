@@ -11,11 +11,11 @@
 //
 // It has no Tab stop. The keyboard's ways to a session that needs attention
 // are the attention jump and the sessions list. A screen reader is told each
-// toast by a line that nobody sees. The polite one of them also says what the
-// key row released (key-row.ts).
+// toast by a line that nobody sees.
 import type { Row, Toast } from "./messages";
 import { type Box, GAP, spot } from "./placing";
 import { type Draws, detailed, texts, tint, urgent } from "./toasts";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -127,9 +127,9 @@ export class ToastBox implements Draws {
     const { kind, machine, text } = toast;
     const said = [machine, text, detailed(toast)].filter(Boolean).join(" ");
     if (urgent(kind)) {
-      element("toast-alert").textContent = said;
+      plain(element("toast-alert"), "toast-heard", said);
     } else {
-      element("toast-status").textContent = said;
+      plain(element("toast-status"), "toast-heard", said);
     }
   }
 
@@ -152,12 +152,12 @@ export class ToastBox implements Draws {
     element("toast").dataset.kind = toast.kind;
     // A link toast has the colour of the label that its relay's rows show.
     element("toast").style.setProperty("--kind", tint(toast));
-    element("toast-machine").textContent = toast.machine;
-    element("toast-name").textContent = name;
+    plain(element("toast-machine"), "toast", toast.machine);
+    plain(element("toast-name"), "toast", name);
     element("toast-name").style.color = colour;
     element("toast-dot").textContent = name && "•";
-    element("toast-rest").textContent = rest;
-    element("toast-detail").textContent = detailed(toast);
+    plain(element("toast-rest"), "toast", rest);
+    plain(element("toast-detail"), "toast", detailed(toast));
   }
 
   /** The page is pressed at `at`, or no more. What began beside the toast, such as a drag over the session, goes on under it. */

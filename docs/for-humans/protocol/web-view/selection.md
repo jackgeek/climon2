@@ -80,7 +80,8 @@ exactly these fields:
   such as one that still starts. Its `control` is null, and its `message` says
   how it stands and what is done to reach it again: the banner's words without
   `· read-only history`, such as `Starting`, or
-  `Unavailable · Not reconnecting: <why>`. The web view shows
+  `Unavailable · Not reconnecting: <why>`. `<why>` is another party's words,
+  written without any character that changes the direction of text. The web view shows
   `No terminal content is available.` with `message` under it.
 - For `none` the web view says what [`monitor`](monitor.md) and
   [`sessions`](sessions.md) tell: how far the monitor's start has come, or that

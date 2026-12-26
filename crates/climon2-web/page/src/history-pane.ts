@@ -10,6 +10,7 @@
 import type { Emulator } from "./emulator";
 import type { Selection } from "./messages";
 import { banner, moved } from "./retained";
+import { plain } from "./supplied";
 
 export class HistoryPane {
   private readonly heard = new AbortController();
@@ -50,7 +51,7 @@ export class HistoryPane {
     const says = banner(selection);
     const retained = says !== "";
     const begins = retained && !this.retained;
-    this.words.textContent = says;
+    plain(this.words, "in-place", says);
     this.host.classList.toggle("retained", retained);
     const screen = this.host.querySelector(".xterm-screen");
     if (begins && screen) {

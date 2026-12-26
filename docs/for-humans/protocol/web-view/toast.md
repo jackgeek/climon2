@@ -91,7 +91,9 @@ shows the toast.
   viewed the session at that moment. A `notice` is for one web view alone.
 - An `unconfirmed` toast is for the web view that shows the session, whether or
   not its user views it at that moment. `text` names the session by its name, or
-  its title without one. The web monitor never sends that input again, because
+  its title without one, written without any character that changes the
+  direction of text: the name stands inside a sentence, where a web view
+  cannot keep its direction apart. The web monitor never sends that input again, because
   it may have arrived, and says nothing of a session whose command has ended.
 - A `link` toast is for every web view, whatever each one shows. A link that
   comes back raises none, and neither does one that the user disconnected.

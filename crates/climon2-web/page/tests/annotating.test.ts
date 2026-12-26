@@ -7,7 +7,8 @@ import { Annotating, NOBODY } from "../src/annotating";
 import type { Row } from "../src/messages";
 import { row } from "./row";
 
-const ERROR = { code: "unavailable", text: "Not connected" };
+// Its text is another party's, and loses what changes the direction of writing where it stands in a sentence.
+const ERROR = { code: "unavailable", text: "Not\u202e conn\u2067ected\u200f" };
 
 /** A drawer over a list of `a`, `b` and `c`, of which `a` is selected, and what it asked to be saved since that was last read. */
 function drawer() {

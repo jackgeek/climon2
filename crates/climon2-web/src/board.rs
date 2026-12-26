@@ -98,6 +98,26 @@ pub(crate) fn within(text: &str, most: usize) -> String {
     cut + "…"
 }
 
+/// Whether `character` changes the direction text is drawn in: the marks,
+/// embeddings, overrides and isolates of the Unicode bidirectional
+/// algorithm.
+pub(crate) fn directs(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// `text` without the characters that change the direction of writing:
+/// for a text that the web monitor writes into a sentence of its own. A
+/// page keeps a text that stands alone to itself, and cannot do so for a
+/// part of one (WTERM-03).
+pub(crate) fn undirected(text: &str) -> String {
+    text.chars()
+        .filter(|character| !directs(*character))
+        .collect()
+}
+
 /// Where the newest [`Shown`] is, and where each web view and the
 /// library's thread leave each other what that web view shows.
 #[derive(Clone, Debug, Default)]
@@ -218,5 +238,25 @@ pub(crate) mod tests {
             assert!(json_bytes(&cut) <= TEXT_MOST);
         }
         assert_eq!(fitted(""), "");
+    }
+
+    /// WTERM-03: every character that changes the direction of writing is
+    /// taken out, and nothing else: not their neighbours, not a letter of
+    /// a script that is written from the right, not markup.
+    #[test]
+    fn wterm_03_a_text_for_a_sentence_loses_what_changes_its_direction() {
+        let directing = [
+            '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
+            '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ];
+        for character in directing {
+            assert!(directs(character), "{character:?}");
+            assert_eq!(undirected(&format!("a{character}b{character}")), "ab");
+        }
+        let kept =
+            "\u{061b}\u{061d}\u{200d}\u{2010}\u{2029}\u{202f}\u{2065}\u{206a} <b>שלום</b> عربى";
+        assert_eq!(undirected(kept), kept);
+        assert!(kept.chars().all(|character| !directs(character)));
+        assert_eq!(undirected(""), "");
     }
 }

@@ -8,6 +8,7 @@
 // or that is there for a screen reader alone is not in it (picture-text.ts).
 // It is the one place that has what the page showed: `clear` leaves nothing.
 import { type Box, type Piece, beside, inside, joined, outside, shown, within } from "./picture-text";
+import { sink } from "./supplied";
 
 /** What of the look of an element is copied, but for its place and its size. */
 const LOOKS = [
@@ -63,6 +64,8 @@ export class Picture {
     private readonly host: HTMLElement,
     signal: AbortSignal,
   ) {
+    // Whatever text a part of the page showed, the picture has as text nodes, in elements that it makes itself.
+    sink(host, "picture");
     document.addEventListener("selectionchange", () => this.selected(), { signal });
     // The browser's own Copy gives the same text.
     host.addEventListener(

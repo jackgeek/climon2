@@ -12,6 +12,7 @@ import { type Asks, Copying, readable } from "./copying";
 import type { Selection } from "./messages";
 import { lines, texts } from "./plain-text";
 import type { Taken } from "./snapshot";
+import { filled } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -112,7 +113,7 @@ export class CopyPanel {
   /** Shows the text, with decorations or without. */
   private shows(): void {
     this.strips.checked = this.choices.now.strip_decorations;
-    this.field.value = lines(this.drawn ?? [], this.strips.checked);
+    filled(this.field, "copy-text", lines(this.drawn ?? [], this.strips.checked));
     this.grid.turns(this.texts);
   }
 

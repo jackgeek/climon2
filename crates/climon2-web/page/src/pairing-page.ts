@@ -8,6 +8,7 @@
 // offered to a browser that has passkeys, while it enters no code either.
 import { EMPTY, type Entry, erased, typed, whole } from "./code";
 import type { Said, State } from "./pairing";
+import { plain, undirected } from "./supplied";
 
 /** What the page says while the browser waits. */
 const WAITING = "Waiting for approval";
@@ -39,7 +40,7 @@ const SAID: Record<Said, string> = {
 function says(state: State): string {
   switch (state.at) {
     case "waiting":
-      return state.by === null ? WAITING : `${WAITING} in ${state.by}`;
+      return state.by === null ? WAITING : `${WAITING} in ${undirected(state.by)}`;
     case "asking":
       return ASKING;
     case "entering":
@@ -110,7 +111,7 @@ export function pairingPage(
     entry.hidden = waiting;
     check.hidden = !waiting;
     number.textContent = waiting ? state.check : "";
-    said.textContent = says(state);
+    plain(said, "pairing-page", says(state));
     // Not while a code is on its way: a pairing that completes keeps a new key.
     forgetting.hidden = !(entering && kept);
     for (const box of boxes) {

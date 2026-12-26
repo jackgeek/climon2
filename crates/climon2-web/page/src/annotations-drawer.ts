@@ -21,6 +21,7 @@ import { NoteHeight } from "./note-height";
 import { hearsPlain } from "./plain-keys";
 import { full } from "./rows";
 import type { Colour } from "./swatches";
+import { plain, sink } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -44,11 +45,21 @@ function says(host: HTMLElement, text: string): boolean {
   return news;
 }
 
+/** The same for what a session, its machine or the web monitor says: `text` is shown in `host` as its characters. */
+function shows(host: HTMLElement, text: string): boolean {
+  const news = host.textContent !== text;
+  if (news) {
+    plain(host, "annotations", text);
+  }
+  return news;
+}
+
 export class AnnotationsDrawer {
   private readonly host = element("annotations-drawer");
   private readonly fields = {
-    name: element("annotations-name") as HTMLInputElement,
-    note: element("annotations-note") as HTMLTextAreaElement,
+    // What each holds is written by its entry (annotation-text.ts): a session's text, or what the user typed.
+    name: sink(element("annotations-name") as HTMLInputElement, "annotations-field"),
+    note: sink(element("annotations-note") as HTMLTextAreaElement, "annotations-field"),
   };
   private readonly entries = {
     name: new Entry("name", this.fields.name),
@@ -174,8 +185,8 @@ export class AnnotationsDrawer {
   private shows(): void {
     const { annotating, composing, entries, fields } = this;
     const { row, barred } = annotating;
-    says(element("annotations-machine"), row?.machine ?? "");
-    says(element("annotations-label"), row ? full(row) : "");
+    shows(element("annotations-machine"), row?.machine ?? "");
+    shows(element("annotations-label"), row ? full(row) : "");
     element("annotations-label").style.color = edge(row?.colour ?? null);
     this.host.style.setProperty("--edge", edge(row?.colour ?? null));
     for (const field of TYPED) {
@@ -190,7 +201,7 @@ export class AnnotationsDrawer {
     this.picker.draw(annotating.colour);
     element("revert-colour").hidden = !annotating.recoloured || barred !== undefined;
     const line = element("annotations-says");
-    if (says(line, annotating.says) && !this.wide) {
+    if (shows(line, annotating.says) && !this.wide) {
       // It says why the sheet stays, and may be under its lower edge.
       line.scrollIntoView({ block: "nearest" });
     }

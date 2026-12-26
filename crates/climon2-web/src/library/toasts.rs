@@ -55,7 +55,7 @@ use super::{
     viewers::{Heard, Sessions, Viewer, Viewers},
 };
 use crate::{
-    board::{fitted, within},
+    board::{fitted, undirected, within},
     showing::{Ask, Exchange, How, NO_TOAST, Toasted, Viewing},
 };
 use climon2_core::wire::Name;
@@ -481,10 +481,11 @@ fn news(kind: Kind) -> bool {
 
 /// What `toast` says, whose session is called `name` if it is news of one
 /// that has a name: the name before the session's title, or that input for
-/// the session may not have arrived.
+/// the session may not have arrived. Inside that sentence no page can keep
+/// the name's direction to itself, so it is written undirected.
 fn words(toast: &Toast, name: Option<&str>) -> String {
     if toast.kind == Kind::Unconfirmed {
-        return unconfirmed(name.unwrap_or(&toast.label));
+        return unconfirmed(&undirected(name.unwrap_or(&toast.label)));
     }
     name.map_or_else(
         || toast.label.clone(),
@@ -1401,6 +1402,23 @@ mod tests {
         let title = says("laptop: build");
         assert_eq!(told(&local, Some(&bare)), (Value::Null, title.clone()));
         assert_eq!(told(&local, None), (Value::Null, title));
+    }
+
+    /// WTERM-03: a name stands inside that sentence, which is the web
+    /// monitor's own, so it is written there without the characters that
+    /// change the direction of writing. Before a title it stands alone,
+    /// and is told as it is.
+    #[test]
+    fn wterm_03_a_name_inside_a_sentence_cannot_change_its_direction() {
+        let local = SessionAt::local(ID.parse().unwrap());
+        let named = row(local.clone(), "desk", Some("a\u{202e}p\u{2067}i\u{200f}"));
+        let (_, said) = told(Kind::Unconfirmed, &local, Some(&named));
+        assert_eq!(
+            said,
+            "Some keys may not have reached api. Check before typing them again."
+        );
+        let (_, news) = told(Kind::Attention, &local, Some(&named));
+        assert_eq!(news, "a\u{202e}p\u{2067}i\u{200f} \u{2022} laptop: build");
     }
 
     /// #2114: the web view that is asked says it of a session in

@@ -6,12 +6,12 @@ import { Announced, MOST } from "../src/announced";
 
 /** A live region that knows only what it may be used for. */
 function region() {
-  const lines: { name: string; textContent: string; remove(): void }[] = [];
+  const lines: { name: string; attributes: Record<string, string>; textContent: string; remove(): void }[] = [];
   const made = {
     children: lines,
     ownerDocument: {
       createElement(name: string) {
-        const line = { name, textContent: "", remove: () => void lines.splice(lines.indexOf(line), 1) };
+        const line = { name, textContent: "", attributes: {} as Record<string, string>, setAttribute: (name: string, value: string) => void (line.attributes[name] = value), remove: () => void lines.splice(lines.indexOf(line), 1) };
         return line;
       },
     },
@@ -31,6 +31,8 @@ test("wacc_05: each text is said in an element of its own, also one that says th
   expect(lines[0]).toBe(first);
   expect(lines[1]).not.toBe(first);
   expect(first.name).toBe("p");
+  // It may be what a session calls itself, and is a place of supplied.ts for that.
+  expect(first.attributes).toEqual({ "data-plain": "announced", dir: "auto" });
 });
 
 test("wacc_05: the latest few stay, and none once the web view is gone", () => {

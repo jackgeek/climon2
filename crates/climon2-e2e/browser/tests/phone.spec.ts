@@ -172,6 +172,8 @@ test("#2211: on a touch device in the wide layout a session is chosen with the o
   await page.keyboard.press("Enter");
   await expect.poll(() => selected(page)).toEqual(["alpha", "beta"]);
   expect(await focus(page)).toBe("key-row");
+  // The owner wants no frame around it: it is no control, and Tab goes on to its first key.
+  await expect(page.locator("#key-row")).toHaveCSS("outline-style", "none");
   await tell(page, [selection("beta")]);
   // The user asks for it, and it goes with the next choice.
   await tapsSession(page, touch);

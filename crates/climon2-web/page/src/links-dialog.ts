@@ -21,6 +21,7 @@ import { painted } from "./list";
 import type { Bindings, Relay, RelayCommand, Result } from "./messages";
 import { RELAY, focused } from "./relay-commands";
 import { Keymap } from "./routing";
+import { filled, plain, undirected } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 const field = (id: string) => element(id) as HTMLInputElement;
@@ -82,7 +83,7 @@ function drawn(relay: Relay, highlighted: boolean): HTMLElement {
     cell.dataset.label = label;
     // Each text keeps its writing direction to itself.
     const text = document.createElement("bdi");
-    text.textContent = relay[name] as string | null;
+    plain(text, "links-row", relay[name] as string | null);
     cell.append(text);
     if (name === "label") {
       painted(text, relay.state === "linked" ? "running" : relay.state);
@@ -262,10 +263,10 @@ export class LinksDialog {
     element("links-unfollowed").hidden = !unfollowed;
     element("links-empty").hidden = relays.length > 0;
     element("links-heads").hidden = relays.length === 0;
-    element("links-said").textContent = linking.said ?? "";
+    plain(element("links-said"), "links-said", linking.said);
     this.forms(lost);
     const forgetting = linking.form?.kind === "forget" ? linking.form : undefined;
-    element("forget-name").textContent = forgetting?.name ?? "";
+    plain(element("forget-name"), "forget", forgetting?.name);
     this.disables("forget-confirm", lost, "forget-cancel");
   }
 
@@ -284,8 +285,9 @@ export class LinksDialog {
       element("links-rows").replaceChildren(...items);
       (items[relays.indexOf(relay as Relay)] ?? element("links-list")).append(more);
       more.hidden = !relay;
-      element("links-print").textContent = relay ? `Fingerprint ${relay.fingerprint} · paired ${relay.paired}` : "";
-      element("links-reason").textContent = relay?.reason ?? "";
+      plain(element("links-fingerprint"), "links-detail", relay?.fingerprint);
+      plain(element("links-paired"), "links-detail", relay?.paired);
+      plain(element("links-reason"), "links-detail", relay?.reason);
       const again = [...element("links-rows").querySelectorAll<HTMLElement>("[data-relay]")];
       again.find((button) => focused !== undefined && button.dataset.relay === focused)?.focus();
     }
@@ -312,8 +314,8 @@ export class LinksDialog {
     }
     const again = form?.kind === "pair" && form.relay !== null;
     element("links-address-row").hidden ||= again;
-    element("links-form-says").textContent = says(form, linking.pairs);
-    element("links-error").textContent = linking.error ?? "";
+    plain(element("links-form-says"), "links-said", says(form, linking.pairs));
+    plain(element("links-error"), "links-said", linking.error);
     element("links-submit").textContent = has?.does ?? "";
     if (lost || form?.kind !== "pair") {
       pin.value = "";
@@ -331,8 +333,8 @@ export class LinksDialog {
   /** Fills the fields for `form`, which has just opened, and gives its first one the keyboard, or the list as a form closes. */
   private fills(form: Linking["form"], was: boolean): void {
     const of = form as { name?: string; suggested?: string; address?: string } | undefined;
-    field("links-name").value = of?.suggested ?? of?.name ?? "";
-    field("links-address").value = of?.address ?? "";
+    filled(field("links-name"), "links-field", of?.suggested ?? of?.name);
+    filled(field("links-address"), "links-field", of?.address);
     field("links-pin").value = "";
     const first = FIELDS.map((one) => field(`links-${one}`)).find((one) => one.getClientRects().length > 0);
     if (first) {
@@ -356,10 +358,10 @@ export class LinksDialog {
 /** What the open form says above its fields. */
 function says(form: Linking["form"], pairs: boolean): string {
   if (form?.kind === "naming") {
-    return `Paired. Suggested name: ${form.suggested}. Its key fingerprint is ${form.fingerprint}: compare it with the relay's screen.`;
+    return `Paired. Suggested name: ${undirected(form.suggested)}. Its key fingerprint is ${undirected(form.fingerprint)}: compare it with the relay's screen.`;
   }
   if (form?.kind === "pair" && pairs) {
-    return `Pairing with the relay at ${form.address}...`;
+    return `Pairing with the relay at ${undirected(form.address)}...`;
   }
-  return form?.kind === "pair" && form.relay !== null ? `Pair again with the relay at ${form.address}.` : "";
+  return form?.kind === "pair" && form.relay !== null ? `Pair again with the relay at ${undirected(form.address)}.` : "";
 }

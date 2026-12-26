@@ -10,7 +10,7 @@
 //! removed, and at most [`TITLE_MOST`] characters are kept. A browser
 //! that asked for names to be hidden gets fixed words instead, and
 //! nothing of the session.
-use crate::browsers::DaysLeft;
+use crate::{board::directs, browsers::DaysLeft};
 use serde_json::json;
 
 /// The most characters of a title.
@@ -120,16 +120,6 @@ impl Kind {
             _ => "more",
         }
     }
-}
-
-/// Whether `character` changes the direction text is drawn in: the marks,
-/// embeddings, overrides and isolates of the Unicode bidirectional
-/// algorithm.
-fn directs(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-    )
 }
 
 /// `label` as a title: without control and direction-changing characters,

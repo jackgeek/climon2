@@ -311,6 +311,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/stops.ts",
             "src/store.ts",
             "src/strip.ts",
+            "src/supplied.ts",
             "src/swatches.ts",
             "src/swipe.ts",
             "src/take.ts",
