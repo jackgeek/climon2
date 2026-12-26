@@ -201,16 +201,49 @@ fn a_sign_in_that_prints_no_code_tells_the_user_to_sign_in_by_hand() {
     }
 }
 
-/// A run that calls itself a success and signed nobody in says nothing,
-/// and no other begins.
+/// A run that calls itself a success and signed nobody in: the look being
+/// taken when it ended may be older than the login, so the second one
+/// after it counts, and the user is told as after any other failure.
 #[test]
-fn a_sign_in_that_ends_well_with_nobody_signed_in_is_left_at_that() {
-    let (mut bare, login) = Bare::shown();
-    bare.ends(login, RunEnd::Exited(Some(0)));
-    assert_eq!(bare.said(), NOTHING);
+fn a_sign_in_that_ends_well_with_nobody_signed_in_did_not_complete() {
+    let ended_well = |mut bare: Bare, login| {
+        bare.ends(login, RunEnd::Exited(Some(0)));
+        assert_eq!(bare.said(), NOTHING);
+        assert_eq!(bare.poll(NOT_LOGGED_IN), NOTHING);
+        // A look that shows nothing does not count.
+        assert_eq!(bare.poll_fails("Network is unreachable", 1).len(), 1);
+        bare
+    };
+    let (bare, login) = Bare::shown();
+    let mut bare = ended_well(bare, login);
+    let told = [done(), show(2, SPENT, None), needed(Some(SPENT))];
+    assert_eq!(bare.poll(NOT_LOGGED_IN), told);
     bare.stays_signed_out();
     assert_eq!(bare.poll(LOGGED_IN), [done(), up(), ready()]);
-    bare.rests();
+
+    // It never printed an address.
+    let (bare, login) = Bare::signed_out();
+    let mut bare = ended_well(bare, login);
+    let told = [show(1, UNSHOWN, None), needed(Some(UNSHOWN))];
+    assert_eq!(bare.poll(NOT_LOGGED_IN), told);
+    bare.stays_signed_out();
+
+    // The user backs out before the second look: they are told no more.
+    let (mut bare, login) = Bare::shown();
+    bare.ends(login, RunEnd::Exited(Some(0)));
+    assert_eq!(bare.poll(NOT_LOGGED_IN), NOTHING);
+    let told = [needed(Some(BY_HAND))];
+    assert_eq!(bare.hears(&refused(1, "cancelled")), told);
+    bare.stays_signed_out();
+
+    // A login came between: the next sign-in begins afresh.
+    let (mut bare, login) = Bare::shown();
+    bare.ends(login, RunEnd::Exited(Some(0)));
+    assert_eq!(bare.poll(NOT_LOGGED_IN), NOTHING);
+    assert_eq!(bare.poll(LOGGED_IN), [done(), up(), ready()]);
+    assert_eq!(bare.poll(NOT_LOGGED_IN), [needed(None)]);
+    bare.login();
+    bare.stays_signed_out();
 }
 
 /// What `devtunnel user login -d` prints is untrusted in form: only a
@@ -289,6 +322,8 @@ fn only_the_providers_own_sign_in_page_and_a_code_are_shown() {
         "-ABCD",
         "ABCD-",
         "ABCD_1234",
+        "abcd12345",
+        "shown below",
         "ABCD12345.",
         "ABCD\u{1b}[2J",
         "ÀBCD1234",

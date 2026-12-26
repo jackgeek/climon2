@@ -60,7 +60,8 @@ and stores nothing.
 
 - **What is shown.** A line of the sign-in is taken only when it names one
   address, that address is a device sign-in page of the account's provider,
-  and the word after `code` or `code:` is 4 to 16 letters, digits and hyphens.
+  and the word after `code` or `code:` is 4 to 16 capital letters, digits and
+  hyphens.
   The pages are `https://microsoft.com/devicelogin`,
   `https://login.microsoft.com/device` and `https://www.microsoft.com/link`
   for a Microsoft account, and `https://github.com/login/device` for GitHub.
@@ -79,7 +80,9 @@ and stores nothing.
   as exit code 3 says, the sign-in is offered once more.
 - **A code that is not used.** When the run ends with nobody signed in, the
   plugin withdraws the code and tells the user, once, to sign in with
-  `devtunnel` themselves. It starts no other run by itself.
+  `devtunnel` themselves. A run that ends with exit code 0 has two answers of
+  `user show` in which to be borne out, since the first may be older than the
+  login. The plugin starts no other run by itself.
 - **A host with nowhere to prompt.** The plugin ends the run and never starts
   another. The state's message says how to sign in.
 - **A look that fails.** When `user show` gives no answer the state is
@@ -108,6 +111,7 @@ shape comes from:
 | `user show --json` with nobody signed in; exit code 3 and `Login required.`; exit code 1 and the line of a service out of reach | Measured for the plugin's decisions on Linux. The last two were seen from other commands, not from `user show`. |
 | The sign-in's sentence for a GitHub account | The texts the 1.0.2214 program holds. Not seen printed. |
 | The sign-in's sentence for a Microsoft account, and the pages' addresses | The sentence Microsoft's sign-in service gives programs to show. Not seen printed by `devtunnel`. |
+| A code in capital letters, digits and hyphens | The examples in the providers' documentation. A code in another form is not shown, and the user is told to sign in with `devtunnel`. |
 | The stream the sign-in prints on, what it prints after a login, how it ends when a code is not used, and its exit codes | Not measured. The plugin reads both streams and depends on none of the rest but exit code 0. |
 
 Nothing was measured on macOS or Windows.

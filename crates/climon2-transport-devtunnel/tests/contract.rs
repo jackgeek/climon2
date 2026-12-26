@@ -142,7 +142,6 @@ fn dt_09_an_option_that_is_unknown_mistyped_or_out_of_form_is_bad_options() {
         (json!({"label": 7}), "label must be text that is not empty"),
         (json!({"label": "work laptop"}), label),
         (json!({"label": "work.laptop"}), label),
-        (json!({"label": "--all-labels"}), "unknown"),
         (json!({"label": "caf\u{e9}"}), label),
         (json!({"label": "a b"}), label),
         (json!({"label": long}), label),
@@ -152,12 +151,6 @@ fn dt_09_an_option_that_is_unknown_mistyped_or_out_of_form_is_bad_options() {
         ),
     ] {
         for said in started(&options) {
-            if says == "unknown" {
-                // Hyphens are a label's own: it never stands alone on a
-                // command line.
-                assert_eq!(said[0]["result"], json!({}), "{options}");
-                continue;
-            }
             let error = &said[0]["error"];
             assert_eq!(said.len(), 1, "{options}: {said:?}");
             assert_eq!(error["data"]["code"], "bad-options", "{options}");
@@ -177,6 +170,9 @@ fn dt_09_every_good_value_is_taken() {
         json!({"account": "github", "allow_anonymous": true}),
         json!({"allow_anonymous": false, "label": "Work_Laptop-2"}),
         json!({"label": "a"}),
+        // Hyphens are a label's own: it never stands alone on a command
+        // line.
+        json!({"label": "--all-labels"}),
         json!({"label": longest}),
     ] {
         for said in started(&options) {

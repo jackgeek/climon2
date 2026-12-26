@@ -84,6 +84,15 @@ impl Notice {
     }
 }
 
+/// What a run that called itself a success still has to show: a login.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Claim {
+    /// It ended, and the look being taken then may be older than the login.
+    Made,
+    /// One look since then showed nobody signed in.
+    Doubted,
+}
+
 /// The sign-in, from the plugin's start to its end.
 pub struct SignIn {
     account: Account,
@@ -92,6 +101,8 @@ pub struct SignIn {
     /// Whether the user has had their sign-in since they were last signed
     /// in. It is offered once: a user who backs out is not asked again.
     offered: bool,
+    /// The claim of the last run, until a look bears it out or not.
+    claim: Option<Claim>,
     /// What the user was last told.
     told: Option<Notice>,
     open: Option<Prompt>,
@@ -105,6 +116,7 @@ impl SignIn {
             account,
             login: None,
             offered: false,
+            claim: None,
             told: None,
             open: None,
             mute: false,
@@ -123,6 +135,7 @@ impl SignIn {
 
     fn signed_out(&mut self, program: Option<&Path>, host: &mut Host) {
         if self.offered {
+            self.doubt(host);
             return;
         }
         self.offered = true;
@@ -135,6 +148,16 @@ impl SignIn {
             command.args(self.account.login());
             host.run(command, Stopping::Interrupt)
         });
+    }
+
+    /// Nobody is signed in after a sign-in was offered: the second look
+    /// that says so after a run claimed a login shows that there is none.
+    fn doubt(&mut self, host: &mut Host) {
+        match self.claim {
+            Some(Claim::Made) => self.claim = Some(Claim::Doubted),
+            Some(Claim::Doubted) => self.came_to_nothing(host),
+            None => {}
+        }
     }
 
     /// Takes what `event` says of the run of `devtunnel user login -d` or
@@ -167,6 +190,7 @@ impl SignIn {
             host.withdraw(prompt);
         }
         self.told = None;
+        self.claim = None;
         self.offered = false;
     }
 
@@ -187,12 +211,19 @@ impl SignIn {
         }
     }
 
-    /// The run ended by itself. With a login, the next look says so.
+    /// The run ended by itself. With a login, a look says so.
     fn ended(&mut self, end: RunEnd, host: &mut Host) {
         self.login = None;
         if end == RunEnd::Exited(Some(0)) {
-            return;
+            self.claim = Some(Claim::Made);
+        } else {
+            self.came_to_nothing(host);
         }
+    }
+
+    /// The run is over and signed nobody in: a code it gave is withdrawn.
+    fn came_to_nothing(&mut self, host: &mut Host) {
+        self.claim = None;
         let notice = match self.told {
             Some(Notice::Code(_)) => Notice::Spent,
             _ => Notice::Unshown,
@@ -221,6 +252,7 @@ impl SignIn {
     /// ends at once, and no other begins while nobody is signed in.
     fn decline(&mut self, host: &mut Host) {
         self.end_login(host);
+        self.claim = None;
         self.told = Some(Notice::Declined);
     }
 

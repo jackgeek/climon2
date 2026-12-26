@@ -72,10 +72,11 @@ fn code(words: &[&str]) -> Option<Passcode> {
     is_code(code).then(|| Passcode::parse(code)).flatten()
 }
 
-/// Whether `word` has the form of a device code: letters and digits, with
-/// hyphens between them.
+/// Whether `word` has the form of a device code: capital letters and
+/// digits, with hyphens between them. No code of either provider is
+/// known in another form, and a word of the sentence is not taken for one.
 fn is_code(word: &str) -> bool {
-    let of_a_code = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    let of_a_code = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-';
     let fits = (SHORTEST_CODE..=LONGEST_CODE).contains(&word.len());
     let edged = word.starts_with('-') || word.ends_with('-');
     fits && !edged && word.bytes().all(of_a_code)
