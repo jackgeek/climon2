@@ -93,7 +93,32 @@ user input: it changes no activity or attention, as
 [Status changed](event-status-changed.md) describes. Payload bytes reach the application exactly,
 including `00 ff 41`, NUL and invalid UTF-8, and a payload larger than one
 frame is sent as several Input requests, each with its own request ID.
-When the controller's input admission ends, by
-[revocation](../../../../GLOSSARY.md#attachment-and-control), departure or
-termination, its input and Focus reports not yet written are discarded and
-an open application paste is closed with its end marker.
+
+### When the controller stops controlling
+
+Accepted input can still wait in the daemon, because the command has not read
+what came before it. What happens to it depends on how the controller stops:
+
+- **It leaves on purpose**, by [Leave](request-leave.md) or
+  [Yield](request-yield.md). Its accepted input and Focus reports stay and
+  are still written, in order, ahead of any input of the next controller
+  ([#2251](https://github.com/jackgeek/climon2/issues/2251)). An
+  application paste it left open is then closed with its end marker.
+- **It loses control or its connection, or the session is being ended.** On
+  a [revocation](../../../../GLOSSARY.md#attachment-and-control), an
+  unexpected departure or a committed termination, its input and Focus
+  reports not yet written are discarded, and an open application paste is
+  closed with its end marker. Input that an earlier controller left on
+  purpose stays, except that nothing is written to a command that was hung up.
+
+Input left on purpose holds up a later controller for at most five seconds.
+The time starts when that controller's own Input or Focus report is accepted
+and has to wait behind it. After five seconds the daemon drops all that is
+still unwritten of the input left on purpose, by whichever controllers, closes
+a paste it leaves open, and goes on with the later controller's input. The
+drop can cut one Input short. No message reports it. While no later
+controller's input waits, there is no time limit.
+
+The later controller is granted control, restored and shown output at once:
+only its input waits. The success of an Input or of a departure never proves
+that the command read the input.

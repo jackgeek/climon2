@@ -38,7 +38,6 @@ use climon2_vt::{Geometry, Signal, Vt, VtConfig};
 use command::{Command, Read, classify};
 use delivery::{DISPLAY_CHUNK, Delivery, Out};
 use final_flush::FinalFlush;
-use paste::PasteTracker;
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
@@ -80,7 +79,6 @@ struct Session<'a, C> {
     /// control state already applied: performed before any later effect.
     marked: Vec<Effect>,
     pty_writes: PtyWrites,
-    paste: PasteTracker,
     command: Command,
     /// The initial attach window's end, on the turn clock (`moment`), so a
     /// `test-hooks` controllable clock moves it.
@@ -162,7 +160,6 @@ pub(crate) fn serve(
         pending_restorations: BTreeMap::new(),
         marked: Vec::new(),
         pty_writes: PtyWrites::default(),
-        paste: PasteTracker::default(),
         command: Command::Running,
         initial_deadline,
         final_flush: None,
@@ -812,13 +809,13 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
-    /// One ordered queue: replies and paste cleanup before later input, and
+    /// One ordered queue: replies before input, a paste's end behind it, and
     /// a partly written sequence always completes first.
     fn write_pty(&mut self) -> io::Result<()> {
         let pty = &mut *self.pty;
-        let written = self.pty_writes.write_with(|bytes| pty.write(bytes))?;
-        self.paste.written(&written);
-        Ok(())
+        let bracketed_paste = self.vt.bracketed_paste();
+        self.pty_writes
+            .write_with(bracketed_paste, |bytes| pty.write(bytes))
     }
 
     // Outgoing frames and deadlines.
@@ -853,6 +850,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     fn deadlines(&mut self) -> io::Result<()> {
+        self.pty_writes.expire(self.moment.monotonic);
         self.stalled()?;
         self.restore_deadlines()
     }
@@ -1035,14 +1033,15 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn input_effect(&mut self, effect: Effect) {
         match effect {
             Effect::EnableInput { conn } => self.enable_input(conn.0),
-            Effect::DiscardPendingInput { conn } => self.discard_input(conn.0),
+            Effect::DiscardPendingInput { conn } => self.pty_writes.discard(conn.0),
+            Effect::LeavePendingInput { conn } => self.pty_writes.leave(conn.0),
             other => self.presentation_effect(other),
         }
     }
 
     fn presentation_effect(&mut self, effect: Effect) {
         match effect {
-            Effect::ClosePaste => self.close_paste(),
+            Effect::ClosePaste => self.pty_writes.close_paste(),
             Effect::ResizeHost { conn, host } => self.resize_host(conn.0, host),
             other => self.period_effect(other),
         }
@@ -1175,15 +1174,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         if let Some(delivery) = self.deliveries.get_mut(&id) {
             delivery.ready();
         }
-    }
-
-    fn discard_input(&mut self, id: u64) {
-        self.pty_writes.discard(id);
-    }
-
-    fn close_paste(&mut self) {
-        let bytes = self.paste.cleanup(self.vt.bracketed_paste());
-        self.pty_writes.daemon(&bytes);
     }
 
     fn resize_host(&mut self, id: u64, host: TerminalSize) {

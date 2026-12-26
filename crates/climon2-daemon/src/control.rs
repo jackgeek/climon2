@@ -103,7 +103,11 @@ pub enum Effect {
     EnableInput { conn: ConnectionId },
     /// Admission ended: drop this attachment's unwritten input.
     DiscardPendingInput { conn: ConnectionId },
-    /// Admission ended: queue PTY cleanup bytes for an open application paste.
+    /// This attachment leaves on purpose: its unwritten input stays, ahead of
+    /// any later controller's (#2251).
+    LeavePendingInput { conn: ConnectionId },
+    /// Admission ended: once the input that stays is written, close an
+    /// application paste it leaves open.
     ClosePaste,
     /// End this attachment's presentation: commit its release bytes.
     Release { conn: ConnectionId },
@@ -730,7 +734,8 @@ mod tests {
             ordinary(host()).issued_after(authority(period, restoration))
         }
 
-        /// A ready controller's departure: its admission ends.
+        /// A ready controller's loss, takeover or termination: its admission
+        /// ends.
         pub(in crate::control) fn ended_admission(conn: ConnectionId) -> [Effect; 2] {
             [DiscardPendingInput { conn }, ClosePaste]
         }
@@ -779,7 +784,7 @@ mod tests {
         /// The effects of a ready controller's deliberate detach, before
         /// succession.
         pub(in crate::control) fn detached(conn: ConnectionId) -> [Effect; 3] {
-            [DiscardPendingInput { conn }, ClosePaste, Release { conn }]
+            [LeavePendingInput { conn }, ClosePaste, Release { conn }]
         }
     }
 

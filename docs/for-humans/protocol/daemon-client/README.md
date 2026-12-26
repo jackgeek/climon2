@@ -698,6 +698,9 @@ revision-1 connections, as daemon policy rather than wire values
 - A controller that does not confirm [Ready](request-ready.md) within 30
   seconds, plus one second per 4 MiB of its restoration, is lost, an
   unexpected departure.
+- Input that a controller left behind by a deliberate departure holds up the
+  next controller's input for
+  [at most five seconds](request-input.md#when-the-controller-stops-controlling).
 - The daemon writes without blocking, so a congested connection delays no
   other connection, the reading of the command's output or control.
 

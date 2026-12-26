@@ -11,6 +11,7 @@ mod idle;
 mod interactive;
 mod kept;
 mod last_screen;
+mod leaving;
 mod limits;
 mod notifications;
 mod passive;

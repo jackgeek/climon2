@@ -148,7 +148,7 @@ The end of an attachment's current control, distinct from ending the attachment 
 _Avoid_: Detach, session end, read-only mode
 
 **Control period**:
-One uninterrupted period in which a particular client controls a session, numbered in increasing order; every grant begins a new period, and input from an earlier period is discarded.
+One uninterrupted period in which a particular client controls a session, numbered in increasing order; every grant begins a new period, and a request made under an earlier period is refused.
 _Avoid_: Attachment, client identity
 
 **Take control**:
