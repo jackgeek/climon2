@@ -656,11 +656,12 @@ fn parse_plugin(arguments: Vec<OsString>) -> Result<PluginArgs, UsageError> {
     let (verb, rest) = arguments.split_first().ok_or(UsageError)?;
     let is = |syntax: &Syntax| verb == syntax.name || verb == syntax.shortcut;
     if is(&PLUGIN_LIST) {
-        return json_only(rest).map(|json| PluginArgs::List { json });
+        json_only(rest).map(|json| PluginArgs::List { json })
+    } else if is(&PLUGIN_OPTIONS) {
+        plugin_options(rest)
+    } else {
+        Err(UsageError)
     }
-    is(&PLUGIN_OPTIONS)
-        .then(|| plugin_options(rest))
-        .unwrap_or(Err(UsageError))
 }
 
 /// `plugin options` takes exactly a kind and a name, neither of them a
