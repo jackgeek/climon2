@@ -25,6 +25,8 @@ climon2-platform = { path = "../climon2-platform", features = ["test-hooks"] }
 # Only to read the content fixtures' events (#518).
 serde_json.workspace = true
 tempfile = "3.27.0"
+# Temporary climon2 homes whose runtime directories go with them (#2246).
+climon2-test-home = { path = "../climon2-test-home" }
 
 # The terminal that drives the packaged relay, on every platform (#548).
 climon2-test-term = { path = "../climon2-test-term" }

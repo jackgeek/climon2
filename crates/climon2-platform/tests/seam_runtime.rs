@@ -2,6 +2,10 @@
 //! one folder limit `climon2-core` holds fits the system's real socket path
 //! limit wherever climon2 runs, and its sockets behave as std's
 //! `UnixStream` and `UnixListener` do.
+
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
+
 use climon2_core::{
     config::RuntimeSettings,
     layout::{RUNTIME_DIRECTORY_MAX, RuntimeLayout},
@@ -104,6 +108,30 @@ fn a_stream_shut_for_writing_writes_no_more() {
 
     assert!((&client).write(b"x").is_err());
     assert_eq!(server.read(&mut [0]).unwrap(), 0);
+}
+
+/// #2224: a stream closed once it may be loses nothing it wrote, though it
+/// never read what its peer sent before that, and its peer writes again
+/// after it and before reading.
+#[test]
+fn a_stream_closed_once_it_may_be_loses_nothing_it_wrote() {
+    let folder = folder();
+    let (_listener, mut client, mut server) = connected(folder.path());
+    server.set_nonblocking(true).unwrap();
+    server.write_all(&[7; 100]).unwrap();
+    client.write_all(b"unread").unwrap();
+
+    let waiting = (!server.may_close()).then_some(server);
+    // Refused where the stream is closed by now.
+    let _ = client.write(b"late");
+
+    let mut received = [0; 100];
+    client.read_exact(&mut received).unwrap();
+    assert_eq!(received, [7; 100]);
+    drop(client);
+    if let Some(mut server) = waiting {
+        give_up::wait_for("the peer's end", || server.may_close().then_some(()));
+    }
 }
 
 /// Nonblocking, a read with nothing to read and an accept with nothing to

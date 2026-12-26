@@ -1,9 +1,8 @@
 //! #860's Measure case (#946; CHR-12, DRW-11; chrome.md and
 //! sessions-drawer.md, "Animation"): on the boundary geometry with its
 //! largest population, the monitor's focused small sessions drawer moves to
-//! large with `/` and back with Escape, once a second, fading its text out,
-//! moving, and fading the new text in, over the session's cells, which fade
-//! as the drawer covers them. Each change is timed from its key until its
+//! large with `/` and back with Escape, once a second, the large drawer's
+//! text fading in where it opens and out before it goes. Each change is timed from its key until its
 //! end state shows with nothing faded. Meanwhile one row of the host is
 //! watched for a faded cell, and the monitor's log for the overruns that
 //! skip a change's fades. Every session writes in the background, s001
@@ -23,9 +22,11 @@ use crate::{
     matrix::Case,
     sample,
 };
+use climon2_core::config::tui::{DrawerWidths, Width};
 use climon2_test_term::{
     Cell, Color, Terminal,
     drawer::{any, large},
+    look::small_drawer,
 };
 use serde_json::{Value, json};
 use std::{
@@ -68,14 +69,18 @@ impl Host {
     }
 }
 
-/// The small sessions drawer's width on `screen`, while its top border
-/// shows whole below the status drawer, its title set into it: the column
-/// of its top-right corner.
-fn small(screen: &str) -> Option<usize> {
-    let row = screen.lines().nth(3)?;
-    let border = row.strip_prefix("╭─ sessions ─")?;
-    let corner = border.chars().position(|cell| cell == '╮')?;
-    Some("╭─ sessions ─".chars().count() + corner)
+/// The small sessions drawer's width at rest on a host `cols` wide: the
+/// default settings', on a host wide enough not to show it collapsed. Its rule shows from the slide's first frames, so
+/// that it shows at all does not say that it has stopped (#1920).
+fn resting(cols: u16) -> usize {
+    let widths = DrawerWidths::default();
+    match widths.small {
+        Width::Cells(cells) => cells.into(),
+        Width::Percent(percent) => {
+            let wanted = usize::from(cols) * usize::from(percent) / 100;
+            wanted.max(widths.small_min.into())
+        }
+    }
 }
 
 /// Where a change heads.
@@ -88,7 +93,9 @@ enum Toward {
 }
 
 /// Whether any of `cells` is faded: drawn in a direct colour, which with
-/// these colour replies only a fade draws.
+/// these colour replies only a fade draws. The monitor's environment names
+/// no 24-bit colour (`COLORTERM`), so nothing at rest is drawn in one: not a
+/// dialog's line, its backdrop or the highlight.
 fn faded(cells: &[Cell]) -> bool {
     cells
         .iter()
@@ -96,13 +103,11 @@ fn faded(cells: &[Cell]) -> bool {
 }
 
 /// Whether `screen` shows the end state a change heads for: the large
-/// drawer drawn whole, or the small one at rest and no large one. Without
-/// the colour replies, the large drawer's frame moves with its text
-/// clipped inside, so the small drawer's title shows before it is at rest.
+/// drawer drawn whole, or the small one at rest and no large one.
 fn ended(toward: Toward, screen: &str) -> bool {
     match toward {
         Toward::Large => large(screen).is_some(),
-        Toward::Small(width) => small(screen) == Some(width) && !any(screen),
+        Toward::Small(width) => small_drawer(screen) == Some(width) && !any(screen),
     }
 }
 
@@ -143,11 +148,11 @@ impl Bench {
         let (admitted, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
         probes.record(Probe::Readiness, Some(ready));
         select(&mut terminal, "s001", false)?;
+        let rest = resting(case.geometry.cols);
         terminal.send(FOCUS)?;
         terminal.wait_for_screen_within(SETUP, |screen| {
-            small(screen).is_some() && shows(screen, "s001", false)
+            ended(Toward::Small(rest), screen) && shows(screen, "s001", false)
         })?;
-        let rest = small(&terminal.screen()).unwrap_or_default();
         let sampler = Sampler::start(
             Watched {
                 clients: vec![host::pid(&terminal)],
@@ -227,17 +232,31 @@ mod tests {
         assert_eq!(hosts, [(30, true), (120, true), (30, false)]);
     }
 
+    /// The band over the small drawer `width` wide, and the row under it.
+    fn small(width: usize) -> String {
+        let (gap, rule) = (width - 7, "─".repeat(width));
+        format!(" c2{:gap$}⌕ ≪  s001\n{rule}▄▄▄▄\n", "")
+    }
+
     /// The large drawer is the end of `/`; the small drawer at rest with
     /// no large one, the end of Escape.
     #[test]
     fn each_change_ends_where_its_key_heads() {
-        let sessions = format!("x\nx\nx\n╭─ sessions ─{}╮ session", "─".repeat(10));
-        assert_eq!(small(&sessions), Some(23));
+        let sessions = small(23);
         assert!(ended(Toward::Small(23), &sessions));
         assert!(!ended(Toward::Small(30), &sessions));
         assert!(!ended(Toward::Large, &sessions));
-        assert_eq!(small("╭─ sessions ─╮"), None);
-        assert_eq!(small("x\nx\nx\n─ sessions ─╮"), None);
+        let moving = format!("{sessions}╭─ sessions ─╮\n");
+        assert!(!ended(Toward::Small(23), &moving), "still moving");
+    }
+
+    /// The small drawer is waited for at the width it rests at, 15% of
+    /// the host and at least 30 cells, not at one it slides through (#1920).
+    #[test]
+    fn the_small_drawer_rests_at_its_default_width() {
+        assert_eq!([120, 500].map(resting), [30, 75]);
+        assert!(ended(Toward::Small(resting(500)), &small(75)));
+        assert!(!ended(Toward::Small(resting(500)), &small(22)), "sliding");
     }
 
     /// Only a direct colour is a fade: the default, ANSI and palette

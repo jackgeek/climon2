@@ -196,7 +196,7 @@ fn ctl_09_choosing_a_session_another_client_controls_takes_control_of_it() {
 /// Terminate and remove is confirmed. Returns once its row is gone, which
 /// leaves only the search for it, and closes the drawer.
 fn deletes(monitor: &mut Terminal, title: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send(title).unwrap();
     lists(monitor, &[&["Running", title]]);
     monitor.send("\x1b[B\x1b[3~").unwrap();
@@ -454,7 +454,7 @@ fn ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor() {
     state_is(&package, &plain, &free());
 
     support::remote::report_state(&package, "Plain", "blocked:kind=question");
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send("Plain").unwrap();
     lists(&mut monitor, &[&["Needs attention", "Plain"]]);
     monitor.send("\x1b[B").unwrap();
@@ -473,11 +473,12 @@ fn ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor() {
     finished(&package);
 }
 
-/// A kept session that shows `RUNS`, and once `$HOME/<name>` exists shows
+/// A kept session that shows `RUNS` on its second row, as the read-only
+/// history tab covers the first, and once `$HOME/<name>` exists shows
 /// `LATER` on its next row and ends.
 fn ending(package: &Package, title: &str, name: &str) -> String {
     let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007RUNS'; \
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007\\r\\nRUNS'; \
          until [ -e \"$HOME/{name}\" ]; do sleep 0.05; done; printf '\\r\\nLATER'"
     );
     kept(package, &script)
@@ -485,11 +486,13 @@ fn ending(package: &Package, title: &str, name: &str) -> String {
 
 /// Finds the ended session `title` in the session finder and chooses it.
 fn chooses_ended(monitor: &mut Terminal, title: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send(title).unwrap();
     lists(monitor, &[&["Succeeded", title]]);
     monitor.send("\x1b[B").unwrap();
     monitor.send("\r").unwrap();
+    // The centred drawer leaves some of the session's text in sight.
+    support::drawer::wait_closed(monitor);
 }
 
 /// The session that initial selection took, of those titled `titles`: it

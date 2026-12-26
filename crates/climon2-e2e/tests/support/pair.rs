@@ -29,10 +29,12 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// A hub monitor's terminal: wide enough that its status bar shows the
 /// control beside a remote session's machine and long command label
 /// (#855: a bar too narrow drops its items from the end), and that its
-/// large sessions drawer's list, left of the annotations (#858), shows
-/// those labels whole.
+/// large sessions drawer is as wide as it gets, 110 cells (#1484), and
+/// shows those labels whole.
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 300;
+/// Its small sessions drawer's default width, 15% of the host.
+pub const HUB_SMALL: usize = 45;
 
 /// The line a [`super::remote`] session prints once sized to a hub
 /// monitor's whole host but its status bar.
@@ -100,13 +102,13 @@ pub fn framed_monitor_with(hub: &Package, monitor: Value) -> Terminal {
 
 /// [`hub_monitor_in`] with chrome on.
 pub fn framed_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, (monitor, env), (true, HUB_COLS))
+    spawn_hub(hub, (monitor, env), (true, HUB_COLS), serde_json::json!({}))
 }
 
 /// [`framed_monitor`] on a host `cols` wide: the links dialog's columns
 /// grow with the host. Its process is given the environment `env` adds.
 pub fn framed_monitor_on(hub: &Package, cols: u16, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, (serde_json::json!({}), env), (true, cols))
+    spawn_hub(hub, (serde_json::json!({}), env), (true, cols), Value::Null)
 }
 
 /// How long a hub monitor here lets its clients take to shut down, unless a test
@@ -123,15 +125,34 @@ const FINAL_HOST_MS: u32 = 300_000;
 
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, (monitor, env), (false, HUB_COLS))
+    spawn_hub(
+        hub,
+        (monitor, env),
+        (false, HUB_COLS),
+        serde_json::json!({}),
+    )
+}
+
+/// [`hub_monitor`], or [`framed_monitor`] with `chrome`, whose
+/// configuration sets the settings `tui` under `tui` (#1474).
+pub fn themed_monitor(hub: &Package, tui: Value, chrome: bool) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), &[]), (chrome, HUB_COLS), tui)
+}
+
+/// [`framed_monitor_in`] with no `monitor` section, whose configuration
+/// sets the settings `tui` under `tui` (#2068).
+pub fn framed_themed_monitor(hub: &Package, tui: Value, env: &[(&str, &str)]) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), env), (true, HUB_COLS), tui)
 }
 
 /// A hub monitor as [`hub_monitor_in`] starts it, with chrome and key
-/// hints on if `chrome`, on a host `cols` wide.
+/// hints on if `chrome`, on a host `cols` wide, and with the other `tui`
+/// settings `tui` sets.
 fn spawn_hub(
     hub: &Package,
     (mut monitor, env): (Value, &[(&str, &str)]),
     (chrome, cols): (bool, u16),
+    mut tui: Value,
 ) -> Terminal {
     let home = hub.isolation.climon2_home();
     let preferences = SUPPRESSED[usize::from(chrome)];
@@ -145,7 +166,8 @@ fn spawn_hub(
             deadlines[name] = Value::from(generous);
         }
     }
-    let tui = serde_json::json!({ "show_key_hints": chrome });
+    tui["show_key_hints"] = Value::from(chrome);
+    tui["show_tips"] = Value::from(false);
     let config = serde_json::json!({ "monitor": monitor, "tui": tui });
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     let mut command = hub.command("c2");
@@ -157,7 +179,7 @@ fn spawn_hub(
     let checked = hub.isolation.climon2_home();
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal
         .wait_for_screen(|screen| drawn(screen).is_some())
         .unwrap();
@@ -184,12 +206,47 @@ pub fn strip(screen: &str) -> Option<String> {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row, and gives the rows
-/// of the screen that listed them (#1170).
+/// texts and no other row, and gives the rows of the screen that listed them
+/// (#1170). A row's texts are its status, its machine and its title, those
+/// that matter: the row draws them the other way about, from its title to
+/// its status (#1490). A wait given up panics where `lists` was called, with
+/// [`listing`]'s report (#2185).
+#[track_caller]
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
+    match listing(terminal, wanted) {
+        Ok(rows) => rows,
+        Err(report) => panic!("{report}"),
+    }
+}
+
+/// [`lists`], for a hub monitor of `hub` whose rows are sessions of
+/// `relay`'s home: a wait given up also reports what the hub's monitors and
+/// the home's relays logged, which says whether the link was up (#2185).
+#[track_caller]
+pub fn lists_relayed(
+    terminal: &mut Terminal,
+    wanted: &[&[&str]],
+    (hub, relay): (&Package, &Package),
+) -> Vec<String> {
+    match listing(terminal, wanted) {
+        Ok(rows) => rows,
+        Err(report) => panic!(
+            "{report}\nthe hub's monitors logged:\n{}\nthe home's relays logged:\n{}",
+            logged(hub, "monitor-"),
+            logged(relay, "relay-")
+        ),
+    }
+}
+
+/// What [`lists`] waits for, or the report of a wait given up: the rows
+/// wanted and those listed, whether the drawer's key was pressed, and the
+/// whole screen, as `listed []` alone is a drawer that lists nothing, one
+/// that is closed and one half drawn (#2185). An open drawer's last line is
+/// the status strip, which gives each relay's link.
+fn listing(terminal: &mut Terminal, wanted: &[&[&str]]) -> Result<Vec<String>, String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
-        texts.iter().all(|text| match rest.find(text) {
+        texts.iter().rev().all(|text| match rest.find(text) {
             Some(at) => {
                 rest = &rest[at + text.len()..];
                 true
@@ -207,12 +264,27 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     };
     // The links dialog does not open over the large drawer (KEY-04, #851),
     // so once it closes the drawer is opened again; over an open drawer or
-    // dialog prefix+g does nothing.
-    if drawn(&terminal.screen()).is_none() {
-        terminal.send("\x1dg").unwrap();
+    // dialog Ctrl+G does nothing.
+    let trimmed = |screen: &str| -> String {
+        let lines: Vec<_> = screen.lines().map(str::trim_end).collect();
+        lines.join("\n")
+    };
+    let first = terminal.screen();
+    let pressed = drawn(&first).is_none();
+    if pressed {
+        terminal.send("\x07").unwrap();
     }
-    super::found(terminal, listed)
-        .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))
+    super::found(terminal, listed).map_err(|_| {
+        let screen = terminal.screen();
+        let key = ["not pressed: a whole drawer was drawn", "pressed"][usize::from(pressed)];
+        format!(
+            "wanted {wanted:?}, listed {:?}\nthe drawer's key was {key}\n\
+             the screen as the wait began:\n{}\nthe screen as it was given up:\n{}",
+            rows(&screen),
+            trimmed(&first),
+            trimmed(&screen)
+        )
+    })
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,
@@ -725,15 +797,28 @@ pub fn runs(pid: i32, end: &str) -> bool {
     line.ends_with(end)
 }
 
-/// Waits until a relay shows the address it listens on, and gives it.
-fn listening(terminal: &mut Terminal) -> SocketAddr {
-    terminal
-        .wait_for_screen(|screen| {
-            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
-        })
-        .unwrap();
-    listen_address(&terminal.row(1))
+/// The address a relay's Listening screen shows, once `screen` shows it
+/// whole: the key bar, drawn last, is on the last row, and the detail row
+/// ends with the count of hub monitors remembered. A detail row that has
+/// not all arrived can end in the middle of the port, and what is there
+/// is still an address (#2185; #1010).
+pub fn listening_at(screen: &str) -> Option<SocketAddr> {
+    let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+    let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+    let detail = rows
+        .get(1)
+        .filter(|row| whole && row.ends_with(" remembered"))?;
+    detail.trim().split(" · ").next()?.parse().ok()
+}
+
+/// Waits until a relay shows the address it listens on, and gives it, read
+/// from the very screen the wait ended on ([`listening_at`]).
+#[track_caller]
+pub fn listening(terminal: &mut Terminal) -> SocketAddr {
+    match super::found(terminal, listening_at) {
+        Ok(address) => address,
+        Err(_) => panic!("no whole listening screen:\n{}", terminal.screen()),
+    }
 }
 
 /// Waits until a relay started again shows the address it listens on, and
@@ -745,29 +830,12 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
 /// or through a test's proxy to it, so a link shows that the relay listens
 /// there.
 fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
-    let seen = std::cell::RefCell::new(None);
-    terminal
-        .wait_for_screen(|screen| {
-            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            let listening = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-            let linked = rows
-                .first()
-                .is_some_and(|row| row.starts_with(" Linked with "));
-            if listening {
-                *seen.borrow_mut() = Some(listen_address(rows[1]));
-            }
-            listening || linked
-        })
-        .unwrap();
-    seen.into_inner()
-}
-
-/// The listen address a relay's detail row starts with.
-pub fn listen_address(detail: &str) -> SocketAddr {
-    let address = detail.trim().split(" · ").next().unwrap_or_default();
-    address
-        .parse()
-        .unwrap_or_else(|_| panic!("no address: {detail:?}"))
+    let shown = |screen: &str| {
+        let linked = screen.starts_with(" Linked with ");
+        let address = listening_at(screen);
+        (linked || address.is_some()).then_some(address)
+    };
+    super::found(terminal, shown).unwrap()
 }
 
 /// A kept session that runs until the test ends it
@@ -907,6 +975,16 @@ pub fn fingerprint(hex: &str) -> String {
         .map(|group| std::str::from_utf8(group).unwrap())
         .collect();
     groups.join(":")
+}
+
+/// `name` as the sessions list's machine chip shows it (#1474): whole in
+/// up to 14 cells, otherwise its first 13 and `…`. For a name of one cell
+/// to a character, as a host name is.
+pub fn chip(name: &str) -> String {
+    if name.chars().count() <= 14 {
+        return name.to_owned();
+    }
+    name.chars().take(13).chain(['…']).collect()
 }
 
 /// The name both sides suggest for themselves: this machine's host name,

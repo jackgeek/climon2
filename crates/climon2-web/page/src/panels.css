@@ -1,0 +1,624 @@
+/* How a panel lies over the view, which keeps its size under it. In the wide
+   layout the sessions list is the sidebar grown wide, Settings is docked to the
+   right edge, and every other panel is a dialog in the middle of the page
+   (resolutions #916 and #1139). In the phone layout each is a sheet, which
+   phone.css draws. */
+
+/* The scrim is all of the view that the panel on top leaves. It takes every
+   press and touch there. */
+#scrim {
+  z-index: 2;
+  grid-area: 1 / 1 / -1 / -1;
+  background: rgb(0 0 0 / 50%);
+  touch-action: none;
+}
+
+#view > [role="dialog"] {
+  position: relative;
+  z-index: 2;
+  grid-area: 1 / 1 / -1 / -1;
+  box-sizing: border-box;
+  background: #1c1f26;
+}
+
+/* A panel that another lies over is under the scrim too. */
+#view > [role="dialog"][inert] {
+  z-index: 1;
+}
+
+/* It has the keyboard itself after a click on a text in it. */
+#view > [role="dialog"]:focus {
+  outline: none;
+}
+
+#view:not(.phone) > [role="dialog"]:not(.docked) {
+  align-self: start;
+  justify-self: center;
+  width: min(600px, 92%);
+  max-height: 80%;
+  margin-top: 10vh;
+  overflow: auto;
+  border: 1px solid #5b6270;
+  border-radius: 10px;
+}
+
+/* Its heading is in the band of the header, and grows with it. */
+#view:not(.phone) > .docked:not([hidden]) {
+  display: grid;
+  grid-template: subgrid / minmax(0, 1fr);
+  justify-self: start;
+  width: min(900px, 85%);
+  border-right: 1px solid #5b6270;
+}
+
+/* With the drawers hidden the view has no band. A heading in its first row
+   would make one, and take that height from the session. */
+#view:not(.phone):has(> #header[hidden]) > .docked:not([hidden]) {
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+#view:not(.phone) > .docked.right {
+  justify-self: end;
+  width: min(880px, 92%);
+  border-right: 0;
+  border-left: 1px solid #5b6270;
+}
+
+#view:not(.phone) > .docked > :not(.heading) {
+  grid-row: 2 / -1;
+}
+
+/* A row of tabs. One that has no room for all goes sideways, as the key row
+   does, and a tab's text never wraps. */
+.tabs {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+#view .tabs button {
+  border-radius: 0;
+  color: #a9aebb;
+  white-space: nowrap;
+}
+
+#view .tabs button[aria-selected="true"] {
+  box-shadow: inset 0 -3px 0 #7aa2f7;
+  color: #d8dbe2;
+}
+
+#settings-panel .body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#settings-tabs {
+  flex: none;
+  padding: 0 4px;
+  border-bottom: 1px solid #3a3f4b;
+}
+
+#view #settings-tabs button {
+  height: 44px;
+  padding: 0 12px;
+}
+
+#settings-panel [role="tabpanel"] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* What can be done to a browser, side by side, and under each other where
+   there is no room. A button of them is one for a thumb. */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 0 16px 16px;
+}
+
+#pane-paired-browsers > .acts {
+  padding-top: 16px;
+}
+
+.acts p {
+  margin: 0;
+  color: #a9aebb;
+}
+
+#view .acts button {
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 1px solid #5b6270;
+}
+
+#view .acts .danger {
+  border-color: #b5545c;
+}
+
+.renaming:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+#view :is(.renaming input, #pair-name, #passkey-name) {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: inherit;
+}
+
+#view :is(.renaming input, #pair-name, #passkey-name):focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+/* The paired browsers: a card for each, which opens to its facts. */
+#browsers {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 16px 16px;
+  list-style: none;
+}
+
+#browsers li {
+  border: 1px solid #3a3f4b;
+  border-radius: 8px;
+}
+
+#view #browsers .card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  text-align: start;
+}
+
+#browsers .name {
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+/* The passkeys: what one is for, how many there are, and a line for each
+   with what removes it. */
+#passkeys-about,
+#passkeys-summary,
+#passkeys-unable {
+  margin: 0;
+  padding: 16px 16px 0;
+  color: #a9aebb;
+}
+
+#passkeys-about {
+  color: inherit;
+}
+
+#passkeys {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 16px;
+  list-style: none;
+}
+
+#passkeys:empty {
+  padding-bottom: 0;
+}
+
+#passkeys li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #3a3f4b;
+  border-radius: 8px;
+}
+
+#passkeys .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+#passkeys code {
+  font-family: "JetBrains Mono", monospace;
+}
+
+#passkeys .when {
+  margin-inline-end: auto;
+  color: #a9aebb;
+}
+
+#view #passkeys button {
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 1px solid #b5545c;
+}
+
+/* What a card says of its browser in a word. The word says it, not the colour. */
+.tag {
+  padding: 1px 8px;
+  border: 1px solid #5b6270;
+  border-radius: 999px;
+  color: #a9aebb;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tag.on {
+  border-color: #6fbf73;
+  color: #d8dbe2;
+}
+
+/* The pairing of another browser. Its two states lie in one place, so that
+   the dialog is as high for the code as for the check number, and Cancel
+   and Approve never move. */
+#pair-panel p {
+  margin: 0;
+}
+
+/* For a screen reader: the dialog shows the same beside it. */
+#pair-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#pair-states {
+  display: grid;
+  padding: 12px 16px 0;
+}
+
+#pair-states > div {
+  display: grid;
+  grid-area: 1 / 1;
+  gap: 8px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+#pair-states > .off {
+  visibility: hidden;
+}
+
+#pair-code,
+#pair-number {
+  font: 700 28px/1.2 "JetBrains Mono", monospace;
+  letter-spacing: 0.08em;
+  min-height: 1.2em;
+  user-select: all;
+}
+
+#pair-left,
+#pair-lost {
+  color: #a9aebb;
+}
+
+#pair-lost {
+  padding: 12px 16px 0;
+}
+
+/* The composer: its field takes what the heading, the line under it and the
+   buttons leave. The line has room only while it says something. */
+#view:not(.phone) > #compose-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 90%);
+  height: 66%;
+}
+
+#compose-text {
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 0;
+  margin: 12px 12px 4px;
+  padding: 7px 10px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: 14px/1.4 "JetBrains Mono", monospace;
+  resize: none;
+}
+
+#compose-text::placeholder {
+  color: #9ba1ae;
+  opacity: 1;
+}
+
+#compose-text:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+#compose-waits {
+  flex: none;
+  margin: 4px 12px 0;
+  color: #e5c07b;
+}
+
+#compose-waits:empty {
+  display: none;
+}
+
+#compose-panel .buttons {
+  flex: none;
+}
+
+#compose-panel .buttons button:has(svg) {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Those that go through the earlier texts are at the left. */
+#compose-forward {
+  margin-inline-end: auto;
+}
+
+/* The copy panel: its text takes what the rest leaves, as lines or as cells.
+   A touch of the cells scrolls them, and the browser selects nothing there. */
+#view:not(.phone) > #copy-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 92%);
+  height: 76%;
+}
+
+#copy-text,
+#copy-grid {
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 0;
+  margin: 12px 12px 4px;
+  padding: 7px 10px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: 14px/20px "JetBrains Mono", monospace;
+  resize: none;
+}
+
+:is(#copy-text, #copy-grid)[hidden] {
+  display: none;
+}
+
+:is(#copy-text, #copy-grid):focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+#copy-grid {
+  overflow: auto;
+  overscroll-behavior: contain;
+  cursor: crosshair;
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#copy-cells {
+  position: relative;
+  min-width: 1ch;
+}
+
+#copy-rows,
+#copy-mark {
+  position: absolute;
+  left: 0;
+}
+
+#copy-rows > div {
+  height: 20px;
+  white-space: pre;
+}
+
+#copy-rows span {
+  display: inline-block;
+  width: 1ch;
+  height: 20px;
+  overflow: visible;
+  vertical-align: top;
+}
+
+#copy-rows .wide {
+  width: 2ch;
+}
+
+#copy-mark {
+  outline: 1px solid #61afef;
+  background: #61afef4d;
+  pointer-events: none;
+}
+
+#copy-older,
+#copy-says {
+  flex: none;
+  margin: 12px 12px 0;
+  color: #a9aebb;
+}
+
+#copy-says {
+  margin-top: 4px;
+  color: #e5c07b;
+}
+
+#copy-says:empty {
+  display: none;
+}
+
+#copy-panel .buttons {
+  flex: none;
+  align-items: center;
+}
+
+#copy-panel label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+/* What is marked is said beside the boxes, and the buttons are at the right. */
+#copy-marked {
+  flex: 1;
+  margin: 0;
+  color: #a9aebb;
+}
+
+/* A confirmation: what it is about, and its buttons with Cancel first. What
+   a session calls itself has three lines at most, so that the buttons are
+   always in sight. */
+#delete-session {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 0;
+  overflow-wrap: anywhere;
+}
+
+#delete-session p {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+
+#delete-label {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+#delete-machine {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#view .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: end;
+  padding: 16px;
+}
+
+#view .buttons button {
+  padding: 8px 16px;
+  border: 1px solid #5b6270;
+}
+
+/* Each fact by its name. */
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  padding: 16px;
+}
+
+.facts dt {
+  color: #a9aebb;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts code {
+  font-family: "JetBrains Mono", monospace;
+}
+
+/* The notification switches: each is its name with a track beside it, over
+   the full width, with a line under it that says what it does. One that
+   cannot be changed now is dimmed and keeps the keyboard. */
+#pane-notifications {
+  padding: 16px;
+}
+
+#pane-notifications p {
+  margin: 0;
+  color: #a9aebb;
+}
+
+.switch {
+  margin-bottom: 16px;
+}
+
+#view .switch button {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  color: #d8dbe2;
+  text-align: left;
+}
+
+.switch button::after {
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: radial-gradient(circle at 11px 11px, #d8dbe2 8px, transparent 9px) #5b6270;
+  content: "";
+}
+
+.switch button[aria-checked="true"]::after {
+  background: radial-gradient(circle at 29px 11px, #14161b 8px, transparent 9px) #7aa2f7;
+}
+
+.switch button[aria-disabled="true"] {
+  opacity: 0.55;
+}
+
+#notification-preview {
+  max-width: 360px;
+  margin: 8px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid #3a3f4b;
+  border-radius: 8px;
+}
+
+#pane-notifications #notification-title {
+  overflow: hidden;
+  color: #d8dbe2;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#notifications-says:empty {
+  display: none;
+}

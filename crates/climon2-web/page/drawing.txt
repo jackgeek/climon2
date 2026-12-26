@@ -3,12 +3,37 @@
 # mutates them; the web monitor's Page scenarios cover them. Every other
 # TypeScript file under src/ is the page's logic, held to the same rules as
 # Rust. One file a line, by its path here.
+src/annotations-drawer.ts
+src/browsers-panel.ts
+src/colour-picker.ts
+src/compose-panel.ts
+src/copy-grid.ts
+src/copy-panel.ts
+src/delete-panel.ts
+src/edge.ts
+src/font-buttons.ts
+src/history-pane.ts
 src/history.ts
 src/input.ts
+src/items.ts
+src/key-row.ts
+src/keys-panel.ts
 src/large-list.ts
+src/links-slot.ts
 src/main.ts
+src/note-height.ts
+src/notifications-panel.ts
+src/pair-dialog.ts
 src/pairing-page.ts
+src/palette-panel.ts
+src/passkeys-panel.ts
+src/row-editor.ts
 src/screen.ts
+src/settings.ts
 src/sheet.ts
+src/sidebar.ts
 src/strip.ts
+src/toast-box.ts
 src/view.ts
+src/web-view.ts
+src/worker.ts

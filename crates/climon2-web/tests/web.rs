@@ -98,7 +98,7 @@ fn an_argument_is_a_usage_error_that_touches_no_home() {
         &["--address", "http://web.example.com"],
         &["--transport", "None"],
         &["--transport", "none", "pair"],
-        &["status"],
+        &["status", "now"],
         &["--force"],
         &["pair", "now"],
         &["list", "all"],
@@ -139,6 +139,38 @@ fn revoke_runs_with_no_web_monitor_and_says_whom_it_did_not_find() {
              passkey has that passkey ID\n"
         );
     }
+}
+
+/// `status`, by its name or its shortcut, says that no web monitor runs
+/// and exits with 1, as text and as JSON, and makes nothing in the home. A
+/// `config.toml` that cannot be used does not keep it from answering, and
+/// a state file that cannot be read does. (What it says of one that runs is
+/// WCMD-02, in `climon2-e2e`.)
+#[test]
+fn status_exits_1_with_no_web_monitor_and_125_when_it_cannot_tell() {
+    let home = Isolation::new();
+    fs::write(home.climon2_home().join("config.toml"), "web.port = 0\n").unwrap();
+    for verb in ["status", "s"] {
+        for (args, expected) in [
+            (&[verb][..], "not running\n"),
+            (&[verb, "--json"], "{\"running\":false}\n"),
+        ] {
+            let asked = refused(&home, args);
+            assert_eq!(asked.status.code(), Some(1), "{args:?}");
+            let said = (text(&asked.stdout), text(&asked.stderr));
+            assert_eq!(said, (expected.to_owned(), String::new()), "{args:?}");
+        }
+    }
+    let web = home.climon2_home().join("web");
+    assert!(!web.exists());
+    fs::create_dir(&web).unwrap();
+    fs::write(web.join("state.json"), "").unwrap();
+    let asked = refused(&home, &["status"]);
+    assert_eq!(asked.status.code(), Some(125));
+    assert_eq!(text(&asked.stdout), "");
+    let said = text(&asked.stderr);
+    let why = "climon2: error: cannot tell whether a web monitor runs: ";
+    assert!(said.starts_with(why), "{said}");
 }
 
 /// `list` and `edit`, by their names or their shortcuts, need no web

@@ -101,7 +101,7 @@ fn issue1256_the_monitor_alone_gets_the_limit_it_raised() {
         raised(&package),
         "descriptor limit needed=1240 from=256 to=1240"
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal.wait_for_text(ROW).unwrap();
     assert_eq!(read(&package, "session"), "256");
     let monitor = monitor(&package);
@@ -125,7 +125,7 @@ fn issue1256_the_monitor_goes_on_within_a_low_hard_limit() {
         raised(&package),
         "descriptor limit needed=1240 from=256 to=600"
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal.wait_for_text(ROW).unwrap();
     assert_eq!(read(&package, "session"), "256");
     leave(&package, terminal);
