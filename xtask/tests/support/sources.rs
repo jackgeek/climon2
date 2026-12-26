@@ -14,10 +14,11 @@ pub fn repository() -> PathBuf {
 /// no shipped crate depends on one outside its own tests (`test_timing.rs`
 /// checks that). The tools `climon2-measure`, whose job is measuring real
 /// time, and `xtask`, the build tool, are not among them.
-pub const TEST_SUPPORT: [&str; 7] = [
+pub const TEST_SUPPORT: [&str; 8] = [
     "climon2-e2e",
     "climon2-fixtures",
     "climon2-link-peers",
+    "climon2-provider-stand-in",
     "climon2-second-release",
     "climon2-test-home",
     "climon2-test-net",

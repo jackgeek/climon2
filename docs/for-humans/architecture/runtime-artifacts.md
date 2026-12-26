@@ -183,6 +183,15 @@ descriptor gets close-on-exec only after it is made, so without this a
 descriptor that another thread of the starter was making could live as long
 as the daemon ([#158](https://github.com/jackgeek/climon2/issues/158)).
 
+**Current (#2415):** `climon2-provider-stand-in` builds two executables of test
+tooling, never a release payload. A test copies `climon2-provider-stand-in`
+into a folder under the name `tailscale`, `devtunnel`, `ngrok` or `ssh`, where
+the [provider stand-in](../../../GLOSSARY.md#testing) plays a script in the
+place of that program and tells the test over a loopback connection how it was
+called and stopped. `climon2-provider-record` runs the real program once and
+writes such a script. A contributor runs it on purpose; no gate does
+([Recording a provider script](../development.md#recording-a-provider-script)).
+
 **Current (#121):** `climon2-measure` is test tooling, never a release
 payload. `cargo xtask measure` runs it on an exact candidate archive: it
 installs the archive with that archive's own installer, starts the measured
