@@ -73,7 +73,9 @@ it controls: its restoration chunks, live output, and the
 [presentation](../../../../GLOSSARY.md#restoration-and-presentation) when its control or
 attachment ends, before
 [Control revoked](event-control-revoked.md) or the [Leave](request-leave.md)
-success. Each frame carries the period and restoration ID of the current
+success. Output past the bound of a controller that
+[fell behind](README.md#falling-behind) is never sent as Display.
+Each frame carries the period and restoration ID of the current
 restoration and at most 65,535 payload bytes, the daemon's Display chunk.
 The daemon never sends an empty Display. Bytes are exact:
 the daemon's live-output policy decides what reaches the attachment, as for

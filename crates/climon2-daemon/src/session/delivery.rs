@@ -4,7 +4,9 @@ use climon2_vt::{Mode, Presentation, Restoration, Vt};
 use std::time::Duration;
 
 /// Committed live bytes plus the backlog one attachment may have queued.
-pub(super) const LIVE_LIMIT: usize = 16 * 1024 * 1024;
+/// Output past it is skipped, and the attachment restored again once it
+/// caught up (ADR 0027).
+const LIVE_LIMIT: usize = 16 * 1024 * 1024;
 const RESTORE_WINDOW: usize = 1024 * 1024;
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
 const RESTORE_RATE: usize = 4 * 1024 * 1024;
@@ -20,14 +22,10 @@ pub(super) const DISPLAY_CHUNK: usize = 65_535;
 pub(super) enum Out {
     /// Restoration prefix bytes, never subject to the live queue limit.
     Prefix(Vec<u8>),
-    /// Live bytes: the 16 MiB live queue limit applies.
+    /// Live bytes, within the live queue limit.
     Live(Vec<u8>),
     RestoreEnd(Authority),
 }
-
-/// The backlog and committed queue together passed the live queue limit.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Overflow;
 
 /// One attachment's presentation and its current control period (plan
 /// section 3.3, delivery per attachment).
@@ -42,6 +40,10 @@ pub(super) struct Delivery {
     /// nothing, so this only spares an unchanged screen its diff every tick.
     stale: bool,
     resized: Option<TerminalSize>,
+    /// Output was skipped since the current restoration's snapshot, for
+    /// passing the live queue limit: nothing more is presented until the
+    /// next restoration.
+    behind: bool,
 }
 
 struct Granted {
@@ -50,6 +52,13 @@ struct Granted {
     awaiting_ready: Option<Duration>,
     prefix_bytes: usize,
     restoration: Option<Restoration>,
+}
+
+impl Granted {
+    /// Its restoration is complete, and the controller confirmed it.
+    fn confirmed(&self) -> bool {
+        self.restoration.is_none() && self.awaiting_ready.is_none()
+    }
 }
 
 impl Delivery {
@@ -62,6 +71,7 @@ impl Delivery {
             // A grant's restoration starts from the current screen, not from this.
             stale: Default::default(),
             resized: None,
+            behind: false,
         }
     }
 
@@ -118,6 +128,7 @@ impl Delivery {
     pub fn retire(&mut self) {
         self.granted = None;
         self.backlog.clear();
+        self.behind = false;
     }
 
     /// Retires the period and returns the bytes that hand the host back.
@@ -142,25 +153,52 @@ impl Delivery {
 
     /// Routes one read's live output. Direct output is committed unless a
     /// restoration is in progress, when it waits in the backlog; Derived
-    /// output is rendered later by [`Delivery::produce`].
-    pub fn live(&mut self, vt: &Vt, live: Vec<u8>, queued: usize) -> Result<Vec<u8>, Overflow> {
-        if self.granted.is_none() {
-            return Ok(Vec::new());
+    /// output is rendered later by [`Delivery::produce`]. Output that with
+    /// `queued` bytes and the backlog passes the live queue limit is
+    /// skipped, as is all that follows it, until the next restoration.
+    pub fn live(&mut self, vt: &Vt, live: Vec<u8>, queued: usize) -> Vec<u8> {
+        if self.granted.is_none() || self.falls_behind(queued + live.len()) {
+            return Vec::new();
         }
         self.stale = true;
         if self.presentation.mode() == Mode::Derived {
-            return Ok(Vec::new());
+            return Vec::new();
         }
-        self.direct(vt, live, queued)
+        self.direct(vt, live)
     }
 
-    fn direct(&mut self, vt: &Vt, live: Vec<u8>, queued: usize) -> Result<Vec<u8>, Overflow> {
+    /// Whether the attachment is behind, or falls behind as `bytes` join
+    /// the backlog, which is then skipped too.
+    fn falls_behind(&mut self, bytes: usize) -> bool {
+        if !self.behind && !within_limit(bytes + self.backlog.len()) {
+            self.behind = true;
+            self.backlog = Vec::new();
+        }
+        self.behind
+    }
+
+    fn direct(&mut self, vt: &Vt, live: Vec<u8>) -> Vec<u8> {
         if self.restoring() {
             self.backlog.extend(live);
-            return within_limit(queued + self.backlog.len()).map(|()| Vec::new());
+            return Vec::new();
         }
         vt.commit_live(&mut self.presentation, &live);
-        Ok(live)
+        live
+    }
+
+    /// Whether the attachment that fell behind has caught up, with `queued`
+    /// bytes left for it, and is to be restored again. Never before it
+    /// confirmed the restoration it has: each one is shown, however far
+    /// behind it falls meanwhile.
+    pub fn caught_up(&self, queued: usize) -> bool {
+        self.behind
+            && queued < RESTORE_WINDOW
+            && self.granted.as_ref().is_some_and(Granted::confirmed)
+    }
+
+    /// Whether output was skipped, so that a restoration is still to come.
+    pub fn behind(&self) -> bool {
+        self.behind
     }
 
     /// A pending host resize; the next restoration frame while `queued` is
@@ -169,7 +207,7 @@ impl Delivery {
     /// changed the engine.
     pub fn produce(&mut self, vt: &mut Vt, queued: usize, sync_pending: bool) -> Vec<Out> {
         let mut out = Vec::new();
-        if !sync_pending {
+        if !sync_pending && self.presents(queued) {
             self.present(vt, &mut out);
         }
         if queued < RESTORE_WINDOW {
@@ -180,6 +218,12 @@ impl Delivery {
         }
         out.retain(|out| !matches!(out, Out::Prefix(bytes) | Out::Live(bytes) if bytes.is_empty()));
         out
+    }
+
+    /// A host resize waits while the attachment is behind, whose next
+    /// restoration is at that size, and while its queue is at the limit.
+    fn presents(&self, queued: usize) -> bool {
+        !self.behind && within_limit(queued)
     }
 
     fn present(&mut self, vt: &mut Vt, out: &mut Vec<Out>) {
@@ -219,6 +263,7 @@ impl Delivery {
     /// keeps the screen stale until then.
     fn derives(&mut self, sync_pending: bool) -> bool {
         !sync_pending
+            && !self.behind
             && self.presentation.mode() == Mode::Derived
             && self
                 .granted
@@ -236,10 +281,11 @@ impl Delivery {
     }
 
     /// Work the session loop looks at every tick: a restoration in
-    /// progress or awaiting `Ready` under its deadline, or a host resize
-    /// to present.
+    /// progress or awaiting `Ready` under its deadline, a host resize to
+    /// present, or a restoration due once the attachment caught up.
     pub fn timed(&self) -> bool {
-        self.resized.is_some()
+        self.behind
+            || self.resized.is_some()
             || self
                 .granted
                 .as_ref()
@@ -268,11 +314,8 @@ pub(super) fn last_screen_fits(bytes: usize) -> bool {
 }
 
 /// The one live queue limit: queued bytes up to `LIVE_LIMIT` are within it.
-pub(super) fn within_limit(bytes: usize) -> Result<(), Overflow> {
-    if bytes > LIVE_LIMIT {
-        return Err(Overflow);
-    }
-    Ok(())
+fn within_limit(bytes: usize) -> bool {
+    bytes <= LIVE_LIMIT
 }
 
 #[cfg(test)]
@@ -347,22 +390,20 @@ mod tests {
         assert!(last_screen_fits(0));
         assert!(last_screen_fits(EIGHT_MIB));
         assert!(!last_screen_fits(EIGHT_MIB + 1));
-        assert!(within_limit(2 * EIGHT_MIB).is_ok());
+        assert!(within_limit(2 * EIGHT_MIB));
+        assert!(!within_limit(2 * EIGHT_MIB + 1));
     }
 
     #[test]
     fn live_output_waits_in_the_backlog_until_restore_end() {
         let mut vt = vt(20, 4);
         let mut delivery = granted(&mut vt, size(20, 4));
-        assert_eq!(delivery.live(&vt, b"one".to_vec(), 0), Ok(Vec::new()));
-        assert_eq!(delivery.live(&vt, b"two".to_vec(), 0), Ok(Vec::new()));
+        assert!(delivery.live(&vt, b"one".to_vec(), 0).is_empty());
+        assert!(delivery.live(&vt, b"two".to_vec(), 0).is_empty());
         let restored = text(&restore(&mut delivery, &mut vt));
         assert!(restored.starts_with("P["), "{restored}");
         assert!(restored.ends_with("]E1L[onetwo]"), "{restored}");
-        assert_eq!(
-            delivery.live(&vt, b"three".to_vec(), 0),
-            Ok(b"three".to_vec())
-        );
+        assert_eq!(delivery.live(&vt, b"three".to_vec(), 0), b"three".to_vec());
         assert!(delivery.produce(&mut vt, 0, false).is_empty());
     }
 
@@ -370,27 +411,105 @@ mod tests {
     fn without_a_grant_nothing_is_delivered() {
         let mut vt = vt(20, 4);
         let mut delivery = Delivery::new(size(20, 4));
-        assert_eq!(delivery.live(&vt, b"x".to_vec(), 0), Ok(Vec::new()));
+        assert!(delivery.live(&vt, b"x".to_vec(), 0).is_empty());
         assert!(delivery.produce(&mut vt, 0, false).is_empty());
         assert_eq!(delivery.expired(Duration::from_secs(3600)), None);
     }
 
+    /// Restores `delivery` whole and confirms it.
+    fn confirmed(delivery: &mut Delivery, vt: &mut Vt) {
+        restore(delivery, vt);
+        delivery.ready();
+    }
+
+    /// #2114, ADR 0027: output waiting behind a restoration counts toward
+    /// the live queue limit with what is queued. The output that passes it
+    /// is skipped, and so is what waited and all that follows; the
+    /// restoration still completes.
     #[test]
-    fn the_backlog_counts_toward_the_live_queue_limit() {
+    fn output_past_the_live_queue_limit_is_skipped_with_the_backlog() {
         let mut vt = vt(20, 4);
         let mut delivery = granted(&mut vt, size(20, 4));
-        assert_eq!(
-            delivery.live(&vt, vec![b'x'; 10], LIVE_LIMIT - 10),
-            Ok(Vec::new())
+        assert!(
+            delivery
+                .live(&vt, vec![b'x'; 10], LIVE_LIMIT - 10)
+                .is_empty()
         );
-        assert_eq!(
-            delivery.live(&vt, vec![b'x'], LIVE_LIMIT - 20),
-            Ok(Vec::new())
-        );
-        assert_eq!(
-            delivery.live(&vt, vec![b'x'], LIVE_LIMIT - 11),
-            Err(Overflow)
-        );
+        assert!(!delivery.behind());
+        assert!(delivery.live(&vt, vec![b'y'], LIVE_LIMIT - 11).is_empty());
+        assert!(!delivery.behind(), "at the limit");
+        assert!(delivery.live(&vt, vec![b'z'], LIVE_LIMIT - 11).is_empty());
+        assert!(delivery.behind(), "one past it");
+        assert!(delivery.live(&vt, b"later".to_vec(), 0).is_empty());
+        let restored = text(&restore(&mut delivery, &mut vt));
+        assert!(restored.ends_with("E1"), "{restored}");
+    }
+
+    /// #2114, ADR 0027: an attachment that fell behind is due a restoration
+    /// once less than the window is left for it, and never before it
+    /// confirmed the one it has, so each one is shown. That restoration
+    /// holds what was skipped, and live output follows it.
+    #[test]
+    fn an_attachment_behind_is_restored_once_it_caught_up_and_confirmed() {
+        let mut vt = vt(20, 4);
+        let mut delivery = granted(&mut vt, size(20, 4));
+        delivery.live(&vt, vec![b'x'], LIVE_LIMIT);
+        assert!(!delivery.caught_up(0), "restoring");
+        restore(&mut delivery, &mut vt);
+        assert!(!delivery.caught_up(0), "not confirmed");
+        delivery.ready();
+        assert!(!delivery.caught_up(RESTORE_WINDOW));
+        assert!(delivery.caught_up(RESTORE_WINDOW - 1));
+
+        vt.feed(b"skipped", NOW());
+        delivery.restore(&mut vt, authority(2), size(20, 4), Duration::ZERO);
+        assert!(!delivery.behind());
+        let restored = text(&restore(&mut delivery, &mut vt));
+        assert!(restored.contains("skipped"), "{restored}");
+        delivery.ready();
+        assert!(!delivery.caught_up(0), "not behind");
+        assert_eq!(delivery.live(&vt, b"on".to_vec(), 0), b"on");
+    }
+
+    /// #2114: a derived attachment that fell behind gets no update of what
+    /// it missed, only its next restoration.
+    #[test]
+    fn a_derived_attachment_behind_gets_no_update() {
+        let mut vt = vt(20, 4);
+        let mut delivery = granted(&mut vt, size(30, 6));
+        confirmed(&mut delivery, &mut vt);
+        vt.feed(b"one", NOW());
+        delivery.live(&vt, b"one".to_vec(), 0);
+        delivery.live(&vt, b"two".to_vec(), LIVE_LIMIT);
+        assert!(delivery.produce(&mut vt, 0, false).is_empty());
+        assert!(delivery.caught_up(0));
+    }
+
+    /// #2114: a host resize is not presented while the attachment is
+    /// behind, nor while its queue is past the limit, so resizes alone
+    /// never grow a queue its reader leaves full.
+    #[test]
+    fn a_host_resize_waits_while_behind_or_the_queue_is_full() {
+        let mut vt = vt(20, 4);
+        let mut delivery = granted(&mut vt, size(20, 4));
+        confirmed(&mut delivery, &mut vt);
+        delivery.resize(size(30, 6));
+        assert!(delivery.produce(&mut vt, LIVE_LIMIT + 1, false).is_empty());
+        assert!(!delivery.produce(&mut vt, LIVE_LIMIT, false).is_empty());
+        delivery.live(&vt, vec![b'x'], LIVE_LIMIT);
+        delivery.resize(size(40, 8));
+        assert!(delivery.produce(&mut vt, 0, false).is_empty());
+    }
+
+    /// The session loop looks every tick while a restoration is due.
+    #[test]
+    fn a_delivery_behind_is_timed() {
+        let mut vt = vt(20, 4);
+        let mut delivery = granted(&mut vt, size(20, 4));
+        confirmed(&mut delivery, &mut vt);
+        assert!(!delivery.timed());
+        delivery.live(&vt, vec![b'x'], LIVE_LIMIT);
+        assert!(delivery.timed());
     }
 
     #[test]
@@ -410,7 +529,7 @@ mod tests {
         let mut vt = vt(20, 4);
         let mut delivery = granted(&mut vt, size(20, 4));
         restore(&mut delivery, &mut vt);
-        delivery.live(&vt, b"\x1b[?1049h".to_vec(), 0).unwrap();
+        delivery.live(&vt, b"\x1b[?1049h".to_vec(), 0);
         let leaves = |lead: Vec<u8>| {
             String::from_utf8_lossy(&lead)
                 .matches("\x1b[?1049l")
@@ -420,7 +539,7 @@ mod tests {
             leaves(delivery.restore(&mut vt, authority(2), size(20, 4), Duration::ZERO)),
             1
         );
-        delivery.live(&vt, b"dropped".to_vec(), 0).unwrap();
+        delivery.live(&vt, b"dropped".to_vec(), 0);
         assert_eq!(
             leaves(delivery.restore(&mut vt, authority(3), size(20, 4), Duration::ZERO)),
             0
@@ -438,19 +557,19 @@ mod tests {
         assert!(!String::from_utf8_lossy(&delivery.release()).contains("1049"));
         let mut delivery = granted(&mut vt, size(20, 4));
         restore(&mut delivery, &mut vt);
-        delivery.live(&vt, b"\x1b[?1049h".to_vec(), 0).unwrap();
+        delivery.live(&vt, b"\x1b[?1049h".to_vec(), 0);
         assert!(String::from_utf8_lossy(&delivery.release()).contains("\x1b[?1049l"));
-        assert_eq!(delivery.live(&vt, b"after".to_vec(), 0), Ok(Vec::new()));
+        assert!(delivery.live(&vt, b"after".to_vec(), 0).is_empty());
     }
 
     #[test]
     fn a_derived_controller_is_rendered_after_restore_end_and_never_while_synchronized() {
         let mut vt = vt(20, 4);
         let mut delivery = granted(&mut vt, size(30, 6));
-        assert_eq!(delivery.live(&vt, b"x".to_vec(), 0), Ok(Vec::new()));
+        assert!(delivery.live(&vt, b"x".to_vec(), 0).is_empty());
         restore(&mut delivery, &mut vt);
         vt.feed(b"derived", NOW());
-        delivery.live(&vt, b"derived".to_vec(), 0).unwrap();
+        delivery.live(&vt, b"derived".to_vec(), 0);
         assert!(delivery.produce(&mut vt, 0, true).is_empty());
         let derived = text(&delivery.produce(&mut vt, 0, false));
         assert!(
@@ -468,7 +587,7 @@ mod tests {
         vt.feed(b"\x1b[3;7H", NOW());
         let mut delivery = granted(&mut vt, size(30, 8));
         let live = vt.feed(b"\x1b[?2026h\x1b[5;11H", NOW()).live;
-        assert!(delivery.live(&vt, live, 0).unwrap().is_empty());
+        assert!(delivery.live(&vt, live, 0).is_empty());
         let out = delivery.produce(&mut vt, 0, true);
         assert!(out.contains(&Out::RestoreEnd(authority(1))));
         assert!(delivery.release().ends_with(b"\x1b[3;7H"));
@@ -479,7 +598,7 @@ mod tests {
         let mut vt = vt(20, 4);
         let mut delivery = granted(&mut vt, size(20, 4));
         restore(&mut delivery, &mut vt);
-        delivery.live(&vt, b"\x1b[?2026h".to_vec(), 0).unwrap();
+        delivery.live(&vt, b"\x1b[?2026h".to_vec(), 0);
         assert_eq!(delivery.end_sync(), b"\x1b[?2026l");
         assert!(delivery.end_sync().is_empty());
     }
@@ -495,7 +614,7 @@ mod tests {
         assert!(delivery.produce(&mut vt, 0, true).is_empty());
         let presented = text(&delivery.produce(&mut vt, 0, false));
         assert!(presented.starts_with("L[\x1b[?2026l"), "{presented}");
-        assert_eq!(delivery.live(&vt, b"x".to_vec(), 0), Ok(Vec::new()));
+        assert!(delivery.live(&vt, b"x".to_vec(), 0).is_empty());
     }
 
     /// #1461: the session loop looks every tick while a delivery has work

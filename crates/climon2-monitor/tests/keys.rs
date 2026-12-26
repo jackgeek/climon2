@@ -629,8 +629,8 @@ fn clp_05_toggle_snapshot_mode_is_always_available_and_the_mode_offers_copy_sele
 }
 
 /// Next and previous session select the neighbouring row in the rows'
-/// order, the first or the last with none selected, and nothing past
-/// either end.
+/// order, the first or the last with none selected, and go round at either
+/// end; with the only session selected they do nothing.
 #[test]
 fn next_and_previous_session_select_the_neighbouring_row() {
     let (_directory, root) = home();
@@ -650,15 +650,24 @@ fn next_and_previous_session_select_the_neighbouring_row() {
         &Fake,
     );
     assert_eq!(monitor.command(next, &context), select(1));
-    assert_eq!(monitor.command(previous, &context), None);
+    assert_eq!(monitor.command(previous, &context), select(1));
     monitor.act(
         Action::Choose(Choice::Select(rows[1].clone())),
         now(),
         &Fake,
     );
-    assert_eq!(monitor.command(next, &context), None);
+    assert_eq!(monitor.command(next, &context), select(0));
     assert_eq!(monitor.command(previous, &context), select(0));
     assert_eq!(monitor.acted_on(&context), Some(rows[1].clone()));
+
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    let mut monitor = started(&root);
+    until_rows(&mut monitor, &["Unavailable|-|top"]);
+    let only = monitor.rows()[0].id.clone();
+    monitor.act(Action::Choose(Choice::Select(only)), now(), &Fake);
+    assert_eq!(monitor.command(next, &context), None);
+    assert_eq!(monitor.command(previous, &context), None);
 }
 
 /// Steps `monitor` until it lists every one of `ids`.

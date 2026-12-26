@@ -63,7 +63,11 @@ own when a [controller](../../../../GLOSSARY.md#attachment-and-control)'s host c
 replacement restoration keeps the
 [control period](../../../../GLOSSARY.md#attachment-and-control) and gets a new
 [restoration ID](../../../../GLOSSARY.md#protocol-and-plugin-concepts), and
-the superseded restoration gets no completion. The geometry is the session
+the superseded restoration gets no completion. A controller that
+[fell behind](README.md#falling-behind) its live output is restored so too,
+after readiness and usually at an unchanged geometry; requests it sent under
+the restoration before stay valid until its next
+[Ready](request-ready.md). The geometry is the session
 geometry. For an interactive attachment the restoration bytes are those of
 an ordinary attach, serialized for the attachment's host with
 [Direct](../../../../GLOSSARY.md#restoration-and-presentation) or

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Which of check.yml's macOS and Windows jobs one run has
 # (docs/for-humans/quality-runners.md, "Which macOS and Windows jobs a run
-# has", "Feature branches" and "The TUI look feature's branches"), and which
-# hosted machine each attempt of its macOS jobs asks for ("When GitHub has no
-# macOS runner"). Prints `linux=`, `macos=`, `windows=` and `macos_runners=`
-# lines for $GITHUB_OUTPUT.
+# has" and "Feature branches"), and which hosted machine each attempt of its
+# macOS jobs asks for ("When GitHub has no macOS runner"). Prints `linux=`,
+# `macos=`, `windows=` and `macos_runners=` lines for $GITHUB_OUTPUT.
 #
 # Each system gets one of four tiers, each running the jobs of the tiers
 # below it too (#1662, #1663; owner decision on #1662 and #1663, 2026-12-21):
@@ -71,15 +70,6 @@ if [[ "$EVENT" == push && "${REF:-}" == refs/heads/feature/* ]]; then
     affected="$(python3 "$(dirname "$0")/affected.py" "$BEFORE")"
     if [[ "$affected" != *macos=true* ]]; then macos=off; fi
   fi
-fi
-# A pull request into one of the TUI look feature's ticket branches (#1455)
-# skips Windows whatever it changes (owner decision, 2026-12-18), and macOS as
-# a pull request into the feature branch does (#1940): it merges there. A
-# pull request into feature/tui-look itself follows the feature-branch rule
-# above (#1663).
-if [[ "$EVENT" == pull_request && "$BASE_REF" == tui-look/* ]]; then
-  macos=off
-  windows=off
 fi
 # The machine each attempt of this run's macOS jobs asks for (#1914): a JSON
 # list a job indexes by github.run_attempt, whose entry 0 no attempt has. A

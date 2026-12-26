@@ -1,7 +1,7 @@
 use crate::{
     Error,
     client::{client, select},
-    list::{self, LiveSession},
+    list::LiveSession,
 };
 use climon2_core::{
     config::{AttachConfig, ConfigSource},
@@ -19,9 +19,8 @@ pub fn run(home: &Path, selector: Selector) -> Result<u32, Error> {
 }
 
 fn prepare(home: &Path, selector: &Selector) -> Result<Command, Error> {
-    let sessions = list::discover_live(home)?;
-    let session = select(&sessions, selector)?;
-    admit(session)?;
+    let session = select(home, selector)?;
+    admit(&session)?;
     client_command(home, &session.metadata)
 }
 

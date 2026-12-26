@@ -156,6 +156,7 @@ fn start() -> Result<u32, Error> {
         dispatch,
         filter,
         tips,
+        leaves: std::sync::Arc::new(library::Shutdown),
     };
     let dispatch = started.dispatch.clone();
     logging::everywhere(&dispatch, || monitor(started))
@@ -169,8 +170,9 @@ const BEL: &[u8] = b"\x07";
 const DEFAULT_FILTER: &str = "info";
 
 /// A validated start, the saved preferences and key bindings file, where the monitor's threads
-/// log, the log filter every client library is given, and what its tip
-/// depends on, unless tips are off.
+/// log, the log filter every client library is given, what its tip
+/// depends on, unless tips are off, and the clock its shutdown's deadline
+/// runs on.
 struct Started {
     startup: Startup,
     preferences: Preferences,
@@ -178,6 +180,7 @@ struct Started {
     dispatch: tracing::Dispatch,
     filter: String,
     tips: Option<tips::Start>,
+    leaves: std::sync::Arc<dyn library::Clock + Send + Sync>,
 }
 
 /// Records how the monitor ended: the host terminal may be gone, so a failure
@@ -421,6 +424,8 @@ impl Device {
             | library::Event::AttentionCount(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
+            // To be said by a toast: what is left of #2114.
+            | library::Event::Unconfirmed(_)
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)
             | library::Event::Superseded(_)

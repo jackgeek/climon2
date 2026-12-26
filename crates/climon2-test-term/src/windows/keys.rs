@@ -344,6 +344,24 @@ pub(crate) fn kitty(key: Key, modifiers: Modifiers) -> Vec<u8> {
     }
 }
 
+/// The keys Windows Terminal sends once a program has pushed the kitty
+/// keyboard protocol's disambiguate flag, in place of its key records and
+/// with Num Lock off (docs/research/windows-terminal-keys.md): [`kitty`]'s,
+/// but for F1 to F4, which are the protocol's own (`CSI P`, and `CSI 13 ~`
+/// for F3), Ctrl+Break, which is `CSI 3 ; 5 u`, and Shift+Enter, which
+/// Windows Terminal's default settings bind to Alt+Enter's bytes.
+pub(crate) fn windows_terminal(key: Key, modifiers: Modifiers) -> Vec<u8> {
+    match key {
+        Key::Enter if modifiers == Modifiers::SHIFT => b"\x1b\r".to_vec(),
+        Key::Break => format!("\x1b[3;{}u", modifiers.parameter()).into_bytes(),
+        Key::F(3) => tilde(13, modifiers),
+        Key::F(number @ (1 | 2 | 4)) if modifiers == Modifiers::NONE => {
+            vec![0x1b, b'[', b"PQRS"[usize::from(number - 1)]]
+        }
+        _ => kitty(key, modifiers),
+    }
+}
+
 /// An editing key as xterm sends it: `CSI n ~`, or `CSI n ; m ~` with
 /// modifiers.
 fn tilde(number: u8, modifiers: Modifiers) -> Vec<u8> {
@@ -550,6 +568,74 @@ mod tests {
         assert_eq!(kitty(Key::Up, Modifiers::NONE), b"\x1b[A");
         assert_eq!(kitty(Key::Up, Modifiers::CTRL), b"\x1b[1;5A");
         assert_eq!(kitty(Key::F(5), Modifiers::NONE), b"\x1b[15~");
+    }
+
+    /// The keys the real Windows Terminal 1.25 sent, as recorded.
+    const RECORDED: &str =
+        include_str!("../../../../probes/terminal-keys/results/wt-20261225-231457/keys.jsonl");
+
+    /// The key and modifiers a recorded chord names; none for Insert, which
+    /// the harness has no key for.
+    fn chord(name: &str) -> Option<(Key, Modifiers)> {
+        const NAMED: [(&str, Key); 15] = [
+            ("Space", Key::Char(' ')),
+            ("Enter", Key::Enter),
+            ("Tab", Key::Tab),
+            ("Backspace", Key::Backspace),
+            ("Escape", Key::Escape),
+            ("Up", Key::Up),
+            ("Down", Key::Down),
+            ("Left", Key::Left),
+            ("Right", Key::Right),
+            ("Home", Key::Home),
+            ("End", Key::End),
+            ("PageUp", Key::PageUp),
+            ("PageDown", Key::PageDown),
+            ("Delete", Key::Delete),
+            ("Break", Key::Break),
+        ];
+        let mut parts: Vec<&str> = name.split('+').collect();
+        let last = parts.pop()?;
+        let modifiers = Modifiers {
+            shift: parts.contains(&"Shift"),
+            ctrl: parts.contains(&"Ctrl"),
+            alt: parts.contains(&"Alt"),
+        };
+        let mut characters = last.chars();
+        let key = match (characters.next()?, characters.as_str()) {
+            (character, "") => Key::Char(character),
+            ('F', number) => Key::F(number.parse().ok()?),
+            _ => NAMED.iter().find(|(name, _)| *name == last)?.1,
+        };
+        Some((key, modifiers))
+    }
+
+    /// #2109: the Windows Terminal model sends each key as the real
+    /// application was recorded to, with the kitty flag pushed.
+    #[test]
+    fn windows_terminals_keys_are_the_recorded_ones() {
+        let mut checked = 0;
+        for line in RECORDED.trim_start_matches('\u{feff}').lines() {
+            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            if entry["phase"] != "kitty vt other num lock" {
+                continue;
+            }
+            let name = entry["chord"].as_str().unwrap();
+            let Some((key, modifiers)) = chord(name) else {
+                assert_eq!(name, "Insert");
+                continue;
+            };
+            let sent = text(windows_terminal(key, modifiers));
+            let sent: String = (sent.chars())
+                .map(|c| match c {
+                    ' '..='~' => c.to_string(),
+                    _ => format!("\\x{:02x}", u32::from(c)),
+                })
+                .collect();
+            assert_eq!(sent, entry["text"].as_str().unwrap(), "{name}");
+            checked += 1;
+        }
+        assert_eq!(checked, 87, "every recorded key but Insert");
     }
 
     #[test]

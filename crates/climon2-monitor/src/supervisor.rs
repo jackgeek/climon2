@@ -47,6 +47,7 @@ mod client;
 mod queue;
 
 use crate::registry::{Answer, Final, Outcome, Recovery, Report, Termination, Verdict};
+use crate::unconfirmed;
 use crate::{
     machine::SessionAt,
     registry::ClientEvent,
@@ -651,6 +652,12 @@ enum Pending {
     Request(Request),
     /// A confirmed Delete's Kill, answered to the Delete, never a terminal.
     Kill,
+}
+
+impl Pending {
+    fn typed(&self) -> bool {
+        matches!(self, Self::Request(request) if unconfirmed::typed(request))
+    }
 }
 
 /// A confirmed Delete under way (#117).
@@ -2093,6 +2100,8 @@ impl State {
         self.settle_retry(id, &event);
         if reporting {
             self.tell(id, event);
+        } else if unconfirmed::reports(&event) {
+            self.tell(id, ClientEvent::Unanswered);
         }
         self.advance(id);
     }
@@ -2213,7 +2222,18 @@ impl State {
         if let Some(event) = event.filter(|_| self.follows(id)) {
             self.tell(id, event);
         }
+        if self.leaves_input(id) {
+            self.tell(id, ClientEvent::Unanswered);
+        }
         self.decide(id, why, retry);
+    }
+
+    /// Whether `id`'s instance, over, leaves typed input unanswered
+    /// (#2114).
+    fn leaves_input(&self, id: &SessionAt) -> bool {
+        self.instances
+            .get(id)
+            .is_some_and(|instance| instance.pending.values().any(Pending::typed))
     }
 
     /// The owner destroyed its instance, or could not, and is joined: only
@@ -2571,6 +2591,9 @@ mod tests {
         refused_submits: u32,
         /// Requests after Open are accepted and never answered.
         silent: bool,
+        /// Like `silent`, but shutdown has the last request answered as
+        /// indeterminate.
+        loses_answer: bool,
         /// Run sends Open's success only once the test lets it go (or
         /// shutdown asks), so the instance holds its start slot until then.
         opens_late: bool,
@@ -3063,7 +3086,7 @@ mod tests {
                 .submitted
                 .push((fake.id, (request.tag, request.request_id, words)));
         });
-        if fake.script.silent {
+        if fake.script.silent || fake.script.loses_answer {
             return success();
         }
         // Ready is refused; anything else accepted, after an answer to a
@@ -3340,6 +3363,12 @@ mod tests {
                 world.first_asks.insert(fake.id, drains);
             }
         });
+        if first && fake.script.loses_answer {
+            let submitted = world().submitted.last().map(|(_, request)| request.1);
+            let mut lost = answer(submitted.unwrap(), false);
+            lost.data.response.outcome = native::INDETERMINATE;
+            fake.push(Item::Delivery(vec![lost]));
+        }
         if let Some(late) = fake.script.lets_go.filter(|_| first) {
             changed(&mut world(), |world| {
                 world.unstalled.insert(late);
@@ -5965,6 +5994,51 @@ mod tests {
         );
         supervisor.stop();
         assert_eq!(generations(&id), [1, 2]);
+    }
+
+    /// #2114: a client that ends with typed input unanswered, or answers it
+    /// as lost while it is ending, has the monitor told once. A mouse
+    /// report counts for nothing.
+    #[test]
+    fn typed_input_a_client_leaves_unanswered_is_told() {
+        let held = Authority {
+            generation: 1,
+            period: 5,
+            restoration: 6,
+        };
+        let silent = Script {
+            silent: true,
+            ..Script::default()
+        };
+        let loses_answer = Script {
+            loses_answer: true,
+            ..Script::default()
+        };
+        let key = || Asked::Input(held, b"k".to_vec());
+        let report = || Asked::Pointer(held, b"m".to_vec());
+        let cases = [
+            (1, silent, key(), 1),
+            (2, silent, report(), 0),
+            (3, loses_answer, key(), 1),
+            (4, loses_answer, report(), 0),
+        ];
+        for (last, scripted, request, told) in cases {
+            let id = session(0x4d, last);
+            let Supervised {
+                mut supervisor,
+                directory: _home,
+                ..
+            } = opened_with(&id, scripted);
+            supervisor.request(&id, request);
+            until(|world| world.submitted.iter().any(|(at, _)| *at == guid(&id)));
+            supervisor.drop_client(id.clone(), "over its limit".into());
+            until(|world| world.seen.contains(&(guid(&id), Seen::OwnerExited)));
+            supervisor.stop();
+            let heard = std::iter::from_fn(|| supervisor.reports.try_recv().ok());
+            let unanswered = (id.clone(), ClientEvent::Unanswered);
+            let count = heard.filter(|event| *event == unanswered).count();
+            assert_eq!(count, told, "{last}");
+        }
     }
 
     /// LIM-05 (Monitor, Fault: generation exhaustion): connection

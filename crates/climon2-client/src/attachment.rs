@@ -205,6 +205,9 @@ pub(crate) enum Event {
     Opened,
     /// The Open was refused: its error.
     Refused(io::Error),
+    /// The daemon accepted a Ready: input is admitted for the rest of the
+    /// control period.
+    Admitted,
     /// The command's status, from its final result.
     Known(u32),
     /// Control granted under this authority, by an explicit attach or
@@ -249,17 +252,25 @@ const PARSERS: [(u32, Parser); 8] = [
     (native::REVOKED, revoked),
 ];
 
-/// The Open's answer; other requests' answers change nothing the bridge
-/// shows.
+/// The Open's answer, or a Ready's success; other requests' answers change
+/// nothing the bridge does.
 unsafe fn response(data: &RecordData) -> Option<Event> {
     // SAFETY (each): guaranteed by the caller.
     let response = unsafe { &data.response };
-    (response.request_id == OPEN).then(|| match response.outcome {
+    if response.request_id != OPEN {
+        return admitted(response);
+    }
+    Some(match response.outcome {
         native::OK => Event::Opened,
         _ => Event::Refused(io::Error::other(
             unsafe { NativeError::copy(&response.error) }.message,
         )),
     })
+}
+
+fn admitted(response: &native::Response) -> Option<Event> {
+    let readied = (response.outcome, response.result_tag) == (native::OK, native::READY_RESULT);
+    readied.then_some(Event::Admitted)
 }
 
 unsafe fn metadata(data: &RecordData) -> Option<Event> {
