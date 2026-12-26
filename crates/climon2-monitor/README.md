@@ -206,6 +206,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   session accepts less (#1281), in order, and stops at the first refusal;
   the top row then shows `Input not sent (N bytes; earlier input was
   accepted): <why>`, N counting the refused chunk and every byte after it.
+  How long that shows is under "Top row" below.
 - Every other key goes to the key introduction while it is open, otherwise
   to the open large sessions drawer, and a prefix with a key that completes no action
   reaches neither. When a key closes the last modal in the middle of a read,
@@ -514,7 +515,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `Prefixed`, #851) in 8, and, unless `tui.show_key_hints` is false,
   `Ctrl+G: sessions` (`Ctrl+5 then Ctrl+G: sessions` in Prefixed mode). The label
   fills the cells they leave from the left; the latest error (a refused
-  request, or the model's limit, until the next applied restoration) follows
+  request, or the model's limit) follows
   it after ` | ` in what the label leaves, so the error is clipped first and
   never squeezes out the label. A host narrower than the slots shows them
   from its left edge, clipped. A label that overflows its cells is
@@ -522,7 +523,15 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   wide character, and so is a sessions drawer row: nothing marquees (owner
   decision on #112, 2026-11-16). A request
   refused under a restoration since superseded is not an error; a Resize
-  refused so is sent again under the current one.
+  refused so is sent again under the current one. Input refused so for want
+  of room is lost, and is shown.
+- **How long an error shows** (`terminal/failure.rs`; owner decision on
+  #2244, 2026-12-25). Until the next applied restoration, a newer error, or
+  the next time control is asked for, as selecting the session again does.
+  One that says input was lost (`Input not sent`, also for keys past 64 KiB
+  typed during a restoration, and `Paste truncated`) stays through every
+  restoration of the control period it was lost in, and goes when that
+  period ends.
 - **Geometry.** The selected controller is asked for the host width by its
   height less the top row: after every grant, on selection and on each real
   host resize, once per control period and size. Background controllers get
@@ -2558,6 +2567,7 @@ library through its own interface.
 | INP-01 (Monitor: takeover on a too-small host; owner decision on #110): the take-control key acquires with no take control screen showing, nothing is resized until the host has room; prefix+x exits from the take control screen | `the_take_control_key_acquires_on_a_too_small_host` (e2e) |
 | CTL-05 (Monitor: restoring) (#110): while a restoration is applied but its Ready not yet accepted, keys and a host resize reach no session, the background controller included; once ready, the session is sized to the host and keys reach it | `keys_and_resizes_during_a_restoration_reach_no_session` (e2e) |
 | CTL-05, INP-04 (Monitor, Contract; #1919): keys typed around a resize, whether before the monitor hears of its restoration, while that is on its way or once it takes input, reach the session in order, each once; a prefix pressed before a resize still waits for its key | `keys_and_a_prefix_typed_around_a_host_resize_reach_the_session` (e2e), `keys_typed_around_a_resize_reach_the_session_in_order_and_once` (`../climon2-e2e/tests/restoration_library.rs`), `keys_typed_around_a_resize_go_in_order_once_it_is_ready`, `only_keys_refused_without_effect_are_sent_again`, `kept_keys_end_with_their_control_period`, `keys_past_the_bound_are_not_kept_and_the_error_says_so` (`src/terminal/kept.rs`) |
+| COM-03, INP-03 (Contract, Fault; owner decision on #2244): a key and a paste refused for want of room, before a restoration begins and after it has, and more than 64 KiB typed during one, are each said to be lost through every restoration of the control period, until a newer message, selecting the session again or the end of the period | `a_loss_said_before_a_restoration_stays_through_every_one_of_its_period`, `a_key_refused_once_a_restoration_has_begun_is_said_to_be_lost`, `a_paste_refused_once_a_restoration_has_begun_is_said_to_be_truncated`, `a_newer_message_takes_a_losss_place`, `a_loss_is_said_until_the_session_is_selected_again_or_its_period_ends` (`tests/refused.rs`), `input_without_room_is_lost_under_any_restoration_of_its_period`, `nothing_else_refused_under_an_earlier_restoration_is_said_to_be_lost`, `a_newer_failure_of_another_kind_ends_with_the_next_restoration`, `another_control_period_says_nothing_of_input_lost_before_it` (`src/terminal/failure.rs`) |
 | #2114 (Contract): keys typed while a session is restored again at an unchanged size go once, in order, and nothing is said of them; a paste cut by a restoration, and keys unanswered or kept as the link is lost, are told once and never sent again; a client that ends with typed input unanswered tells its supervisor's consumer once | `keys_typed_while_the_session_is_restored_again_go_once_it_is_ready`, `a_paste_cut_by_a_restoration_is_told`, `keys_unconfirmed_as_the_link_is_lost_are_told_and_never_sent_again` (`tests/refused.rs`), `typed_input_a_client_leaves_unanswered_is_told` (`src/supervisor.rs`), `only_typed_input_that_failed_is_unsettled` (`src/unconfirmed.rs`) |
 | DSC-05 (Monitor, Fault: failed acquisition and loss) (#110): a timed-out Acquire keeps the selection, shows the failure, and input reaches no session; the resumed daemon still serves that Acquire, so the other controller loses control and gets it back | `a_failed_acquisition_keeps_the_selection_and_redirects_no_input` (e2e) |
 | DSC-05 (Monitor: completion) | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |

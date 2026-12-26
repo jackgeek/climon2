@@ -4957,7 +4957,7 @@ mod tests {
         } = opened_with(&id, script);
         let full = presented(Presentation::Answered(
             Asked::Acquire,
-            Err("full: the request queue is full".into()),
+            Err(Declined::full("full: the request queue is full".into()).lasting()),
         ));
         for _ in 0..3 {
             supervisor.request(&id, Asked::Acquire);
@@ -4991,7 +4991,7 @@ mod tests {
         } = opened_with(&id, script);
         supervisor.remove(metadata(&id, "2026-11-13T10:00:00.000Z"), true);
         supervisor.request(&id, Asked::Acquire);
-        let lasting = Err("full: the request queue is full".into());
+        let lasting = Err(Declined::full("full: the request queue is full".into()).lasting());
         let refused = presented(Presentation::Answered(Asked::Acquire, lasting));
         assert_eq!(next(&supervisor), (id.clone(), refused));
         supervisor.stop();

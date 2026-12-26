@@ -1,14 +1,18 @@
 //! What a session terminal makes of the answers to its requests.
-use super::{Acquiring, Declined, Readiness, Request, Terminal};
+use super::{Acquiring, Declined, Failure, Readiness, Request, Terminal, failure::input};
 
 /// How a refusal of `request` is shown: refused input says how much was not
 /// sent, and that the input before it was accepted; a refused paste that
 /// it was cut short (owner decision on #111).
-fn refusal(request: &Request, Declined { why: error, .. }: Declined) -> String {
-    match request {
+fn refusal(request: &Request, Declined { why: error, .. }: Declined) -> Failure {
+    let why = match request {
         Request::Input(_, unsent) | Request::Pointer(_, unsent) => not_sent(unsent.len(), &error),
         Request::Paste(..) => PASTE_TRUNCATED.to_owned(),
         _ => error,
+    };
+    match input(request) {
+        Some(authority) => Failure::lost(why, authority),
+        None => why.into(),
     }
 }
 
@@ -34,9 +38,10 @@ impl Terminal {
     /// An answer: Ready accepted, or a refusal shown as the error. A
     /// refusal of work under a superseded authority, or of an Acquire the
     /// end of the connection gave up, is expected after a race and not
-    /// shown; a Resize refused so is sent again under the current one. One
-    /// that waits for room ([`waits`]) is not shown either. Returns the
-    /// Ready that waited, once any answer but a want of room frees some.
+    /// shown, but for input there was no room for ([`Terminal::loses`]); a
+    /// Resize refused so is sent again under the current one. One that
+    /// waits for room ([`waits`]) is not shown either. Returns the Ready
+    /// that waited, once any answer but a want of room frees some.
     pub(super) fn answered(
         &mut self,
         request: Request,
@@ -44,17 +49,22 @@ impl Terminal {
     ) -> Option<Request> {
         self.full = answer.as_ref().is_err_and(|declined| declined.full);
         self.yield_answered(&request, answer.as_ref().err());
-        let current = self.current(&request);
+        let refused = answer.as_ref().err();
+        let shown = refused.is_some_and(|declined| self.shows(&request, declined));
         self.settled(&request);
         self.superseded(&request, &answer);
         match answer {
             Ok(()) => self.accepted(&request),
-            Err(declined) if current && !waits(&request, &declined) => {
-                self.error = Some(refusal(&request, declined));
-            }
+            Err(declined) if shown => self.error = Some(refusal(&request, declined)),
             Err(_) => self.unsent(&request),
         }
         self.again()
+    }
+
+    /// Whether `request`, refused as `declined` says, is shown as the
+    /// error, before it settles anything ([`Terminal::answered`]).
+    fn shows(&self, request: &Request, declined: &Declined) -> bool {
+        self.loses(request, declined) || self.current(request) && !waits(request, declined)
     }
 
     /// The Yield that waited for room, once there may be some, or the

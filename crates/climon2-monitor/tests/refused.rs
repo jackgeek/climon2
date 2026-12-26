@@ -10,8 +10,8 @@ mod common;
 use climon2_core::{native, protocol::TerminalSize};
 use climon2_link::{HubStream, PublicKey, RelayStream, RequestRefused, client, client::Arguments};
 use climon2_monitor::{
-    Action, Clock, Consumer, Drive, Event, Look, Monitor, Paste, Presence, SessionAt, Verdict,
-    annotations::Change, toast::Toast,
+    Action, Choice, Clock, Consumer, Drive, Event, Look, Monitor, Paste, Presence, SessionAt,
+    Verdict, annotations::Change, toast::Toast,
 };
 use common::{give_up::wait_for, leaving::left_on, *};
 use std::cell::Cell;
@@ -69,6 +69,8 @@ struct Held {
     laps: usize,
     /// How often the monitor said typed input may not have arrived.
     unconfirmed: usize,
+    /// The restoration of the control period the session began last.
+    restoration: u64,
 }
 
 impl Held {
@@ -95,6 +97,7 @@ impl Held {
             seen: 0,
             laps: 0,
             unconfirmed: 0,
+            restoration: 1,
         }
     }
 
@@ -170,22 +173,29 @@ impl Held {
         self.served.send(1, RelayStream::Event(event));
     }
 
-    /// The session begins restoration 2 of its control period, `columns` by
-    /// `rows`.
-    fn restores(&self, columns: u32, rows: u32) {
-        let geometry = client::Geometry { columns, rows };
-        self.data(client::Data::RestorationStart(client::Restoration {
-            period: 1,
-            restoration_id: 2,
-            geometry,
-        }));
+    /// The session begins the next restoration of its control period,
+    /// `columns` by `rows`: the credit its beginning takes.
+    fn restores(&mut self, columns: u32, rows: u32) -> u32 {
+        self.restoration += 1;
+        let event = client::Event {
+            generation: 1,
+            data: client::Data::RestorationStart(client::Restoration {
+                period: 1,
+                restoration_id: self.restoration,
+                geometry: client::Geometry { columns, rows },
+            }),
+        };
+        let event = RelayStream::Event(event);
+        let credit = u32::try_from(event.length()).unwrap();
+        self.served.send(1, event);
+        credit
     }
 
-    /// Restoration 2 is complete, and its Ready accepted.
+    /// The restoration begun is complete, and its Ready accepted.
     fn restored(&mut self) {
         let complete = client::Barrier {
             period: 1,
-            restoration_id: 2,
+            restoration_id: self.restoration,
         };
         self.data(client::Data::RestorationComplete(complete));
         let ready = self.next("Ready");
@@ -317,6 +327,44 @@ impl Held {
         let rows = self.monitor.rows();
         let session = self.monitor.session(&rows)?;
         session.error.map(str::to_owned)
+    }
+
+    /// The next request is `expected`, which the session accepts.
+    fn accepts(&mut self, expected: &str) {
+        let request = self.next(expected);
+        self.accept(&request);
+    }
+
+    /// A resize restores the session again in its control period, from
+    /// beginning to Ready, and the monitor views and focuses it again.
+    fn restored_again(&mut self) {
+        self.restores(80, 23);
+        self.accepts("Viewing 0");
+        self.restored();
+        self.accepts("Focus 1");
+        self.accepts("Viewing 1");
+        self.nothing_sent();
+    }
+
+    /// As many keys typed as the monitor lets wait for their answers, none
+    /// answered.
+    fn filled(&mut self) -> Vec<client::Request> {
+        let limits = climon2_core::config::Limits::default().library();
+        let most = limits.request_records + limits.operations;
+        let key = |_| {
+            self.typed(b"k");
+            self.next("Input k")
+        };
+        (0..most).map(key).collect()
+    }
+
+    /// A whole paste, in one part.
+    fn pasted(&mut self, bytes: &[u8]) {
+        self.act(Action::Drive(Drive::Paste(Paste {
+            starts: true,
+            bytes: bytes.to_vec(),
+            ends: true,
+        })));
     }
 
     /// Gives the session `cols` by `rows`.
@@ -700,6 +748,197 @@ fn keys_unconfirmed_as_the_link_is_lost_are_told_and_never_sent_again() {
         held.settled();
         let told = usize::from(sent || kept);
         assert_eq!(held.unconfirmed, told, "sent {sent}, kept {kept}");
+        held.leave();
+    }
+}
+
+/// What the error slot says of `bytes` refused by the relay's library.
+fn not_sent(bytes: usize) -> String {
+    format!(
+        "Input not sent ({bytes} bytes; earlier input was accepted): \
+         queue_full: the request does not fit"
+    )
+}
+
+/// The three messages that say input was lost for want of room.
+#[derive(Clone, Copy, Debug)]
+enum Loss {
+    /// A key the session's client had no room for.
+    Key,
+    /// More typed during a restoration than the monitor keeps.
+    Kept,
+    /// A paste the monitor had no room for.
+    Paste,
+}
+
+const LOSSES: [Loss; 3] = [Loss::Key, Loss::Kept, Loss::Paste];
+
+impl Loss {
+    /// Loses input as this says, outside a restoration but for
+    /// [`Loss::Kept`], which only one brings: the message shown.
+    fn lose(self, held: &mut Held) -> String {
+        match self {
+            Self::Key => {
+                held.typed(b"z");
+                let lost = held.next("Input z");
+                held.refuse(&lost);
+            }
+            Self::Kept => {
+                held.restores(80, 23);
+                held.accepts("Viewing 0");
+                held.typed(&[b'k'; (64 << 10) + 1]);
+                held.restored();
+                held.accepts("Focus 1");
+                held.accepts("Viewing 1");
+            }
+            Self::Paste => {
+                let keys = held.filled();
+                held.pasted(b"pasted");
+                held.nothing_sent();
+                for key in &keys {
+                    held.accept(key);
+                }
+            }
+        }
+        held.nothing_sent();
+        self.message()
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::Key => not_sent(1),
+            Self::Kept => "Input not sent (65537 bytes; earlier input was accepted): \
+                           the session is being restored"
+                .into(),
+            Self::Paste => "Paste truncated".into(),
+        }
+    }
+}
+
+/// COM-03 and INP-03 (#2244): what says that input was lost stays through
+/// every restoration of the control period the input was lost in.
+#[test]
+fn a_loss_said_before_a_restoration_stays_through_every_one_of_its_period() {
+    for loss in LOSSES {
+        let mut held = Held::new();
+        held.settled();
+        let message = loss.lose(&mut held);
+        assert_eq!(held.error(), Some(message.clone()), "{loss:?}");
+        for _ in 0..2 {
+            held.restored_again();
+            assert_eq!(held.error(), Some(message.clone()), "{loss:?}");
+        }
+        held.leave();
+    }
+}
+
+/// COM-03 (#2244): a key on its way as a restoration began, and then
+/// refused for want of room, is said to be lost, whether or not another
+/// request is still to be answered. It does not go again by itself, and the
+/// message stays.
+#[test]
+fn a_key_refused_once_a_restoration_has_begun_is_said_to_be_lost() {
+    for beside in [true, false] {
+        let mut held = Held::new();
+        held.settled();
+        held.typed(b"z");
+        let lost = held.next("Input z");
+        held.restores(100, 30);
+        let hidden = held.next("Viewing 0");
+        if !beside {
+            held.accept(&hidden);
+        }
+        held.nothing_sent();
+        assert_eq!(held.error(), None);
+        held.refuse(&lost);
+        held.nothing_sent();
+        assert_eq!(held.error(), Some(not_sent(1)), "beside {beside}");
+        if beside {
+            held.accept(&hidden);
+        }
+        held.restored();
+        held.accepts("Focus 1");
+        held.accepts("Viewing 1");
+        held.nothing_sent();
+        assert_eq!(held.error(), Some(not_sent(1)), "beside {beside}");
+        held.restored_again();
+        assert_eq!(held.error(), Some(not_sent(1)), "beside {beside}");
+        held.leave();
+    }
+}
+
+/// INP-03 (#2244): so is a paste the monitor's own limit refuses after the
+/// session has begun a restoration the monitor is yet to hear of. The
+/// credit for that beginning says that the monitor has it in line before the
+/// refusal.
+#[test]
+fn a_paste_refused_once_a_restoration_has_begun_is_said_to_be_truncated() {
+    let mut held = Held::new();
+    held.settled();
+    let keys = held.filled();
+    let credit = held.restores(100, 30);
+    wait_for("the beginning's credit", || {
+        held.credited(credit).then_some(())
+    });
+    held.pasted(b"pasted");
+    held.nothing_sent();
+    let truncated = || Some("Paste truncated".to_owned());
+    assert_eq!(held.error(), truncated());
+    for key in &keys {
+        held.accept(key);
+    }
+    held.accepts("Viewing 0");
+    held.restored();
+    held.accepts("Focus 1");
+    held.accepts("Viewing 1");
+    held.nothing_sent();
+    assert_eq!(held.error(), truncated());
+    held.leave();
+}
+
+/// COM-03 and INP-03 (#2244): a newer message takes the place of one that
+/// says input was lost, and stays in its turn.
+#[test]
+fn a_newer_message_takes_a_losss_place() {
+    for loss in LOSSES {
+        let mut held = Held::new();
+        held.settled();
+        loss.lose(&mut held);
+        held.typed(b"new");
+        let lost = held.next("Input new");
+        held.refuse(&lost);
+        held.nothing_sent();
+        assert_eq!(held.error(), Some(not_sent(3)), "{loss:?}");
+        held.restored_again();
+        assert_eq!(held.error(), Some(not_sent(3)), "{loss:?}");
+        held.leave();
+    }
+}
+
+/// COM-03 and INP-03 (#2244): selecting the session again ends a message
+/// that says input was lost, and so does the end of its control period.
+#[test]
+fn a_loss_is_said_until_the_session_is_selected_again_or_its_period_ends() {
+    for loss in LOSSES {
+        let mut held = Held::new();
+        held.settled();
+        loss.lose(&mut held);
+        held.act(Action::Choose(Choice::Select(held.remote.clone())));
+        assert_eq!(held.error(), None, "{loss:?}");
+        held.next("Take control");
+        held.leave();
+
+        let mut held = Held::new();
+        held.settled();
+        let message = loss.lose(&mut held);
+        assert_eq!(held.error(), Some(message), "{loss:?}");
+        held.data(client::Data::Revoked(client::Revoked {
+            period: 1,
+            restoration_id: held.restoration,
+            reason: native::TAKEOVER,
+        }));
+        held.nothing_sent();
+        assert_eq!(held.error(), None, "{loss:?}");
         held.leave();
     }
 }
