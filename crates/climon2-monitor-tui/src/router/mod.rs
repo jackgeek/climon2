@@ -13,7 +13,10 @@
 //! Escape takes effect when the next key arrives. A lone Escape bound for an
 //! application is instead released to it at once ([`Router::release`]):
 //! applications do their own Escape timing, and the rest of a sequence that
-//! follows goes after it.
+//! follows goes after it. The host's reads end with an Escape only when no
+//! more input waits behind it ([`crate::host`], #2316), so the Escape of a
+//! sequence that has arrived is never released. Nor is one that ends a read
+//! which emptied a full terminal: its writer is still at work.
 use crate::{
     click_paste::ClickPaste,
     keys::{decode, same_byte},
@@ -64,6 +67,10 @@ pub(crate) enum Routed {
     /// receives both, a modal neither. Last, the key it names, decoded
     /// from the kitty keyboard protocol on a kitty host (#1503).
     Unknown(u8, Key, Option<climon2_monitor::command::Key>),
+    /// Ctrl+Break, which has no byte: the console of the session taking
+    /// input gets it (#2295). It runs no command and leaves a pending
+    /// prefix pending, as the console event for it does.
+    Break,
     /// The rest of a key whose Escape was released to the application
     /// before the rest arrived: an application receives the key without its
     /// leading Escape, a modal nothing.

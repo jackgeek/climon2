@@ -24,9 +24,9 @@ use std::{
 
 /// Monitor Open's families: required, then requested as optional. A hub
 /// monitor asks for the same across a link (#503), `annotations-v1`
-/// included (#861, #862).
+/// included (#861, #862). Only a Windows daemon offers `break-v1` (#326).
 pub const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
-pub const OPTIONAL: [&str; 7] = [
+pub const OPTIONAL: [&str; 8] = [
     "title-v1",
     "status-v1",
     "notification-v1",
@@ -34,6 +34,7 @@ pub const OPTIONAL: [&str; 7] = [
     "focus-v1",
     "clipboard-v1",
     "annotations-v1",
+    "break-v1",
 ];
 
 /// Yield and Retake (ADR 0019), which a local monitor Open also asks for.

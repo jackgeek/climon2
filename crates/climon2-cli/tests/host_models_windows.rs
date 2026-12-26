@@ -490,8 +490,8 @@ fn a_vs_code_hosted_client_detaches_and_ends_when_its_session_is_killed() {
         ),
     );
     wait(&mut terminal, &home, "INNER> ");
-    // The prompt can be part of the screen the client restores, and keys
-    // typed while it restores are dropped, the detach among them (#1854).
+    // The prompt can be part of the screen the client restores. This detach
+    // is the ready controller's.
     let ready =
         climon2_test_term::give_up::poll_for(|| home.logs().contains("client ready").then_some(()));
     assert!(

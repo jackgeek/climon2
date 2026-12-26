@@ -224,18 +224,34 @@ fn pulled(response: &native::Response) -> Option<ClientEvent> {
 /// (`CM1_RETAKE_DECLINED`, ADR 0019): it is refused without effect, never
 /// accepted.
 fn answer(response: &native::Response) -> Answer {
-    let why = || text(response.error.message);
-    let rejected = |why: String| Verdict::Rejected(Declined::rejected(why));
     let verdict = match (response.outcome, response.result_tag) {
-        (native::OK, native::RETAKE_DECLINED) => rejected(DECLINED.to_owned()),
+        (native::OK, native::RETAKE_DECLINED) => {
+            Verdict::Rejected(Declined::rejected(DECLINED.to_owned()))
+        }
         (native::OK, _) => Verdict::Accepted,
-        (native::REJECTED, _) => rejected(why()),
-        _ => Verdict::Uncertain(why()),
+        (native::REJECTED, _) => Verdict::Rejected(rejection(response)),
+        _ => Verdict::Uncertain(text(response.error.message)),
     };
     Answer {
         verdict,
         ended: carried(response),
     }
+}
+
+/// Why a rejected request had no effect: the daemon or the library refused
+/// it, or nobody did and it was [`cancelled`].
+fn rejection(response: &native::Response) -> Declined {
+    let why = text(response.error.message);
+    if cancelled(response) {
+        return why.into();
+    }
+    Declined::rejected(why)
+}
+
+/// Whether the request was still queued in the library as its stream ended:
+/// it never reached the daemon, so a typed key it carried is lost (#2114).
+fn cancelled(response: &native::Response) -> bool {
+    text(response.error.code) == "cancelled"
 }
 
 /// The command's result an answer carries: a Kill's termination result,
@@ -602,6 +618,31 @@ mod tests {
         response.result_tag = tag;
         response.result = result;
         read_one(&record(native::RESPONSE, native::RecordData { response }))
+    }
+
+    /// #2114 (pure): a request the daemon refused had no effect and may go
+    /// again; one still queued as the stream ended was refused by nobody, so
+    /// a key it carried is not settled.
+    #[test]
+    fn a_request_cancelled_as_its_stream_ended_was_not_refused() {
+        for (code, refused) in [(&b"stale_restoration"[..], true), (b"cancelled", false)] {
+            // SAFETY: an all-zero response is a valid plain value.
+            let mut response: native::Response = unsafe { std::mem::zeroed() };
+            response.outcome = native::REJECTED;
+            response.error.code = bytes(code);
+            let Verdict::Rejected(declined) = answer(&response).verdict else {
+                panic!("rejected");
+            };
+            assert_eq!(declined.rejected, refused, "{code:?}");
+            let held = crate::terminal::Authority {
+                generation: 1,
+                period: 1,
+                restoration: 1,
+            };
+            let key = crate::terminal::Request::Input(held, b"k".to_vec());
+            let answered = Presentation::Answered(key, Err(declined));
+            assert_eq!(crate::unconfirmed::unsettled(&answered), !refused);
+        }
     }
 
     /// DEL-01 and DEL-02 (pure supplement, the header's `CM1_TERMINATION`

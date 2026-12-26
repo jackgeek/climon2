@@ -4332,6 +4332,102 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
     package.assert_clean();
 }
 
+/// INP-02, CLP-04 and TRM-05 (Monitor, against a real daemon, #2316): with
+/// every read of host input ending after one byte, a drag, the wheel and a
+/// cursor key whose rest already waits send the session no Escape: the text
+/// selection and history stay, and the key arrives once, whole. An Escape
+/// with nothing behind it then reaches the session, with no key after it.
+/// Release archives lack the hook, so it returns early in archive mode.
+#[test]
+fn inp_02_a_read_cut_after_a_sequences_escape_sends_none() {
+    use support::selecting::{self, print, until};
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    selecting::configure_with(&package, "chrome = false\n", "");
+    let hooks = [("CLIMON2_MONITOR_HOST_READ", "1")];
+    let mut terminal = selecting::monitor_hooked(&package, false, &hooks);
+    let lines: String = (1..=40).map(|line| format!("line {line}\r\n")).collect();
+    print(&package, &mut terminal, lines.as_bytes(), "line 40");
+    print(&package, &mut terminal, b"READY", "READY");
+    let monitor = monitor_process(&package).0;
+    // The session's 29 rows end with READY, so line 13 is on host row 1.
+    let marked = |terminal: &Terminal, row: usize, text: &str| {
+        until(terminal, text, |_| {
+            let reversed = |row: usize| {
+                let cells = terminal.cells(row);
+                cells[..7].iter().all(|cell| cell.rendition.inverse)
+            };
+            terminal.row(row).starts_with(text) && reversed(row)
+        });
+    };
+    assert!(
+        terminal.row(5).starts_with("line 17"),
+        "{}",
+        terminal.screen()
+    );
+    let drag = b"\x1b[<0;1;6M\x1b[<32;7;6M\x1b[<0;7;6m";
+    read_alone(&mut terminal, monitor, drag);
+    marked(&terminal, 5, "line 17");
+    for (wheel, row) in [("\x1b[<64;1;2M", 8), ("\x1b[<65;1;2M", 5)] {
+        read_alone(&mut terminal, monitor, wheel.repeat(3).as_bytes());
+        marked(&terminal, row, "line 17");
+    }
+    let last = |terminal: &Terminal, text: &str| {
+        until(terminal, text, |_| {
+            terminal.row(usize::from(selecting::ROWS) - 1).trim_end() == text
+        });
+    };
+    last(&terminal, "READY");
+    read_alone(&mut terminal, monitor, b"\x1b[A");
+    last(&terminal, "READY^[[A");
+    read_alone(&mut terminal, monitor, b"\x1b");
+    last(&terminal, "READY^[[A^[");
+    selecting::finish(&package);
+}
+
+/// INP-02, CLP-04 and TRM-05 (Monitor, against a real daemon, #2316): 2,000
+/// wheel reports in one write are more than a host's terminal holds, so the
+/// monitor empties it while the rest is still to come. Each report has 11
+/// bytes, so of the reads that take all it holds, 1,022 bytes on macOS and
+/// 4,095 on Linux, some end right after a report's Escape. The session gets
+/// none, and the text selection is still there once history is back.
+#[test]
+fn inp_02_more_reports_than_a_terminal_holds_send_no_escape() {
+    use support::selecting::{self, drag, print, until};
+    let package = Package::new();
+    selecting::configure_with(&package, "chrome = false\n", "");
+    let mut terminal = selecting::monitor(&package, false);
+    let lines: String = (1..=40).map(|line| format!("line {line}\r\n")).collect();
+    print(&package, &mut terminal, lines.as_bytes(), "line 40");
+    print(&package, &mut terminal, b"READY", "READY");
+    drag(
+        &mut terminal,
+        climon2_test_term::MouseModifiers::NONE,
+        ((5, 0), (5, 6)),
+    );
+    let selected = |terminal: &Terminal| {
+        let cells = terminal.cells(5);
+        let reversed = cells[..7].iter().all(|cell| cell.rendition.inverse);
+        terminal.row(5).starts_with("line 17") && reversed
+    };
+    until(&terminal, "the text selection", |_| selected(&terminal));
+    terminal.send("\x1b[<64;10;2M".repeat(2000)).unwrap();
+    until(&terminal, "the start of history", |_| {
+        terminal.row(1).starts_with("line 1 ")
+    });
+    terminal.send("\x1b[<65;10;2M".repeat(2000)).unwrap();
+    until(&terminal, "the live view", |screen| {
+        screen.contains("READY")
+    });
+    until(&terminal, "the text selection again", |_| {
+        selected(&terminal)
+    });
+    assert!(!terminal.screen().contains('^'), "{}", terminal.screen());
+    selecting::finish(&package);
+}
+
 /// INP-02 (Monitor) and HLP-02 (Monitor, Escape), by owner decisions on
 /// #106, #105 and #109: Escape handling does not depend on read
 /// fragmentation and uses no timer. Down split right after its Escape and

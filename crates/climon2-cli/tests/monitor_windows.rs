@@ -19,8 +19,8 @@ mod support;
 
 use climon2_platform::process;
 use climon2_test_term::{
-    HostModel, HostSettings, HostSignal, JobShape, Options, Terminal, controlled_pwsh,
-    rerun_outside,
+    HostModel, HostSettings, HostSignal, JobShape, Key, Modifiers, Options, Terminal,
+    controlled_pwsh, rerun_outside,
 };
 use std::{
     fs, io,
@@ -87,6 +87,22 @@ while (-not (Test-Path "$Dir\finish")) {
     }
     Start-Sleep -Milliseconds 50
 }
+"#;
+
+/// What [`WATCHED`] runs first to keep each Ctrl+C or Ctrl+Break event its
+/// console gets in `$Dir\$Name.breaks`, surviving it.
+const COUNTS_BREAKS: &str = r#"Add-Type -TypeDefinition @'
+using System; using System.IO;
+public static class Breaks {
+    public static void Keep(string path) {
+        Console.CancelKeyPress += (sender, pressed) => {
+            pressed.Cancel = true;
+            File.AppendAllText(path, pressed.SpecialKey + " ");
+        };
+    }
+}
+'@
+[Breaks]::Keep("$Dir\$Name.breaks")
 "#;
 
 /// The monitor's root OSC 7501 reports (docs/for-humans/protocol/monitor-host).
@@ -404,6 +420,106 @@ fn opens_lists_switches_and_types_only_into_the_selected_session_under_an_older_
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code() {
     if !rerun_outside() {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::VsCode);
+    }
+}
+
+/// INP-07 (#2295): Ctrl+Break pressed between two keys in the monitor gives
+/// the console of the session taking input Ctrl+Break, once, and the session
+/// no `0x03`: Ctrl+C is input to its program, so it would have read one. The
+/// first key has arrived before the press: Windows itself throws away what a
+/// console has not read when Ctrl+Break is pressed.
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break(model: HostModel) {
+    let Some((package, home, pwsh)) = setup() else {
+        return;
+    };
+    let counting = WATCHED.replacen("$e = ", &format!("{COUNTS_BREAKS}$e = "), 1);
+    let script = support::handed::reading(&counting);
+    fs::write(work(&home).join("watched.ps1"), script).unwrap();
+    kept(&package, &home, &pwsh, "Alpha");
+    let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
+    select(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
+    terminal.send("a").unwrap();
+    got_exactly(&terminal, &home, "Alpha", "97 ");
+    terminal.press(Key::Break, Modifiers::CTRL).unwrap();
+    let breaks = work(&home).join("Alpha.breaks");
+    let kept = || fs::read_to_string(&breaks).unwrap_or_default();
+    climon2_test_term::give_up::poll_for(|| (!kept().is_empty()).then_some(()));
+    terminal.send("b").unwrap();
+    got_exactly(&terminal, &home, "Alpha", "97 98 ");
+    assert_eq!(kept(), "ControlBreak ", "{}", home.logs());
+
+    // As a console event the key reaches every process on the console, so
+    // the outer `pwsh` stops in its debugger once the monitor has exited,
+    // instead of saying its status: it is asked at the prompt.
+    terminal.send("\x1dx").unwrap();
+    let back = terminal.wait_for_screen(|screen| {
+        screen.contains("BEFORE-MONITOR") && screen.trim_end().ends_with("OUTER>")
+    });
+    if let Err(error) = back {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
+    enter(&mut terminal, "\"EXITED-$LASTEXITCODE\"");
+    wait(&mut terminal, &home, "EXITED-0");
+    finish(&home);
+}
+
+#[test]
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_windows_terminal() {
+    if !rerun_outside() {
+        inp_07_ctrl_break_reaches_the_session_as_ctrl_break(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_07_ctrl_break_reaches_the_session_as_ctrl_break(HostModel::OlderWindowsTerminal);
+    }
+}
+
+/// INP-02 (#2316), on Windows: `count` cursor keys typed in one write to the
+/// monitor started by `command` each arrive once, whole, with no Escape
+/// (27) of their own, and an Escape with nothing behind it then arrives
+/// with no key after it. A cursor key has no character: its code is 0.
+///
+/// Windows Terminal before 1.25 is the one host model without the kitty
+/// keyboard protocol, whose Escape key is a sequence of its own.
+fn inp_02_no_escape_of_a_cursor_key_arrives_alone(command: &str, count: usize) {
+    let Some((package, home, pwsh)) = setup() else {
+        return;
+    };
+    kept(&package, &home, &pwsh, "Alpha");
+    let model = HostModel::OlderWindowsTerminal;
+    let mut terminal = outer(&package, &home, &pwsh, model, command);
+    select(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
+    terminal.send("\x1b[A".repeat(count)).unwrap();
+    let keys = "0 ".repeat(count);
+    got_exactly(&terminal, &home, "Alpha", &keys);
+    terminal.send("\x1b").unwrap();
+    got_exactly(&terminal, &home, "Alpha", &format!("{keys}27 "));
+    exit_monitor(&mut terminal, &home);
+    finish(&home);
+}
+
+/// Every read of host input ends after one byte: a test build's hook, which
+/// the release zip's monitor does not read.
+const READS_OF_ONE: &str = "$env:CLIMON2_MONITOR_HOST_READ = 1; c2 m";
+
+#[test]
+fn inp_02_a_read_cut_after_a_keys_escape_sends_none_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_02_no_escape_of_a_cursor_key_arrives_alone(READS_OF_ONE, 1);
+    }
+}
+
+/// More keys than the console gives in one read: some read of its records
+/// ends inside a key's.
+#[test]
+fn inp_02_a_burst_of_cursor_keys_sends_no_escape_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_02_no_escape_of_a_cursor_key_arrives_alone("c2 m", 100);
     }
 }
 

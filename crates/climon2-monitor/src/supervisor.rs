@@ -1154,26 +1154,28 @@ impl State {
     }
 
     /// A Kill-only instance for each Delete waiting for one whose
-    /// admission interval has passed, ahead of every waiting client, as its
-    /// release and the start lane allow; a refused release refuses its
-    /// Kill.
+    /// admission interval has passed, ahead of every waiting client.
     fn kill_only(&mut self, now: Instant) {
         let due = self.killing.iter().filter(|(_, from)| passed(**from, now));
         let killing: Vec<_> = due.map(|(id, _)| id.clone()).collect();
         for id in killing {
-            let subject = self.removing[&id].subject.clone();
-            match self.readiness(&subject) {
-                Readiness::Refused(why) => {
-                    self.killing.remove(&id);
-                    self.killed(&id, rejected(why));
-                }
-                Readiness::Ready(spawn, amount)
-                    if room(self.starting(), self.context.lanes.starts) =>
-                {
-                    self.start_kill(subject, spawn, amount, now);
-                }
-                Readiness::Ready(..) | Readiness::Waiting => {}
+            self.kill_due(&id, now);
+        }
+    }
+
+    /// The Kill-only instance of the Delete of `id`, as its release and the
+    /// start lane allow; a refused release refuses its Kill.
+    fn kill_due(&mut self, id: &SessionAt, now: Instant) {
+        let subject = self.removing[id].subject.clone();
+        match self.readiness(&subject) {
+            Readiness::Refused(why) => {
+                self.killing.remove(id);
+                self.killed(id, rejected(why));
             }
+            Readiness::Ready(spawn, amount) if room(self.starting(), self.context.lanes.starts) => {
+                self.start_kill(subject, spawn, amount, now);
+            }
+            Readiness::Ready(..) | Readiness::Waiting => {}
         }
     }
 
@@ -4957,7 +4959,7 @@ mod tests {
         } = opened_with(&id, script);
         let full = presented(Presentation::Answered(
             Asked::Acquire,
-            Err("full: the request queue is full".into()),
+            Err(Declined::full("full: the request queue is full".into()).lasting()),
         ));
         for _ in 0..3 {
             supervisor.request(&id, Asked::Acquire);
@@ -4991,7 +4993,7 @@ mod tests {
         } = opened_with(&id, script);
         supervisor.remove(metadata(&id, "2026-11-13T10:00:00.000Z"), true);
         supervisor.request(&id, Asked::Acquire);
-        let lasting = Err("full: the request queue is full".into());
+        let lasting = Err(Declined::full("full: the request queue is full".into()).lasting());
         let refused = presented(Presentation::Answered(Asked::Acquire, lasting));
         assert_eq!(next(&supervisor), (id.clone(), refused));
         supervisor.stop();

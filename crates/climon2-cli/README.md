@@ -113,7 +113,9 @@ between them, typed keys (Ctrl+C as `0x03`) reach only the selected one,
 a resize redraws the monitor and resizes the selected session, a session
 needing attention is toasted with one bell, the host hears only the
 monitor's own attention reports, Ctrl+F jumps to it, and prefix+x exits 0
-leaving every session running. Each of these runs under both the Windows
+leaving every session running. Ctrl+Break gives the selected session's
+console Ctrl+Break and no `0x03`, under both Windows Terminal models
+(INP-07, #2295). Each of the others runs under both the Windows
 Terminal and the VS Code host models. Closing the console ends the monitor
 and leaves sessions running, and a library load held by an oplock leaves
 the monitor responsive until it completes. A host that stops reading the
@@ -161,6 +163,10 @@ client that writes after the session's end still reads the command's result
 in flight still reads why its connection ended, and holds it for five seconds
 at most (#2229). It needs the daemon's
 test hooks, so the Windows test hooks job runs it.
+`tests/detaching_windows.rs` (#2213) detaches from `c2 attach` while a
+synchronized update keeps the restoration from starting: the client leaves with
+status 0, and no key typed with the detach reaches the command. The same job
+runs it.
 `tests/fullscreen_windows.rs` (#328) runs the pinned vim and Microsoft Edit
 (`climon2-test-term`'s `App`) under both host models: from a session's `pwsh`
 each opens a document, adds a line, detaches, reattaches restored, follows a
@@ -457,7 +463,7 @@ Leak checks await asynchronous daemon cleanup and inspect unique process markers
 metadata and sockets; fixture cleanup also terminates owned processes on panic.
 
 Typed input follows [`climon2-e2e`'s rule](../climon2-e2e/README.md): a client
-discards keys typed while it restores, so before input that must reach the session
+discards keys typed while it restores (the detach keys excepted), so before input that must reach the session
 `type_until` retypes a harmless line until its echo appears, and the input is then
 sent once. Where typing would only end the command, the command waits instead for
 an acknowledgement file the test creates (the fixture's `FIXTURE_REPORT_RELEASE`);
@@ -518,6 +524,7 @@ byte it reads to a file. The scenarios are
 | DRW-04 Monitor: clicks and wheel notches reach the small drawer, the session beside it and the sessions list as console input | `tests/look_windows.rs`: `drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input_under_windows_terminal`, `drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input_under_vs_code` |
 | DRW-03 Monitor: every key of the drawer's table arrives as itself in the small drawer and the sessions list, each Escape alone where the host speaks the kitty keyboard protocol, and no session reads any | `tests/look_windows.rs`: `drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_windows_terminal`, `drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_an_older_windows_terminal`, `drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_vs_code` |
 | KEY-14 Monitor: prefix `Tab` and prefix `Shift+Tab` move the keys between the session and the small drawer, saved as small; plain, they reach the program only from the session | `tests/look_windows.rs`: `key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_windows_terminal`, `key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_vs_code` |
+| INP-02 Monitor (#2316): a cursor key read a byte at a time (test build only), and 100 typed in one write, arrive whole with no Escape of their own, and an Escape alone then arrives | `tests/monitor_windows.rs`: `inp_02_a_read_cut_after_a_keys_escape_sends_none_under_an_older_windows_terminal`, `inp_02_a_burst_of_cursor_keys_sends_no_escape_under_an_older_windows_terminal` |
 | INP-06 Monitor: on a host too short, a key record and a paste each flash `Terminal too small` for one beat of the interface's clock and reach no program (test build only) | `tests/look_windows.rs`: `inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat_under_windows_terminal`, `inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat_under_vs_code` |
 | TST-10 Monitor, Fault: a tip's count is kept in the Windows home across restarts; a broken file is replaced with a backup; a folder at the file's name shows the notice, no tip, and stays | `tests/look_windows.rs`: `tst_10_a_tips_count_is_kept_in_the_windows_home_under_windows_terminal`, `tst_10_a_tips_count_is_kept_in_the_windows_home_under_vs_code` |
 | ANN-04 Monitor: every key of the editor's table in the name and the note, Revert by `Ctrl+R` and by a click on its cue, clicks that move the keys and save, and the wheel over the note | `tests/look_windows.rs`: `ann_04_every_key_of_the_editors_table_arrives_as_itself_under_windows_terminal`, `ann_04_every_key_of_the_editors_table_arrives_as_itself_under_vs_code` |

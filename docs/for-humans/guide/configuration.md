@@ -779,7 +779,8 @@ letters a search matched on the key bindings screen too.
 
 `bar.control` styles who controls the session, `bar.mode` the key mode, cyan
 unless you set it, and `bar.error` an error of the session, red unless you set
-it. A notice in the same place, such as that a copy was sent, keeps your
+it; it is also the border of the toast that says typed keys may not have
+arrived. A notice in the same place, such as that a copy was sent, keeps your
 terminal's text colour.
 
 `drawer.background` colours the drawers with chrome

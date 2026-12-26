@@ -78,8 +78,14 @@ mod tests {
     fn tst_07_a_held_toast_rings_once_and_not_again_when_it_shows() {
         let mut bells = Bells::default();
         let (vim, make) = (toast(Kind::Attention, "vim"), toast(Kind::Failed, "make"));
-        let quiet =
-            [Kind::Notice, Kind::Copy, Kind::Overflow, Kind::Hint].map(|kind| toast(kind, "x"));
+        let quiet = [
+            Kind::Notice,
+            Kind::Copy,
+            Kind::Overflow,
+            Kind::Hint,
+            Kind::Unconfirmed,
+        ]
+        .map(|kind| toast(kind, "x"));
         assert_eq!(bells.hold(quiet.iter()), 0);
         assert_eq!(bells.hold([&vim].into_iter()), 1);
         assert_eq!(bells.hold([&vim, &make].into_iter()), 1, "only the new one");

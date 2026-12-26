@@ -118,7 +118,8 @@ terminal. The library never interprets Input as keys: the executable owns the
 host terminal, raw mode, escape-prefix routing, detach, the take-control key,
 the take control screen and presentation release. A controller waits for Control
 granted, writes the restoration and live output, drains and discards input
-typed during restoration (a replacement Restoration begin included), then
+typed during restoration (a replacement Restoration begin included), the
+detach keys excepted, then
 sends Ready once typed-ahead keys are drained and the restoration is written;
 application input is sent only after that. A Restoration begin after an
 accepted Ready in the same control period is a redraw of a client that fell
@@ -133,6 +134,25 @@ from either role; after a confirmed Leave of the attachment the client prints
 `climon2: detached from session <id>; reattach with: c2 attach <id>` on the
 restored terminal and returns 0. Bracketed paste spanning a role change is
 discarded through its closing marker, never replayed or read as keys.
+
+**Detaching during a restoration** (#2213). The detach keys typed while a
+restoration is written, or before control was granted, send Leave at once.
+Every other key typed then is dropped, those before and after the detach in
+the same read included, and no Ready follows the Leave.
+
+- It is always safe to leave at once. The daemon sends a restoration in whole
+  rows and sequences, never half of one, and answers a Leave with the bytes
+  that release the terminal from whatever it was sent. The client writes
+  everything it received, those bytes last, as for any detach. So nothing
+  waits for the restoration's end, and the five-second detach deadline holds
+  as for any detach.
+- A prefix typed before or during the restoration and `d` after it, or during
+  it, detach. Any other key after such a prefix is that key alone: the prefix
+  was dropped with the restoration's other keys. A second prefix waits for its
+  own key.
+- A prefix is forgotten when control is revoked, as before.
+- Once the session is ending (Control revoked, `session_ending`) a detach does
+  nothing: the command's result, already on its way, ends the client.
 
 **Viewing and acknowledgement** (#102, a derived decision of spec #73): the
 status mechanics list an explicit ordinary attach as an acknowledgement
@@ -826,7 +846,8 @@ packaged scenarios in `climon2-e2e`.
 |---|---|
 | COM-01 parity: byte transparency (binary, Ctrl-C/Ctrl-Z, paste), raw mode only after the Open succeeds, the Open requiring only `daemon-wire-v1`, status from Command final | `raw_bridge_preserves_bytes_and_restores_termios_after_final_output`, `one_way_descriptors_are_bridged_and_restored`, `fragmented_frames_and_coalesced_resize_preserve_the_stream` |
 | #2114: keys and a paste typed while a client that fell behind is redrawn go on | `keys_and_a_paste_go_on_through_a_redraw` |
-| COM-01 parity: keys typed during a restoration, or a replacement restoration before Ready, are dropped; Ready waits for typed-ahead keys and the written restoration | `input_typed_before_restore_end_is_drained_and_never_replayed`, `a_replacement_restoration_drops_typed_keys_until_ready`, `ready_waits_until_the_restoration_is_written`, `ready_waits_until_typed_ahead_keys_are_drained` |
+| COM-01 parity (#2213): the detach keys typed before the grant, during a restoration or its replacement, or while a client that fell behind is restored, leave at once with status 0 and no Ready, and the keys around them reach nobody; the prefix before or during a restoration and `d` during or after it; any other key after such a prefix goes alone; a paste never detaches | `tests/bridge/detaching.rs`; `src/bridge/filter.rs`: `a_prefix_kept_through_a_restoration_completes_only_a_detach`, `a_held_escape_is_no_key_of_the_next_role`; `src/bridge.rs`: `a_role_heeds_detaching_until_the_session_ends` |
+| COM-01 parity: other keys typed during a restoration, or a replacement restoration before Ready, are dropped; Ready waits for typed-ahead keys and the written restoration | `input_typed_before_restore_end_is_drained_and_never_replayed`, `a_replacement_restoration_drops_typed_keys_until_ready`, `ready_waits_until_the_restoration_is_written`, `ready_waits_until_typed_ahead_keys_are_drained` |
 | COM-01 parity: the take control screen, its redraw on resize, the take-control key (Acquire), and an observer's size reaching the session once it holds control | `a_revoked_client_shows_the_take_control_screen_until_the_session_ends`, `a_resized_observer_tells_the_session_its_size_once_it_holds_control` |
 | COM-01 parity: paste discard across role changes | `a_paste_spanning_role_changes_is_never_replayed_or_read_as_keys` |
 | COM-01 parity: detach, confirmed or unconfirmed within the five-second deadline, from either role | `a_confirmed_leave_detaches_with_the_notice`, `unconfirmed_detach_exits_after_five_seconds_and_restores_terminal`, `pending_detach_while_stdout_is_blocked_ends_within_the_bound`, `an_observer_detaching_ignores_resizes_and_ends_the_take_control_screen` |

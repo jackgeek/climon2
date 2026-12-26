@@ -220,6 +220,23 @@ mod tests {
         assert!(!flashes(&mut stopping.0), "off");
     }
 
+    /// INP-07 (Monitor supplement, #2295): with no session taking input,
+    /// Ctrl+Break, from the console's event or a kitty host's key, does
+    /// nothing: no flash, notice or bell, and the monitor goes on.
+    #[test]
+    fn inp_07_ctrl_break_no_session_takes_does_nothing() {
+        let (_home, mut stopping, _) = quiet("", 12);
+        let interface = &mut stopping.0;
+        interface.router.enhance();
+        interface.output = Output::default();
+        for event in [Event::Break, Event::Input(b"\x1b[3;5u")] {
+            assert_eq!(interface.handle(event).unwrap(), None);
+            assert!(!flashes(interface));
+            assert_eq!(said(interface), []);
+            assert_eq!(interface.output.pending(), b"");
+        }
+    }
+
     /// INP-06 and INP-01 (Monitor supplement): the prefix then an unbound
     /// key, with no session to take them, is one notice however often it
     /// is pressed, in place of the flash, with nothing open, on a kitty

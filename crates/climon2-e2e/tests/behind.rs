@@ -478,6 +478,32 @@ fn a_key_typed_as_c2_attach_falls_behind_arrives_once() {
     sessions_until(&package, <[String]>::is_empty);
 }
 
+/// #2213: `c2 attach` detaches while it is behind: no key typed after the
+/// detach reaches the command, and the session goes on.
+#[test]
+fn c2_attach_detaches_as_it_falls_behind() {
+    let package = Package::new();
+    let id = kept(&package, &flooding("Alpha"));
+    let mut command = package.command("c2");
+    command.args(["attach", &id]);
+    let mut attached = Terminal::spawn(command, SIZE.rows, SIZE.cols).unwrap();
+    past_restoration(&package, &mut attached, "Alpha", "one");
+    let pid = package.client_pid();
+    stop(pid);
+    floods(&package, "Alpha", PAST);
+    held(&package, &id);
+    attached.send(b"\x1ddafter").unwrap();
+    resume(pid);
+    assert_eq!(attached.wait_exit().unwrap(), 0, "{}", attached.screen());
+    attached
+        .wait_for_bytes(format!("climon2: detached from session {id}").as_bytes())
+        .unwrap();
+    assert_eq!(package.list()[0]["session_id"], *id, "the session goes on");
+    finish(&package);
+    sessions_until(&package, <[String]>::is_empty);
+    assert_eq!(got(&package, "Alpha"), b"");
+}
+
 /// An ordinary session that only the terminal monitor is attached to goes
 /// on as the monitor falls behind: its client is not lost.
 #[test]

@@ -192,8 +192,9 @@ fn a_controller_behind_again_is_redrawn_only_after_it_confirmed_the_last() {
     attached.confirm_ready();
     let (replaced, before) = until_redrawn(&mut attached);
     assert_eq!((replaced, before), (shown, vec![]));
-    assert_eq!(attached.input_as(shown, b"typed\n"), accepted(b"typed\n"));
+    // Whole first: its end and the Response to a key come in either order.
     shows_the_end(&mut attached);
+    assert_eq!(attached.input_as(shown, b"typed\n"), accepted(b"typed\n"));
     attached.confirm_ready();
     crate::wait_line(&session, "typed 91x37");
     attached.leave();

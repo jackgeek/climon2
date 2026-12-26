@@ -277,6 +277,12 @@ running, the normal screen behind it comes back too. A
 `[climon2: older session scrollback was discarded]` line marks where old
 history was dropped to stay under `scrollback.max_rows`.
 
+Keys you type while this redraw is under way are thrown away, because you have
+not yet seen the screen they would act on. The detach keys are the exception.
+They detach at once, without waiting for the redraw to finish. You can also
+press the escape prefix during the redraw and `d` after it. Any other key
+pressed after such a prefix goes to your command alone, without the prefix.
+
 **Several clients** can attach to one session. One of them, the
 **controller**, sends input and sets the session's size. The others show this
 **take control screen** and get no session output:

@@ -206,6 +206,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   session accepts less (#1281), in order, and stops at the first refusal;
   the top row then shows `Input not sent (N bytes; earlier input was
   accepted): <why>`, N counting the refused chunk and every byte after it.
+  How long that shows is under "Top row" below.
 - Every other key goes to the key introduction while it is open, otherwise
   to the open large sessions drawer, and a prefix with a key that completes no action
   reaches neither. When a key closes the last modal in the middle of a read,
@@ -514,7 +515,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `Prefixed`, #851) in 8, and, unless `tui.show_key_hints` is false,
   `Ctrl+G: sessions` (`Ctrl+5 then Ctrl+G: sessions` in Prefixed mode). The label
   fills the cells they leave from the left; the latest error (a refused
-  request, or the model's limit, until the next applied restoration) follows
+  request, or the model's limit) follows
   it after ` | ` in what the label leaves, so the error is clipped first and
   never squeezes out the label. A host narrower than the slots shows them
   from its left edge, clipped. A label that overflows its cells is
@@ -522,7 +523,15 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   wide character, and so is a sessions drawer row: nothing marquees (owner
   decision on #112, 2026-11-16). A request
   refused under a restoration since superseded is not an error; a Resize
-  refused so is sent again under the current one.
+  refused so is sent again under the current one. Input refused so for want
+  of room is lost, and is shown.
+- **How long an error shows** (`terminal/failure.rs`; owner decision on
+  #2244, 2026-12-25). Until the next applied restoration, a newer error, or
+  the next time control is asked for, as selecting the session again does.
+  One that says input was lost (`Input not sent`, also for keys past 64 KiB
+  typed during a restoration, and `Paste truncated`) stays through every
+  restoration of the control period it was lost in, and goes when that
+  period ends.
 - **Geometry.** The selected controller is asked for the host width by its
   height less the top row: after every grant, on selection and on each real
   host resize, once per control period and size. Background controllers get
@@ -889,8 +898,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   too-small host, after a new restoration once its Ready is accepted.
 - **Input that may not have arrived** (#2114, `src/unconfirmed.rs`).
   `Event::Unconfirmed` names a session whose typed input is in doubt: its
-  client ended with keys or a paste unanswered or kept, one of them failed
-  without a refusal, or a new restoration or the client's end cut a paste.
+  client ended with keys or a paste unanswered, kept or still queued in the
+  client library (`cancelled`), one of them failed without a refusal, or a new restoration or the client's end cut a paste.
   It comes once a step, not at all once the command has ended, and nothing
   is sent again. A mouse report counts for nothing.
   When control changes hands nothing is owed: the daemon itself ends a
@@ -1327,7 +1336,8 @@ With `test-hooks` only, `CLIMON2_MONITOR_FAULT=draw` makes drawing fail,
 the kernel fails a wait given no descriptor table,
 `CLIMON2_MONITOR_FAULT=discovery` stalls discovery before its first pass for
 good, and `CLIMON2_MONITOR_FAULT=release`
-stalls the host's release for good. `CLIMON2_MONITOR_SHUTDOWN_CLOCK` names
+stalls the host's release for good. `CLIMON2_MONITOR_HOST_READ` is the most
+bytes one read of host input takes (#2316). `CLIMON2_MONITOR_SHUTDOWN_CLOCK` names
 the file that moves the clock `deadlines.shutdown_ms` runs on
 (`shutdown_now`), in the forms the links' clock takes (below). On a clock
 that stands still the log says `test hook: shutdown kept at N ms` once the
@@ -2186,7 +2196,7 @@ With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
 |---|---|
 | Attention, a final outcome | Every view but one that viewed the session as it happened. Holding or reading it is not viewing it |
 | A clipboard copy | Every view |
-| `Toasting::Notice` | The view that raised it |
+| `Toasting::Notice`, `Toasting::Unconfirmed` | The view that raised it |
 | `Toasting::Announce` | The views it names |
 
 An episode is still a toast once per run, in whichever views. One that no view
@@ -2270,6 +2280,10 @@ names a relay, a remote session's copy or a link toast, carries its name in
 no label holds a machine. A link toast's kind, `Kind::Link`, carries the
 state its relay's link is now in; the toast's label is that state's, and the
 consumer draws the border in that state's colour (#1492).
+`Toasting::Unconfirmed` raises the toast a consumer shows when it hears that
+input typed into a session may not have arrived (#2114): its label is the
+session's, and `toast::unconfirmed` gives the words around the session's name,
+the same in every interface.
 
 - **Kind and session.** Each toast carries a kind, one of `attention`,
   `failed`, `succeeded`, `copy`, `overflow`, `notice`, `link` and `hint`, and the
@@ -2465,6 +2479,8 @@ library through its own interface.
 | INP-01 (Monitor): configured prefix exits; null take-control key accepted; once read, Ctrl+C and the default prefix+x are not exits | `installed_monitor_exits_with_the_configured_prefix` (e2e) |
 | INP-01 (Monitor): an escape prefix turned off and invalid keys refused before terminal changes | `installed_monitor_refuses_a_prefix_turned_off_and_invalid_keys` (e2e) |
 | INP-01 (Monitor: takeover, #187): on the take control screen the configured take-control key takes control back | `the_configured_take_control_key_takes_control_back` (e2e) |
+| INP-02, CLP-04, TRM-05 (Monitor, #2316): with every read of host input ending after one byte, a drag, the wheel and a cursor key whose rest waits send the session no Escape, so the text selection and history stay and the key arrives once, whole; an Escape with nothing behind it reaches the session alone | `inp_02_a_read_cut_after_a_sequences_escape_sends_none` (e2e) |
+| INP-02, CLP-04, TRM-05 (Monitor, #2316): 2,000 wheel reports in one write, more than a host's terminal holds, scroll history and back with no Escape for the session, and the text selection stays | `inp_02_more_reports_than_a_terminal_holds_send_no_escape` (e2e) |
 | INP-06, INP-01 (unknown suffix), TRM-04 (typing while too small), SET-01 (`key_dropped`'s default, animations off) (Monitor): a key, a paste and the take-control key where it cannot act flash `Terminal too small`, the take control screen's text and the read-only history tab for one beat, moving nothing and ringing no bell, and a key during it does not lengthen it; the prefix then an unbound key goes silently to a session that takes input, and is otherwise one notice without a flash, over the palette too | `inp_06_a_dropped_key_flashes_the_reason_on_screen_for_one_beat` (e2e) |
 | INP-06 (Monitor): a key before a session connects flashes `No terminal content is available.` alone | `inp_06_a_dropped_key_flashes_that_a_session_has_no_content_yet` (e2e) |
 | CFG-01 and SET-01 (Monitor): unreadable and malformed TOML, wrong type, repeated key, overflow, out-of-range and inconsistent settings and bad `tui` settings each refused with one diagnostic and 125 before terminal changes | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e) |
@@ -2558,6 +2574,7 @@ library through its own interface.
 | INP-01 (Monitor: takeover on a too-small host; owner decision on #110): the take-control key acquires with no take control screen showing, nothing is resized until the host has room; prefix+x exits from the take control screen | `the_take_control_key_acquires_on_a_too_small_host` (e2e) |
 | CTL-05 (Monitor: restoring) (#110): while a restoration is applied but its Ready not yet accepted, keys and a host resize reach no session, the background controller included; once ready, the session is sized to the host and keys reach it | `keys_and_resizes_during_a_restoration_reach_no_session` (e2e) |
 | CTL-05, INP-04 (Monitor, Contract; #1919): keys typed around a resize, whether before the monitor hears of its restoration, while that is on its way or once it takes input, reach the session in order, each once; a prefix pressed before a resize still waits for its key | `keys_and_a_prefix_typed_around_a_host_resize_reach_the_session` (e2e), `keys_typed_around_a_resize_reach_the_session_in_order_and_once` (`../climon2-e2e/tests/restoration_library.rs`), `keys_typed_around_a_resize_go_in_order_once_it_is_ready`, `only_keys_refused_without_effect_are_sent_again`, `kept_keys_end_with_their_control_period`, `keys_past_the_bound_are_not_kept_and_the_error_says_so` (`src/terminal/kept.rs`) |
+| COM-03, INP-03 (Contract, Fault; owner decision on #2244): a key and a paste refused for want of room, before a restoration begins and after it has, and more than 64 KiB typed during one, are each said to be lost through every restoration of the control period, until a newer message, selecting the session again or the end of the period | `a_loss_said_before_a_restoration_stays_through_every_one_of_its_period`, `a_key_refused_once_a_restoration_has_begun_is_said_to_be_lost`, `a_paste_refused_once_a_restoration_has_begun_is_said_to_be_truncated`, `a_newer_message_takes_a_losss_place`, `a_loss_is_said_until_the_session_is_selected_again_or_its_period_ends` (`tests/refused.rs`), `input_without_room_is_lost_under_any_restoration_of_its_period`, `nothing_else_refused_under_an_earlier_restoration_is_said_to_be_lost`, `a_newer_failure_of_another_kind_ends_with_the_next_restoration`, `another_control_period_says_nothing_of_input_lost_before_it` (`src/terminal/failure.rs`) |
 | #2114 (Contract): keys typed while a session is restored again at an unchanged size go once, in order, and nothing is said of them; a paste cut by a restoration, and keys unanswered or kept as the link is lost, are told once and never sent again; a client that ends with typed input unanswered tells its supervisor's consumer once | `keys_typed_while_the_session_is_restored_again_go_once_it_is_ready`, `a_paste_cut_by_a_restoration_is_told`, `keys_unconfirmed_as_the_link_is_lost_are_told_and_never_sent_again` (`tests/refused.rs`), `typed_input_a_client_leaves_unanswered_is_told` (`src/supervisor.rs`), `only_typed_input_that_failed_is_unsettled` (`src/unconfirmed.rs`) |
 | DSC-05 (Monitor, Fault: failed acquisition and loss) (#110): a timed-out Acquire keeps the selection, shows the failure, and input reaches no session; the resumed daemon still serves that Acquire, so the other controller loses control and gets it back | `a_failed_acquisition_keeps_the_selection_and_redirects_no_input` (e2e) |
 | DSC-05 (Monitor: completion) | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
@@ -2593,6 +2610,8 @@ library through its own interface.
 | LIM-06 (Monitor: render cadence, input, large sessions drawer and exit respond; #119) | `rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respond` (e2e) |
 | LIM-06 (Monitor: notification work), NOT-02 (#119): a storm of 200 episodes from eight sessions stays within the toast bound while the large sessions drawer and exit respond | `a_notification_storm_stays_within_the_toast_bound_while_input_responds` (e2e, Fault peers) |
 | LIM-06 (Monitor: a host that stops reading, #285): the backed-up host receives only the newest frame once it drains; keys, records and exit within its deadline go on while it reads nothing | `a_backed_up_host_receives_only_the_newest_frame_once_it_drains`, `a_host_that_stops_reading_stalls_only_its_own_output` (e2e) |
+| INP-02 (pure supplement, #2316): a read that ends with an Escape goes on, a byte at a time, while more input waits; with nothing behind it, or a failed host, the Escape is given at once | `inp_02_a_read_ends_with_an_escape_only_when_nothing_waits_behind_it` (`climon2-monitor-tui`) |
+| INP-02 (pure supplement, #2316): only a read of at least what a macOS terminal holds, 1,022 bytes, counts as cut short | `inp_02_only_a_read_that_emptied_a_full_terminal_is_cut_short` (`climon2-monitor-tui`) |
 | LIM-06 (pure supplement, #285): queued host output is written in order as the host takes it, refusals wait and other failures are returned; only the newest frame waits for the host, one it was handed last cancels a waiting one, and a frame showing a toast's full title is told once it has been handed over and taken (#115) | `queued_bytes_are_written_in_order_as_the_host_takes_them`, `a_failed_host_write_is_returned` (`../climon2-monitor-tui/src/host.rs`), `only_the_newest_frame_waits_for_the_host`, `a_frame_showing_a_title_is_told_once_it_is_written` (`../climon2-monitor-tui/src/screen/mod.rs`) |
 | LIM-02 (pure supplement over the fake library, #119): reports charged by capacity per client; a client is drained while its unapplied reports are under `queues.event_bytes` (at the allowance and one past) and failed after `deadlines.delivery_stall_ms` of congestion | `each_report_is_charged_by_the_capacity_it_holds` (`src/supervisor/backlog.rs`), `deliveries_are_held_per_session_until_processed` (`../climon2-embed/src/backlog.rs`), `congestion_stalls_at_the_deadline_and_not_before`, `a_drain_ends_congestion_and_each_client_is_timed_apart` (`../climon2-embed/src/stall.rs`), `a_client_whose_reports_stay_unprocessed_is_failed_after_its_delivery_stall`, `reports_the_ui_processes_leave_room_to_drain_the_client` (`src/supervisor.rs`) |
 | LIM-06 (pure supplement, #119): frames at most once per interval at 1, 30 and 120 fps; fair turns within both quanta at their boundaries | `frames_are_due_at_most_once_per_frame_interval`, `an_earlier_instant_is_never_due` (`../climon2-monitor-tui/src/frames.rs`), `clients_take_fair_turns_within_both_quanta`, `a_lone_client_is_bounded_by_the_background_quantum` (`src/cadence.rs`) |
@@ -2719,6 +2738,7 @@ library through its own interface.
 | TST-05, TST-08, LNK-08 (Monitor, #1492): a lost relay's link toast has a rounded border in `Link lost`'s colour, red by default and as `tui.theme.status.link_lost` sets it, without that label's bold or inverted style; a named session's copy toast has its name in the session's colour and the rest in the border's | `tst_08_a_link_toasts_border_is_in_its_labels_colour_alone` (e2e, `tests/machine_chip.rs`), `tst_05_a_named_sessions_toast_has_its_name_in_its_colour` (e2e, `tests/toasts.rs`) |
 | KEY-10, TST-01, TST-07, TST-08, CHR-04, CHR-05, SET-06 (Monitor, #859): the first-run toast magenta at the bottom-right with its margin, saved and not shown again, at top-left below the drawer, Prefixed naming `Ctrl+5 then Ctrl+P`, none with hints off; Toggle bell's notice and saved choice across a restart; Drawers hidden and Chrome off while hidden; a broken preferences file a cut notice toast | `key_10_the_first_run_toast_shows_once_at_its_spot`, `key_10_no_first_run_toast_with_key_hints_off_and_prefixed_names_the_prefix`, `tst_07_toggle_bell_says_and_saves_the_choice`, `chr_05_while_hidden_notices_are_toasts_and_a_broken_file_is_one` (e2e, `tests/toasts.rs`) |
 | TST-02, TST-03, TST-04 (Monitor, #2070): the margin, then the text giving way on a shrinking host, and the toast waiting there, on the too-small screen and through the exit screen; from every position, clear of a confirmation, the query line, the capture prompt and the focused annotations field, or waiting; placed again at once under the small drawer, a confirmation and a resize, or erased and shown again without a second bell | `tst_02_the_margin_shrinks_first_and_then_the_toast_waits`, `tst_02_the_exit_screen_shows_no_toast`, `tst_03_a_toast_never_covers_a_confirmation`, `tst_03_a_toast_never_covers_a_line_that_takes_keys`, `tst_04_a_shown_toast_is_placed_again_at_once`, `tst_04_a_toast_with_no_room_is_shown_again_without_a_second_bell` (e2e, `tests/toast_places.rs`) |
+| TST-11 (Fault, #2114): a session lost with a typed key unanswered is said by one red toast that names it, and one lost with every key answered by none | `tst_11_a_session_lost_with_a_key_unanswered_is_said_and_one_without_is_not` (e2e, `tests/lost_keys.rs`) |
 | KEY-10 (Fault, #2070): the first-run toast dismissed, or the monitor exited, before its title is drawn is not saved as shown; during its hold it is | `key_10_a_first_run_toast_dismissed_before_its_title_is_not_saved`, `key_10_an_exit_before_the_first_run_toasts_title_is_not_saved` (e2e, `tests/first_run_faults.rs`) |
 | TST-09 (pure and Library supplement, #2082): a tip holds for its own time without a bell, shows behind every other toast, gives way to the next for good and goes back to its own slot when the host has no room; attention arriving under one is announced | `tst_09_a_tip_holds_for_its_own_time_in_silence`, `tst_09_a_tip_shows_after_every_other_toast`, `tst_09_a_tip_gives_way_for_good`, `tst_09_a_requeued_tip_waits_behind_the_others` (`src/toast.rs`), `tst_09_a_tip_is_for_every_view_and_gives_way_to_an_announcement` (`src/toast/views.rs`), `tst_09_attention_arriving_under_a_tip_is_announced` (`tests/presence.rs`) |
 | TST-09, TST-10 (pure and Monitor supplement, #2082): the random number chooses among the tips that apply and have shown fewer than twice; keys, key hints, VS Code's terminal and the setting; a tip breaks at spaces onto at most three lines or waits; a start shares one and counts it once written, none with the first-run toast or a file that cannot be read; a count changes alone | `src/tips.rs`, `src/toast/tip.rs`, `src/interface/notices.rs` and `src/preferences.rs` of `../climon2-monitor-tui`, the tests named `tst_09_` and `tst_10_` |

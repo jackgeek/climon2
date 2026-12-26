@@ -132,9 +132,21 @@ These rules are older than the key modes, and unchanged:
 - A pending prefix is dropped when the selected session, what covers it, or
   control changes. A resize changes none of them: the prefix still waits, and
   keys typed while the session is redrawn at its new size reach it.
+- A command runs whether or not the selected session is ready: Exit typed
+  while the session is being restored leaves the monitor at once. A prefix
+  pressed after control was granted still waits when the restoration ends.
 - A paste after a pending prefix gives a session that takes input one literal
   prefix, then the paste. A paste never runs or completes a command.
-- A lone Escape is classified by the byte after it.
+- A lone Escape is classified by the byte after it. One typed for the session
+  goes to it at once, with no timer, but only when no more input waits at that
+  moment. If more waits, the monitor reads on first, so the Escape that begins
+  a mouse report or a key never reaches the session as a key of its own
+  ([#2316](https://github.com/jackgeek/climon2/issues/2316)). A read of 1,022
+  bytes or more, as much as a full macOS terminal holds, was cut short: the
+  terminal's writer goes on only once the monitor has read, so an Escape that
+  ends such a read waits for the next byte. Where a terminal sends the two
+  halves of a sequence apart in any other way, and the monitor reads between
+  them, the session still gets the Escape: only a timer could tell.
 - Host replies never become keys.
 - Bytes for the session in one read are sent before a command in that read
   runs.

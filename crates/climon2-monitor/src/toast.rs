@@ -37,6 +37,12 @@ use views::Views;
 
 /// The toast that follows a full queue (owner decision on #115).
 pub const MORE: &str = "More events occurred. Check sessions list";
+/// What a [`Kind::Unconfirmed`] toast says about the session called `name`:
+/// its name, or its label without one (owner's wording on #2114).
+pub fn unconfirmed(name: &str) -> String {
+    format!("Some keys may not have reached {name}. Check before typing them again.")
+}
+
 /// How many toasts the queue holds, the one shown among them.
 const QUEUED: usize = 3;
 
@@ -60,6 +66,9 @@ pub enum Kind {
     Link(SessionState),
     /// The first-run toast, or a tip.
     Hint,
+    /// Keys typed into its session, or text pasted, may not have arrived
+    /// (#2114). Its label is the session's; [`unconfirmed`] says the rest.
+    Unconfirmed,
 }
 
 impl Kind {
