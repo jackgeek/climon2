@@ -257,17 +257,21 @@ export class Annotating {
   told(rows: readonly Row[], selected: string | null, lost: boolean, wide: boolean): void {
     const turned = selected !== this.selected;
     this.selected = selected;
+    const { session } = this;
     if (lost) {
       this.loses();
-      return;
+    } else if (session !== undefined) {
+      this.listed(session, rows, turned, wide);
     }
-    const { bar, session } = this;
-    if (session !== undefined) {
-      const at = (session: string | null) => rows.find((row) => row.session === session);
-      this.hears(at(session));
-      if (this.saved || (turned && bar === undefined)) {
-        this.strays(session, at(selected), wide);
-      }
+  }
+
+  /** The sessions are `rows` now, and the drawer is on `session`. The selection `turned` to another one, or not. */
+  private listed(session: string, rows: readonly Row[], turned: boolean, wide: boolean): void {
+    const at = (session: string | null) => rows.find((row) => row.session === session);
+    const { bar } = this;
+    this.hears(at(session));
+    if (this.saved || (turned && bar === undefined)) {
+      this.strays(session, at(this.selected), wide);
     }
   }
 
@@ -411,9 +415,14 @@ export class Annotating {
     }
   }
 
+  /** Whether the drawer is about to go away, and not to another session. */
+  private get closing(): boolean {
+    return this.goal !== undefined && this.goal.row === undefined;
+  }
+
   /** The drawer, on `session`, may be on another one than it is to be: the selected one is listed as `selected`, if it is. */
   private strays(session: string, selected: Row | undefined, wide: boolean): void {
-    if (this.goal && !this.goal.row) {
+    if (this.closing) {
       return;
     }
     if (this.follows && wide) {
