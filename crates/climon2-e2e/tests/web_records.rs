@@ -689,15 +689,22 @@ fn wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text(
     assert_eq!(paired["error"], Value::Null, "{paired}");
     let (key, relay_name) = (paired["relay"].clone(), paired["name"].clone());
     let relay_name = relay_name.as_str().expect("the relay's name").to_owned();
+    // The relay is remembered once the web view is told that it is linked.
+    one.until("the relay's row", |page| {
+        let rows = page.relays["rows"].as_array();
+        rows.is_some_and(|rows| rows.len() == 1 && rows[0]["state"] == "linked")
+    });
     let forgotten = asks(&mut one, 8, "relay_forget", json!({ "relay": key }));
     assert_eq!(forgotten["error"], Value::Null, "{forgotten}");
     recorded(&web, "relay forgotten from a web view");
     recorded(&web, "delete requested");
 
-    drop((one, two));
+    // Each leaves, one after the other.
     let (phone_is, desk_is) = (fields("Phone", &phone), fields(&cut, &desk));
-    recorded(&web, &format!("web view ended {desk_is}"));
+    drop(one);
     recorded(&web, &format!("web view ended {phone_is}"));
+    drop(two);
+    recorded(&web, &format!("web view ended {desk_is}"));
     let stopped = web.stop(Signal::SIGTERM);
     assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
     let log = logged(&hub, "web-");
