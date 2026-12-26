@@ -8,6 +8,7 @@ use crate::{
     browsers::{self, Life, Paired},
     clock::{Clock, Now},
     control::{Asked, Control},
+    library::Keys,
     listing::Listing,
     page,
     passkeys::Passkeys,
@@ -38,6 +39,7 @@ use std::{
     time::Duration,
 };
 
+mod following;
 mod stopping;
 mod withdrawing;
 
@@ -67,6 +69,8 @@ pub(crate) struct Doors<'a> {
     pub(crate) board: &'a Board,
     /// What each web view is told of the configuration.
     pub(crate) setup: &'a Setup,
+    /// The keys of the commands, which a web view may change.
+    pub(crate) keys: &'a mut Keys,
     /// The web view preferences, which a web view may change.
     pub(crate) preferences: &'a mut Preferences,
     /// Who is subscribed to notifications, which a web view may change
@@ -97,6 +101,7 @@ struct Hall<'a> {
     passkeys: Passkeys,
     board: &'a Board,
     setup: &'a Setup,
+    keys: &'a mut Keys,
     preferences: &'a mut Preferences,
     /// The paired browsers, for what revokes one.
     revoking: Revoking,
@@ -133,6 +138,7 @@ impl<'a> Hall<'a> {
             passkeys,
             board: doors.board,
             setup: doors.setup,
+            keys: doors.keys,
             preferences: doors.preferences,
             revoking: Revoking::of(doors.folder),
             uses: Uses::of(doors.folder, doors.life),
@@ -256,7 +262,7 @@ fn timed_after(
 
 /// The web monitor's own port: the one its listeners are bound to, which
 /// is one port on every address (`listen.rs`).
-fn port(listeners: &[TcpListener]) -> io::Result<u16> {
+pub(crate) fn port(listeners: &[TcpListener]) -> io::Result<u16> {
     let Some(listener) = listeners.first() else {
         return Err(io::Error::other("the web monitor has no listener"));
     };
@@ -281,7 +287,8 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// signed in is recorded, and so is one that was displaced by another that
 /// its user opened. An address that the transport withdrew is served no
 /// more, before any request of the turn is read, and its web views are
-/// closed, one that signed in during the turn among them. What there is to say of notifications since the
+/// closed, one that signed in during the turn among them, and nothing is sent to a browser that was paired
+/// there. What there is to say of notifications since the
 /// last turn began is printed first, so that what is said of them at the
 /// start comes before anything a turn does. At the end the list of paired
 /// browsers and passkeys is made of what the files hold and of who is
@@ -295,6 +302,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     records.notifications(now, &hall.notifications.lines());
     hall.board.lines().reads(now.monotonic);
     hall.withdraws();
+    hall.notifications.serves(hall.site.addresses());
     let site = &mut hall.site;
     site.turn(now);
     let mut news = News {
@@ -302,6 +310,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         shown: &hall.board.newest(),
         lines: hall.board.lines(),
         setup: hall.setup,
+        keys: hall.keys,
         preferences: hall.preferences,
         site,
         revoking: &mut hall.revoking,
@@ -337,9 +346,13 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         hall.access.pairing(&event);
     }
     read_again(hall, now);
+    for done in hall.board.lines().links() {
+        records.linked(now, &done);
+    }
     records.visitors(now, hall.site.refused());
     records.violations(now, &mut hall.violations);
     announced(hall, now, records);
+    following::followed(hall, now);
     listed(hall, now);
     told_status(hall, now);
     Ok(())
@@ -393,11 +406,14 @@ fn told_status(hall: &mut Hall<'_>, now: Now) {
 
 /// The end of a turn at `now`: makes the list of paired browsers and
 /// passkeys for the web views, and answers each command that asked for it.
+/// Each subscription that a push service said is gone is deleted first, so
+/// that its browser is told.
 fn listed(hall: &mut Hall<'_>, now: Now) {
+    hall.notifications.settles();
     let asked = hall.control.asks(Asked::List);
     let notifications = &*hall.notifications;
-    let hides = |paired: &Paired| notifications.hides(&paired.browser);
-    if let Some(list) = (hall.listing).turn(&hall.views.viewing(), asked, now.wall, &hides) {
+    let stands = |paired: &Paired| notifications.stands(&paired.browser);
+    if let Some(list) = (hall.listing).turn(&hall.views.viewing(), asked, now.wall, &stands) {
         hall.control.answer(Asked::List, &list);
     }
 }
@@ -484,6 +500,7 @@ pub(crate) mod tests {
     use crate::{
         answers::{self, Refusal},
         clock::Now,
+        library::keys_in,
         preferences::tests::preferences_in,
         records::tests::{printing, unread},
         socket::{
@@ -523,8 +540,9 @@ pub(crate) mod tests {
         control: Control,
         board: Board,
         setup: Setup,
+        keys: Keys,
         preferences: Preferences,
-        notifications: Subscribers,
+        pub(super) notifications: Subscribers,
         facts: Facts,
         /// The public addresses its web monitor is served at: none,
         /// unless a test names some.
@@ -544,6 +562,7 @@ pub(crate) mod tests {
             let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
             Self {
                 preferences: preferences_in(folder.path()),
+                keys: keys_in(folder.path()),
                 notifications: Subscribers::none("not in this test"),
                 folder,
                 control,
@@ -573,6 +592,7 @@ pub(crate) mod tests {
                 life: self.life,
                 board: &self.board,
                 setup: &self.setup,
+                keys: &mut self.keys,
                 preferences: &mut self.preferences,
                 notifications: &mut self.notifications,
                 facts: &self.facts,
@@ -1407,8 +1427,16 @@ pub(crate) mod tests {
                 sent += &String::from_utf8_lossy(&taken(stream));
                 sent.contains("phone_zoom").then_some(())
             });
-            let at = ["setup", "monitor", "sessions", "selection", "preferences"]
-                .map(|kind| sent.find(&format!("\"type\":\"{kind}\"")).expect(kind));
+            let at = [
+                "setup",
+                "monitor",
+                "sessions",
+                "selection",
+                "bindings",
+                "availability",
+                "preferences",
+            ]
+            .map(|kind| sent.find(&format!("\"type\":\"{kind}\"")).expect(kind));
             assert!(at.is_sorted(), "{sent}");
             assert!(sent.contains("\"attention\":3") && sent.contains("\"name\":\"A\""));
         });
@@ -1933,6 +1961,40 @@ pub(crate) mod tests {
             assert_eq!(log.matches("pairing expired").count(), 3, "{log}");
         }
 
+        /// WLINK-03, WLINK-04 (RL, "Records"), evidence for THR-04: what a
+        /// web view did to a relay is recorded, and printed where it is a
+        /// pairing or a forgetting, in the turn that follows it, and once.
+        #[test]
+        fn wlink_04_a_turn_records_what_a_web_view_did_to_a_relay_once() {
+            use crate::{
+                linking::{Done, tests::who},
+                log::tests::{Held, logged},
+                supplied::Supplied,
+            };
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            hall.board.lines().linked(Done {
+                by: who(),
+                did: "forgotten",
+                relay: Some(Supplied::new("yak")),
+                fingerprint: Some("630d:cd29".to_owned()),
+                refused: None,
+            });
+            let printed = Printed::default();
+            let held = Held::with_room(usize::MAX);
+            logged(&held, |_| {
+                let mut records = printing(at(Duration::ZERO), printed.lines(|_| 0));
+                recorded_turn_at(&mut hall, at(SECOND), &mut records);
+                recorded_turn_at(&mut hall, at(SECOND * 2), &mut records);
+            });
+            let said = "c2 web: relay \"yak\" forgotten in \"Phone\" (5f2c91ab)\n";
+            assert_eq!(printed.text().matches(said).count(), 1);
+            let log = held.text();
+            let record = "relay forgotten from a web view";
+            assert_eq!(log.matches(record).count(), 1, "{log}");
+        }
+
         /// WREV-03 (P13), evidence for THR-02: a pairing whose bound passed
         /// is refused at its sign-in, whoever judges first. A web monitor
         /// that starts after the bound refuses it before any turn has
@@ -2104,6 +2166,7 @@ pub(crate) mod tests {
             message["type"] = "browsers".into();
             for row in message["browsers"].as_array_mut().unwrap() {
                 row["notifications"] = false.into();
+                row["notifications_ended"] = false.into();
                 row["hide_names"] = false.into();
             }
             let message = framed_by_the_monitor(&message.to_string());
@@ -2152,6 +2215,8 @@ pub(crate) mod tests {
             place.notifications = crate::push::tests::offered(&kept).0;
             let phone = paired_at(HERE, "Phone");
             browsers::add(&folder, &phone.browser, Duration::from_secs(5)).unwrap();
+            // A subscription is kept for a browser that is paired there.
+            browsers::add(&kept, &phone.browser, Duration::from_secs(5)).unwrap();
             let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
             let (end, stream) = connected();
             let signed = Signed {
@@ -2189,13 +2254,43 @@ pub(crate) mod tests {
             assert_eq!(told(&mut hall), [(false, false)]);
             let [endpoint, key, secret] = SUBSCRIPTION;
             let browser = &phone.browser;
-            let on = hall.notifications.turn_on(browser, endpoint, key, secret);
+            let on = hall
+                .notifications
+                .turn_on(browser, (endpoint, key, secret), false);
             assert_eq!(on, Some(Ok(())));
             assert_eq!(told(&mut hall), [(true, false)]);
             assert_eq!(hall.notifications.hide_names(browser, true), Ok(()));
             assert_eq!(told(&mut hall), [(true, true)]);
             assert_eq!(hall.notifications.turn_off(browser), Ok(()));
             assert_eq!(told(&mut hall), [(false, false)]);
+        }
+
+        /// WPUSH-06 (N32): a subscription that the push service says is gone
+        /// is deleted by the next turn.
+        #[test]
+        fn wpush_06_a_turn_deletes_a_subscription_that_is_gone() {
+            use crate::push::{
+                Stands,
+                tests::{Kept, SUBSCRIPTION, offered_by},
+            };
+            use crate::signin::tests::{HERE, paired_at};
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let phone = paired_at(HERE, "Phone").browser;
+            let web = place.folder().join("kept");
+            climon2_platform::private::private_directory(&web).unwrap();
+            crate::browsers::add(&web, &phone, Duration::from_secs(5)).unwrap();
+            place.notifications = offered_by(&web, &Kept::answering(Some(410)));
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let [endpoint, key, secret] = SUBSCRIPTION;
+            let on = hall
+                .notifications
+                .turn_on(&phone, (endpoint, key, secret), false);
+            assert_eq!(on, Some(Ok(())));
+            give_up::wait_for("the end of the subscription", || {
+                turn_of(&mut hall);
+                (hall.notifications.stands(&phone) == Stands::Ended).then_some(())
+            });
         }
 
         /// The one frame in which the web monitor sends the text `text`.

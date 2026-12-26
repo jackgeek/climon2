@@ -388,6 +388,13 @@ only after definitive termination and local instance cleanup/join, for this
 monitor run only. The monitor implements these behaviors (#108, #112, #116,
 #117), which leave daemon query authority and ordinary presentation unchanged.
 
+**Note (2026-12-18, [#1455](https://github.com/jackgeek/climon2/issues/1455)):**
+the `Reconnecting...` wording above now sits in the monitor's read-only
+history tab, for example `Disconnected · Reconnecting... · read-only history`,
+in place of the overlay; see
+[read-only history](../for-humans/behaviour/monitor/chrome.md#read-only-history).
+The decision recorded here is unchanged.
+
 ## Restoration: three phases, produced incrementally
 
 Every grant sends a restoration prefix, then live output. Phase A (prologue reset, preservation of visible host content into native scrollback, coarse truncation notice) is computed from this attachment's presentation. Phase B sends retained history rows oldest first, produced incrementally as the socket drains. Phase C (screen suffix: scroll-off, normal screen and cursor, alternate screen, modes, title) is captured at the snapshot point S. Raw history is never replayed, so historical side effects never repeat; native duplicates on reattach are accepted.

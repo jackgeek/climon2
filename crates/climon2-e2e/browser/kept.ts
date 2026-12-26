@@ -1,7 +1,9 @@
 // What is kept of the web monitor of a test that failed, in the test's
 // output folder, beside the trace: what it had printed, and the connections
 // that its port had when the test failed. A request that was never answered
-// shows there which side was waiting (#2166).
+// shows there which side was waiting (#2166). And whether the browser still
+// draws each page: one that it no longer draws has no animation frames, and
+// Playwright waits for two before a click (#2314).
 //
 // Nothing secret is kept. A connection is addresses, a state, numbers of
 // bytes and the names of programs. What was printed goes through the blanket
@@ -9,7 +11,7 @@
 // anything or cannot be made.
 import { readFile, readdir, readlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { TestInfo } from "@playwright/test";
+import type { Browser, Page, TestInfo } from "@playwright/test";
 import { type Used, leaked } from "./blanket";
 import type { WebMonitor } from "./web-monitor";
 
@@ -126,13 +128,63 @@ async function printed(web: WebMonitor, used: Used): Promise<string> {
   }
 }
 
-/** Keeps what `web` had printed and the connections of its port, for the test of `info`, which failed. */
-export async function keep(web: WebMonitor, used: Used, info: TestInfo): Promise<void> {
+/** How often a new page is drawn before a page that was not drawn once counts as not drawn. */
+const DRAWS = 100;
+
+/**
+ * Has the browser draw `page` `times` times. An observer is first told of
+ * what it observes as the browser draws, and the stopped clock of a test does
+ * not stop it as it does the page's own animation frames.
+ */
+function draws(page: Page, times: number): Promise<void> {
+  return page.evaluate(async (times) => {
+    for (let time = 0; time < times; time++) {
+      await new Promise<void>((resolve) => {
+        const observer = new IntersectionObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(document.documentElement);
+      });
+    }
+  }, times);
+}
+
+/**
+ * Whether `browser` draws each of `pages` now, measured by a new page of the
+ * same browser. It is for the record alone: no test passes or fails by it.
+ */
+async function drawing(browser: Browser, pages: Page[]): Promise<string[]> {
+  const told = pages.map(() => `not drawn, while a new page was drawn ${DRAWS} times`);
+  const asked = pages.map((page, at) =>
+    draws(page, 1).then(
+      () => (told[at] = "drawn"),
+      () => (told[at] = "cannot be asked"),
+    ),
+  );
+  // The test may have closed the browser, or it crashed.
+  const other = await browser.newPage().catch(() => undefined);
+  if (!other) {
+    return ["the browser cannot be asked"];
+  }
+  await Promise.race([Promise.all(asked), draws(other, DRAWS)]);
+  const lines = told.map((said, at) => `page ${at + 1}: ${said}`);
+  await other.close();
+  return lines;
+}
+
+/**
+ * Keeps what `web` had printed, the connections of its port and which pages
+ * of `browser` are drawn, for the test of `info`, which failed.
+ */
+export async function keep(web: WebMonitor, browser: Browser, used: Used, info: TestInfo): Promise<void> {
+  const pages = browser.contexts().flatMap((context) => context.pages());
   const ends = (await connections(web.port)).map(
     ({ near, far, state, unread, unsent, holders }) =>
       `${near} from ${far} ${state}, unread ${unread}, unsent ${unsent}, held by ${holders.join(" and ")}`,
   );
-  const text = [
+  const words = await printed(web, used);
+  const text = (drawn: string[]) => [
     `The web monitor, process ${web.pid}, ${web.runs() ? "ran" : "had ended"} when this was written, after the test failed.`,
     "",
     `Each end of each connection at its port ${web.port}:`,
@@ -142,11 +194,17 @@ export async function keep(web: WebMonitor, used: Used, info: TestInfo): Promise
     "An ESTABLISHED end at that port that no program holds was not accepted yet.",
     "The unread of a LISTEN is how many connections it has not accepted.",
     "",
+    "Whether the browser still draws each page, in the order they were opened:",
+    "",
+    ...(drawn.length > 0 ? drawn : ["no page"]),
+    "",
     "What it had printed:",
     "",
-    await printed(web, used),
-  ];
+    words,
+  ].join("\n");
   const path = info.outputPath(KEPT);
-  await writeFile(path, text.join("\n"));
+  // A browser that draws no page at all never answers, and the rest is kept all the same.
+  await writeFile(path, text(["the browser has not said"]));
   info.attachments.push({ name: "web monitor", contentType: "text/plain", path });
+  await writeFile(path, text(await drawing(browser, pages)));
 }

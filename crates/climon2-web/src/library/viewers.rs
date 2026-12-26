@@ -51,12 +51,20 @@
 //!
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
-use super::{history::Of, library::toast::Toast, resuming::Gone, toasts::Toasting};
+use super::{
+    history::Of,
+    library::toast::Toast,
+    linking::Came,
+    pulling::{Fetched, Puller},
+    resuming::Gone,
+    toasts::Toasting,
+};
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
     filter::Filter,
+    linking::Done,
     push::Answered,
     showing::{
         Ask, Asked, Drew, Exchange, How, Kind, Listed, NO_SELECTION, Page, Pasted, Presence,
@@ -173,6 +181,14 @@ pub(super) trait Sessions {
         views: &Viewers<Self::Holder>,
     ) -> Answer;
 
+    /// `holder` chooses the newest session that needs attention and takes
+    /// it: that session's reference (`jumping`).
+    fn jump(
+        &mut self,
+        holder: Self::Holder,
+        views: &Viewers<Self::Holder>,
+    ) -> Result<String, Refusal>;
+
     /// The user of `holder` opened its page, which goes to the session
     /// with the reference `session` (`opening`). False while it is not
     /// known yet whether it can: it is asked again then.
@@ -247,6 +263,20 @@ pub(super) trait Sessions {
     /// with the holder that asked.
     fn saved(&mut self) -> Vec<(Self::Holder, Answer)>;
 
+    /// The web view and holder `asker` asks `asked` of the relays
+    /// (`linking`). A change has its answer at once, and a pairing has
+    /// none: what it came to is said by [`Self::linked`], once.
+    fn link(
+        &mut self,
+        asker: (Viewing, Self::Holder),
+        asked: crate::linking::Asked,
+        views: &Viewers<Self::Holder>,
+    ) -> Option<Answer>;
+
+    /// What the pairings that ended since the last call came to, each for
+    /// its web view, and what was done to the relays, for the record.
+    fn linked(&mut self) -> (Vec<Came>, Vec<Done>);
+
     /// One step of the monitor.
     fn step(&mut self, views: &Viewers<Self::Holder>);
 
@@ -261,6 +291,9 @@ pub(super) trait Sessions {
 
     /// How the session of `holder` stands now.
     fn standing(&self, holder: Self::Holder) -> Standing;
+
+    /// The `availability` message for `holder` and its session (`keys`).
+    fn availability(&self, holder: Self::Holder) -> String;
 
     /// What the web monitor's clock reads, as the library was last told.
     fn now(&self) -> Duration;
@@ -284,6 +317,21 @@ pub(super) trait Sessions {
     /// The web views of `holders` are each to say `text` in an
     /// announcement (`toasts`).
     fn announce(&mut self, holders: &[Self::Holder], text: String, views: &Viewers<Self::Holder>);
+
+    /// The user of `holder` asks for the clipboard copy of the session
+    /// with the reference `session` (`pulling`): the library fetches it, in
+    /// place of any copy it was fetching, unless the same session's is
+    /// being fetched. A session that is not listed is gone.
+    fn pull(
+        &mut self,
+        holder: Self::Holder,
+        session: &str,
+        views: &Viewers<Self::Holder>,
+    ) -> Answer;
+
+    /// What the library's fetch of a copy came to, once, when it has
+    /// ended.
+    fn pulled(&mut self) -> Option<Fetched>;
 
     /// The screen and history of the session of `holder` as plain text, of
     /// `limit` bytes at most (`copying`).
@@ -453,6 +501,9 @@ pub(super) struct Viewer<H> {
     pub(super) away: bool,
     /// The toast, as it has it (`toasts`).
     pub(super) toast: Toasting,
+    /// The session reference of the session whose clipboard copy it asks
+    /// the library for, while it asks (`pulling`).
+    pub(super) pulling: Option<String>,
 }
 
 impl<H> Viewer<H> {
@@ -486,6 +537,7 @@ impl<H> Viewer<H> {
             told: NO_SELECTION.to_owned(),
             away: false,
             toast: Toasting::default(),
+            pulling: None,
         }
     }
 
@@ -778,6 +830,9 @@ pub(super) struct Viewers<H> {
     pub(super) gone: Gone<H>,
     /// What they did in this turn with toasts about a session (`looking`).
     pub(super) answered: Vec<Answered>,
+    /// The web view that the library fetches a clipboard copy for
+    /// (`pulling`).
+    pub(super) puller: Option<Puller>,
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -788,6 +843,7 @@ impl<H: Copy + Eq> Viewers<H> {
             views: BTreeMap::new(),
             gone: Gone::default(),
             answered: Vec::new(),
+            puller: None,
         }
     }
 
@@ -824,6 +880,8 @@ impl<H: Copy + Eq> Viewers<H> {
             self.settles(view, sessions, exchange);
         }
         self.saved(sessions, exchange);
+        self.linked(sessions, exchange);
+        self.fetched(sessions, exchange);
         self.tells_toasts(sessions, exchange);
         self.came(exchange);
     }
@@ -957,25 +1015,36 @@ impl<H: Copy + Eq> Viewers<H> {
     ) -> Option<Answer> {
         let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
+            Request::Jump => self.jumps(view, holder, sessions, exchange),
             Request::OfSelected(act, session) => {
                 self.acts(view, holder, act, &session, sessions, exchange)
             }
             Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-            Request::Listed(listed) => return self.listed(holder, listed, sessions),
+            Request::Listed(listed) => {
+                return self.listed((view, holder), listed, sessions, exchange);
+            }
         };
         Some(answer)
     }
 
-    /// The user of the library's `holder` made the request `listed`. A save
-    /// has no answer yet: the session's daemon gives it later (`saving`).
+    /// The user of the web view `view`, the library's `holder`, made the
+    /// request `listed`. A save has no answer yet: the session's daemon
+    /// gives it later (`saving`). Nor has a `clipboard_pull`, whose copy or
+    /// whose ending comes later (`pulling`).
     fn listed<S: Sessions<Holder = H>>(
-        &self,
-        holder: H,
+        &mut self,
+        (view, holder): (Viewing, H),
         listed: Listed,
         sessions: &mut S,
+        exchange: &Exchange,
     ) -> Option<Answer> {
         match listed {
+            Listed::Pull { id, session } => {
+                self.pulls((view, holder), (id, session), sessions, exchange);
+                None
+            }
             Listed::Delete(delete) => Some(sessions.delete(holder, delete, self)),
+            Listed::Relay(asked) => sessions.link((view, holder), asked, self),
             Listed::Save(save) => {
                 sessions.save(holder, save, self);
                 None
@@ -1027,15 +1096,26 @@ impl<H: Copy + Eq> Viewers<H> {
     ) -> Answer {
         let answer = sessions.select(holder, session, self);
         if answer.is_ok() {
-            let chosen = self.views.get_mut(&view);
-            chosen.into_iter().for_each(|viewer| viewer.chose(session));
-            self.outranks(view, session);
-            // How the choice stands is judged now: once it needs nothing
-            // more it is over, whatever becomes of the session later in
-            // this turn.
-            self.honours(view, holder, sessions);
+            self.has(view, holder, session, sessions);
         }
         answer
+    }
+
+    /// The web view `view`, the library's `holder`, has `session` by its
+    /// user's choice.
+    pub(super) fn has<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        session: &str,
+        sessions: &mut S,
+    ) {
+        let chosen = self.views.get_mut(&view);
+        chosen.into_iter().for_each(|viewer| viewer.chose(session));
+        self.outranks(view, session);
+        // How the choice stands is judged now: once it needs nothing more
+        // it is over, whatever becomes of the session later in this turn.
+        self.honours(view, holder, sessions);
     }
 
     /// The user of `view` chose `session`, or asked for control of it.
@@ -1175,10 +1255,11 @@ impl<H: Copy + Eq> Viewers<H> {
             show.into_iter().for_each(|show| exchange.show(view, show));
         }
         viewer.rests(view, exchange);
-        let selection = viewer.tells(&standing);
-        selection
-            .into_iter()
-            .for_each(|selection| exchange.select(view, selection));
+        if let Some(selection) = viewer.tells(&standing) {
+            exchange.select(view, selection);
+            // What can run rests on the session and how it stands alone.
+            exchange.avails(view, sessions.availability(holder));
+        }
     }
 }
 
@@ -1213,6 +1294,8 @@ pub(super) mod tests {
         pub(in crate::library) stands: BTreeMap<u32, Standing>,
         pub(in crate::library) restores: BTreeMap<u32, Result<Restored, Unrestored>>,
         pub(in crate::library) heard: Vec<Heard>,
+        /// The session that needs attention last, if one does.
+        pub(in crate::library) needs: Option<String>,
         /// What the next `select` is refused with.
         pub(in crate::library) refuses: Option<Code>,
         /// How the web views presented their sessions each time the library
@@ -1231,6 +1314,8 @@ pub(super) mod tests {
         pub(in crate::library) steps: Vec<(u32, Standing)>,
         /// What the library answers next to saves, each with its holder.
         pub(in crate::library) saved: Vec<(u32, Answer)>,
+        /// What [`Sessions::linked`] gives next.
+        pub(in crate::library) linked: (Vec<Came>, Vec<Done>),
         /// Whether the monitor still looks for its sessions: it is not
         /// known yet where a page can go.
         pub(in crate::library) looks: bool,
@@ -1243,6 +1328,9 @@ pub(super) mod tests {
         /// The snapshot that any holder is given. None is refused for want
         /// of room.
         pub(in crate::library) snapshot: Option<Snapshot>,
+        /// What the fetch of a clipboard copy came to, until it is asked
+        /// for.
+        pub(in crate::library) pulled: Option<Fetched>,
     }
 
     impl Played {
@@ -1312,6 +1400,16 @@ pub(super) mod tests {
                     Ok(())
                 }
             }
+        }
+
+        fn jump(&mut self, holder: u32, _: &Viewers<u32>) -> Result<String, Refusal> {
+            self.log.push(format!("jump {holder}"));
+            let session = self.needs.clone().ok_or_else(|| Refusal {
+                code: Code::Unavailable,
+                text: Some("No sessions need attention".to_owned()),
+            })?;
+            self.passed();
+            Ok(session)
         }
 
         fn reopen(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> bool {
@@ -1384,6 +1482,21 @@ pub(super) mod tests {
             std::mem::take(&mut self.saved)
         }
 
+        fn link(
+            &mut self,
+            (_, holder): (Viewing, u32),
+            asked: crate::linking::Asked,
+            _: &Viewers<u32>,
+        ) -> Option<Answer> {
+            let paired = matches!(asked.linking, crate::linking::Linking::Pair { .. });
+            self.log.push(format!("link {holder} {:?}", asked.linking));
+            (!paired).then_some(Ok(()))
+        }
+
+        fn linked(&mut self) -> (Vec<Came>, Vec<Done>) {
+            std::mem::take(&mut self.linked)
+        }
+
         fn step(&mut self, views: &Viewers<u32>) {
             let presented: Vec<_> = views.views.values().map(Viewer::presence).collect();
             self.stepped = format!("{presented:?}");
@@ -1399,6 +1512,11 @@ pub(super) mod tests {
 
         fn heard(&mut self) -> Vec<Heard> {
             std::mem::take(&mut self.heard)
+        }
+
+        fn availability(&self, holder: u32) -> String {
+            let stands = self.stands.get(&holder);
+            format!("{holder} {}", stands.map_or("none", |stands| stands.view))
         }
 
         fn standing(&self, holder: u32) -> Standing {
@@ -1434,6 +1552,22 @@ pub(super) mod tests {
 
         fn announce(&mut self, holders: &[u32], text: String, _: &Viewers<u32>) {
             self.log.push(format!("announce {holders:?} {text}"));
+        }
+
+        /// Says for which session the web view of `holder` has its copy
+        /// command, as the library would ask it.
+        fn pull(&mut self, holder: u32, session: &str, views: &Viewers<u32>) -> Answer {
+            let mut viewers = views.views.values();
+            let viewer = viewers.find(|viewer| viewer.holder == holder).unwrap();
+            let pulling = viewer.pulling.as_deref().unwrap_or("none");
+            self.log.push(format!("pull {holder} {session}: {pulling}"));
+            self.refuses
+                .take()
+                .map_or(Ok(()), |code| Err(Refusal { code, text: None }))
+        }
+
+        fn pulled(&mut self) -> Option<Fetched> {
+            self.pulled.take()
         }
 
         fn snapshot(&self, _: u32, limit: usize) -> Result<Snapshot, Refusal> {

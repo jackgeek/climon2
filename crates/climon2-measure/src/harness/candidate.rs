@@ -127,13 +127,14 @@ impl User {
             user.climon2_home().join("monitor-preferences.toml"),
             "version = 1\nfirst_run_hint_shown = true\n",
         )?;
+        let mut config = json!({ "tui": { "show_tips": false } });
         if let Some(limits) = limits {
-            fs::write(
-                user.climon2_home().join("config.toml"),
-                toml::to_string(&json!({ "monitor": { "limits": limits } }))
-                    .map_err(io::Error::other)?,
-            )?;
+            config["monitor"] = json!({ "limits": limits });
         }
+        fs::write(
+            user.climon2_home().join("config.toml"),
+            toml::to_string(&config).map_err(io::Error::other)?,
+        )?;
         Ok(user)
     }
 

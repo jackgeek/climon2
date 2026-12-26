@@ -1,0 +1,70 @@
+/* The key row lies under the session in both layouts, and shortens it. It
+   goes sideways under a finger where it is wider than the page, and a second
+   tap on a key is a tap and no zoom. */
+#key-row {
+  display: flex;
+  grid-area: 4 / 2;
+  gap: 6px;
+  padding: 6px;
+  overflow-x: auto;
+  border-top: 1px solid #3a3f4b;
+  background: #1c1f26;
+  scrollbar-width: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-x pinch-zoom;
+}
+
+/* A button that the user took out of the row. */
+#key-row .left-out {
+  display: none;
+}
+
+#view #key-row button {
+  width: 44px;
+  height: 40px;
+  border-radius: 6px;
+}
+
+/* What is no key has a colour of its own. */
+#view #key-row button:not(.key) {
+  background: #1f3550;
+  color: #cfe4ff;
+}
+
+#view #key-row .key {
+  width: auto;
+  min-width: 44px;
+  padding: 0 8px;
+  background: #313641;
+  font: 500 13px "JetBrains Mono", monospace;
+}
+
+/* The buttons after the keys are at the far right, with Settings the last
+   (resolution #1139, item 6). So they are where the row has no keys. */
+#key-row .key:not(:has(+ .key)),
+#key-row:not(:has(.key)) #key-sessions {
+  margin-right: auto;
+}
+
+/* A modifier that is armed has a ring, and one that is locked is filled and
+   has a bar: neither goes by its colour alone. */
+#view #key-row .key.armed {
+  box-shadow: inset 0 0 0 2px #7aa2f7;
+}
+
+#view #key-row .key.locked {
+  position: relative;
+  background: #7aa2f7;
+  color: #14161b;
+}
+
+#key-row .key.locked::after {
+  position: absolute;
+  bottom: 5px;
+  left: calc(50% - 10px);
+  width: 20px;
+  height: 3px;
+  background: currentcolor;
+  content: "";
+}

@@ -8,7 +8,7 @@ import { Frames } from "../frames";
 import { given } from "../given";
 import { type Clocks, expect, test } from "../harness";
 import { signedIn } from "../pairing";
-import { Touch, middle } from "../phone";
+import { Touch, inRow } from "../phone";
 import { keepsSize, long, resizesOnce } from "../resizing";
 import { resizeWindow } from "../room";
 import { seen, wheel } from "../scrolling";
@@ -131,11 +131,13 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
     frames.latest.columns === frames.sizes.at(-1)?.columns && frames.latest.rows === frames.sizes.at(-1)?.rows ? true : undefined,
   );
   await fills(page, 12, frames);
+  // The row goes sideways to its end, where the font buttons are, and stays there.
+  await inRow(page.locator("#key-settings"));
   const before = await others(page);
   const once = (act: () => Promise<void>) => resizesOnce(page, clocks, frames, act);
   const [less, more] = ["Smaller font", "Larger font"].map((name) => page.locator("#key-row").getByRole("button", { name }));
   // They are at the right, before Settings (resolution #1139, item 6).
-  expect(await page.locator("#key-row button:visible").evaluateAll((all) => all.map((one) => one.id))).toEqual([
+  expect(await page.locator("#key-row button:not(.key):visible").evaluateAll((all) => all.map((one) => one.id))).toEqual([
     "key-sessions",
     "key-compose",
     "key-copy",
@@ -144,9 +146,9 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
     "key-full-screen",
     "key-settings",
   ]);
-  await once(async () => touch.taps(await middle(page, "#key-larger-font")));
+  await once(async () => touch.taps(await inRow(page.locator("#key-larger-font"))));
   await fills(page, 13, frames);
-  await once(async () => touch.taps(await middle(page, "#key-smaller-font")));
+  await once(async () => touch.taps(await inRow(page.locator("#key-smaller-font"))));
   await fills(page, 12, frames);
   await more.focus();
   await once(() => page.keyboard.press("Enter"));

@@ -86,6 +86,27 @@ fn logging(package: &Package) -> String {
     logged.join("\n")
 }
 
+/// The monitor's own title with both titled sessions needing attention
+/// (#1504): nothing the relay sent is in it.
+const OWN_TITLE: &str = "\u{1f517} climon2 (2)";
+
+/// Waits until the open large drawer lists one row for each of `wanted`,
+/// holding its texts, in any order; rows cut alike can look the same.
+fn listed_alike(monitor: &mut Terminal, wanted: &[&[&str]]) {
+    let holds = |row: &str, texts: &[&str]| texts.iter().all(|text| row.contains(text));
+    let listed = |screen: &str| {
+        let rows = support::drawer::large(screen).map(|large| large.texts());
+        rows.is_some_and(|rows| {
+            let alike = |texts: &[&str]| rows.iter().filter(|row| holds(row, texts)).count();
+            let twins = |texts: &[&str]| wanted.iter().filter(|each| **each == texts).count();
+            rows.len() == wanted.len() && wanted.iter().all(|texts| alike(texts) == twins(texts))
+        })
+    };
+    if monitor.wait_for_screen(listed).is_err() {
+        panic!("wanted {wanted:?}:\n{}", monitor.screen());
+    }
+}
+
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
@@ -128,27 +149,47 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     let still = StillLinks::new(&hub);
     let mut monitor = framed_monitor(&hub, &still);
     toasted(&hub, [first, second]);
-    lists(
+    // The list cuts a long title, so the two that need attention are alike
+    // in it, and each is named whole in the band once it is selected.
+    // The machine's chip is at most 16 cells, so it cuts the long name.
+    let chip = "evil]2;PWNED-…";
+    let attention = ["Needs attention", chip, "\\u{1b}]"];
+    let refused = ["Unavailable", chip, "refused"];
+    monitor.send("\x07").unwrap();
+    support::drawer::wait_open(&mut monitor);
+    listed_alike(
         &mut monitor,
-        &[
-            &["local", UNTIMED[0].command],
-            &["Needs attention", NAME_SHOWN, TITLES_SHOWN[0]],
-            &["Needs attention", NAME_SHOWN, TITLES_SHOWN[1]],
-            &[
-                NAME_SHOWN,
-                "refused-cmd \\u{1b}[6nARG-SECRET \\u{9b}14tmore",
-            ],
-        ],
+        &[&attention, &attention, &refused, &["/usr/bi"]],
     );
-    assert_eq!(monitor.title(), None);
+    for (search, row, whole) in [
+        ("1049lA", attention, TITLES_SHOWN[0]),
+        ("1049lB", attention, TITLES_SHOWN[1]),
+        (
+            "refused",
+            refused,
+            "refused-cmd \\u{1b}[6nARG-SECRET \\u{9b}14tmore",
+        ),
+    ] {
+        monitor.send(search).unwrap();
+        lists(&mut monitor, &[&row]);
+        monitor.send("\r").unwrap();
+        support::drawer::wait_closed(&mut monitor);
+        let named = |screen: &str| screen.lines().next().is_some_and(|top| top.contains(whole));
+        if monitor.wait_for_screen(named).is_err() {
+            panic!("{whole:?} not in the band:\n{}", monitor.screen());
+        }
+        monitor.send("\x07").unwrap();
+        support::drawer::wait_open(&mut monitor);
+    }
+    assert_eq!(monitor.title().as_deref(), Some(OWN_TITLE));
     assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
 
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELE…";
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
+    let listed = "evil]2;PWNED-NAME[2…  Linked          ]2;PWNED-RELE…";
     shows(&mut monitor, listed);
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));
@@ -156,7 +197,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     monitor.send("\x1b\x1b[I\x1b\x1b[I").unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
     monitor.wait_for_screen(closed).unwrap();
-    assert_eq!(monitor.title(), None);
+    assert_eq!(monitor.title().as_deref(), Some(OWN_TITLE));
     assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
     leave(monitor);
@@ -184,9 +225,10 @@ const RELAYED: &str = "/bin/bash -c until";
 /// The hub monitor's local session: it shows [`LOCAL`], then writes back
 /// what it is sent, without echo, so that only it shows what is typed.
 const LOCAL: &str = "LOCAL-CONTENT";
-/// What the local session runs after its status report, and its row
-/// shows.
+/// What the local session runs after its status report.
 const LOCAL_COMMAND: &str = "stty -echo; echo LOCAL-CONTENT; exec cat";
+/// The start of the local session's command, which its row shows.
+const LOCAL_ROW: &str = "/bin/sh -c printf";
 
 /// A local session of `hub`'s that shows [`LOCAL`] and writes back input.
 /// It first reports a root OSC 7501 `clear`, so that its status is Idle on
@@ -219,10 +261,10 @@ fn shows(terminal: &mut Terminal, text: &str) {
 /// Views the local session and controls it: it shows [`LOCAL`], nothing
 /// a hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     support::drawer::wait_open(monitor);
     monitor.send("LOCAL-CONTENT").unwrap();
-    lists(monitor, &[&["Idle", "local", LOCAL_COMMAND]]);
+    lists(monitor, &[&["Idle", LOCAL_ROW]]);
     monitor.send("\r").unwrap();
     shows(monitor, "Controlling");
     shows(monitor, LOCAL);
@@ -258,15 +300,12 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
     let mut monitor = framed_monitor(&hub, &still);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-    lists(
-        &mut monitor,
-        &[&["local", LOCAL_COMMAND], &["Idle", "yak", RELAYED]],
-    );
+    lists(&mut monitor, &[&[LOCAL_ROW], &["Idle", "yak", RELAYED]]);
     let later = kept(&yak.package, &UNTIMED[1].argv);
     lists(
         &mut monitor,
         &[
-            &["local", LOCAL_COMMAND],
+            &[LOCAL_ROW],
             &["yak", RELAYED],
             &["yak", UNTIMED[1].command],
         ],
@@ -324,7 +363,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
 
     let mut monitor = framed_monitor(&hub, &still);
     let all: [&[&str]; 4] = [
-        &["Idle", "local", LOCAL_COMMAND],
+        &["Idle", LOCAL_ROW],
         &["Idle", "yak", RELAYED],
         &["Needs attention", "evil", "HIJACKED-LOCAL"],
         &["Needs attention", "evil", "HIJACKED-YAK"],
@@ -337,11 +376,11 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     still.redial(&hub);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     let listed = lists(
         &mut monitor,
         &[
-            &["local", LOCAL_COMMAND],
+            &[LOCAL_ROW],
             &["Idle", "yak", RELAYED],
             &["evil", "HIJACKED-LOCAL"],
             &["evil", "HIJACKED-YAK"],
@@ -349,7 +388,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     );
     let local_row = listed
         .into_iter()
-        .find(|row| row.contains(LOCAL_COMMAND))
+        .find(|row| row.contains(LOCAL_ROW))
         .unwrap();
     assert!(!local_row.contains("Needs attention"), "{local_row}");
     monitor.send("\x1b").unwrap();
@@ -496,10 +535,11 @@ fn read_to(hub: &Package, size: u64, marks: usize) {
 
 /// The toasts of the first two notices a copying client sends: a copy
 /// made, and a write too large for its session to hold. Each names the
-/// session, its machine and a size.
+/// session and a size, after its machine's chip (#1474), which holds no
+/// text of the session's.
 const COPY_TOASTS: [&str; 2] = [
-    "copier on evil: copied 5 B",
-    "copier on evil: copy too large to offer (over 2048 KiB)",
+    "copier: copied 5 B",
+    "copier: copy too large to offer (over 2048 KiB)",
 ];
 
 /// Everything `terminal` was sent, as text: every frame the monitor drew,
@@ -567,6 +607,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     for toast in COPY_TOASTS {
         assert!(frames.contains(toast), "{toast:?} never drawn");
     }
+    assert!(frames.contains(" evil "), "the machine's chip never drawn");
     undrawn(&monitor);
     leave(monitor);
     relay.finish();

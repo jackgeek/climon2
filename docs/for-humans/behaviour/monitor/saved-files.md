@@ -1,8 +1,8 @@
 # Files the monitor saves
 
-**Agreed specification, partly implemented**, from
+**Agreed specification, implemented**, from
 [Specify the tui settings and the preference and key binding files](https://github.com/jackgeek/climon2/issues/614),
-part of the redesigned monitor interface whose design record is
+part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). The settings themselves, including how
 keys are written, are in the
 [configuration guide](../../guide/configuration.md#the-terminal-interface-tui).
@@ -25,11 +25,17 @@ settings there never change these files.
 version = 1
 key_mode = "direct"
 sessions_drawer = "small"
+sessions_drawer_collapsed = false
 small_width = 32
 chrome = true
 drawers_hidden = false
 bell = true
 first_run_hint_shown = true
+tip_attention_jump_shown = 2
+tip_name_and_colour_shown = 1
+tip_snapshot_mode_shown = 0
+tip_machine_links_shown = 0
+tip_vscode_title_shown = 0
 ```
 
 The **preferences registry**
@@ -44,17 +50,38 @@ the monitor's reader and writer to it.
 | `version` | A whole number, at least 1 | The file counts as missing | A write, which raises it to 1, this release's version, and never lowers it |
 | `key_mode` | `"direct"` or `"prefixed"` | The setting `tui.keys.mode` | The key mode commands ([keys](keys.md#key-modes)) |
 | `sessions_drawer` | `"hidden"` or `"small"` | `"hidden"` | Opening and closing the drawer ([sessions drawer](sessions-drawer.md#states-focus-and-saving)) |
+| `sessions_drawer_collapsed` | `true` or `false` | `false` | "Toggle collapsed sessions drawer" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer)); the [focus commands](keys.md#areas-and-tab) clear it |
 | `small_width` | A whole number, 8 to 65535 | The setting `tui.chrome_dimensions.session_drawer.small.width` | `+`, `-` and dragging the drawer's edge |
 | `chrome` | `true` or `false` | `true` | "Toggle chrome" ([chrome](chrome.md#chrome-on-and-off)) |
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" ([chrome](chrome.md#hiding-every-drawer)) |
 | `bell` | `true` or `false` | `true` | "Toggle bell" ([toasts](toasts.md#the-bell)) |
 | `first_run_hint_shown` | `true` or `false` | `false` | The first-run toast ([keys](keys.md#key-hints-and-the-first-run-toast)) |
+| `tip_attention_jump_shown` | A whole number, 0 to 65535 | `0` | Each showing of the [tip](toasts.md#tips) about jumping to a session that needs attention |
+| `tip_name_and_colour_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about naming and colouring a session |
+| `tip_snapshot_mode_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about Snapshot mode |
+| `tip_machine_links_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about linking another machine |
+| `tip_vscode_title_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about VS Code's terminal tab |
 
 <!-- End of the generated table. -->
 
 `small_width` is saved in cells, even when the setting is a percentage, and is
 kept within the drawer's limits each time the drawer is drawn. There is no
 command to forget it: removing the line from the file brings back the setting.
+
+The setting `tui.chrome_dimensions.session_drawer.small.min_width` floors only
+a percentage width, so a `small_width` saved in cells may be under it. A host
+too narrow for the small drawer shows it
+[collapsed](sessions-drawer.md#small-hosts) and changes neither `small_width`
+nor `sessions_drawer_collapsed`.
+
+`sessions_drawer_collapsed` is kept apart from `sessions_drawer`, as
+`drawers_hidden` is, so the drawer's state and whether it is collapsed are
+saved separately. A file without the field shows the small drawer as before.
+
+Each `tip_…_shown` field counts how often one [tip](toasts.md#tips) has shown.
+A tip at 2 or more shows no more; setting its count to `0`, or removing the
+line, brings it back. A tip this release does not have keeps its count, as
+[any name a release does not know](#compatibility-across-releases) does.
 
 ## The saved key bindings file
 
@@ -133,16 +160,21 @@ is saved.
 - In the saved key bindings file, a known command's entry is ignored, and the
   command keeps its default keys, when the entry is not a key or a list of up
   to two keys, holds a key that is not valid or cannot be bound, names
-  `session.take_control`, or shares a key with another saved entry. A saved
-  key that is the current prefix is dropped from its entry.
+  `session.take_control` or a [focus command](keys.md#areas-and-tab), whose key
+  is fixed, or shares a key with another saved entry. A saved key that is the
+  current prefix is dropped from its entry. No release could
+  bind `Tab` or `Shift+Tab`, so an entry that names one was always ignored;
+  the notice now says why, as in
+  `exit: Tab cannot be bound: Tab moves between areas`. Every other entry in
+  the file keeps its meaning.
 
 Each file with a problem shows one notice toast at start-up, naming the first
 problem: `Monitor preferences: <problem>; using defaults`, or
 `Saved key bindings: <problem>; using defaults for <command>`. For a file that
 cannot be read or counts as missing, the second ends at `using defaults`. The
 key bindings screen shows an ignored entry's command with the source
-`default`. Resetting that command removes the entry, and so its notice at the
-next start, even though its keys stay the same.
+`default`, or `fixed` for a focus command. Resetting that command removes the
+entry, and so its notice at the next start, even though its keys stay the same.
 
 ### A file that cannot be read
 
@@ -168,6 +200,8 @@ permissions or a folder in its place, is left alone for the whole run:
 - The [first-run toast](keys.md#key-hints-and-the-first-run-toast) may show,
   as it does by default. That it has shown is not saved either, and gives no
   notice, since the user chose nothing.
+- No [tip](toasts.md#tips) shows, because the file may say that every tip has
+  shown twice.
 
 The other file is not affected: it is read and saved as usual.
 
@@ -200,7 +234,9 @@ On Windows one write waits up to a second in all for a program that holds the
 file, and then fails.
 
 So two monitors running on one home keep each other's other choices. A
-running monitor does not pick up a choice another one saves.
+running monitor does not pick up a choice another one saves. A tip's count is
+one such: two monitors that share the same tip at the same time save one
+showing, not two.
 
 When a write of the preferences file fails, a notice toast says
 `Could not save preferences: <reason>`. When a write of the saved key bindings
@@ -209,9 +245,9 @@ place that writes it, says `Could not save key bindings: <reason>`, and no
 toast is shown. Either way the new choice still holds for the rest of the
 run.
 
-## Today's monitor
+## Where problems show
 
-Today's monitor reads and writes both files as this page says. The preferences
+The preferences
 file's problems and failed writes are notice toasts. The saved key bindings
 file's problem is a notice toast at start-up and also shows on the key bindings
 screen, where a failed write of that file shows too.

@@ -27,12 +27,12 @@ export type Choice = {
   refuge: HTMLElement;
   /** The sessions that the user deleted and that are gone. The row at the place of one gets the keyboard, if that had it. */
   deleted?: ReadonlySet<string>;
-  /** Whether each new row has the button `⋯` beside it. */
-  more?: boolean;
+  /** The user asks what else can be done with `session`: each new row has the button `⋯` for that beside it. */
+  more?: (session: string) => void;
 };
 
 /** The parts of a drawn row. */
-type Drawn = { item: HTMLElement; button: HTMLElement; cells: HTMLElement[] };
+type Drawn = { item: HTMLElement; button: HTMLElement; cells: HTMLElement[]; more?: HTMLElement };
 
 /** Each list's rows that are drawn, by their sessions. */
 const lists = new WeakMap<HTMLElement, Map<string, Drawn>>();
@@ -42,20 +42,27 @@ function spaced(parts: HTMLElement[]): (HTMLElement | string)[] {
   return parts.flatMap((part, at) => (at === 0 ? [part] : [" ", part]));
 }
 
-/**
- * The button beside a row for what else can be done with its session. It
- * does nothing until #1406 gives it something to open: it is disabled, and
- * nobody is told of it who cannot see it. A listbox may hold no button, so
- * that ticket gives the list another role with it (see `option`).
- */
-function more(host: HTMLElement): HTMLElement {
-  const button = host.ownerDocument.createElement("button");
-  const says = { type: "button", class: "more", disabled: "", "aria-hidden": "true" };
+/** Gives `element` the attributes `says`. */
+function given(element: HTMLElement, says: Record<string, string>): void {
   for (const [name, value] of Object.entries(says)) {
-    button.setAttribute(name, value);
+    element.setAttribute(name, value);
   }
+}
+
+/**
+ * The button beside a row for what else can be done with its session, which
+ * `asks` hears of. A listbox may hold no button, so a list that has them is a
+ * grid, of which each is in a cell of its own (see `option`).
+ */
+function more(host: HTMLElement, asks: () => void): { cell: HTMLElement; button: HTMLElement } {
+  const cell = host.ownerDocument.createElement("span");
+  const button = host.ownerDocument.createElement("button");
+  given(cell, { role: "gridcell" });
+  given(button, { type: "button", class: "more", title: "Edit annotations" });
   button.textContent = "⋯";
-  return button;
+  button.addEventListener("click", asks);
+  cell.append(button);
+  return { cell, button };
 }
 
 /** A row for `session` with `lines`, and no text yet. */
@@ -76,8 +83,14 @@ function made(host: HTMLElement, session: string, lines: Cell[][], choice: Choic
   button.setAttribute("data-session", session);
   button.addEventListener("click", () => choice.choose(session));
   button.append(...spaced(drawn));
-  item.append(button, ...(choice.more ? [more(host)] : []));
-  return { item, button, cells };
+  item.append(button);
+  const { more: asks } = choice;
+  if (!asks) {
+    return { item, button, cells };
+  }
+  const beside = more(host, () => asks(session));
+  item.append(beside.cell);
+  return { item, button, cells, more: beside.button };
 }
 
 /** Gives the text `pilled` the colours of the status `state`, wherever it is a pill. */
@@ -113,10 +126,10 @@ function circled(button: HTMLElement, lines: Cell[][], row: Row): void {
   button.style.setProperty("--edge", edge(row.colour));
 }
 
-/** Says of the row of `session` that it is an option, and whether it is the highlighted one. */
-function option({ item, button }: Drawn, session: string, highlighted: string | null): void {
-  item.setAttribute("role", "presentation");
-  button.setAttribute("role", "option");
+/** Says of the row of `session` that it is an option, or in a grid the first cell of a row, and whether it is the highlighted one. */
+function option({ item, button, more }: Drawn, session: string, highlighted: string | null): void {
+  item.setAttribute("role", more ? "row" : "presentation");
+  button.setAttribute("role", more ? "gridcell" : "option");
   button.setAttribute("id", optionId(session));
   button.setAttribute("aria-selected", `${session === highlighted}`);
 }
@@ -135,6 +148,8 @@ function shown(host: HTMLElement, before: Drawn | undefined, row: Row, choice: C
   filled(drawn.cells, texts, row);
   circled(drawn.button, texts, row);
   drawn.button.setAttribute("aria-current", `${session === selected}`);
+  // On a line of its own what a session says keeps its writing direction to itself.
+  drawn.more?.setAttribute("aria-label", `Edit annotations\n${full(row)}`);
   if (highlighted !== undefined) {
     option(drawn, session, highlighted);
   }

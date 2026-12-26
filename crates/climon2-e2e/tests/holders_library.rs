@@ -19,8 +19,8 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId, Inputs, Look,
-    Monitor, Placeholder, Presence, Returning, Session, SessionAt, SessionState, System, Verdict,
-    load,
+    Monitor, Presence, Returning, Session, SessionAt, SessionState, System, TakeControlScreen,
+    Verdict, load,
     toast::{Timings, Toast},
 };
 use climon2_test_term::{Terminal, give_up::wait_for};
@@ -358,7 +358,10 @@ fn two_holders_show_two_sessions_and_a_return_takes_neither() {
     assert_eq!(watching.monitor.authority_for(second), None);
     // Nobody took it from this view, so it says only that it is not
     // controlled here.
-    assert_eq!(placeholder(&watching, 1), Some(Placeholder::NotControlled));
+    assert_eq!(
+        placeholder(&watching, 1),
+        Some(TakeControlScreen::NotControlled)
+    );
     wait_for("Beta to be given up", || {
         watching.round();
         (state(&package, &ids[1]) == free()).then_some(())
@@ -377,9 +380,9 @@ fn two_holders_show_two_sessions_and_a_return_takes_neither() {
 
 /// What the placeholder says that `view` shows for its session, when it
 /// shows one.
-fn placeholder(watching: &Watching, view: usize) -> Option<Placeholder> {
+fn placeholder(watching: &Watching, view: usize) -> Option<TakeControlScreen> {
     let says = watching.session(view, |session| match session.canvas {
-        Canvas::Placeholder(says) => Some(says),
+        Canvas::TakeControlScreen(says) => Some(says),
         _ => None,
     });
     says.flatten()
@@ -476,11 +479,11 @@ fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
     assert_eq!(watching.monitor.authority_for(first), None);
     let lost = |watching: &Watching, view: usize| {
         watching.session(view, |session| match session.canvas {
-            Canvas::Placeholder(says) => Some(says),
+            Canvas::TakeControlScreen(says) => Some(says),
             _ => None,
         })
     };
-    assert_eq!(lost(&watching, 0), Some(Some(Placeholder::TakenOver)));
+    assert_eq!(lost(&watching, 0), Some(Some(TakeControlScreen::TakenOver)));
     assert_eq!(lost(&watching, 1), Some(None));
     watching.types(0, b"LOST");
     watching.types(1, b"b");
@@ -502,7 +505,7 @@ fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
         (back.generation, back.period),
         (before.generation, before.period)
     );
-    assert_eq!(lost(&watching, 1), Some(Some(Placeholder::TakenOver)));
+    assert_eq!(lost(&watching, 1), Some(Some(TakeControlScreen::TakenOver)));
     watching.types(1, b"LOST");
     watching.types(0, b"c");
     received_by(&package, "Alpha", b"abc");
@@ -511,7 +514,7 @@ fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
 
 /// ADR 0019, #1137: a view shows a session again. Nobody controlled it
 /// since, so an automatic return takes it back. Another client controlled
-/// it since and left, so an automatic return shows the placeholder and
+/// it since and left, so an automatic return shows the take control screen and
 /// leaves it free, and only an explicit choice takes control of it.
 #[test]
 fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
@@ -561,7 +564,7 @@ fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
     let rows = watching.monitor.rows();
     let holder = watching.views.holders[0];
     let session = watching.monitor.session_for(holder, &rows).unwrap();
-    assert!(matches!(session.canvas, Canvas::Placeholder(_)));
+    assert!(matches!(session.canvas, Canvas::TakeControlScreen(_)));
     assert_eq!(session.error, None);
     assert_eq!(state(&package, &ids[0]), free());
 

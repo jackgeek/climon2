@@ -1,0 +1,39 @@
+/* What a page shows that waits after an upgrade (upgraded.ts): a card as those
+   of main.css, with each text of the user's in a field that is only read.
+   With more texts than the page has room for, the page scrolls. */
+#upgraded {
+  box-sizing: border-box;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* In the middle by its margins: a card higher than the page keeps its top. */
+#upgraded .card {
+  max-width: 40rem;
+  margin: auto;
+}
+
+#upgraded label {
+  display: block;
+  margin-bottom: 1rem;
+}
+
+#upgraded textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 8rem;
+  margin-top: 0.25rem;
+  padding: 0.5rem;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: 16px "JetBrains Mono", monospace;
+  resize: vertical;
+}
+
+#upgraded textarea:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: 1px;
+}

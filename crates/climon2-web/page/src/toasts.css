@@ -72,8 +72,9 @@
   white-space: nowrap;
 }
 
-/* An announcement is read whole: its words wrap, and none is cut. */
-#toast[data-kind="announcement"] bdi {
+/* An announcement and the first-run hint are read whole: their words wrap,
+   and none is cut. */
+#toast:is([data-kind="announcement"], [data-kind="hint"]) bdi {
   overflow: visible;
   overflow-wrap: anywhere;
   white-space: normal;

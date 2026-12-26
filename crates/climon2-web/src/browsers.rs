@@ -38,8 +38,10 @@ use std::{
     time::Duration,
 };
 
+mod ending;
 mod shown;
 
+pub(crate) use ending::DaysLeft;
 pub(crate) use shown::{last_shown, shows};
 
 /// The file of paired browsers.
@@ -70,6 +72,13 @@ impl Life {
             seconds: days as u64 * 24 * 60 * 60,
         }
     }
+}
+
+/// The lock of the `web` folder `folder` that whoever changes the file of
+/// paired browsers holds while it does. What follows the pairings is
+/// changed under it too ([`crate::push`]).
+pub(crate) fn lock(folder: &Path) -> std::path::PathBuf {
+    folder.join(LOCK)
 }
 
 /// A paired browser, as the file holds it.
@@ -212,7 +221,7 @@ fn changed<T>(
     waits: &mut dyn FnMut() -> bool,
     change: impl FnOnce(&mut Vec<Paired>) -> T,
 ) -> io::Result<T> {
-    let _alone = lock::had(&folder.join(LOCK), waits)?;
+    let _alone = lock::had(&lock(folder), waits)?;
     let were = read(folder)?;
     let mut browsers = were.clone();
     let made = change(&mut browsers);
@@ -371,7 +380,7 @@ pub(crate) fn clear(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Resul
     if !folder.exists() {
         return Ok(false);
     }
-    state::remove(&folder.join(FILE), &folder.join(LOCK), waits)
+    state::remove(&folder.join(FILE), &lock(folder), waits)
 }
 
 /// Gives the paired browser with the browser ID `id` the name `name`, at

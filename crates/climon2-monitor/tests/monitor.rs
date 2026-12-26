@@ -17,8 +17,9 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Consumer, Drive, Event, Inputs, Look, Monitor, NO_ATTENTION, Paste,
-    Presence, SessionAt, System, Toasting, Verdict, load, toast::Toast,
+    Presence, SessionAt, SessionState, System, Toasting, Verdict, load, toast::Toast,
 };
+use climon2_test_home::{TempHome, temp_home};
 use leaving::leave;
 use std::{
     fs, io,
@@ -86,8 +87,8 @@ fn started_with(root: &Path, config: &str) -> io::Result<Monitor> {
 }
 
 /// A canonical climon2 home of its own.
-fn home() -> (tempfile::TempDir, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+fn home() -> (TempHome, std::path::PathBuf) {
+    let directory = temp_home();
     let root = fs::canonicalize(directory.path()).unwrap();
     (directory, root)
 }
@@ -122,7 +123,8 @@ fn a_monitor_with_no_session_reports_no_attention_and_leaves_cleanly() {
     let consumer = Fake;
     assert_eq!(monitor.step(&System, &consumer), []);
     monitor.frame(now(), &consumer);
-    assert_eq!(monitor.painted(&consumer), [Event::Attention(false)]);
+    let none = [Event::Attention(false), Event::AttentionCount(0)];
+    assert_eq!(monitor.painted(&consumer), none);
     assert_eq!(monitor.painted(&consumer), []);
     let at = now() + Duration::from_secs(60);
     assert_eq!(monitor.act(Action::Choose(Choice::Jump), at, &consumer), []);
@@ -248,6 +250,47 @@ fn a_consumer_that_selects_for_itself_reads_the_progress_and_each_rows_detail() 
     assert_eq!(detail.order, 6, "not connected: the last group");
     assert_eq!(detail.changed, monitor.rows()[0].since);
     assert_eq!(monitor.selected(), None);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// LNK-08, STA-10 (Library, #1474): a consumer's link toast is a notice
+/// about its relay, whose name the toast carries apart from its text, and
+/// a notice that says the same of no relay is a toast of its own, with no
+/// machine. A requeued toast shows again as it was.
+#[test]
+fn a_link_toast_names_its_relay_apart_from_its_text() {
+    use climon2_monitor::toast::Kind;
+    let (_directory, root) = home();
+    let mut monitor = started(&root);
+    let (consumer, now) = (Fake, now());
+    let ask = |monitor: &mut Monitor, toasting| {
+        let events = monitor.act(Action::Look(Look::Toast(toasting)), now, &consumer);
+        assert_eq!(events, []);
+        monitor.frame(now, &consumer);
+    };
+    let shown = |monitor: &Monitor| {
+        let toast = monitor.toasts().shown().expect("a toast shows");
+        assert_eq!(toast.session, None);
+        (toast.kind, toast.machine.clone(), toast.label.clone())
+    };
+    let state = SessionState::LinkLost;
+    let link = Toasting::Link("buildbox".to_owned(), state);
+    ask(&mut monitor, link);
+    let lost = (
+        Kind::Link(state),
+        Some("buildbox".to_owned()),
+        "Link lost".to_owned(),
+    );
+    assert_eq!(shown(&monitor), lost);
+    ask(
+        &mut monitor,
+        Toasting::Notice(Kind::Notice, "Link lost".to_owned()),
+    );
+    ask(&mut monitor, Toasting::Requeue);
+    assert_eq!(shown(&monitor), lost, "shown again");
+    ask(&mut monitor, Toasting::Dismiss);
+    let notice = (Kind::Notice, None, "Link lost".to_owned());
+    assert_eq!(shown(&monitor), notice);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 

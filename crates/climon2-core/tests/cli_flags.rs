@@ -45,6 +45,7 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("web", "--transport") => (&[], &["none"]),
         ("web", "--json") => (&["list"], &[]),
         ("web", "--name") => (&["edit"], &["Pocket", "Phone"]),
+        ("web", "--notifications") => (&["edit"], &["off", "Phone"]),
         ("web", "--all") => (&["revoke"], &[]),
         _ => (&[], &[]),
     }

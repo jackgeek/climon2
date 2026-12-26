@@ -36,10 +36,37 @@ const BROWSER = {
   views: 1,
   since: 1797498720,
   notifications: true,
+  notifications_working: true,
+  notifications_ended: false,
   hide_names: false,
 };
-const RELAY = { relay: "9f3a", name: "desk", down: false };
+const RELAY = {
+  relay: "9f3a",
+  name: "desk",
+  down: false,
+  state: "linked",
+  label: "linked",
+  version: "0.4.1",
+  address: "desk.lan:7222",
+  last_linked: "2026-12-24",
+  fingerprint: "1a2b-3c4d-5e6f-7a8b",
+  paired: "2026-11-27",
+  reason: null,
+  commands: ["pair", "edit", "disconnect", "forget"],
+};
 const TEXT_ROW = { text: "one", wrapped: false };
+const BOUND = { key: "Ctrl+P", source: "default", warnings: [] };
+const COMMAND = {
+  id: "palette",
+  name: "Command palette",
+  group: "Monitor",
+  session: null,
+  scope: "everywhere",
+  source: "default",
+  ignored: false,
+  keys: [BOUND],
+};
+const UNAVAILABLE = { id: "exit", reason: "The web monitor does not end from a web view" };
 const PASSKEY = { id: "5f2c91ab", name: "Key", added: 1797498720, last_used: null };
 const TOAST = {
   id: 1,
@@ -71,6 +98,8 @@ const PLAIN: Record<string, unknown>[] = [
   { type: "sessions", rows: [ROW], gone: ["0b7d"], complete: true },
   { type: "relays", rows: [RELAY], notice: false },
   { type: "selection", session: null, view: "none", control: null, message: null, older_omitted: false },
+  { type: "bindings", prefix: "Ctrl+5", take_control: "T", commands: [COMMAND], notice: null },
+  { type: "availability", commands: [UNAVAILABLE] },
   { type: "show", restoration: 1, session: "0b7c", columns: 120, rows: 40 },
   { type: "result", id: 0, error: null },
   // The answer to a `passkey_begin` that was not refused (passkey-begin.md).
@@ -84,6 +113,8 @@ const PLAIN: Record<string, unknown>[] = [
   },
   { type: "part_ack", id: 0, number: 0 },
   { type: "part", id: 0, number: 0, rows: [TEXT_ROW], last: true },
+  // A part of a clipboard copy (part.md).
+  { type: "part", id: 8, number: 1, text: "the end", last: true },
   { type: "input_discarded" },
   { ...preferences() },
   { type: "browsers", browsers: [BROWSER], passkeys: [PASSKEY] },
@@ -138,10 +169,29 @@ test("wmsg_02: the answer to a notifications_key holds the key as text, and noth
   expect(takes({ ...keyed, type: 1 })).toBe(false);
 });
 
+test("wmsg_02: a part is of a snapshot or of a clipboard copy, and a copy's is never empty", () => {
+  const copy = { type: "part", id: 8, number: 0, text: "…", last: false };
+  expect(checked(JSON.stringify(copy))).toEqual(copy as never);
+  expect(takes({ ...copy, text: "" })).toBe(false);
+  for (const text of [null, 1, ["…"], true]) {
+    expect(takes({ ...copy, text }), JSON.stringify(text)).toBe(false);
+  }
+  // Not both, and neither with what the other holds.
+  expect(takes({ ...copy, rows: [] })).toBe(false);
+  expect(takes({ ...copy, rows: [TEXT_ROW] })).toBe(false);
+  expect(takes({ ...copy, id: -1 })).toBe(false);
+  expect(takes({ ...copy, number: -1 })).toBe(false);
+  expect(takes({ ...copy, last: 1 })).toBe(false);
+  expect(takes({ ...copy, type: 1 })).toBe(false);
+});
+
 test("wmsg_02: so is each thing that a message holds", () => {
   const holds: [string, object, (held: unknown) => object][] = [
     ["row", ROW, (held) => ({ ...plain("sessions"), rows: [ROW, held] })],
     ["relay", RELAY, (held) => ({ ...plain("relays"), rows: [RELAY, held] })],
+    ["command", COMMAND, (held) => ({ ...plain("bindings"), commands: [COMMAND, held] })],
+    ["key", BOUND, (held) => ({ ...plain("bindings"), commands: [{ ...COMMAND, keys: [held] }] })],
+    ["unavailable", UNAVAILABLE, (held) => ({ ...plain("availability"), commands: [held] })],
     ["text row", TEXT_ROW, (held) => ({ ...plain("part"), rows: [TEXT_ROW, held] })],
     ["copy", { number: 1, size: 5 }, (held) => ({ ...plain("sessions"), rows: [{ ...ROW, copy: held }] })],
     ["limits", { clipboard_bytes: 1 }, (held) => ({ ...plain("setup"), limits: held })],
@@ -177,6 +227,9 @@ test("wmsg_02: a value is taken only within its range", () => {
     ["selection", "control", ["controlling", "not_controlling", "acquiring", "restoring", "history", null], ["mine", ""]],
     ["selection", "older_omitted", [true, false], [null, 0]],
     ["selection", "message", ["Reconnecting...", null], [1]],
+    ["bindings", "commands", [[]], [null, "palette"]],
+    ["bindings", "notice", ["Saved key bindings: not TOML", null], [1]],
+    ["availability", "commands", [[]], [null, "exit"]],
     ["monitor", "attention", [0, 9], [-1, 0.5, null, "0"]],
     ["result", "id", [0, Number.MAX_SAFE_INTEGER], [-1, Number.MAX_SAFE_INTEGER + 1, 0.5, null]],
     ["part_ack", "number", [0, 7], [-1, null]],
@@ -195,7 +248,7 @@ test("wmsg_02: a value is taken only within its range", () => {
   ];
   const browser = (field: string, value: unknown) =>
     takes({ ...plain("browsers"), browsers: [{ ...BROWSER, [field]: value }] });
-  for (const field of ["notifications", "hide_names"]) {
+  for (const field of ["notifications", "notifications_working", "notifications_ended", "hide_names"]) {
     expect([browser(field, true), browser(field, false)], field).toEqual([true, true]);
     expect([browser(field, null), browser(field, 1), browser(field, "true")], field).toEqual([false, false, false]);
   }
@@ -223,6 +276,22 @@ test("wmsg_02: the words of a session, a toast and an error are those of their l
   expect([row({ state: "asleep" }), row({ delete: "keep" }), row({ changed: -1 }), row({ order: -1 })]).toEqual(
     Array(4).fill(false),
   );
+  const bound = (of: object, key: object = {}) =>
+    takes({ ...plain("bindings"), commands: [{ ...COMMAND, ...of, keys: [{ ...BOUND, ...key }] }] });
+  for (const scope of ["everywhere", "placeholder", "annotations_editor", "links_dialog"]) {
+    expect(bound({ scope }), scope).toBe(true);
+  }
+  for (const session of ["target", "selected", null]) {
+    expect(bound({ session }), `${session}`).toBe(true);
+  }
+  expect(bound({ session: "0b7c" })).toBe(false);
+  for (const source of ["default", "settings", "saved", "fixed"]) {
+    expect([bound({}, { source }), bound({ source })], source).toEqual([true, true]);
+  }
+  expect(bound({}, { warnings: ["This key may not reach the web monitor"] })).toBe(true);
+  expect(bound({ ignored: true })).toBe(true);
+  const wrong = [{ scope: "sidebar" }, { source: "user" }, { ignored: null }, { group: null }].map((of) => bound(of));
+  expect([...wrong, bound({}, { source: "user" }), bound({}, { warnings: [1] })]).toEqual(Array(6).fill(false));
   const toast = (kind: string) => takes({ type: "toast", toast: { ...TOAST, kind } });
   for (const kind of "attention failed succeeded copy overflow notice hint announcement link".split(" ")) {
     expect(toast(kind), kind).toBe(true);
@@ -309,4 +378,50 @@ test("wmsg_02: a result has what a passkey is made with only when it has no erro
   }
   // And no other message has them.
   expect(takes({ ...plain("part_ack"), challenge: "AQ", user: "AQ", exclude: [] })).toBe(false);
+});
+
+test("wlink_04: a relay's state and commands are words of their lists, and its version and reason may be unknown", () => {
+  const relay = (rest: object) => takes({ type: "relays", rows: [{ ...RELAY, ...rest }], notice: false });
+  for (const state of ["linked", "link_lost", "link_disconnected", "dialling", "pair_again", "relay_full", "upgrade"]) {
+    expect(relay({ state }), state).toBe(true);
+  }
+  expect([relay({ state: "up" }), relay({ state: null }), relay({ state: "" })]).toEqual([false, false, false]);
+  const commands = ["pair", "pair_again", "edit", "disconnect", "reconnect", "forget"];
+  expect(relay({ commands })).toBe(true);
+  expect(relay({ commands: [] })).toBe(true);
+  expect([relay({ commands: ["delete"] }), relay({ commands: "edit" }), relay({ commands: [null] })]).toEqual([false, false, false]);
+  expect([relay({ version: null }), relay({ reason: null }), relay({ reason: "the relay refused the link; pair again" })]).toEqual([true, true, true]);
+  for (const field of ["name", "label", "address", "last_linked", "fingerprint", "paired", "relay"]) {
+    expect(relay({ [field]: null }), field).toBe(false);
+    expect(relay({ [field]: 1 }), field).toBe(false);
+  }
+  expect([relay({ version: 1 }), relay({ reason: 1 }), relay({ down: null })]).toEqual([false, false, false]);
+});
+
+test("wlink_03: the answer to a relay_pair that paired holds the relay and what it is called, and nothing more", () => {
+  // relay-pair.md's own example.
+  const linked = {
+    type: "result",
+    id: 9,
+    error: null,
+    relay: "9f3a".repeat(16),
+    name: "buildbox",
+    suggested: "buildbox",
+    fingerprint: "1a2b-3c4d-5e6f-7a8b",
+    known: false,
+  };
+  expect(checked(JSON.stringify(linked))).toEqual(linked as never);
+  expect(takes({ ...linked, known: true })).toBe(true);
+  for (const field of ["relay", "name", "suggested", "fingerprint", "known"]) {
+    const { [field]: _, ...rest } = linked as Record<string, unknown>;
+    expect(takes(rest), `without ${field}`).toBe(false);
+    expect(takes({ ...linked, [field]: null }), field).toBe(false);
+    expect(takes({ ...linked, [field]: 1 }), field).toBe(false);
+  }
+  // A refusal has none of it, and nothing comes with it that another answer holds.
+  expect(takes({ ...linked, error: { code: "busy", text: "a pairing is already under way" } })).toBe(false);
+  expect(takes({ ...linked, more: 1 })).toBe(false);
+  expect(takes({ ...linked, key: "BA" })).toBe(false);
+  expect(takes({ ...linked, id: -1 })).toBe(false);
+  expect(takes({ ...linked, type: 1 })).toBe(false);
 });
