@@ -44,7 +44,7 @@ reads a missing field as "any".
 | `capabilities` | Array of strings | No | The capabilities the plugin announces. Absent means none. The host ignores a name it does not know. |
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"tailscale","web":true,"link":["hub","relay"],"capabilities":[]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
 ```
 
 Every plugin has a metadata file beside its executable, which states its roles

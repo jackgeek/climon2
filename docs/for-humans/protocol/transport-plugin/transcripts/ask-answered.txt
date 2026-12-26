@@ -1,0 +1,16 @@
+# Contract version 1: ask-answered
+#
+# The user answers a question. The answer is a made-up one.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"sign-in-needed"}}
+plugin sends {"jsonrpc":"2.0","id":14,"method":"ask","params":{"text":"Paste your ngrok authtoken.","hidden":true}}
+host does answer
+host sends {"jsonrpc":"2.0","id":14,"result":{"answer":"2abcDEF_example"}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.tail1234.ts.net"}]}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

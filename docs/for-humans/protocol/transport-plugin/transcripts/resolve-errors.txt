@@ -1,0 +1,29 @@
+# Contract version 1: resolve-errors
+#
+# The other errors a plugin answers `resolve` with. None costs it the relay's
+# path: the handle stays the same.
+handle 5f0c9a3e71d2b846
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"link","end":"hub","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up"}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":3,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"ada@example.com was refused","data":{"code":"not-signed-in"}}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":4,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":4,"error":{"code":-32000,"message":"this is no address of a tunnel","data":{"code":"unsupported"}}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":5,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":5,"error":{"code":-32000,"message":"version 1.2 or later is needed","data":{"code":"provider-missing"}}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":6,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":6,"error":{"code":-32000,"message":"unexpected end of input","data":{"code":"internal"}}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":7,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"service returned 503","data":{"code":"provider-error"}}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

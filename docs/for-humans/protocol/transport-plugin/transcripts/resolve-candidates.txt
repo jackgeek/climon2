@@ -1,0 +1,28 @@
+# Contract version 1: resolve-candidates
+#
+# Two relays asked about together and answered in the other order. The first
+# is then released, and has a new handle when it is asked about again. The
+# last answer offers nothing. Stopping releases no path by itself.
+handle 5f0c9a3e71d2b846
+handle c81e04b7d9a6f352
+handle 0a93d5e2467bf81c
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"link","end":"hub","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up"}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":3,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":4,"method":"resolve","params":{"relay":"c81e04b7d9a6f352","address":"my-pc:7420","label":"my pc"}}
+plugin sends {"jsonrpc":"2.0","id":4,"result":{"candidates":[{"host":"my-pc","port":7420}]}}
+plugin sends {"jsonrpc":"2.0","id":3,"result":{"candidates":[{"host":"100.64.0.7","port":7420},{"host":"my-pc.tail1234.ts.net","port":7420}]}}
+host does release
+host sends {"jsonrpc":"2.0","method":"release","params":{"relay":"5f0c9a3e71d2b846"}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":5,"method":"resolve","params":{"relay":"0a93d5e2467bf81c","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":5,"result":{"candidates":[]}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

@@ -1,0 +1,15 @@
+# Contract version 1: ask-cancelled
+#
+# The user backs out of a question.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"sign-in-needed"}}
+plugin sends {"jsonrpc":"2.0","id":14,"method":"ask","params":{"text":"Paste your ngrok authtoken.","hidden":true}}
+host does back-out
+host sends {"jsonrpc":"2.0","id":14,"error":{"code":-32000,"message":"the user backed out","data":{"code":"cancelled"}}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

@@ -22,4 +22,5 @@ mod state;
 mod stderr;
 mod stopping;
 mod support;
+mod transcripts;
 mod uses;

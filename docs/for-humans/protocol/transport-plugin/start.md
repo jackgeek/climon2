@@ -27,7 +27,7 @@ it either.
 | `options` | Object | Yes | The user's [options file](../../../../GLOSSARY.md#protocol-and-plugin-concepts) for this plugin, whole, as one [JSON](../TERMS.md#json) object. Empty when there is no file. |
 
 ```json
-{"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{"public":false,"allow_emails":["ada@example.com"]}}}
+{"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{"allow_emails":["ada@example.com"],"public":false}}}
 ```
 
 At the hub end the request carries the options and nothing else:

@@ -10,9 +10,10 @@ The host's code keeps the rules of this page, holds the `hello` exchange
 (#2391), sends `start` and reads `state` (#2392), at the hub end sends
 `resolve` and `release` and reads `ready` (#2395), and stops, kills and
 restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
-answers it (#2394). No climon2 program starts a plugin or draws a prompt yet,
-and no release contains any part of this. Until a release does, version 1 may
-still change.
+answers it (#2394). It is tested against the
+[transcripts](transcripts/README.md) of every message (#2397). No climon2 program
+starts a plugin or draws a prompt yet, and no release contains any part of
+this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
 
@@ -62,6 +63,10 @@ messages of version 1 are:
 | [`stop`](stop.md) | Notification | Host -> plugin | Take everything down and exit. |
 
 No capability has been added since version 1 was agreed.
+
+| Folder | Purpose |
+|---|---|
+| [transcripts/](transcripts/README.md) | Whole exchanges between a host and a plugin, line by line, to test a plugin against. Every example in this folder is a line of one. |
 
 ## What a plugin does and does not do
 
@@ -124,7 +129,7 @@ answer with an error is shown under [Errors](#errors).
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
 {"jsonrpc":"2.0","method":"stop"}
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"tailscale","web":true,"link":[],"capabilities":[]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
 ```
 
 ## Order

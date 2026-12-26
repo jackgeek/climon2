@@ -1,0 +1,13 @@
+# Contract version 1: relay-addresses
+#
+# Both kinds of address a plugin at the relay end reports: one to dial as it
+# is, and a transport address.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"link","end":"relay","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":7420,"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"host":"relay.example","port":7420},{"transport":"tunnel-7f3a.euw"}]}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes
