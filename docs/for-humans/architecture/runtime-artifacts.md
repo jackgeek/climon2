@@ -205,7 +205,9 @@ sessions through the installed `climon2` with itself (its `workload` command)
 as their session command, measures the installed monitor against one
 installed `c2 attach` per session on emulated host terminals, and loads
 the candidate library through the shared loader only to read its embedded
-requirements. The [measurement workflow](../../../.github/workflows/measure.yml)
+requirements. It measures the installed `c2 web` too (#1430), with web views of its
+own and, with `--with-browser`, in Chromium, which it drives with the page
+tests' pinned Node and Playwright. The [measurement workflow](../../../.github/workflows/measure.yml)
 runs it on release candidates and on manual dispatch.
 
 **Current (#122):** `cargo xtask qualify` is release tooling, never a
