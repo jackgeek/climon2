@@ -217,6 +217,9 @@ export type TextRow = {
 /** A part of the snapshot that the request `id` asked for. */
 export type Part = { type: "part"; id: number; number: number; rows: TextRow[]; last: boolean };
 
+/** A part of the clipboard copy that the request `id` asked for: the next piece of its text, as the session copied it. */
+export type CopyPart = { type: "part"; id: number; number: number; text: string; last: boolean };
+
 /**
  * The answer to a `notifications_key` that was not refused: the public
  * half of the home's notification key, as base64url text, with which a
@@ -341,6 +344,7 @@ export type Message =
   | Result
   | PartAck
   | Part
+  | CopyPart
   | { type: "input_discarded" }
   | Preferences
   | Browsers

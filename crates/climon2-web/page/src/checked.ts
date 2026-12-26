@@ -13,7 +13,7 @@
 // Two limits. A field that is given twice is not seen: the browser's own
 // reader takes the last one. And a text is only seen to be text: whatever
 // it says is shown as text and never as markup.
-import type { Availability, Begun, Bindings, Bound, Browser, Copied, Invited, Keyed, Linked, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
+import type { Availability, Begun, Bindings, Bound, Browser, Copied, CopyPart, Invited, Keyed, Linked, Message, Monitor, Passkey, Relay, Row, TextRow, Toast } from "./messages";
 
 /** The most bytes of one message, in either direction. */
 const MOST = 65_536;
@@ -25,6 +25,8 @@ type Check = (value: unknown) => boolean;
 type Fields<Holder> = Record<keyof Holder, Check> & Record<string, Check>;
 
 const text: Check = (value) => typeof value === "string";
+/** Text that is not empty. */
+const words: Check = (value) => text(value) && value !== "";
 const flag: Check = (value) => typeof value === "boolean";
 const nothing: Check = (value) => value === null;
 
@@ -203,7 +205,7 @@ const TYPES: {
   show: { restoration: whole(1), session: text, columns: whole(2, 500), rows: whole(1, 200) },
   // The answers to a `passkey_begin`, a `snapshot_take`, a `notifications_key`
   // and a `relay_pair` have fields of their own: `BEGUN`, `COPIED`, `KEYED`
-  // and `LINKED`.
+  // and `LINKED`. So has a part of a clipboard copy: `COPY_PART`.
   result: { id: count, error: maybe(refusal) },
   part_ack: { id: count, number: count },
   part: { id: count, number: count, rows: list(textRow), last: flag },
@@ -263,10 +265,14 @@ const LINKED = object<Linked>({
   known: flag,
 });
 
+/** A part of a clipboard copy, whole: it has text where a snapshot's has rows. */
+const COPY_PART = object<CopyPart>({ type: text, id: count, number: count, text: words, last: flag });
+
 /** What checks a message of each type whole. */
 const MESSAGES = new Map(
   Object.entries(TYPES).map(([type, fields]) => [type, object({ ...fields, type: text })]),
 );
+MESSAGES.set("part", either(MESSAGES.get("part") as Check, COPY_PART));
 MESSAGES.set("result", either(MESSAGES.get("result") as Check, BEGUN, COPIED, KEYED, LINKED));
 
 /** Whether `data`, a text message or terminal bytes, is no longer than a message may be. */
