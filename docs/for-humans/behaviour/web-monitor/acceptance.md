@@ -264,7 +264,7 @@ changed an earlier one, the scenario states the later rule.
 
 The specification first left Windows out. The owner brought it in on
 2026-12-18: `c2 web` and each of its verbs must work on the Windows that
-climon2 supports. Nothing of it is built there yet. The Windows work comes
+climon2 supports. The page builds there, and no web monitor yet. The Windows work comes
 after Linux and macOS, and the web monitor is released only once it passes on
 Windows too.
 
@@ -286,6 +286,13 @@ lose the connection and come back to the same session, and be revoked and
 see only the pairing page. The page built on Windows must be byte for byte
 the page built on Linux, and a test fails when it is not. So the full run on
 Linux stands for the page a Windows web monitor serves.
+
+The Windows Page job and that test
+[are built](../../windows/quality.md#the-web-monitors-page)
+([#1432](https://github.com/jackgeek/climon2/issues/1432)). The Windows set
+is not: until `c2 web` runs on Windows
+([#1433](https://github.com/jackgeek/climon2/issues/1433)), the job holds only
+that `c2 web` says it cannot start.
 
 `WMEAS-01` to `WMEAS-03` are recorded as not run on Windows.
 
