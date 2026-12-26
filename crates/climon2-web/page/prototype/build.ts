@@ -1,5 +1,6 @@
 // From page/: bun install --frozen-lockfile --ignore-scripts && bun prototype/build.ts
 import { BINDINGS, PREFERENCES, SETUP, row } from "../../../climon2-e2e/browser/fed";
+import keyRow from "../../../climon2-core/key-row-names.json";
 import { readFileSync } from "node:fs";
 
 const text = (path: string) => readFileSync(path, "utf8");
@@ -9,7 +10,7 @@ const css = (file: string): string => text(file).replace(/@import "([^"]+)";/g, 
 const styles = css("src/main.css").replace(/\/assets\/([\w-]+\.woff2)/g, (_, font) => data(`src/fonts/${font}`, "font/woff2"));
 const built = await Bun.build({
   entrypoints: ["prototype/local.ts"], target: "browser", minify: true,
-  define: { FIXTURE: JSON.stringify({ setup: SETUP, preferences: PREFERENCES, bindings: BINDINGS, row: row("1") }) },
+  define: { FIXTURE: JSON.stringify({ setup: SETUP, preferences: {...PREFERENCES, key_row: keyRow.default}, bindings: BINDINGS, row: row("1") }) },
 });
 if (!built.success) throw new AggregateError(built.logs);
 const script = (await built.outputs[0].text()).replace(/<\/script/gi, "<\\/script");

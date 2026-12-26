@@ -8,6 +8,16 @@ import { ShellActivity } from "./activity";
 
 declare const FIXTURE: any;
 const { setup, preferences, bindings, row } = FIXTURE;
+// Only the preview frame simulates a phone. Its wide mode has a large screen
+// but keeps the visitor's actual input device. Live queries follow resizing.
+const media = window.matchMedia.bind(window);
+window.matchMedia = query => {
+  if (query === "(pointer: coarse) and (hover: none)")
+    return media(`(width < ${setup.wide_from_px}px), ${query}`);
+  if (query === "(min-device-width: 600px) and (min-device-height: 600px)")
+    return media(`(min-width: ${setup.wide_from_px}px)`);
+  return media(query);
+};
 const element = (id: string) => document.getElementById(id)!;
 element("not-started").remove();
 const view = webView({
