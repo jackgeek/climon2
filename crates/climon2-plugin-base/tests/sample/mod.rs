@@ -72,7 +72,10 @@ impl Transport for Sample {
                 host.state(&State::Up);
             }
             // `tests/runner` is the plugin that runs programs.
-            Event::Release(_) | Event::Printed { .. } | Event::Ended { .. } => {}
+            Event::Release(_)
+            | Event::Printed { .. }
+            | Event::Ended { .. }
+            | Event::Answered { .. } => {}
             Event::Resolve(asked) => {
                 let message = format!("{} {} {}", asked.relay, asked.address, asked.label);
                 host.refuse(asked.request, &Trouble::new(Code::NotReady, message));

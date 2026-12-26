@@ -1,6 +1,6 @@
 //! What a plugin says to its host: each message as the one line the
 //! contract gives it, in order.
-use crate::{Ask, Run, Stopping};
+use crate::{Ask, Prompt, Reply, Run, Show, Stopping, Typing, prompt::Kind};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, process::Command};
@@ -44,7 +44,13 @@ impl Trouble {
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum State {
     Starting,
-    SignInNeeded,
+    /// The whole plugin waits for its user to sign in to its provider.
+    SignInNeeded {
+        /// Why, when it is not for the user to sign in. The host of
+        /// contract version 1 does not show it: a prompt does.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     Up,
     /// Not up, and the plugin goes on trying.
     Retrying(Trouble),
@@ -74,6 +80,10 @@ pub struct Host {
     said: Vec<u8>,
     asked: VecDeque<Ask>,
     runs: u64,
+    /// How many requests it has made of the host.
+    requests: i64,
+    /// The prompt the host has not answered, which no other replaced.
+    open: Option<(Prompt, Kind)>,
 }
 
 impl Host {
@@ -96,6 +106,54 @@ impl Host {
     /// already is left alone.
     pub fn end(&mut self, run: Run) {
         self.asked.push_back(Ask::End(run));
+    }
+
+    /// Has the host show its user `show`. What becomes of it comes back as
+    /// [`crate::Event::Answered`], with no deadline: the user may take
+    /// hours. A plugin has one prompt, so this withdraws the one open.
+    pub fn show(&mut self, show: &Show) -> Prompt {
+        self.prompt(Kind::Show, "show", json!(show))
+    }
+
+    /// Has the host ask its user for one line, which comes back as
+    /// [`crate::Event::Answered`]. It withdraws the prompt that is open.
+    pub fn ask(&mut self, text: &str, typing: Typing) -> Prompt {
+        let hidden = typing == Typing::Hidden;
+        let params = json!({"text": text, "hidden": hidden});
+        self.prompt(Kind::Ask, "ask", params)
+    }
+
+    /// Withdraws `prompt`, which is not needed any more. Nothing more is
+    /// told of it. One that is over already is left alone.
+    pub fn withdraw(&mut self, prompt: Prompt) {
+        if self.open.is_some_and(|(open, _)| open == prompt) {
+            self.open = None;
+            self.say(json!({"method": "prompt-done"}));
+        }
+    }
+
+    fn prompt(&mut self, kind: Kind, method: &str, params: Value) -> Prompt {
+        if let Some((open, _)) = self.open {
+            self.withdraw(open);
+        }
+        self.requests += 1;
+        let prompt = Prompt(self.requests);
+        self.open = Some((prompt, kind));
+        self.say(json!({"id": prompt.0, "method": method, "params": params}));
+        prompt
+    }
+
+    /// The host's answer to the request `id`: what it says of the open
+    /// prompt, or nothing when it answers one that was withdrawn.
+    pub(crate) fn answered(
+        &mut self,
+        id: i64,
+        result: Option<Value>,
+        error: Option<&Value>,
+    ) -> Option<(Prompt, Reply)> {
+        let (prompt, kind) = self.open.filter(|(open, _)| open.0 == id)?;
+        self.open = None;
+        Some((prompt, Reply::read(kind, result, error)))
     }
 
     /// Answers a [`crate::Resolve`] with where the relay can be dialled,

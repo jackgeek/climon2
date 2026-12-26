@@ -91,11 +91,20 @@ impl Served {
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         loop {
             let message = self.read();
-            if message["id"] == id {
+            // A request of the plugin's own has a method, whatever its id.
+            if message["id"] == id && message.get("method").is_none() {
                 return message;
             }
             self.said.push_back(message);
         }
+    }
+
+    /// Answers a request of the plugin's own, as `answer` says: a `result`
+    /// or an `error`.
+    pub fn answer(&mut self, request: &Value, mut answer: Value) {
+        answer["jsonrpc"] = "2.0".into();
+        answer["id"] = request["id"].clone();
+        self.write(&answer);
     }
 
     pub fn notify(&mut self, method: &str, params: Value) {

@@ -11,7 +11,8 @@
 //!   never waits: it is told the time with each [`Event`] and says when it
 //!   wants to be woken, so a test moves its time. It runs its provider's
 //!   program through [`Host::run`], and [`Finder`] and [`Question`] are the
-//!   parts of that every plugin needs;
+//!   parts of that every plugin needs. It speaks to its user through
+//!   [`Host::show`] and [`Host::ask`] alone;
 //! - a `main` that calls [`main`].
 //!
 //! [`Session`] is the exchange with the host as plain calls, for a plugin's
@@ -25,6 +26,7 @@ mod message;
 mod options;
 mod plugin;
 mod process;
+mod prompt;
 mod question;
 mod runs;
 mod serve;
@@ -35,6 +37,7 @@ pub use finder::{Finder, Found, Program};
 pub use message::{Candidate, Code, Host, RequestId, State, Trouble};
 pub use options::{Fixed, Kind, Opt, Options, Shown};
 pub use plugin::{End, Plugin, Serving};
+pub use prompt::{Address, Passcode, Prompt, Reply, Show, Typed, Typing};
 pub use question::{Answer, Question};
 pub use runs::{Ask, Run, RunEnd, Stopping, Stream};
 pub use serve::{main, serve};

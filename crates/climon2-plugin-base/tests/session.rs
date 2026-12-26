@@ -280,7 +280,7 @@ fn a_state_and_its_code_are_said_in_the_contracts_words() {
         assert_eq!(shown(&State::Failed(trouble(code))), failed);
     }
     assert_eq!(
-        shown(&State::SignInNeeded),
+        shown(&State::SignInNeeded { message: None }),
         json!({"state": "sign-in-needed"})
     );
 }

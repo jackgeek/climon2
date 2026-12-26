@@ -1,8 +1,8 @@
 //! One exchange with a host, from its `hello` to its `stop`, without pipes
 //! and without a clock: lines in, lines out, at times the caller gives.
 use crate::{
-    Ask, Code, End, Host, Options, Plugin, RequestId, Run, RunEnd, Serving, Stream, Trouble,
-    options::is_port,
+    Ask, Code, End, Host, Options, Plugin, Prompt, Reply, RequestId, Run, RunEnd, Serving, Stream,
+    Trouble, options::is_port,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -51,6 +51,8 @@ pub enum Event {
     },
     /// A program it ran has ended, and everything it printed has been told.
     Ended { run: Run, end: RunEnd },
+    /// What became of a prompt it sent and did not withdraw or replace.
+    Answered { prompt: Prompt, reply: Reply },
 }
 
 /// The host's question about one relay.
@@ -84,6 +86,8 @@ struct Line {
     method: Option<String>,
     #[serde(default)]
     params: Map<String, Value>,
+    result: Option<Value>,
+    error: Option<Value>,
 }
 
 /// What `hello` asked for, which says what `start` must carry.
@@ -123,13 +127,23 @@ impl<T: Transport> Session<T> {
     pub fn hear(&mut self, now: Duration, line: &[u8]) -> Result<Next, Broken> {
         let line: Line = serde_json::from_slice(line).map_err(|_| Broken)?;
         let Some(method) = line.method else {
-            // An answer, and this plugin has no request open.
+            self.answered(now, line);
             return Ok(Next::Goes);
         };
         Ok(match line.id {
             Some(id) => self.request(now, RequestId(id), &method, line.params),
             None => self.notified(now, &method, &line.params),
         })
+    }
+
+    /// An answer of the host's. One to no prompt that is open is nothing.
+    fn answered(&mut self, now: Duration, line: Line) {
+        let answered = line
+            .id
+            .and_then(|id| self.host.answered(id, line.result, line.error.as_ref()));
+        if let Some((prompt, reply)) = answered {
+            self.turn(now, Event::Answered { prompt, reply });
+        }
     }
 
     fn notified(&mut self, now: Duration, method: &str, params: &Map<String, Value>) -> Next {
