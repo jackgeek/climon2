@@ -352,6 +352,8 @@ export class KeysPanel {
     prefixed.textContent = this.keys(command, "prefixed");
     source.textContent = command.ignored ? `${command.source} (saved keys ignored)` : command.source;
     item.setAttribute("aria-selected", `${highlighted}`);
+    // The line under the list is of the highlighted command, and is read with it.
+    item.setAttribute("aria-describedby", highlighted ? "keys-details" : "");
     const said = [`Direct: ${direct.textContent || "none"}`, `Prefixed: ${prefixed.textContent || "none"}`, `Source: ${source.textContent}`];
     item.setAttribute("aria-label", [command.name, ...said].join(". "));
     return item;

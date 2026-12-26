@@ -32,6 +32,7 @@
 import type { Told } from "./around";
 import { Acts, hears as hearsActs } from "./acted";
 import { Annotating } from "./annotating";
+import { Announced } from "./announced";
 import type { Bar } from "./bar";
 import { Bell, hears as hearsBell } from "./bell";
 import { BrowsersPanel } from "./browsers-panel";
@@ -42,6 +43,8 @@ import { Composer } from "./composer";
 import { type Live, type Wire, begin } from "./connection";
 import { Emulator } from "./emulator";
 import { FirstRun, HINT, LOADED, words } from "./first-run";
+import { Following } from "./following";
+import { MODES } from "./header";
 import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
 import { Layout } from "./layout";
@@ -102,6 +105,9 @@ export type Around = {
   resumed: Resumed | null;
 };
 
+/** What a screen reader says of a key, a press or a tap that is thrown away while the connection is lost. */
+const THROWN = "Not sent: the connection is lost";
+
 /** What a connection has of the web monitor's settings before the web monitor says them. */
 const UNSAID: Setup = {
   type: "setup",
@@ -120,6 +126,8 @@ const UNSAID: Setup = {
  * Each holds what it shows, and is discarded with it.
  */
 type Parts = {
+  announced: Announced;
+  following: Following;
   emulator: Emulator;
   marked: Marked;
   pane: HistoryPane;
@@ -235,12 +243,18 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     unavailable: new Map(),
   };
 
+  /** What the user just did is thrown away, and they are told: a screen reader says it once for all that is typed in one go. */
+  const flashes = () => {
+    if (bar.flash()) {
+      parts.announced.says(THROWN);
+    }
+  };
   /** Whether what the user just did is thrown away, for there is no connection. The bar says so. */
   const thrown = () => {
     if (link?.loss.there) {
       return false;
     }
-    bar.flash();
+    flashes();
     return true;
   };
   const report = () =>
@@ -287,6 +301,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
 
   /** Makes what the web view has on the page, with nothing in it. */
   const made = (): Parts => {
+    const announced = new Announced(element("announced"));
     const emulator = new Emulator({
       typed(kind, input) {
         // No mouse reaches a program while Snapshot mode is on, a button that was down before neither.
@@ -339,6 +354,8 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
       },
     });
     return {
+      announced,
+      following: new Following((text) => announced.says(text)),
       emulator,
       // An open palette says whether Copy selection can run.
       marked: new Marked(emulator.terminal, () => shown?.view.draw()),
@@ -375,7 +392,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { settled, history, pane, reader, said, toasts, toast, bell, first, screen, browsers, passkeys, notifications, dialog } = parts;
+    const { announced, settled, history, pane, reader, said, toasts, toast, bell, first, screen, browsers, passkeys, notifications, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
@@ -392,6 +409,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     // After the view, whose last drawing has it on still.
     bell.close();
     reader.close();
+    announced.clear();
   };
 
   /** A new connection on `wire`, whose `hello` holds `first`. */
@@ -515,7 +533,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     },
     says: (text: string) => parts.said.say(text),
     unsays: (texts: string[]) => parts.said.unsay(texts),
-    announces: (text: string) => parts.toast.announces(text),
+    announces: (text: string) => parts.announced.says(text),
     types: (keys: string) => parts.emulator.types(keys),
     presses: (press: KeyboardEvent) => parts.emulator.presses(press),
     passes: (press: KeyboardEvent) => (parts.emulator.terminal.textarea as HTMLTextAreaElement).dispatchEvent(new KeyboardEvent(press.type, press)),
@@ -528,7 +546,8 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
         parts.screen.measures();
       }
     },
-    exposes(now: Choices["now"], told: Told) {
+    exposes(now: Choices["now"], told: Told, waits: boolean) {
+      parts.following.follows(told, waits);
       parts.reader.draw(now, told);
       parts.bell.turns(now.bell);
     },
@@ -537,9 +556,13 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
 
   /** Shows the web view for the first time, so that it never moves on the way. */
   const show = (preferences: Preferences, setup: Setup) => {
-    const choices = new Choices(preferences, (change) =>
-      (link as Link).requests.make("preference_set", change),
-    );
+    const choices = new Choices(preferences, (change) => {
+      // Only a mode that is chosen here is news to who is here.
+      if (change.name === "key_mode") {
+        parts.announced.says(`${MODES[change.value as Preferences["key_mode"]]} mode`);
+      }
+      return (link as Link).requests.make("preference_set", change);
+    });
     const layout = new Layout(choices);
     shown = { view: new View(layout, choices, page, told, setup), layout, choices, setup };
     resumes = true;
@@ -597,6 +620,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
       }
       parts.pane.reads(undefined);
       told.lost = false;
+      parts.announced.says("Reconnected");
     }
     // No toast of the connection before is shown on this one.
     parts.toasts.clear();
@@ -762,7 +786,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     parts.emulator.freeze(true);
     parts.pane.reads((key) => {
       if (typed(key)) {
-        bar.flash();
+        flashes();
       }
     });
     parts.browsers.loses(true);

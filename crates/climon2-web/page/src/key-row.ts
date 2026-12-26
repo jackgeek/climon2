@@ -33,27 +33,32 @@ const TWINS: Record<string, string[]> = {
   "web.settings": ["settings"],
 };
 
-/** What a key shows, and what it is called where that is not its name. */
-const KEYS: Record<string, [string, string] | undefined> = {
+/**
+ * What a key shows, what it is called where that is not its name, and what
+ * assistive technology calls it where it shows a short form of that: who
+ * speaks to the computer says what they see.
+ */
+const KEYS: Record<string, [string, string, string?] | undefined> = {
   Left: ["←", "Left"],
   Down: ["↓", "Down"],
   Up: ["↑", "Up"],
   Right: ["→", "Right"],
-  PageUp: ["PgUp", "Page up"],
-  PageDown: ["PgDn", "Page down"],
-  Delete: ["Del", "Delete"],
+  PageUp: ["PgUp", "Page up", "Page up, PgUp"],
+  PageDown: ["PgDn", "Page down", "Page down, PgDn"],
+  Delete: ["Del", "Delete", "Delete, Del"],
   prefix: ["Prefix", "Prefix"],
 };
 
-/** What the key or button that the preference calls `name` shows, in the row and in its editor, and what it is called. */
-export function face(name: string): { shows: string | Node; called: string } {
+/** What the key or button that the preference calls `name` shows, in the row in its editor and to assistive technology, and what it is called. */
+export function face(name: string): { shows: string | Node; called: string; label: string } {
   const button = BUTTONS[name];
   if (button) {
     const icon = element(button).querySelector("svg") as Element;
-    return { shows: icon.cloneNode(true), called: element(button).title };
+    const called = element(button).title;
+    return { shows: icon.cloneNode(true), called, label: called };
   }
-  const [shows, called] = KEYS[name] ?? [name, name];
-  return { shows, called };
+  const [shows, called, label = called] = KEYS[name] ?? [name, name];
+  return { shows, called, label };
 }
 
 /** What the row asks of the view. */
@@ -194,12 +199,12 @@ export class KeyRow {
       return made;
     }
     const key = document.createElement("button");
-    const { shows, called } = face(name);
+    const { shows, label } = face(name);
     key.type = "button";
     key.className = "key";
     key.dataset.key = name;
     key.append(shows);
-    key.setAttribute("aria-label", called);
+    key.setAttribute("aria-label", label);
     const { signal } = this;
     const taps = ({ detail }: MouseEvent) => {
       if (!this.hold.made(name, detail)) {

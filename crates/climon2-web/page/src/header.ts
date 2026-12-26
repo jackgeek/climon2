@@ -16,7 +16,8 @@ const CONTROL: Record<string, string | undefined> = {
   history: "Read-only",
 };
 
-const MODES = { direct: "Direct", prefixed: "Prefixed" };
+/** The words of each key mode. */
+export const MODES = { direct: "Direct", prefixed: "Prefixed" };
 
 /** What the header is made from. */
 export type Facts = {

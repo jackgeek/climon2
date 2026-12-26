@@ -26,8 +26,9 @@
   z-index: 1;
 }
 
-/* It has the keyboard itself after a click on a text in it. */
-#view > [role="dialog"]:focus {
+/* It has the keyboard itself after a click on a text in it. Who uses the
+   keyboard sees that it is there. */
+#view > [role="dialog"]:focus:not(:focus-visible) {
   outline: none;
 }
 

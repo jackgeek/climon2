@@ -1,7 +1,7 @@
 // WANN-03 of the web monitor acceptance documents in the page's logic: the
 // height of the annotations drawer (resolution #1138, item 10).
 import { expect, test } from "bun:test";
-import { DrawerHeight, LEAST } from "../src/drawer-height";
+import { DrawerHeight, LEAST, most } from "../src/drawer-height";
 import { choices } from "./preferences";
 
 function drawer(annotations_height = 240) {
@@ -14,6 +14,8 @@ test("WANN-03: the drawer has its height, within half the column and never under
   expect([mine.in(1000), mine.in(480), mine.in(479), mine.in(361)]).toEqual([240, 240, 239, 180]);
   expect([mine.in(300), LEAST]).toEqual([180, 180]);
   expect(drawer(20).mine.in(1000)).toBe(180);
+  // What a screen reader is told of how high it may be.
+  expect([most(1000), most(479), most(300)]).toEqual([500, 239, 180]);
   // A column that is low for now changes no choice.
   expect(asked()).toEqual([]);
 });

@@ -4,7 +4,7 @@
 // timers are Bun's fake ones, which the test moves.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { Toast } from "../src/messages";
-import { Toasts, texts, tint, urgent } from "../src/toasts";
+import { Toasts, detailed, texts, tint, urgent } from "../src/toasts";
 import { row } from "./row";
 
 beforeEach(() => jest.useFakeTimers());
@@ -382,6 +382,14 @@ test("a toast's words are its session's name in its colour, and what comes after
   expect(texts(toast(1, { text: "api • cargo build" }), row("b/a", { name: "ap", colour: "red" }))).toEqual(plain);
   expect(texts(toast(1, { text: "api • cargo build" }), row("b/a"))).toEqual(plain);
   expect(texts(toast(1, { text: "api • cargo build" }), undefined)).toEqual(plain);
+});
+
+test("#1427: a toast says what happened to its session, which its colour tells too, unless the web monitor says more", () => {
+  const second = (kind: Toast["kind"], detail: string | null = null) => detailed({ kind, detail });
+  expect([second("attention"), second("failed"), second("succeeded")]).toEqual(["Needs attention", "Failed", "Succeeded"]);
+  // The words of every other kind say it.
+  expect([second("copy"), second("link"), second("announcement")]).toEqual(["", "", ""]);
+  expect([second("failed", "exit 2"), second("copy", "2 lines")]).toEqual(["exit 2", "2 lines"]);
 });
 
 test("only attention and an announcement interrupt a screen reader", () => {

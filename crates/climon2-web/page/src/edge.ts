@@ -16,6 +16,13 @@ export type Dragged = {
   draws(): void;
 };
 
+/** Says of `edge` how large what it bounds is `now`, and may be at `least` and at `most`, in CSS pixels. */
+export function measures(edge: HTMLElement, least: number, now: number, most: number): void {
+  edge.setAttribute("aria-valuemin", `${least}`);
+  edge.setAttribute("aria-valuenow", `${now}`);
+  edge.setAttribute("aria-valuemax", `${most}`);
+}
+
 /** Has the drag of `edge` heard. */
 export function hearsEdge(edge: HTMLElement, { drags, drops, cancels, holds, draws }: Dragged, signal: AbortSignal): void {
   const ends = (end: () => void) => (event: PointerEvent) => {

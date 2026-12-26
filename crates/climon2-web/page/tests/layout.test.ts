@@ -2,7 +2,7 @@
 // page's logic: which parts each layout shows, what each command does to
 // them, and where the keyboard goes.
 import { expect, test } from "bun:test";
-import { Layout, SESSION_LEAST, SIDEBAR_LEAST } from "../src/layout";
+import { Layout, SESSION_LEAST, SIDEBAR_LEAST, widest } from "../src/layout";
 import type { Preferences } from "../src/messages";
 import { type Panel, Panels } from "../src/panels";
 import { Spot } from "../src/spot";
@@ -258,6 +258,7 @@ test("the sidebar's width is kept within the page's limits, and what was saved i
   expect(mine.width(1000 + SESSION_LEAST)).toBe(1000);
   expect(mine.width(999 + SESSION_LEAST)).toBe(999);
   expect(mine.width(SESSION_LEAST)).toBe(SIDEBAR_LEAST);
+  expect([widest(WIDE), widest(1000 + SESSION_LEAST), widest(SESSION_LEAST)]).toEqual([WIDE - SESSION_LEAST, 1000, SIDEBAR_LEAST]);
   expect(layout({ sidebar_width: 1 }).mine.width(WIDE)).toBe(SIDEBAR_LEAST);
   expect(asked()).toEqual([]);
 });

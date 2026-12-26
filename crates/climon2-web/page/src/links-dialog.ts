@@ -63,6 +63,8 @@ const FORMS = {
   edit: { title: "Edit the relay", does: "Save", fields: ["name", "address"] },
 };
 const FIELDS = ["name", "address", "pin"];
+/** Where the arrow keys go along the buttons under the relays. */
+const ALONG: Record<string, number | undefined> = { ArrowLeft: -1, ArrowRight: 1 };
 /** The button that closes the dialog. */
 const CLOSE = "close-links";
 
@@ -216,6 +218,7 @@ export class LinksDialog {
       }
       return;
     }
+    this.along(event);
     const by = step(event, 1);
     const command = RELAY[this.keymap?.command("links_dialog", named(event, this.mac)) ?? ""];
     if (by !== undefined) {
@@ -224,6 +227,18 @@ export class LinksDialog {
     } else if (command && !this.lost) {
       event.preventDefault();
       linking.keyed(command);
+    }
+  }
+
+  /** Left or Right on a button goes to the one beside it, as in a terminal monitor. */
+  private along(event: KeyboardEvent): void {
+    const by = ALONG[event.key];
+    const all = [...BUTTONS.map(([, id]) => id), "links-pair"].map((id) => element(id) as HTMLButtonElement);
+    const buttons = all.filter((button) => !button.disabled && button.getClientRects().length > 0);
+    const at = buttons.indexOf(event.target as HTMLButtonElement);
+    if (by !== undefined && at >= 0 && !(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)) {
+      event.preventDefault();
+      buttons[(at + by + buttons.length) % buttons.length].focus();
     }
   }
 

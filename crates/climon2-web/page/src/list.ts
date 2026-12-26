@@ -111,15 +111,25 @@ function filled(cells: HTMLElement[], lines: Cell[][], row: Row): void {
   }
 }
 
+/**
+ * What assistive technology calls the button of `row`: the texts of its
+ * `lines` as they are read there, so that who speaks to the computer can say
+ * what they see, and a title that has no room there after them.
+ */
+function called(lines: Cell[][], { title }: Row): string {
+  const texts = lines.flat().map(({ text }) => text);
+  return [...texts, texts.includes(title ?? "") ? "" : title].filter(Boolean).join("\n");
+}
+
 /** Gives a button the colours of `row`, and what it says, with `lines` on it, and shows where it is drawn as a circle. */
 function circled(button: HTMLElement, lines: Cell[][], row: Row): void {
   const wrong = lines.flat().filter(({ kind }) => kind === "error").map(({ text }) => text);
   // On a line of its own each text keeps its writing direction to itself,
   // and the machine is told apart from what a session says.
-  const said = [full(row), row.status, ...(row.machine === null ? [] : [row.machine]), ...wrong].join("\n");
+  const title = [full(row), row.status, ...(row.machine === null ? [] : [row.machine]), ...wrong].join("\n");
   const { fill, letter } = circle(row.colour);
-  button.setAttribute("title", said);
-  button.setAttribute("aria-label", said);
+  button.setAttribute("title", title);
+  button.setAttribute("aria-label", called(lines, row));
   button.setAttribute("data-letter", row.letter ?? "");
   button.style.setProperty("--circle", fill);
   button.style.setProperty("--letter", letter);

@@ -155,11 +155,11 @@ for (const { name, ...size } of LAYOUTS) {
     expect(await answers(page, "toast_shown")).toEqual([7]);
     expect((await asked(page, "report")).at(-1)).toMatchObject({ presence: "glanced" });
     // Attention interrupts a screen reader, which hears it as it is drawn.
-    await expect(page.locator("#toast-alert")).toHaveText("desk api • cargo build");
+    await expect(page.locator("#toast-alert")).toHaveText("desk api • cargo build Needs attention");
     await expect(page.locator("#toast-status")).toBeEmpty();
     await tell(page, [toast(8, { kind: "succeeded" })]);
     await expect(page.locator("#toast-alert")).toBeEmpty();
-    await expect(page.locator("#toast-status")).toHaveText("api • cargo build");
+    await expect(page.locator("#toast-status")).toHaveText("api • cargo build Succeeded");
     // The web monitor ends it, and not the page.
     await page.clock.runFor(10_000);
     await expect(box(page)).toBeVisible();

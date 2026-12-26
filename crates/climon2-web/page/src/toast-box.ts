@@ -15,7 +15,7 @@
 // key row released (key-row.ts).
 import type { Row, Toast } from "./messages";
 import { type Box, GAP, spot } from "./placing";
-import { type Draws, texts, tint, urgent } from "./toasts";
+import { type Draws, detailed, texts, tint, urgent } from "./toasts";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -123,18 +123,14 @@ export class ToastBox implements Draws {
     }
   }
 
-  says({ kind, machine, text, detail }: Toast): void {
-    const said = [machine, text, detail].filter(Boolean).join(" ");
+  says(toast: Toast): void {
+    const { kind, machine, text } = toast;
+    const said = [machine, text, detailed(toast)].filter(Boolean).join(" ");
     if (urgent(kind)) {
       element("toast-alert").textContent = said;
     } else {
-      this.announces(said);
+      element("toast-status").textContent = said;
     }
-  }
-
-  /** Has a screen reader say `text` once it has said what it is saying: a toast's words, or what nobody is shown. */
-  announces(text: string): void {
-    element("toast-status").textContent = text;
   }
 
   quiet(): void {
@@ -161,7 +157,7 @@ export class ToastBox implements Draws {
     element("toast-name").style.color = colour;
     element("toast-dot").textContent = name && "•";
     element("toast-rest").textContent = rest;
-    element("toast-detail").textContent = toast.detail;
+    element("toast-detail").textContent = detailed(toast);
   }
 
   /** The page is pressed at `at`, or no more. What began beside the toast, such as a drag over the session, goes on under it. */

@@ -32,9 +32,14 @@ export type Place = "session" | "sidebar" | "panel" | "rest";
 /** The parts of the page around the session. */
 export type Part = "sidebar" | "header" | "wayBack" | "strip" | "keyRow";
 
+/** The greatest width of the expanded sidebar on a page `room` wide. */
+export function widest(room: number): number {
+  return Math.max(SIDEBAR_LEAST, room - SESSION_LEAST);
+}
+
 /** The width of a sidebar that is to be `width` wide, on a page `room` wide. */
 function fitted(width: number, room: number): number {
-  return Math.max(SIDEBAR_LEAST, Math.min(Math.round(width), room - SESSION_LEAST));
+  return Math.max(SIDEBAR_LEAST, Math.min(Math.round(width), widest(room)));
 }
 
 export class Layout {

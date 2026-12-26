@@ -65,6 +65,14 @@ export function tint({ kind, state }: Toast): string {
   return kind === "link" ? ink(state) : "";
 }
 
+/** What happened to the session of a toast whose own words are only what the session is called. */
+const HAPPENED: Partial<Record<Kind, string>> = { attention: "Needs attention", failed: "Failed", succeeded: "Succeeded" };
+
+/** The second line of `toast`, if it has one: what the web monitor says there, or else what happened, which the colour of the toast tells too. */
+export function detailed({ kind, detail }: Pick<Toast, "kind" | "detail">): string {
+  return detail ?? HAPPENED[kind] ?? "";
+}
+
 /** What stands between a session's name and its title in a toast. */
 export const DOT = " • ";
 

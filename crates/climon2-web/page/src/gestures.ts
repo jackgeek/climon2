@@ -8,7 +8,8 @@ export class Gestures {
   /** Whether the page may be zoomed. */
   private zooms = true;
 
-  constructor(signal: AbortSignal) {
+  /** They are the web view's until `signal`. What comes in its place, such as the pairing page, may be zoomed always. */
+  constructor(private readonly signal: AbortSignal) {
     const refuses = (event: Event) => {
       if (!this.zooms && event.cancelable) {
         event.preventDefault();
@@ -29,8 +30,9 @@ export class Gestures {
     );
   }
 
-  /** The page may be zoomed from now on, or not. */
-  allows(zooms: boolean): void {
+  /** The page may be zoomed from now on, if that is `asked`, or not. */
+  allows(asked: boolean): void {
+    const zooms = asked || this.signal.aborted;
     this.zooms = zooms;
     const { classList } = document.documentElement;
     if (classList.contains("no-zoom") !== zooms) {

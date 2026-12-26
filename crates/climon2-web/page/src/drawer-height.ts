@@ -6,9 +6,14 @@ import type { Choices } from "./choices";
 /** The least height of the drawer, in CSS pixels, as all here are: room for its heading, the name and the colour, and beside them three lines of the note and what is said under it. */
 export const LEAST = 180;
 
+/** The greatest height of the drawer in a column `room` high. */
+export function most(room: number): number {
+  return Math.max(LEAST, Math.floor(room / 2));
+}
+
 /** The height of a drawer that is to be `height` high, in a column `room` high: at most half of it, but always the least. */
 function fitted(height: number, room: number): number {
-  return Math.max(LEAST, Math.min(Math.round(height), Math.floor(room / 2)));
+  return Math.max(LEAST, Math.min(Math.round(height), most(room)));
 }
 
 export class DrawerHeight {

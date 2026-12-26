@@ -112,11 +112,11 @@ export class RowEditor {
       return made;
     }
     const cell = document.createElement("button");
-    const { shows, called } = face(name);
+    const { shows, called, label } = face(name);
     cell.type = "button";
     cell.dataset.key = name;
     cell.title = called;
-    cell.setAttribute("aria-label", called);
+    cell.setAttribute("aria-label", label);
     cell.classList.toggle("button", typeof shows !== "string");
     cell.append(shows);
     // The browser counts no click where a keyboard pressed it.

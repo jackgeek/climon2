@@ -13,8 +13,8 @@ import { Annotating, NOBODY } from "./annotating";
 import { type Annotation, Entry, TYPED, type Typed } from "./annotation-text";
 import { ColourPicker } from "./colour-picker";
 import { edge } from "./colours";
-import type { DrawerHeight } from "./drawer-height";
-import { type Dragged, hearsEdge } from "./edge";
+import { type DrawerHeight, LEAST, most } from "./drawer-height";
+import { type Dragged, hearsEdge, measures } from "./edge";
 import { STEP } from "./layout";
 import type { Result, Row } from "./messages";
 import { NoteHeight } from "./note-height";
@@ -155,7 +155,10 @@ export class AnnotationsDrawer {
     annotating.told(rows, selected, lost, wide);
     this.wide = wide;
     host.hidden = annotating.session === undefined;
-    host.style.height = wide ? `${this.height.in(column())}px` : "";
+    const room = column();
+    const height = this.height.in(room);
+    host.style.height = wide ? `${height}px` : "";
+    measures(element("annotations-edge"), LEAST, height, most(room));
     for (const [name, value] of Object.entries({ role: "dialog", "aria-modal": "true" })) {
       if (wide) {
         host.removeAttribute(name);

@@ -496,8 +496,8 @@ export class View {
     drawFrame(layout, this.told.rows !== undefined);
     this.keyRow.draw(shown.keyRow, this.choices.now.key_row, this.told.bindings?.prefix ?? "", this.told.lost);
     this.fonts();
-    this.page.exposes(this.choices.now, this.told);
     this.looks();
+    this.page.exposes(this.choices.now, this.told, this.router.waits);
     const deleting = panels.has("delete");
     if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
       // Its session is gone, or is being deleted from elsewhere.

@@ -220,3 +220,13 @@
 #view.phone.stale:has(#lost-more:not([hidden])) #banner {
   margin-top: 134px;
 }
+
+/* A sheet is under the bar, however low the page is, so that no button of the
+   sheet is under one of the bar's. */
+#view.phone.stale > [role="dialog"] {
+  max-height: calc(100% - 56px);
+}
+
+#view.phone.stale:has(#lost-more:not([hidden])) > [role="dialog"] {
+  max-height: calc(100% - 134px);
+}

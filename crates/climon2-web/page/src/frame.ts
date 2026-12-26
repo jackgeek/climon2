@@ -1,7 +1,8 @@
 // Draws which parts of the page show around the session, and the sidebar's
 // width and what it is: expanded, or collapsed to its circles. What shows is
 // decided in layout.ts, and what each part holds is its own file's.
-import type { Layout } from "./layout";
+import { measures } from "./edge";
+import { type Layout, SIDEBAR_LEAST, widest } from "./layout";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -15,7 +16,7 @@ export function draw(layout: Layout, listed: boolean): void {
     element("sidebar").classList.toggle("collapsed", collapsed);
     const width = layout.width(innerWidth);
     element("sidebar").style.width = collapsed ? "53px" : `${width}px`;
-    element("edge").setAttribute("aria-valuenow", `${width}`);
+    measures(element("edge"), SIDEBAR_LEAST, width, widest(innerWidth));
     const swap = collapsed ? "Expand sessions" : "Collapse sessions";
     element("collapse").title = swap;
     element("collapse").setAttribute("aria-label", swap);

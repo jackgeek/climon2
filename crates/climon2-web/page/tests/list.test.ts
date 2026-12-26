@@ -228,10 +228,16 @@ test("#2211: a row says what is wrong with its session, for as long as something
   expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
   shows([named], null, wrong("Connection lost"));
   expect([cell().attributes.class, cell().textContent]).toEqual(["error", "Connection lost"]);
-  expect(host.buttons()[0].attributes["aria-label"]).toBe("api • vim\nIdle\nlaptop\nConnection lost");
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("api\nIdle\nConnection lost\nlaptop\nvim");
   shows([named], null, wrong(null));
   expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
   expect(host.buttons()[0].attributes.title).toBe("api • vim\nIdle\nlaptop");
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("api\nIdle\nvim\nlaptop");
+  // Each text is said, also where two are the same.
+  shows([row("1", { title: "Idle" })], null, wrong(null));
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("Idle\nIdle");
+  shows([row("1", { title: "Idle" })], null, wrong("Connection lost"));
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("Idle\nIdle\nConnection lost");
 });
 
 test("a row is a circle too: its colour, its letter, and what it stands for in full", () => {
@@ -244,7 +250,8 @@ test("a row is a circle too: its colour, its letter, and what it stands for in f
     "data-session": "b/1",
     "data-letter": "N",
     title: "api • vim\nNeeds attention",
-    "aria-label": "api • vim\nNeeds attention",
+    // What this row shows, in its order: who speaks to the computer says what they see.
+    "aria-label": "vim\nNeeds attention",
     "aria-current": "false",
   });
   expect(button.styled).toEqual({ "--circle": "#5c6370", "--letter": "white", "--edge": "#969dab" });
@@ -256,10 +263,7 @@ test("a row is a circle too: its colour, its letter, and what it stands for in f
   shows([row("b/1", { machine: "laptop" })]);
   expect(button.styled).toMatchObject({ "--circle": "#5c6370", "--edge": "" });
   // The machine is a line of its own, which no text of a session can make.
-  expect(button.attributes).toMatchObject({
-    title: "bash\nIdle\nlaptop",
-    "aria-label": "bash\nIdle\nlaptop",
-  });
+  expect(button.attributes).toMatchObject({ title: "bash\nIdle\nlaptop" });
 });
 
 test("a row can be of several lines, and each text says what it is", () => {
