@@ -302,6 +302,9 @@ fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_return
     settled(&mut second, &mut others);
     settled(&mut gone, &mut theirs);
     fills_the_queue(&package, &mut first, &sessions);
+    // Its bell names it as long as nothing has taken its place.
+    settled(&mut first, &mut ids);
+    settled(&mut second, &mut others);
     let mut now = 1_000;
     web.move_clock(&clock, now);
 
