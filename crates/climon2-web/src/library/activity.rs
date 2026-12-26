@@ -75,42 +75,59 @@ fn stand<H: Copy + Eq>(all: &[Stood<H>], holder: H) -> Stand {
     found.map(|(.., stand)| stand.clone()).unwrap_or_default()
 }
 
+/// Each control that a holder of `before` has no longer in `now`: whose
+/// web view it was, and the session.
+fn lost<H: Copy + Eq>(before: &[Stood<H>], now: &[Stood<H>]) -> Vec<(Who, Option<String>)> {
+    let lost = before.iter().filter(|(holder, _, stood)| {
+        let controlled = stood.controlled();
+        controlled.is_some() && controlled != stand(now, *holder).controlled()
+    });
+    lost.map(|(_, by, stood)| (by.clone(), stood.session.clone()))
+        .collect()
+}
+
+/// What the holder that `stands` so in `now`, and stood as `stood` before,
+/// shows and controls anew. A control that is among `lost` was taken from
+/// the web view that lost it, which is then lost no longer.
+fn gained(
+    (by, stands): (&Who, &Stand),
+    stood: &Stand,
+    lost: &mut Vec<(Who, Option<String>)>,
+) -> Vec<Activity> {
+    let did = |what| Activity {
+        by: by.clone(),
+        session: stands.session.clone(),
+        what,
+    };
+    let mut gained = Vec::new();
+    if stands.shows && stands.shown() != stood.shown() {
+        gained.push(did(What::Shown));
+    }
+    if stands.controls && stands.controlled() != stood.controlled() {
+        let from = lost
+            .iter()
+            .position(|(_, session)| *session == stands.session);
+        let from = from.map(|at| lost.remove(at).0);
+        gained.push(did(from.map_or(What::Gained, What::Taken)));
+    }
+    gained
+}
+
 /// What the holders did between `before` and `now`: each control that was
 /// lost and not taken by another, then what each holder shows and
 /// controls anew, in the order of `now`.
 fn changes<H: Copy + Eq>(before: &[Stood<H>], now: &[Stood<H>]) -> Vec<Activity> {
-    let mut lost = Vec::new();
-    for (holder, by, stood) in before {
-        let controlled = stood.controlled();
-        if controlled.is_some() && controlled != stand(now, *holder).controlled() {
-            lost.push((by, stood.session.clone()));
-        }
-    }
-    let mut gained = Vec::new();
+    let mut lost = lost(before, now);
+    let mut anew = Vec::new();
     for (holder, by, stands) in now {
-        let stood = stand(before, *holder);
-        let did = |what| Activity {
-            by: by.clone(),
-            session: stands.session.clone(),
-            what,
-        };
-        if stands.shows && stands.shown() != stood.shown() {
-            gained.push(did(What::Shown));
-        }
-        if stands.controls && stands.controlled() != stood.controlled() {
-            let from = lost
-                .iter()
-                .position(|(_, session)| *session == stands.session);
-            let from = from.map(|at| lost.remove(at).0.clone());
-            gained.push(did(from.map_or(What::Gained, What::Taken)));
-        }
+        anew.extend(gained((by, stands), &stand(before, *holder), &mut lost));
     }
     let lost = lost.into_iter().map(|(by, session)| Activity {
-        by: by.clone(),
+        by,
         session,
         what: What::Lost,
     });
-    lost.chain(gained).collect()
+    lost.chain(anew).collect()
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -119,20 +136,23 @@ impl<H: Copy + Eq> Viewers<H> {
     /// has not named yet stands as it did until it is named, so what it
     /// did is recorded then.
     pub(super) fn notes(&mut self, exchange: &Exchange) {
-        let mut now = Vec::new();
-        for (view, viewer) in &self.views {
-            let holder = viewer.holder;
-            let before = self.stood.iter().find(|(of, ..)| *of == holder);
-            match (exchange.by(*view), before) {
-                (Some(by), _) => now.push((holder, by, viewer.stands.clone())),
-                (None, Some(before)) => now.push(before.clone()),
-                (None, None) => {}
-            }
-        }
+        let now = self.stands(exchange);
         let before = std::mem::replace(&mut self.stood, now);
         for activity in changes(&before, &self.stood) {
             exchange.acted(activity);
         }
+    }
+
+    /// How each holder stands now, and whose web view it is.
+    fn stands(&self, exchange: &Exchange) -> Vec<Stood<H>> {
+        let stands = |(view, viewer): (&Viewing, &super::viewers::Viewer<H>)| {
+            let holder = viewer.holder;
+            let named = exchange.by(*view);
+            let named = named.map(|by| (holder, by, viewer.stands.clone()));
+            let before = self.stood.iter().find(|(of, ..)| *of == holder);
+            named.or_else(|| before.cloned())
+        };
+        self.views.iter().filter_map(stands).collect()
     }
 
     /// The user of the web view `view` confirmed `delete`, which the

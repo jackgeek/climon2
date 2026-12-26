@@ -34,12 +34,16 @@ pub(crate) enum Reason {
 impl Reason {
     /// The reason, as a record says it.
     pub(crate) fn word(self) -> &'static str {
+        self.code().map_or_else(|| self.unclosed(), closed)
+    }
+
+    /// Why a connection that the web monitor did not close is over.
+    fn unclosed(self) -> &'static str {
         match self {
-            Self::Closed(code) => closed(code),
             Self::Replaced => "page reconnected",
             Self::NoHello => "no hello",
             Self::Silent => "silent",
-            Self::Left => "left",
+            _ => "left",
         }
     }
 
@@ -56,17 +60,20 @@ impl Reason {
 /// What the close code `code` of the web view protocol says, as a record
 /// says it.
 fn closed(code: u16) -> &'static str {
-    match code {
-        close::RESTARTING => "restarting",
-        close::STOPPED => "stopped",
-        close::NOT_PAIRED => "not paired",
-        close::WITHDRAWN => "address withdrawn",
-        close::DISPLACED => "displaced",
-        close::NO_ROOM => "no room",
-        close::VIOLATION => "protocol violation",
-        _ => "closed",
-    }
+    let said = CLOSED.iter().find(|(of, _)| *of == code);
+    said.map_or("closed", |(_, said)| *said)
 }
+
+/// What each close code that has words of its own says.
+const CLOSED: [(u16, &str); 7] = [
+    (close::RESTARTING, "restarting"),
+    (close::STOPPED, "stopped"),
+    (close::NOT_PAIRED, "not paired"),
+    (close::WITHDRAWN, "address withdrawn"),
+    (close::DISPLACED, "displaced"),
+    (close::NO_ROOM, "no room"),
+    (close::VIOLATION, "protocol violation"),
+];
 
 /// The messages that went one way, and the bytes they held.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

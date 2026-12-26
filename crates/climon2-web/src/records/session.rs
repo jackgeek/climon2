@@ -21,6 +21,22 @@ fn word(code: crate::asked::Code) -> String {
     word.as_str().unwrap_or_default().to_owned()
 }
 
+/// What a Delete that a user confirmed is called: a Kill when it ends the
+/// session's program.
+fn asked(kill: bool) -> &'static str {
+    if kill { "kill" } else { "delete" }
+}
+
+/// What is recorded of `what`, which is how a web view stands towards a
+/// session from now on.
+fn stood(what: &What) -> &'static str {
+    match what {
+        What::Shown => "session shown",
+        What::Gained => "control gained",
+        _ => "control lost",
+    }
+}
+
 impl Records {
     /// The web view of a paired browser did `activity`, which the
     /// library's thread said by `now`.
@@ -29,20 +45,20 @@ impl Records {
         let (browser, id) = (&by.name, &by.id);
         let session = session.as_deref();
         match what {
-            What::Shown => tracing::info!(%browser, %id, session, "session shown"),
-            What::Gained => tracing::info!(%browser, %id, session, "control gained"),
-            What::Lost => tracing::info!(%browser, %id, session, "control lost"),
             What::Taken(from) => {
                 let (from, from_id) = (&from.name, &from.id);
                 tracing::info!(%browser, %id, session, %from, %from_id, "session taken");
             }
             What::Asked { kill, refused } => {
-                let asked = if *kill { "kill" } else { "delete" };
-                let refused = refused.map(word);
+                let (asked, refused) = (asked(*kill), refused.map(word));
                 tracing::info!(%browser, %id, session, refused, "{asked} requested");
             }
             What::Pulled(bytes) => {
                 tracing::info!(%browser, %id, session, bytes, "clipboard copy pulled");
+            }
+            stands => {
+                let said = stood(stands);
+                tracing::info!(%browser, %id, session, "{said}");
             }
         }
         self.tell_trouble(now);
