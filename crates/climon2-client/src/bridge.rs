@@ -342,7 +342,9 @@ pub fn run(
         told: opened.size,
         output: Pending::default(),
         role: Role::Restoring(None),
-        admitted: false,
+        // Whatever it begins as: the first grant sets it, and nothing reads
+        // it before one.
+        admitted: bool::default(),
         restored: None,
         acknowledging: None,
         known: None,
