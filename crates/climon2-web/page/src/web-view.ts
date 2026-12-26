@@ -29,6 +29,7 @@
 // the web monitor told, is made in `made` and discarded in `discards`, or
 // it is the view's (view.ts) and discarded by its `close`. Then both ways
 // reach it. What a connection holds is its `Link`, which goes with it.
+import type { Told } from "./around";
 import { Acts, hears as hearsActs } from "./acted";
 import { Annotating } from "./annotating";
 import type { Bar } from "./bar";
@@ -74,7 +75,7 @@ import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
 import { Toasts } from "./toasts";
 import { Snapshots } from "./snapshot";
-import { type Told, View } from "./view";
+import { View } from "./view";
 import { POINTER } from "./typed";
 import type { Held, Resumed } from "./versions";
 import { presence } from "./viewing";

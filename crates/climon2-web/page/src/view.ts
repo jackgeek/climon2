@@ -3,15 +3,16 @@
 // (sheet.ts), the sessions list in one of them (large-list.ts) and the strip
 // of the phone layout (strip.ts) draw themselves. What each does to the
 // layout is decided in layout.ts, and what the header says in header.ts.
-import type { Annotating } from "./annotating";
 import type { Annotation } from "./annotation-text";
 import { AnnotationsDrawer } from "./annotations-drawer";
+import { hearsAreas } from "./area-buttons";
+import type { Page, Told } from "./around";
 import { Awake } from "./awake";
 import { beside } from "./browsing";
 import type { Choices } from "./choices";
 import { type Aim, type Command, commands, hint, spelled, unable } from "./commands";
-import { ComposePanel, type Around as Composing } from "./compose-panel";
-import { CopyPanel, type Around as Copying } from "./copy-panel";
+import { ComposePanel } from "./compose-panel";
+import { CopyPanel } from "./copy-panel";
 import { DeletePanel } from "./delete-panel";
 import { DrawerHeight } from "./drawer-height";
 import { type Entry, HEADER } from "./fit";
@@ -31,12 +32,10 @@ import { LargeList } from "./large-list";
 import { LinksDialog } from "./links-dialog";
 import { draw as drawSlot } from "./links-slot";
 import { draw } from "./list";
-import type { Marked } from "./marked";
 import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
 import { PalettePanel } from "./palette-panel";
 import { cleared, type Panel } from "./panels";
 import { isMac } from "./pointer";
-import type { Change } from "./rebinding";
 import { slot, trouble } from "./relays";
 import { type Does, type Place as Keyboard, Router } from "./router";
 import type { Scope } from "./routing";
@@ -60,83 +59,8 @@ import { LARGE, widely, zooms } from "./zoom";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
-/** What the view asks of the rest of the page. */
-export type Page = Composing & Copying & {
-  /** The IDs of the commands that the user ran from the palette, the latest first. */
-  recent: string[];
-  /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
-  thrown(): boolean;
-  /** The user chose `session`. Whether the web monitor is asked for it. */
-  choose(session: string): boolean;
-  /** The user runs Copy session clipboard on `session`: the browser's write of its copy begins before this returns. */
-  copies(session: string | null): void;
-  /** Whether the browser has a function that writes the device's clipboard. */
-  writes(): boolean;
-  /** What is selected in the session's terminal. */
-  marked(): Pick<Marked, "any" | "text" | "clear">;
-  /** The user runs Copy selection: the browser's write of `text` begins before this returns. Whether it ended well. */
-  gives(text: string): Promise<boolean>;
-  /** The user asked for the attention jump: the request's number. */
-  jump(): number;
-  /** The user asked for control of `session` on its take control screen: the request's number. */
-  take(session: string): number;
-  /** The user came back to `session` from browsing the sessions. */
-  acknowledge(session: string): void;
-  /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
-  remove(session: string, offer: string): number;
-  /** What of a session's annotations the user edits. It outlives this view. */
-  annotating: Annotating;
-  /** The user changes the keys of the commands: the request's number. */
-  rebinds(this: void, change: Change): number;
-  /** The user asks for a pairing with a relay or a change to one, as a request of `type` with `fields`: its number. */
-  links(this: void, type: string, fields: Record<string, string | null>): number;
-  /** The user closed the dialog of a pairing of another browser, which cancels the pairing. */
-  unpair(): void;
-  /** Tells the user `text`, over the session. */
-  says(this: void, text: string): void;
-  /** Tells the user none of `texts` any more. */
-  unsays(this: void, texts: string[]): void;
-  /** Has a screen reader say `text`, which is not shown. */
-  announces(text: string): void;
-  /** Sends the session `keys`, as if they were typed. */
-  types(keys: string): void;
-  /** Has the document and then the session's terminal hear `press`, which the page made. Whether nothing took it. */
-  presses(press: KeyboardEvent): boolean;
-  /** Has the session's terminal hear a copy of `press`, which a keyboard made elsewhere on the page. Whether nothing took it. */
-  passes(press: KeyboardEvent): boolean;
-  /** Gives the session the keyboard. */
-  focus(): void;
-  /** What covers the session, or where the keyboard is, may have changed. */
-  presents(): void;
-  /** The session's text is `pixels` large now. */
-  sizes(pixels: number): void;
-  /** What a screen reader is given of the session may have changed. */
-  exposes(now: Choices["now"], told: Told): void;
-  /** The user holds an edge that changes the session's room, or let go of it. */
-  holds(held: boolean): void;
-};
-
 /** A device that is used by a finger first, and has no keyboard of its own (resolution #916). */
 const TOUCH = "(pointer: coarse) and (hover: none)";
-
-/** What the web monitor told that the view shows. */
-export type Told = Known & {
-  /** Whether the user is scrolled back in the session's history. */
-  back: boolean;
-  /** Whether the connection is lost: then this is the last that was told, and nothing is asked. */
-  lost: boolean;
-  /** Whether a pairing of another browser that this browser started is under way: its dialog is open then. */
-  pairing: boolean;
-  /** How many connected sessions need attention. */
-  attention: number;
-  /** The relays that the monitor remembers, and whether changes to them are not followed. */
-  relays: Relay[];
-  unfollowed: boolean;
-  /** The keys of the commands. */
-  bindings: Bindings | undefined;
-  /** Why each command that cannot run now for the selected session cannot, by its ID. */
-  unavailable: ReadonlyMap<string, string>;
-};
 
 export class View {
   private readonly heard = new AbortController();
@@ -867,37 +791,16 @@ export class View {
       },
       { capture: true, signal },
     );
-    // A button pressed by the keyboard has it, and may be gone afterwards.
-    // The browser counts no click then.
-    const pressed = (id: string, run: () => Place | undefined) =>
-      element(id).addEventListener(
-        "click",
-        ({ detail }) => {
-          const place = run();
-          this.moved(detail === 0 ? place : undefined);
-        },
-        { signal },
-      );
-    pressed("collapse", () => {
-      layout.collapse();
-      return undefined;
-    });
-    pressed("show-sessions", () => layout.sessions(false, this.spot));
-    // The keyboard that pressed it is the session's once it is shown.
-    pressed("take-control-button", () => {
-      this.take.press(this.told.selection);
-      return "session";
-    });
-    pressed("show-drawers", () => layout.drawers());
-    const raises = () => {
-      // The session may have the keyboard focus while the on-screen
-      // keyboard is put away. Only a new focus brings it up then.
-      (document.activeElement as HTMLElement | null)?.blur();
-      this.moved("session");
-    };
-    for (const button of ["strip-keyboard", "touch-keyboard"]) {
-      element(button).addEventListener("click", raises, { signal });
-    }
+    hearsAreas(
+      {
+        collapses: () => layout.collapse(),
+        sessions: () => layout.sessions(false, this.spot),
+        drawers: () => layout.drawers(),
+        takes: () => this.take.press(this.told.selection),
+        moved: (place) => this.moved(place),
+      },
+      signal,
+    );
     hearsWays(
       {
         opens: (panel) => this.opens(panel),

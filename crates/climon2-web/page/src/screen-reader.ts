@@ -7,9 +7,9 @@
 // Nothing of xterm.js's own but its field is there for a screen reader: it
 // hides the rows that it draws, and its own screen reader mode stays off.
 import type { Terminal } from "@xterm/xterm";
+import type { Told } from "./around";
 import type { Choices } from "./choices";
 import { ReaderRows, listed, ways } from "./reader-rows";
-import type { Told } from "./view";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 

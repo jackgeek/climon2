@@ -4,6 +4,7 @@
 # TypeScript file under src/ is the page's logic, held to the same rules as
 # Rust. One file a line, by its path here.
 src/annotations-drawer.ts
+src/area-buttons.ts
 src/browsers-panel.ts
 src/colour-picker.ts
 src/compose-panel.ts

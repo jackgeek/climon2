@@ -1,0 +1,57 @@
+// The buttons that show or hide an area around the session, or have the session
+// take the keyboard: those of the sidebar's edge, the one that shows the
+// drawers, the take control screen's, and those that bring up a touch device's
+// keyboard. What each does to the layout is layout.ts's, and where the
+// keyboard goes then is the view's (view.ts).
+import type { Place } from "./layout";
+
+const element = (id: string) => document.getElementById(id) as HTMLElement;
+
+/** What the buttons ask of the view. */
+export type Areas = {
+  /** Collapses the sidebar, or expands it. */
+  collapses(): void;
+  /** Shows the sessions. Where the keyboard goes. */
+  sessions(): Place | undefined;
+  /** Shows or hides the drawers. Where the keyboard goes. */
+  drawers(): Place | undefined;
+  /** Asks for control of the session whose take control screen is shown. */
+  takes(): void;
+  /** The page changed, and the keyboard goes to `place` if one is given. */
+  moved(place?: Place): void;
+};
+
+/** Has every such button heard, until `signal`. */
+export function hearsAreas(areas: Areas, signal: AbortSignal): void {
+  // A button pressed by the keyboard has it, and may be gone afterwards.
+  // The browser counts no click then.
+  const pressed = (id: string, run: () => Place | undefined) =>
+    element(id).addEventListener(
+      "click",
+      ({ detail }) => {
+        const place = run();
+        areas.moved(detail === 0 ? place : undefined);
+      },
+      { signal },
+    );
+  pressed("collapse", () => {
+    areas.collapses();
+    return undefined;
+  });
+  pressed("show-sessions", () => areas.sessions());
+  // The keyboard that pressed it is the session's once it is shown.
+  pressed("take-control-button", () => {
+    areas.takes();
+    return "session";
+  });
+  pressed("show-drawers", () => areas.drawers());
+  const raises = () => {
+    // The session may have the keyboard focus while the on-screen
+    // keyboard is put away. Only a new focus brings it up then.
+    (document.activeElement as HTMLElement | null)?.blur();
+    areas.moved("session");
+  };
+  for (const button of ["strip-keyboard", "touch-keyboard"]) {
+    element(button).addEventListener("click", raises, { signal });
+  }
+}

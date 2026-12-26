@@ -173,6 +173,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/annotations-drawer.ts",
             "src/annotations-sheet.css",
             "src/annotations.css",
+            "src/area-buttons.ts",
             "src/areas.ts",
             "src/attempts.ts",
             "src/awake.ts",
