@@ -482,11 +482,15 @@ fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_an_older_windows_te
 /// monitor started by `command` each arrive once, whole, with no Escape
 /// (27) of their own, and an Escape with nothing behind it then arrives
 /// with no key after it. A cursor key has no character: its code is 0.
-fn inp_02_no_escape_of_a_cursor_key_arrives_alone(model: HostModel, command: &str, count: usize) {
+///
+/// Windows Terminal before 1.25 is the one host model without the kitty
+/// keyboard protocol, whose Escape key is a sequence of its own.
+fn inp_02_no_escape_of_a_cursor_key_arrives_alone(command: &str, count: usize) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
     kept(&package, &home, &pwsh, "Alpha");
+    let model = HostModel::OlderWindowsTerminal;
     let mut terminal = outer(&package, &home, &pwsh, model, command);
     select(&mut terminal, &home, "Alpha");
     takes_keys(&mut terminal, &home);
@@ -506,15 +510,7 @@ const READS_OF_ONE: &str = "$env:CLIMON2_MONITOR_HOST_READ = 1; c2 m";
 #[test]
 fn inp_02_a_read_cut_after_a_keys_escape_sends_none_under_an_older_windows_terminal() {
     if !rerun_outside() {
-        let model = HostModel::OlderWindowsTerminal;
-        inp_02_no_escape_of_a_cursor_key_arrives_alone(model, READS_OF_ONE, 1);
-    }
-}
-
-#[test]
-fn inp_02_a_read_cut_after_a_keys_escape_sends_none_under_vs_code() {
-    if !rerun_outside() {
-        inp_02_no_escape_of_a_cursor_key_arrives_alone(HostModel::VsCode, READS_OF_ONE, 1);
+        inp_02_no_escape_of_a_cursor_key_arrives_alone(READS_OF_ONE, 1);
     }
 }
 
@@ -523,8 +519,7 @@ fn inp_02_a_read_cut_after_a_keys_escape_sends_none_under_vs_code() {
 #[test]
 fn inp_02_a_burst_of_cursor_keys_sends_no_escape_under_an_older_windows_terminal() {
     if !rerun_outside() {
-        let model = HostModel::OlderWindowsTerminal;
-        inp_02_no_escape_of_a_cursor_key_arrives_alone(model, "c2 m", 100);
+        inp_02_no_escape_of_a_cursor_key_arrives_alone("c2 m", 100);
     }
 }
 
