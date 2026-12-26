@@ -7,10 +7,12 @@
 // machine: it is only ever set as the text of an element, never as markup.
 //
 // A row that is drawn already is changed in place, so that a click or the
-// keyboard focus on it outlives the news about it.
+// keyboard focus on it outlives the news about it. While something in a list
+// is pressed its rows keep their places, for the same reason (pressed.ts).
 import { heir } from "./browsing";
 import { circle, edge, pill } from "./colours";
 import type { Row } from "./messages";
+import { pressedIn } from "./pressed";
 import { type Cell, full } from "./rows";
 import { labelled, plain } from "./supplied";
 
@@ -177,7 +179,13 @@ export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
   const left = held(host, before, choice.deleted);
   const drawn = new Map(rows.map((row) => [row.session, shown(host, before.get(row.session), row, choice)]));
   lists.set(host, drawn);
-  placed(host, [...drawn.values()].map(({ item }) => item), choice.refuge);
+  const places = () => placed(host, [...drawn.values()].map(({ item }) => item), choice.refuge);
+  pressedIn(host).moves(places);
+  if (rows.length === 0) {
+    // Nothing of a session stays where none is listed, pressed or not. The end
+    // of a press then brings back none of the rows that waited.
+    places();
+  }
   if (left !== undefined) {
     enter(host, heir([...before.keys()], [...drawn.keys()], left));
   }

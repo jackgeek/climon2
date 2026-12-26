@@ -289,7 +289,7 @@ test("WREV-05 while the connection is lost the list is the last that was told, a
   // Enter in the name asks for nothing either.
   await theirs.getByRole("textbox", { name: "New name" }).fill("Other");
   await theirs.getByRole("textbox", { name: "New name" }).press("Enter");
-  await expect(page.locator("#browsers")).toHaveCSS("opacity", "0.6");
+  await expect(page.locator("#browsers")).toHaveCSS("filter", "grayscale(1)");
   // The other browser leaves meanwhile. The list here is the last that was told.
   await other.goto("about:blank");
   await passes(clocks, 8_000);
@@ -301,7 +301,7 @@ test("WREV-05 while the connection is lost the list is the last that was told, a
   await context.setOffline(false);
   await expect(page.locator("#lost")).toBeHidden();
   await expect(page.locator("#browsers-summary")).toHaveText("2 paired browsers, 1 connected");
-  await expect(page.locator("#browsers")).toHaveCSS("opacity", "1");
+  await expect(page.locator("#browsers")).toHaveCSS("filter", "none");
   await expect(pairs).toBeEnabled();
   await expect(theirs.getByRole("button", { name: "Revoke" })).toBeEnabled();
   // The name that was being typed is still there, and is saved now.

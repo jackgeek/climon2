@@ -73,6 +73,7 @@ import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { Said } from "./said";
 import { type Fitted, type Opened, opened } from "./screen";
+import { MoreContrast } from "./more-contrast";
 import { ScreenReader } from "./screen-reader";
 import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
@@ -131,6 +132,7 @@ type Parts = {
   emulator: Emulator;
   marked: Marked;
   pane: HistoryPane;
+  contrast: MoreContrast;
   reader: ScreenReader;
   history: HistoryView;
   said: Said;
@@ -360,10 +362,8 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
       // An open palette says whether Copy selection can run.
       marked: new Marked(emulator.terminal, () => shown?.view.draw()),
       pane,
-      reader: new ScreenReader(emulator.terminal, (on) => {
-        shown?.choices.choose("screen_reader_mode", on);
-        shown?.view.draw();
-      }),
+      contrast: new MoreContrast(emulator.terminal, element("terminal")),
+      reader: new ScreenReader(emulator.terminal),
       history,
       said: new Said(element("said"), says),
       toasts,
@@ -392,7 +392,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { announced, settled, history, pane, reader, said, toasts, toast, bell, first, screen, browsers, passkeys, notifications, dialog } = parts;
+    const { announced, settled, history, pane, contrast, reader, said, toasts, toast, bell, first, screen, browsers, passkeys, notifications, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
@@ -408,6 +408,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     shown?.view.close();
     // After the view, whose last drawing has it on still.
     bell.close();
+    contrast.turns(false);
     reader.close();
     announced.clear();
   };
@@ -548,6 +549,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     },
     exposes(now: Choices["now"], told: Told, waits: boolean) {
       parts.following.follows(told, waits);
+      parts.contrast.turns(now.minimum_contrast);
       parts.reader.draw(now, told);
       parts.bell.turns(now.bell);
     },

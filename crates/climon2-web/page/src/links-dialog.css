@@ -104,7 +104,7 @@
 
 #links-more .acts button {
   padding: 6px 12px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
 }
 
 #links-forget,
@@ -146,11 +146,16 @@
   min-width: 0;
   height: 36px;
   padding: 0 8px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
   border-radius: 0.25rem;
   background: #14161b;
   color: inherit;
   font: inherit;
+}
+
+#links-form input::placeholder {
+  color: #9ba1ae;
+  opacity: 1;
 }
 
 #links-form input:focus-visible {

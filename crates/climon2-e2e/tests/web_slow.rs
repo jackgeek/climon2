@@ -114,6 +114,11 @@ fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
     report_state(&package, "Beta", "idle");
     slow.is_shown_toast("Beta");
     slow.answers_toast("toast_shown");
+    // Its answers are heard in their order, and what it is told of its toast
+    // is settled together with its bell: once the toast is gone, the bell was
+    // dropped, and not because it came later than the acknowledgements.
+    slow.answers_toast("toast_dismissed");
+    slow.is_shown_no_toast();
     slow.caught_up();
 
     // It answers pings for longer than a silence lasts, and stays. A

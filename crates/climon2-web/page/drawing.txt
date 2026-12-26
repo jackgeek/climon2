@@ -26,6 +26,7 @@ src/large-list.ts
 src/links-dialog.ts
 src/links-slot.ts
 src/main.ts
+src/more-contrast.ts
 src/note-height.ts
 src/notifications-panel.ts
 src/pair-dialog.ts
@@ -43,6 +44,7 @@ src/snapshot-mode.ts
 src/sound.ts
 src/stops.ts
 src/strip.ts
+src/switches.ts
 src/toast-box.ts
 src/upgraded.ts
 src/view.ts

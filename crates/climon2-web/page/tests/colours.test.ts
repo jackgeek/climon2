@@ -44,8 +44,8 @@ test("a session without a colour is bright black", () => {
   expect(circle("bright-black")).toEqual(circle(null));
 });
 
-/** The ground of a row, plain and selected, as the stylesheet has them. */
-const GROUNDS = ["#1c1f26", "#2a2f3a"];
+/** The ground of a row, plain, selected and highlighted, as the stylesheet has them. */
+const GROUNDS = ["#1c1f26", "#2a2f3a", "#194574"];
 
 test("the edge of a session's row is its colour, and can be seen", () => {
   expect(edge(null)).toBe("");
@@ -53,6 +53,10 @@ test("the edge of a session's row is its colour, and can be seen", () => {
     for (const ground of GROUNDS) {
       expect(contrast(parted(edge(colour)), parted(ground)), colour).toBeGreaterThanOrEqual(3);
     }
+  }
+  // The header and the strip write the session's label in it.
+  for (const colour of TOKENS) {
+    expect(contrast(parted(edge(colour)), parted(GROUNDS[0])), colour).toBeGreaterThanOrEqual(4.5);
   }
   // A session's black and bright black are drawn as one light enough to be seen.
   expect(edge("black")).toBe("#969dab");

@@ -128,8 +128,9 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    `target/page-tests/browser`. Open it at
    [trace.playwright.dev](https://trace.playwright.dev), which reads the file
    in your browser and uploads nothing. Beside it, `web-monitor.txt` has
-   what the test's web monitor had printed and
-   [the connections at its port](#a-request-that-gets-no-answer).
+   what the test's web monitor had printed,
+   [the connections at its port](#a-request-that-gets-no-answer) and
+   [how each page stood](#a-page-that-is-not-drawn).
 
 A test also fails when its browser crashes, though neither the page nor the
 test need be at fault. The failure then has a second error that says so, below
@@ -176,6 +177,32 @@ The file holds no secret and no session text. What the web monitor printed
 goes through the [blanket check](behaviour/web-monitor/acceptance.md#blanket-checks)
 first, and is left out when that finds anything. The connections are
 addresses, states, byte counts and program names.
+
+### A page that is not drawn
+
+When a page test ends at its limit because a click never found its button
+stable, or because a session never showed its text, `web-monitor.txt` shows
+what each page was waiting for:
+
+```text
+page 1
+  before it was asked for a frame: the document is visible, has the focus, and is complete; its clock stands at 2030-01-01T12:00:02.040Z, and waits for Timeout in 0 ms; the terminal is 1016 by 663 pixels, 1 of its 39 rows show something, and its renderer does not wait for a frame of the clock
+  a frame of the browser: came
+  in sight: the browser says that the terminal is in sight
+  a frame of its clock: came
+  after those: the document is visible, has the focus, and is complete; its clock stands at 2030-01-01T12:00:02.060Z, and waits for nothing; the terminal is 1016 by 663 pixels, 2 of its 39 rows show something, and its renderer does not wait for a frame of the clock
+  connection 1: open, asked for a session 1 times, selection live, whose show came, last show 1 with 222 bytes, drawn up to 209 bytes of show 1
+```
+
+| What the lines show | What it means |
+|---|---|
+| `a frame of the browser: no answer` | The browser gives the page no animation frames. A click waits for two of them. |
+| More rows show something after the frames than before | What came was not drawn until the record asked for a frame. |
+| `selection live, whose show did not come`, or fewer bytes than the session has | The web monitor had not sent the session. |
+| `drawn up to` fewer bytes than the last show has | The page had not come to all that was sent. |
+| Every byte is drawn, and few rows show something | The page took the text off the screen, or xterm.js did not put it there. |
+
+The record holds no text of a session, only how many rows show something.
 
 ### System libraries for WebKit
 

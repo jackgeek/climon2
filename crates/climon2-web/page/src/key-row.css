@@ -31,6 +31,10 @@
   color: #cfe4ff;
 }
 
+#view #key-row button:disabled {
+  color: #949ba9;
+}
+
 #view #key-row .key {
   width: auto;
   min-width: 44px;
@@ -60,6 +64,10 @@
   position: relative;
   background: #7aa2f7;
   color: #14161b;
+}
+
+#view #key-row .key.locked:focus-visible {
+  outline-color: #14161b;
 }
 
 #key-row .key.locked::after {

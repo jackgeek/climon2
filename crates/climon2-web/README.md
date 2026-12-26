@@ -2243,7 +2243,7 @@ What it promises:
   size underneath.
 - **A way back.** A sidebar that is closed leaves a button in the header,
   which expands it. Hidden
-  drawers leave a strip 14 pixels wide at the left edge, which covers no
+  drawers leave a strip 24 pixels wide at the left edge, which covers no
   cell of the session.
 - **The header folds once.** The links slot and the toolbar go to a second
   row together, at one width, and the headings beside the header grow with
@@ -2902,8 +2902,10 @@ What it promises:
   sheet.
 
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
-  a field that takes the keyboard zoom nothing, unless the preference
-  `phone_zoom` is on, and a change of it holds at once. A phone is a touch
+  a field that takes the keyboard zoom nothing, unless the user turned on
+  **Zoom on a phone** in the tab This browser of [Settings](#settings), the
+  preference `phone_zoom`. A change of it holds at once. No field has a text
+  so small that a phone zooms in on it by itself. A phone is a touch
   device with the phone layout, upright or on its side. A tablet and a device with a mouse zoom as
   they always do. A finger that goes to the side past the end of the page
   leads to no other page in the browser's history.
@@ -3068,7 +3070,7 @@ changes.
   a touch device before Settings. The key row has only those that the
   preference `key_row` names. `Tab` reaches both, and `Enter` or the space bar
   presses them. After a click or a tap the session keeps the keyboard.
-- **At 6 and at 40 pixels** the button that would go further is dimmed and
+- **At 6 and at 40 pixels** the button that would go further is paler and
   does nothing. It can still have the keyboard, so nobody who presses it is
   thrown off it.
 - **The session is resized once.** Another size of the text gives the session
@@ -3414,7 +3416,7 @@ What it does not promise:
   comes back to the session.
 
 `page/src/reader-rows.ts` says which rows are given, when, and what the field
-says. `page/src/screen-reader.ts` draws them, and the switch.
+says. `page/src/screen-reader.ts` draws them, and `switches.ts` the switch.
 
 ### What the page is for assistive technology
 
@@ -3462,15 +3464,58 @@ What it does not promise:
 
 - No screen reader has been tried with it. The tests read what the browser
   gives one.
-- Contrast, reduced motion, zoom to 200% and the size of controls are
-  [#1428](https://github.com/jackgeek/climon2/issues/1428)'s. What is out of
-  date under the bar of a lost connection is dimmed below the agreed contrast
-  until then.
 - A click on an item of the header opens what it stands for, and the item is
   no button: each has a button, a key or a command that does the same.
 
 `page/src/following.ts` decides what is said of the session and of a prefix,
 and `announced.ts` puts each text into the live region.
+
+### Contrast, motion, zoom and the size of controls
+
+These hold in every panel and state, in both layouts
+([#1428](https://github.com/jackgeek/climon2/issues/1428), as items 26 to 40
+of [#1141](https://github.com/jackgeek/climon2/issues/1141) decided).
+
+What it promises:
+
+- **The page's own text has a contrast of at least 4.5 to 1**, and the frame
+  of a control, a state and the ring of the keyboard focus at least 3 to 1.
+  That holds for a session's label in each of the sixteen colours, for a
+  button that can do nothing now, for what is stale under
+  [the bar of a lost connection](#a-lost-connection), and all through the
+  bar's flash.
+- **Minimum contrast**, a switch in the tab This browser of
+  [Settings](#settings), has a session's text at 4.5 to 1 too, whatever its
+  program chose and also where the program dims it. It is off at first, and is
+  the [preference](#preferences) `minimum_contrast`. A dim text can then look
+  as bright as one that is not.
+- **With less motion nothing slides, fades or blinks.** Where the browser says
+  that its user asked for that, the load screen is gone at once after its
+  second, the bar's flash is a still outline, and the cursor does not blink
+  though its program asks. Without it, the cursor blinks only when the
+  program asks.
+- **A window that is zoomed to 200% and one of 320 pixels lose nothing.** Each
+  control and text is in the window or in a part that scrolls to it, or ends
+  in an ellipsis.
+- **Every control is at least 24 by 24 pixels**, and each key of the key row
+  40 by 40. A modifier of the key row has a ring while it is armed, and is
+  filled and has a bar while it is locked. Its name says which:
+  `Ctrl, armed` or `Ctrl, locked`.
+
+What it does not promise:
+
+- The two edges that a mouse drags, of the sidebar and of the annotations, are
+  8 pixels wide, and 24 on a touch device. A wider one would lie over cells of
+  the session and over a scroll bar. The arrow keys move them too.
+- Without Minimum contrast a session's colours are its program's. Lines and
+  blocks that a program draws with characters keep their colours with it.
+- A user's own style sheet and a forced-colours mode are not tried.
+
+`page/src/lifting.ts` works out the colour of a dim text, and
+`more-contrast.ts` gives it to what xterm.js drew: xterm.js itself has a dim
+text reach half of the contrast that is asked for. The rest is in the
+stylesheets. `switches.ts` draws the switches of Settings that every paired
+browser shares.
 
 ### A session's clipboard copy
 
@@ -3570,7 +3615,7 @@ row. It opens at its first tab.
 
 | Tab | What it holds now | What comes |
 |---|---|---|
-| This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). The switch of [Screen reader mode](#screen-reader-mode), which holds in every browser. | |
+| This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). The switches of [Screen reader mode](#screen-reader-mode), of [Minimum contrast](#contrast-motion-zoom-and-the-size-of-controls) and of the [zoom on a phone](#the-phone-layout), which hold in every browser. | |
 | Notifications | The two switches of this browser and what a notification says, or one line where there are none ([Notifications in Settings](#notifications-in-settings)). | |
 | Key row | The keys of the row, those that are not in it, and what changes them ([The key row's editor](#the-key-rows-editor)). | |
 | Paired browsers | Pair a browser, and a card for each paired browser, which says how its notifications stand and turns them off ([Paired browsers in Settings](#paired-browsers-in-settings)). | |
@@ -3668,9 +3713,9 @@ What it promises:
 
 While [the connection is lost](#a-lost-connection):
 
-- The list is the last that was told, dimmed. Pair a browser, Save and
+- The list is the last that was told, hatched. Pair a browser, Save and
   Revoke are disabled.
-- An open dialog shows what it was last told, dimmed, with a line that says
+- An open dialog shows what it was last told, hatched, with a line that says
   that nothing can be approved or cancelled from this page now. Approve and
   Cancel are disabled. Closing it closes it on this page and cancels
   nothing: the lost-connection bar flashes. The pairing goes on at the web
@@ -3952,7 +3997,7 @@ What the user sees:
 | The bar | `Connection lost. Reconnecting...`, or the reason that the web monitor gave as it closed the socket: `The web monitor is restarting`, `The web monitor was stopped` or `This address is no longer served`. [What each close code does](#what-each-close-code-does) has the words after which the page rests. Then `last update` and the time of day at which the page was last sent anything, `Trying…` during an attempt, and the button **Retry now**. |
 | The session | It keeps its size and its place, and is read-only. The wheel, a finger and the scroll bar move through it, and so do the keys that move through [a history](#reading-a-session-that-ended-or-is-not-connected). A selection is copied as the browser copies. |
 | The sidebar | Hatched. |
-| The header, the strip, the rows of the large list and what the page said | Dimmed. The time is in the bar and nowhere else. |
+| The header, the strip, the rows of the large list, a toast and what the page said | Hatched, and without their colours: the strip's band is grey. No text of them is dimmed. The time is in the bar and nowhere else. |
 | The wide layout | A frame round the page. |
 | Take control | Disabled. |
 | [Deleting a session](#deleting-a-session) | `Del` opens no confirmation. One that is open stays, and only its Cancel and Close work. |
@@ -3989,10 +4034,11 @@ What it promises:
   that moment and nothing blinks.
 - **The session's size stays.** The bar covers the top of the page and moves
   nothing. No other size is reported.
-- **The bar takes no click but on its own buttons.** In a narrow window it
-  covers buttons of the header and the sidebar. They are used as before: the
-  bar's buttons are in a line below them, and over no button that opens or
-  closes a panel.
+- **The bar takes no click but on its own buttons**, and covers no button of
+  the header. In a wide window it is beside them, and in one of less than 1168
+  pixels in the wide layout under the header. What else it covers is used as
+  before: the bar's own buttons lie over no button that opens or closes a
+  panel.
 
 What it does not defend:
 
@@ -4013,8 +4059,8 @@ How a later part of the page joins:
   `Told.lost` is set, where the part draws it. A choice that is not a
   button, such as a row, asks `Page.choose`, which throws it away and
   flashes the bar.
-- **What it shows of the web monitor's state** is dimmed under
-  `#view.stale` in `lost.css`, as a [toast](#toasts) is.
+- **What it shows of the web monitor's state** is hatched and loses its
+  colours under `#view.stale` in `lost.css`, as a [toast](#toasts) does.
 - **A draft stays.** The composer's text and an unsaved annotation are not
   the connection's, and a loss does not empty them
   ([#1398](https://github.com/jackgeek/climon2/issues/1398),
@@ -5777,7 +5823,9 @@ The licences of the packages, the font and the icons are in
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
   sessions that move and go, and compares colours and heights with those
-  written by hand, at three widths of the sidebar. The search is typed the
+  written by hand, at three widths of the sidebar. A row is pressed in the
+  sidebar and in the large list, the rows are moved before it is let go, and
+  the click still chooses it (#2452). The search is typed the
   library's cases, and pasted text of several lines and of too many bytes. On
   real sessions one is searched for and switched to by the keyboard alone.
   The palette's half of WUI-06 is `palette.spec.ts`'s.
@@ -5867,6 +5915,18 @@ The licences of the packages, the font and the icons are in
   gone, and `announcements.spec.ts` WACC-05, by a recorder of every live
   region of the document. `page/tests/following.test.ts` and
   `page/tests/announced.test.ts` hold WACC-05 in the page's logic.
+- `crates/climon2-e2e/browser/tests/seeing.spec.ts` holds WACC-07 to WACC-10
+  at the Page layer, in Chromium. It goes over the same panels and states on
+  the same devices, in windows zoomed to 200% and of 320 pixels, and works out
+  the contrast of each text, frame, bar and ring from the styles that the
+  browser computed (`browser/contrast.ts`), and the size and the reach of each
+  control from where it is (`browser/room-for.ts`). The strip and its band,
+  which the rules engine cannot judge, are measured in all sixteen colours,
+  and the bar's flash on its way. Minimum contrast is held on some 300 pairs
+  of colours that a program draws dim. A zoom to 200% is a window of half as
+  many pixels: no real browser zoom and no real phone has a part in it.
+  `phone.spec.ts` holds more of WACC-09, and `page/tests/lifting.test.ts` and
+  `page/tests/colours.test.ts` hold WACC-07 in the page's logic.
 - `crates/climon2-e2e/browser/tests/links-dialog.spec.ts` holds the Page
   layer of WLINK-03, WLINK-04 and WLINK-06, in both layouts. The test feeds
   the page three relays and reads what the page sends. It reads from the
@@ -5878,18 +5938,22 @@ The licences of the packages, the font and the icons are in
   lost connection empties the PIN and takes no other, and a relay that is
   forgotten from elsewhere closes its form with the agreed words. A tap
   outside closes the list and the confirmation, and nothing over a form. A
-  tap on a link toast opens the dialog on that relay. It holds WLINK-06
+  tap on a link toast opens the dialog on that relay. A click on a relay or
+  on one of its buttons counts though news about the relays comes while the
+  button is down: nothing in the list moves until the press is over, the
+  news leaves the keyboard where it is, and a button does nothing to
+  another relay than it was pressed for (#2480). It holds WLINK-06
   there too, in both layouts: with the dialog closed the palette lists the
   five relay commands with their keys in the dialog and none as one that
   cannot run; each that is chosen opens the dialog with the keyboard on its
   button, or on Close where the relay has none, where no relay is remembered
   and once the connection is lost; Pair opens the form for a new relay; and
   the page has sent no request about a relay until a button is pressed
-  there. The listing, the pairing and WLINK-06 run in Chromium, Firefox and
-  WebKit, the rest in Chromium. `page/tests/linking.test.ts`,
-  `page/tests/relay-commands.test.ts`, `page/tests/commands.test.ts`,
-  `page/tests/checked.test.ts` and `page/tests/toasts.test.ts` hold the same
-  in the page's logic.
+  there. The listing, the pairing, the click and WLINK-06 run in Chromium,
+  Firefox and WebKit, the rest in Chromium. `page/tests/linking.test.ts`,
+  `page/tests/pressed.test.ts`, `page/tests/relay-commands.test.ts`,
+  `page/tests/commands.test.ts`, `page/tests/checked.test.ts` and
+  `page/tests/toasts.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/close-codes.spec.ts` holds the Page layer
   of WMSG-07, WMSG-02 and WLOSS-13. With a real web monitor, the test closes
   the page's socket with each code, with one that nobody knows and with none,

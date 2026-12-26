@@ -59,7 +59,7 @@ export type Page = Composing & Copying & {
   presents(): void;
   /** The session's text is `pixels` large now. */
   sizes(pixels: number): void;
-  /** What a screen reader is given of the session may have changed, whether the bell is on, or whether a prefix `waits` for its key. */
+  /** What a screen reader is given of the session may have changed, its contrast, whether the bell is on, or whether a prefix `waits` for its key. */
   exposes(now: Choices["now"], told: Told, waits: boolean): void;
   /** The user holds an edge that changes the session's room, or let go of it. */
   holds(held: boolean): void;

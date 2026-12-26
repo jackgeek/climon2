@@ -23,7 +23,7 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Clock, Consumer, Control, Drive, Event, Inputs, Monitor, Presence,
-    Restoration, SessionAt, System, Verdict, load,
+    Restoration, SessionAt, System, Verdict,
     toast::{Timings, Toast},
 };
 use climon2_test_term::{Terminal, controlled_bash, give_up::wait_for};
@@ -36,7 +36,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
-use support::{Package, detach, type_until};
+use support::{
+    Package, detach,
+    library::{self, alone},
+    type_until,
+};
 
 /// The program the session runs: each line it reads has it write
 /// [`LINES`] numbered lines in changing colours and renditions, now and then
@@ -122,8 +126,10 @@ impl Consumer for Viewing {
     }
 }
 
-/// A clock that stands still: no deadline of the library passes while the
-/// test runs, however slowly the machine runs it.
+/// A clock that stands still: no deadline of the monitor library passes
+/// while the test runs, however slowly the machine runs it. The client
+/// library it loads into this process has a clock of its own, which stands
+/// still as each test runs [`alone`] (#2461).
 struct Standing(Instant, SystemTime);
 
 impl Clock for Standing {
@@ -206,7 +212,7 @@ fn started(package: &Package, clock: &Arc<Standing>) -> Monitor {
     let filter = Filter::parse("info").unwrap();
     Monitor::start(Inputs {
         home: HomeLayout::at(&root).unwrap(),
-        load: load::loader(executables),
+        load: library::loader(executables),
         config: MonitorConfig::parse(CONFIG.as_bytes()).unwrap(),
         own: None,
         filter: "info".to_owned(),
@@ -429,6 +435,9 @@ fn leave(watching: Watching) {
 
 #[test]
 fn copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints() {
+    if !alone("copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints") {
+        return;
+    }
     let Some(bash) = controlled_bash() else {
         return;
     };
@@ -500,6 +509,9 @@ kill $!"#;
 /// has heard the restoration begin.
 #[test]
 fn keys_typed_around_a_resize_reach_the_session_in_order_and_once() {
+    if !alone("keys_typed_around_a_resize_reach_the_session_in_order_and_once") {
+        return;
+    }
     let package = Package::new();
     let home = package.isolation.home().to_owned();
     let read = |name: &str| std::fs::read(home.join(name)).unwrap_or_default();
