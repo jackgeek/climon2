@@ -571,6 +571,29 @@ body {
   pointer-events: auto;
 }
 
+/* The rows in sight as a screen reader has them, each over the row as it is
+   drawn, so that a finger or a mark of the screen reader finds it there. Seen
+   by nobody, and in nobody's way. */
+#reader-rows {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  grid-auto-rows: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  list-style: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#reader-rows li {
+  overflow: hidden;
+  white-space: pre;
+}
+
 /* What is said in place of a session that is too large, and where there is
    none to draw. It lies over the terminal, which keeps its size under it and
    shows nothing of a session. */

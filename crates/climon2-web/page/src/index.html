@@ -102,6 +102,7 @@ its panel. -->
 </div>
 </header>
 <main id="terminal"></main>
+<p id="terminal-ways" hidden></p>
 <section id="take-control" aria-labelledby="take-control-says" hidden>
 <p id="take-control-says"></p>
 <button type="button" id="take-control-button">Take control</button>
@@ -248,6 +249,10 @@ done to this browser beside its facts, and a line for each passkey. -->
 <dt>Address</dt><dd id="browser-address"></dd>
 </dl>
 <div id="browser-acts" class="acts"></div>
+<div class="switch">
+<button type="button" id="screen-reader" role="switch" aria-checked="false" aria-describedby="screen-reader-about">Screen reader mode</button>
+<p id="screen-reader-about">The rows on the session's screen are a list that a screen reader can read. New output is not spoken. Every paired browser has this same choice.</p>
+</div>
 </div>
 <div id="pane-notifications" hidden>
 <div id="notification-switches" hidden>

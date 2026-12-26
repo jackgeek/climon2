@@ -48,7 +48,6 @@ test("the commands of later tickets say that they are not there yet, and no othe
     ...["selection.copy", "session.snapshot"],
     "bell.toggle",
     ...["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
-    "web.screen_reader",
   ]);
   // A relay command is the links dialog's, and runs there alone.
   const relay = (id: string) => id.startsWith("links.");

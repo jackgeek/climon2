@@ -67,6 +67,7 @@ import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { Said } from "./said";
 import { type Fitted, type Opened, opened } from "./screen";
+import { ScreenReader } from "./screen-reader";
 import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
@@ -113,6 +114,7 @@ const UNSAID: Setup = {
 type Parts = {
   emulator: Emulator;
   pane: HistoryPane;
+  reader: ScreenReader;
   history: HistoryView;
   said: Said;
   toasts: Toasts;
@@ -318,6 +320,10 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     return {
       emulator,
       pane,
+      reader: new ScreenReader(emulator.terminal, (on) => {
+        shown?.choices.choose("screen_reader_mode", on);
+        shown?.view.draw();
+      }),
       history,
       said: new Said(element("said"), says),
       toasts,
@@ -341,7 +347,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { settled, history, pane, said, toasts, toast, first, screen, browsers, passkeys, notifications, dialog } = parts;
+    const { settled, history, pane, reader, said, toasts, toast, first, screen, browsers, passkeys, notifications, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
@@ -355,6 +361,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     notifications.close();
     dialog.close();
     shown?.view.close();
+    reader.close();
   };
 
   /** A new connection on `wire`, whose `hello` holds `first`. */
@@ -488,6 +495,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         parts.screen.measures();
       }
     },
+    exposes: (now: Choices["now"], told: Told) => parts.reader.draw(now, told),
     holds: (held: boolean) => (held ? parts.settled.hold() : parts.settled.release()),
   };
 

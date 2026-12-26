@@ -35,7 +35,7 @@ import { isMac } from "./pointer";
 import type { Change } from "./rebinding";
 import { slot, trouble } from "./relays";
 import { type Does, type Place as Keyboard, Router } from "./router";
-import type { Mode, Scope } from "./routing";
+import type { Scope } from "./routing";
 import { RowEditor } from "./row-editor";
 import { lines } from "./rows";
 import { settings } from "./settings";
@@ -97,6 +97,8 @@ export type Page = Composing & Copying & {
   presents(): void;
   /** The session's text is `pixels` large now. */
   sizes(pixels: number): void;
+  /** What a screen reader is given of the session may have changed. */
+  exposes(now: Choices["now"], told: Told): void;
   /** The user holds an edge that changes the session's room, or let go of it. */
   holds(held: boolean): void;
 };
@@ -172,10 +174,7 @@ export class View {
     },
     this.heard.signal,
   );
-  private readonly rowEditor = new RowEditor((row) => {
-    this.choices.choose("key_row", row);
-    this.draw();
-  }, this.heard.signal);
+  private readonly rowEditor = new RowEditor((row) => this.prefers("key_row", row), this.heard.signal);
   private readonly keys = new KeysPanel(
     {
       changes: (change) => (this.page.thrown() ? undefined : this.page.rebinds(change)),
@@ -228,12 +227,13 @@ export class View {
       this.looks();
       this.router.sendNext();
     },
-    "mode.direct": () => this.keysBy("direct"),
-    "mode.prefixed": () => this.keysBy("prefixed"),
+    "mode.direct": () => this.prefers("key_mode", "direct"),
+    "mode.prefixed": () => this.prefers("key_mode", "prefixed"),
     "web.compose": () => this.opens("compose"),
     "web.copy": () => this.opens("copy"),
     "web.font_smaller": () => this.enlarges(-1),
     "web.font_larger": () => this.enlarges(1),
+    "web.screen_reader": () => this.prefers("screen_reader_mode", !this.choices.now.screen_reader_mode),
     "web.settings": () => this.opens("this-browser"),
   };
 
@@ -535,6 +535,7 @@ export class View {
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
     this.fonts();
+    this.page.exposes(this.choices.now, this.told);
     this.looks();
     const deleting = panels.has("delete");
     if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
@@ -566,7 +567,7 @@ export class View {
     this.rowEditor.draw(panels.has("key-row"), this.choices.now.key_row);
     this.copy.draw(panels.has("copy"), this.told.selection, this.told.lost);
     this.list.arranged(!wide);
-    const { selection, back, incomplete } = this.told;
+    const { selection, back, incomplete, relays, unfollowed } = this.told;
     const selected = selection?.session ?? null;
     const deleted = this.deletion.done(this.told.rows);
     draw(element("sessions"), this.rows, {
@@ -587,7 +588,6 @@ export class View {
       this.palette.draw(commands(this.told.bindings));
     }
     const row = this.rows.find((row) => row.session === selected);
-    const { relays, unfollowed } = this.told;
     const mode = this.choices.now.key_mode;
     const facts: Facts = { row, selection, back, mode, waits: this.router.waits, incomplete, relays, unfollowed, hint: this.showsHints ? hint(this.told.bindings, mode) : "" };
     for (const id of ["prefix", "strip-prefix"]) {
@@ -985,11 +985,11 @@ export class View {
     }
   }
 
-  /** The keys go by `mode` from the next one on. */
-  private keysBy(mode: Mode): void {
-    this.choices.choose("key_mode", mode);
+  /** The user chose `value` for the preference `name`. */
+  private readonly prefers: Choices["choose"] = (name, value) => {
+    this.choices.choose(name, value);
     this.draw();
-  }
+  };
 
   /** Makes the session's text `by` pixels larger, where it can be. */
   private enlarges(by: number): void {

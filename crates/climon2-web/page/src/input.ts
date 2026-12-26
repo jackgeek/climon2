@@ -12,6 +12,8 @@ export function heard(host: HTMLElement, emulator: Emulator): () => void {
   const field = terminal.textarea as HTMLTextAreaElement;
   // What xterm.js leaves out of what a field asks of the browser.
   field.setAttribute("autocomplete", "off");
+  // How to read the session and to leave it (screen-reader.ts).
+  field.setAttribute("aria-describedby", "terminal-ways");
   const typing = new Typing(field, (text) => emulator.makes(text), isMac(navigator.platform), () => emulator.awaits);
   const sent = terminal.onKey(() => typing.took());
   const over = new AbortController();

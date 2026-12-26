@@ -30,6 +30,7 @@ src/pairing-page.ts
 src/palette-panel.ts
 src/passkeys-panel.ts
 src/row-editor.ts
+src/screen-reader.ts
 src/screen.ts
 src/settings.ts
 src/sheet.ts
