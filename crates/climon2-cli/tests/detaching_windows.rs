@@ -59,12 +59,16 @@ fn recording_command() {
     std::process::exit(0);
 }
 
+/// `c2 attach <id>`, whose client's clock stands still, so none of its
+/// limits on a restoration runs out while the test holds one.
 fn attach(package: &Package, home: &Home, id: &str) -> Terminal {
     let mut command = CommandBuilder::new(package.launcher());
     climon2_test_term::outside_any_session(&mut command);
     command.args(["attach", id]);
     command.env("CLIMON2_HOME", home.home());
     command.env("LOCALAPPDATA", home.local());
+    let clock = StillClock::stopped(home.0.path().join("client-clock"));
+    command.env("CLIMON2_CLIENT_CLOCK", clock.file());
     Terminal::spawn(command, 24, 80).unwrap()
 }
 
@@ -73,8 +77,7 @@ fn logged(home: &Home, line: &str) -> usize {
     home.logs().matches(line).count()
 }
 
-/// Has a client that is attached and not ready read `keys`, and leave with
-/// status 0 and the reattach hint.
+/// The client leaves with status 0 and the reattach hint.
 fn leaves(home: &Home, terminal: &mut Terminal, id: &str) {
     assert_eq!(
         terminal.wait_exit().unwrap(),
@@ -98,6 +101,9 @@ fn detaching_before_the_screen_is_restored_leaves_at_once() {
     let (package, home) = (Package::new(), Home::new());
     let meeting: &Path = home.0.path();
     let timers = StillClock::stopped(meeting.join("timers"));
+    // The daemon's restoration deadline stands still too.
+    let clock = meeting.join("clock");
+    fs::write(&clock, "1800000000000").unwrap();
     let mut exec = Command::new(package.launcher());
     let started = climon2_test_term::process_outside_any_session(&mut exec)
         .args(["exec", "--detached", "--"])
@@ -105,6 +111,7 @@ fn detaching_before_the_screen_is_restored_leaves_at_once() {
         .args(fixture_args("recording_command"))
         .env("CLIMON2_HOME", home.home())
         .env("LOCALAPPDATA", home.local())
+        .env("CLIMON2_DAEMON_CLOCK", &clock)
         .env("CLIMON2_DAEMON_TIMERS_CLOCK", timers.file())
         .env(MEETING, meeting)
         .output()
