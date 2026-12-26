@@ -453,7 +453,7 @@ run. Struck through are those that exist:
 - ~~the Host layer's harness: in-memory pipes, a supplied clock~~ (#2391) ~~and
   supplied file facts~~ (#2389), all in the tests of `climon2-plugin-host`;
 - the plugin stand-in: ~~its exact form in memory, with the defects of
-  WIRE-01 to WIRE-06 and WIRE-08 to WIRE-10~~ (#2391 and #2392, beside the
+  WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
   harness), and a program with one
   build per defect of the hostile catalogue and of KIT-01, which does not
   exist yet;
