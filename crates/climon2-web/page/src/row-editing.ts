@@ -3,17 +3,15 @@
 // uses the buttons. Each change is a whole new row, which is saved at once.
 // What it looks like is row-editor.ts's.
 
-/** The buttons that can move and never leave the row. The web monitor refuses a row without them. */
-const SESSIONS = "sessions.large";
+/** The button that can move and never leaves the row. The web monitor refuses a row without it. */
 const SETTINGS = "web.settings";
-const FIXED = [SESSIONS, SETTINGS];
 
 // The two lists are those of climon2-core's `web_preferences`:
 // key-row-names.json, which its test generates, holds these to them.
 
 /** The key row of a user who has not changed it. */
 export const DEFAULT_ROW: readonly string[] = [
-  ...[SESSIONS, "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right"],
+  ...["Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right"],
   ...["PageUp", "PageDown", "Home", "End", "Delete", "prefix"],
   ...["web.compose", "web.copy", "web.font_smaller", "web.font_larger"],
   ...["web.full_screen", SETTINGS],
@@ -49,7 +47,7 @@ const added = (row: readonly string[], name: string) =>
 /** `row`, which was `saved`, with the dragged key `name` held `over` a place. One that cannot leave is where it was. */
 function held(saved: readonly string[], row: readonly string[], name: string, over: Over): readonly string[] {
   if (over === "spare") {
-    return FIXED.includes(name) ? saved : without(row, name);
+    return name === SETTINGS ? saved : without(row, name);
   }
   if (over !== "row") {
     return placed(row, name, row.indexOf(over.key));
@@ -109,7 +107,7 @@ export class RowEditing {
     return {
       left: at > 0,
       right: at >= 0 && at < this.saved.length - 1,
-      turn: this.pick !== undefined && !FIXED.includes(this.pick),
+      turn: this.pick !== undefined && this.pick !== SETTINGS,
       reset: !same(this.saved, DEFAULT_ROW),
     };
   }
@@ -251,7 +249,7 @@ export class RowEditing {
     if (at < 0) {
       return "It is not in the row.";
     }
-    const stays = FIXED.includes(name) ? ", and can move but not leave" : "";
+    const stays = name === SETTINGS ? ", and can move but not leave" : "";
     return `It is ${at + 1} of ${this.saved.length} in the row${stays}.`;
   }
 

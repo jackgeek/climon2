@@ -33,6 +33,7 @@ import type { Told } from "./around";
 import { Acts, hears as hearsActs } from "./acted";
 import { Annotating } from "./annotating";
 import type { Bar } from "./bar";
+import { Bell, hears as hearsBell } from "./bell";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
@@ -75,6 +76,7 @@ import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
 import { Toasts } from "./toasts";
 import { Snapshots } from "./snapshot";
+import { sound } from "./sound";
 import { View } from "./view";
 import { POINTER } from "./typed";
 import type { Held, Resumed } from "./versions";
@@ -127,6 +129,7 @@ type Parts = {
   toasts: Toasts;
   first: FirstRun;
   toast: ToastBox;
+  bell: Bell;
   settled: Settled<Fitted>;
   browsers: BrowsersPanel;
   passkeys: PasskeysPanel;
@@ -312,9 +315,9 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
       visible: () => document.visibilityState === "visible",
       holds: () => shown?.view.snapshot === true,
       thrown,
-      answers(type, id) {
+      answers(type, id, held) {
         if (id !== HINT) {
-          link?.send(JSON.stringify({ type, toast: id }));
+          link?.send(JSON.stringify({ type, toast: id, held }));
         } else if (type === "toast_shown") {
           first.appears();
         } else if (type === "toast_dismissed") {
@@ -348,6 +351,11 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
       said: new Said(element("said"), says),
       toasts,
       toast,
+      bell: new Bell({
+        sound,
+        focused: () => document.visibilityState === "visible" && document.hasFocus(),
+        says: (text) => parts.said.say(text),
+      }),
       first,
       settled: new Settled<Fitted>((fitted) => {
         size = room(fitted);
@@ -367,7 +375,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { settled, history, pane, reader, said, toasts, toast, first, screen, browsers, passkeys, notifications, dialog } = parts;
+    const { settled, history, pane, reader, said, toasts, toast, bell, first, screen, browsers, passkeys, notifications, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
@@ -381,6 +389,8 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     notifications.close();
     dialog.close();
     shown?.view.close();
+    // After the view, whose last drawing has it on still.
+    bell.close();
     reader.close();
   };
 
@@ -518,7 +528,10 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
         parts.screen.measures();
       }
     },
-    exposes: (now: Choices["now"], told: Told) => parts.reader.draw(now, told),
+    exposes(now: Choices["now"], told: Told) {
+      parts.reader.draw(now, told);
+      parts.bell.turns(now.bell);
+    },
     holds: (held: boolean) => (held ? parts.settled.hold() : parts.settled.release()),
   };
 
@@ -707,6 +720,11 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
           parts.first.tells(message.toast);
         }
         return;
+      case "bell":
+        if (link.loss.there && parts.toasts.rings(message.toast)) {
+          parts.bell.rings();
+        }
+        return;
       case "notice":
         parts.said.say(message.text);
         return;
@@ -795,6 +813,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
   const { signal } = closed;
   element("terminal").addEventListener("paste", thrown, { capture: true, signal });
   hearsActs(document, () => link?.acts, signal);
+  hearsBell(document, () => parts.bell, signal);
   document.addEventListener("mouseup", () => parts.marked.looks(), { signal });
   document.addEventListener("visibilitychange", says, { signal });
   window.addEventListener("focus", says, { signal });

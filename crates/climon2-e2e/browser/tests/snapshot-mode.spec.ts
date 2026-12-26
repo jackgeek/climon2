@@ -397,11 +397,11 @@ test("WTERM-10: on a phone the strip says it, the sheet's palette copies, and a 
   await page.setViewportSize(PHONE);
   await keepsWrites(page);
   await given(page, web, "ready");
-  await tell(page, [{ ...PREFERENCES, key_row: ["sessions.large", "Esc", "web.settings"] }, sessions(ROWS), LIVE]);
+  await tell(page, [{ ...PREFERENCES, key_row: ["Esc", "web.settings"] }, sessions(ROWS), LIVE]);
   await shows(page, clocks, "ready");
   await touch.primary(true);
   const chooses = async (name: string) => {
-    await page.locator("#key-sessions").click();
+    await page.locator("#strip-sessions").click();
     await page.getByRole("tab", { name: "Commands" }).click();
     await field(page).fill(name);
     await page.locator("#palette-rows").getByRole("option", { name }).first().click();

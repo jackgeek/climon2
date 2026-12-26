@@ -10,7 +10,8 @@
 //! are connected then, and the library's thread takes them at its next
 //! turn. None is for a web view that connects later. At most
 //! [`ANNOUNCED_MOST`] wait: one more is not left, which the loop is told.
-use super::{Exchange, Line, Viewing};
+use super::{Exchange, Flow, Line, Viewing};
+use serde_json::json;
 use std::time::Duration;
 
 /// The most announcements that wait for the library's thread.
@@ -26,6 +27,9 @@ pub(crate) enum How {
     Shown,
     /// `toast_blocked`: it has no clear spot for it.
     Blocked,
+    /// `toast_blocked` with `held`: it has none because its Snapshot mode
+    /// is on.
+    Held,
     /// `toast_dismissed`: its user dismissed it.
     Dismissed,
 }
@@ -80,6 +84,11 @@ impl Line {
         let toast = self.exchange.with(self.view, |slot| slot.toast.clone());
         toast.unwrap_or_default()
     }
+
+    /// The `bell` message that the web view was not told yet, once.
+    pub(crate) fn bell(&self) -> Option<String> {
+        self.exchange.with(self.view, |slot| slot.bell.take())?
+    }
 }
 
 /// The library's side.
@@ -98,13 +107,26 @@ impl Exchange {
     pub(crate) fn toast(&self, view: Viewing, toast: String) {
         self.with(view, |slot| slot.toast = toast);
     }
+
+    /// A bell rings in `view` for the toast with the number `toast` that it
+    /// is told of, or for one that waits while it is told of none. One
+    /// message stands for all that it was not told yet. A web view that is
+    /// behind is told none, then or later: a late bell is worse than none.
+    pub(crate) fn bell(&self, view: Viewing, toast: Option<u64>) {
+        let message = json!({ "type": "bell", "toast": toast }).to_string();
+        self.with(view, |slot| {
+            if slot.flow == Flow::Following {
+                slot.bell = Some(message);
+            }
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     // Each expectation is written from resolution #1137 (one queue per web
     // monitor) and the web view protocol's `toast`.
-    use super::super::{Ask, tests::VIEWED};
+    use super::super::{Ask, LIVE_MOST, Show, tests::VIEWED};
     use super::*;
 
     impl Exchange {
@@ -137,6 +159,43 @@ mod tests {
         assert_eq!(exchange.asked()[0].asks, [Ask::Report(VIEWED), shown]);
         exchange.forget(line.view);
         assert_eq!(line.toast(), "");
+    }
+
+    /// WTOAST-04, WLIM-07: a bell is said once, the newest for all that wait,
+    /// to the web view it rings in alone. One that is behind is told none,
+    /// neither what waited as it fell behind nor what rang meanwhile, also
+    /// once it follows again.
+    #[test]
+    fn wlim_07_a_bell_is_dropped_for_a_web_view_that_is_behind() {
+        let exchange = Exchange::default();
+        let (line, other) = (exchange.line(VIEWED), exchange.line(VIEWED));
+        assert_eq!(line.bell(), None);
+        exchange.bell(line.view, Some(6));
+        exchange.bell(line.view, Some(7));
+        let bell = |toast: &str| Some(format!("{{\"toast\":{toast},\"type\":\"bell\"}}"));
+        assert_eq!(line.bell(), bell("7"));
+        assert_eq!((line.bell(), other.bell()), (None, None));
+        exchange.bell(line.view, None);
+        assert_eq!(line.bell(), bell("null"));
+
+        exchange.bell(line.view, Some(8));
+        exchange.bell(other.view, Some(8));
+        assert!(!exchange.live(line.view, &vec![0; LIVE_MOST]));
+        assert!(exchange.live(line.view, &[0]));
+        assert_eq!((line.bell(), other.bell()), (None, bell("8")));
+        exchange.bell(line.view, Some(9));
+        assert_eq!(line.bell(), None);
+        exchange.show(
+            line.view,
+            Show {
+                message: String::new(),
+                number: 2,
+                restoration: Vec::new(),
+            },
+        );
+        assert_eq!(line.bell(), None, "it is not made up");
+        exchange.bell(line.view, Some(10));
+        assert_eq!(line.bell(), bell("10"));
     }
 
     /// WTOAST-02: the library's thread has the loop's last reading of the

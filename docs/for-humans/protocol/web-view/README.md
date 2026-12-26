@@ -97,6 +97,7 @@ Use the [overview](../README.md), the
 | [toast.md](toast.md) | `toast`: the toast that a web view is to show now. |
 | [toast-shown.md](toast-shown.md) | `toast_shown`: a web view shows it in full. |
 | [toast-blocked.md](toast-blocked.md) | `toast_blocked`: a web view has no clear spot for it. |
+| [bell.md](bell.md) | `bell`: a web view rings once for a toast. |
 | [toast-dismissed.md](toast-dismissed.md) | `toast_dismissed`: the user of a web view dismissed it. |
 | [notification-tap.md](notification-tap.md) | `notification_tap`: the user of an open page tapped a notification. |
 | [policy-violation.md](policy-violation.md) | `policy_violation`: a web view says that its browser refused the page something under the content security policy. |
@@ -393,7 +394,7 @@ reference.
 | [`part`](part.md) | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
 | [`part_ack`](part-ack.md) | `id`, `number` | The web monitor has taken this part of a paste, and every one before it. |
 | [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
-| `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
+| [`bell`](bell.md) | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
 | [`notice`](notice.md) | `text` | A brief message for this web view alone. |
 | [`input_discarded`](input-discarded.md) | | The session could not take some of the web view's input. |
 
@@ -414,7 +415,7 @@ Reports have no answer.
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
 | [`toast_shown`](toast-shown.md) | `toast` | The toast is fully drawn and visible. |
-| [`toast_blocked`](toast-blocked.md) | `toast` | The toast has no room or no clear spot. |
+| [`toast_blocked`](toast-blocked.md) | `toast`, `held` | The toast has no room or no clear spot, or is held back. |
 | [`toast_dismissed`](toast-dismissed.md) | `toast` | The user dismissed it. |
 | [`notification_tap`](notification-tap.md) | `notification` | The user of a page that is open tapped a notification that carried this number. |
 | [`policy_violation`](policy-violation.md) | `directive`, `blocked` | The browser refused something under the content security policy. |

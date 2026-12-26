@@ -28,7 +28,7 @@ export type Known = {
   bindings: Bound | undefined;
 };
 
-/** The hint for a device that is used by a finger, whose key row has that button in both layouts. */
+/** The hint for a device that is used by a finger, which has that button in both layouts. */
 const TAPPED = "Tap ☰ (Sessions and commands) for commands and to leave the session";
 
 /** The hint for a keyboard, by the first key of each command that has one. */

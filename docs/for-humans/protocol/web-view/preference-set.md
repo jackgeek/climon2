@@ -41,7 +41,7 @@ Then every web view, this one too, gets the new
 - A `result` without an error proves that the choice is in the file. A choice
   that was saved already is not written again.
 - `key_row` must name each of its keys and buttons once, and hold the
-  Sessions button and the Settings button.
+  Settings button.
 - A `name` that is no preference, a `value` its field may not have, an `id`
   that does not rise, and a field that is missing, unknown or given twice
   close the socket with code 4007. Nothing is changed or written.

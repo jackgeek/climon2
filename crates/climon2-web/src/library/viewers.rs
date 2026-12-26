@@ -315,6 +315,14 @@ pub(super) trait Sessions {
     /// The web view of `holder` did `how` with that toast.
     fn toasted(&mut self, holder: Self::Holder, how: How, views: &Viewers<Self::Holder>);
 
+    /// The web view of `holder` holds back the toasts that wait for it: the
+    /// bell of each rings there now, unless it did.
+    fn holds(&mut self, holder: Self::Holder);
+
+    /// Whether a bell is to ring in the web view of `holder` since the last
+    /// call.
+    fn bell(&mut self, holder: Self::Holder) -> bool;
+
     /// The web view of `holder`, and no other, is to say `text` in a toast.
     fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
 
@@ -1361,6 +1369,8 @@ pub(super) mod tests {
         pub(in crate::library) looks: bool,
         /// The number of the toast that is for each holder.
         pub(in crate::library) toasts: BTreeMap<u32, u64>,
+        /// The holders in whose web views a bell is to ring.
+        pub(in crate::library) bells: Vec<u32>,
         /// What the web monitor's clock reads.
         pub(in crate::library) now: Duration,
         /// That toast itself, for every holder that has one.
@@ -1585,6 +1595,15 @@ pub(super) mod tests {
 
         fn toasted(&mut self, holder: u32, how: How, _: &Viewers<u32>) {
             self.log.push(format!("{how:?} {holder}"));
+        }
+
+        fn holds(&mut self, holder: u32) {
+            self.log.push(format!("holds {holder}"));
+        }
+
+        fn bell(&mut self, holder: u32) -> bool {
+            let found = self.bells.iter().position(|bell| *bell == holder);
+            found.map(|at| self.bells.remove(at)).is_some()
         }
 
         fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {

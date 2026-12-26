@@ -23,7 +23,7 @@ export type Ways = {
 const BUTTONS: Record<string, Panel> = {
   "open-list": "sessions",
   "strip-sessions": "sessions",
-  "key-sessions": "sessions",
+  "header-sessions": "sessions",
   commands: "commands",
   keys: "keys",
   settings: "this-browser",

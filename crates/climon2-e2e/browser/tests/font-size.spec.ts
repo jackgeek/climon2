@@ -141,7 +141,6 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
   const [less, more] = ["Smaller font", "Larger font"].map((name) => page.locator("#key-row").getByRole("button", { name }));
   // They are at the right, before Settings (resolution #1139, item 6).
   expect(await page.locator("#key-row button:not(.key):visible").evaluateAll((all) => all.map((one) => one.id))).toEqual([
-    "key-sessions",
     "key-compose",
     "key-copy",
     "key-smaller-font",
@@ -208,7 +207,7 @@ test("WUI-13: the key row has the font buttons that the user keeps in it", async
     [["web.font_larger"], [false, true]],
     [["web.font_smaller", "web.font_larger"], [true, true]],
   ] as const) {
-    await tell(page, [{ ...PREFERENCES, key_row: ["sessions.large", ...names, "web.settings"] }]);
+    await tell(page, [{ ...PREFERENCES, key_row: [...names, "web.settings"] }]);
     await expect.poll(async () => [await less.isVisible(), await more.isVisible()]).toEqual(shows);
   }
 });

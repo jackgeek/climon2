@@ -7,7 +7,6 @@
   gap: 6px;
   padding: 6px;
   overflow-x: auto;
-  border-top: 1px solid #3a3f4b;
   background: #1c1f26;
   scrollbar-width: none;
   user-select: none;
@@ -42,9 +41,13 @@
 
 /* The buttons after the keys are at the far right, with Settings the last
    (resolution #1139, item 6). So they are where the row has no keys. */
-#key-row .key:not(:has(+ .key)),
-#key-row:not(:has(.key)) #key-sessions {
+#key-row .key:not(:has(+ .key)) {
   margin-right: auto;
+}
+
+#key-row:not(:has(.key))::before {
+  margin-right: auto;
+  content: "";
 }
 
 /* A modifier that is armed has a ring, and one that is locked is filled and
@@ -67,4 +70,10 @@
   height: 3px;
   background: currentcolor;
   content: "";
+}
+
+/* The row itself has the keyboard after a panel closed. That is no control to
+   be ringed: Tab goes on to the first one. */
+#key-row:focus {
+  outline: none;
 }

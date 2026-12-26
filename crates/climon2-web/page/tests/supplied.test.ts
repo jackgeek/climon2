@@ -164,6 +164,7 @@ const OWN: Record<string, [writes: number, why: string]> = {
   "screen-reader.ts": [1, "the keys that lead out of the terminal, in the page's sentence"],
   "search.ts": [1, "what the user typed into a search field"],
   "sheet.ts": [1, "the title of the open panel, one of the page's own"],
+  "sound.ts": [1, "the pitch of the bell's tone: a number of the page's own, which no document shows"],
   "toast-box.ts": [1, "the dot between a toast's name and the rest"],
   "upgraded.ts": [1, "what the user typed and had not saved, for them to copy after an upgrade"],
   "view.ts": [2, "the page's title, which holds a count and no text of a session, and the cue that a prefix waits"],

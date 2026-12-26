@@ -15,13 +15,31 @@ impl Monitor {
 
     /// [`Monitor::titled`] in `holder`'s view (#1319): its hold runs in
     /// every view from the first one that showed it in full, and only that
-    /// one hears of its bell. Each view says so once, a later one too: an
-    /// announcement is over only once every view has.
+    /// one hears of its bell as an event. Where else it rings,
+    /// [`Monitor::bell_for`] says. Each view says so once, a later one too:
+    /// an announcement is over only once every view has.
     pub fn titled_for(&mut self, holder: HolderId, toast: Instant, now: Instant) -> Vec<Event> {
         if self.toasts.titled_in(holder, toast, now) {
             self.events.push(Event::Bell);
         }
         self.events()
+    }
+
+    /// Whether a bell is to ring in `holder`'s view that was not asked for
+    /// yet (#1401), for a consumer with several views. The bell of a toast
+    /// rings once in each view that has room for it as the first of them
+    /// shows it in full, and in no other view later.
+    pub fn bell_for(&mut self, holder: HolderId) -> bool {
+        self.toasts.bell_in(holder)
+    }
+
+    /// `holder`'s view keeps its toasts back for a while, as in Snapshot
+    /// mode (toasts.md, "Behind dialogs and in Snapshot mode"): the bell of
+    /// each that waits for it rings there now ([`Monitor::bell_for`]), and
+    /// not again once that toast shows. To be said again whenever another
+    /// toast may wait.
+    pub fn holds_for(&mut self, holder: HolderId) {
+        self.toasts.held_in(holder);
     }
 }
 
@@ -288,6 +306,33 @@ mod tests {
         assert_eq!(views.toasts(), [ATTENTION; 2]);
         views.at(1000 + 2 * GONE);
         assert_eq!(views.toasts(), [None; 2]);
+    }
+
+    /// WTOAST-04, TST-07 (Library): the bell of a toast that one view shows
+    /// rings in the other too, and in a view that holds its toasts back
+    /// before any view shows one, once.
+    #[test]
+    fn a_bell_rings_in_each_view_that_has_room_and_in_one_that_holds_its_toasts() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.views.views[0].presence.set(Presence::Glanced);
+        let rings = |views: &mut Two| {
+            let holders = views.holders;
+            holders.map(|holder| views.monitor.bell_for(holder))
+        };
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        assert_eq!(rings(&mut views), [false; 2]);
+        let began = views.began(0);
+        assert_eq!(views.titles(0, began, DRAWN), [Event::Bell]);
+        assert_eq!(rings(&mut views), [true; 2]);
+        assert_eq!(rings(&mut views), [false; 2]);
+        views.needs_attention(&alpha, 2);
+        let holds = views.holders[1];
+        views.monitor.holds_for(holds);
+        assert_eq!(rings(&mut views), [false, true]);
+        views.monitor.holds_for(holds);
+        assert_eq!(rings(&mut views), [false; 2]);
     }
 
     /// A view that lost its room for the shown toast keeps it from no

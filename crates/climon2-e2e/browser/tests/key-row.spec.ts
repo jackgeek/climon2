@@ -25,7 +25,7 @@ declare global {
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
-  ..."sessions.large Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
+  ..."Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
   ..."web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 ];
 const TERMINAL = "Terminal input";
@@ -187,9 +187,9 @@ test("#1393: each key sends what a keyboard's does, in the modes of the terminal
   const functions = Array.from({ length: 12 }, (_, at) => `F${at + 1}`);
   const names = ["Esc", "Tab", "Left", "Down", "Up", "Right", "PageUp", "PageDown", "Home", "End", "Delete"];
   const symbols = ["|", "/", "-", "~", ":"];
-  await opened(page, web, clocks, ["sessions.large", ...names, "Shift", ...functions, ...symbols, "web.settings"]);
+  await opened(page, web, clocks, [...names, "Shift", ...functions, ...symbols, "web.settings"]);
   // Off the row's own focus: the keys are the session's though a button has the keyboard.
-  await page.locator("#key-sessions").focus();
+  await page.locator("#key-settings").focus();
   await clicks(page, "Esc", "Tab", "Left", "Down", "Up", "Right");
   await sends(page, "\x1b\t\x1b[D\x1b[B\x1b[A\x1b[C");
   await clicks(page, "Page up", "Page down", "Home", "End", "Delete");
@@ -205,7 +205,7 @@ test("#1393: each key sends what a keyboard's does, in the modes of the terminal
   await shows(page, clocks, "now");
   await clicks(page, "Left", "Home");
   await sends(page, "\x1bOD\x1bOH");
-  await expect(page.locator("#key-sessions")).toBeFocused();
+  await expect(page.locator("#key-settings")).toBeFocused();
 });
 
 test("WKEY-05: Alt is Alt on a tablet that says it is a Mac @all", async ({ page, web, clocks }) => {
@@ -233,19 +233,18 @@ test("#1393: the row has the order that the user gave it, in every change, and k
   const names = () =>
     page.locator("#key-row button:visible").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.key ?? one.id));
   const buttons = ["key-compose", "key-copy", "key-smaller-font", "key-larger-font", "key-full-screen", "key-settings"];
-  expect(await names()).toEqual(["key-sessions", ...DEFAULT.slice(1, 16), ...buttons]);
+  expect(await names()).toEqual([...DEFAULT.slice(0, 15), ...buttons]);
   for (const button of await page.locator("#key-row button:visible").all()) {
     const { width = 0, height = 0 } = (await button.boundingBox()) ?? {};
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(40);
   }
   await page.locator("#key-settings").focus();
-  await tell(page, [{ ...PREFERENCES, key_row: ["web.settings", "F5", "web.copy", "Esc", "sessions.large"] }]);
+  await tell(page, [{ ...PREFERENCES, key_row: ["web.settings", "F5", "web.copy", "Esc"] }]);
   await expect.poll(names).toEqual([
     "key-settings",
     "F5",
     "key-copy",
     "Esc",
-    "key-sessions",
   ]);
   await expect(page.locator("#key-settings")).toBeFocused();
   await clicks(page, "F5");

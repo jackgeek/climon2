@@ -25,6 +25,11 @@
 //!   session is not viewed meanwhile.
 //! - A web view that is away is no view of the queue's (`grace`): it is
 //!   shown nothing that was raised before it was back.
+//! - The bell of a toast is the library's to ring, in each web view once.
+//!   One whose Snapshot mode is on holds its toasts back, and each that
+//!   waits for it rings there at once. The page alone knows whether it has
+//!   the user's focus and whether they turned the bell on, so every bell is
+//!   sent and most make no sound (`bell`).
 //! - An announcement is the web monitor's own toast, of a change to who
 //!   can get in ([`crate::access`]). It is for every web view that there
 //!   is when it is raised. The library shows it ahead of every other
@@ -74,23 +79,36 @@ pub(super) const ANSWER_MOST: Duration = Duration::from_secs(3);
 /// What a web view said it has no clear spot for, and reported nothing of
 /// itself since. An announcement goes where another toast does not: a web
 /// view whose Snapshot mode is on holds back every toast but that (#1986).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum Blocked {
     #[default]
     Nothing,
     /// For a toast that is no announcement.
     Toasts,
+    /// The same, as its Snapshot mode holds back every such toast.
+    Held,
     /// For an announcement, and so for no toast.
     Everything,
 }
 
 impl Blocked {
+    /// What a web view has no spot for once it did `how` with a toast that
+    /// is an `announcement` or is not.
+    fn by(how: How, announcement: bool) -> Self {
+        match (how, announcement) {
+            (How::Blocked | How::Held, true) => Self::Everything,
+            (How::Blocked, false) => Self::Toasts,
+            (How::Held, false) => Self::Held,
+            (How::Shown | How::Dismissed, _) => Self::Nothing,
+        }
+    }
+
     /// Whether there may be a spot for a toast that is an `announcement`,
     /// or for one that is not.
     fn leaves_room(self, announcement: bool) -> bool {
         match self {
             Self::Nothing => true,
-            Self::Toasts => announcement,
+            Self::Toasts | Self::Held => announcement,
             Self::Everything => false,
         }
     }
@@ -128,11 +146,7 @@ impl Toasting {
     /// dismissed here, and one that it shows once that is told another.
     fn does(&mut self, how: How, announcement: bool, now: Duration) {
         self.shown = how == How::Shown;
-        self.blocked = match (how, announcement) {
-            (How::Blocked, true) => Blocked::Everything,
-            (How::Blocked, false) => Blocked::Toasts,
-            (How::Shown | How::Dismissed, _) => Blocked::Nothing,
-        };
+        self.blocked = Blocked::by(how, announcement);
         self.owing(false, now);
         if how == How::Dismissed {
             self.waited = Duration::ZERO;
@@ -291,7 +305,8 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// Leaves for each web view the toast that it is to show now, when it
     /// is another than it was told last: none for one that cannot be seen.
-    /// One that is silent is left with the toast it has yet to answer.
+    /// One that is silent is left with the toast it has yet to answer. The
+    /// bell that is to ring there is left after its toast.
     pub(super) fn tells_toasts<S: Sessions<Holder = H>>(
         &mut self,
         sessions: &mut S,
@@ -308,6 +323,21 @@ impl<H: Copy + Eq> Viewers<H> {
             let announcement = said.as_ref().is_some_and(is_announcement);
             let offered = toast.is_some() && viewer.toast.blocked.leaves_room(announcement);
             viewer.toast.owing(offered, now);
+            viewer.rings(sessions, |toast| exchange.bell(*view, toast));
+        }
+    }
+}
+
+impl<H: Copy> Viewer<H> {
+    /// Has `bell` ring for the toast its web view was told of, if a bell is
+    /// to ring there now. One that holds its toasts back has it ring for
+    /// each that waits.
+    fn rings<S: Sessions<Holder = H>>(&self, sessions: &mut S, bell: impl FnOnce(Option<u64>)) {
+        if self.toast.blocked == Blocked::Held {
+            sessions.holds(self.holder);
+        }
+        if sessions.bell(self.holder) {
+            bell(self.toast.told);
         }
     }
 }
@@ -358,8 +388,8 @@ impl Stepped {
     }
 
     /// `holder`'s web view did `how` with the toast that shows. The first
-    /// that shows it in full starts its time, and hears its bell, which
-    /// #1401 brings to the web views.
+    /// that shows it in full starts its time, and its bell rings
+    /// ([`Sessions::bell`]).
     pub(super) fn does(&mut self, holder: HolderId, how: How, views: &Viewers<HolderId>) {
         let events = match how {
             How::Shown => {
@@ -368,7 +398,7 @@ impl Stepped {
                 let titled = began.map(|began| self.monitor.titled_for(holder, began, now));
                 titled.unwrap_or_default()
             }
-            How::Blocked => self.acts(holder, toasting(Does::Requeue), views),
+            How::Blocked | How::Held => self.acts(holder, toasting(Does::Requeue), views),
             How::Dismissed => self.acts(holder, toasting(Does::Dismiss), views),
         };
         self.hears(events);
@@ -599,6 +629,103 @@ mod tests {
         shown.played.toasts.insert(1, 8);
         shown.turn();
         assert_eq!(stands(&shown), (true, false), "the next is not shown yet");
+    }
+
+    /// WTOAST-04: a web view is told of the bell that is to ring there with
+    /// the number of the toast that it is told of, once, and no other web
+    /// view is.
+    #[test]
+    fn wtoast_04_a_web_view_is_told_of_its_bell_with_its_toast() {
+        let mut shown = Shown::new();
+        let other = shown.exchange.line(VIEWED);
+        shown.turn();
+        shown.played.toasts.insert(1, 7);
+        shown.played.bells.push(1);
+        shown.turn();
+        assert_eq!(shown.line.toast(), "toast 7");
+        let bell = |line: &Line| line.bell().map(|bell| serde_json::from_str(&bell).unwrap());
+        assert_eq!(
+            bell(&shown.line),
+            Some(json!({ "type": "bell", "toast": 7 }))
+        );
+        assert_eq!(bell(&other), None);
+        shown.turn();
+        assert_eq!(bell(&shown.line), None);
+    }
+
+    /// TST-07, WTERM-10: while a web view holds its toasts back the library
+    /// hears in every turn that the bell of each that waits is to ring
+    /// there. That lasts until it reports itself, or shows a toast. A web
+    /// view that has no spot for another reason holds none, and neither does
+    /// one with no spot for an announcement.
+    #[test]
+    fn tst_07_a_web_view_that_holds_its_toasts_back_has_each_bell_ring() {
+        let mut shown = Shown::new();
+        shown.played.toasts.insert(1, 7);
+        shown.turn();
+        assert_eq!(shown.asks([did(7, How::Blocked)]), ["Blocked 1"]);
+        assert_eq!(shown.asks([did(7, How::Held)]), ["Held 1", "holds 1"]);
+        let room = |shown: &Shown| {
+            let viewer = shown.views.views.values().next().unwrap();
+            [false, true].map(|announcement| viewer.has_room(announcement))
+        };
+        assert_eq!(room(&shown), [false, true]);
+        // The library took the toast back, and another waits by now.
+        shown.played.toasts.clear();
+        shown.played.bells.push(1);
+        shown.turn();
+        assert_eq!(shown.played.asked(), ["holds 1"]);
+        let bell: Value = serde_json::from_str(&shown.line.bell().unwrap()).unwrap();
+        assert_eq!(bell, json!({ "type": "bell", "toast": null }));
+        assert_eq!(shown.asks([Ask::Report(VIEWED)]), [""; 0]);
+
+        shown.played.toasts.insert(1, 8);
+        shown.turn();
+        shown.asks([did(8, How::Held)]);
+        assert_eq!(shown.asks([did(8, How::Shown)]), ["Shown 1"]);
+        shown.played.said = Some(Toast {
+            kind: Kind::Announcement,
+            session: None,
+            machine: None,
+            label: "Paired".to_owned(),
+            detail: None,
+        });
+        assert_eq!(shown.asks([did(8, How::Held)]), ["Held 1"]);
+        assert_eq!(room(&shown), [false, false]);
+    }
+
+    /// TST-07, WTERM-10, with the monitor library itself: a toast that a
+    /// web view holds back rings there once, as it comes to wait, and not
+    /// again as it shows. One that shows at once rings as it does.
+    #[test]
+    fn tst_07_the_library_rings_once_for_a_toast_that_a_web_view_holds_back() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        stood.turn();
+        let holder = stood.stepped.monitor.holders()[1];
+        let mut rings = |how: Option<How>, raised: Option<&str>| {
+            if let Some(text) = raised {
+                let toast = toasting(Does::Notice(Kind::Attention, text.to_owned()));
+                stood.stepped.acts(holder, toast, &stood.views);
+                stood.turn();
+            }
+            let toast: Value = serde_json::from_str(&line.toast()).unwrap();
+            if let Some(how) = how {
+                let toast = toast["toast"]["id"].as_u64().unwrap();
+                line.ask(Ask::Toast(Toasted { toast, how }));
+            }
+            stood.turn();
+            line.bell().is_some()
+        };
+        assert!(!rings(None, Some("one")), "nobody has shown it yet");
+        assert!(rings(Some(How::Shown), None));
+        assert!(!rings(Some(How::Dismissed), None));
+        assert!(rings(Some(How::Held), Some("two")));
+        assert!(!rings(None, None), "once");
+        assert!(rings(None, Some("three")), "another waits behind it");
+        line.ask(Ask::Report(VIEWED));
+        assert!(!rings(None, None));
+        assert!(!rings(Some(How::Shown), None), "it rang before");
     }
 
     /// WTOAST-02: a web view that is away has no room, and its page is

@@ -22,6 +22,8 @@ export type Around = {
   unable(command: Command): string | undefined;
   /** The keys of `command`, by their names. */
   keys(command: Command): string[];
+  /** What is said after the name of `command` of how it stands. */
+  stands(command: Command): string;
   /** The user ran `command`. */
   runs(command: Command): void;
 };
@@ -142,7 +144,7 @@ export class PalettePanel {
     const why = this.around.unable(command);
     item.setAttribute("aria-selected", `${highlighted}`);
     item.setAttribute("aria-disabled", `${why !== undefined}`);
-    name.replaceChildren(...marked(command.name, letters));
+    name.replaceChildren(...marked(command.name, letters), this.around.stands(command));
     plain(beside as HTMLElement, "palette", why ?? this.around.keys(command).join(", "));
     return item;
   }
