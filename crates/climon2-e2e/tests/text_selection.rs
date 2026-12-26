@@ -507,30 +507,27 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
     configure(&package);
     bind_copy_selection(&package);
     let mut terminal = monitor(&package, false);
-    // One line of 65,538 characters: 546 full rows and one of 18.
-    let most = "x".repeat(65_536);
+    // One line of 65,538 characters: 546 full rows and one of 18, each but
+    // the first starting with its number.
+    let rows = (1..=546).map(|row| format!("{:x<120}", format!("r{row:03}")));
+    let mut most = "x".repeat(119) + &rows.collect::<String>();
+    most.truncate(65_536);
     let line = format!("\x1b[2J\x1b[HA{most}B\r\nBOTTOM");
     print(&package, &mut terminal, line.as_bytes(), "BOTTOM");
     assert!(
         terminal
             .row(28)
-            .starts_with(&format!("{}B ", "x".repeat(17)))
+            .starts_with(&format!("r546{}B ", "x".repeat(13)))
     );
     let mut written = Vec::new();
     for (last, copied, by_key) in [(16, true, false), (17, false, false), (17, false, true)] {
         // An earlier refusal's notice has gone before the next is awaited.
         until(&terminal, "no notice", |screen| !screen.contains(TOO_LARGE));
-        let back = "\x1b[<64;1;2M".repeat(600);
-        terminal.send(back).unwrap();
-        // Whatever the history holds above it, the line's first row shows.
-        let first = |screen: &str| screen.lines().position(|row| row.starts_with("Ax"));
-        until(&terminal, "the line's first row", |screen| {
-            first(screen).is_some()
-        });
-        let top = first(&terminal.screen()).unwrap();
+        let bottom = top_row(&terminal.screen()).unwrap();
+        wheel_to(&mut terminal, 0);
         let left = MouseButton::Left;
-        terminal.mouse(Mouse::Press(left), top, 1).unwrap();
-        terminal.send("\x1b[<65;1;2M".repeat(600)).unwrap();
+        terminal.mouse(Mouse::Press(left), 1, 1).unwrap();
+        wheel_to(&mut terminal, bottom);
         shows(&mut terminal, "BOTTOM");
         terminal.mouse(Mouse::Drag(left), 28, last).unwrap();
         terminal.mouse(Mouse::Release(left), 28, last).unwrap();
@@ -552,6 +549,41 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
     let screen = terminal.screen();
     assert!(!screen.contains("[<") && !screen.contains('^'), "{screen}");
     finish(&package);
+}
+
+/// The first of [`clp_04_a_copy_over_64_kib_writes_nothing`]'s line's rows
+/// that the host shows, right under the status bar: its first row starts
+/// with `Ax` and each later one with its number.
+fn top_row(screen: &str) -> Option<usize> {
+    let row = screen.lines().nth(1)?;
+    if row.starts_with("Ax") {
+        return Some(0);
+    }
+    row.strip_prefix('r')?.get(..3)?.parse().ok()
+}
+
+/// Turns the wheel until row `to` of the line is on top, a row a notch. At
+/// most 50 notches go at once, and the next only once the host shows that
+/// the monitor took them all. More than a terminal holds unread, 1 KiB on
+/// macOS, would leave the monitor reads that end inside a report. One that
+/// ended after a report's Escape would send the session that Escape as a
+/// key, which ends the text selection and leaves history (#2311).
+fn wheel_to(terminal: &mut Terminal, to: usize) {
+    let mut top = top_row(&terminal.screen()).expect("a row of the line");
+    while top != to {
+        let rows = top.abs_diff(to).min(50);
+        let (code, next) = if to < top {
+            (64, top - rows)
+        } else {
+            (65, top + rows)
+        };
+        let notches = format!("\x1b[<{code};1;2M").repeat(rows);
+        terminal.send(notches).unwrap();
+        until(terminal, &format!("row {next} on top"), |screen| {
+            top_row(screen) == Some(next)
+        });
+        top = next;
+    }
 }
 
 /// Waits until the session's rows are drawn selected down to column `last`
