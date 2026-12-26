@@ -28,11 +28,13 @@ child.wait_until_gone();
   `climon2-transport-<name>` in `folder` and writes its metadata file beside
   it. `EVERYTHING` is a metadata file with every role. A test that moves the
   file, or reaches it through a link, tells the stand-in with `place`.
-- **Behaviour.** `next` queues the behaviour of one start; a start with
-  nothing queued is exact. `Behaviour` chooses what the stand-in supports,
+- **Behaviour.** `next` queues the behaviour of one start. A start with
+  nothing queued does what `always` says, or is exact. `Behaviour` chooses what the stand-in supports,
   how it treats `hello`, `start`, `resolve` and `stop`, whether it starts a
   child that ignores every signal it can, and whether it stops reading its
-  input.
+  input. `knowing` names the options it accepts, so that it refuses any
+  other, and `with` gives it one `Defect`. `by_hand` says what a run with no
+  `serve` does.
 - **A run.** Each time the program is run, in any way, is a `Run`:
   `started()` says how (program, arguments, environment, working directory
   and open descriptors), `heard()` what the host wrote to it. A test makes
