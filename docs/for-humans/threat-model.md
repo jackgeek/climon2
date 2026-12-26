@@ -67,6 +67,19 @@ Three other boundaries have their own records and are not repeated here:
   another program of the same user, or against root. Windows has no such
   check yet, so no plugin is started there
   ([plugin file check](../../crates/climon2-platform/README.md#the-plugin-file-check)).
+- **A transport plugin's prompts** are shown as the plugin's words and never
+  as climon2's. A plugin may ask climon2 to show the user a message, or to
+  ask them for one line, so that it can sign them in to its provider. climon2
+  puts a line of its own, naming the plugin, above every prompt. It keeps the
+  plugin's words as one plain paragraph of bounded length, without control
+  characters and without characters that draw nothing or turn the direction
+  of text, and it holds one prompt for each plugin. What the user types goes
+  to the plugin that asked, and to no other plugin, log or file. This does
+  not make a plugin's words true: a plugin runs as the user and is trusted in
+  intent, so a prompt deserves the care its provider's own sign-in page does.
+  Only the host's code does this so far; no climon2 program draws a prompt
+  yet ([`show`](protocol/transport-plugin/show.md),
+  [`ask`](protocol/transport-plugin/ask.md)).
 
 ## Terms
 
