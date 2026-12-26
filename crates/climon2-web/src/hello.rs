@@ -1,9 +1,11 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
-//! `snapshot_take` with its `part_ack`,
+//! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
+//! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
-//! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
+//! `binding_set`, `binding_remove`, `binding_reset`,
+//! `preference_set`, `relay_pair`, `relay_edit`, `relay_disconnect`,
+//! `relay_reconnect`, `relay_forget`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `browser_mute`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `toast_shown`, `toast_blocked`, `toast_dismissed`, `notification_tap`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
@@ -17,7 +19,12 @@
 //! read here as a number and nothing more: it proves nothing, and which
 //! session it stands for is known to the web monitor alone
 //! (`push::Subscribers::tapped`).
-use crate::{annotating::AnnotationsSet, deleting::Offered, showing};
+use crate::{
+    annotating::AnnotationsSet,
+    deleting::Offered,
+    linking::{Key, RelayEdit, RelayPair},
+    showing,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -53,6 +60,11 @@ pub(crate) enum Message {
         id: u64,
         session: String,
     },
+    /// A request to select the newest session that needs attention, and to
+    /// take it. The page names none: which it is, the library says.
+    AttentionJump {
+        id: u64,
+    },
     /// A request to take control of the session with the session
     /// reference `session`, made on its take control screen.
     SessionTakeControl {
@@ -80,6 +92,12 @@ pub(crate) enum Message {
         id: u64,
         session: String,
     },
+    /// A request for the clipboard copy of the session with the session
+    /// reference `session`, as text in parts.
+    ClipboardPull {
+        id: u64,
+        session: String,
+    },
     /// The web view took the part `number` of what the request `id` gives,
     /// and every one before it.
     PartAck {
@@ -95,7 +113,49 @@ pub(crate) enum Message {
         session: String,
         offer: Offered,
     },
+    /// A request to give the command with the ID `command` the key named
+    /// `key`, taking it from the command that has it only to `replace` it.
+    BindingSet {
+        id: u64,
+        command: String,
+        key: String,
+        replace: bool,
+    },
+    /// A request to take the key named `key` from the command with the ID
+    /// `command`.
+    BindingRemove {
+        id: u64,
+        command: String,
+        key: String,
+    },
+    /// A request to give the command with the ID `command` its default keys
+    /// again, or every command when it is null.
+    BindingReset {
+        id: u64,
+        #[serde(deserialize_with = "Option::deserialize")]
+        command: Option<String>,
+    },
     PreferenceSet(PreferenceSet),
+    /// A request to pair with a relay.
+    RelayPair(RelayPair),
+    /// A request to change a relay's name, its address or both.
+    RelayEdit(RelayEdit),
+    /// A request to close the link of the relay with the key `relay`, and
+    /// to dial it no more.
+    RelayDisconnect {
+        id: u64,
+        relay: Key,
+    },
+    /// A request to dial the relay with the key `relay` now.
+    RelayReconnect {
+        id: u64,
+        relay: Key,
+    },
+    /// A request to forget the relay with the key `relay`.
+    RelayForget {
+        id: u64,
+        relay: Key,
+    },
     /// The web view shows the toast with the number `toast` in full.
     ToastShown {
         toast: u64,
@@ -142,17 +202,26 @@ pub(crate) enum Message {
         id: u64,
         browser: String,
     },
+    /// A request to turn off the notifications of the paired browser with
+    /// the browser ID `browser`, which may be the web view's own. No
+    /// request turns another browser's notifications on.
+    BrowserMute {
+        id: u64,
+        browser: String,
+    },
     /// A request for the key this browser subscribes with.
     NotificationsKey {
         id: u64,
     },
     /// A request to turn this browser's notifications on: where they are
-    /// sent, and the keys they are sealed for.
+    /// sent, the keys they are sealed for, and whether the page made the
+    /// subscription again by itself, for one that its push service ended.
     NotificationsOn {
         id: u64,
         endpoint: String,
         key: String,
         secret: String,
+        renewal: bool,
     },
     /// A request to turn this browser's notifications off.
     NotificationsOff {
@@ -423,19 +492,30 @@ pub(crate) mod tests {
             "ack",
             "policy_violation",
             "session_select",
+            "attention_jump",
             "session_take_control",
             "paste",
             "part",
             "snapshot_take",
+            "clipboard_pull",
             "part_ack",
             "annotations_set",
             "session_delete",
+            "binding_set",
+            "binding_remove",
+            "binding_reset",
             "preference_set",
+            "relay_pair",
+            "relay_edit",
+            "relay_disconnect",
+            "relay_reconnect",
+            "relay_forget",
             "pairing_start",
             "pairing_approve",
             "pairing_cancel",
             "browser_rename",
             "browser_revoke",
+            "browser_mute",
             "session_acknowledge",
             "notifications_key",
             "notifications_on",
@@ -452,7 +532,7 @@ pub(crate) mod tests {
         for kind in read {
             assert!(knows(kind), "{kind}");
         }
-        for kind in ["sign_in", "attention_jump", "show", "result", ""] {
+        for kind in ["sign_in", "relay_list", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
         // WSEL-10 (supplement): there is no other, so none that stops the
@@ -625,6 +705,73 @@ pub(crate) mod tests {
         }
     }
 
+    /// The requests that change the key bindings have a number, a command and
+    /// what the protocol says of each, once and nothing else. Only a reset may
+    /// name no command, and says so.
+    #[test]
+    fn the_binding_requests_are_read_as_the_protocol_says() {
+        let (exit, key) = ("exit".to_owned(), "Ctrl+U".to_owned());
+        let set = r#"{"type":"binding_set","id":7,"command":"exit","key":"Ctrl+U","replace":true}"#;
+        let remove = r#"{"type":"binding_remove","id":7,"command":"exit","key":"Ctrl+U"}"#;
+        let reset = r#"{"type":"binding_reset","id":7,"command":"exit"}"#;
+        let reads = [
+            (
+                set,
+                Message::BindingSet {
+                    id: 7,
+                    command: exit.clone(),
+                    key: key.clone(),
+                    replace: true,
+                },
+            ),
+            (
+                remove,
+                Message::BindingRemove {
+                    id: 7,
+                    command: exit.clone(),
+                    key,
+                },
+            ),
+            (
+                reset,
+                Message::BindingReset {
+                    id: 7,
+                    command: Some(exit),
+                },
+            ),
+        ];
+        for (text, message) in reads {
+            assert_eq!(read(text), Some(message));
+        }
+        let every = Message::BindingReset {
+            id: 7,
+            command: None,
+        };
+        assert_eq!(read(&reset.replace("\"exit\"", "null")), Some(every));
+        for (text, part, wrong) in [
+            (set, "\"id\":7,", ""),
+            (set, "\"command\":\"exit\",", ""),
+            (set, "\"key\":\"Ctrl+U\",", ""),
+            (set, ",\"replace\":true", ""),
+            (set, "\"exit\"", "null"),
+            (set, "\"Ctrl+U\"", "null"),
+            (set, "true", "null"),
+            (set, "true", "true,\"other\":1"),
+            (remove, "\"id\":7", "\"id\":-1"),
+            (remove, ",\"key\":\"Ctrl+U\"", ""),
+            (remove, "\"exit\"", "null"),
+            (remove, "\"Ctrl+U\"", "\"Ctrl+U\",\"replace\":true"),
+            (reset, "\"id\":7,", ""),
+            (reset, ",\"command\":\"exit\"", ""),
+            (reset, "\"exit\"", "7"),
+            (reset, "\"exit\"", "\"exit\",\"key\":\"Ctrl+U\""),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
     /// A request to change a preference has a number, a name and a value,
     /// each once and nothing else.
     #[test]
@@ -707,6 +854,33 @@ pub(crate) mod tests {
         }
     }
 
+    /// A request to turn a browser's notifications off has a number and a
+    /// browser ID, each once and nothing else: nothing in it says on.
+    #[test]
+    fn a_browser_mute_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"browser_mute","id":7,"browser":"5f2c91ab"}"#;
+        let mute = Message::BrowserMute {
+            id: 7,
+            browser: "5f2c91ab".to_owned(),
+        };
+        assert_eq!(read(text), Some(mute));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"browser\":\"5f2c91ab\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"5f2c91ab\"", "null"),
+            ("\"5f2c91ab\"", "1"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"browser\":\"5f2c91ab\""),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"on\":true"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"notifications\":true"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
     /// The three requests of a pairing have a number, the first the
     /// address and the second the name, each once and as text, and
     /// nothing else.
@@ -764,7 +938,7 @@ pub(crate) mod tests {
     #[test]
     fn the_requests_of_notifications_are_read_as_the_protocol_says() {
         let key = r#"{"type":"notifications_key","id":1}"#;
-        let on = r#"{"type":"notifications_on","id":2,"endpoint":"https://a/b","key":"BA","secret":"cQ"}"#;
+        let on = r#"{"type":"notifications_on","id":2,"endpoint":"https://a/b","key":"BA","secret":"cQ","renewal":false}"#;
         let off = r#"{"type":"notifications_off","id":3}"#;
         let hide = r#"{"type":"notifications_hide_names","id":4,"hide":true}"#;
         assert_eq!(read(key), Some(Message::NotificationsKey { id: 1 }));
@@ -773,8 +947,14 @@ pub(crate) mod tests {
             endpoint: "https://a/b".to_owned(),
             key: "BA".to_owned(),
             secret: "cQ".to_owned(),
+            renewal: false,
         };
         assert_eq!(read(on), Some(turned_on));
+        let renewed = read(&on.replace("false", "true"));
+        assert!(matches!(
+            renewed,
+            Some(Message::NotificationsOn { renewal: true, .. })
+        ));
         assert_eq!(read(off), Some(Message::NotificationsOff { id: 3 }));
         let hidden = Message::NotificationsHideNames { id: 4, hide: true };
         assert_eq!(read(hide), Some(hidden));
@@ -789,6 +969,10 @@ pub(crate) mod tests {
             (on, "\"endpoint\":\"https://a/b\",", ""),
             (on, "\"key\":\"BA\",", ""),
             (on, ",\"secret\":\"cQ\"", ""),
+            (on, ",\"renewal\":false", ""),
+            (on, "false", "0"),
+            (on, "false", "\"false\""),
+            (on, "false", "null"),
             (on, "\"https://a/b\"", "null"),
             (on, "\"BA\"", "7"),
             (on, "\"cQ\"", "[\"cQ\"]"),
@@ -1011,7 +1195,12 @@ pub(crate) mod tests {
             session: "0b7c".to_owned(),
         };
         assert_eq!(read(back), Some(acknowledged));
+        let jump = r#"{"type":"attention_jump","id":10}"#;
+        assert_eq!(read(jump), Some(Message::AttentionJump { id: 10 }));
         for (whole, part, wrong) in [
+            (jump, ",\"id\":10", ""),
+            (jump, "10", "null"),
+            (jump, "}", ",\"session\":\"0b7c\"}"),
             (take, "\"id\":8,", ""),
             (take, ",\"session\":\"0b7c\"", ""),
             (take, "\"0b7c\"", "null"),

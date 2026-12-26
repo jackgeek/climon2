@@ -16,9 +16,13 @@
 // `DIALOGS`; a button of it with the class `close` closes it, its Cancel
 // calls `Around.close`, and `FIRST` names what gets the keyboard as it opens.
 // What a panel holds is its own file's, as the sessions list is
-// large-list.ts's, the composer compose-panel.ts's, the copy panel
-// copy-panel.ts's, the confirmation of a
-// Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's.
+// large-list.ts's, the palette palette-panel.ts's, the composer
+// compose-panel.ts's, the key bindings and their confirmation
+// keys-panel.ts's, the copy panel copy-panel.ts's, the confirmation of a
+// Delete delete-panel.ts's, the links dialog and the confirmation of a
+// Forget links-dialog.ts's, and the pairing's dialog pair-dialog.ts's. The
+// annotations drawer is a panel only in the phone layout: annotations-drawer.ts
+// makes it a dialog there.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
 
@@ -39,7 +43,11 @@ const DIALOGS: Record<Panel, string> = {
   passkeys: "settings-panel",
   compose: "compose-panel",
   copy: "copy-panel",
+  annotations: "annotations-drawer",
   delete: "delete-panel",
+  rebind: "rebind-panel",
+  links: "links-panel",
+  forget: "forget-panel",
   pair: "pair-panel",
 };
 
@@ -48,13 +56,25 @@ const DIALOGS: Record<Panel, string> = {
  * composer gives it to its field, and so has the on-screen keyboard of a
  * touch device while it is open (resolution #1139, item 29). The copy panel
  * gives it to its text, which cannot be typed into: on a touch device it is
- * `readonly` and brings up none.
+ * `readonly` and brings up none. The links dialog gives it to Pair, which is
+ * there whatever relays there are.
  */
 const FIRST: Partial<Record<Panel, string>> = {
   compose: "compose-text",
   copy: "copy-text",
   delete: "delete-cancel",
+  rebind: "rebind-cancel",
+  links: "links-pair",
+  forget: "forget-cancel",
   pair: "pair-cancel",
+};
+
+/** What has the keyboard as a panel with a field opens: that, or what takes no text where the field would bring up an on-screen keyboard. */
+const FIELDS: Partial<Record<Panel, { field: string; rest: string }>> = {
+  sessions: { field: "search", rest: "list-rows" },
+  commands: { field: "palette-search", rest: "palette-rows" },
+  keys: { field: "keys-search", rest: "keys-rows" },
+  annotations: { field: "annotations-name", rest: "close-annotations" },
 };
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
@@ -62,12 +82,14 @@ const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
 
 /** What a panel asks of the view. */
 export type Around = {
-  /** The sheet that is on top, if one is open. */
-  sheet(): readonly Panel[] | undefined;
+  /** What the keys are for: the sheet that is on top, or the part of the page beside the session that has them. */
+  held(): unknown;
   /** The user chose the tab of `panel`. */
   tab(panel: Panel): void;
   /** The user closes the top panel. */
   close(): void;
+  /** The user tapped outside the top panel, which closes it unless something typed would be lost. */
+  outside(): void;
 };
 
 /** The controls that Tab reaches while `dialog` is on top, in their order: its own, and those of the lost-connection bar that lies over it. */
@@ -96,12 +118,12 @@ export class Sheet {
       button.addEventListener("click", () => around.close(), { signal });
     }
     // A tap outside. What is under the scrim hears nothing of it.
-    element("scrim").addEventListener("click", () => around.close(), { signal });
+    element("scrim").addEventListener("click", () => around.outside(), { signal });
     // Before anything else of the page hears of the key.
     document.addEventListener(
       "keydown",
       (event) => {
-        if (!this.held.goes(event, around.sheet())) {
+        if (!this.held.goes(event, around.held())) {
           event.preventDefault();
           event.stopImmediatePropagation();
         }
@@ -139,7 +161,10 @@ export class Sheet {
     }
     event.preventDefault();
     if (asked === "close") {
-      around.close();
+      // A key that is held closes once: the annotations sheet may warn, and discards a text when it is closed again.
+      if (!event.repeat) {
+        around.close();
+      }
     } else {
       const at = document.activeElement ?? document.body;
       (beyond<Element>(stops(this.top), at, asked === "previous") as HTMLElement | undefined)?.focus();
@@ -187,13 +212,12 @@ export class Sheet {
    * that would bring up an on-screen keyboard on a `touch` device.
    */
   enter(panel: Panel, touch: boolean): void {
-    const first = FIRST[panel];
+    const fields = FIELDS[panel];
+    const first = fields ? fields[touch ? "rest" : "field"] : FIRST[panel];
     if (first) {
       element(first).focus();
-    } else if (panel !== "sessions") {
-      this.keeps(panel);
     } else {
-      element(touch ? "list-rows" : "search").focus();
+      this.keeps(panel);
     }
   }
 

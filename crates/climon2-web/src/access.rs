@@ -21,12 +21,17 @@
 //!   whatever would end them or would not be seen written as an escape
 //!   ([`crate::supplied`]), so it stays apart from the words around it.
 //!
+//! Which pairings were made and which ended is also given by itself
+//! ([`Access::followed`]), each named by its key and its address and not by
+//! what is said of it: what follows a pairing, its notifications, goes by
+//! that ([`crate::push`]).
+//!
 //! A change that is made to the files by other means than the web monitor
 //! and its commands is not promised to be found: a pairing that appears
 //! in the file is taken as known and said nowhere.
 use crate::{
     browsers::Paired,
-    pairing::{Browser, Ending, Event, Happened, Starter},
+    pairing::{Browser, Ending, Event, Happened, Starter, Whose},
     passkeys::Passkey,
     supplied::Supplied,
 };
@@ -225,6 +230,17 @@ pub(crate) struct Access {
     browsers: Vec<Paired>,
     passkeys: Vec<Passkey>,
     changes: Vec<Change>,
+    /// The pairings that were made and that ended, and are still to be
+    /// followed.
+    followed: Followed,
+}
+
+/// The pairings that were made, and those that ended by whatever means,
+/// each in the order it was found.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct Followed {
+    pub(crate) paired: Vec<Whose>,
+    pub(crate) ended: Vec<Whose>,
 }
 
 /// Whether two passkeys are the same one: a device knows it by its
@@ -244,7 +260,14 @@ impl Access {
             browsers: browsers.unwrap_or_default(),
             passkeys: passkeys.unwrap_or_default(),
             changes: Vec::new(),
+            followed: Followed::default(),
         }
+    }
+
+    /// The pairings that were made and that ended since this was last
+    /// asked.
+    pub(crate) fn followed(&mut self) -> Followed {
+        std::mem::take(&mut self.followed)
     }
 
     /// The changes that were found since this was last asked, in the
@@ -267,6 +290,7 @@ impl Access {
         let paired = Paired::at(browser.clone(), u64::default());
         self.browsers.retain(|known| !known.is(&paired));
         self.browsers.push(paired);
+        self.followed.paired.push(browser.whose());
         let became = Became::Paired(Method::of(with));
         self.changes.push(Change::pairing(browser, became));
     }
@@ -275,6 +299,7 @@ impl Access {
     pub(crate) fn revoked(&mut self, gone: &[Paired], by: &Browser) {
         for gone in gone {
             self.browsers.retain(|known| !known.is(gone));
+            self.followed.ended.push(gone.browser.whose());
             let by = By::Browser(Named::browser(by));
             self.changes
                 .push(Change::pairing(&gone.browser, Became::Revoked(by)));
@@ -285,6 +310,7 @@ impl Access {
     pub(crate) fn expired(&mut self, ended: &[Paired]) {
         for ended in ended {
             self.browsers.retain(|known| !known.is(ended));
+            self.followed.ended.push(ended.browser.whose());
             self.changes
                 .push(Change::pairing(&ended.browser, Became::Expired));
         }
@@ -335,6 +361,9 @@ impl Access {
     ) {
         let browsers = browsers.unwrap_or_else(|_| self.browsers.clone());
         let passkeys = passkeys.unwrap_or_else(|_| self.passkeys.clone());
+        let gone = self.gone(&browsers).map(|gone| gone.browser.whose());
+        let gone: Vec<Whose> = gone.collect();
+        self.followed.ended.extend(gone);
         let went = self.went(&browsers, &passkeys);
         let nobody = browsers.is_empty() && passkeys.is_empty();
         let all = Change::RevokedAll {
@@ -350,13 +379,18 @@ impl Access {
         self.passkeys = passkeys;
     }
 
+    /// Each pairing that is known and is not among `browsers`.
+    fn gone<'a>(&'a self, browsers: &'a [Paired]) -> impl Iterator<Item = &'a Paired> {
+        let went = |known: &&Paired| !browsers.iter().any(|kept| kept.is(known));
+        self.browsers.iter().filter(went)
+    }
+
     /// Each pairing that is known and is not among `browsers`, and each
     /// passkey that is known and is not among `passkeys`, as revoked on
     /// the serving machine.
     fn went(&self, browsers: &[Paired], passkeys: &[Passkey]) -> Vec<Change> {
-        let stays = |known: &&Paired| !browsers.iter().any(|kept| kept.is(known));
         let kept = |known: &&Passkey| !passkeys.iter().any(|kept| same(kept, known));
-        let revoked = self.browsers.iter().filter(stays);
+        let revoked = self.gone(browsers);
         let revoked =
             revoked.map(|gone| Change::pairing(&gone.browser, Became::Revoked(By::ServingMachine)));
         let removed = self.passkeys.iter().filter(kept);
@@ -426,7 +460,7 @@ pub(crate) mod tests {
 
     /// The web monitor pairs `browser` in the way that `with` started. A
     /// pairing that only began, or ended with nobody paired, is no change.
-    fn pairs(access: &mut Access, browser: &Browser, with: &Starter) {
+    pub(crate) fn pairs(access: &mut Access, browser: &Browser, with: &Starter) {
         let event = |happened| Event {
             starter: with.clone(),
             happened,
@@ -728,5 +762,48 @@ pub(crate) mod tests {
                 format!("passkey removed: \"Key\" ({PASSKEY_OF_DOUBLED}), on this machine"),
             ]
         );
+    }
+    /// WPUSH-07, WPUSH-05 (N12, N22): each pairing that was made and each
+    /// that ended, whoever ended it and by whatever means, is given once, by
+    /// its key and its address. A pairing that only began, a passkey, and a
+    /// file that cannot be read give none.
+    #[test]
+    fn wpush_07_each_pairing_made_and_ended_is_given_once_to_be_followed() {
+        let mut access = Access::knowing(Ok(vec![pairing(phone())]), Ok(Vec::new()));
+        assert_eq!(access.followed(), Followed::default());
+        pairs(&mut access, &laptop(), &Starter::Command(1));
+        pairs(&mut access, &away(), &Starter::Command(2));
+        let followed = access.followed();
+        assert_eq!(followed.paired, [laptop().whose(), away().whose()]);
+        assert_eq!(followed.ended, []);
+        assert_eq!(access.followed(), Followed::default(), "each is given once");
+
+        access.revoked(&[pairing(laptop())], &phone());
+        access.expired(&[pairing(away())]);
+        access.passkey_added(&passkey(&[1], "Key"), &phone());
+        access.passkeys_removed(&[passkey(&[1], "Key")], &phone());
+        let followed = access.followed();
+        assert_eq!(followed.ended, [laptop().whose(), away().whose()]);
+        assert_eq!(followed.paired, []);
+
+        // What a command on the serving machine removed.
+        let mut access = access_of_three();
+        access.read_again(failed(), failed());
+        assert_eq!(access.followed(), Followed::default());
+        access.read_again(Ok(vec![pairing(laptop())]), Ok(Vec::new()));
+        assert_eq!(access.followed().ended, [phone().whose(), away().whose()]);
+        access.read_again(Ok(vec![pairing(laptop())]), Ok(Vec::new()));
+        assert_eq!(access.followed(), Followed::default());
+        // Everybody at once is one change that is said, and each pairing
+        // of it is followed.
+        let mut access = access_of_three();
+        access.read_again(Ok(Vec::new()), Ok(Vec::new()));
+        let all = [phone().whose(), laptop().whose(), away().whose()];
+        assert_eq!(access.followed().ended, all);
+    }
+
+    fn access_of_three() -> Access {
+        let browsers = [phone(), laptop(), away()].map(pairing).to_vec();
+        Access::knowing(Ok(browsers), Ok(Vec::new()))
     }
 }

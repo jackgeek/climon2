@@ -1,16 +1,28 @@
 /* The page's one stylesheet: xterm.js's own styles, the terminal's font and
    the page's layout. The rows of the sessions are in rows.css, how a panel
-   lies over the view in panels.css, what the phone layout has of its own
-   in phone.css, a toast in toasts.css, and the lost-connection bar in
-   lost.css. A font is named by
+   lies over the view in panels.css, the command palette in palette.css, what
+   the phone layout has of its own in phone.css, the key row in key-row.css
+   and its editor in row-editor.css, the annotations drawer in
+   annotations.css, the sheet that it is on a phone in annotations-sheet.css, a
+   toast in toasts.css, the lost-connection bar in lost.css, and the texts of a
+   page that waits after an upgrade in upgraded.css. A font is named by
    its plain name under /assets/, and the build writes the name with its
    content hash in its place. */
 @import "@xterm/xterm/css/xterm.css";
 @import "./rows.css";
 @import "./panels.css";
+@import "./palette.css";
+@import "./keys-panel.css";
+@import "./links-dialog.css";
 @import "./phone.css";
+@import "./key-row.css";
+@import "./row-editor.css";
+@import "./annotations.css";
+@import "./annotations-sheet.css";
 @import "./toasts.css";
 @import "./lost.css";
+@import "./upgraded.css";
+@import "./picture.css";
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -31,6 +43,15 @@ body {
   height: 100%;
   margin: 0;
   background: #14161b;
+  /* A finger that goes to the side past the end of the page goes to no other page. */
+  overscroll-behavior: none;
+}
+
+/* A phone, whose page is not zoomed (zoom.ts). What lies in it can allow no
+   more than this. */
+.no-zoom,
+.no-zoom body {
+  touch-action: pan-x pan-y;
 }
 
 body {
@@ -315,6 +336,11 @@ body {
   min-width: 0;
 }
 
+/* Beside a key row, which has most of the tools, it folds later. */
+#view:has(#key-row:not([hidden])) #header .items {
+  flex-basis: 240px;
+}
+
 #header .tools {
   flex: 1 0 auto;
   gap: 12px;
@@ -357,6 +383,19 @@ body {
 
 .status-items .error {
   color: #d58b91;
+}
+
+/* The cue that a prefix waits for its key, beside the items of either row. */
+.prefix {
+  flex: none;
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The key row has it, and the header is one line. */
+#header .in-row {
+  display: none;
 }
 
 #header button {
@@ -406,12 +445,23 @@ body {
   background: currentcolor;
 }
 
-/* A link that is down: red, and with a broken outline, which says it where
-   the colour does not. */
+/* A link that is down: red, and struck through, which says it where the
+   colour does not. The stroke keeps apart from a filled mark by its edge. */
 #links .mark[data-down="true"] {
-  border-style: dashed;
-  border-width: 2px;
+  position: relative;
   color: #e06c75;
+}
+
+#links .mark[data-down="true"]::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  background: currentcolor;
+  box-shadow: 0 0 0 1px #14161b;
+  content: "";
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 
 #links-names {
@@ -516,6 +566,13 @@ body {
   min-width: 100%;
 }
 
+/* After a change of the font size xterm.js leaves its text box where the
+   cursor was at the old one. It is not to make room to scroll to under the
+   last row, where nothing is. */
+#terminal.retained .xterm-screen {
+  overflow: clip;
+}
+
 /* What the page says over a session that is scrolled back, or whose older
    history is not shown and that has none to scroll to. It lies over the last
    rows, beside the scroll bar, so that the session keeps its room. The words
@@ -541,6 +598,29 @@ body {
   padding: 6px 12px;
   font-weight: 600;
   pointer-events: auto;
+}
+
+/* The rows in sight as a screen reader has them, each over the row as it is
+   drawn, so that a finger or a mark of the screen reader finds it there. Seen
+   by nobody, and in nobody's way. */
+#reader-rows {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  grid-auto-rows: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  list-style: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#reader-rows li {
+  overflow: hidden;
+  white-space: pre;
 }
 
 /* What is said in place of a session that is too large, and where there is
@@ -630,38 +710,6 @@ body {
   display: none;
 }
 
-/* What stands for a panel that is still to come. */
-.later {
-  padding: 16px;
-  color: #a9aebb;
-}
-
-.later p {
-  margin: 0;
-}
-
-/* The key row lies under the session in both layouts, and shortens it. */
-#key-row {
-  display: flex;
-  grid-area: 4 / 2;
-  gap: 6px;
-  padding: 6px;
-  overflow-x: auto;
-  border-top: 1px solid #3a3f4b;
-  background: #1c1f26;
-}
-
-#key-row button {
-  width: 44px;
-  height: 40px;
-}
-
-/* All but the first button are at the far right, with Settings the last
-   (resolution #1139, item 6). */
-#key-row #key-sessions {
-  margin-right: auto;
-}
-
 #pane-sessions {
   display: flex;
   flex-direction: column;
@@ -742,10 +790,11 @@ body {
   letter-spacing: 0 !important;
 }
 
-/* The pairing page, and what a page says that is out of date, cannot draw or
-   has no secure context: each is one card in the middle of the page. */
+/* The pairing page, and what a page says that is out of date, waits
+   after an upgrade, cannot draw or has no secure context: each is one card in the middle of the page. */
 #pairing,
 #out-of-date,
+#upgraded,
 #cannot-draw,
 #not-secure {
   display: flex;
@@ -759,6 +808,7 @@ body {
 
 #pairing[hidden],
 #out-of-date[hidden],
+#upgraded[hidden],
 #cannot-draw[hidden],
 #not-secure[hidden],
 #pairing [hidden] {
@@ -767,6 +817,7 @@ body {
 
 #pairing .card,
 #out-of-date .card,
+#upgraded .card,
 #cannot-draw .card,
 #not-secure .card {
   box-sizing: border-box;
@@ -780,6 +831,7 @@ body {
 
 #pairing h1,
 #out-of-date h1,
+#upgraded h1,
 #cannot-draw h1,
 #not-secure h1 {
   margin: 0 0 1rem;
@@ -823,6 +875,7 @@ body {
 #pairing .box:focus-visible,
 #pairing button:focus-visible,
 #out-of-date button:focus-visible,
+#upgraded button:focus-visible,
 #cannot-draw button:focus-visible {
   outline: 2px solid #7aa2f7;
   outline-offset: 1px;
@@ -830,6 +883,7 @@ body {
 
 #pairing button,
 #out-of-date button,
+#upgraded button,
 #cannot-draw button {
   padding: 0.5rem 1.5rem;
   border: 1px solid #7aa2f7;
@@ -841,6 +895,7 @@ body {
 }
 
 /* A thumb reaches it on a phone. */
+#upgraded button,
 #cannot-draw button {
   min-height: 44px;
 }

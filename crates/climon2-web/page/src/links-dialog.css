@@ -1,0 +1,250 @@
+/* The links dialog (links-dialog.ts): a table of the relays in the wide
+   layout, and a card for each in the phone layout. The highlighted relay is
+   expanded: its fingerprint, why its link is down, and its commands. */
+
+#view:not(.phone) > #links-panel:not(.docked) {
+  width: min(820px, 94%);
+}
+
+#links-panel p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+#links-unfollowed,
+#links-empty,
+#links-said:not(:empty) {
+  padding: 8px 16px;
+}
+
+#links-unfollowed,
+#links-error {
+  color: #f7768e;
+}
+
+#links-empty,
+#links-pin-note,
+#links-print {
+  color: #a9aebb;
+}
+
+#links-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The columns of the table: a name and an address have the room that is left. */
+#links-heads,
+#links-rows .relay {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) minmax(0, 2fr) minmax(0, 4fr) minmax(0, 2fr);
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 16px;
+  text-align: start;
+}
+
+#links-heads {
+  color: #a9aebb;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+#links-rows .relay {
+  border: 0;
+  border-top: 1px solid #2a2e37;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+#links-rows .relay[aria-expanded="true"] {
+  background: #262a33;
+}
+
+#links-rows .relay:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -2px;
+}
+
+/* A text that a relay supplied is cut at its end, and never widens the dialog. */
+#links-rows .relay > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#links-rows .label bdi {
+  padding: 1px 6px;
+  border-radius: 0.25rem;
+}
+
+#links-more {
+  display: grid;
+  gap: 8px;
+  padding: 4px 16px 12px;
+  background: #262a33;
+}
+
+#links-more[hidden],
+#links-reason:empty {
+  display: none;
+}
+
+#links-more .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#links-more .acts button {
+  padding: 6px 12px;
+  border: 1px solid #5b6270;
+}
+
+#links-forget,
+#forget-confirm {
+  color: #f7768e;
+}
+
+#links-form {
+  display: grid;
+  gap: 12px;
+  padding: 16px 16px 0;
+}
+
+#links-form[hidden],
+#links-form > [hidden],
+#links-form-says:empty,
+#links-error:empty {
+  display: none;
+}
+
+#links-form > div:not(.buttons, [hidden]) {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+}
+
+#links-pin-note {
+  grid-column: 2;
+  font-size: 12px;
+}
+
+#links-form .buttons {
+  padding: 4px 0 16px;
+}
+
+#links-form input {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: inherit;
+}
+
+#links-form input:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+/* A mark for each digit, and never the digit. */
+#links-pin {
+  -webkit-text-security: disc;
+}
+
+#forget-asks {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 0;
+  overflow-wrap: anywhere;
+}
+
+#forget-asks p {
+  margin: 0;
+}
+
+/* The phone layout: a card for each relay, with its name and the state of its
+   link. The one that is expanded says the rest, each by its name. The list
+   scrolls, and Pair stays at the bottom edge of the sheet. */
+#view.phone > #links-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.phone #links-list:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.phone #links-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.phone #links-form {
+  overflow-y: auto;
+}
+
+.phone #links-heads {
+  display: none;
+}
+
+.phone #links-rows .relay {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 48px;
+  align-items: center;
+}
+
+.phone #links-rows .relay > span:nth-child(n + 3) {
+  display: none;
+}
+
+.phone #links-rows .relay[aria-expanded="true"] > span:nth-child(n + 3) {
+  display: block;
+  grid-column: 1 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.phone #links-rows .relay > span:nth-child(n + 3)::before {
+  margin-inline-end: 8px;
+  color: #a9aebb;
+  content: attr(data-label);
+}
+
+.phone #links-more .acts button {
+  flex: 1;
+  min-height: 44px;
+}
+
+.phone #links-form input {
+  height: 44px;
+  font-size: 16px;
+}
+
+.phone #links-form > div:not(.buttons, [hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.phone #links-pin-note {
+  grid-column: 1;
+}
+
+/* The links slot and the strip's mark of the links open the dialog. */
+#links,
+#view .links {
+  cursor: pointer;
+}

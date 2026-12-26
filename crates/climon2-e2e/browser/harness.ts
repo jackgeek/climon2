@@ -1,7 +1,8 @@
 // What a page test gets besides Playwright's own `page`: a web monitor of its
 // own, and the clocks of both, which stand still until the test moves them.
 // Every test ends with the two blanket checks (blanket.ts), and one that
-// fails keeps what its web monitor printed and its connections (kept.ts).
+// fails keeps what its web monitor printed, its connections and which pages
+// were still drawn (kept.ts).
 import { type Page, test as base, expect } from "@playwright/test";
 import { Requests, Used, found } from "./blanket";
 import { Crashes } from "./crashes";
@@ -71,6 +72,13 @@ interface Fixtures {
    * unless a file's `test.extend` says otherwise.
    */
   reported: string[];
+  /** Whether the web monitor's home has yet to show the first-run hint. It has shown it, unless a file's `test.use` says otherwise. */
+  introduces: boolean;
+  /**
+   * Whether the scenario has programs installed for it alone, which it may
+   * upgrade. No, unless a file's `test.use` says otherwise.
+   */
+  installation: boolean;
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -119,13 +127,15 @@ function scenarios(judge: (faults: string[]) => void) {
     addresses: [[], { option: true }],
     settings: [[], { option: true }],
     reported: [[], { option: true }],
-    web: async ({ addresses, settings, reported, used }, use, info) => {
-      const web = await WebMonitor.start(addresses, settings, reported);
+    introduces: [false, { option: true }],
+    installation: [false, { option: true }],
+    web: async ({ browser, addresses, settings, reported, introduces, installation, used }, use, info) => {
+      const web = await WebMonitor.start(addresses, settings, reported, introduces, installation);
       await use(web);
       try {
         // It still runs, unless the blanket checks stopped it.
         if (info.errors.length > 0) {
-          await keep(web, used, info);
+          await keep(web, browser, used, info);
         }
       } finally {
         await web.stop();

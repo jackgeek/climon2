@@ -31,6 +31,8 @@ export type Row = {
   delete_label: string | null;
   /** Why its latest Delete ended no session, if it did not. */
   delete_error: string | null;
+  /** Why its annotations cannot be changed now, if they cannot. */
+  annotate: string | null;
 };
 
 /** What does not change while the page is connected, as far as the page uses it. */
@@ -44,6 +46,8 @@ export type Setup = {
   /** The status items of the header and of the strip. Null where the user set none. */
   header_items: Entry[] | null;
   strip_items: Entry[] | null;
+  /** Whether the header and the strip may name a key. */
+  show_key_hints: boolean;
   /** Whether a browser can turn notifications on. */
   notifications: boolean;
 };
@@ -65,10 +69,69 @@ export type Relay = {
   name: string;
   /** Whether its link is down, other than by its user's disconnect. */
   down: boolean;
+  /** The status of its link as one word: `linked`, or one of the closed set of a row's `state`. */
+  state: string;
+  /** The same in the monitor library's words, as the links dialog shows it. */
+  label: string;
+  /** The version of its program, once a link told it. */
+  version: string | null;
+  /** The address that reaches it. */
+  address: string;
+  /** The day it was last linked, or the library's word for never. */
+  last_linked: string;
+  /** The fingerprint of its key, to compare with its own screen. */
+  fingerprint: string;
+  /** The day it was paired with. */
+  paired: string;
+  /** Why its link is down and what to do next, while it is. */
+  reason: string | null;
+  /** The relay commands that apply to it now, in the order of the dialog's buttons. */
+  commands: RelayCommand[];
 };
+
+/** A relay command, as a row of relays names it. */
+export type RelayCommand = "pair" | "pair_again" | "edit" | "disconnect" | "reconnect" | "forget";
 
 /** Every relay that the monitor remembers, in the order of the links dialog, and whether changes to them are not followed. */
 export type Relays = { type: "relays"; rows: Relay[]; notice: boolean };
+
+/** A key of a command, by the name that the monitor library has for it, such as `Ctrl+5`. */
+export type Bound = {
+  key: string;
+  /** What gave the command this key. */
+  source: "default" | "settings" | "saved" | "fixed";
+  /** Why it may not reach the page, as the web monitor says it. */
+  warnings: string[];
+};
+
+/** The keys of every command of the monitor library. They are the same in every web view. */
+export type Bindings = {
+  type: "bindings";
+  /** The key after which another runs a command, or is sent on. */
+  prefix: string;
+  /** The key that takes control on the take control screen. */
+  take_control: string;
+  commands: {
+    id: string;
+    name: string;
+    /** The heading that the key bindings screen lists it under. */
+    group: string;
+    /** The session that it acts on: the highlighted row's where a list has the keyboard, and else the selected one, or always that. */
+    session: "target" | "selected" | null;
+    /** Where its keys act: everywhere, or inside this one element. */
+    scope: "everywhere" | "placeholder" | "annotations_editor" | "links_dialog";
+    /** Where its keys come from, or that it has none. */
+    source: Bound["source"];
+    /** Whether the saved key bindings file has an entry for it that cannot be used. */
+    ignored: boolean;
+    keys: Bound[];
+  }[];
+  /** What is wrong with the saved key bindings file, if something is. */
+  notice: string | null;
+};
+
+/** The commands that cannot run now for the session that the web view selected, and why. */
+export type Availability = { type: "availability"; commands: { id: string; reason: string }[] };
 
 /** Rows that are new or changed, and the sessions no longer listed. */
 export type Sessions = { type: "sessions"; rows: Row[]; gone: string[]; complete: boolean };
@@ -156,12 +219,30 @@ export type TextRow = {
 /** A part of the snapshot that the request `id` asked for. */
 export type Part = { type: "part"; id: number; number: number; rows: TextRow[]; last: boolean };
 
+/** A part of the clipboard copy that the request `id` asked for: the next piece of its text, as the session copied it. */
+export type CopyPart = { type: "part"; id: number; number: number; text: string; last: boolean };
+
 /**
  * The answer to a `notifications_key` that was not refused: the public
  * half of the home's notification key, as base64url text, with which a
  * browser subscribes.
  */
 export type Keyed = Result & { error: null; key: string };
+
+/** The answer to a `relay_pair` that paired: the relay, and what it is called. */
+export type Linked = Result & {
+  error: null;
+  /** The relay's public key in hexadecimal. */
+  relay: string;
+  /** The name it is remembered by now. */
+  name: string;
+  /** The name the relay suggested for itself. */
+  suggested: string;
+  /** The fingerprint of its key, to compare with its own screen. */
+  fingerprint: string;
+  /** Whether it was remembered already, and so keeps its name. */
+  known: boolean;
+};
 
 /** The part `number` of the request `id` came, and every one before it. */
 export type PartAck = { type: "part_ack"; id: number; number: number };
@@ -182,6 +263,16 @@ export type Browser = {
   since: number | null;
   /** Whether its notifications are on. */
   notifications: boolean;
+  /**
+   * Whether they are on and are sent: false while its push host is not
+   * among those the serving machine sends to, and while they are off.
+   */
+  notifications_working: boolean;
+  /**
+   * Whether they were on and its push service ended the browser's
+   * subscription: the browser is to make another. Then they are off.
+   */
+  notifications_ended: boolean;
   /** Whether they say fixed words in place of a session's name. Only while they are on. */
   hide_names: boolean;
 };
@@ -249,10 +340,13 @@ export type Message =
   | Sessions
   | Relays
   | Selection
+  | Bindings
+  | Availability
   | Show
   | Result
   | PartAck
   | Part
+  | CopyPart
   | { type: "input_discarded" }
   | Preferences
   | Browsers

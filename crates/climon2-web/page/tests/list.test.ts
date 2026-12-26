@@ -336,13 +336,22 @@ test("the row with the keyboard never loses it for a moment, wherever it moves",
   expect(page.lost).toBe(0);
 });
 
-test("a row can have a button for more beside it, which does nothing yet and chooses nothing", () => {
+test("WANN-08: a row can have a button for more beside it, which names its session and chooses nothing", () => {
+  const asked: string[] = [];
   const { host, shows, chosen } = list();
-  shows([row("1", { title: "vim" })], null, { more: true });
+  const choice = { more: (session: string) => asked.push(session), highlighted: null };
+  shows([row("1", { name: "api", title: "vim" })], null, choice);
   const [item] = host.children as Fake[];
-  expect(item.outline()).toEqual(["li", ["button", ["span", ["bdi", "vim"], " ", ["bdi", "Idle"]]], ["button", "⋯"]]);
-  const more = item.children[1] as Fake;
-  expect(more.attributes).toEqual({ type: "button", class: "more", disabled: "", "aria-hidden": "true" });
-  expect(more.clicked).toEqual([]);
-  expect(chosen).toEqual([]);
+  const [button, cell] = item.children as Fake[];
+  const more = cell.children[0] as Fake;
+  expect(cell.outline()).toEqual(["span", ["button", "⋯"]]);
+  // A listbox may hold no button: in a grid each is a cell of its row.
+  expect([item, button, cell].map(({ attributes }) => attributes.role)).toEqual(["row", "gridcell", "gridcell"]);
+  expect(more.attributes).toEqual({ type: "button", class: "more", title: "Edit annotations", "aria-label": "Edit annotations\napi • vim" });
+  more.clicked.forEach((heard) => heard());
+  expect([asked, chosen]).toEqual([["1"], []]);
+  // The row's session has another name, and the button says so.
+  shows([row("1", { name: "db", title: "vim" })], null, choice);
+  expect((host.children[0] as Fake).children[1]).toBe(cell);
+  expect(more.attributes["aria-label"]).toBe("Edit annotations\ndb • vim");
 });

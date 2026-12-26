@@ -338,13 +338,14 @@ for (const layout of LAYOUTS) {
   test(`WACC-04: Tab and Shift+Tab reach every control of a panel and stay inside it: ${layout.name} @all`, async ({ page, web, browserName }) => {
     await fed(page, web, three("alpha", "beta", "gamma"));
     const wide = layout.name === "wide";
-    const rows = ["row-alpha", "row-beta", "row-gamma"];
+    // On a phone each row has its `⋯` after it, which has no ID of its own.
+    const rows = ["row-alpha", "row-beta", "row-gamma"].flatMap((row) => (wide ? [row] : [row, "list-rows"]));
     for (const panel of PANELS) {
       await opens(page, panel, layout);
       const tab = wide ? [] : [panel.tab];
       const all = panel.title
         ? ["close-settings", panel.tab, ...(panel.passkeys && browserName === "webkit" ? [] : (panel.controls ?? []))]
-        : [...tab, "close-list", ...(panel.name === "Sessions" ? ["search", ...rows] : [])];
+        : [...tab, "close-list", ...(panel.name === "Sessions" ? ["search", ...rows] : (panel.controls ?? []))];
       await page.locator(`#${all[0]}`).focus();
       const walk = async (key: string) => {
         const seen: (string | undefined)[] = [];

@@ -22,8 +22,15 @@ and a notification goes only to a browser that is paired at that moment
 ([#1419](https://github.com/jackgeek/climon2/issues/1419)); and a
 subscription is taken, and a notification sent, only at a known push host
 or at one the user listed
-([#1420](https://github.com/jackgeek/climon2/issues/1420)). Removing the
-subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
+([#1420](https://github.com/jackgeek/climon2/issues/1420)); and the
+subscription of a pairing that was revoked, forgotten or not used for its
+days is deleted, by the web monitor and by the commands on the serving
+machine, running or stopped, and a browser that was paired at an address
+that is not served now is sent nothing
+([#1423](https://github.com/jackgeek/climon2/issues/1423)). How many
+notifications one browser receives is limited, and what is tried again
+([#1422](https://github.com/jackgeek/climon2/issues/1422)). Of
+[THR-12](#thr-12), the list
 on the serving machine, `c2 web list`, and the list that a web view is told
 are implemented
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), and the page
@@ -42,11 +49,19 @@ web view that is sent it and does not answer within those three seconds is
 not sent it again, a
 change that is made while no web monitor runs is announced nowhere, and an
 entry that reaches the web monitor's files by other means than the web
-monitor is not announced. The notification of a pairing is not implemented.
+monitor is not announced. A pairing is also told, as a notification, to
+every other browser that has notifications on
+([#1423](https://github.com/jackgeek/climon2/issues/1423)). It has stated
+limits too: a browser that has notifications off is sent none, a push
+service may delay or drop it, and it is not sent again.
+[How relays are managed in a web view](#how-relays-are-managed-in-a-web-view)
+is implemented, with its stated limit
+([#1409](https://github.com/jackgeek/climon2/issues/1409)).
 Of [THR-10](#thr-10), the page empties itself after ten minutes without a
 connection and when its user leaves it
-([#1389](https://github.com/jackgeek/climon2/issues/1389)). Nothing else
-here is implemented.** It comes from
+([#1389](https://github.com/jackgeek/climon2/issues/1389)). Of the terminal
+interface, [what a monitor writes to its host](#what-a-monitor-writes-to-its-hosts-title-and-clipboard)
+is implemented. Nothing else here is.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
@@ -67,8 +82,10 @@ for annotations and typed text by
 for who vouches for a push service, and whose code does the web monitor's
 cryptography, by
 [Record which Rust crates the web monitor may depend on](https://github.com/jackgeek/climon2/issues/1322),
-and for Windows by
-[the amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525).
+for Windows by
+[the amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525),
+and for what a monitor writes to its host's title and clipboard by
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -454,6 +471,13 @@ and recorded in
   The web monitor believes what a signed-in web view says of itself.
   **Stated limit:** so any paired browser can keep the other browsers from
   being notified. Revoking its pairing ends that.
+- Any paired browser, and the serving machine, can turn another browser's
+  notifications off. Nothing but the browser itself turns them on.
+- A subscription lasts as long as its pairing. It is deleted when the pairing
+  is revoked, forgotten or ends unused, and revoking everything deletes the
+  key that sends as well. A browser is warned once, three days before its
+  pairing would end unused, or when the web monitor next starts after that. **Stated limit:** a notification that was handed
+  to a push service before the pairing ended may still be delivered.
 - The address to send to comes from the browser. The web monitor sends only
   over HTTPS and never follows a redirect. It sends only to a host under a
   domain that Apple, Microsoft or Mozilla runs for push alone, to one of the
@@ -512,6 +536,11 @@ and recorded in
 - **Stated limit:** whoever holds a paired browser can use a tap to switch
   to another session. That grants nothing new, because the same browser can
   choose any session from the list.
+- A push service that says that a subscription is gone ends it: the web
+  monitor deletes it, and the browser makes another when it is next open, if
+  its user still allows notifications. **Stated limit:** so a push service can
+  end the notifications of its own browsers until then. It can also deliver
+  nothing at all, and the web monitor cannot tell.
 - When it starts, the web monitor states how many browsers have notifications
   on, which companies it will contact, and each host the user has listed.
 - A notification that the web monitor never sent can show any text and open
@@ -637,9 +666,17 @@ view connects again by itself.
   them.
 - It also keeps the user's own text in the memory of its script, so that a
   long loss costs them no work: what they wrote in the composer, the page's
-  field for text of several lines, and what they inserted from it, by session
-  reference. The page shows none of it until it is connected again. Whoever
+  field for text of several lines, what they inserted from it, by session
+  reference, and a session's name or note that they changed and that is not
+  saved, by session reference too. A note that was changed holds what the user
+  left of the stored one. The page shows none of it until it is connected again,
+  with one exception, which the next item states. Whoever
   can read the memory of the user's browser can read it.
+- A page that was left behind by an upgrade and holds such text, not inserted
+  or saved, does not reload itself. It discards everything else at once and
+  shows that text, however long it waits, until its user reloads or leaves the
+  page. It would otherwise be lost: that page never connects again. Whoever
+  can see the screen can read the text. It is not stored.
 - A page that was asleep measures those ten minutes by the clock when it
   wakes, before it shows anything else. The browser decides when a page that
   wakes first runs its script, so the picture that the browser itself kept
@@ -655,10 +692,12 @@ view connects again by itself.
   everything it holds, drafts included, so a copy the browser keeps for its
   Back button holds no session content. A restored copy loads afresh, which
   counts as the user opening the page.
-- The page reloads itself after an upgrade. Across that one reload it keeps a
+- The page otherwise reloads itself after an upgrade. Across that one reload it keeps a
   marker in the tab: that it reloaded itself, and the identifier of the
   session it was showing. The marker holds no session content, is deleted
-  when read, and is the only thing the web view keeps for a reload. A page
+  when read, and is the only thing the web view keeps for a reload. It proves
+  nothing: the next page signs in as any other, and by the marker it can take a
+  session from nobody. A page
   that reloads to be rid of an impostor's worker ([THR-19](#thr-19)) keeps
   a like marker across that reload, which says only that it reloaded.
 
@@ -830,11 +869,25 @@ always means a browser's.
 
 - Adding a relay takes its **PIN**: a one-time number that the relay shows on
   its own screen for five minutes.
-- A web view shows a mark for each digit typed, never the digit. It keeps the
-  PIN nowhere in the browser ([THR-10](#thr-10)) and clears the field when
-  its connection to the web monitor is lost.
+- A web view shows a mark for each digit typed, never the digit, and has
+  nothing that shows the digits. It keeps the PIN nowhere in the browser
+  ([THR-10](#thr-10)): the field is no part of a form that a browser
+  remembers, and the page's own logic holds the PIN only to send it. The
+  field is emptied when its form closes, when the relay is added, and when
+  the connection to the web monitor is lost, and takes no PIN while the
+  connection is lost.
+- The web monitor uses the PIN for the one attempt it was sent for, and
+  keeps it nowhere afterwards.
+- Adding a relay belongs to the web monitor once a web view asked for it. It
+  ends the same when that web view is gone, and its outcome is recorded.
+  One relay is added at a time: a second request meanwhile is refused, from
+  any web view, and begins nothing.
+- A web view names a relay by its key, never by its name. A request about a
+  relay that was forgotten meanwhile changes nothing, and its web view is
+  told that the relay is no longer remembered.
 - Every change a web view makes to a relay is recorded in the general log
-  with the browser ID of the paired browser that made it. Adding and
+  with the browser ID of the paired browser that made it, and so is one that
+  was asked for and not made. Adding and
   forgetting a relay are also printed on the serving machine's terminal. The
   PIN appears in no record ([THR-04](#thr-04)).
 - A session reached through a relay, a
@@ -903,6 +956,94 @@ against, and either may keep or learn words typed into a page whatever the
 page asks. A user who does not want typed words kept turns those features off
 in the browser and in the keyboard's settings.
 
+## How clipboard copies are handled in a web view
+
+Decided in
+[ADR 0023](../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)
+and on
+[Define how a web view fetches a session's clipboard copy](https://github.com/jackgeek/climon2/issues/1263).
+A [clipboard copy](../../GLOSSARY.md#status-and-attention) is text that a
+program in a session copied. It may be a password or a key, and it is
+supplied by the session, so it is untrusted like everything else a session
+supplies.
+
+- The session's daemon alone holds a copy. Until a web view asks for it, the
+  web monitor and every browser know its number and its size and nothing
+  more. A toast that announces a copy names the session and the size, never
+  the text.
+- A copy is fetched only when a web view asks for it, which the page does
+  only on the user's own command. It is sent to that web view and to no
+  other, whatever else is connected.
+- The web monitor has room for one copy at a time, of at most
+  `monitor.limits.payload.clipboard_kib`. A larger one is refused from its
+  announced size, before any of it is fetched. A later request, in any web
+  view, takes the place of an earlier one, which is told so.
+- A web view gets the whole copy, exactly as the session copied it, or none
+  of it that it may use. A copy that is not valid text is refused and never
+  changed to make it valid. The page uses nothing of a copy before the web
+  monitor says that all of it came.
+- The web monitor drops a copy once its last part is made, and when the
+  fetch, the sending or the connection ends in any other way. A fetch that
+  a lost connection ended is not carried on by another connection.
+- No copy, and no part of one, is written to a log, to a file or to the web
+  monitor's terminal, or put in an error. An error says why in fixed words
+  and sizes.
+- Asking for a copy changes nothing else: it takes control of no session
+  and acknowledges no attention.
+- The page writes a session's copy to the device's clipboard only by the
+  command **Copy session clipboard**, which the user runs with a key or a tap. The
+  write begins inside that key press or tap. No toast, no tap on a toast and
+  no message of the web monitor begins one.
+- The device's clipboard is given the whole copy or nothing. The page holds
+  a copy only until the browser has taken or refused it, shows it nowhere,
+  and names it in no notice. A copy that the browser refuses is dropped, and
+  only the command fetches it again.
+- The command cannot run in a browser that has no function to write the
+  clipboard, nor while the connection is lost. Nothing is fetched then.
+
+Three limits are stated. Any web view of a paired browser may fetch the copy
+of any session that is listed, whichever session it shows and whether or not
+it controls one: a paired browser is trusted with every session
+([Who is trusted](#who-is-trusted)). While a copy is sent, its bytes are in
+the web monitor's memory and in the messages on their way to the browser,
+which the [transport](../../GLOSSARY.md#web-monitor) carries. And once a
+page has a copy, what the browser, the device's clipboard and the other
+programs on the device do with it is outside this model.
+
+## Copies of selected text from a web view
+
+Decided on
+[Snapshot mode in the web view, and Copy selection](https://github.com/jackgeek/climon2/issues/1986).
+**Copy session clipboard** is not the only act that writes the device's
+clipboard. The command **Copy selection** and the page's copy panel write it
+too, with text that the user sees and by their own act. Copy selection copies a
+[text selection](../../GLOSSARY.md#restoration-and-presentation), or in
+[Snapshot mode](../../GLOSSARY.md#restoration-and-presentation) the whole
+picture of the page when nothing is selected.
+
+- The page writes the clipboard only when the user runs the command, or uses
+  the browser's own Copy. No selection alone, no session and no message of the
+  web monitor begins a write.
+- A copy is plain text and holds what is shown. A concealed cell becomes a
+  space, and characters that draw nothing are left out.
+- A copy holds only text that was shown selected. When a session has changed
+  the selected cells, the selection ends and nothing is copied. A cell that is
+  written again with the same text is not noticed.
+- In Snapshot mode the picture is made once, of what the page showed. Nothing
+  that a session, a relay or the web monitor sends afterwards changes it or
+  what a copy of it holds.
+- While the mode is on no mouse reaches a session. A key or a paste first ends
+  the mode and only then goes on, so nothing is typed at a session that the
+  user cannot see.
+- The picture is in the page's memory alone. It goes when the mode ends, when
+  the browser is signed out or revoked, and with everything else of the page
+  ten minutes after the connection was lost ([THR-10](#thr-10)).
+
+Three limits are stated. A copy can hold text of a session or a relay, which
+are untrusted, beside the page's own; pasting it anywhere is the user's own
+act. A copy has no limit of its own on its size: it is at most what the page
+holds. And what the device does with a copy is outside this model.
+
 ## The web monitor on Windows
 
 Decided on
@@ -946,6 +1087,126 @@ The Windows facts these decisions rest on
 ARM64 and on Windows Server 2025. A phone reading the QR code, a sign-out
 and a shutdown have not. A measurement that contradicts a decision reopens
 it.
+
+## What a monitor writes to its host's title and clipboard
+
+Decided on
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
+The title is built ([#1504](https://github.com/jackgeek/climon2/issues/1504));
+so is the text selection's copy, by a right-click
+([#1505](https://github.com/jackgeek/climon2/issues/1505)) and by the Copy
+selection command
+([#1507](https://github.com/jackgeek/climon2/issues/1507)), and what ends a
+text selection ([#1506](https://github.com/jackgeek/climon2/issues/1506)),
+and Snapshot mode
+([#1508](https://github.com/jackgeek/climon2/issues/1508)). A monitor's
+[host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor
+writes the host's window title and, at the user's request, the host's
+clipboard. The web view follows the same rules for its
+page's title. Its rules for the browser's clipboard are in
+[Copies of selected text from a web view](#copies-of-selected-text-from-a-web-view).
+
+- The monitor sets the host's title only to its own fixed text:
+  `🔗 climon2 (n)`, where n is the number of sessions that need attention, or
+  `🔗 climon2` when none do. No text from a session or a relay, such as a
+  title, a name or a note, ever reaches the host's title. So neither can
+  rename the user's window or put text there. n counts local and remote
+  sessions alike, so a session, or a relay through the sessions it offers,
+  can change the count and nothing else.
+- While the monitor runs, its title changes at most once for each frame it
+  paints. The monitor does not hold back or group changes beyond that, so it does not
+  promise a steady title while sessions change often. While the host takes
+  no output, the monitor keeps only the newest attention state and count for
+  it, so what waits for the host does not grow however often sessions change
+  ([#1905](https://github.com/jackgeek/climon2/issues/1905)).
+- The monitor saves the host's title when it starts and restores it at an
+  orderly exit. It never asks the host for its title. A host that keeps no
+  saved titles shows `🔗 climon2` after exit, and a crash restores nothing.
+- The monitor writes the host's clipboard for a
+  [text selection](../../GLOSSARY.md#restoration-and-presentation) only when
+  the user asks: a right-click in the session's area while there is a text
+  selection, or the Copy selection command. In [Snapshot mode](../../GLOSSARY.md#restoration-and-presentation)
+  the same acts with nothing selected copy the whole screen. Nothing writes
+  the clipboard on a press or a drag alone.
+- A copy is what is shown, as plain text, and at most 64 KiB; a larger one
+  writes nothing. A concealed cell becomes a space and characters that draw
+  nothing are left out, so a copy holds no text the screen did not show.
+  The characters that draw nothing are those Unicode says a display ignores
+  by default, such as zero-width characters and direction marks.
+- A copy holds only text that was shown selected. A session's program can
+  change its screen between the user's selecting and copying, so the monitor
+  checks, before each frame and again at the copy, that the selected lines
+  still show what they showed; when they do not, the text selection ends and
+  nothing is copied. The check compares a keyed digest of each line, with a
+  key made afresh each run, and reads a bounded number of lines, so a
+  session's output cannot hold the monitor up by it. The monitor does not
+  promise to notice a cell rewritten with the same text.
+- In Snapshot mode the monitor shows one frame, the one it drew as the mode
+  turned on, until the mode ends, and a copy there holds only characters of
+  that frame: no style, no control character, and nothing a session or a
+  relay sent after it. A session cannot change the frozen screen or what a
+  copy of it holds. The frame is the whole screen, so a copy of it can hold
+  the monitor's own text beside the session's: labels, names and notes of
+  other sessions, local or remote, that the drawers showed. It reaches the
+  clipboard only by the user's own copy.
+- While Snapshot mode is on, no key, paste, mouse report or wheel notch
+  reaches a session. A key or a paste first ends the mode, and only then goes
+  on (the paste a host makes of a right-click that copied is dropped, and
+  leaves the mode on), so nothing is typed at a screen the user cannot see. The monitor does
+  not show what the session prints meanwhile, and says so only by the
+  `Snapshot` cue or marker: a user who leaves the mode on sees a screen that may be
+  long out of date. The session is not counted as viewed, so its attention
+  still raises the bell, the host's title count and, once the mode ends, its
+  toast.
+- Wherever the screen does not show `Snapshot` whole in the band's control
+  slot, Snapshot mode says it is on with a marker of the monitor's own at
+  the right end of the host's first row
+  ([#2030](https://github.com/jackgeek/climon2/issues/2030)): with chrome
+  off, with the drawers hidden, and where a setting or a narrow host leaves
+  the slot's word out. The monitor decides this from the frame it draws, and
+  draws the marker over every frame of the mode, after everything else, so
+  nothing a session or a relay sends can remove it, cover it or change it,
+  and no copy holds it. So a frozen screen always says so, in the slot or in
+  the marker. Where the band or the status bar shows, the marker's cells are
+  on its row, which is never a session's. One limit is stated: with the
+  drawers hidden the reverse is not promised. There every
+  cell of the host is the session's while the mode is off, the marker's
+  place included, so a session can show the same word there in the same
+  style, before the mode is turned on or after it ends. The marker showing
+  there is therefore not proof that the screen is frozen, any more than a band
+  drawn by a session there would be proof of anything. What such a session
+  gains is small: a key typed at a screen taken for frozen reaches the
+  session, as it would after ending the mode, and a right-click there copies
+  nothing. A user who needs a cue that no session's text can reach shows the
+  drawers: the band's cells are never a session's.
+- Selecting and copying send nothing to the session, and the monitor never
+  reads the host's clipboard. Where the host itself pastes on the right-click
+  that copied, as VS Code on Windows does, the monitor drops that paste
+  ([#2048](https://github.com/jackgeek/climon2/issues/2048)). It can tell
+  only a bracketed paste, and only by its arriving before the button's
+  release.
+- A remote session's machine is drawn as a reversed chip, and the monitor
+  never draws text from a session or a relay reversed as a run of its own, so
+  no title, name or note can pass for a machine's chip
+  ([#1474](https://github.com/jackgeek/climon2/issues/1474)). The monitor
+  draws a chip only from the machine it holds for a session or a relay, never
+  from a label's text, and the chip stays reversed with colour off. It
+  promises no more than that: the chip shows the name this home remembers
+  the relay by, which is not proof of which machine it is, and two names may
+  look alike or be cut to the same 16 cells; the links dialog shows each
+  relay's key fingerprint. A user who sets `tui.theme.machine` to a plain
+  style gives the difference up. The promise covers the chrome, not the
+  session's own screen, which the session draws as it likes inside its
+  frame.
+- A session's own clipboard writes still reach the host only through the
+  user's copy command, as a
+  [clipboard copy](../../GLOSSARY.md#status-and-attention).
+
+Three limits are stated. Anyone who can see the user's window list sees how
+many sessions need attention. A host that cannot save titles keeps the
+monitor's title after it exits. And what is shown may come from a session or
+a relay, which are untrusted: a copy carries that text as it is, and pasting
+it anywhere is the user's own act.
 
 ## Decisions still open
 

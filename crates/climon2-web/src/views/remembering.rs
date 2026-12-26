@@ -4,7 +4,8 @@
 //! there.
 //!
 //! - What is remembered is what a user did: the last session that a web
-//!   view of the browser selected, or took control of, by its user's act.
+//!   view of the browser selected, went to by the attention jump, or took
+//!   control of, by its user's act.
 //!   A session that comes to a web view by itself, when another one lets
 //!   go of it, changes nothing: the user is where they chose to be. So
 //!   does a request that was refused.
@@ -92,9 +93,10 @@ mod tests {
     // #239, item 5, and from the web view protocol's Hello section.
     use super::*;
     use crate::{
-        asked::Code,
+        asked::{Code, Refusal},
         hello::tests::HELLO,
         log::tests::{Held, logged},
+        showing::Request,
         signin::tests::{HERE, paired_at},
         socket::tests::browser,
         views::tests::{AT, FIRST, Frame, Hall, quiet, told},
@@ -151,6 +153,41 @@ mod tests {
         hall.sent(browser.get_ref(), vec![Frame::text(saves.to_string())], AT);
         assert_eq!(told(&mut browser)["error"], Value::Null);
         assert_eq!(last(&hall, &paired), None);
+    }
+
+    /// WSEL-03: so is the session that the attention jump went to, which the
+    /// library's thread names, once. A jump that went nowhere changes nothing.
+    #[test]
+    fn wsel_03_the_session_of_a_jump_is_what_its_browser_showed_last() {
+        let (mut hall, paired) = hall();
+        browsers::shows(hall.home.path(), &paired, "0b7c").unwrap();
+        let mut browser = hall.opened();
+        let view = hall.lines.asked()[0].view;
+        let mut id = 0;
+        let mut jumps = |hall: &mut Hall, answer: Result<(), Code>| {
+            id += 1;
+            let request = json!({ "type": "attention_jump", "id": id });
+            hall.sent(
+                browser.get_ref(),
+                vec![Frame::text(request.to_string())],
+                AT,
+            );
+            let asked = hall.lines.asked().remove(0).asks;
+            assert_eq!(asked, [Ask::Request(Request::Jump)]);
+            if answer.is_ok() {
+                hall.lines.jumped(view, "0b7d".to_owned());
+            }
+            let refused = |code| Refusal { code, text: None };
+            hall.lines.answer(view, answer.map_err(refused));
+            hall.turn(&[false], AT);
+            assert_eq!(told(&mut browser)["error"] == Value::Null, answer.is_ok());
+            last(hall, &paired)
+        };
+        let nowhere = Err(Code::Unavailable);
+        assert_eq!(jumps(&mut hall, nowhere).as_deref(), Some("0b7c"));
+        assert_eq!(jumps(&mut hall, Ok(())).as_deref(), Some("0b7d"));
+        browsers::shows(hall.home.path(), &paired, "0b7c").unwrap();
+        assert_eq!(jumps(&mut hall, nowhere).as_deref(), Some("0b7c"));
     }
 
     /// A choice stands when it cannot be saved. The log says so, and does
@@ -237,7 +274,7 @@ mod tests {
             ("itself", "41", returns()),
         ] {
             let (mut hall, paired) = hall();
-            hall.notifications.stands("0b7e", 41);
+            hall.notifications.numbers("0b7e", 41);
             let stream = hall.signs_in();
             browsers::shows(hall.home.path(), &paired, "0b7c").unwrap();
             let hello = HELLO.replacen("\"user\"", &format!("\"{opened}\""), 1);
@@ -268,7 +305,7 @@ mod tests {
     #[test]
     fn wpush_09_an_open_page_goes_to_the_session_of_a_notification_its_user_tapped() {
         let (mut hall, _) = hall();
-        hall.notifications.stands("0b7e", 41);
+        hall.notifications.numbers("0b7e", 41);
         let stream = hall.signs_in();
         hall.sent(&stream, vec![Frame::text(HELLO)], AT);
         // What it asked before is taken.

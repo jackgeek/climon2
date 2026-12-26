@@ -20,6 +20,8 @@ use climon2_core::{
     config::{Limits, web::WebConfig},
     layout::{ExecutableHome, HomeLayout, VersionBinary},
 };
+/// The PIN of a relay's link invitation.
+pub(crate) use climon2_monitor::Pin;
 /// What a shutdown of the monitor proved.
 pub(crate) use climon2_monitor::Verdict;
 /// How a file that climon2 remembers choices in is read and replaced.
@@ -29,6 +31,10 @@ use climon2_monitor::{
     TICK, View,
 };
 use climon2_platform::home;
+#[cfg(test)]
+pub(crate) use keys::tests::keys_in;
+/// The keys of the commands, and what can run where nothing is selected.
+pub(crate) use keys::{Keys, unselected};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -43,10 +49,14 @@ mod copying;
 mod deleting;
 mod grace;
 mod history;
+mod jumping;
+mod keys;
 mod leaving;
+mod linking;
 mod links;
 mod looking;
 mod opening;
+mod pulling;
 mod reserving;
 mod restarting;
 mod resuming;
@@ -155,6 +165,15 @@ impl Drop for Left {
     }
 }
 
+/// The clock the relays' links run on: the system's, or in a test build
+/// the one a packaged scenario moves on, as in the terminal monitor (#504).
+fn link_clock() -> Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::link_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    Arc::new(System)
+}
+
 fn inputs(
     home: HomeLayout,
     executables: ExecutableHome,
@@ -169,7 +188,7 @@ fn inputs(
         own: library::own_session(),
         filter,
         dispatch,
-        link_clock: Arc::new(System),
+        link_clock: link_clock(),
         look_clock: Arc::new(System),
         schedule_clock: Arc::new(System),
         shutdown_clock: Arc::new(library::Shutdown),
@@ -243,6 +262,8 @@ struct Listed {
     undeleted: Option<String>,
     /// Why its annotations cannot be changed now, if they cannot.
     read_only: Option<String>,
+    /// The number and size of the newest clipboard copy it gave notice of.
+    copy: Option<(u64, u64)>,
 }
 
 /// What the monitor says that web views are told of.
@@ -263,6 +284,7 @@ impl Seen {
             Some(Listed {
                 undeleted: monitor.undeleted(&view.id).map(str::to_owned),
                 read_only: annotatable.err().map(|why| why.to_string()),
+                copy: monitor.copy_held(&view.id),
                 view,
                 detail,
                 offer,
@@ -290,9 +312,8 @@ impl Seen {
 /// attention.
 fn quiet(state: SessionState) -> Standing {
     match state {
-        SessionState::Acknowledged | SessionState::Running | SessionState::Idle => {
-            Standing::Unremarkable
-        }
+        SessionState::Acknowledged => Standing::Acknowledged,
+        SessionState::Running | SessionState::Idle => Standing::Unremarkable,
         _ => Standing::Unreached,
     }
 }
@@ -346,8 +367,9 @@ impl Listed {
             // The library does not say of a row whether it keeps history. The
             // `selection` of a web view says it of the session it shows.
             "history": false,
-            // Copies come with #1411.
-            "copy": null,
+            // Never more of a copy than this: its bytes come to the one
+            // web view that asks for them (`pulling`).
+            "copy": self.copy.map(|(number, size)| json!({ "number": number, "size": size })),
             "delete": offered(self.offer),
             // One source for the words of every monitor: the library's.
             "delete_label": self.offer.map(Offer::label),
@@ -647,6 +669,7 @@ pub(crate) mod tests {
             offer: Some(Offer::TerminateAndRemove),
             undeleted: None,
             read_only: None,
+            copy: Some((3, 1_048_576)),
         }
     }
 
@@ -662,6 +685,7 @@ pub(crate) mod tests {
         row.offer = None;
         row.undeleted = Some("Termination not confirmed: lost".to_owned());
         row.read_only = Some("Not connected".to_owned());
+        row.copy = None;
         row
     }
 
@@ -680,7 +704,8 @@ pub(crate) mod tests {
                 "command": "cargo build", "colour": "bright-blue",
                 "note": "look <b>here</b>", "state": "needs_attention",
                 "letter": "N", "status": "Needs attention", "changed": 1_797_498_720_123_u64,
-                "order": 0, "history": false, "copy": null,
+                "order": 0, "history": false,
+                "copy": { "number": 3, "size": 1_048_576 },
                 "delete": "terminate",
                 "delete_label": "Terminate and remove", "delete_error": null,
                 "annotate": null,
@@ -835,7 +860,7 @@ pub(crate) mod tests {
             (SessionState::FailedSignal, true, Standing::Failed),
             (SessionState::NeedsAttention, true, Standing::NeedsAttention),
             (SessionState::Running, false, Standing::Unremarkable),
-            (SessionState::Acknowledged, false, Standing::Unremarkable),
+            (SessionState::Acknowledged, false, Standing::Acknowledged),
             (SessionState::Idle, false, Standing::Unremarkable),
             (SessionState::Disconnected, false, Standing::Unreached),
         ] {
@@ -883,8 +908,8 @@ pub(crate) mod tests {
     /// executable home.
     pub(super) fn home(
         prepare: impl FnOnce(&Path),
-    ) -> (tempfile::TempDir, HomeLayout, ExecutableHome) {
-        let folder = tempfile::tempdir().unwrap();
+    ) -> (climon2_test_home::TempHome, HomeLayout, ExecutableHome) {
+        let folder = climon2_test_home::temp_home();
         let root = fs::canonicalize(folder.path()).unwrap();
         prepare(&root);
         let executables = root.join("executables");
@@ -895,7 +920,7 @@ pub(crate) mod tests {
 
     /// A monitor on a home of its own, which `prepare` filled, as the
     /// library's thread starts it.
-    pub(super) fn monitor(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Monitor) {
+    pub(super) fn monitor(prepare: impl FnOnce(&Path)) -> (climon2_test_home::TempHome, Monitor) {
         let (folder, layout, executables) = home(prepare);
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
         let config = WebConfig::parse(b"").unwrap();
@@ -905,7 +930,7 @@ pub(crate) mod tests {
     }
 
     /// A library on a home of its own, its board, and that home.
-    fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+    fn started(prepare: impl FnOnce(&Path)) -> (climon2_test_home::TempHome, Board, Library) {
         recalling(prepare, Remembered::default())
     }
 
@@ -913,7 +938,7 @@ pub(crate) mod tests {
     fn recalling(
         prepare: impl FnOnce(&Path),
         recalled: Remembered,
-    ) -> (tempfile::TempDir, Board, Library) {
+    ) -> (climon2_test_home::TempHome, Board, Library) {
         let (folder, layout, executables) = home(prepare);
         let board = Board::default();
         let config = WebConfig::parse(b"").unwrap();

@@ -61,7 +61,7 @@ test("the cursor keys are those that the program asked for", () => {
   expect(typed).toEqual(["\x1bOA\x1bOA", "\x1bOB"]);
 });
 
-test("a program that has the mouse gets the wheel, and nothing of a finger", () => {
+test("a program that has the mouse gets the wheel, and no key of a finger", () => {
   const { after } = started();
   expect(after("\x1b[?1049h\x1b[?1000h")).toEqual([[], true]);
   expect(after("\x1b[?1007h")).toEqual([[], true]);
@@ -73,4 +73,23 @@ test("a new picture ends the mode", () => {
   expect(after("\x1b[?1007h\x1b[?1049h")).toEqual([KEYS, true]);
   alternate.begins();
   expect(after("")).toEqual([[], false]);
+});
+
+test("a program that has the mouse over the alternate screen gets a turn of the wheel for three rows of a finger", () => {
+  const { alternate, after } = started();
+  const turns = (...rows: number[]) => rows.map((by) => alternate.drawn(by) + 0);
+  // The normal screen has a history, which the finger scrolls.
+  after("\x1b[?1000h");
+  expect(turns(9, -9)).toEqual([0, 0]);
+  after("\x1b[?1049h");
+  alternate.touched();
+  expect(turns(1, 1, 1, 7, 2)).toEqual([0, 0, 1, 2, 1]);
+  expect(turns(-1, -1, -1, -6)).toEqual([0, 0, -1, -2]);
+  // Another finger begins anew.
+  expect(turns(2)).toEqual([0]);
+  alternate.touched();
+  expect(turns(1, 2)).toEqual([0, 1]);
+  // Nobody has the mouse any more.
+  after("\x1b[?1000l");
+  expect(turns(9, -9)).toEqual([0, 0]);
 });

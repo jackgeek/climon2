@@ -40,7 +40,8 @@ Then a [`selection`](selection.md) that names the session, and a
   prove that control was granted: the `selection` says how that stands, and
   the `show` comes when it was.
 - The web monitor takes control from whoever has it, a monitor in a terminal
-  included. It does so only for this message and for
+  included. It does so only for this message, for
+  [`attention_jump`](attention-jump.md) and for
   [`session_take_control`](session-take-control.md), never because a web
   view connected. A page that the user opens takes its session from another
   web view at most ([Hello](README.md#hello)).

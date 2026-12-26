@@ -63,14 +63,23 @@ export class HistoryView {
     const { host, pane } = this;
     const { alternate, terminal } = this.emulator;
     // Each acts on its own screen.
+    let at = { clientX: 0, clientY: 0 };
     const finger = new Finger((rows) => {
       pane.by(rows, 0);
-      alternate.drawn(rows);
+      const turns = alternate.drawn(rows);
+      for (let turn = 0; turn < Math.abs(turns); turn += 1) {
+        // xterm.js reports the wheel as the program asked for it.
+        const { DOM_DELTA_LINE } = WheelEvent;
+        this.screen?.dispatchEvent(
+          new WheelEvent("wheel", { ...at, deltaY: Math.sign(turns), deltaMode: DOM_DELTA_LINE, bubbles: true, cancelable: true }),
+        );
+      }
     });
     host.addEventListener(
       "pointerdown",
       ({ pointerType, pointerId, clientY, isPrimary }) => {
         if (pointerType === "touch") {
+          alternate.touched();
           finger.touches(pointerId, clientY, isPrimary);
         }
       },
@@ -78,9 +87,10 @@ export class HistoryView {
     );
     host.addEventListener(
       "pointermove",
-      ({ pointerType, pointerId, clientY }) => {
+      ({ pointerType, pointerId, clientX, clientY }) => {
         const { screen } = this;
         if (pointerType === "touch" && screen) {
+          at = { clientX, clientY };
           const row = screen.getBoundingClientRect().height / terminal.rows;
           if (finger.moves(clientY, row)) {
             // The row under it may be drawn anew, and the finger may leave the session.

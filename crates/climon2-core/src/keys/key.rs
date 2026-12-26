@@ -21,9 +21,11 @@ pub enum Code {
     Home,
     End,
     Delete,
+    /// Outside the binding vocabulary: it moves between areas.
+    Tab,
 }
 
-const NAMED: [(&str, Code); 9] = [
+const NAMED: [(&str, Code); 10] = [
     ("Up", Code::Up),
     ("Down", Code::Down),
     ("Left", Code::Left),
@@ -33,6 +35,7 @@ const NAMED: [(&str, Code); 9] = [
     ("Home", Code::Home),
     ("End", Code::End),
     ("Delete", Code::Delete),
+    ("Tab", Code::Tab),
 ];
 
 /// One key a command can be bound to.
@@ -49,7 +52,8 @@ pub struct Key {
 pub enum KeyError {
     /// The string names no key.
     Invalid,
-    /// The key exists but belongs to the terminal or the shell, with why.
+    /// The key exists but belongs to the terminal, the shell or the
+    /// monitor's areas, with why.
     Unbindable(Key, &'static str),
 }
 
@@ -67,6 +71,8 @@ const ESCAPE: &str = "Ctrl+[ is Escape";
 const QUIT: &str = "Ctrl+\\ is quit";
 const ALTGR: &str = "Ctrl+Alt is AltGr on Windows";
 const ALT_SHIFT_O: &str = "Alt+Shift+O looks like the start of another key";
+const TAB: &str = "Tab moves between areas";
+const SHIFT_TAB: &str = "Shift+Tab moves between areas";
 /// Ctrl held, and neither Alt nor Shift.
 const CTRL_ALONE: (bool, bool, bool) = (true, false, false);
 
@@ -78,6 +84,15 @@ impl Key {
             .or_else(|| Self::modified(text))
             .ok_or(KeyError::Invalid)
             .and_then(Self::bindable)
+    }
+
+    /// The key `text` names, whether or not a command may have it: `Tab`
+    /// is a key no command can be given.
+    pub fn named(text: &str) -> Option<Self> {
+        match Self::parse(text) {
+            Ok(key) | Err(KeyError::Unbindable(key, _)) => Some(key),
+            Err(KeyError::Invalid) => None,
+        }
     }
 
     /// A key a device decoded, if a command may have it: one the grammar
@@ -148,6 +163,7 @@ impl Key {
         match self.code {
             Code::Char(character) => self.allowed_with(character),
             Code::Space => self.held() == CTRL_ALONE,
+            Code::Tab => matches!(self.held(), (false, false, _)),
             _ => self.one_or_no_modifier(),
         }
     }
@@ -168,12 +184,23 @@ impl Key {
         }
     }
 
-    /// Why the terminal or the shell keeps this key, if it does.
+    /// Why the terminal, the shell or the monitor's areas keep this key, if
+    /// one does.
     fn kept(self) -> Option<&'static str> {
-        match (self.code, self.held()) {
-            (Code::Char('a'..='z'), (true, true, _)) => Some(ALTGR),
-            (Code::Char('o'), (_, true, true)) => Some(ALT_SHIFT_O),
-            (Code::Char(letter), (true, _, _)) => kept_letter(letter),
+        match self.code {
+            Code::Char(character) => self.kept_with(character),
+            Code::Tab => Some([TAB, SHIFT_TAB][usize::from(self.shift)]),
+            _ => None,
+        }
+    }
+
+    /// Why the terminal or the shell keeps these modifiers with `character`,
+    /// if one does.
+    fn kept_with(self, character: char) -> Option<&'static str> {
+        match (character, self.held()) {
+            ('a'..='z', (true, true, _)) => Some(ALTGR),
+            ('o', (_, true, true)) => Some(ALT_SHIFT_O),
+            (letter, (true, _, _)) => kept_letter(letter),
             _ => None,
         }
     }
@@ -393,7 +420,9 @@ mod tests {
             "\t",
             "Ctrl+Alt+]",
             "Ctrl+é",
-            "Tab",
+            "Ctrl+Tab",
+            "Alt+Tab",
+            "Ctrl+Shift+Tab",
             "Shift+5",
         ] {
             assert_eq!(Key::parse(text), Err(KeyError::Invalid), "{text:?}");
@@ -420,6 +449,30 @@ mod tests {
             Err(KeyError::Unbindable(key, _)) => assert_eq!(key.to_string(), "Ctrl+Shift+C"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// KEY-09 and SET-03 (pure supplement, #1499): `Tab` and `Shift+Tab`
+    /// are keys no command can be given, in any spelling, by name or
+    /// decoded; `Ctrl+I` keeps its own reason; a name that is no key's
+    /// names none.
+    #[test]
+    fn tab_and_shift_tab_are_kept_for_moving_between_areas() {
+        for (text, shift, reason) in [
+            ("Tab", false, "Tab moves between areas"),
+            ("tab", false, "Tab moves between areas"),
+            ("Shift+Tab", true, "Shift+Tab moves between areas"),
+            ("shift+TAB", true, "Shift+Tab moves between areas"),
+        ] {
+            let key = Key::new(Code::Tab, false, false, shift);
+            assert_eq!(refusal(text), reason, "{text}");
+            assert_eq!(key.checked(), Err(KeyError::Unbindable(key, reason)));
+            assert_eq!(Key::named(text), Some(key));
+            assert_eq!(key.to_string(), ["Tab", "Shift+Tab"][usize::from(shift)]);
+        }
+        assert_eq!(refusal("Ctrl+I"), "Ctrl+I is Tab");
+        assert_ne!(Key::named("Ctrl+I"), Key::named("Tab"));
+        assert_eq!(Key::named("Ctrl+T"), Key::parse("Ctrl+T").ok());
+        assert_eq!(Key::named("Ctrl+Tab"), None);
     }
 
     /// KEY-09 (pure supplement, #853): a decoded key is checked as its

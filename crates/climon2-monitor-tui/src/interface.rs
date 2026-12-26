@@ -3,13 +3,21 @@
 use super::*;
 
 mod annotations;
+mod commands;
 mod drawer;
+mod dropped;
+mod focus;
 mod input;
+mod modals;
 mod notices;
 mod relays;
+mod reports;
+mod selecting;
+mod snapshot;
 
+use crate::snapshot::Snapshot;
 pub(crate) use annotations::EDITOR_HOST_ROWS;
-use input::asking;
+use modals::asking;
 
 /// The terminal interface: the monitor it steps, what it shows, and the
 /// keys and mouse reports that act on them.
@@ -23,8 +31,12 @@ pub(super) struct Interface {
     prefix: u8,
     /// The key mode keys are resolved in.
     mode: KeyMode,
+    /// The character being typed into an open element (#2068).
+    characters: characters::Characters,
     /// The mouse gesture under way and its owner.
     gestures: Gestures<Target>,
+    /// The text selection, and the press that may drag one out (#1505).
+    selecting: selection::Selecting<library::SessionAt>,
     /// What received application input after the last read; a change
     /// before the next read is a target change.
     context: InputContext,
@@ -32,6 +44,8 @@ pub(super) struct Interface {
     frames: Frames,
     /// What the host has been handed and not yet taken (#285).
     output: Output,
+    /// The attention state and title the host has yet to be handed (#1905).
+    reports: attention::Reports,
     /// What the answers to the monitor's own host queries turned on (#854).
     queries: queries::Queries,
     /// The clock the wait for those answers runs on, and when they were
@@ -41,9 +55,15 @@ pub(super) struct Interface {
     /// The clock the interface paints, animates and acts by: the
     /// system's, which a test replaces with one it moves.
     clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    /// When the host read being routed arrived, on that clock: the time of
+    /// every mouse press in it, so the count of a double click that arrives
+    /// whole never depends on how long the monitor took over it (#1506).
+    read: Instant,
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
+    /// The flash of a key that goes nowhere (#1503).
+    flash: dropped::Flash,
     /// The relays and the store notice as the link toasts last heard them
     /// (LNK-08).
     watch: links::Watch,
@@ -54,6 +74,13 @@ pub(super) struct Interface {
     /// reaches the session before the restoration the resize brings
     /// (#929).
     resize: bool,
+    /// The Toggle snapshot mode command asked for the next frame to be
+    /// frozen (#1508).
+    freezing: bool,
+    /// The start's hint, first-run or tip, until its text has been written.
+    hint: Option<notices::Hint>,
+    /// The bells rung for toasts Snapshot mode held (#1508).
+    bells: crate::bells::Bells,
 }
 
 /// The selected session, its presence, and the generation and number of
@@ -71,15 +98,16 @@ impl Device {
         (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
-        (background, widths): (
+        (background, widths, colours): (
             climon2_core::config::tui::Background,
             climon2_core::config::tui::DrawerWidths,
+            theme::Settings,
         ),
     ) -> Self {
         let keymap = &bindings.keymap().clone();
         let mut screen = Screen::new(size, keymap, hints);
         screen.chrome(chrome(&preferences));
-        let drawer = sessions_drawer(&preferences, widths.small).with_large(widths.large, search);
+        let drawer = sessions_drawer(&preferences, widths).with_large(widths.large, search);
         screen.sessions(drawer.committed());
         let offered = Command::all().filter(|command| keys::offered(*command));
         Self {
@@ -91,10 +119,11 @@ impl Device {
             drawer,
             deleting: None,
             host_focused: true,
-            colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
+            colours: theme::Colours::with(colours),
             background,
             machines: Vec::new(),
             editor: None,
+            snapshot: None,
         }
     }
 }
@@ -107,17 +136,20 @@ impl Device {
 }
 
 /// The small sessions drawer as `preferences` saved it, hidden unless they
-/// say small, at the width they saved, otherwise the `small` setting's.
+/// say small, collapsed if they say so, at the width they saved, otherwise
+/// the small one `widths` sets.
 fn sessions_drawer(
     preferences: &preferences::Preferences,
-    small: climon2_core::config::tui::Width,
+    widths: climon2_core::config::tui::DrawerWidths,
 ) -> crate::drawer::SessionsDrawer {
     let choices = preferences.choices();
     let open = choices.sessions_drawer == preferences::SessionsDrawer::Small;
     let width = choices
         .small_width
-        .map_or(small, climon2_core::config::tui::Width::Cells);
+        .map_or(widths.small, climon2_core::config::tui::Width::Cells);
     crate::drawer::SessionsDrawer::new(open, width)
+        .at_least(widths.small_min)
+        .folded(choices.sessions_drawer_collapsed)
 }
 
 /// The chrome `preferences` saved: on, and the drawers shown, unless they
@@ -141,6 +173,7 @@ impl Interface {
             bindings,
             dispatch,
             filter,
+            tips,
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
@@ -150,7 +183,6 @@ impl Interface {
             tracing::warn!(%problem, "saved key bindings unusable");
         }
         let keymap = bindings.keymap().clone();
-        let bindings = KeyBindings::new(bindings, problem.clone());
         let mode = preferences
             .choices()
             .key_mode
@@ -158,13 +190,19 @@ impl Interface {
         let hints = config.tui().show_key_hints;
         let limits = &config.settings().limits;
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
+        let bindings = KeyBindings::new(bindings, problem.clone(), search);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
+        let environment = |name: &str| std::env::var_os(name);
+        let (no_color, colorterm) = (environment("NO_COLOR"), theme::colorterm(environment));
+        let colours =
+            theme::Settings::of(config.tui(), (no_color.as_deref(), colorterm.as_deref()));
         let widths = config.tui().session_drawer;
         let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
         let timings = timings(config.tui());
         let slide = slide_time(config.tui());
         let fades = text_fades(config.tui());
+        let beat = Duration::from_millis(config.tui().animation_ms.key_dropped.into());
         let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
@@ -179,33 +217,42 @@ impl Interface {
             shutdown_clock: std::sync::Arc::new(library::Shutdown),
             toasts: timings,
         })?;
+        let clock = interface_clock();
         let mut interface = Self {
             monitor,
             device: Device::new(
                 (size, prefix, bindings),
                 preferences,
                 (hints, search),
-                (background, widths),
+                (background, widths, colours),
             ),
             router: Router::new(prefix, keymap.clone(), mode),
             keymap,
             prefix: prefix.byte(),
             mode,
+            characters: characters::Characters::default(),
             gestures: Gestures::default(),
+            selecting: selection::Selecting::default(),
             context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
             output: Output::default(),
+            reports: attention::Reports::default(),
             queries: queries::Queries::default(),
             query_clock,
             asked,
-            clock: interface_clock(),
+            read: clock.now(),
+            clock,
             said: None,
+            flash: dropped::Flash::new(beat),
             watch: links::Watch::default(),
             // Nothing to resize yet. Spelled without a literal, as `true`
             // is equivalent: the first read's extra Resize asks for the size
             // the session already has, which the library submits only once
             // per control period and size.
             resize: bool::default(),
+            freezing: false,
+            hint: None,
+            bells: crate::bells::Bells::default(),
         };
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
@@ -214,6 +261,7 @@ impl Interface {
         screen.text_fades(fades);
         screen.arrive(interface.clock.now());
         interface.started(hints, problem);
+        interface.share(hints, tips);
         interface.show().map(|()| interface)
     }
 
@@ -228,7 +276,7 @@ impl Interface {
         (
             ending.and_then(|ending| hosted.map(|()| ending)),
             verdict,
-            self.output,
+            self.owed(),
         )
     }
 
@@ -302,9 +350,11 @@ impl Interface {
         let events = self.monitor.step(&System, &self.device);
         self.deliver(events);
         self.collected();
+        self.outlive();
         self.link_toasts();
         self.retarget();
         self.settle(self.clock.now());
+        self.creep();
         self.frame(read)?;
         self.pump(host)
     }
@@ -338,19 +388,27 @@ impl Interface {
     }
 
     /// Delivers the library's `events` to the host and to what the
-    /// interface shows: attention reports and the bell go to the host, a
+    /// interface shows: attention reports, the title and the bell go to the host, a
     /// selection closes every modal over it, and a removed row moves the
-    /// sessions drawer's highlight.
+    /// sessions drawer's highlight. An annotations editor without the keys
+    /// follows whatever that selected.
     fn deliver(&mut self, events: Vec<library::Event>) {
+        let taken = self.output.idle();
         for event in events {
             self.delivered(event);
         }
+        if taken {
+            self.report();
+        }
+        self.follow_selected();
         self.unlisted();
     }
 
     fn delivered(&mut self, event: library::Event) {
+        if self.reports.note(&event) {
+            return;
+        }
         match event {
-            library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.ring(),
             library::Event::Clipboard(text) => self.copied(&text),
             event => self.shown_event(event),
@@ -367,9 +425,20 @@ impl Interface {
         }
     }
 
-    /// Rings the host's bell for a toast, unless the saved `bell` choice is
-    /// off (#849).
+    /// The library's bell for the toast whose title the host has taken
+    /// ([`Interface::hand_on`]), so at most one waits for each frame
+    /// handed on (#1905). It rings unless it already rang while Snapshot
+    /// mode held the toast (#1508).
     fn ring(&mut self) {
+        let shown = self.monitor.toasts().shown();
+        if self.bells.rings(shown) {
+            self.sound();
+        }
+    }
+
+    /// Rings the host's bell, unless the saved `bell` choice is off
+    /// (#849).
+    fn sound(&mut self) {
         if self.device.preferences.choices().bell {
             self.output.queue(BEL);
         }
@@ -393,12 +462,25 @@ impl Interface {
         self.context = context;
     }
 
-    /// A drawer that stopped sliding by `now` resizes the session, once,
-    /// to the room it leaves (#860).
+    /// Whether the prefix waits for its key, which the band says (KEY-15):
+    /// not once a target change has it discarded at the next read.
+    fn waiting(&self) -> bool {
+        self.router.waiting() && self.context() == self.context
+    }
+
+    /// A drawer that stopped sliding by `now`, or the annotations editor
+    /// opening, closing or showing or clearing its message, resizes the
+    /// session, once, to the room it leaves (#860, #1493).
     fn settle(&mut self, now: Instant) {
-        if self.device.screen.settle(now) {
+        if self.settled(now) {
             self.ask(library::Action::Drive(Drive::Resize));
         }
+    }
+
+    /// Whether what settles by `now` changes the session's size.
+    fn settled(&mut self, now: Instant) -> bool {
+        let stopped = self.device.screen.settle(now);
+        self.placed() || stopped
     }
 
     fn context(&self) -> InputContext {
@@ -412,9 +494,14 @@ impl Interface {
         match event {
             Event::End(ending) => Ok(Some(ending)),
             Event::Resize(size) => {
+                self.thaw();
+                self.selecting.end();
                 self.device.screen.resize(size);
-                self.ask(library::Action::Drive(Drive::Resize));
                 self.shrunk();
+                self.placed();
+                // The drawer may show another form, with other room for rows.
+                self.reveal(&self.monitor.rows());
+                self.ask(library::Action::Drive(Drive::Resize));
                 self.show().map(|()| None)
             }
             Event::Input(bytes) => self.input(bytes),
@@ -453,33 +540,38 @@ impl Interface {
         #[cfg(feature = "test-hooks")]
         self.enhanced_faults()?;
         let now = self.clock.now();
+        self.upkeep();
         self.frames.painted(now);
         self.monitor.frame(now, &self.device);
+        self.held_bells(now);
+        let freezing = mem::take(&mut self.freezing);
         let titling = self.monitor.titling(now, &self.device);
-        let rows = self.monitor.rows();
+        let rows = self.previewed();
         let relays = self.monitor.relays();
         let slot = self.slot(now, &rows);
         let edited = self.edited(&rows);
+        let waiting = self.waiting();
+        self.follow(&rows);
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
         // (#511).
-        let strip = self
-            .monitor
-            .strip(device.drawer.highlighted(&rows).as_ref());
+        let highlighted = device.drawer.highlighted(&rows);
+        let strip = self.monitor.strip(highlighted.as_ref());
+        let annotatable = highlighted.map(|id| self.monitor.annotatable(&id));
+        let unsupported = annotatable.is_some_and(annotations::unsupported);
         device.drawer.keep_strip(strip.is_some());
         let monitor = &self.monitor;
         let (keymap, mode) = (&self.keymap, self.mode);
         let available = |command, context: &Context| monitor.available(command, context);
-        let keys = |command| keymap.spelled(command, mode);
-        let scene = Scene {
+        let keys = |command, over: &Context| keymap.spelled_over(command, mode, over.modal);
+        let mut scene = Scene {
             palette: &device.palette,
             palette_look: command_palette::Look {
                 theme: device.colours.theme(),
                 available: &available,
                 keys: &keys,
                 bell: device.preferences.choices().bell,
-                border: selected_colour(&rows, self.monitor.selected()),
             },
             bindings: &device.bindings,
             links: &device.links,
@@ -488,6 +580,7 @@ impl Interface {
             drawer: &device.drawer,
             selected: self.monitor.selected(),
             strip,
+            unsupported,
             asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
             incomplete: self.monitor.incomplete(),
             progress: self.monitor.progress(),
@@ -496,10 +589,12 @@ impl Interface {
             toasts: self.monitor.toasts(),
             colours: &device.colours,
             now,
+            flash: self.flash.shows(now),
             session: self.monitor.session(&rows),
+            selection: self.selecting.shown(self.monitor.selected()),
             theme: device.colours.theme(),
             mode: self.mode,
-            machine: machine(&rows, self.monitor.selected()),
+            waiting,
             store_notice: self.monitor.store_notice().is_some(),
             tint: device.colours.tint(device.background),
             editing: device
@@ -511,8 +606,12 @@ impl Interface {
                     values: &edited.0,
                     message: edited.1.as_deref(),
                     label: edited.2.clone(),
+                    reverts: editor.reverts(&edited.0, monitor.annotatable(editor.id()).is_ok()),
                 }),
+            freeze: None,
         };
+        let froze = Self::frozen_now(freezing, (&mut device.screen, &mut device.snapshot), &scene);
+        scene.freeze = device.snapshot.as_ref().map(Snapshot::freeze);
         let drawing = self.clock.now();
         draw(&mut device.screen, &self.output, &scene, titling)?;
         let drawn = self.clock.now();
@@ -525,6 +624,7 @@ impl Interface {
             )));
         }
         self.slot_notice(slot);
+        self.froze(froze);
         let events = self.monitor.painted(&self.device);
         self.deliver(events);
         Ok(())
@@ -553,6 +653,7 @@ impl Interface {
         // leave the host with something to take again, and before the toast
         // is taken, so a failed draw loses neither.
         self.redraw()?;
+        self.report();
         if let Some(toast) = self.device.screen.written() {
             let events = self.monitor.titled(toast, self.clock.now());
             self.deliver(events);
@@ -603,8 +704,8 @@ fn slide_time(tui: &climon2_core::config::tui::TuiSettings) -> Duration {
     Duration::from_millis(ms)
 }
 
-/// How long the sessions drawer's text takes to fade out and in between
-/// small and large (`tui.animation_ms.drawer_text_fade_out` and
+/// How long the large drawer's text takes to fade out as it closes and in
+/// as it opens (`tui.animation_ms.drawer_text_fade_out` and
 /// `drawer_text_fade_in`): no time with animations off (#911).
 fn text_fades(tui: &climon2_core::config::tui::TuiSettings) -> (Duration, Duration) {
     let animation = tui.animation_ms;
@@ -613,22 +714,6 @@ fn text_fades(tui: &climon2_core::config::tui::TuiSettings) -> (Duration, Durati
         ms(animation.drawer_text_fade_out),
         ms(animation.drawer_text_fade_in),
     )
-}
-
-/// The selected session's colour as drawn, which the palette's and the
-/// links dialog's borders take (#861).
-fn selected_colour(
-    rows: &[View],
-    selected: Option<&library::SessionAt>,
-) -> Option<ratatui::style::Color> {
-    let row = rows.iter().find(|row| Some(&row.id) == selected)?;
-    row.annotations.color.map(crate::annotations::draw_colour)
-}
-
-/// The machine of the selected session, `selected`, as `rows` show it,
-/// while it is remote: a local session's label names no machine.
-fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
-    remote(rows.iter().find(|row| Some(&row.id) == selected)?)
 }
 
 /// The machine of the session `row` shows, while it is remote.
@@ -723,6 +808,27 @@ mod tests {
 
     /// An interface started on `directory` with the settings `config`.
     pub(super) fn started_with(directory: &std::path::Path, config: &[u8]) -> super::Interface {
+        let size = climon2_core::protocol::TerminalSize { cols: 60, rows: 12 };
+        started_on(directory, config, size)
+    }
+
+    /// [`started_with`], on a host of `size`.
+    pub(super) fn started_on(
+        directory: &std::path::Path,
+        config: &[u8],
+        size: climon2_core::protocol::TerminalSize,
+    ) -> super::Interface {
+        started_tipping(directory, config, size, None)
+    }
+
+    /// [`started_on`], sharing the tip that `tips` leads to: every other
+    /// test's interface starts as with `tui.show_tips` off.
+    pub(super) fn started_tipping(
+        directory: &std::path::Path,
+        config: &[u8],
+        size: climon2_core::protocol::TerminalSize,
+        tips: Option<super::tips::Start>,
+    ) -> super::Interface {
         let layout = climon2_core::layout::HomeLayout::at(directory).unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory).unwrap();
         let dispatch = log.dispatch(Some("info")).unwrap();
@@ -740,9 +846,22 @@ mod tests {
             bindings: climon2_monitor::saved::open(layout.keybindings(), patience),
             dispatch,
             filter: "info".to_owned(),
+            tips,
         };
-        let size = climon2_core::protocol::TerminalSize { cols: 60, rows: 12 };
         super::Interface::start(size, started).unwrap()
+    }
+
+    /// NOT-04 (pure supplement, #1504): an interface that started has
+    /// already told the host the attention state and titled it, so exactly
+    /// a host whose interface started has them to clear.
+    #[test]
+    fn not_04_a_started_interface_has_told_the_host_its_attention_and_title() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().canonicalize().unwrap();
+        let runtime = Runtime::prepared(&home);
+        let stopping = Stopping(started(&home), runtime);
+        let told = [super::attention::WORKING, &super::title::set(0)].concat();
+        assert_eq!(stopping.0.output.pending(), told);
     }
 
     /// The runtime directory prepared for a home, removed when dropped
@@ -864,8 +983,8 @@ mod tests {
     }
 
     /// DRW-11 (pure supplement, #911): the drawer's text fades out and in
-    /// for `drawer_text_fade_out` and `drawer_text_fade_in`, 100 ms each by
-    /// default, and for no time with animations off.
+    /// for `drawer_text_fade_out` and `drawer_text_fade_in`, by default
+    /// 100 ms out and none in, as every dialog opens, and for no time with animations off.
     #[test]
     fn the_drawers_text_fades_for_the_settings_unless_animations_are_off() {
         let fades = |config: &[u8]| {
@@ -873,73 +992,31 @@ mod tests {
             let (out, into) = super::text_fades(config.tui());
             (out.as_millis(), into.as_millis())
         };
-        assert_eq!(fades(b""), (100, 100));
+        assert_eq!(fades(b""), (100, 0));
         let set = b"[tui.animation_ms]\ndrawer_text_fade_out = 40\ndrawer_text_fade_in = 70\n";
         assert_eq!(fades(set), (40, 70));
         assert_eq!(fades(STILL), (0, 0));
     }
 
-    /// CHR-01 (pure supplement): with the local sessions' rows naming this
-    /// machine, as they do beside remote ones, the selected session's label
-    /// is given its own row's machine while that is remote, and none while
-    /// it is this machine or nothing is selected.
+    /// TST-01 (pure supplement, #859): a toast names a session's machine
+    /// only while it is remote, whose rows name it, never this machine.
     #[test]
-    fn chr_01_only_a_remote_sessions_label_is_given_its_machine() {
+    fn only_a_remote_rows_machine_is_named() {
         use climon2_monitor::{LOCAL, PublicKey, SessionAt, SessionState, View};
         let local = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
-        let [laptop, pi] = [1, 2]
-            .map(|byte| SessionAt::remote(PublicKey::from_bytes([byte; 32]), local.id.clone()));
-        let row = |id: &SessionAt, machine: &str| View {
+        let laptop = SessionAt::remote(PublicKey::from_bytes([1; 32]), local.id.clone());
+        let row = |id: &SessionAt, machine: Option<&str>| View {
             id: id.clone(),
             status: "Idle".to_owned(),
             state: SessionState::Idle,
-            machine: Some(machine.to_owned()),
+            machine: machine.map(str::to_owned),
             label: "vim".to_owned(),
             since: std::time::SystemTime::UNIX_EPOCH,
             annotations: Default::default(),
         };
-        let rows = [row(&local, LOCAL), row(&laptop, "laptop"), row(&pi, "pi")];
-        assert_eq!(super::machine(&rows, Some(&local)), None);
-        assert_eq!(super::machine(&rows, Some(&laptop)), Some("laptop"));
-        assert_eq!(super::machine(&rows, Some(&pi)), Some("pi"));
-        assert_eq!(super::machine(&rows, None), None);
-    }
-
-    /// #861 (pure supplement): the palette's and the links dialog's borders
-    /// take the selected session's colour, not another row's, and none
-    /// while nothing is selected.
-    #[test]
-    fn the_borders_take_the_selected_sessions_colour() {
-        use climon2_monitor::{SessionAt, SessionState, View, annotations::Color as Colour};
-        let [first, second] = [
-            "00000000-0000-4000-8000-000000000001",
-            "00000000-0000-4000-8000-000000000002",
-        ]
-        .map(|id| SessionAt::local(id.parse().unwrap()));
-        let row = |id: &SessionAt, colour| {
-            let mut view = View {
-                id: id.clone(),
-                status: "Idle".to_owned(),
-                state: SessionState::Idle,
-                machine: None,
-                label: "vim".to_owned(),
-                since: std::time::SystemTime::UNIX_EPOCH,
-                annotations: Default::default(),
-            };
-            view.annotations.color = Some(colour);
-            view
-        };
-        let rows = [row(&first, Colour::Cyan), row(&second, Colour::Red)];
-        let colour = |colour| Some(crate::annotations::draw_colour(colour));
-        assert_eq!(
-            super::selected_colour(&rows, Some(&second)),
-            colour(Colour::Red)
-        );
-        assert_eq!(
-            super::selected_colour(&rows, Some(&first)),
-            colour(Colour::Cyan)
-        );
-        assert_eq!(super::selected_colour(&rows, None), None);
+        assert_eq!(super::remote(&row(&local, Some(LOCAL))), None);
+        assert_eq!(super::remote(&row(&local, None)), None);
+        assert_eq!(super::remote(&row(&laptop, Some("laptop"))), Some("laptop"));
     }
 
     /// #1314: this interface is one holder, the one its monitor starts
@@ -973,9 +1050,9 @@ mod tests {
         assert!(interface.hand_on().unwrap(), "the first frame");
         let first = String::from_utf8_lossy(interface.output.pending()).into_owned();
         assert!(!first.contains(NO_ATTENTION), "{first}");
-        // The host has not taken the first frame when prefix+j finds no
+        // The host has not taken the first frame when Ctrl+F finds no
         // session needing attention.
-        interface.input(b"\x1dj").unwrap();
+        interface.input(b"\x06").unwrap();
         interface.show().unwrap();
         assert!(interface.device.screen.undrawn());
         assert_eq!(interface.device.screen.commit(), None);
@@ -1031,7 +1108,18 @@ mod tests {
 
     /// The interface's clock in a test: it stands still at what the test
     /// sets.
-    struct Still(std::sync::Mutex<std::time::Instant>);
+    pub(super) struct Still(std::sync::Mutex<std::time::Instant>);
+
+    impl Still {
+        pub(super) fn at(now: std::time::Instant) -> Self {
+            Self(std::sync::Mutex::new(now))
+        }
+
+        /// The clock is `on` further on.
+        pub(super) fn moved(&self, on: std::time::Duration) {
+            *self.0.lock().unwrap() += on;
+        }
+    }
 
     impl climon2_monitor::Clock for Still {
         fn now(&self) -> std::time::Instant {
@@ -1079,6 +1167,7 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let device = &mut stopping.0.device;
+        assert!(device.host_focused, "focused until the host says not");
         assert_eq!(device.reported(Routed::Focus(false)), None);
         assert!(!device.host_focused);
         for body in [&b"4;8;rgb:30/30/30"[..], b"11;rgb:0/0/0"] {
@@ -1090,6 +1179,28 @@ mod tests {
         assert!(device.host_focused);
         let escape = Routed::Key(crate::router::Key::Escape);
         assert_eq!(device.reported(escape.clone()), Some(escape));
+    }
+
+    /// KEY-15 (Monitor supplement; keys.md, "The prefix"): the prefix waits
+    /// from its press until the next key; a target change, here the links
+    /// dialog covering the session, ends the wait at once, though the
+    /// router learns of it at the next read.
+    #[test]
+    fn key_15_a_target_change_ends_the_wait_for_the_prefixs_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        assert!(!interface.waiting());
+        interface.input(b"\x1d").unwrap();
+        assert!(interface.waiting());
+        interface.device.links.open();
+        assert!(!interface.waiting(), "what covers the session changed");
+        interface.device.links.close();
+        assert!(interface.waiting());
+        interface.input(b"\x1d").unwrap();
+        assert!(!interface.waiting(), "the prefix twice");
     }
 
     /// TRM-07 (Monitor supplement, #854): the monitor's log says the host

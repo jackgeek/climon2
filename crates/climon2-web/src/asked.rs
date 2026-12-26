@@ -14,7 +14,8 @@
 //! `result` holds no other. One whose answer comes later is taken by
 //! [`Requests::awaits`], and one that goes on over several messages by
 //! [`Requests::begins`]. One that gives more than one message holds goes on
-//! ([`Requests::goes_on`]) until [`Requests::finished`]. No `result` is made anywhere else. What a request
+//! ([`Requests::goes_on`]) until [`Requests::finished`], or until a later
+//! request takes its place ([`Requests::replaced`]). No `result` is made anywhere else. What a request
 //! does is its own module's to say.
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -22,10 +23,6 @@ use serde_json::{Value, json};
 /// Why a request was not done: the protocol's Errors, and no other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the requests still to come state the others")
-)]
 pub(crate) enum Code {
     Gone,
     Unavailable,
@@ -161,13 +158,22 @@ impl Requests {
     }
 
     /// The `result` of the request `id`, which went on
-    /// ([`Self::goes_on`]) and `came` to this: to one field of its own when
-    /// it was done.
-    pub(crate) fn finished(id: u64, came: Result<Field, Refusal>) -> String {
+    /// ([`Self::goes_on`], or [`Self::begins`] alone) and `came` to this:
+    /// to the fields of its own when it was done.
+    pub(crate) fn finished(id: u64, came: Result<Vec<Field>, Refusal>) -> String {
         match came {
-            Ok(field) => result(id, &Ok(()), vec![field]),
+            Ok(fields) => result(id, &Ok(()), fields),
             Err(refusal) => result(id, &Err(refusal), Vec::new()),
         }
+    }
+
+    /// The request `id`, which went on, is over because a later request
+    /// took its place, and `came` to this. Its `result` is said before
+    /// anything more is read from the web view, so no more than one such
+    /// waits. It is called as a request is read, when no other `result`
+    /// is still to be said.
+    pub(crate) fn replaced(&mut self, id: u64, came: Result<Vec<Field>, Refusal>) {
+        self.result = Some(Self::finished(id, came));
     }
 
     /// Whether a `result` is still to be said.

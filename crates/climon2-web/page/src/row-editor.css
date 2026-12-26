@@ -1,0 +1,100 @@
+/* The tab Key row of Settings. A finger on a key drags it, so it is beside
+   the keys that a finger scrolls the tab. */
+#pane-key-row {
+  padding: 16px;
+}
+
+#pane-key-row > p {
+  margin: 0;
+  color: #a9aebb;
+}
+
+/* It has room for its longest words, so that nothing moves as they change. */
+#view #pane-key-row > #editor-says {
+  min-height: 2.7em;
+  color: inherit;
+}
+
+#pane-key-row > .acts {
+  gap: 8px;
+  padding: 0 0 16px;
+}
+
+#pane-key-row > .acts button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+#editor-reset {
+  margin-inline-start: auto;
+}
+
+#pane-key-row .cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: 6px;
+  min-height: 44px;
+  margin: 12px 0;
+  border-radius: 0.25rem;
+}
+
+#view #pane-key-row .cells button {
+  height: 44px;
+  background: #343945;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* A button of the page, and no key. */
+#view #pane-key-row .cells .button {
+  background: #1f3550;
+}
+
+#view #pane-key-row .cells button[aria-pressed="true"],
+#view #pane-key-row .cells .dragged {
+  background: #7aa2f7;
+  color: #14161b;
+}
+
+#view #pane-key-row .cells button[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px #1c1f26, 0 0 0 4px #d8dbe2;
+}
+
+/* The mark of the keyboard is seen on the ground of a picked key too. */
+#view #pane-key-row .cells button[aria-pressed="true"]:focus-visible {
+  outline-color: #14161b;
+  outline-offset: -4px;
+}
+
+/* What is under a dragged key is seen by the pointer that holds it. */
+#view #pane-key-row .cells .dragged {
+  pointer-events: none;
+  scale: 1.1;
+  box-shadow: 0 6px 16px #000;
+}
+
+#pane-key-row.dragging .cells {
+  outline: 1px dashed #5b6270;
+  outline-offset: 4px;
+}
+
+/* On a phone the four buttons have one line, and all keys are in sight at
+   once: a finger can drag one from any place to any other. */
+.phone #pane-key-row {
+  padding: 12px 16px;
+}
+
+#view.phone #pane-key-row > .acts {
+  gap: 6px;
+  padding-bottom: 12px;
+}
+
+#view.phone #pane-key-row > .acts button {
+  padding: 6px 8px;
+}
+
+.phone #pane-key-row .cells {
+  margin: 8px 0;
+}

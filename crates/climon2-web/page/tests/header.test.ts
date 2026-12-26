@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Facts, fault, header, strip } from "../src/header";
+import { type Facts, cue, fault, header, strip } from "../src/header";
 import type { Selection } from "../src/messages";
 import { row } from "./row";
 
@@ -11,17 +11,20 @@ function selection(rest: Partial<Selection> = {}): Selection {
 const NOTHING: Facts = {
   row: undefined,
   selection: undefined,
+  snapshot: false,
   back: false,
   mode: "direct",
+  waits: false,
   incomplete: null,
   relays: [],
   unfollowed: false,
+  hint: "",
 };
 
 /** What is wrong with a list for which the web monitor says `cannot read the sessions`. */
 const LATE = "Discovery incomplete: cannot read the sessions";
 
-/** The links slot of the header is drawn apart from its items, and the hint says nothing until #1396. */
+/** The links slot of the header is drawn apart from its items, and the palette has no key that may be named. */
 const NONE = { links: "", palette_hint: "" };
 
 test("the header says what is selected, how it stands and how keys work", () => {
@@ -42,6 +45,13 @@ test("the header says what is selected, how it stands and how keys work", () => 
     error: "",
     ...NONE,
   });
+});
+
+test("WTERM-10: in Snapshot mode the control text says so, in both layouts and whatever the session's state", () => {
+  for (const facts of [{ selection: selection() }, { selection: selection(), back: true }, { selection: selection({ view: "history", control: "history" }) }, {}]) {
+    const now = { ...NOTHING, ...facts, snapshot: true };
+    expect([header(now).control, strip(now).control]).toEqual(["Snapshot", "Snapshot"]);
+  }
 });
 
 test("each control state has its words, and one that does not apply has none", () => {
@@ -177,4 +187,20 @@ test("#2211: what is wrong with a session is told of its own row", () => {
   const failed = { delete_error: "Termination refused" };
   expect(fault(row("1", failed), lost)).toBe("Termination refused");
   expect(fault(row("2", failed), lost)).toBe("Termination refused");
+});
+
+test("while a prefix waits the cue stands in the place of the key mode, in both modes (KEY-15)", () => {
+  expect(cue({ mode: "direct", waits: false })).toBe("");
+  for (const [mode, says] of [
+    ["direct", "Direct · prefix…"],
+    ["prefixed", "Prefixed · prefix…"],
+  ] as const) {
+    const facts = { ...NOTHING, mode, waits: true };
+    expect([cue(facts), header(facts).key_mode, strip(facts).key_mode]).toEqual([says, "", ""]);
+  }
+});
+
+test("the hint of the palette is said in either row", () => {
+  const facts = { ...NOTHING, hint: "Ctrl+P: Commands" };
+  expect([header(facts).palette_hint, strip(facts).palette_hint]).toEqual(["Ctrl+P: Commands", "Ctrl+P: Commands"]);
 });
