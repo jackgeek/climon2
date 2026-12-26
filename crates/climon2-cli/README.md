@@ -163,6 +163,10 @@ client that writes after the session's end still reads the command's result
 in flight still reads why its connection ended, and holds it for five seconds
 at most (#2229). It needs the daemon's
 test hooks, so the Windows test hooks job runs it.
+`tests/detaching_windows.rs` (#2213) detaches from `c2 attach` while a
+synchronized update keeps the restoration from starting: the client leaves with
+status 0, and no key typed with the detach reaches the command. The same job
+runs it.
 `tests/fullscreen_windows.rs` (#328) runs the pinned vim and Microsoft Edit
 (`climon2-test-term`'s `App`) under both host models: from a session's `pwsh`
 each opens a document, adds a line, detaches, reattaches restored, follows a
@@ -451,7 +455,7 @@ Leak checks await asynchronous daemon cleanup and inspect unique process markers
 metadata and sockets; fixture cleanup also terminates owned processes on panic.
 
 Typed input follows [`climon2-e2e`'s rule](../climon2-e2e/README.md): a client
-discards keys typed while it restores, so before input that must reach the session
+discards keys typed while it restores (the detach keys excepted), so before input that must reach the session
 `type_until` retypes a harmless line until its echo appears, and the input is then
 sent once. Where typing would only end the command, the command waits instead for
 an acknowledgement file the test creates (the fixture's `FIXTURE_REPORT_RELEASE`);

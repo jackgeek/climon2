@@ -46,6 +46,7 @@ const LOST: [&str; 2] = ["io_error", "truncated_frame"];
 /// A control period and the restoration within it, as the daemon named
 /// them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Authority {
     period: u64,
     restoration: u64,
