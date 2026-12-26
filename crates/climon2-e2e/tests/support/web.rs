@@ -68,9 +68,14 @@ pub fn stopped_clock_logging(
     if let Some(filter) = filter {
         command.env("CLIMON2_LOG", filter);
     }
-    let web =
+    let mut web =
         WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
             .unwrap_or_else(|refused| panic!("c2 web did not start with {rest:?}: {refused:?}"));
+    // It serves before it records that it started: once its first turn has
+    // ended the record is in its log.
+    if !archive() {
+        web.move_clock(&clock, 0);
+    }
     (web, clock)
 }
 
