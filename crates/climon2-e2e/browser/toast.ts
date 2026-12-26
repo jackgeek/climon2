@@ -60,7 +60,14 @@ export function listens(page: Page): void {
 
 /** Waits until the web monitor has heard that each of `views` shows its toast: its time counts from before any move of a clock after this. */
 export async function toastHeard(...views: Page[]): Promise<void> {
-  await Promise.all(views.map((view) => (pages.get(view) as Told).heard(view)));
+  const hears = (view: Page) => {
+    const told = pages.get(view);
+    if (!told) {
+      throw new Error("call `listens` with the page before it connects");
+    }
+    return told.heard(view);
+  };
+  await Promise.all(views.map(hears));
 }
 
 /**

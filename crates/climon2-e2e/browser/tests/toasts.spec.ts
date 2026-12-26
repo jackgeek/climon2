@@ -18,7 +18,7 @@ import { signedIn } from "../pairing";
 import { Program } from "../program";
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
-import { SHOWN, toastGoes, toastHeard } from "../toast";
+import { SHOWN, listens, toastGoes, toastHeard } from "../toast";
 import type { WebMonitor } from "../web-monitor";
 const WIDE = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
@@ -84,6 +84,7 @@ test("WTOAST-01: one queue shows one toast at a time in both web views, a dismis
   const frames = new Frames(page);
   const program = await shown(page, web, clocks, used);
   const other = await context.newPage();
+  listens(other);
   await other.goto(web.address);
   await signedIn(other);
   const views = [page, other];
