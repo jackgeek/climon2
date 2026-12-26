@@ -2,11 +2,12 @@
 //! hold and ends.
 use super::*;
 
-/// A toast waiting to show, and whether its bell already rang: one handed
-/// back by its consumer's layout never rings twice.
+/// A toast waiting to show.
 pub(super) struct Queued {
     pub(super) toast: Toast,
-    pub(super) rang: bool,
+    /// The views in which its bell rings no more (`bells`): one handed back
+    /// by its consumer's layout never rings twice.
+    pub(super) rang: Views,
     /// The views it is for: one at least.
     pub(super) views: Views,
     /// How long it holds, for a tip alone: every other toast holds as the
@@ -19,7 +20,7 @@ impl Queued {
     pub(super) fn new(toast: Toast, views: Views) -> Self {
         Self {
             toast,
-            rang: false,
+            rang: Views::new(),
             views,
             tip: None,
         }
@@ -44,7 +45,8 @@ impl Queued {
 /// The toast on screen.
 pub(super) struct Shown {
     pub(super) content: Toast,
-    pub(super) rang: bool,
+    /// The views in which its bell rings no more (`bells`).
+    pub(super) rang: Views,
     /// The views it is for: one at least.
     pub(super) views: Views,
     /// How long it holds, for a tip alone.
@@ -202,7 +204,8 @@ impl Toasts {
     }
 
     /// [`Toasts::titled`] in `view`: the first view to show the full title
-    /// of a toast starts its hold in all of them, and rings its bell.
+    /// of a toast starts its hold in all of them, and its bell rings in each
+    /// that has room for it (`bells`). Whether it rings in `view`.
     pub(crate) fn titled_in(&mut self, view: HolderId, toast: Instant, at: Instant) -> bool {
         let shown = self.shown.as_mut();
         let Some(shown) = shown.filter(|shown| shown.began == toast && shown.meant_for(view))
@@ -218,8 +221,9 @@ impl Toasts {
         let content = &shown.content;
         let session = content.session.as_ref().map(tracing::field::display);
         tracing::info!(kind = ?content.kind, session, "toast shown");
-        let rings = shown.content.kind.rings() && !shown.rang;
-        shown.rang |= rings;
+        let ringing = shown.first_shown();
+        let rings = ringing.contains(&view);
+        self.bells.extend(ringing);
         rings
     }
 

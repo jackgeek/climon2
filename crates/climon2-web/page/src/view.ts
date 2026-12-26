@@ -10,7 +10,7 @@ import type { Page, Told } from "./around";
 import { Awake } from "./awake";
 import { beside } from "./browsing";
 import type { Choices } from "./choices";
-import { type Aim, type Command, commands, hint, listed, unable } from "./commands";
+import { type Aim, type Command, commands, hint, listed, stands, unable } from "./commands";
 import { ComposePanel } from "./compose-panel";
 import { CopyPanel } from "./copy-panel";
 import { DeletePanel } from "./delete-panel";
@@ -183,6 +183,7 @@ export class View {
       this.looks();
       this.router.sendNext();
     },
+    "bell.toggle": () => this.bells(),
     "mode.direct": () => this.prefers("key_mode", "direct"),
     "mode.prefixed": () => this.prefers("key_mode", "prefixed"),
     "web.compose": () => this.opens("compose"),
@@ -217,6 +218,7 @@ export class View {
         recent: page.recent,
         unable: (command) => this.unable(command, this.aim),
         keys: (command) => listed(command, choices.now.key_mode, this.told.bindings?.prefix ?? ""),
+        stands: (command) => stands(command, choices.now.bell),
         // The panel closes first: what a command does is done where the user was.
         runs: ({ id }) => {
           const { aim } = this;
@@ -1033,6 +1035,15 @@ export class View {
     this.choices.choose(name, value);
     this.draw();
   };
+
+  /** Toggle bell: turns it on or off in every web view, and says so. Not while the connection is lost, for that would undo it. */
+  private bells(): void {
+    if (!this.page.thrown()) {
+      const on = !this.choices.now.bell;
+      this.prefers("bell", on);
+      this.page.says(on ? "Bell on" : "Bell off");
+    }
+  }
 
   /** Makes the session's text `by` pixels larger, where it can be. */
   private enlarges(by: number): void {

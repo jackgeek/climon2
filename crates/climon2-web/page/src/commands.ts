@@ -2,16 +2,11 @@
 // monitor tells with their keys (`bindings`), and the web view's own. Which
 // of them can run now, on which session, and why the others cannot. What each
 // does is the view's (`commands` of view.ts).
-//
-// A command that a later ticket builds is in `LATER`, and says so. The ticket
-// takes it from there and gives it something to do in the view.
 import type { Bindings } from "./messages";
 import { type Mode, alone } from "./routing";
 
 export type Command = Pick<Bindings["commands"][number], "id" | "name" | "session" | "scope" | "keys">;
 
-/** What the palette says of a command that is not built yet. */
-const NOT_YET = "Not in the web view yet";
 /** What it says of one of the wide layout, as the phone layout has no drawers. */
 const WIDE_ONLY = "Only in the wide layout";
 /** The monitor library's words, for a session that the web monitor does not speak of. */
@@ -33,12 +28,6 @@ const OWN = [
   ["web.screen_reader", "Toggle screen reader mode"],
   ["web.settings", "Settings"],
 ].map(([id, name]): Command => ({ id, name, session: null, scope: "everywhere", keys: [] }));
-
-/** The commands that are not built yet, by the ticket that builds them. */
-const LATER = new Set([
-  // #1401
-  "bell.toggle",
-]);
 
 /** Every command of the web view, in the order of the palette: the library's of `bindings`, and then its own. */
 export function commands(bindings: { commands: readonly Command[] } | undefined): Command[] {
@@ -108,9 +97,6 @@ const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined
 
 /** Why `command` cannot run on `aim` now. Nothing when it can. */
 export function unable(command: Command, aim: Aim, now: Now): string | undefined {
-  if (LATER.has(command.id)) {
-    return NOT_YET;
-  }
   const here = HERE[command.id]?.(now);
   return here === null ? undefined : (here ?? astray(command, aim, now));
 }
@@ -157,6 +143,11 @@ export function spelled(command: Command, mode: Mode, prefix: string): string[] 
 export function listed(command: Command, mode: Mode, prefix: string): string[] {
   const keys = spelled(command, mode, prefix);
   return command.scope === "links_dialog" ? keys.map((key) => `${key} in the dialog`) : keys;
+}
+
+/** What the palette says after the name of `command` of how it stands, as the terminal monitor does: whether the `bell` is on. Empty for every other one. */
+export function stands({ id }: Pick<Command, "id">, bell: boolean): string {
+  return id === "bell.toggle" ? ` (${bell ? "on" : "off"})` : "";
 }
 
 /** The keys that the web monitor told, as far as naming one goes. */

@@ -2342,6 +2342,11 @@ What a consumer does for each view:
 - **Shown in full.** `titled_for(holder, began, now)` once the view has shown
   its full title, for every view that does. The first starts the hold in all
   views and brings the one `Event::Bell`.
+- **Its bell.** `bell_for(holder)` says whether a bell is to ring in that view
+  since the last call ([The bell](#the-bell)).
+- **Held back.** `holds_for(holder)`, each turn while the view's Snapshot mode
+  keeps every toast waiting, beside `Requeue`: each toast that waits for it
+  and rings then rings there, once.
 - **Dismissed.** `act_for(holder, …Toasting::Dismiss…)`. It is about whichever
   toast shows now, so a consumer that hears of a dismissal late first compares
   `toast_for`.
@@ -2463,6 +2468,13 @@ whatever the user's choice. The consumer rings it or not, by its saved
 "Toggle bell" choice. The library no longer reads `monitor.bell`, and the
 setting leaves the configuration file with no compatibility path, since no
 release has shipped it.
+
+`Event::Bell` names no view, and is for a consumer with one. A consumer with
+several asks `Monitor::bell_for` for each (#1401). A toast's bell rings in
+every view with room as the first of them shows it in full. The other views
+have missed it, and it is not made up when they show the toast later. A view
+that holds its toasts back (`Monitor::holds_for`) has rung for each before it
+shows.
 
 ### Command registry
 
@@ -2714,7 +2726,7 @@ library through its own interface.
 | A view that is there again comes back to its session (Contract; #1388, resolutions #239 item 6 and #238 item 12): a holder that parted and joined again retakes by the control period what it held last; it takes nothing that another holder held since, also once that let go of it; a session that is not connected comes back with its connection, and only to the holder that had it last | `a_view_that_is_there_again_takes_back_what_it_held_last`, `a_view_that_is_there_again_takes_nothing_another_view_held_since`, `a_view_that_is_there_again_leaves_a_session_to_the_view_that_shows_it`, `a_view_that_is_there_again_before_its_session_has_it_back_with_it` (`monitor::succession::tests`) |
 | A view opens on the session its user left off at (Contract; #1370, resolutions #239 item 5 and #1137): the holder has it at once from the holder that shows it, with a resize and no Acquire, and the one that lost it shows the placeholder; one that another client controls gets no Acquire and stays there; one nobody holds is asked for with a Retake by its control period, and with no known period not at all | `a_view_that_opens_on_a_session_takes_it_from_the_view_that_holds_it`, `a_view_that_opens_on_a_session_takes_it_from_no_other_client`, `a_view_that_opens_on_a_session_nobody_holds_retakes_it` (`monitor::sharing::tests`) |
 | Several readers of retained history (Contract; #1315): three views of different sizes at positions of their own on a lost and on a finished session, which is asked nothing; rows given up under a reader; an unread session relieved first; a reconnect, a Delete, and readers that come and go. With a real session daemon, whose session keeps the one size its holder gave it: `three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it` in `climon2-e2e/tests/holders_library.rs` | `src/monitor/reading.rs`, `src/monitor/holder.rs` |
-| Toasts in several views (Contract; #1319), two and three views that answer for themselves, on a clock the test moves: who is shown each toast; its time from the first full display in any view, and its one bell; a dismissal in one view is one in all and acknowledges nothing; a view with no room delays nobody; an announcement interrupts, the interrupted toast returns for its full time without a second bell, and no view misses the announcement; nothing is replayed to a view that joins | `toast/views.rs` and `monitor/toasting.rs` unit tests |
+| Toasts in several views (Contract; #1319), two and three views that answer for themselves, on a clock the test moves: who is shown each toast; its time from the first full display in any view, and its one bell; a dismissal in one view is one in all and acknowledges nothing; a view with no room delays nobody; an announcement interrupts, the interrupted toast returns for its full time without a second bell, and no view misses the announcement; nothing is replayed to a view that joins; the bell rings once in each view with room and in one that holds its toasts, and never later (#1401) | `toast/views.rs`, `toast/bells.rs` and `monitor/toasting.rs` unit tests |
 | CTL-02, CTL-04, CTL-09 and CTL-10 (pure supplement; #1310), one terminal: nothing is held from the moment a session is left; a grant before a Yield's answer is not held; control granted while not shown, or taken by another client, is yielded; a Yield waits for room and is otherwise given up; control wanted again goes only once the Yield is answered, whichever way that comes to it, and a waiting Ready, the Yield and that request never displace each other; the end of a connection ends its Yield; a session that ended is not yielded, and one that ends while yielded has no view unless its last screen came; without the family nothing changes | `src/terminal/yielding.rs` |
 | CTL-09 (pure supplement; #1913), one terminal: a last screen is shown once the end is known and brings no control or Ready; none, or one not complete, shows no content; it is taken only without control and before the end; one cut short or over the model's limit is dropped; it supersedes a consumer's copy | `src/terminal/last.rs` |
 | CTL-09 (pure supplement; #1310): the library's declined Retake, a success with its own result tag, is read as a refusal and never as accepted; an Open that selected `yield-v1` says so before it says it opened | `answers_say_how_they_ended_and_carry_a_kills_command_result`, `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`) |

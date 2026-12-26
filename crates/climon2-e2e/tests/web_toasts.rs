@@ -1,10 +1,11 @@
 //! #1399 (spec #1300): the toasts of the web views, at the Web layer: the
 //! packaged web monitor beside real sessions, and browser stand-ins, with
 //! no browser. The scenarios are WTOAST-01 and WTOAST-02 of the web monitor
-//! acceptance documents (`docs/for-humans/behaviour/web-monitor/`). Every
+//! acceptance documents, and what the web monitor has to do with the bell
+//! of WTOAST-04, which is the Page layer's (`docs/for-humans/behaviour/web-monitor/`). Every
 //! expectation is written here from those rows, from resolution #1137, and
 //! from the web view protocol's pages of `toast`, `toast_shown`,
-//! `toast_blocked` and `toast_dismissed`, never taken from the code under
+//! `toast_blocked`, `toast_dismissed` and `bell`, never taken from the code under
 //! test.
 //!
 //! The three seconds are the web monitor's clock, which the test moves: no
@@ -215,6 +216,89 @@ fn wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delay
     let mut last = 0;
     settled(&mut late, &mut last);
     assert!(late.texts.iter().all(|text| !text.contains("\"toast\"")));
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    finish(&package);
+}
+
+/// WTOAST-04 (BH), the web monitor's part, on the test's clock: as a toast
+/// that says that a session needs attention or ended is first shown in
+/// full, the bell rings in each web view that has room for it, also where
+/// that one shows it a moment later. It rings in none that is hidden or has
+/// no spot, also when that one shows the toast later, and nowhere twice. A
+/// web view whose Snapshot mode is on rings once for each toast that waits
+/// for it, as it comes to wait, and not again when that toast shows.
+#[test]
+fn wtoast_04_the_bell_rings_once_in_each_web_view_that_can_show_the_toast() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let titles = ["Amber", "Beryl", "Coral"];
+    let [amber, beryl, coral] = titles.map(|title| watched(&package, title));
+    let (mut web, clock) = stopped_clock(&package, "");
+    let browser = pair(&package, &web, "Phone");
+    let mut pages = [(); 4].map(|()| (Page::open(&browser, SIZE.0, SIZE.1), 0));
+    let away = json!({ "visible": false, "focused": false });
+    pages[3].0.presents(SIZE.0, SIZE.1, &away);
+    let settle = |pages: &mut [(Page, u64); 4]| {
+        for (page, ids) in pages {
+            settled(page, ids);
+        }
+    };
+    settle(&mut pages);
+
+    raises(&package, &mut pages[0].0, "Amber", &amber);
+    for (page, _) in &mut pages[..3] {
+        page.is_shown_toast("Amber");
+    }
+    let first = pages[0].0.toast["id"].clone();
+    pages[2].0.answers_toast("toast_blocked");
+    settle(&mut pages);
+    assert!(pages.iter().all(|(page, _)| page.bells.is_empty()));
+    pages[0].0.answers_toast("toast_shown");
+    settle(&mut pages);
+    pages[1].0.answers_toast("toast_shown");
+    pages[2].0.answers_toast("toast_shown");
+    pages[3].0.reports(SIZE.0, SIZE.1);
+    pages[3].0.is_shown_toast("Amber");
+    pages[3].0.answers_toast("toast_shown");
+    settle(&mut pages);
+    let bells = |pages: &[(Page, u64); 4]| pages.each_ref().map(|(page, _)| page.bells.clone());
+    let once = [first.clone()].to_vec();
+    assert_eq!(bells(&pages), [once.clone(), once.clone(), vec![], vec![]]);
+    pages[0].0.answers_toast("toast_dismissed");
+
+    // The first holds its toasts back. One shows elsewhere, and one waits.
+    raises(&package, &mut pages[0].0, "Beryl", &beryl);
+    for (page, _) in &mut pages {
+        page.is_shown_toast("Beryl");
+    }
+    let second = pages[0].0.toast["id"].clone();
+    pages[0].0.holds_toast();
+    settle(&mut pages);
+    let held = vec![first.clone(), second.clone()];
+    assert_eq!(bells(&pages), [held.clone(), once.clone(), vec![], vec![]]);
+    raises(&package, &mut pages[0].0, "Coral", &coral);
+    settle(&mut pages);
+    let held = [held, vec![second.clone()]].concat();
+    assert_eq!(bells(&pages), [held.clone(), once, vec![], vec![]]);
+
+    // The mode ends: what it rang for shows in silence.
+    pages[0].0.reports(SIZE.0, SIZE.1);
+    for (page, _) in &mut pages {
+        page.answers_toast("toast_shown");
+    }
+    settle(&mut pages);
+    web.move_clock(&clock, SHOWN);
+    for (page, _) in &mut pages {
+        page.is_shown_toast("Coral");
+        page.answers_toast("toast_shown");
+    }
+    settle(&mut pages);
+    let third = pages[0].0.toast["id"].clone();
+    let others = [second, third].to_vec();
+    let seen = [[first].to_vec(), others.clone()].concat();
+    assert_eq!(bells(&pages), [held, seen, others.clone(), others]);
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     finish(&package);
 }

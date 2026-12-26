@@ -338,36 +338,69 @@ struct Edited<'a> {
     named: Option<&'a OsString>,
 }
 
+impl<'a> Edited<'a> {
+    /// Where the value that belongs to `word` goes, and that value: the one
+    /// of `words` after an option, or the word itself.
+    fn takes(
+        &mut self,
+        word: &'a OsString,
+        words: &mut std::slice::Iter<'a, OsString>,
+    ) -> (&mut Option<&'a OsString>, Option<&'a OsString>) {
+        if word == BROWSER_NAME.long {
+            (&mut self.name, words.next())
+        } else if word == NOTIFICATIONS.long {
+            (&mut self.notifications, words.next())
+        } else {
+            (&mut self.named, Some(word))
+        }
+    }
+
+    /// What `rest` gives, each thing once and none without its value.
+    fn of(rest: &'a [OsString]) -> Result<Self, UsageError> {
+        let mut edited = Self::default();
+        let mut words = rest.iter();
+        while let Some(word) = words.next() {
+            let (place, value) = edited.takes(word, &mut words);
+            if place.is_some() || value.is_none() {
+                return Err(UsageError);
+            }
+            *place = value;
+        }
+        Ok(edited)
+    }
+
+    /// The new name, if one is given, and whether notifications are turned
+    /// off. One of the two is what `edit` is for.
+    fn changes(&self) -> Result<(Option<String>, bool), UsageError> {
+        let changes = (self.renamed()?, self.silenced()?);
+        if changes == (None, false) {
+            return Err(UsageError);
+        }
+        Ok(changes)
+    }
+
+    /// The new name, if one is given.
+    fn renamed(&self) -> Result<Option<String>, UsageError> {
+        let name = self.name.map(|name| name.to_str().ok_or(UsageError));
+        Ok(name.transpose()?.map(str::to_owned))
+    }
+
+    /// Whether notifications are turned off.
+    fn silenced(&self) -> Result<bool, UsageError> {
+        match self.notifications {
+            Some(value) if value != OFF => Err(UsageError),
+            given => Ok(given.is_some()),
+        }
+    }
+}
+
 /// What follows the verb `edit`: `--name` with the new name,
 /// `--notifications off`, or both, and the one browser, in any order.
 /// Anything else is a usage error: `edit` changes nothing without an
 /// option, takes each once, and never turns notifications on.
 fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
-    let mut edited = Edited::default();
-    let mut words = rest.iter();
-    while let Some(word) = words.next() {
-        let (place, value) = if word == BROWSER_NAME.long {
-            (&mut edited.name, words.next())
-        } else if word == NOTIFICATIONS.long {
-            (&mut edited.notifications, words.next())
-        } else {
-            (&mut edited.named, Some(word))
-        };
-        if place.is_some() || value.is_none() {
-            return Err(UsageError);
-        }
-        *place = value;
-    }
-    let name = edited.name.map(|name| name.to_str().ok_or(UsageError));
-    let name = name.transpose()?.map(str::to_owned);
-    let notifications_off = match edited.notifications {
-        None => false,
-        Some(off) if off == OFF => true,
-        Some(_) => return Err(UsageError),
-    };
-    if name.is_none() && !notifications_off {
-        return Err(UsageError);
-    }
+    let edited = Edited::of(rest)?;
+    let (name, notifications_off) = edited.changes()?;
     let browser = edited.named.and_then(browser).ok_or(UsageError)?;
     Ok(WebArgs::Browsers(Browsers::Edit {
         browser,

@@ -29,6 +29,7 @@ use std::{
     time::Duration,
 };
 
+mod acted;
 mod away;
 mod coming;
 mod copied;
@@ -39,6 +40,7 @@ mod stopping;
 mod toasts;
 mod waiting;
 
+pub(crate) use acted::{Activity, What};
 pub(crate) use coming::Page;
 #[cfg(test)]
 pub(crate) use coming::tests as coming_tests;
@@ -275,6 +277,8 @@ struct Slot {
     /// Its page is back, and how its session stands is not known yet
     /// (`coming`).
     coming: bool,
+    /// The paired browser it is a web view of (`acted`).
+    by: Option<crate::linking::Who>,
     /// The newest `selection` message.
     selection: String,
     /// The newest `availability` message.
@@ -282,6 +286,8 @@ struct Slot {
     /// The newest `toast` message. Empty while it had none to show: a web
     /// view begins with none.
     toast: String,
+    /// The `bell` message that it was not told yet (`toasts`).
+    bell: Option<String>,
     /// The answer to its `session_select`, `session_take_control`,
     /// `paste`, `annotations_set`, `session_delete` or `snapshot_take`,
     /// until the loop takes it.
@@ -317,9 +323,11 @@ impl Slot {
             room: Room::Wanted,
             away: false,
             coming: false,
+            by: None,
             selection: NO_SELECTION.to_owned(),
             availability: unselected(),
             toast: String::new(),
+            bell: None,
             answer: None,
             jumped: None,
             snapshot: None,
@@ -388,6 +396,8 @@ struct Slots {
     /// What web views did to the relays that the loop has not recorded
     /// yet (`linked`).
     linked: Vec<crate::linking::Done>,
+    /// What they did with the sessions, likewise (`acted`).
+    acted: Vec<Activity>,
 }
 
 /// Where the loop and the library's thread leave each other what the web
@@ -521,6 +531,7 @@ impl Exchange {
             if slot.flow == Flow::Following {
                 if slot.live.bytes + bytes.len() > LIVE_MOST {
                     slot.drop_waiting();
+                    slot.bell = None;
                     slot.flow = Flow::Behind;
                 } else {
                     slot.live.push(bytes);

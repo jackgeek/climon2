@@ -782,9 +782,15 @@ days without a new record.
   [browser ID](../../GLOSSARY.md#web-monitor), a short fixed value that the
   list of paired browsers shows too, because a name can change
   ([THR-12](#thr-12)).
-- What happens to a session is recorded by the session's identifier only.
+- What happens to a session is recorded by the session's identifier only:
+  that a web view shows it, that it passed between web views, that control
+  was gained or lost, that a Kill or a Delete was asked for, and that a
+  clipboard copy was handed over, with its size.
   Session names, titles, annotations and content, what the user types and
   what they copy appear in no record.
+- A web view's last record says why its connection is over and holds
+  counters: how long it was connected and how much it carried. They are
+  numbers.
 - No pairing code, check number, signature or passkey, and no notification's
   address or text, appears in a record at any level of detail
   ([THR-04](#thr-04)).
@@ -852,6 +858,12 @@ use up ever refuses a paired browser.
   that says more events occurred. A session does not repeat that it needs
   attention until the user has looked at it. The notification of a new
   pairing is never held back ([THR-05](#thr-05)).
+- With the [bell](../../crates/climon2-web/README.md#the-bell) on, which it is
+  not by default, a toast about a session or its end makes at most one short
+  sound, in a web view that has the user's focus. The sound says nothing of
+  what the session holds. The browser makes it from numbers of the page's own,
+  so nothing is fetched and the page's content security policy allows no new
+  source.
 
 The limit already stated stands: a flood of traffic that uses up the serving
 machine or the transport is outside the model.

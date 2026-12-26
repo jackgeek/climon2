@@ -334,6 +334,9 @@ export type Toast = {
 /** The toast that the web view is to show now, or null for none. */
 export type Toasted = { type: "toast"; toast: Toast | null };
 
+/** The bell rings for the toast with this number, or with null for one that waits and has none yet. */
+export type Rung = { type: "bell"; toast: number | null };
+
 /** What the web monitor sends after `hello`. */
 export type Message =
   | Setup
@@ -354,6 +357,7 @@ export type Message =
   | Pairing
   | Notice
   | Toasted
+  | Rung
   | { type: "ping" }
   | { type: "pong" };
 

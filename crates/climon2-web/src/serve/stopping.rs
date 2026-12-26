@@ -25,9 +25,10 @@ use std::{io, iter, time::Duration};
 /// to answer their close. It is no setting.
 pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 
-/// Ends what the loop does in `hall`, by `clock`. The last use of each
-/// browser that is connected is saved, as when its last web view leaves.
-pub(super) fn stop(hall: &mut Hall<'_>, clock: &mut dyn Clock) -> io::Result<()> {
+/// Ends what the loop does in `hall`, by `clock`, and gives when it did.
+/// The last use of each browser that is connected is saved, as when its
+/// last web view leaves.
+pub(super) fn stop(hall: &mut Hall<'_>, clock: &mut dyn Clock) -> io::Result<Now> {
     hall.board.lines().stops();
     let now = clock.now();
     hall.views.stop(now.monotonic);
@@ -42,7 +43,7 @@ pub(super) fn restart(
     hall: &mut Hall<'_>,
     clock: &mut dyn Clock,
     serves: &[Origin],
-) -> io::Result<()> {
+) -> io::Result<Now> {
     let served = Addresses::new(super::port(hall.listeners)?, serves);
     hall.board.lines().restarts();
     let now = clock.now();
@@ -53,15 +54,19 @@ pub(super) fn restart(
 
 /// Stays for the web views of `hall`, which were closed at `now`, to take
 /// the close. The last use of each browser that is connected is saved.
-fn answered(hall: &mut Hall<'_>, clock: &mut dyn Clock, now: Now) -> io::Result<()> {
+/// Every web view ended by then (`views::ending`), whether its browser
+/// took the close or not. Gives `now`.
+fn answered(hall: &mut Hall<'_>, clock: &mut dyn Clock, now: Now) -> io::Result<Now> {
     hall.uses.turn(iter::empty(), now);
     let until = now.monotonic + ANSWER_WITHIN;
     while hall.views.len() > 0 && clock.now().monotonic < until {
         let ready = ready(hall)?;
-        hall.views.stopped(&ready);
+        hall.views
+            .stopped(&ready, now.monotonic, hall.notifications);
         clock.turn_ended()?;
     }
-    Ok(())
+    hall.views.left(now.monotonic, hall.notifications);
+    Ok(now)
 }
 
 /// Whether each web view has something to act on, after waiting a tick for
@@ -147,7 +152,8 @@ mod tests {
             since: Duration::ZERO,
             challenge: 0,
         };
-        hall.views.admit(vec![signed], at(Duration::ZERO));
+        hall.views
+            .admit(vec![signed], at(Duration::ZERO), hall.notifications);
         end
     }
 
@@ -253,6 +259,67 @@ mod tests {
             let used = browsers::read(folder).unwrap()[0].last_used();
             assert_eq!(used, THEN.as_secs() + 60);
         });
+    }
+
+    /// WLOG-01, WLOG-05 (D2, D14): a web monitor that ends records each
+    /// of its web views as it ended, one that answered its close and one
+    /// that did not, at the time of the stop, and says once that their
+    /// browser left. A restart does the same with its own reason.
+    #[test]
+    fn wlog_01_each_web_view_of_a_web_monitor_that_ends_is_recorded() {
+        use super::super::{Due, Ended, Left, closed};
+        use crate::{log::tests::Held, records::Records, terminal::tests::Printed};
+        use climon2_platform::upgrade::Restart;
+        let phone = paired_at(HERE, "Phone");
+        let restart = || Restart {
+            into: "1.2.3".parse().unwrap(),
+            launcher: "c2".into(),
+        };
+        let due = Left::Due(Due {
+            restart: restart(),
+            serves: Vec::new(),
+        });
+        let lefts = [
+            (Left::Stopped(15), "\"stopped\" code=4002"),
+            (due, "\"restarting\" code=4001"),
+        ];
+        for (left, reason) in lefts {
+            let expected = match &left {
+                Left::Stopped(signal) => Ended::Stopped(*signal),
+                Left::Due(_) => Ended::Restarting(restart()),
+            };
+            let (held, printed) = (Held::with_room(usize::MAX), Printed::default());
+            in_hall(&phone, |hall, _| {
+                let mut answers = signed_in(hall, phone.clone());
+                let _silent = signed_in(hall, phone.clone());
+                let closing = framed(vec![Message::Close(None)]);
+                answers.write_all(&closing).unwrap();
+                let began = Duration::from_secs(90);
+                let mut clock = Readings::of(&[began, began, began + ANSWER_WITHIN]);
+                let ended = crate::log::tests::logged(&held, |log| {
+                    let lines = printed.lines(|_| 0);
+                    let mut records = Records::since(at(Duration::ZERO), log, lines);
+                    closed(hall, &mut clock, &mut records, left).unwrap()
+                });
+                assert_eq!(ended, expected);
+            });
+            let log = held.text();
+            let records: Vec<&str> = log.lines().collect();
+            assert_eq!(records.len(), 2, "{log}");
+            for (record, views) in records.iter().zip([1, 0]) {
+                let ended = format!(
+                    "web view ended browser=\"Phone\" id={} reason={reason} views={views} \
+                     connected_ms=90000 ",
+                    phone.id()
+                );
+                assert!(record.contains(&ended), "{ended}\n{record}");
+            }
+            let line = format!(
+                "2026-12-17 09:13:30 c2 web: \"Phone\" ({}) left\n",
+                phone.id()
+            );
+            assert_eq!(printed.text().replace('|', ""), line);
+        }
     }
 
     /// A wait that a signal interrupted is no failure, and any other error

@@ -84,8 +84,8 @@ impl Stepped {
     /// Keeps what `events` say of a session's bytes, what they answer to a
     /// save of annotations, the clipboard copy that a web view asked for
     /// (`pulling`), and what they say of a pairing or of a change to a
-    /// relay (`linking`). The other events are about what no web view has
-    /// yet: a toast, a bell.
+    /// relay (`linking`). A bell is not taken from its event, which names
+    /// no web view: each is asked for its own ([`Sessions::bell`]).
     pub(super) fn hears(&mut self, events: Vec<Event>) {
         events.into_iter().for_each(|event| self.hears_one(event));
     }
@@ -139,13 +139,20 @@ impl Stepped {
     }
 }
 
-/// What `event` says of a session's bytes, if it is about them.
+/// What `event` says of a session's bytes or its input, if it is about them.
 fn of_bytes(event: Event) -> Option<Heard> {
     match event {
         Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
         Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
-        Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
-        Event::Unconfirmed(id) => Some(Heard::Unconfirmed(reference(&id))),
+        other => of_input(&other),
+    }
+}
+
+/// What `event` says of the input of a session, if it is about that.
+fn of_input(event: &Event) -> Option<Heard> {
+    match event {
+        Event::Unsent(id) => Some(Heard::Unsent(reference(id))),
+        Event::Unconfirmed(id) => Some(Heard::Unconfirmed(reference(id))),
         _ => None,
     }
 }
@@ -388,6 +395,14 @@ impl Sessions for Stepped {
 
     fn toasted(&mut self, holder: HolderId, how: How, views: &Viewers<HolderId>) {
         self.does(holder, how, views);
+    }
+
+    fn holds(&mut self, holder: HolderId) {
+        self.monitor.holds_for(holder);
+    }
+
+    fn bell(&mut self, holder: HolderId) -> bool {
+        self.monitor.bell_for(holder)
     }
 
     fn notice(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {

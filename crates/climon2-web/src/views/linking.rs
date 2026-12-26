@@ -8,13 +8,15 @@
 //! more is read from the web view until then. A pairing may take as long
 //! as a dial does, so other requests may come while it runs, and its
 //! `result` follows when it has ended. A web view has one `relay_pair` at
-//! a time: a second while the first runs is `busy`, and asks nothing.
+//! a time: a second while the first runs is `busy`, asks nothing, and is
+//! recorded as not begun.
 use super::{Member, Open};
 use crate::{
     asked::{Code, Refusal, Requests},
     hello::Message,
-    linking::{Asked, Change, Key, Linking, RelayEdit, RelayPair, UNDER_WAY, Who},
+    linking::{Asked, Change, Done, Key, Linking, RelayEdit, RelayPair, UNDER_WAY, Who},
     showing::{Ask, Listed, Request},
+    supplied::Supplied,
 };
 
 /// What `linking` asks of the library's thread for the paired browser
@@ -49,10 +51,23 @@ fn changes_at_once(message: Message) -> Result<(u64, Key, Change), Result<Messag
 }
 
 /// The paired browser `browser`, as a record names it.
-fn who(browser: &Member) -> Who {
+pub(super) fn who(browser: &Member) -> Who {
     Who {
         id: browser.paired.id(),
         name: browser.paired.browser.name.clone(),
+    }
+}
+
+/// The record of a pairing that the web view of `browser` asked for
+/// while its earlier one runs: it is not begun (resolution #1135,
+/// "Records").
+fn unpaired(browser: &Member) -> Done {
+    Done {
+        by: who(browser),
+        did: "paired",
+        relay: None,
+        fingerprint: None,
+        refused: Some(Supplied::new(UNDER_WAY)),
     }
 }
 
@@ -84,7 +99,11 @@ impl Open {
                 code: Code::Busy,
                 text: Some(UNDER_WAY.to_owned()),
             };
-            return self.requests.answers(id, || Some(Err(busy)));
+            let answered = self.requests.answers(id, || Some(Err(busy)));
+            if answered {
+                self.shows.line().linked(unpaired(browser));
+            }
+            return answered;
         }
         let taken = self.requests.begins(id);
         if taken {
@@ -117,7 +136,6 @@ mod tests {
         library::Pin,
         linking::{Entered, Key, With},
         signin::tests::{HERE, paired_at},
-        supplied::Supplied,
     };
     use serde_json::{Value, json};
     use std::net::TcpStream;
@@ -256,6 +274,15 @@ mod tests {
         let busy = json!({ "code": "busy", "text": "a pairing is already under way" });
         assert_eq!(told(&mut browser), result(5, busy));
         assert_eq!(asks(&hall), [], "the second asks nothing");
+        // It is recorded all the same, as each pairing asked for is (RL).
+        let refused = Done {
+            by: by(),
+            did: "paired",
+            relay: None,
+            fingerprint: None,
+            refused: Some(Supplied::new("a pairing is already under way")),
+        };
+        assert_eq!(hall.lines.links(), [refused]);
         // What another request came to is not this one's.
         hall.lines.paired(view, 5, Ok(Vec::new()));
         hall.turn(&[false], AT);

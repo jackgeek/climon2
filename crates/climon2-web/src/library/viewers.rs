@@ -52,6 +52,7 @@
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
 use super::{
+    activity::{Stand, Stood},
     history::Of,
     library::toast::Toast,
     linking::Came,
@@ -314,6 +315,14 @@ pub(super) trait Sessions {
     /// The web view of `holder` did `how` with that toast.
     fn toasted(&mut self, holder: Self::Holder, how: How, views: &Viewers<Self::Holder>);
 
+    /// The web view of `holder` holds back the toasts that wait for it: the
+    /// bell of each rings there now, unless it did.
+    fn holds(&mut self, holder: Self::Holder);
+
+    /// Whether a bell is to ring in the web view of `holder` since the last
+    /// call.
+    fn bell(&mut self, holder: Self::Holder) -> bool;
+
     /// The web view of `holder`, and no other, is to say `text` in a toast.
     fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
 
@@ -512,6 +521,8 @@ pub(super) struct Viewer<H> {
     /// The session reference of the session whose clipboard copy it asks
     /// the library for, while it asks (`pulling`).
     pub(super) pulling: Option<String>,
+    /// How it stood when it was last told (`activity`).
+    pub(super) stands: Stand,
 }
 
 impl<H> Viewer<H> {
@@ -546,6 +557,7 @@ impl<H> Viewer<H> {
             away: false,
             toast: Toasting::default(),
             pulling: None,
+            stands: Stand::default(),
         }
     }
 
@@ -848,6 +860,8 @@ pub(super) struct Viewers<H> {
     /// The web view that the library fetches a clipboard copy for
     /// (`pulling`).
     pub(super) puller: Option<Puller>,
+    /// How each holder stood at the end of the last turn (`activity`).
+    pub(super) stood: Vec<Stood<H>>,
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -859,6 +873,7 @@ impl<H: Copy + Eq> Viewers<H> {
             gone: Gone::default(),
             answered: Vec::new(),
             puller: None,
+            stood: Vec::new(),
         }
     }
 
@@ -900,6 +915,7 @@ impl<H: Copy + Eq> Viewers<H> {
         self.fetched(sessions, exchange);
         self.tells_toasts(sessions, exchange);
         self.came(exchange);
+        self.notes(exchange);
     }
 
     /// Each web view lets go of a screen that is no picture of how its
@@ -1029,18 +1045,30 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) -> Option<Answer> {
-        let answer = match request {
+        match request {
+            Request::Listed(listed) => self.listed((view, holder), listed, sessions, exchange),
+            Request::Paste(pasted) => Some(self.pasted(view, holder, pasted, sessions)),
+            shown => Some(self.steers((view, holder), shown, sessions, exchange)),
+        }
+    }
+
+    /// The same for a `request` that says which session the web view is to
+    /// show, or what becomes of the one it shows. The library picks the
+    /// session of any that names none.
+    fn steers<S: Sessions<Holder = H>>(
+        &mut self,
+        (view, holder): (Viewing, H),
+        request: Request,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) -> Answer {
+        match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
-            Request::Jump => self.jumps(view, holder, sessions, exchange),
             Request::OfSelected(act, session) => {
                 self.acts(view, holder, act, &session, sessions, exchange)
             }
-            Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-            Request::Listed(listed) => {
-                return self.listed((view, holder), listed, sessions, exchange);
-            }
-        };
-        Some(answer)
+            _ => self.jumps(view, holder, sessions, exchange),
+        }
     }
 
     /// The user of the web view `view`, the library's `holder`, made the
@@ -1059,7 +1087,11 @@ impl<H: Copy + Eq> Viewers<H> {
                 self.pulls((view, holder), (id, session), sessions, exchange);
                 None
             }
-            Listed::Delete(delete) => Some(sessions.delete(holder, delete, self)),
+            Listed::Delete(delete) => {
+                let answer = sessions.delete(holder, delete.clone(), self);
+                Self::asked_delete(view, &delete, &answer, exchange);
+                Some(answer)
+            }
             Listed::Relay(asked) => sessions.link((view, holder), asked, self),
             Listed::Save(save) => {
                 sessions.save(holder, save, self);
@@ -1270,6 +1302,7 @@ impl<H: Copy + Eq> Viewers<H> {
             show.into_iter().for_each(|show| exchange.show(view, show));
         }
         viewer.rests(view, exchange);
+        viewer.stands = Stand::of(&standing);
         if let Some(selection) = viewer.tells(&standing) {
             exchange.select(view, selection);
             // What can run rests on the session and how it stands alone.
@@ -1336,6 +1369,8 @@ pub(super) mod tests {
         pub(in crate::library) looks: bool,
         /// The number of the toast that is for each holder.
         pub(in crate::library) toasts: BTreeMap<u32, u64>,
+        /// The holders in whose web views a bell is to ring.
+        pub(in crate::library) bells: Vec<u32>,
         /// What the web monitor's clock reads.
         pub(in crate::library) now: Duration,
         /// That toast itself, for every holder that has one.
@@ -1490,7 +1525,8 @@ pub(super) mod tests {
             let Delete { session, offer } = delete;
             self.log
                 .push(format!("delete {holder} {session} {offer:?}"));
-            Ok(())
+            let refused = self.refuses.take();
+            refused.map_or(Ok(()), |code| Err(Refusal { code, text: None }))
         }
 
         fn saved(&mut self) -> Vec<(u32, Answer)> {
@@ -1559,6 +1595,15 @@ pub(super) mod tests {
 
         fn toasted(&mut self, holder: u32, how: How, _: &Viewers<u32>) {
             self.log.push(format!("{how:?} {holder}"));
+        }
+
+        fn holds(&mut self, holder: u32) {
+            self.log.push(format!("holds {holder}"));
+        }
+
+        fn bell(&mut self, holder: u32) -> bool {
+            let found = self.bells.iter().position(|bell| *bell == holder);
+            found.map(|at| self.bells.remove(at)).is_some()
         }
 
         fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {
