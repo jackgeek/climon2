@@ -1995,9 +1995,12 @@ What it promises:
   wheel and a finger are cursor keys, one a row for the finger, and only for a
   program that asked for that (alternate scroll, mode 1007), as in the TUI
   monitor.
-- **One finger scrolls whatever has the mouse.** A program that asked for the
-  mouse gets the wheel, and is told nothing of a finger that scrolls. A tap
-  is a click, and goes to the program. Two fingers are the browser's.
+- **One finger scrolls whatever has the mouse.** On the normal screen it
+  scrolls the history, and the program is told nothing of it. Over the
+  alternate screen, which has none, a program that asked for the mouse gets
+  one turn of the wheel for each three rows of the finger, where the finger
+  is. So an editor scrolls by about as much as the finger moves. A tap is a
+  click, and goes to the program. Two fingers are the browser's.
 - **A cut history says so.** At the oldest row the page says
   `Older history is not shown` if older rows were lost: the web monitor left
   them out, or the page's own 100,000 rows are full. With none of the history
@@ -2168,6 +2171,12 @@ What it promises:
   it. The style sheet alone does this, and no text of a session has a part
   in it: whatever a label or a status says, the header stays as it is. The
   links slot must keep to that when it is filled.
+- **On a touch device no button is there twice.** The toolbar leaves out each
+  button that the [key row](#the-key-row) has, Commands and Keys too, which
+  are tabs of the row's ☰. One that the user takes out of the row is in the
+  toolbar. The toolbar has a button that brings the on-screen keyboard up, and
+  the header folds only below 240 pixels beside it, so a phone on its side
+  keeps one line of it.
 - **The status items are the user's to choose.** See
   [the status items](#the-status-items).
 - **The choices are shared.** What the sidebar is, its width and whether the
@@ -2681,9 +2690,22 @@ What it promises:
   session gets one new size when the movement has settled, and none for a
   sheet.
 
+- **A phone's page is not zoomed by accident.** Two fingers, a double tap and
+  a field that takes the keyboard zoom nothing, unless the preference
+  `phone_zoom` is on, and a change of it holds at once. A phone is a touch
+  device whose window's shorter side is less than the threshold, so one that
+  is held on its side is one still. A tablet and a device with a mouse zoom as
+  they always do. A finger that goes to the side past the end of the page
+  leads to no other page in the browser's history.
+
+What it does not promise: a swipe from the very edge of the screen is the
+browser's or the system's, and may still go back a page. No real phone is
+tested.
+
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves. `strip.ts` draws the strip.
+`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` who may zoom.
+`strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 
 What it does not do yet:
@@ -3817,8 +3839,7 @@ view's [first-run toast](../../GLOSSARY.md#status-and-attention):
 | The device is used by | It says |
 |---|---|
 | A keyboard | `Press Ctrl+P for commands, and Ctrl+5 then Tab to leave the session`, with the prefix and the keys as they are bound now, spelled for the key mode. A command with no key is left out. |
-| A finger, in the phone layout | `Tap ☰ (Sessions and commands) for commands and to leave the session` |
-| A finger, in the wide layout | `Tap Commands, the first button of the toolbar, or ☰ (Sessions and commands) to leave the session` |
+| A finger | `Tap ☰ (Sessions and commands) for commands and to leave the session` |
 
 What it promises:
 
@@ -3838,8 +3859,6 @@ What it does not promise:
 - Two pages that are opened at the same moment may both show it.
 - It is not kept from showing again if the preference could not be saved and
   the web monitor starts again. A toast says that it could not.
-- While the user has hidden the drawers, the wide layout has no toolbar until
-  they are shown again, and the hint for a finger names it all the same.
 
 The page makes it (`page/src/first-run.ts`), because only the page knows the
 layout and the device, and draws it as it draws any toast. The web monitor

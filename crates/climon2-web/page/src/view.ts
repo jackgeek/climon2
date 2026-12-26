@@ -17,6 +17,7 @@ import { DrawerHeight } from "./drawer-height";
 import { type Entry, HEADER } from "./fit";
 import { drawFonts, hearsFonts } from "./font-buttons";
 import { type KeyboardLock, fullScreen } from "./full-screen";
+import { Gestures } from "./gestures";
 import { cue, fault, type Facts, header, strip } from "./header";
 import { draw as drawInPlace } from "./in-place";
 import { Items } from "./items";
@@ -50,6 +51,7 @@ import { type Known, unlisted } from "./vacant";
 import { type Between, returned, watched } from "./viewing";
 import { hearsWays } from "./ways";
 import { fits, hears as hearsWindow } from "./window";
+import { zooms } from "./zoom";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -130,6 +132,7 @@ export class View {
   private readonly take: TakeControl;
   private readonly wide: MediaQueryList;
   private readonly touch = matchMedia(TOUCH);
+  private readonly gestures = new Gestures(this.heard.signal);
   private readonly list = new LargeList(
     {
       choose: (session) => this.chosen(session),
@@ -242,7 +245,7 @@ export class View {
     private readonly choices: Choices,
     private readonly page: Page,
     private told: Readonly<Told>,
-    setup: Setup,
+    private readonly setup: Setup,
   ) {
     this.router = new Router(choices.now.key_mode, isMac(navigator.platform));
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
@@ -517,6 +520,7 @@ export class View {
     element("view").hidden = false;
     element("view").classList.remove("empty");
     element("view").classList.toggle("phone", !wide);
+    this.gestures.allows(zooms(layout.touch, { width: innerWidth, height: innerHeight }, this.setup.wide_from_px, this.choices.now.phone_zoom));
     element("sidebar").hidden = !shown.sidebar;
     element("sessions").hidden = !this.told.rows;
     element("sessions").classList.toggle("compact", !collapsed);
@@ -534,6 +538,7 @@ export class View {
     // no button for a keyboard that a device has by itself.
     element("strip-sessions").hidden = shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
+    element("touch-keyboard").hidden = !shown.keyRow;
     this.fonts();
     this.page.exposes(this.choices.now, this.told);
     this.looks();
@@ -803,16 +808,15 @@ export class View {
       return "session";
     });
     pressed("show-drawers", () => layout.drawers());
-    element("strip-keyboard").addEventListener(
-      "click",
-      () => {
-        // The session may have the keyboard focus while the on-screen
-        // keyboard is put away. Only a new focus brings it up then.
-        (document.activeElement as HTMLElement | null)?.blur();
-        page.focus();
-      },
-      { signal },
-    );
+    const raises = () => {
+      // The session may have the keyboard focus while the on-screen
+      // keyboard is put away. Only a new focus brings it up then.
+      (document.activeElement as HTMLElement | null)?.blur();
+      page.focus();
+    };
+    for (const button of ["strip-keyboard", "touch-keyboard"]) {
+      element(button).addEventListener("click", raises, { signal });
+    }
     hearsWays(
       {
         opens: (panel) => this.opens(panel),

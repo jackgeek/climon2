@@ -59,9 +59,9 @@ async function middle(page: Page, name: string): Promise<Point> {
   return middleOf(page, `#pane-key-row [data-key="${name}"]`);
 }
 
-/** Opens the editor from the toolbar. */
+/** Opens the editor from the toolbar, or from the key row where that has Settings. */
 async function edits(page: Page): Promise<void> {
-  await page.locator("#settings").click();
+  await page.locator("#settings, #key-settings").filter({ visible: true }).click();
   await page.getByRole("tab", { name: "Key row" }).click();
   await expect(page.getByRole("tabpanel", { name: "Key row" })).toBeVisible();
 }
@@ -237,7 +237,7 @@ test("WUI-12: an unknown name in the file is skipped, and Sessions and Settings 
 test("WUI-12: the keyboard does all of it, and is told what it did @all", async ({ page, web }) => {
   await device(page);
   await fed(page, web, LIVE);
-  await page.locator("#settings").focus();
+  await page.locator("#key-settings").focus();
   for (const key of ["Enter", "ArrowRight", "ArrowRight", "Tab"]) {
     await page.keyboard.press(key);
   }

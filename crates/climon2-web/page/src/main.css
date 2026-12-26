@@ -42,6 +42,15 @@ body {
   height: 100%;
   margin: 0;
   background: #14161b;
+  /* A finger that goes to the side past the end of the page goes to no other page. */
+  overscroll-behavior: none;
+}
+
+/* A phone, whose page is not zoomed (zoom.ts). What lies in it can allow no
+   more than this. */
+.no-zoom,
+.no-zoom body {
+  touch-action: pan-x pan-y;
 }
 
 body {
@@ -326,6 +335,11 @@ body {
   min-width: 0;
 }
 
+/* Beside a key row, which has most of the tools, it folds later. */
+#view:has(#key-row:not([hidden])) #header .items {
+  flex-basis: 240px;
+}
+
 #header .tools {
   flex: 1 0 auto;
   gap: 12px;
@@ -376,6 +390,11 @@ body {
   margin: 0;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* The key row has it, and the header is one line. */
+#header .in-row {
+  display: none;
 }
 
 #header button {

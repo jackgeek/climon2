@@ -20,17 +20,24 @@
   display: none;
 }
 
-#key-row button {
+#view #key-row button {
   width: 44px;
   height: 40px;
+  border-radius: 6px;
+}
+
+/* What is no key has a colour of its own. */
+#view #key-row button:not(.key) {
+  background: #1f3550;
+  color: #cfe4ff;
 }
 
 #view #key-row .key {
   width: auto;
   min-width: 44px;
   padding: 0 8px;
-  background: #343945;
-  font-size: 14px;
+  background: #313641;
+  font: 500 13px "JetBrains Mono", monospace;
 }
 
 /* The buttons after the keys are at the far right, with Settings the last

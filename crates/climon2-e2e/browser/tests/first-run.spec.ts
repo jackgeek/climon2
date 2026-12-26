@@ -112,18 +112,11 @@ for (const [layout, size] of Object.entries({ wide: WIDE, phone: PHONE })) {
     await resizeWindow(page, size.width, size.height);
     await clocks.advance(LOADED);
     await expect(hint(page)).toBeVisible();
-    await expect(words(page)).toHaveText(
-      layout === "wide"
-        ? "Tap Commands, the first button of the toolbar, or ☰ (Sessions and commands) to leave the session"
-        : "Tap ☰ (Sessions and commands) for commands and to leave the session",
-    );
+    await expect(words(page)).toHaveText("Tap ☰ (Sessions and commands) for commands and to leave the session");
     await whole(page);
     await page.screenshot({ path: info.outputPath("hint.png") });
-    // Both are where it says, under those names.
+    // It is where the hint says, under that name.
     await expect(page.locator("#key-row").getByRole("button", { name: "Sessions and commands" })).toBeInViewport();
-    if (layout === "wide") {
-      await expect(page.locator("#toolbar").getByRole("button").first()).toHaveAccessibleName("Commands");
-    }
     expect(await saved(page)).toEqual(SAVED);
   });
 }

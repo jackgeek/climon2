@@ -9,7 +9,7 @@ import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { PANELS } from "../panels";
-import { KEYBOARD, PHONE, Touch, inRow, middle, onScreenKeyboard, takesText } from "../phone";
+import { KEYBOARD, PHONE, Touch, device, inRow, middle, onScreenKeyboard, takesText } from "../phone";
 import { Program } from "../program";
 import { REST, noticed, resizeWindow } from "../room";
 import { shown } from "../shown";
@@ -479,4 +479,67 @@ test("#2211: what is wrong with a session is said on its row of the sheet, and n
   await tell(page, [{ ...sessions([row("alpha", { name: "alpha", title: "vim", order: 0 })]), complete: false }, selection("beta")]);
   await expect(wrong).toHaveCount(0);
   await expect(option("alpha").locator(".title")).toHaveText("vim");
+});
+
+test("WACC-09: two fingers zoom a phone's page only while the preference is on", async ({ page, web }) => {
+  const zoom = (phone_zoom: boolean) => ({ ...PREFERENCES, phone_zoom });
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  const scale = () => page.evaluate(() => (window.visualViewport as VisualViewport).scale);
+
+  for (const part of ["#terminal", "#strip", "#key-row"]) {
+    await touch.spreads(await middle(page, part));
+    expect(await scale()).toBe(1);
+  }
+  await tell(page, [zoom(true)]);
+  await expect(page.locator("html")).not.toHaveClass(/no-zoom/);
+  await touch.spreads(await middle(page, "#terminal"));
+  await expect.poll(scale).toBeGreaterThan(1);
+  // It takes the zoom back at once.
+  await tell(page, [zoom(false)]);
+  await expect.poll(scale).toBe(1);
+});
+
+test("WACC-09: a phone's page refuses the gesture that WebKit zooms by, and the end of the page leads nowhere @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  const refused = () =>
+    page.evaluate(() => !document.body.dispatchEvent(new Event("gesturestart", { bubbles: true, cancelable: true })));
+  const viewport = page.locator('meta[name="viewport"]');
+  await expect(viewport).toHaveAttribute("content", /maximum-scale=1/);
+  expect(await refused()).toBe(true);
+  const past = await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorX);
+  expect(past).toBe("none");
+  // On its side it is a phone still, in the wide layout.
+  await resizeWindow(page, PHONE.height, PHONE.width);
+  await expect(page.locator("#view")).not.toHaveClass(/phone/);
+  expect(await refused()).toBe(true);
+  await tell(page, [{ ...PREFERENCES, phone_zoom: true }]);
+  await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
+  expect(await refused()).toBe(false);
+});
+
+test("WUI-01: the header of a touch device has no button that its key row has, and is one line on a phone's side @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, PHONE.height, PHONE.width);
+  const all = ["web.compose", "web.copy", "web.font_smaller", "web.font_larger", "web.full_screen"];
+  const has = (...names: string[]) => ({ ...PREFERENCES, key_row: ["sessions.large", "Esc", ...names, "web.settings"] });
+  await fed(page, web, [has(...all), sessions(titled("alpha")), selection("alpha")]);
+  const tools = page.locator("#toolbar button:visible");
+  const titles = () => tools.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).title));
+  await expect(page.locator("#key-row")).toBeVisible();
+  expect(await titles()).toEqual(["Keyboard"]);
+  const line = await page.locator("#header").boundingBox();
+  expect(line?.height).toBeLessThan(60);
+  // One that the user took out of the row is in the header.
+  await tell(page, [has("web.copy")]);
+  await expect.poll(async () => (await titles()).filter((title) => title !== "Full screen")).toEqual(["Compose", "Smaller font", "Larger font", "Keyboard"]);
+  // It brings the on-screen keyboard up, for the session.
+  expect(await takesText(page)).toBe(false);
+  await page.locator("#touch-keyboard").click();
+  expect(await takesText(page)).toBe(true);
 });

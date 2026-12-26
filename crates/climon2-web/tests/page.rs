@@ -209,6 +209,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/foreign.ts",
             "src/forgetting.ts",
             "src/full-screen.ts",
+            "src/gestures.ts",
             "src/header.ts",
             "src/history-pane.ts",
             "src/history.ts",
@@ -317,6 +318,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/web-view.ts",
             "src/window.ts",
             "src/worker.ts",
+            "src/zoom.ts",
         ]
     );
     assert_eq!(

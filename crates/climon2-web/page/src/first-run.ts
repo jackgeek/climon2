@@ -24,17 +24,12 @@ export const LOADED = 1600;
 export type Known = {
   setup: Pick<Setup, "show_key_hints">;
   now: { first_run_hint_shown: boolean; key_mode: Mode };
-  layout: { wide: boolean; touch: boolean };
+  layout: { touch: boolean };
   bindings: Bound | undefined;
 };
 
-/** The hint for a device that is used by a finger. A phone's sheet has the sessions and the commands. */
-function tapped({ wide }: Known["layout"]): string {
-  const menu = "☰ (Sessions and commands)";
-  return wide
-    ? `Tap Commands, the first button of the toolbar, or ${menu} to leave the session`
-    : `Tap ${menu} for commands and to leave the session`;
-}
+/** The hint for a device that is used by a finger, whose key row has that button in both layouts. */
+const TAPPED = "Tap ☰ (Sessions and commands) for commands and to leave the session";
 
 /** The hint for a keyboard, by the first key of each command that has one. */
 function pressed(bindings: Bound, mode: Mode): string | undefined {
@@ -53,7 +48,7 @@ export function words({ setup, now, layout, bindings }: Known): string | undefin
   if (!setup.show_key_hints || now.first_run_hint_shown || !bindings) {
     return undefined;
   }
-  return layout.touch ? tapped(layout) : pressed(bindings, now.key_mode);
+  return layout.touch ? TAPPED : pressed(bindings, now.key_mode);
 }
 
 /** What the hint asks of the page. */

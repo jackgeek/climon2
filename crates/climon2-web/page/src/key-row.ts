@@ -22,6 +22,17 @@ const BUTTONS: Record<string, string> = {
   "web.settings": "key-settings",
 };
 
+/** The buttons of the header that do what one of the row does. The sheet of the sessions has the commands and the keys as tabs. */
+const TWINS: Record<string, string[]> = {
+  "sessions.large": ["commands", "keys"],
+  "web.compose": ["compose"],
+  "web.copy": ["copy"],
+  "web.font_smaller": ["smaller-font"],
+  "web.font_larger": ["larger-font"],
+  "web.full_screen": ["full-screen"],
+  "web.settings": ["settings"],
+};
+
 /** What a key shows, and what it is called where that is not its name. */
 const KEYS: Record<string, [string, string] | undefined> = {
   Left: ["←", "Left"],
@@ -99,6 +110,11 @@ export class KeyRow {
   /** Shows the keys and buttons `names` if it is `shown`. A modifier that nobody sees is down no more. A held key repeats no more without the row, or once the connection is `lost`. */
   draw(shown: boolean, names: readonly string[], prefix: string, lost: boolean): void {
     element("key-row").hidden = !shown;
+    for (const [name, twins] of Object.entries(TWINS)) {
+      for (const twin of twins) {
+        element(twin).classList.toggle("in-row", shown && names.includes(name));
+      }
+    }
     this.prefix = prefix;
     this.lost = lost;
     if (!shown || lost) {
