@@ -5823,7 +5823,9 @@ The licences of the packages, the font and the icons are in
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
   WebKit. It feeds the page every status, long and missing names, and
   sessions that move and go, and compares colours and heights with those
-  written by hand, at three widths of the sidebar. The search is typed the
+  written by hand, at three widths of the sidebar. A row is pressed in the
+  sidebar and in the large list, the rows are moved before it is let go, and
+  the click still chooses it (#2452). The search is typed the
   library's cases, and pasted text of several lines and of too many bytes. On
   real sessions one is searched for and switched to by the keyboard alone.
   The palette's half of WUI-06 is `palette.spec.ts`'s.
@@ -5936,18 +5938,22 @@ The licences of the packages, the font and the icons are in
   lost connection empties the PIN and takes no other, and a relay that is
   forgotten from elsewhere closes its form with the agreed words. A tap
   outside closes the list and the confirmation, and nothing over a form. A
-  tap on a link toast opens the dialog on that relay. It holds WLINK-06
+  tap on a link toast opens the dialog on that relay. A click on a relay or
+  on one of its buttons counts though news about the relays comes while the
+  button is down: nothing in the list moves until the press is over, the
+  news leaves the keyboard where it is, and a button does nothing to
+  another relay than it was pressed for (#2480). It holds WLINK-06
   there too, in both layouts: with the dialog closed the palette lists the
   five relay commands with their keys in the dialog and none as one that
   cannot run; each that is chosen opens the dialog with the keyboard on its
   button, or on Close where the relay has none, where no relay is remembered
   and once the connection is lost; Pair opens the form for a new relay; and
   the page has sent no request about a relay until a button is pressed
-  there. The listing, the pairing and WLINK-06 run in Chromium, Firefox and
-  WebKit, the rest in Chromium. `page/tests/linking.test.ts`,
-  `page/tests/relay-commands.test.ts`, `page/tests/commands.test.ts`,
-  `page/tests/checked.test.ts` and `page/tests/toasts.test.ts` hold the same
-  in the page's logic.
+  there. The listing, the pairing, the click and WLINK-06 run in Chromium,
+  Firefox and WebKit, the rest in Chromium. `page/tests/linking.test.ts`,
+  `page/tests/pressed.test.ts`, `page/tests/relay-commands.test.ts`,
+  `page/tests/commands.test.ts`, `page/tests/checked.test.ts` and
+  `page/tests/toasts.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/close-codes.spec.ts` holds the Page layer
   of WMSG-07, WMSG-02 and WLOSS-13. With a real web monitor, the test closes
   the page's socket with each code, with one that nobody knows and with none,

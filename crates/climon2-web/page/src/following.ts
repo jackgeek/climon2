@@ -27,6 +27,11 @@ function control(selection: Selection, back: boolean): string | undefined {
   return back && selection.view === "live" ? "History" : LASTING[String(selection.control)];
 }
 
+/** The row of `session`, once it is there. */
+function listed(session: string | null, rows: readonly Row[] | undefined): Row | undefined {
+  return rows?.find((one) => one.session === session);
+}
+
 export class Following {
   /** The session that was named last. */
   private session: string | null = null;
@@ -53,8 +58,8 @@ export class Following {
     if (session === this.session) {
       return;
     }
-    const row = rows?.find((one) => one.session === session);
-    this.session = row?.session ?? null;
+    const row = listed(session, rows);
+    this.session = row ? session : null;
     this.control = CONTROLLED;
     if (row) {
       // On a line of its own, as in the lists: no title can name another machine.

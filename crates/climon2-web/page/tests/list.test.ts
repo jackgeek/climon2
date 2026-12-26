@@ -31,6 +31,7 @@ class Fake {
       activeElement: Fake | null;
       /** How often an element that had the focus was taken out. */
       lost: number;
+      addEventListener(event: string, heard: () => void): void;
     },
   ) {
     Object.seal(this);
@@ -91,7 +92,8 @@ class Fake {
   }
 
   addEventListener(event: string, heard: () => void) {
-    expect(event).toBe("click");
+    // A press is heard of on the list, and a click on what is in it.
+    expect(event).toBe(this.name === "ul" ? "pointerdown" : "click");
     this.clicked.push(heard);
   }
 
@@ -123,6 +125,10 @@ function list() {
     activeElement: null as Fake | null,
     lost: 0,
     createElement: (name: string): Fake => new Fake(name, page),
+    heard: {} as Record<string, () => void>,
+    addEventListener(event: string, heard: () => void) {
+      page.heard[event] = heard;
+    },
   };
   const host = new Fake("ul", page);
   const chosen: string[] = [];
@@ -198,6 +204,31 @@ test("news about a row changes it in place, so a click and the focus outlive it"
   expect(page.activeElement).toBeNull();
 });
 
+test("#2452: while a row is pressed the rows keep their places, and are changed where they are", () => {
+  const { page, host, shows } = list();
+  shows([row("1"), row("2")]);
+  const [first, second] = host.buttons();
+  const [press] = host.clicked;
+  press();
+  shows([row("2"), row("3"), row("1", { status: "Idle" })]);
+  expect(host.buttons()).toEqual([first, second]);
+  expect(JSON.stringify(first.outline())).toContain("Idle");
+  page.heard.click();
+  expect(host.buttons()).toHaveLength(3);
+  expect(host.buttons()[0]).toBe(second);
+  expect(host.buttons()[2]).toBe(first);
+  // The list hears of a press once, however often it is drawn.
+  expect(host.clicked).toEqual([press]);
+
+  // Nothing of a session stays in a list with none, nor comes back into it.
+  press();
+  shows([row("1")]);
+  shows([]);
+  expect(host.children).toEqual([]);
+  page.heard.click();
+  expect(host.children).toEqual([]);
+});
+
 test("#2211: the keyboard goes from the row of a session that the user deleted to the row at its place", () => {
   const { page, host, shows, refuge } = list();
   const deleted = new Set(["2", "3"]);
@@ -226,6 +257,7 @@ test("#2211: a row says what is wrong with its session, for as long as something
   const cell = () => (host.buttons()[0].children[2] as Fake).children[0] as Fake;
   shows([named], null, wrong(null));
   expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
+  expect(cell().attributes["data-plain"]).toBe("sessions-row");
   shows([named], null, wrong("Connection lost"));
   expect([cell().attributes.class, cell().textContent]).toEqual(["error", "Connection lost"]);
   expect(host.buttons()[0].attributes["aria-label"]).toBe("api\nIdle\nConnection lost\nlaptop\nvim");

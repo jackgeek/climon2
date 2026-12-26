@@ -92,8 +92,8 @@ one Escape closes the sessions list at once. A unit test holds the model to
 every key recorded there.
 
 A third model, the **older Windows Terminal model**, stands for versions before
-1.25. It is the Windows Terminal model without the protocol, so an Escape takes
-effect when the next byte arrives. Three scenarios run under it as well: the
+1.25. It is the Windows Terminal model without the protocol, so an Escape in
+the monitor takes effect after 20 ms. Three scenarios run under it as well: the
 key table of an attached session, switching and typing in the monitor, and
 every key of the sessions drawer.
 

@@ -148,6 +148,18 @@ These rules are older than the key modes, and unchanged:
   ([#2367](https://github.com/jackgeek/climon2/issues/2367)). Where the
   rest of a sequence comes later than that, the session gets the Escape and
   then the rest.
+- Any other lone Escape, as one that closes a drawer or a dialog, acts by
+  itself, on a terminal without the kitty keyboard protocol too: once 20 ms
+  have passed since the monitor read it and nothing waits behind it
+  ([#2385](https://github.com/jackgeek/climon2/issues/2385)). It closes only
+  the topmost of what is open. The rest of a cursor key or a mouse report
+  that comes within that time completes it, and nothing closes. Where the
+  rest comes later, as it can over a slow remote connection, the Escape acts
+  first, and the rest is read as keys of their own: a search loses its text,
+  a links form its fields, and the session may get the rest as text. The
+  [annotations editor](annotations.md) saves on Escape, and where it cannot,
+  the first Escape only warns; a second one cut in the same way discards the
+  draft.
 - Host replies never become keys.
 - Bytes for the session in one read are sent before a command in that read
   runs.
@@ -297,8 +309,8 @@ No bell rings and nothing moves.
 Only one flash shows at a time. A key pressed during a flash neither restarts
 nor lengthens it, so a held key blinks slowly: the next flash begins only once
 the screen has been drawn without the last. A paste counts as one key. On a
-terminal without the kitty keyboard protocol, a lone Escape flashes only when
-the next key arrives, because until then it may be the start of another key.
+terminal without the kitty keyboard protocol, a lone Escape flashes after
+20 ms, because until then it may be the start of another key.
 
 `tui.animation_ms.key_dropped` sets the beat: 0 to 5000 milliseconds, 350 by
 default, and 0 turns the flash off. It still applies when `tui.animations` is

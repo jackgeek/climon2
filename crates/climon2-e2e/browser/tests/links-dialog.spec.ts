@@ -12,7 +12,7 @@
 // That a web monitor pairs with a real relay, refuses a second pairing,
 // finishes one whose web view left and records each change is held at the
 // Web layer (`tests/web_links_dialog.rs`).
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { PREFERENCES, asked, fed, relay, row, sessions, tell } from "../fed";
 import { expect, test } from "../harness";
 
@@ -542,5 +542,80 @@ for (const [layout, size] of LAYOUTS) {
     await expect(page.locator("#links-form")).toBeHidden();
     await expect(page.locator("#close-links")).toBeFocused();
     expect(await sent(page)).toEqual(["relay_disconnect"]);
+  });
+}
+
+for (const [layout, size] of LAYOUTS) {
+  test(`WLINK-04: a click in the links dialog counts, though news about a relay comes while the button is down, in the ${layout} layout @all`, async ({ page, web, clocks }) => {
+    await page.setViewportSize(size);
+    await fed(page, web, TOLD);
+    // The load screen lies over the page until it has faded.
+    await expect(page.locator("#load-screen")).toBeHidden();
+    await opens(page, layout);
+    const seen = () => page.locator("#links-rows .relay .name").allTextContents();
+    /** Presses `what`, has `news` come, and lets go: what was there stood still until then. */
+    const presses = async (what: Locator, news: object) => {
+      const [at, names] = [await what.boundingBox(), await seen()];
+      await what.hover();
+      await page.mouse.down();
+      await tell(page, [news]);
+      const now = [await what.boundingBox(), await seen()];
+      await page.mouse.up();
+      return { before: [at, names], now };
+    };
+    const down = { down: true, state: "link_disconnected", label: "disconnected", reason: "disconnected here", commands: ["pair", "edit", "reconnect", "forget"] };
+
+    // Another relay's link goes down, and the relays come in another order.
+    const row = await presses(card(page, LAPTOP), relays([relay(OLD, "old"), relay(LAPTOP, "laptop"), relay(YAK, "yak", down)]));
+    expect(await highlighted(page)).toBe(LAPTOP);
+    expect(row.now).toEqual(row.before);
+    expect(await seen()).toEqual(["old", "laptop", "yak"]);
+
+    // The highlighted relay's own link goes down, which has it say why and changes its buttons.
+    const button = await presses(page.locator("#links-forget"), relays([relay(LAPTOP, "laptop", down), relay(YAK, "yak")]));
+    await expect(page.locator("#forget-panel")).toBeVisible();
+    expect(button.now).toEqual(button.before);
+    await page.locator("#forget-cancel").click();
+    expect(await seen()).toEqual(["laptop", "yak"]);
+    expect(await commands(page)).toEqual(["Edit", "Reconnect", "Forget"]);
+    await expect(page.locator("#links-reason")).toHaveText("disconnected here");
+
+    // News leaves the keyboard where it is: on the row, and on a button.
+    for (const what of [card(page, LAPTOP), page.locator("#links-edit")]) {
+      await what.focus();
+      const element = await what.elementHandle();
+      await tell(page, [relays([relay(YAK, "yak"), relay(LAPTOP, "laptop")])]);
+      await tell(page, [relays([relay(LAPTOP, "laptop", down), relay(YAK, "yak")])]);
+      await expect(what).toBeFocused();
+      expect(await what.evaluate((now, before) => now === before, element)).toBe(true);
+    }
+
+    // Let go elsewhere, it does nothing, and the news shows a moment later.
+    await card(page, YAK).hover();
+    await page.mouse.down();
+    await tell(page, [relays([relay(YAK, "yak"), relay(LAPTOP, "laptop")])]);
+    await page.locator("#links-title").hover();
+    await page.mouse.up();
+    await clocks.advance(1_000);
+    expect(await seen()).toEqual(["yak", "laptop"]);
+    expect(await highlighted(page)).toBe(LAPTOP);
+
+    // The highlighted relay goes, and the highlight with it to another one, to which the button does nothing.
+    await presses(page.locator("#links-disconnect"), relays([relay(YAK, "yak")]));
+    expect(await seen()).toEqual(["yak"]);
+    expect(await highlighted(page)).toBe(YAK);
+    expect(await asked(page, "relay_disconnect")).toEqual([]);
+    // Pressed now, it is for that one.
+    await page.locator("#links-disconnect").click();
+    expect(await asked(page, "relay_disconnect")).toEqual([{ type: "relay_disconnect", id: expect.any(Number), relay: YAK }]);
+
+    // The connection is lost under a press: nothing is asked for, and no form opens.
+    await page.locator("#links-edit").hover();
+    await page.mouse.down();
+    await page.evaluate(() => ends());
+    await expect(page.locator("#lost")).toBeVisible();
+    await page.mouse.up();
+    await expect(page.locator("#links-edit")).toBeDisabled();
+    await expect(page.locator("#links-form")).toBeHidden();
   });
 }
