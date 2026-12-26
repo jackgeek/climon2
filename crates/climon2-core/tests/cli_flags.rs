@@ -36,7 +36,7 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("exec", "--color") => (&[], &["red", "cmd"]),
         ("exec", _) => (&[], &["cmd"]),
         ("attach" | "kill", _) => (&[], &["01234567"]),
-        ("monitor", "--json") => (&["list"], &[]),
+        ("monitor" | "plugin", "--json") => (&["list"], &[]),
         ("monitor", "--name") => (&["pair"], &["box", "relay"]),
         ("monitor", "--address") => (&["edit"], &["box:1", "relay"]),
         ("relay", "--listen") => (&[], &["127.0.0.1:7222"]),

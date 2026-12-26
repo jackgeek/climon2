@@ -20,6 +20,17 @@ pub enum Role {
     Relay,
 }
 
+impl Role {
+    /// The host's sentence for a plugin that does not serve it.
+    pub(crate) fn lacking(self) -> &'static str {
+        match self {
+            Self::Web => "it has no web role",
+            Self::Hub => "it has no link role for a hub",
+            Self::Relay => "it has no link role for a relay",
+        }
+    }
+}
+
 /// What a metadata file says. Its words are third-party text: only what
 /// climon2 knows is kept, so nothing the file wrote can reach a screen.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

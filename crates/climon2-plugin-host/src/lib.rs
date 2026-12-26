@@ -34,9 +34,7 @@ impl fmt::Display for NotLoaded {
             Self::NotInstalled => "not installed",
             Self::MetadataMissing => "its metadata file is missing",
             Self::MetadataUnreadable => "its metadata file cannot be read",
-            Self::Lacks(Role::Web) => "it has no web role",
-            Self::Lacks(Role::Hub) => "it has no link role for a hub",
-            Self::Lacks(Role::Relay) => "it has no link role for a relay",
+            Self::Lacks(role) => role.lacking(),
         })
     }
 }
