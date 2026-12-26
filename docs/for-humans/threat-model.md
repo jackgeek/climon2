@@ -666,8 +666,10 @@ view connects again by itself.
   them.
 - It also keeps the user's own text in the memory of its script, so that a
   long loss costs them no work: what they wrote in the composer, the page's
-  field for text of several lines, and what they inserted from it, by session
-  reference. The page shows none of it until it is connected again. Whoever
+  field for text of several lines, what they inserted from it, by session
+  reference, and a session's name or note that they changed and that is not
+  saved, by session reference too. A note that was changed holds what the user
+  left of the stored one. The page shows none of it until it is connected again. Whoever
   can read the memory of the user's browser can read it.
 - A page that was asleep measures those ten minutes by the clock when it
   wakes, before it shows anything else. The browser decides when a page that

@@ -9,7 +9,7 @@
 // In the phone layout it is a sheet instead, which is a panel (sheet.ts), as
 // high as what it holds (item 13; WANN-08). It is the same part of the
 // document, with the same fields, in both layouts.
-import { type Around as Saving, Annotating } from "./annotating";
+import { Annotating, NOBODY } from "./annotating";
 import { type Annotation, Entry, TYPED, type Typed } from "./annotation-text";
 import { ColourPicker } from "./colour-picker";
 import { edge } from "./colours";
@@ -25,13 +25,12 @@ import type { Colour } from "./swatches";
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the drawer asks of the view. */
-export type Around = Saving &
-  Pick<Dragged, "holds" | "draws"> & {
-    /** The user closes the drawer. */
-    closes(): void;
-    /** Whether a panel covers the drawer. */
-    covered(): boolean;
-  };
+export type Around = Pick<Dragged, "holds" | "draws"> & {
+  /** The user closes the drawer. */
+  closes(): void;
+  /** Whether a panel covers the drawer. */
+  covered(): boolean;
+};
 
 /** The height of the session's column, of which the drawer has a part. */
 const column = () => element("view").clientHeight;
@@ -47,7 +46,6 @@ function says(host: HTMLElement, text: string): boolean {
 
 export class AnnotationsDrawer {
   private readonly host = element("annotations-drawer");
-  private readonly annotating: Annotating;
   private readonly fields = {
     name: element("annotations-name") as HTMLInputElement,
     note: element("annotations-note") as HTMLTextAreaElement,
@@ -67,12 +65,13 @@ export class AnnotationsDrawer {
   /** Whether an input method is at work on a field, whose text is nobody else's until it is done. */
   private composing = false;
 
+  /** `annotating` outlives the drawer, with what the user typed and is not saved. */
   constructor(
+    private annotating: Annotating,
     private readonly around: Around,
     private readonly height: DrawerHeight,
     signal: AbortSignal,
   ) {
-    this.annotating = new Annotating(around);
     this.picker = this.picks(signal);
     for (const field of TYPED) {
       this.hears(field, signal);
@@ -111,13 +110,21 @@ export class AnnotationsDrawer {
     (field === "colour" ? this.picker : this.fields[field]).focus();
   }
 
-  /** The drawer is to close. Whether it does, at once or when all is saved. */
+  /** The user closes the drawer. Whether it goes, at once or when all is saved, or else warns. */
   closes(): boolean {
     return this.annotating.closes();
   }
 
-  /** The field with the keyboard has what is stored again, or the colour from when the keyboard came to it. */
+  /** The user goes elsewhere, for which the drawer is to go once all is saved. */
+  leaves(): void {
+    this.annotating.leaves();
+  }
+
+  /** The field with the keyboard has what is stored again, or the colour from when the keyboard came to it. Not where nothing can be changed. */
   reverts(): void {
+    if (this.annotating.barred !== undefined) {
+      return;
+    }
     if (this.picker.focused) {
       this.annotating.recolours();
       this.around.draws();
@@ -134,20 +141,20 @@ export class AnnotationsDrawer {
     this.annotating.answered(result);
   }
 
-  /** Discards everything it holds of a session. */
+  /** Discards everything it holds, for good. What the user typed and is not saved is left to `annotating`, and nothing of it to the document. */
   close(): void {
     this.composing = false;
-    this.annotating.forgets();
-    this.shows(undefined);
+    this.annotating.empties();
+    this.annotating = new Annotating(NOBODY);
+    this.shows();
   }
 
   /** Draws the drawer of the `wide` layout, or the sheet of the other. The sessions are `rows`, of which `selected` is selected. */
   draw(rows: readonly Row[], selected: string | null, lost: boolean, wide: boolean): void {
     const { annotating, host } = this;
     annotating.told(rows, selected, lost, wide);
-    const { row } = annotating;
     this.wide = wide;
-    host.hidden = !row;
+    host.hidden = annotating.session === undefined;
     host.style.height = wide ? `${this.height.in(column())}px` : "";
     for (const [name, value] of Object.entries({ role: "dialog", "aria-modal": "true" })) {
       if (wide) {
@@ -156,13 +163,14 @@ export class AnnotationsDrawer {
         host.setAttribute(name, value);
       }
     }
-    this.shows(row);
+    this.shows();
     this.noteHeight.draw(!wide);
   }
 
-  /** Shows the annotations of `row`, or nothing of any session. */
-  private shows(row: Row | undefined): void {
+  /** Shows the annotations of its session, or nothing of any. */
+  private shows(): void {
     const { annotating, composing, entries, fields } = this;
+    const { row, barred } = annotating;
     says(element("annotations-machine"), row?.machine ?? "");
     says(element("annotations-label"), row ? full(row) : "");
     element("annotations-label").style.color = edge(row?.colour ?? null);
@@ -171,11 +179,13 @@ export class AnnotationsDrawer {
       if (!composing) {
         entries[field].shows(annotating.value(field));
       }
-      fields[field].readOnly = annotating.goes;
-      element(`revert-${field}`).hidden = !annotating.changed(field);
+      fields[field].readOnly = annotating.goes || barred !== undefined;
+      element(`revert-${field}`).hidden = !annotating.changed(field) || barred !== undefined;
+      says(element(`unsaved-${field}`), annotating.marked(field) ? "Not saved" : "");
     }
+    element("annotations-colour").setAttribute("aria-disabled", `${barred !== undefined}`);
     this.picker.draw(annotating.colour);
-    element("revert-colour").hidden = !annotating.recoloured;
+    element("revert-colour").hidden = !annotating.recoloured || barred !== undefined;
     const line = element("annotations-says");
     if (says(line, annotating.says) && !this.wide) {
       // It says why the sheet stays, and may be under its lower edge.
@@ -241,7 +251,7 @@ export class AnnotationsDrawer {
 
   private hearsKeys(signal: AbortSignal): void {
     // A sheet closes as every panel does, which hears its key too.
-    hearsPlain(this.host, { Escape: () => this.wide && this.around.closes() }, signal);
+    hearsPlain(this.host, { Escape: ({ repeat }) => this.wide && !repeat && this.around.closes() }, signal);
     // It is the Next of an on-screen keyboard too, which a finger's colour needs none of.
     hearsPlain(this.fields.name, { Enter: () => this.enter(this.wide ? "colour" : "note") }, signal);
     hearsPlain(element("annotations-colour"), { Enter: () => this.enter("note") }, signal);

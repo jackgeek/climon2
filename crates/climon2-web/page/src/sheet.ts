@@ -161,7 +161,10 @@ export class Sheet {
     }
     event.preventDefault();
     if (asked === "close") {
-      around.close();
+      // A key that is held closes once: the annotations sheet may warn, and discards a text when it is closed again.
+      if (!event.repeat) {
+        around.close();
+      }
     } else {
       const at = document.activeElement ?? document.body;
       (beyond<Element>(stops(this.top), at, asked === "previous") as HTMLElement | undefined)?.focus();

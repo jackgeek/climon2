@@ -127,7 +127,7 @@ test("making room closes the annotations and every panel but the dialog of a pai
       },
       close: () => void log.push(`close ${open.pop()}`),
     };
-    const closed = cleared(layout, { closes: () => void log.push("annotations") });
+    const closed = cleared(layout, { leaves: () => void log.push("annotations") });
     return { closed, log, open };
   };
   expect(room(["sessions", "links", "forget"])).toEqual({ closed: true, log: ["annotations", "close forget", "close links", "close sessions"], open: [] });

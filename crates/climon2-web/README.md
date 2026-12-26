@@ -2234,17 +2234,42 @@ What it promises:
   is not kept.
 
 A change that another web view or a TUI monitor saved shows at once, also in
-the place of a text that was not saved.
+the place of a text that the user is still editing.
 
 What it does not do yet:
 
-- While the connection is lost, a changed text stays in its field and the
-  drawer or sheet does not close over it. The page marks no text as `Not saved`, and
-  [emptying the page](#emptying-the-page) discards it
-  ([#1407](https://github.com/jackgeek/climon2/issues/1407)).
 - The web monitor reads nothing more from a web view that waits for a save. A
   session that is selected right after a field was left is asked for once that
   save is answered.
+
+#### Text that is not saved
+
+A name or a note that could not be saved stays in its field, in the drawer and
+in [the sheet](#the-annotations-sheet)
+([#1407](https://github.com/jackgeek/climon2/issues/1407)). `Not saved` stands
+beside its caption until it is saved or reverted.
+
+| What happens | What becomes of the text |
+|---|---|
+| A save fails | It stays, and a line under the note says why. |
+| The connection is lost | It stays and can still be edited. A save that was not answered counts as not saved. |
+| The connection is back | It is not sent by itself. It is saved when its field is left or the editor closes. If the session has that same text by then, it counts as saved. |
+| Another client changed the field while the connection was lost | The text stays, and Revert gives the other client's. |
+| The page was told nothing for ten minutes | It is all that is left of the editor, and is not shown. Once the page is connected, the editor is open on its session again, with the text. |
+| The session's annotations cannot be changed, for example because it has ended | It stays and can only be read. A line says why. |
+| The session is removed | The same, with `Session no longer exists`. Without unsaved text a drawer follows the selection and a sheet closes. |
+
+- **Closing warns first.** Where the text cannot be saved, the editor stays and
+  says `Not saved. Close again discards it`. Closing it once more discards the
+  text. The warning goes when the user edits the text, and when it can be saved
+  again: closing then saves. Holding `Escape` down closes once.
+- **Only the user who closes the editor discards text.** Going to another
+  session, a tap on a toast and leaving a drawer that is there for one row
+  leave it open with the text.
+- **The page does not say that the stored value changed meanwhile.** Leaving
+  the field then writes over the other client's text.
+- **It is in the page's memory alone.** Leaving or reloading the page discards
+  it without a warning.
 
 #### The annotations sheet
 
@@ -2322,12 +2347,13 @@ picker. What it promises:
   names the session whose colour was not saved.
 - **A colour that was changed elsewhere shows at once**, with no message, in
   place of a choice that still waits. Revert chooses that one from then on.
-- **While the connection is lost no colour can be chosen**, and a choice that
-  was not answered is given up without a word. After the reconnect the picker
-  shows what is stored.
+- **While the connection is lost no colour can be chosen.** A choice that was
+  not answered is given up, with `Colour not saved` under the note. That goes
+  if the session has the colour after the reconnect, when the picker shows what
+  is stored.
 
-In `page/src/`, `annotating.ts` decides which session the drawer is on and
-what is saved when, `annotation-text.ts` holds the limits, and
+In `page/src/`, `annotating.ts` decides which session the drawer is on, what is
+saved when and what becomes of a text that is not, `annotation-text.ts` holds the limits, and
 `drawer-height.ts` the height. `colouring.ts` holds the colour and when it is
 saved, and `swatches.ts` the choices, their names and where the arrow keys go.
 `annotations-drawer.ts` draws them, with the styles in `annotations.css`.
@@ -3801,7 +3827,9 @@ What the user sees:
 - **Once it is connected, the web view is there again**, with the session
   that the page showed last, if no other web view or client had it since.
   Otherwise that session has its take control screen. The page says that it
-  connected by itself, so it takes nothing from anybody. No panel is open.
+  connected by itself, so it takes nothing from anybody. No panel is open,
+  but the annotations editor is if it had
+  [unsaved text](#text-that-is-not-saved).
 - **A page that slept looks at the clock first.** When it is seen again,
   gets the keyboard back, is shown again by the browser, or finds that its
   clock jumped, it empties itself before it asks after its connection or
@@ -3827,7 +3855,7 @@ that the web monitor told, and what removes it:
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
 | The text in the composer's field | `compose-panel.ts` | The view's `close`, which leaves the field empty. What the composer holds stays, as said below. |
-| The texts and the colour of the annotations drawer, saved or not | `annotations-drawer.ts`, `annotating.ts`, `colouring.ts` | The view's `close`, which closes the drawer and leaves its fields empty. |
+| The texts and the colour of the annotations drawer, saved or not | `annotations-drawer.ts`, `annotating.ts`, `colouring.ts` | The view's `close`, which closes the drawer and leaves its fields empty. What is not saved stays, as said below. |
 | A snapshot in the copy panel, as lines and as cells | `copy-panel.ts`, `copy-grid.ts` | The view's `close`, which closes the panel. What had come of one on its way goes as the connection is lost. |
 | The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
 | What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
@@ -3849,6 +3877,9 @@ What stays, and why:
   it through the ten minutes. It is in the script's memory and not in the
   document, and is seen again when the page is connected. Leaving the page, and a browser that is
   signed out, remove them.
+- **A name or a note that is [not saved](#text-that-is-not-saved)**, with the
+  session reference of its session. It is kept and removed in the same way.
+  What was stored in its place is not kept.
 
 What it does not defend:
 
@@ -3874,7 +3905,7 @@ How a later part of the page joins:
 - **A draft** ([#1398](https://github.com/jackgeek/climon2/issues/1398),
   [#1407](https://github.com/jackgeek/climon2/issues/1407)) is kept beside
   the page's identifier in `web-view.ts`, outside `made`, so that `empty`
-  leaves it and `close` removes it, as `Composer` is. Its field is in the view, which is
+  leaves it and `close` removes it, as `Composer` and `Annotating` are. Its field is in the view, which is
   discarded: the field is made anew and given the draft back. A draft is the
   user's own text. If it is kept by its session, it is kept by the session
   reference alone.
@@ -5001,6 +5032,14 @@ The licences of the packages, the font and the icons are in
   too. The attention jump is one of the ways out of it. `page/tests/annotating.test.ts`, `layout.test.ts`,
   `panels.test.ts`, `list.test.ts`, `swipe.test.ts` and `settled.test.ts` hold
   the page's logic.
+- `crates/climon2-e2e/browser/tests/annotations-drafts.spec.ts` holds WANN-05,
+  WANN-09 and WANN-10 at the Page layer in Chromium, Firefox and WebKit, in the
+  drawer and in the sheet. Two real web views save one name. A real browser is
+  offline for ten minutes with a draft, in Chromium alone, and saves it
+  afterwards. The other tests feed the page, so that a save is never answered
+  and a session is removed when the test says so. What is left at ten minutes is
+  read from the document, and in Chromium from the script's memory too.
+  `page/tests/annotating.test.ts` holds the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/colour.spec.ts` holds WANN-07 at the Page
   layer in Chromium, Firefox and WebKit, with Revert in the picker. One test
   sees a colour of a real session in a second web view and after a reload. The
@@ -5744,7 +5783,7 @@ scenario say `supplement` there instead of a layer.
 | WTERM-05 (supplement, #1375), in the crate: what a paste types; which picture and which session it must name; one answer under its own number, with other requests between; a paste or a part that the protocol does not have closes the socket | `wterm_05_a_line_end_is_a_carriage_return_and_text_is_left_as_it_is`, `wterm_05_no_other_control_is_typed` (`src/pasted.rs`), `wterm_05_a_paste_is_for_the_session_as_it_is_shown_or_is_refused` (`src/library/viewers.rs`), `wterm_05_a_session_that_takes_no_input_takes_no_paste` (`src/library/stepped.rs`), `wterm_05_a_paste_is_passed_on_whole_and_answered_once`, `wmsg_02_a_paste_that_is_not_as_the_protocol_has_it_is_a_violation` (`src/views/pasting.rs`), `wmsg_03_a_request_in_parts_is_answered_under_its_own_number` (`src/asked.rs`) |
 | WANN-06 Web, from a browser stand-in beside a real session: a name of 64 characters and a note of 4,096 bytes are stored as they were sent, and one over is refused; a control character is refused, but a line feed and a tab in a note; each of the sixteen colour names is stored and nothing else is one; a refusal names the field and holds nothing of the value, and the session's daemon keeps what it had; null unsets a field; a session that is not listed is gone; the web view selected nothing; no name and no note is in the log. Its Page layer comes with the annotations editor | `wann_06_the_web_monitor_holds_what_a_browser_sends_to_the_daemons_limits` (`climon2-e2e/tests/web_annotations.rs`) |
 | WANN-06 (supplement, #1403), in the crate: the message and what is no `annotations_set`; each limit at its bound and one over, in characters of one to four bytes; each control character; the sixteen names; a refused value is asked of nobody and its number still counts; a save is asked of the library's thread as it was sent and has its one `result` when that thread answered | `wann_06_a_name_has_64_characters_at_most`, `wann_06_a_note_has_4096_bytes_at_most`, `wann_06_control_characters_are_refused_and_the_value_is_never_repeated`, `a_colour_is_one_of_the_sixteen_known_names`, `null_unsets_a_field`, `an_annotations_set_is_read_as_the_protocol_says` (`src/annotating.rs`), `wann_06_a_value_within_the_limits_is_saved_and_answered_once`, `wann_06_a_value_outside_the_limits_reaches_no_session`, `wmsg_02_a_save_whose_number_does_not_rise_is_a_violation` (`src/views/annotating.rs`) |
-| WANN-05 Web, its half without a page, two web views beside a real session, one showing it and one its take control screen: a save of either reaches both as the session's row and as nothing else; a field the other did not save stays; of two saves of one field the last wins in both web views and in the session's daemon; two saves sent at once have a `result` each; saving selects nothing and takes nothing. What a page does with a draft is its Page layer, which comes with the annotations editor | `wann_05_saves_from_two_web_views_reach_both_and_the_last_wins` (`climon2-e2e/tests/web_annotations.rs`) |
+| WANN-05 Web, its half without a page, two web views beside a real session, one showing it and one its take control screen: a save of either reaches both as the session's row and as nothing else; a field the other did not save stays; of two saves of one field the last wins in both web views and in the session's daemon; two saves sent at once have a `result` each; saving selects nothing and takes nothing. What a page does with a draft is its Page layer, in `annotations-drafts.spec.ts` | `wann_05_saves_from_two_web_views_reach_both_and_the_last_wins` (`climon2-e2e/tests/web_annotations.rs`) |
 | WANN-05 (supplement, #1403), in the crate, against a monitor library the test plays: each save has one answer for the web view that asked, in the order asked when two ask the same; another monitor's change answers nothing; a web view waits for one answer and a gone one for none; a save of a session that is listed no longer is gone; a reason that goes on is cut; an answer is left for the web view of its holder alone; a save for a session that is not connected or not listed, whatever the web view selected | `a_save_has_one_answer_for_the_web_view_that_asked`, `wann_05_the_same_save_from_two_web_views_has_an_answer_each`, `a_web_view_waits_for_one_answer_and_a_gone_one_for_none`, `a_save_of_a_session_that_is_listed_no_longer_is_gone`, `a_reason_that_goes_on_is_cut`, `an_answer_is_left_for_the_web_view_of_its_holder` (`src/library/saving.rs`), `a_save_is_answered_once_whatever_its_web_view_shows` (`src/library/stepped.rs`) |
 | WANN-11 (supplement, #1403), in the crate: a row's colour is one of the sixteen names, each for its own colour, and a colour a browser sends is one of them exactly as written | `wann_11_a_rows_colour_is_one_of_the_sixteen_names` (`src/library.rs`), `a_colour_is_one_of_the_sixteen_known_names` (`src/annotating.rs`) |
 | WANN-11 Web, with a session daemon stand-in, evidence for THR-07: a name, a note and a colour outside a limit, each alone and all together, reach the browser as not set; the session is still listed with its command; a colour reaches the browser only as one of the sixteen names; nothing of a value outside a limit is in any message; values at their limits pass as they are | `wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set` (`climon2-e2e/tests/web_annotations.rs`) |

@@ -104,16 +104,15 @@ const TURNS = new Map<string, (at: number, count: number) => number>([
   ["End", (_, count) => count - 1],
 ]);
 
-/** The tab of `tabs` to which `key` goes from `at`, if it is a key that does. */
 /**
  * Makes room for what the user goes to: the annotations close, by `drawer`,
  * and every panel of `layout` but the dialog of a pairing, which stays over
  * all. Whether a panel closed. Each panel closes by the layout alone, so
  * this ends whatever a panel would wait for.
  */
-export function cleared(layout: { readonly panel: string | undefined; close(): unknown }, drawer: { closes(): void }): boolean {
+export function cleared(layout: { readonly panel: string | undefined; close(): unknown }, drawer: { leaves(): void }): boolean {
   let closed = false;
-  drawer.closes();
+  drawer.leaves();
   while (layout.panel && layout.panel !== "pair") {
     closed = true;
     layout.close();
@@ -121,6 +120,7 @@ export function cleared(layout: { readonly panel: string | undefined; close(): u
   return closed;
 }
 
+/** The tab of `tabs` to which `key` goes from `at`, if it is a key that does. */
 export function turned<Name>(tabs: readonly Name[], at: Name, key: string): Name | undefined {
   const turn = TURNS.get(key);
   return turn && tabs[turn(tabs.indexOf(at), tabs.length)];

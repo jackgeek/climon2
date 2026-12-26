@@ -134,6 +134,16 @@
   outline-offset: -1px;
 }
 
+/* By its words, and not by its colour alone. */
+#annotations-fields .unsaved {
+  margin-inline-start: 6px;
+  color: #e5c07b;
+}
+
+.swatches[aria-disabled="true"] {
+  opacity: 0.6;
+}
+
 #annotations-colour-name {
   margin-inline-start: 6px;
   color: #d8dbe2;

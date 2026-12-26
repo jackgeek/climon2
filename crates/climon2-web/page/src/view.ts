@@ -3,6 +3,7 @@
 // (sheet.ts), the sessions list in one of them (large-list.ts) and the strip
 // of the phone layout (strip.ts) draw themselves. What each does to the
 // layout is decided in layout.ts, and what the header says in header.ts.
+import type { Annotating } from "./annotating";
 import type { Annotation } from "./annotation-text";
 import { AnnotationsDrawer } from "./annotations-drawer";
 import { Awake } from "./awake";
@@ -68,8 +69,8 @@ export type Page = Composing & Copying & {
   acknowledge(session: string): void;
   /** The user confirmed the Delete of `session`, which was offered as `offer`: the request's number. */
   remove(session: string, offer: string): number;
-  /** The user changed one field of the annotations of `session`, or unset it: the request's number. */
-  annotate(session: string, field: Annotation, value: string | null): number;
+  /** What of a session's annotations the user edits. It outlives this view. */
+  annotating: Annotating;
   /** The user changes the keys of the commands: the request's number. */
   rebinds(this: void, change: Change): number;
   /** The user asks for a pairing with a relay or a change to one, as a request of `type` with `fields`: its number. */
@@ -204,10 +205,8 @@ export class View {
     "sessions.next": () => this.goesOn(1),
     "sessions.previous": () => this.goesOn(-1),
     "drawers.toggle": () => {
-      if (!this.layout.hidden) {
-        this.drawer.closes();
-      }
-      this.moved(this.layout.drawers());
+      const goes = this.layout.hidden || this.drawer.closes();
+      this.moved(goes ? this.layout.drawers() : undefined);
     },
     "focus.next": () => this.crosses(1),
     "focus.previous": () => this.crosses(-1),
@@ -283,10 +282,8 @@ export class View {
       this.heard.signal,
     );
     this.drawer = new AnnotationsDrawer(
+      page.annotating,
       {
-        thrown: page.thrown,
-        save: page.annotate,
-        says: page.says,
         holds: page.holds,
         draws: () => this.draw(),
         closes: () => this.closesDrawer(),
@@ -640,11 +637,10 @@ export class View {
     this.awaited = false;
   }
 
-  /** The user closes the annotations drawer, and the keyboard goes to what had it before, if the drawer has it. A sheet gives it back as it goes. */
+  /** The user closes the annotations drawer or sheet. It has the keyboard until it is gone, for it may stay and warn. */
   private closesDrawer(): void {
-    const typing = this.layout.wide && this.drawer.at;
-    const closes = this.drawer.closes();
-    this.moved(closes && typing ? this.back : undefined);
+    this.drawer.closes();
+    this.moved();
   }
 
   /** Where the keyboard goes from the annotations drawer when that closes. */

@@ -178,7 +178,8 @@ for (const { name, leaves, to, asks } of LEAVES) {
         await stores(page);
       } else {
         await tell(page, [result((await saves(page)).at(-1)?.id, FAILED)]);
-        await expect(error(page)).toHaveText("Note not saved: Not connected");
+        // Only the user who closes the sheet is told what closing it again does.
+        await expect(error(page)).toHaveText(`Note not saved: Not connected${to ? "" : "\nNot saved. Close again discards it"}`);
         await expect(error(page)).toBeInViewport({ ratio: 1 });
         await expect.poll(async () => ((await error(page).boundingBox()) as { y: number }).y).toBeLessThan(PHONE.height - KEYBOARD - 20);
         await expect(field(page, "Note")).toHaveValue("draft");
