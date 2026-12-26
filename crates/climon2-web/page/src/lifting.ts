@@ -34,12 +34,19 @@ function mixed(one: Colour, other: Colour, share: number): Colour {
 }
 
 function light([red, green, blue]: Colour): number {
-  const part = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * part(red / 255) + 0.7152 * part(green / 255) + 0.0722 * part(blue / 255) + 0.05;
+  // WCAG parts the two at 0.04045 of 255, which lies between 10 and 11.
+  const part = (value: number) => (value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * part(red) + 0.7152 * part(green) + 0.0722 * part(blue) + 0.05;
 }
 
-function contrast(one: Colour, other: Colour): number {
+/** The contrast of two colours that cover what is behind them, whose parts are whole numbers. */
+export function contrast(one: Colour, other: Colour): number {
   return Math.max(light(one) / light(other), light(other) / light(one));
+}
+
+/** Whether a text with the contrast `ratio` stands out enough. */
+export function enough(ratio: number): boolean {
+  return ratio >= LEAST;
 }
 
 /**
@@ -52,11 +59,11 @@ export function lifted(ink: string, ground: string): string {
   const behind = mixed(own, GROUND, own[3]);
   const text = read(ink);
   const seen = mixed(text, behind, text[3]);
-  if (contrast(seen, behind) >= LEAST) {
+  if (enough(contrast(seen, behind))) {
     return "";
   }
-  const end = ENDS.reduce((one, other) => (contrast(other, behind) > contrast(one, behind) ? other : one));
+  const [end] = [...ENDS].sort((one, other) => contrast(other, behind) - contrast(one, behind));
   const steps = Array.from({ length: STEPS }, (_, step) => mixed(end, seen, (step + 1) / STEPS));
-  const [red, green, blue] = steps.find((step) => contrast(step, behind) >= LEAST) as Colour;
+  const [red, green, blue] = steps.find((step) => enough(contrast(step, behind))) as Colour;
   return `rgb(${red}, ${green}, ${blue})`;
 }

@@ -2,7 +2,7 @@
 // behind it, whatever the two colours are. The contrast is worked out here
 // from the formula of WCAG 2.2.
 import { expect, test } from "bun:test";
-import { LEAST, lifted } from "../src/lifting";
+import { LEAST, contrast as shipped, enough, lifted } from "../src/lifting";
 
 type Colour = number[];
 const written = ([red, green, blue, alpha]: Colour) => (alpha === undefined ? `rgb(${red}, ${green}, ${blue})` : `rgba(${red}, ${green}, ${blue}, ${alpha})`);
@@ -24,6 +24,17 @@ const GROUND = [20, 22, 27];
 
 test("the least contrast is that of WCAG's level AA", () => {
   expect(LEAST).toBe(4.5);
+  // A contrast of just that is enough.
+  expect([4.49, 4.5, 4.51].map(enough)).toEqual([false, true, true]);
+});
+
+test("the contrast is that of WCAG for every shade, the darkest too, whichever colour is first", () => {
+  for (let shade = 0; shade < 256; shade += 1) {
+    for (const colour of [[shade, 0, 0], [0, shade, 0], [0, 0, shade], [shade, shade, shade]] as [number, number, number][]) {
+      expect(shipped([...colour, 1], [0, 0, 0, 1])).toBeCloseTo(contrast(colour, [0, 0, 0]), 9);
+      expect(shipped([255, 255, 255, 1], [...colour, 1])).toBeCloseTo(contrast(colour, [255, 255, 255]), 9);
+    }
+  }
 });
 
 test("a dim text that has enough contrast keeps its colour", () => {
