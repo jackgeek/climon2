@@ -240,9 +240,10 @@ What it promises:
   that pairing ends as any does whose browser stays away: nobody can
   approve it, and it is cancelled at five minutes.
 - A revoked browser is sent no notification from the moment the file is
-  changed: who is paired is looked up for each one. Its subscription stays
-  in `web/subscriptions.json` and counts for nothing until
-  [#1423](https://github.com/jackgeek/climon2/issues/1423) removes it.
+  changed: who is paired is looked up for each one. Its subscription is
+  deleted from `web/subscriptions.json`, by the command itself and by the
+  web monitor's loop
+  ([Notifications follow the pairing](#notifications-follow-the-pairing)).
 - A browser ID is looked for before a name, so the name of one browser never
   stands in the way of revoking another by its ID. A name that two browsers
   share revokes neither.
@@ -383,7 +384,10 @@ What it does not do yet:
 ## The list of paired browsers
 
 `c2 web list` lists the paired browsers and the passkeys of the climon2 home,
-`c2 web edit --name <name> <browser>` renames a browser, and a web view is
+`c2 web edit --name <name> <browser>` renames a browser,
+`c2 web edit --notifications off <browser>` turns its notifications off
+([Notifications follow the pairing](#notifications-follow-the-pairing)), and
+a web view is
 told the same list in the
 [`browsers`](../../docs/for-humans/protocol/web-view/browsers.md) message
 and renames a browser with
@@ -393,8 +397,8 @@ and renames a browser with
 | File | What it holds |
 |---|---|
 | `src/listing.rs` | The rows of the list, made of the two files and of who is connected, for the `browsers` message and for the answer to [`list`](../../docs/for-humans/protocol/web-control/list.md). |
-| `src/list.rs` | `c2 web list`: it reads the files itself, asks a running web monitor who is connected, and writes the tables or one line of JSON. |
-| `src/edit.rs` | `c2 web edit`: it changes the name in the file itself, says what it renamed, and sends `reread` to a running web monitor. |
+| `src/list.rs` | `c2 web list`: it reads the files itself, asks a running web monitor who is connected and how notifications stand, and writes the tables or one line of JSON. |
+| `src/edit.rs` | `c2 web edit`: it changes the name in the file itself, deletes the browser's subscription when it is told to, says what it did, and sends `reread` to a running web monitor. |
 | `src/question.rs` | One question of a command to the running web monitor, and the 5 seconds it waits for the answer. `c2 web revoke` asks through it too. |
 | `src/views/browsers.rs` | A web view's request to rename a browser, which web views count for which browser, and the names the web views take from the file. |
 | `src/control.rs` | `list` on the command socket, from a command of the web monitor's own build. |
@@ -414,6 +418,13 @@ What it promises:
   cannot be used.
 - The table names a browser's row `BROWSER` and a passkey's `PASSKEY`, each
   with the ID that `c2 web revoke` takes.
+- The column `NOTIFICATIONS`, and four fields of each browser in `-j`, in the
+  `list` answer and in the `browsers` message, say how the browser's
+  notifications stand: `on`, `off`, or `not working` where they are on and
+  its push host is not sent to. A running web monitor says it; with none
+  running the command reads `web/subscriptions.json` and the settings
+  itself. When neither says it, the command shows `not known`, lists
+  everything else and exits 125: it never says `off` without knowing so.
 - A name and an address are text that a browser supplied. The table shows
   them cleaned, cut and in quotes; `-j` and the `browsers` message hold them
   as plain data.
@@ -432,8 +443,6 @@ What it promises:
 
 What it does not do yet:
 
-- Whether a browser has notifications on, and `c2 web edit --notifications
-  off`, come with [#1423](https://github.com/jackgeek/climon2/issues/1423).
 - When a passkey was last used is not kept, so a passkey has no last use.
   The browser that one paired has its own, and its record names the passkey.
 - The page draws the browsers of the `browsers` message
@@ -482,13 +491,15 @@ What it promises:
   be taken from the file signs in no more all the same; the failure is one
   record when it begins.
 - An entry of the file that names no last use counts from its pairing.
-- A pairing that ends leaves its subscription in `web/subscriptions.json`,
-  where it counts for nothing, as a revoked one's does.
+- A pairing that ends has its subscription deleted from
+  `web/subscriptions.json` in the same turn, as a revoked one's is. Three
+  days before it ends, its browser is warned once, where it has
+  notifications on
+  ([Notifications follow the pairing](#notifications-follow-the-pairing)).
 
 An expiry is announced in the web views
-([Announcements](#announcements)). What it does not do yet: no warning is
-sent before it ([#1423](https://github.com/jackgeek/climon2/issues/1423)),
-and a passkey has no such bound.
+([Announcements](#announcements)). What it does not do yet: a passkey has
+no such bound.
 
 ## Signing in
 
@@ -698,8 +709,8 @@ Limits:
   not retaken by itself.
 - A web monitor that is stopped or killed passes nothing. After a start by
   hand, a page that comes back shows the take control screen.
-- The page does not yet come back to its session by itself after the reload
-  that follows ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
+- Of several pages that showed or waited for one session, the first that is
+  back has it.
 - On Windows the web monitor does not run yet, and its restart there is
   [#1438](https://github.com/jackgeek/climon2/issues/1438).
 
@@ -727,8 +738,9 @@ Built in [#1416](https://github.com/jackgeek/climon2/issues/1416).
   the restart. The web views there are closed with 4004, a request there gets
   the 421, and `state.json`, `c2 web status` and `c2 web pair` no longer name
   it. A browser that was paired there stays paired.
-- The web monitor does not read `keybindings.toml` yet. A damaged one never
-  refuses a start of a monitor, so it holds no restart back.
+- `keybindings.toml` has no part in it. What is wrong in it never refuses a
+  start of a monitor, so it holds no restart back. The restarted web monitor
+  reads it anew.
 
 Limits:
 
@@ -1179,7 +1191,8 @@ is built (`src/push.rs` and `src/push/`):
   Four requests of a web view act for the paired browser of the connection
   they came on, and none names another: `notifications_key` gives the key
   to subscribe with, `notifications_on` keeps the browser's subscription
-  and sends it one test notification (`Notifications are on`),
+  and sends it one test notification (`Notifications are on`) unless it
+  says that the page renewed the subscription by itself,
   `notifications_off` removes it, and `notifications_hide_names` chooses
   fixed words. Until the first browser asks, the web monitor contacts
   nothing outside the machine and the home has no notification key.
@@ -1187,8 +1200,9 @@ is built (`src/push.rs` and `src/push/`):
   session's final outcome, each once. An outcome is told only of a session
   that the web monitor saw before it ended. Every subscribed browser that
   is paired at that moment is told, unless somebody is looking
-  ([Who is told, and when](#who-is-told-and-when)). Limits and retries come
-  with their own tickets.
+  ([Who is told, and when](#who-is-told-and-when)), and as far as
+  [How many, and what is tried again](#how-many-and-what-is-tried-again) lets
+  it.
 - **What it says.** The title is the session's label as a toast has it
   (`laptop: web • npm run dev`), without control characters and without
   the characters that change the direction of text, cut to 100 characters.
@@ -1211,15 +1225,18 @@ is built (`src/push.rs` and `src/push/`):
   ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)). It never carries a
   `Topic` header. The token says which push service it is for, that it
   ends 12 hours later, and `https://github.com/jackgeek/climon2` as the
-  contact. A request that fails or is refused is not tried again.
-- **The record.** Each send is one record (`src/push/outbox.rs`): the
-  browser ID, the push host, the kind (`attention`, `outcome` or `test`),
-  the session reference and the result (`accepted`, `refused`,
-  `unreachable`, or `not made` when the request could not be made). It
+  contact.
+- **The record.** Each send is one record (`src/push/outcome.rs`): the
+  browser ID, the push host, the kind (`attention`, `outcome`, `more` or
+  `test`), the session reference, the result (`accepted`; `gone`, when the
+  subscription is there no more; `asked to wait`; `refused`; `unreachable`;
+  `too slow`, when no answer came in time; or `not made`, when the request
+  could not be made) and `again_ms`, when it is tried again. It
   holds nothing else: not the rest of the subscription's address, no key
   and nothing a session says. A notification that is withheld is recorded
   at the most detailed level alone, with the reason: `not paired`,
-  `web view open` or `push host not known` for one browser, and
+  `web view open`, `push host not known`, `told already`,
+  `too many in a minute` or, for one that waited, `over` for one browser, and
   `toast dismissed`, `session viewed` or `out of date` for every browser.
   Turning notifications on and off are a record each.
 - **The notification key** signs the token. A climon2 home has one, in
@@ -1233,9 +1250,11 @@ is built (`src/push.rs` and `src/push/`):
   replaced whole at each change, before the change counts. A subscription
   counts only while its browser is in the file of paired browsers, at the
   address it was paired at: that is looked up again for each
-  notification. Removing the subscription of a browser whose pairing
-  ended comes with
-  [#1423](https://github.com/jackgeek/climon2/issues/1423). A file that is
+  notification. The subscription of a browser whose pairing ended is
+  deleted
+  ([Notifications follow the pairing](#notifications-follow-the-pairing)).
+  Of a subscription that its push service ended, the file keeps only which browser
+  had it and whether it hid names. A file that is
   not whole and valid is an error in the log, and then nothing is offered
   or sent, and the file is left as it is.
 - **Which hosts** (`src/push/hosts.rs`). A subscription is taken only at a
@@ -1264,9 +1283,8 @@ is built (`src/push.rs` and `src/push/`):
   and with the setting that would allow it. The refused hosts are kept in
   memory alone, so the next web monitor remembers none. A subscription that
   is not working is sent to again once the web monitor is started with its
-  host listed. Marking it in `c2 web list` and in a web view's list of
-  paired browsers comes with
-  [#1423](https://github.com/jackgeek/climon2/issues/1423).
+  host listed. `c2 web list` and a web view's list of paired browsers mark
+  it as `not working` too (`src/push/stands.rs`).
 - **The setting** `web.notifications.enabled`, when it is off, stops all
   of it: no file of subscriptions is read, no key is made, nothing is
   offered and nothing is sent.
@@ -1319,6 +1337,143 @@ milliseconds, so what is due is sent with nothing else going on. What is
 held when the web monitor stops is not sent. The test notification is never
 held.
 
+### Notifications follow the pairing
+
+A subscription lasts as long as its pairing, and no longer
+([#1423](https://github.com/jackgeek/climon2/issues/1423); resolution
+[#927](https://github.com/jackgeek/climon2/issues/927), items 12, 13 and 22
+to 24; threat model, THR-05 and THR-18). The parts:
+
+| File | What it holds |
+|---|---|
+| `src/push/subscriptions.rs` | `changed`: the one way the file of subscriptions is changed, by the web monitor and by the commands alike. |
+| `src/push/commanded.rs` | What a command does to the file with no web monitor's help: `c2 web edit --notifications off` and `c2 web revoke`. |
+| `src/push/subscribers/pairing.rs` | What the web monitor's loop does at the end of each turn: it deletes, turns off, tells of a pairing and warns. |
+| `src/push/outbox/pairing.rs` | What the thread that sends does of it: who is told at once, and who is sent nothing because its address is not served. |
+| `src/serve/following.rs` | The last step of the loop's turn: it hands the pairings that were made and ended to the notifications. |
+| `src/push/stands.rs` | How one browser's notifications stand, for the lists. |
+| `src/browsers/ending.rs` | When a pairing is close to its end. |
+| `src/views/notifications.rs` | [`browser_mute`](../../docs/for-humans/protocol/web-view/browser-mute.md), a web view's request to turn a browser's notifications off. |
+
+What it promises:
+
+- **A pairing that ended has no subscription.** When a browser is revoked,
+  forgets itself, or was not used for its days, its subscription is
+  deleted from `web/subscriptions.json`: by the web monitor's loop in the
+  turn that ends or finds the pairing gone, by `c2 web revoke` itself with
+  or without a web monitor, and by a web monitor when it starts, for every
+  pairing that ended while none ran. "Revoke all" deletes the file and the
+  notification key ([Revoking everything](#revoking-everything)).
+- **Nothing is sent meanwhile.** Each send asks who is paired at that
+  moment, so a browser whose pairing ended is sent nothing even while its
+  subscription could not be deleted yet. A pairing whose days are over is
+  not paired for this, whether or not the file still holds it.
+- **One way to change the file.** Every change reads the file, changes it
+  and writes it back while holding `web/browsers.lock`, the lock of the
+  file of paired browsers, so a command and a running web monitor cannot
+  undo each other's change. Every change also drops whatever belongs to a
+  browser that is not in the file of paired browsers at that moment. The
+  loop waits for the lock for a moment only; a command waits 5 seconds and
+  then fails.
+- **An address that is not served.** A browser that was paired at an
+  address the web monitor is not served at now is sent nothing, and nothing
+  is kept to send it later. Its pairing and its subscription stay.
+- **A pairing is told.** When a browser is paired, every other browser that
+  has notifications on is sent `A browser was paired`, at once and whatever
+  was sent to it before. It names nobody. The new browser is not sent it.
+- **One warning.** Three days before a pairing would end unused, its
+  browser is sent `This browser's pairing ends in 3 days. Open climon2 to
+  keep it`, once. A web monitor that did not run then sends it when it
+  starts, with the whole days that are left: `in 2 days`, `in 1 day` or
+  `in less than a day`. A day still counts as whole in its first hour, so one
+  that ran all the time says 3 days, also when it looks a moment late. A
+  pairing that has ended gets none. That it was warned is written to the file, with the
+  last use it was warned for, before the warning is handed over, so no web
+  monitor warns twice for one end. A browser that is used afterwards is
+  warned again for its later end.
+- **Off from anywhere, on only by the browser.** `c2 web edit
+  --notifications off <browser>` and `browser_mute` delete a browser's
+  subscription, at every address it was paired at. Neither has a way to
+  say on, and nothing else on the serving machine or in another browser
+  turns notifications on.
+- **A notification is no use of a pairing.** Sending one, and a fetch of the
+  address it opens, save no last use. Only a web view that signed in does.
+
+What it does not promise:
+
+- A notification that was handed to a push service before the pairing ended
+  may still be delivered: the web monitor cannot take it back.
+- A warning or the notification of a pairing that the push service did not
+  take is tried again as any is
+  ([How many, and what is tried again](#how-many-and-what-is-tried-again)),
+  and is not sent a second time after that. A browser whose address is not
+  served, or whose push host is not sent to, on the day of the warning is
+  warned when that is so no longer, if its pairing has not ended.
+- Where `web.pairing_days` is 3 or less no warning is sent: such a pairing
+  has no time that is three days before its end.
+- `in less than a day` means less than 23 hours. What is left is not judged
+  anew when a send is tried again within the minute.
+- The browser keeps its own subscription at its push service when the web
+  monitor deletes its copy. Nothing is sent to it. A page of that browser
+  that opens removes it when it learns that its notifications are off.
+- A subscription that could not be deleted, because another program held
+  the lock, stays in the file until the next change or the next start. It
+  is one record in the log, and is sent nothing.
+- The thread that sends judges whether a pairing's days are over by the
+  system's clock.
+
+### How many, and what is tried again
+
+([#1422](https://github.com/jackgeek/climon2/issues/1422); resolution
+[#1134](https://github.com/jackgeek/climon2/issues/1134), items 33 to 36.) All
+times are on the web monitor's clock.
+
+- **A burst** (`src/push/lane.rs`). One paired browser is sent at most five
+  events in any 60 seconds. The next one brings `More events occurred. Open
+  climon2` in its place, at most once in 60 seconds, and what comes after it
+  is not sent. A tap on that one opens the sessions list. The count starts
+  again when a web view of that browser is in front. An event counts from when
+  it was last handed to the push service. One that the push service did not
+  take does not count.
+- **A repeat.** A browser whose last notification of a session said that it
+  needs attention is not told so again until the session was viewed, in any
+  web view, or in a terminal while it needed attention. So a session that
+  loses its link and comes back is told once. Its outcome is always told, as
+  far as the five a minute go.
+- **The test notification** is held back by neither. Nor are the
+  notification of a pairing and the warning that a pairing ends
+  ([Notifications follow the pairing](#notifications-follow-the-pairing)).
+  While one of a kind waits to be sent to a browser, another of that kind
+  for the same browser is not added: the one that waits says it.
+- **At once** (`src/push/queue.rs`). At most four sends are under way, and one
+  for each browser. Each has a thread that ends with it, and 10 seconds: then
+  its connection is closed. A push service that does not answer holds up its
+  own browser alone, unless four of them do so at once.
+- **Another try.** A send that does not reach the push service, or that it
+  asks to wait with (status 429 or 503), is tried again 5 seconds after it
+  failed, and 30 seconds after the second failure. It is not when the event
+  was dealt with since: viewed, its toast dismissed, no longer needed, or out
+  of the list (`src/push/past.rs`). Nor is it when something newer of the
+  session waits. One that was refused, and one that got no answer in its 10
+  seconds, is not tried again.
+- **What waits** is at most nine for one browser: five events, the one that
+  says more occurred, the test notification, the notification of a pairing
+  and the warning that a pairing ends. With 32 paired browsers that is 288
+  in all.
+- **Gone.** When the push service says that a subscription is gone (status 404
+  or 410) it is deleted, and nothing more is sent to it. The web views are
+  told that it ended, and a page of that browser makes another as soon as it
+  is open, without a press, where the browser says that its user allows
+  notifications.
+
+What is not promised: a web monitor that stops, or restarts in place for an
+upgrade, forgets what waits, what it counted and what it told, so attention
+that was told may be told once more after it. Whether a push service that gave
+no answer delivers the notification is not known. A push service that says
+how long to wait (`Retry-After`) is tried after 5 and 30 seconds all the same.
+Nor is it known whether a session was viewed in a terminal once it no longer
+needs attention.
+
 A push service learns that this web monitor sent something, to which
 device, when and from which IP address, and the public half of the
 notification key, which is the same for all of the user's subscribed
@@ -1347,7 +1502,7 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `web_view_bytes`, what one web view reserves of the monitor's memory, `hello_ms_most`, `ping_ms` and `silence_ms_most`; and `limits`, one JSON object with the rest of them (`src/limits.rs`): `close_ms_most`, `message_bytes_most`, `notification_hold_seconds_most`, `notification_send_ms_most`, `paired_browsers_most`, `pairing_away_ms_most`, `passkey_challenge_ms_most`, `passkeys_most`, `paste_bytes_most`, `session_grace_ms`, `stop_ms_most`, `unacknowledged_bytes_most` and `unacknowledged_parts_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `web_views_most`, `web_view_bytes`, what one web view reserves of the monitor's memory, `hello_ms_most`, `ping_ms` and `silence_ms_most`; and `limits`, one JSON object with the rest of them (`src/limits.rs`): `close_ms_most`, `message_bytes_most`, `notification_hold_seconds_most`, `notification_send_ms_most`, `notification_retries_ms`, `notifications_a_minute_most`, `notifications_at_once_most`, `notifications_waiting_most`, `paired_browsers_most`, `pairing_away_ms_most`, `passkey_challenge_ms_most`, `passkeys_most`, `paste_bytes_most`, `session_grace_ms`, `stop_ms_most`, `unacknowledged_bytes_most` and `unacknowledged_parts_most` |
 | `transport reported an address` | `transport`, the plugin's name; `address`, as the web monitor read it; `reads`: `your devices only`, the provider's name as it is shown, or `not known`; `reach`: `gated`, `open` or `not known`. One for each address, after the start record. No shipped build writes it yet: see [Addresses, transports and flags](#addresses-transports-and-flags) |
 | `transport reported what is no address` | `transport`. At the warning level, and it repeats nothing the plugin sent |
 | `web monitor still running` | `hours` |
@@ -1368,6 +1523,8 @@ times of every climon2 log. So far it holds, at the normal level:
 | `web view displaced: no memory for another`, `web view refused: no memory for it` | The same. See [Memory for web views](#memory-for-web-views) |
 | `web monitor restarting for an upgrade` | `into`, the version that was installed |
 | `web monitor not restarting yet` | `into`, and `why`: the words with which a start would be refused. At the warning level, once for each reason. See [Which settings the restarted web monitor has](#which-settings-the-restarted-web-monitor-has) |
+| `saved key bindings not used as they are` | Nothing of the file. At the warning level. The terminal says what is wrong with it. See [Keys](#keys) |
+| `key bindings not saved` | `error`. At the warning level. The web view that made the change says so. See [the key bindings screen](#the-key-bindings-screen) |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -1681,7 +1838,8 @@ What it promises:
 - Whatever the user types with is sent once: a key, the repeats of a held
   key, a dead key with its letter, an emoji, and the text of an
   [input method](https://www.w3.org/TR/uievents/#input-method-editor) when it
-  is chosen. Text still being composed is shown at the cursor and not sent.
+  is chosen. Text still being composed is shown at the cursor and not sent,
+  but for a key that [the key row](#the-key-row) waits for.
 - When the browser or an on-screen keyboard changes what it typed last, the
   session is typed one `DEL`, the Backspace key's byte, for each character
   that goes, and then the new text. A key that does more than type a
@@ -1765,6 +1923,8 @@ What a ticket that puts something over the session does:
   `said.shown` and `toasts.shown`, and calls `says` when it comes and when it
   goes. What the page says of a paste (`said.ts`) and a [toast](#toasts)
   (`toasts.ts`) do so.
+- **[Snapshot mode](#snapshot-mode)** covers the session as a panel does, by
+  `snapshot` of `Between` in `viewing.ts`.
 - **The lost-connection bar** ([A lost connection](#a-lost-connection)) needs
   nothing. While it shows, no report and no request can go, and the web
   monitor counts a web view that is away as covering its session. If a later
@@ -1773,6 +1933,8 @@ What a ticket that puts something over the session does:
 - **A page that connects again** acknowledges nothing by that. It gives the
   keyboard its place with `moved`, and a return that the user made while the
   connection was lost is thrown away.
+- **A part of the page beside the session that takes the keyboard** joins
+  `Between` in `viewing.ts`, as the sidebar and the annotations drawer do.
 - **A new way back to the session** from browsing the sessions calls
   `returns` in `view.ts`. Closing anything else calls `moved`.
 
@@ -1835,9 +1997,12 @@ What it promises:
   wheel and a finger are cursor keys, one a row for the finger, and only for a
   program that asked for that (alternate scroll, mode 1007), as in the TUI
   monitor.
-- **One finger scrolls whatever has the mouse.** A program that asked for the
-  mouse gets the wheel, and is told nothing of a finger that scrolls. A tap
-  is a click, and goes to the program. Two fingers are the browser's.
+- **One finger scrolls whatever has the mouse.** On the normal screen it
+  scrolls the history, and the program is told nothing of it. Over the
+  alternate screen, which has none, a program that asked for the mouse gets
+  one turn of the wheel for each three rows of the finger, where the finger
+  is. So an editor scrolls by about as much as the finger moves. A tap is a
+  click, and goes to the program. Two fingers are the browser's.
 - **A cut history says so.** At the oldest row the page says
   `Older history is not shown` if older rows were lost: the web monitor left
   them out, or the page's own 100,000 rows are full. With none of the history
@@ -1852,9 +2017,8 @@ What it promises:
 
 The page's own xterm.js holds the place. `page/src/reading.ts` puts it right
 in two cases: a program that clears its history under a user who is back in
-it, and typing over the alternate screen. The commands of
-[#1391](https://github.com/jackgeek/climon2/issues/1391) are to call its
-`by(rows)` and `latest()`.
+it, and typing over the alternate screen. The monitor library has no command
+that scrolls. One that is added is to call its `by(rows)` and `latest()`.
 
 What it does not do yet:
 
@@ -1966,19 +2130,20 @@ narrower page has [the phone layout](#the-phone-layout).
 |---|---|
 | Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
+| [Annotations drawer](#the-annotations-drawer) | Under the session, while it is open: the session's name and note, to be edited. |
 | Header | The selected session's label, status and control state, the key mode, what is wrong, [the links slot](#remote-sessions-and-links), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
 | Large sessions list | A [panel](#panels) at the left edge, 900 pixels wide or 85% of a narrower page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. |
 
-These keys work in the Direct key mode. The key table of
-[#1391](https://github.com/jackgeek/climon2/issues/1391) replaces them
-(`page/src/keys.ts`), and until then no key runs a command in the Prefixed
-mode.
+[Keys](#keys) says how a key reaches its command. These are the commands of
+the layout, with their default keys:
 
 | Key | Command |
 |---|---|
 | `Ctrl+S` | Open sessions drawer: shows the expanded sidebar with the keyboard in it, or collapses it if it has the keyboard already. It never closes it. |
 | `Ctrl+G` | Open sessions list. |
 | `Ctrl+O` | Hide all drawers: the sidebar and the header, or both back as they were. Only this hides the sidebar. |
+| Prefix `Tab`, prefix `Shift+Tab` | Focus next area and Focus previous area: the keyboard goes from the session to the sidebar and back, by way of the annotations drawer while that is open. |
+| None | Toggle collapsed sessions drawer: collapses the sidebar or expands it. The keyboard stays where it is. |
 
 What `Ctrl+S` does in each state of the sidebar
 ([#2211](https://github.com/jackgeek/climon2/issues/2211)):
@@ -2008,6 +2173,12 @@ What it promises:
   it. The style sheet alone does this, and no text of a session has a part
   in it: whatever a label or a status says, the header stays as it is. The
   links slot must keep to that when it is filled.
+- **On a touch device no button is there twice.** The toolbar leaves out each
+  button that the [key row](#the-key-row) has, Commands and Keys too, which
+  are tabs of the row's ☰. One that the user takes out of the row is in the
+  toolbar. The toolbar has a button that brings the on-screen keyboard up, and
+  the header folds only below 240 pixels beside it, so a phone on its side
+  keeps one line of it.
 - **The status items are the user's to choose.** See
   [the status items](#the-status-items).
 - **The choices are shared.** What the sidebar is, its width and whether the
@@ -2017,13 +2188,544 @@ What it promises:
   no other, says `Could not save preferences:` and why in a
   [toast](#toasts).
 
-The sidebar's Collapse button calls `Layout.collapse()` in
-`page/src/layout.ts`. No command of the monitor library does this yet. One
-that is added later, `sessions.collapse`, is to call the same function.
+The sidebar's Collapse button and Toggle collapsed sessions drawer
+(`sessions.collapse`) both call `Layout.collapse()` in `page/src/layout.ts`.
 
 Nothing in the page closes the sidebar any more. The preference `sidebar` may
 still be `closed`: the value stays valid, and the page shows no sidebar until
 the user opens it.
+
+### The annotations drawer
+
+The **annotations drawer** is where the wide layout edits a session's
+[annotations](../../GLOSSARY.md#annotations): its name, its colour and its note
+([#1404](https://github.com/jackgeek/climon2/issues/1404),
+[#1405](https://github.com/jackgeek/climon2/issues/1405)). In the phone layout
+it is [a sheet](#the-annotations-sheet). The drawer lies under the
+session, beside the sidebar, and makes the session shorter. It is no
+[panel](#panels): the session stays live and controlled above it, and can be
+typed into while the drawer is open.
+
+| Way in, with its default key | Where the keyboard goes |
+|---|---|
+| Edit annotations, `Ctrl+E`, or a click on the header's label | The name |
+| Rename session, `Ctrl+R` | The name |
+| Colour session, `Ctrl+U` | The [colour picker](#the-colour-picker) |
+| Edit session note, prefix `N` | The note |
+
+`Escape`, the Close button and Hide all drawers close it. After `Escape` and
+Close the keyboard is where it was before the drawer opened.
+
+What it promises:
+
+- **There is no Save button.** A name or a note is saved when the keyboard leaves it
+  for another place of the page, and when the drawer closes. Only a field that
+  was changed is sent. Leaving the window or hiding the tab saves nothing, and
+  the text stays in its field.
+- **Revert gives a field its stored text back.** While the field that has the
+  keyboard is changed, Revert stands at the right of its caption. Its default
+  key is `Ctrl+R`, which is not Rename session while the drawer has the
+  keyboard.
+- **It names its session**, in that session's colour, and follows the
+  selection. Next session, pressed in a field, leaves the keyboard in the same
+  field of the next session. A tap on a toast closes the drawer instead.
+- **On a row that is not selected it is there for that row alone.** It selects
+  nothing, and closes when the keyboard leaves it.
+- **A save that fails holds up no switch.** The session above changes at once.
+  The drawer stays on the old one, with the text and a line that names the
+  field and says why, until the text is saved or reverted. Then it follows.
+- **Every command runs from a field.** Any other key is text for the field,
+  the take-control key too. A panel that opens over the drawer has the field
+  saved first, and gives it the keyboard back.
+- **The session is viewed only while the session has the keyboard.** A click
+  in the session brings the keyboard there and is used up by that: the program
+  hears nothing of it. Losing control of the session changes nothing in the
+  drawer.
+- **The limits are the session daemon's**: 64 characters for a name and 4,096
+  bytes for a note. A key past the limit is ignored, and so is an input
+  method's text that does not fit. A paste is cut to the longest start that
+  fits, on whole characters. The page says nothing of any of these.
+- **Its height is a preference.** The top edge is dragged, or moved with the
+  up and down arrow keys. It is at least 180 pixels high and at most half the
+  height of the web view, and the session is resized once. Whether it was open
+  is not kept.
+
+A change that another web view or a TUI monitor saved shows at once, also in
+the place of a text that the user is still editing.
+
+What it does not do yet:
+
+- The web monitor reads nothing more from a web view that waits for a save. A
+  session that is selected right after a field was left is asked for once that
+  save is answered.
+
+#### Text that is not saved
+
+A name or a note that could not be saved stays in its field, in the drawer and
+in [the sheet](#the-annotations-sheet)
+([#1407](https://github.com/jackgeek/climon2/issues/1407)). `Not saved` stands
+beside its caption until it is saved or reverted.
+
+| What happens | What becomes of the text |
+|---|---|
+| A save fails | It stays, and a line under the note says why. |
+| The connection is lost | It stays and can still be edited. A save that was not answered counts as not saved. |
+| The connection is back | It is not sent by itself. It is saved when its field is left or the editor closes. If the session has that same text by then, it counts as saved. |
+| Another client changed the field while the connection was lost | The text stays, and Revert gives the other client's. |
+| The page was told nothing for ten minutes | It is all that is left of the editor, and is not shown. Once the page is connected, the editor is open on its session again, with the text. |
+| The session's annotations cannot be changed, for example because it has ended | It stays and can only be read. A line says why. |
+| The session is removed | The same, with `Session no longer exists`. Without unsaved text a drawer follows the selection and a sheet closes. |
+
+- **Closing warns first.** Where the text cannot be saved, the editor stays and
+  says `Not saved. Close again discards it`. Closing it once more discards the
+  text. The warning goes when the user edits the text, and when it can be saved
+  again: closing then saves. Holding `Escape` down closes once.
+- **Only the user who closes the editor discards text.** Going to another
+  session, a tap on a toast and leaving a drawer that is there for one row
+  leave it open with the text.
+- **The page does not say that the stored value changed meanwhile.** Leaving
+  the field then writes over the other client's text.
+- **It is in the page's memory alone.** Leaving or reloading the page discards
+  it without a warning. After an upgrade the page
+  [waits with its reload](#a-page-that-holds-text-after-an-upgrade).
+
+#### The annotations sheet
+
+In the phone layout the same editor is a sheet over the session, with the name,
+the colour and the note under each other
+([#1406](https://github.com/jackgeek/climon2/issues/1406)). It is a
+[panel](#panels), so nothing beside it can be used.
+
+| Way in | On which session | What has the keyboard then |
+|---|---|---|
+| A tap on the label in the status strip | The selected one | On a touch device the Close button, so that no on-screen keyboard comes up. Else the name. |
+| `⋯` beside a row of the sessions list | That of the row, which is not selected by it | The same |
+| Edit annotations, `Ctrl+E` | That of the command | The same |
+| Rename session, Colour session, Edit session note | That of the command | The field that the command names |
+
+What it promises beside what [the drawer](#the-annotations-drawer) does:
+
+- **Every way out saves.** A tap outside, Close, `Escape` and a tap on a toast
+  each send what was changed. The sheet goes once that is saved. If a save
+  fails it stays, with the text and why, and the toast's session is selected
+  under it.
+- **It never resizes the session.** What an on-screen keyboard takes of the page
+  while the sheet is open does not count for the session. The session takes the
+  size of its room again when the sheet has closed.
+- **It grows with the note**, up to 48 pixels below the top of what the
+  on-screen keyboard leaves. A tap there closes it. Then the note scrolls. Where
+  there is no room for three lines of the note, everything under the heading
+  scrolls, and the field that is edited stays in sight.
+- **Next, or Enter, in the name** saves it and goes on to the note. A colour is
+  chosen by a tap, on 44 pixels for each.
+- **Nothing else acts while it is open.** The palette does not open over it, as
+  it does over the drawer. Of the commands only Revert field runs.
+- **It stays on its session**, whichever is selected meanwhile.
+
+When the page crosses the width threshold the drawer becomes the sheet, or the
+sheet the drawer, with its session, its texts and the keyboard where it was.
+
+What it does not do:
+
+- A phone whose keyboard takes longer than 150 ms to go away may have the
+  session resized once after the sheet has closed.
+- No real phone and no screen reader has a part in its tests.
+
+`annotations-drawer.ts` draws both, and `view.ts` opens the panel for as long as
+the editor is on a session. `note-height.ts` has the note grow, and the styles
+of the sheet are in `annotations-sheet.css`.
+
+#### The colour picker
+
+The picker shows none and the sixteen colours in two rows. The first holds
+none and the colours from black to white, and the second the bright form of
+each under it. The name of the colour that the picker is on stands beside its
+caption, such as `bright blue`.
+
+| Key, with the keyboard in the picker | What it does |
+|---|---|
+| Left, Right | Chooses the previous or the next colour of the row, whose ends meet |
+| Up, Down | Each chooses the bright form of a colour, or the colour of a bright form. On none they do nothing. |
+| Enter, Tab | Goes on to the note |
+| Revert field, `Ctrl+R` | Chooses the colour from when the keyboard came to the picker |
+
+A click or a tap on a colour chooses it too, and brings the keyboard to the
+picker. What it promises:
+
+- **A colour is saved the moment it is chosen.** The picker is on it at once.
+  The drawer's heading and the session's row show it when it is stored.
+- **One save at a time.** While one is not answered no other is sent, and then
+  only the latest colour that was chosen. So a held arrow key saves the colour
+  that it stops on, and few of those before it.
+- **A save that fails puts the picker back on the stored colour**, drops one
+  that still waits, and says why under the note, such as
+  `Colour not saved: Not connected`.
+- **A drawer that closes or goes to another session waits for the latest
+  colour**, and for nothing after a failure. The line over the session then
+  names the session whose colour was not saved.
+- **A colour that was changed elsewhere shows at once**, with no message, in
+  place of a choice that still waits. Revert chooses that one from then on.
+- **While the connection is lost no colour can be chosen.** A choice that was
+  not answered is given up, with `Colour not saved` under the note. That goes
+  if the session has the colour after the reconnect, when the picker shows what
+  is stored.
+
+In `page/src/`, `annotating.ts` decides which session the drawer is on, what is
+saved when and what becomes of a text that is not, `annotation-text.ts` holds the limits, and
+`drawer-height.ts` the height. `colouring.ts` holds the colour and when it is
+saved, and `swatches.ts` the choices, their names and where the arrow keys go.
+`annotations-drawer.ts` draws them, with the styles in `annotations.css`.
+`colour-picker.ts` draws the picker in any element that it is given.
+
+### Settings shared with the terminal monitor
+
+The web monitor follows five things of `config.toml` that the terminal monitor
+follows too ([#1392](https://github.com/jackgeek/climon2/issues/1392)). It
+reads them when it starts:
+
+| Setting | In a web view |
+|---|---|
+| `client.escape_prefix` | The prefix |
+| `client.take_control_key` | The key of Take control on the take control screen |
+| `tui.keys.mode` | The key mode until the user chooses one. The choice is a [preference](#preferences) and holds from then on, whatever the setting says. |
+| `tui.show_key_hints` | Whether the page may name keys as a reminder, as the palette hint does, and whether it shows [the first-run hint](#the-first-run-hint). |
+| `monitor.limits`, with `payload.clipboard_kib` | What the web monitor may hold, and the largest [copy](#a-sessions-clipboard-copy) it fetches |
+
+**No other `tui` setting changes a web view.** The web monitor's read of the
+file, `WebConfig` of `climon2-core`, checks all of `tui` and keeps those two.
+So no code of this crate can come to depend on another. A test of
+`climon2-core` goes through the registry of settings and fails when a value
+of one gets through, also of a setting that is added later.
+
+### Keys
+
+A key press in a web view runs a command, or goes on to the session or to the
+part of the page that has the keyboard. The page decides which, because a
+browser must hear during the press whether it may act on the key itself. The
+rules are those of
+[every monitor](../../docs/for-humans/behaviour/monitor/keys.md#routing-a-key).
+
+The web monitor tells the page two things
+(`src/library/keys.rs`):
+
+- [`bindings`](../../docs/for-humans/protocol/web-view/bindings.md): every
+  command of the monitor library with its keys. They are the library's
+  defaults with the user's `keybindings.toml` over them, and the prefix and
+  the take-control key of `config.toml`. The file is read once, when the web
+  monitor starts. A change that a web view makes on
+  [the key bindings screen](#the-key-bindings-screen) is told to every web
+  view.
+- [`availability`](../../docs/for-humans/protocol/web-view/availability.md):
+  the commands that cannot run now, and why, for this web view and the session
+  that it selected.
+
+What it promises:
+
+- **A damaged file refuses no start.** An entry that is not valid is ignored
+  and the others hold. The web monitor says the first problem once on its
+  terminal, and the page is told it. The log says only that there is one.
+- **A key that is a command's is never typed.** The browser does not act on it
+  either. That holds too when the command cannot run now, when a panel is
+  open and when the command is not built yet. The key then does nothing. Only
+  a text field keeps some keys, as the next promise says.
+- **A text field keeps the keys that edit its text.** The browser acts on them
+  there, and no command runs, although one has the key. Text fields are the
+  page's own, such as the composer, a passkey's name and the palette's search.
+  The session's terminal is none. The keys are:
+
+  | On | Keys |
+  |---|---|
+  | Windows and Linux | `Ctrl` with `A`, `C`, `V`, `X`, `Y`, `Z`, `Left`, `Right`, `Home`, `End` or `Delete`, and `Ctrl+Shift+Z` |
+  | A Mac | `Ctrl` with `A`, `B`, `D`, `E`, `F`, `H`, `K`, `T` or `Y`, and Option with `Left`, `Right` or `Delete` |
+
+  A Mac undoes, redoes, selects all, cuts, copies and pastes with the command
+  key, which is never a command's here. After a prefix the next key is decided
+  as anywhere else. A key that is the prefix itself stays the prefix.
+- **A prefix waits without end.** The header says so, `Direct · prefix…`, and
+  so does the strip of the phone layout. The prefix is dropped when the
+  session, what covers it, or control changes, and when the keyboard goes to
+  the sidebar or leaves it.
+- **A paste runs no command.** After a prefix the session gets the prefix and
+  then the text.
+- **A letter is the character that the user typed.** So a key keeps its name
+  on every keyboard layout.
+- **Text that is being composed is no key.** An input method has its keys to
+  itself. On a touch device the character after a prefix, or after a modifier
+  of [the key row](#the-key-row), is one all the same.
+
+What it does not do:
+
+- The browser and the system keep some keys, such as `Ctrl+W` in a tab. The
+  page never hears of them and cannot run a command by them.
+- `Ctrl+V` stays the browser's paste, unless the user binds it. After a
+  prefix it pastes too.
+- On a Mac, Option with a letter types a character, and is that character
+  here. A key bound to `Alt` and a letter does not work there.
+- While the keyboard is in the sidebar, in a panel or in a text field, a key
+  that no command has is that part's. In the Prefixed mode this includes the
+  `Ctrl` key of a command without the prefix.
+- No command runs by its key while a panel is open, but the palette,
+  [the attention jump](#the-attention-jump), and Revert field in
+  [the annotations sheet](#the-annotations-sheet).
+- A Mac's text fields also move by a line with `Ctrl+N` and `Ctrl+P`, open one
+  with `Ctrl+O`, and move by a paragraph with Option and `Up` or `Down`. Those
+  stay a command's where one has them: `Ctrl+P` is the palette's.
+- A prefix and then a key that no command has does nothing in the sidebar.
+  That it says so comes with
+  [#1957](https://github.com/jackgeek/climon2/issues/1957).
+- The commands of features that are still to come have their keys and do
+  nothing. [The command palette](#the-command-palette) says so of each.
+- `Exit the monitor` and `Toggle chrome` never run in a web view.
+
+In `page/src/`, `keys.ts` names a key press and says what a terminal sends for
+it. `routing.ts` has the library's rules, `router.ts` brings each press and
+each paste to them, and `view.ts` runs the commands (`commands`).
+
+### The key bindings screen
+
+The **key bindings screen** shows every command of the monitor library with
+its keys, and changes them
+([#1395](https://github.com/jackgeek/climon2/issues/1395)). It opens with its
+key, `Ctrl+B` unless the user bound another, with the Keys button of the
+toolbar, from the palette as Key bindings, and as the Keys tab of the phone's
+sheet. In the wide layout it is a dialog in the middle of the page.
+
+There is one set of keys for each climon2 home. The terminal monitor's screen
+of the same name changes the same set, and this one works as that one does.
+
+| What the user does | What happens |
+|---|---|
+| Types in the search | The commands whose names match stay, under the headings of their groups, the closest first. |
+| `Enter`, or Change | The next key is captured for the highlighted command. `Escape` captures nothing. |
+| `Delete`, or Remove | The command's last key is removed. |
+| Reset | The command has its default keys again. |
+| Reset all | Every command has, once the user confirms it. |
+
+For each command the screen shows its keys in both key modes and where they
+come from. A `*` marks a key that there is something to know of. The line
+under the list says what, for the highlighted command: the browser's function
+that the key takes the place of, such as Save page for `Ctrl+S`, or why the
+key may not arrive. Below that are the prefix and the keys that a browser tab
+never passes on to a page. No page can ask a browser which keys these are, so
+the page has them from the browsers' documentation (`page/src/browser-keys.ts`).
+
+What it promises:
+
+- **A change is every web view's at once,** and is in `keybindings.toml`. A
+  terminal monitor has it when it next starts. Only the entries that changed
+  are written, so what another program wrote in the file stays.
+- **Another command's key is not taken silently.** The screen names the
+  command that has it, and asks. Cancel has the keyboard. It also says when
+  that was the command's only key.
+- **A key that cannot be bound is refused with the terminal monitor's
+  reason,** and the screen waits for another key. `Tab` and `Shift+Tab` move
+  between areas and are never a command's.
+- **Reset all says whose keys it changes:** those of every web view at once,
+  and of every terminal monitor when it next starts.
+- **A damaged entry is shown.** What is wrong with the file stands above the
+  list. The command of an entry that cannot be used is marked until it is
+  changed or reset. No toast says so.
+- **A change that cannot be saved holds** in every web view until the web
+  monitor restarts. The screen that made it says that it could not be saved,
+  and why. The log has a record.
+
+What it does not do:
+
+- On a device that is used by touch the keys can be read and not changed, also
+  with a keyboard attached to it.
+- A change that a terminal monitor saves is not told to the web monitor, which
+  reads the file when it starts.
+- The key of Take control is the setting `client.take_control_key`, and the
+  prefix is `client.escape_prefix`. The screen changes neither.
+- Doing the same change again does not try to save it again. Another change of
+  that command does.
+- Between the question whether a key may be taken and its answer, another web
+  view may give the key to another command. It is then taken from that one.
+- A key that the browser or the system keeps cannot be captured. A user who
+  gave the browser other keys sees the functions of the usual ones.
+- The web view's own commands, such as Compose, have no keys and are not
+  listed.
+
+The web monitor judges and saves each change with the library's `Bindings`
+(`src/views/binding.rs`, `src/library/keys.rs`). In `page/src/`,
+`rebinding.ts` holds what is captured, asked and said, and `keys-panel.ts`
+draws it. The styles are in `keys-panel.css`.
+
+### The command palette
+
+The **command palette** lists every command, finds one by its name and runs it
+([#1396](https://github.com/jackgeek/climon2/issues/1396)). It opens with its
+key, `Ctrl+P` unless the user bound another, with the Commands button of the
+toolbar, with [the palette hint](#the-status-items) and as the Commands tab of
+the phone's sheet. In the wide layout it is a dialog in the middle of the
+page.
+
+Its key opens it from another panel too, also from a text field. The sessions
+list and the key bindings turn to it. Any other panel closes first, as by its
+Close button, so the composer keeps its text. A confirmation, of a Delete, of
+a change to the keys or of a pairing, stays, and the key does nothing there.
+
+It holds the commands of the monitor library in the order of its table, and
+then the web view's own: Compose, Select and copy, Smaller font, Larger font,
+Toggle screen reader mode and Settings. Those have no key, and no other
+monitor has them. Settings is the way to that panel in a narrow window of a
+device without touch, where neither the toolbar nor the key row shows
+([#2286](https://github.com/jackgeek/climon2/issues/2286)).
+
+What it promises:
+
+- **It ranks as the terminal monitor does.** With a query it lists the
+  commands whose names match, the closest first, with the matched letters
+  marked. With none, the commands that were run from the palette come first,
+  the latest before the others. The page forgets those when it is loaded
+  again, and never sends or saves them.
+- **A command acts on its own session, or not at all.** A command about a
+  session is for the one that was the target when the palette opened: the
+  highlighted row while a list of sessions had the keyboard, and otherwise the
+  selected session. If that session goes, the command cannot run. It never
+  goes to another one. Send prefix and Send next key are for the selected
+  session alone.
+- **Every command is listed, and one that cannot run says why.** The reason
+  stands where its keys would. Enter or a click on it does nothing, and the
+  palette stays open. `Exit the monitor` and `Toggle chrome` never run in a
+  web view. `Take control` says `Only on the take control screen` while a live
+  session is shown.
+- **The palette closes before a command runs.** The keyboard is back where it
+  was, and the command finds the page as its key would have.
+- **A paste is text.** It is put into the field as one line and runs nothing.
+
+What it does not do yet: the commands of features that are still to come say
+`Not in the web view yet`. `LATER` in `commands.ts` lists them with the ticket
+that builds each. That ticket takes its commands from the list and gives them
+something to do in `view.ts`.
+
+In `page/src/`, `ranking.ts` has the library's order, `commands.ts` says what
+can run, on what and by which keys, and `palette.ts` holds what is listed and
+highlighted. `palette-panel.ts` draws it, with the styles in `palette.css`.
+
+### Snapshot mode
+
+[Snapshot mode](../../GLOSSARY.md#restoration-and-presentation) keeps the page
+as it is, so that any text on it can be selected with the mouse while the
+session runs on
+([#1986](https://github.com/jackgeek/climon2/issues/1986)). Two commands
+belong to it. Neither has a key unless the user binds one, and
+[the palette](#the-command-palette) has both:
+
+| Command | What it does |
+|---|---|
+| Toggle snapshot mode | Puts a picture of the page over the page: the sidebar, the header, the session and a toast that shows. Run again, it takes the picture away. |
+| Copy selection | In the mode, copies the selected text, or all of the picture's text when none is selected, and the mode stays on. Outside it, copies the text that is selected in the session. With none it cannot run, and says `No text selected`. |
+
+The mode ends when the user types a key for the session, pastes, or runs
+another command, which then does what it always does. It ends too when the
+page shows another session, when the window changes its size, when the session
+ends or its link is lost, and when another web view or client takes the
+session.
+
+What it promises:
+
+- **The picture does not change.** Nothing that a session or the web monitor
+  sends after the mode was turned on is in it, or in a copy of it.
+- **It holds what is seen.** A text that the page cuts, hides, or has for a
+  screen reader alone is not in it.
+- **No mouse reaches the program.** What lies beneath the picture takes no
+  press, no key and no wheel.
+- **The page says that the mode is on.** The control text reads `Snapshot`.
+  Where that text is not whole, as with the header hidden, a notice says it.
+- **The session is not viewed** ([When a session is
+  viewed](#when-a-session-is-viewed)), so its attention still comes.
+- **A toast waits for the mode to end**, but for an
+  [announcement](#announcements), which shows over the picture at once. So
+  does [the lost-connection bar](#a-lost-connection), and the mode stays on
+  under it.
+- **A copy is what is shown, as plain text.** Each row of the session is one
+  line. In the mode a row is one line also where a longer line wrapped.
+  Outside it, rows that the terminal wrapped are one line. A cell that the
+  program concealed is a space, and characters that draw nothing are left out.
+- **Outside the mode, a copy holds only what the user selected.** When the
+  session has written something else in those cells the selection ends, and
+  nothing is copied.
+- **The user's own act copies.** The clipboard is written by the command, or
+  by the browser's own Copy on the picture, which gives the same text. A
+  selection alone writes nothing. The page says `Copied 12 characters`, or
+  `The browser did not allow the copy`, and then the text stays selected.
+- **The browser's own right-click menu stays.**
+- **Nothing of the picture outlives the page's content.** It goes with
+  [the emptied page](#emptying-the-page) and when the browser is signed out.
+
+What it does not promise:
+
+- The picture is out of date from the moment it is taken, and says so only by
+  `Snapshot`. The page shows nothing of what the session does meanwhile.
+- A selection is not ended when a cell is written again with the same text.
+- A copy may hold text of a session or a relay, which are
+  [untrusted](../../docs/for-humans/threat-model.md#copies-of-selected-text-from-a-web-view).
+  Pasting it is the user's own act.
+- The blinking cursor and other movement are not in the picture.
+- An input method or a dead key that begins a character ends the mode with
+  its first key, and that one character may arrive as its plain key.
+- A program that was told of a pressed mouse button as the mode was turned on
+  is not told that it came up.
+- A touch device selects by its own means, which no test has tried.
+
+In `page/src/`, `frozen.ts` says whether the mode is on and what ends it.
+`snapshot-mode.ts` puts the picture there and makes the page beneath it inert,
+`picture.ts` draws it, with the styles in `picture.css`, and `picture-text.ts`
+says which text is seen and how it is copied. `marked.ts` holds the selection
+outside the mode, and `gives` in `clipboard.ts` writes a copy.
+
+A later part of the page that shows something joins `PARTS` in
+`snapshot-mode.ts`. A later command that is to leave the mode on joins `KEEPS`
+in `frozen.ts`.
+
+### The attention jump
+
+One key goes to the newest session that needs attention
+([#1397](https://github.com/jackgeek/climon2/issues/1397)): `Ctrl+F`, unless
+the user bound another. The palette has it too, as
+`Jump to session needing attention`, which is the way to it on a phone.
+
+What it promises:
+
+- **It goes to the newest there is at that moment.** The page asks the web
+  monitor ([`attention_jump`](../../docs/for-humans/protocol/web-view/attention-jump.md)),
+  whose monitor library chooses as it does for the terminal monitor. The page
+  does not judge by what it was told before.
+- **It works from anywhere.** Under a panel its key acts as over the session.
+  Every panel closes, a confirmation is cancelled, and the session has the
+  keyboard. The composer keeps its text, and a changed name or note is saved as
+  the annotations drawer closes.
+- **With none it changes nothing.** The page says `No sessions need attention`
+  for three seconds, over an open panel too. So it closes nothing before the
+  web monitor has answered.
+- **It is a choice.** The session is taken from whoever shows it, its attention
+  is acknowledged once it is viewed, and a page that the user opens later goes
+  there.
+
+What it does not do:
+
+- While the dialog of a pairing is open its key does nothing, as in the
+  terminal monitor while it pairs a relay.
+- In a text field on a Mac, `Ctrl+F` moves the cursor. The key acts there
+  after the prefix in the Prefixed mode, and from the palette in either.
+- While the connection is lost it asks for nothing, also not later. The bar
+  flashes.
+
+In `page/src/`, `jump.ts` has what waits for an answer, and `view.ts` closes
+the panels, as it does for a tap on a toast. In `src/`,
+`library/jumping.rs` asks the library.
+
+### The page's title
+
+The title is `🔗 climon2 (2)` while two connected sessions need attention, and
+`🔗 climon2` while none do, as the terminal monitor's is
+([#1397](https://github.com/jackgeek/climon2/issues/1397); `page/src/title.ts`).
+The web monitor counts them, those of other machines and the one that is shown
+among them. No name, title or other text of a session is ever in it. The
+pairing page and an emptied page have no count. While the connection is lost
+the title keeps the last count, as the page keeps the last list, until the page
+is emptied.
 
 ### The phone layout
 
@@ -2033,9 +2735,13 @@ straight to the session.
 
 | Part | What it shows and does |
 |---|---|
-| Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| Key row | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. So far it holds the button that opens the sheet, and at the far right those for the [composer](#the-composer), the [copy panel](#the-copy-panel), the [size of the text](#the-size-of-the-text), for [full screen](#full-screen) and for [Settings](#settings). |
+| Status strip | At the bottom, under the key row. The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is directly under the session, in the wide layout too. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
+
+The key row is not at the very bottom of a phone, because a finger that goes
+sideways there is taken for a gesture of the system's
+([#2360](https://github.com/jackgeek/climon2/issues/2360)).
 
 Without a key row the strip has the button that opens the sheet. With one the
 strip has a button that brings the on-screen keyboard up.
@@ -2066,27 +2772,157 @@ What it promises:
   session gets one new size when the movement has settled, and none for a
   sheet.
 
+- **A phone's page is not zoomed by accident.** Two fingers, a double tap and
+  a field that takes the keyboard zoom nothing, unless the preference
+  `phone_zoom` is on, and a change of it holds at once. A phone is a touch
+  device whose window's shorter side is less than the threshold, so one that
+  is held on its side is one still. A tablet and a device with a mouse zoom as
+  they always do. A finger that goes to the side past the end of the page
+  leads to no other page in the browser's history.
+
+What it does not promise: a swipe from the very edge of the screen is the
+browser's or the system's, and may still go back a page. No real phone is
+tested.
+
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves. `strip.ts` draws the strip.
+`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` who may zoom.
+`strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 
 What it does not do yet:
 
-- Commands ([#1396](https://github.com/jackgeek/climon2/issues/1396)) and Keys
-  ([#1395](https://github.com/jackgeek/climon2/issues/1395)) each hold one
-  line that says they are not there yet.
-- The key row has no keys
-  ([#1393](https://github.com/jackgeek/climon2/issues/1393)).
-- Each row's `⋯` is disabled, and a tap on the strip's label does nothing
-  ([#1406](https://github.com/jackgeek/climon2/issues/1406)).
+- Each row's `⋯` opens [the annotations sheet](#the-annotations-sheet) and
+  offers nothing else.
 - A second swipe before the web monitor has answered the first starts from the
   same session, and so selects the same one again.
+
+### The key row
+
+The **key row** is one row of keys and buttons under the session of a touch
+device ([#1393](https://github.com/jackgeek/climon2/issues/1393)). The
+preference [`key_row`](../../docs/for-humans/behaviour/web-monitor/preferences.md#the-key-row)
+names them, in their order, and a change shows at once in every open web view.
+Where the row is wider than the page it goes sideways under a finger.
+
+| Taps on `Ctrl`, `Alt` or `Shift` | The modifier is | Its key has |
+|---|---|---|
+| One | **Armed**: down for the next key | A ring, and the name `Ctrl, armed` |
+| Two | **Locked**: down for every key after it | A filled ground with a bar, and the name `Ctrl, locked` |
+| Three | Released | Neither |
+
+What it promises:
+
+- **A key of the row is a pressed key.** It goes through the same
+  [routing](#keys): it can be a command's, follow a prefix, and is read by the
+  terminal in the modes that the program set. It goes to the session, or to
+  the sidebar while that has the keyboard.
+- **A modifier joins the next key wherever that comes from**: the row, an
+  on-screen keyboard or a keyboard. An on-screen keyboard that composes whole
+  words has its first character taken as the key at once.
+- **A held key repeats**, if it is an arrow, `Delete`, `PgUp` or `PgDn`
+  ([#2256](https://github.com/jackgeek/climon2/issues/2256)). It is pressed
+  when a finger has been on it for 400 ms, and then again every 50 ms, which
+  are Android's own numbers for a held key. The [routing](#keys) takes the
+  repeats as a keyboard's: a command runs once, and a key for the session is
+  typed again. What is armed joins every press of the hold and is released
+  after it.
+- **A held key stops at once** when the finger lifts, leaves the key or
+  begins to scroll the row, when the row goes or changes, when the session,
+  what covers it or control changes, and when the connection is lost.
+- **A swipe that begins on a key presses nothing.** A tap is therefore sent
+  as the finger lifts. A finger that rests on a repeating key for 400 ms
+  before it swipes has held it.
+- **A long press opens no menu** and selects no text.
+- **A tap moves no keyboard.** The session keeps the keyboard focus if it has
+  it, so an on-screen keyboard stays up, and one that is down stays down.
+- **The prefix key takes no modifier.** What is armed waits for the key after
+  the prefix.
+- **An armed modifier is dropped when a waiting prefix is**: when the session,
+  what covers it or control changes. A locked one stays, and both go with the
+  row, as when the device gets a mouse.
+- **Several characters at once are no key**, such as a swiped word. They are
+  typed as they are, and what was armed is released.
+- **A screen reader hears when a modifier lets go**, in a polite status
+  message such as `Ctrl and Alt released`
+  ([#2257](https://github.com/jackgeek/climon2/issues/2257)). One message
+  names all that one key released, or that were dropped, a locked one that
+  went with the row included. It is not shown and moves no keyboard focus. A
+  tap that releases a modifier is not told: the key's name says it.
+- **`Ctrl` takes a capital as its letter**, because an on-screen keyboard may
+  begin with one by itself. `Ctrl+Shift` needs the row's `Shift`.
+- **While the connection is lost** a key goes nowhere, and the
+  lost-connection bar flashes.
+
+What it does not do:
+
+- The other keys of the row do not repeat. One that is held for long may press
+  nothing at all, because a browser may make no click of a long press.
+- `Ctrl` or `Alt` with a character that no US keyboard has sends nothing.
+- `Ctrl+Alt` and a key sends nothing in a browser on Windows, where the two
+  are AltGr.
+- An on-screen keyboard that ignores that its text was taken while it was
+  composed may send that character again. No real one is tested.
+
+In `page/src/`, `modifiers.ts` has the states, `chords.ts` makes the presses,
+`hold.ts` says when a held key is pressed, and `key-row.ts` draws the row.
+
+### The key row's editor
+
+The tab Key row of [Settings](#settings) changes which keys and buttons the
+row has, and their order
+([#1394](https://github.com/jackgeek/climon2/issues/1394)). It shows the row in
+cells of one size and, under them, the keys that are not in the row. Each
+change is saved at once as the preference `key_row`, and shows at once in every
+open web view.
+
+| To | Tap or press | Drag | Buttons |
+|---|---|---|---|
+| Move a key | The key, then the one whose place it takes | Along the row | Move left, Move right |
+| Take a key out | | Down to those that are not in the row | Take out of the row |
+| Add a key | The key, then the one it goes before | Up into the row | Add to the row |
+| Have the default row back | | | Reset key row |
+
+What it promises:
+
+- **Sessions and Settings move and never leave**, by no way. The web monitor
+  refuses a row without them too, and puts them back when the file lacks them.
+- **There is no Paste key**, in the row or to add. Text is pasted through the
+  [composer](#the-composer).
+- **An added key goes before Settings** where that is the last of the row, and
+  else to the end. It stays picked, so that the buttons can move it.
+- **The keyboard does all of it.** Each of the two groups is one stop for
+  `Tab`, in which the arrow keys, `Home` and `End` go from key to key. From a
+  picked key of the row, `Tab` leads on to what can be done with it.
+- **One line says what was picked and where it is now**, and a screen reader is
+  told it: `Esc is 3 of 22 in the row.`
+- **A drag begins 8 pixels from where the pointer went down**, so a tap may
+  slip. The key stays where it is seen when it is let go. If another web view
+  changes the row meanwhile, the key falls back.
+
+What it does not do:
+
+- The editor has Full screen in every browser, because the row is shared. A
+  browser that has no full screen for a page shows no such button in its row.
+- A finger on a key drags that key, and so does not scroll the tab. Beside the
+  keys it does.
+- Two web views that change the row at the same moment do not have their
+  changes joined: the last one is the row.
+- A change that is made while the connection is lost is not saved. The page
+  shows it until it connects again, as with every preference.
+- A name that this release does not know is gone from the file once the row is
+  changed here.
+- It has not been tried on a real phone or with a screen reader.
+
+In `page/src/`, `row-editing.ts` decides what each act makes of the row, and
+`row-editor.ts` draws the editor, with the faces that `key-row.ts` gives the
+keys. The names are written in the page too. A test holds them to
+`climon2-core/key-row-names.json`, which is generated from the registry.
 
 ### The size of the text
 
 Two buttons, Smaller font and Larger font, change the size of the session's
-text by one pixel, from 8 to 40 CSS pixels
+text by one pixel, from 6 to 40 CSS pixels
 ([#1349](https://github.com/jackgeek/climon2/issues/1349)). No other text of the page
 changes.
 
@@ -2098,7 +2934,7 @@ changes.
   a touch device before Settings. The key row has only those that the
   preference `key_row` names. `Tab` reaches both, and `Enter` or the space bar
   presses them. After a click or a tap the session keeps the keyboard.
-- **At 8 and at 40 pixels** the button that would go further is dimmed and
+- **At 6 and at 40 pixels** the button that would go further is dimmed and
   does nothing. It can still have the keyboard, so nobody who presses it is
   thrown off it.
 - **The session is resized once.** Another size of the text gives the session
@@ -2113,10 +2949,7 @@ old size until it next scrolls.
 What it does not do yet:
 
 - A narrow window without a touch screen has no key row, and so no button for
-  the size. The command for it comes with the palette
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
-- The font buttons have a fixed place in the key row. The order that the user
-  gives it comes with [#1393](https://github.com/jackgeek/climon2/issues/1393).
+  the size. [The palette](#the-command-palette) has the commands for it.
 
 ### Full screen
 
@@ -2125,7 +2958,9 @@ again ([#1934](https://github.com/jackgeek/climon2/issues/1934)). A screen
 reader is told whether it is pressed, and its icon shows what a press does.
 
 - **Where it is.** In the toolbar of the wide layout, and in the key row of a
-  touch device before Settings.
+  touch device just before Settings, unless the user
+  [moved it or took it out](#the-key-rows-editor)
+  ([#1394](https://github.com/jackgeek/climon2/issues/1394)).
 - **Only a press enters full screen.** The page never does so by itself.
 - **`Escape` goes to the session where the browser allows it.** A browser with
   a keyboard lock, such as Chrome and Edge, is asked for `Escape` while the
@@ -2153,10 +2988,6 @@ reader is told whether it is pressed, and its icon shows what a press does.
 
 What it does not do yet:
 
-- `key_row` has no name for the button, so the key row always has it, whatever
-  that [preference](#preferences) holds. The key row's order and editor are
-  [#1393](https://github.com/jackgeek/climon2/issues/1393)'s and
-  [#1394](https://github.com/jackgeek/climon2/issues/1394)'s.
 - A narrow window without a touch screen has no key row, and so no button. The
   browser's own full screen, often `F11`, is there on most such devices.
 
@@ -2183,20 +3014,20 @@ one keeps its room if it has a width, and takes none otherwise.
 
 The buttons are outside the lists, so an empty list leaves the ways to the
 sessions and the commands. [The bar for a lost connection](#a-lost-connection)
-is outside the lists too. A pending prefix is not built, and must stay outside
-them.
+is outside the lists too, and so is [the cue of a pending prefix](#keys).
 
 `header.ts` decides what each item says, `fit.ts` which have room and how much,
 and `items.ts` draws them. The status is a pill in the colours of the
-[rows](#session-rows-and-their-search), from `colours.ts`.
+[rows](#session-rows-and-their-search), from `colours.ts`. `palette_hint`
+names the first key of [the command palette](#the-command-palette), such as
+`Ctrl+P: Commands`, and a click on it opens the palette. It is blank when the
+palette has no key, and with `tui.show_key_hints = false`.
 
 What it does not do yet:
 
 - In the header [the links slot](#remote-sessions-and-links) stays beside the
   toolbar, with which it folds, so the list decides only whether it shows and
   not its place or width. On the strip `links` is an item like the others.
-- `palette_hint` has nothing to show until there is a palette for it to open
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 
 ### Panels
 
@@ -2229,8 +3060,9 @@ What it promises:
 - **A panel stays open when the layout changes.**
 
 A panel can lie over another. The one underneath is then under the scrim and
-cannot be used, and closing the one on top leaves it as it was. Two panels
-open over another. The confirmation of [Delete](#deleting-a-session) has a
+cannot be used, and closing the one on top leaves it as it was. Three panels
+open over another. [The annotations sheet](#the-annotations-sheet) opens over
+the sessions list. The confirmation of [Delete](#deleting-a-session) has a
 Cancel that abandons it. The Cancel of [the composer](#the-composer) keeps
 its text. The dialog of
 [a pairing of another browser](#paired-browsers-in-settings) opens over
@@ -2241,13 +3073,6 @@ In `page/src/`, `panels.ts` holds which panels are open, `modal.ts` what is
 true of every open panel, and `spot.ts` what gets the keyboard back.
 `sheet.ts` draws the panels, and its head says how to add one. The styles are
 in `panels.css`.
-
-What it does not do yet:
-
-- No button of the wide layout opens Commands or Keys. They are there only
-  when they were open as the page became wide
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396),
-  [#1395](https://github.com/jackgeek/climon2/issues/1395)).
 
 ### Deleting a session
 
@@ -2286,11 +3111,8 @@ why while that session is selected.
 
 What it does not do yet:
 
-- There is no way to it without a keyboard. A row's `⋯` in the phone layout
-  comes with [#1406](https://github.com/jackgeek/climon2/issues/1406) and the
-  palette with [#1396](https://github.com/jackgeek/climon2/issues/1396).
-- Its key cannot be changed until
-  [#1391](https://github.com/jackgeek/climon2/issues/1391).
+- Without a keyboard, [the palette](#the-command-palette) is the only way to
+  it. A row's `⋯` in the phone layout has no Delete.
 
 In `page/src/`, `delete.ts` decides what the confirmation shows and asks for,
 and `delete-panel.ts` draws it. `src/library/deleting.rs` compares the offer
@@ -2324,7 +3146,9 @@ What it promises:
   of the insert.
 - **The text is in the page's memory alone.** It is in no storage of the
   browser and in no log, and only Insert sends it. A reload ends it, and so
-  do leaving the page and a browser that is signed out.
+  do leaving the page and a browser that is signed out. After an upgrade a page
+  with text that was not inserted
+  [waits with its reload](#a-page-that-holds-text-after-an-upgrade).
 - **A lost connection takes nothing.** The composer opens, closes and is
   written in as before. Insert is disabled until the web view is connected
   and its session is live on the page, and a line under the field says so.
@@ -2343,11 +3167,8 @@ In `page/src/`, `composer.ts` holds the draft and the earlier inserts, and
 
 What it does not do yet:
 
-- A narrow window without a touch screen has no button for it. The command
-  comes with the palette
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
-- A page that holds a draft does not yet wait with its reload after an upgrade
-  ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
+- A narrow window without a touch screen has no button for it.
+  [The palette](#the-command-palette) has the command.
 
 ### The copy panel
 
@@ -2405,11 +3226,150 @@ them.
 
 What it does not do yet:
 
-- A narrow window without a touch screen has no button for it. The command
-  comes with the palette
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
-- A screen reader is told how many cells are marked, and not what is in them
-  ([#1426](https://github.com/jackgeek/climon2/issues/1426)).
+- A narrow window without a touch screen has no button for it.
+  [The palette](#the-command-palette) has the command.
+- A screen reader is told how many cells are marked, and not what is in them.
+  It reads the same text as lines with Rectangle selection off.
+
+### Screen reader mode
+
+A screen reader does not find a session's text in what the terminal draws.
+The page gives it two ways to read a session at its user's own pace: the
+[copy panel](#the-copy-panel), and with **Screen reader mode** a list of the
+rows on the screen
+([#1426](https://github.com/jackgeek/climon2/issues/1426)). The command
+`Toggle screen reader mode` of [the palette](#the-command-palette) and a
+switch in the tab This browser of [Settings](#settings) turn the mode on and
+off. It is off at first, and is a [preference](#preferences) that every web
+view shares.
+
+What it promises:
+
+- **With the mode on, the rows on the screen are a list**, called
+  `Rows on the screen`, with an item for each row and in it the row's text.
+  Each item lies over its row as it is drawn, is not seen, and takes no press
+  from the session. The rows are those in sight, also where the user has
+  scrolled back or reads a session's history.
+- **With the mode off there is no list**, and nothing listens for it to the
+  terminal.
+- **New output is never spoken**, with the mode on or off. The list is no
+  region that speaks by itself, and no such region of the page is given a
+  session's text. xterm.js's own screen reader mode, which writes new output
+  into one, stays off.
+- **Of the terminal a screen reader finds the text field and that list alone.**
+- **A program that redraws without end costs a fixed amount.** The rows are
+  read once a second at most, the screen and no more, and only a row whose
+  text differs is changed.
+- **There is no list where no session is drawn**: while the session is shown
+  elsewhere, is too large, or has nothing to show.
+- **The session's text field describes the ways**: how to open the commands,
+  what `Select and copy` and `Toggle screen reader mode` do there, and how to
+  leave the session, by the keys as they are bound and in the key mode that
+  holds.
+
+What it does not promise:
+
+- No screen reader has been tried with it, on a computer or on a phone.
+- The rows may be up to a second behind the screen.
+- A full-screen program is read as rows of text. What it means by a colour, a
+  frame or a place is not told.
+- The list holds the rows in sight. Older ones are in the copy panel, or are
+  scrolled to.
+- Turning the mode on is not announced. The switch says how it stands, and so
+  does the field's description, which a screen reader reads as the keyboard
+  comes back to the session.
+
+`page/src/reader-rows.ts` says which rows are given, when, and what the field
+says. `page/src/screen-reader.ts` draws them, and the switch.
+
+### A session's clipboard copy
+
+A program in a session may copy text. The session's daemon holds it, and a
+web view fetches it with `clipboard_pull`
+([#1411](https://github.com/jackgeek/climon2/issues/1411),
+[ADR 0023](../../docs/adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)).
+A user sees the [toast](#toasts) of each copy, in every web view, and has
+the copy with the command **Copy session clipboard**
+([#1412](https://github.com/jackgeek/climon2/issues/1412)), by its key or
+from [the palette](#the-command-palette). The command acts on the session of
+the highlighted row where a list of sessions has the keyboard, and else on
+the selected session.
+
+What it promises:
+
+- **The command alone writes a session's copy to the device's clipboard**,
+  and it alone asks for one. A toast, a tap on it and a message of the web
+  monitor do neither. The page writes the clipboard in two other places, each
+  by the user's own act and of text that they see: [Copy
+  selection](#snapshot-mode) and [the copy panel](#the-copy-panel).
+- **The write begins in the key press or the tap** that runs the command,
+  with the text as a promise, so that the browser takes it for the user's own
+  act. The promise is kept when the web monitor says that the whole copy
+  came. It is broken when the web monitor says anything else, when the
+  connection is lost and when the command is run again before it was
+  answered. The device's clipboard is given the whole copy or nothing.
+- **The command says how it ended**, in one line over the session:
+  `Copied to this device's clipboard`, the web monitor's reason where there
+  is no copy, and `The copy did not arrive` when the connection was lost.
+  After one second without an answer it says `Fetching the copy…`.
+- **A write that the browser refuses** is said as
+  `The browser did not allow the copy`, and the page drops the copy. Running
+  the command again fetches it again.
+- **The page shows a copy nowhere** and keeps it nowhere: its parts are held
+  until the web monitor's answer, and the whole copy only in the promise that
+  the browser reads.
+- **Where it cannot work, it cannot run.** In a browser with no function that
+  writes the clipboard the palette says
+  `This browser has no clipboard function`, and while the connection is lost
+  `Not connected`. Nothing is asked for then.
+
+- **Nothing of a copy before it is asked for.** A row says the number and
+  the size of its session's latest copy, and a toast says the session and
+  the size. The web monitor has no byte of a copy until a web view asks.
+- **To the web view that asked, and to no other.** Any web view may ask for
+  the copy of any session that is listed. Asking takes no control and
+  acknowledges nothing.
+- **Whole and exact, or nothing.** The web monitor fetches all of a copy and
+  checks it before it sends the first part. A copy that is not valid text is
+  refused with `This copy is not text a browser can take` and is never
+  changed. One over `monitor.limits.payload.clipboard_kib` is refused from
+  its announced size.
+- **One at a time.** A later request, of the same web view or of another,
+  takes the place of the earlier one, which is answered `abandoned` and is
+  sent no further part.
+- **Nothing is kept.** The web monitor lets go of a copy when its last part
+  is made, when it is abandoned, and when the connection of its web view is
+  lost. Another connection does not carry a fetch on. No copy is in a log,
+  in a file, in an error or in what the web monitor prints: where a copy
+  would be printed for a developer, its size is.
+- **Every ending has its own code**: `no_copy`, `ended`, `unreachable`,
+  `not_arrived`, `too_large`, `not_text`, `abandoned` and `gone`, with the
+  monitor library's words beside it.
+
+What it does not defend:
+
+- Once the browser has a copy, what the browser, the device's clipboard and
+  the other programs of the device do with it is theirs.
+- The page cannot see what the device's clipboard holds. It says what the
+  browser said of the write.
+- A paired browser may fetch the copy of every session that is listed.
+- While a copy is sent, it is in the web monitor's memory and in the messages
+  on their way to the browser.
+- A web view that has been sent parts and takes no more of them keeps the
+  web monitor holding that one copy, until another request, the end of its
+  connection or the end of the web monitor.
+
+**Memory.** There is one copy at most in the web monitor, of
+`monitor.limits.payload.clipboard_kib` at most. The monitor library keeps
+room for one fetched copy in `monitor.limits.memory.total_bytes`
+(`config::ClipboardLimit::pull_bytes`), so a web view reserves nothing for
+it as it connects.
+
+`src/library/pulling.rs` has the monitor library fetch a copy and says how
+the fetch ended, `src/showing/pulled.rs` holds the copy for the one web
+view, `src/copy.rs` cuts it into parts and `src/views/pulling.rs` sends
+them. In `page/src/`, `clipboard.ts` is the command: it asks, collects the
+parts and has the browser write, and `commands.ts` says where it cannot run.
 
 ### Settings
 
@@ -2420,10 +3380,10 @@ row. It opens at its first tab.
 
 | Tab | What it holds now | What comes |
 |---|---|---|
-| This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). | |
+| This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). The switch of [Screen reader mode](#screen-reader-mode), which holds in every browser. | |
 | Notifications | The two switches of this browser and what a notification says, or one line where there are none ([Notifications in Settings](#notifications-in-settings)). | |
-| Key row | One line that says it cannot be changed yet. | The key row's editor ([#1394](https://github.com/jackgeek/climon2/issues/1394)). |
-| Paired browsers | Pair a browser, and a card for each paired browser ([Paired browsers in Settings](#paired-browsers-in-settings)). | Whether a browser has notifications on, and turning them off ([#1423](https://github.com/jackgeek/climon2/issues/1423)). |
+| Key row | The keys of the row, those that are not in it, and what changes them ([The key row's editor](#the-key-rows-editor)). | |
+| Paired browsers | Pair a browser, and a card for each paired browser, which says how its notifications stand and turns them off ([Paired browsers in Settings](#paired-browsers-in-settings)). | |
 | Passkeys | A line for each passkey with Remove, and a name with Add a passkey ([Passkeys in Settings](#passkeys-in-settings)). | |
 
 In the wide layout it is 880 pixels wide, or 92% of a narrower page. On a
@@ -2437,8 +3397,7 @@ A setting gets its control with the ticket that makes it do something.
 What it does not do yet:
 
 - A narrow window without a touch screen has no key row, and so no button that
-  opens Settings. The command for it comes with the palette
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
+  opens Settings. No command opens it either.
 - What the page says of what was just done lies over an open panel, at the
   foot of the session's room. On a phone that is in the upper part of a
   sheet. A [toast](#toasts) moves clear of the panel's controls, and this
@@ -2555,8 +3514,10 @@ What it does not do yet:
 
 - The dialog has no QR code and no choice among several public addresses:
   the pairing is for the address this browser was paired at.
-- A card does not say whether its browser has notifications on
-  ([#1423](https://github.com/jackgeek/climon2/issues/1423)).
+- A card turns its browser's notifications off and never on. The button
+  `Turn notifications off` is there only while they are on, and the fact
+  `Notifications` says `On`, `Off` or `Not working`. Whether they hide
+  session names is not shown for another browser.
 - A new name is not announced in the other web views beyond the list: it
   does not change who can get in. A pairing and a revocation are
   ([Announcements](#announcements)).
@@ -2691,6 +3652,15 @@ tells it, and moves only once the web monitor has answered. While a change
 is under way, and while the connection is lost, a switch keeps the
 keyboard and takes no press.
 
+When the browser's push service ended its subscription, the page makes
+another by itself as soon as it has a connection, and hands it to the web
+monitor as a renewal, for which no test notification is sent
+([#1423](https://github.com/jackgeek/climon2/issues/1423)): the test notification answers a
+user who turned notifications on, and nothing else. It does so only while the browser
+says that its user allows notifications. Nobody pressed anything, so the page
+never asks for the permission then, and says nothing when it fails: the switch
+shows that notifications are off. It tries once on each connection.
+
 One message takes the switches' place or follows them:
 
 | When | What the tab says |
@@ -2733,7 +3703,9 @@ of its address at once and says it in its `hello`; a page that was open
 says it in `notification_tap`. The web monitor then shows that session, as
 when the user chooses it in the sessions list. A number that stands for no
 session, and one whose session is no longer listed, change nothing: the
-page shows its sessions list and is not told which it was. The web monitor
+page shows its sessions list and is not told which it was. An open page
+stays where it is, unless the notification was the one that says that more
+occurred, whose number is 0: then it opens its sessions list. The web monitor
 acts on a number only on a connection that has signed in: a browser that
 is paired no longer gets the pairing page. A page that has to pair first
 says the number to nobody, and a page without a connection throws the tap
@@ -2760,10 +3732,13 @@ What it does not do, and what is not proven:
   the other starts can remove the worker that the first just registered.
   The switch then shows on while the browser has no subscription: turning
   it off and on again repairs it.
-- A subscription that the push service ended is not made again by the page.
-- Whether a paired browser has notifications on is not shown in the tab
-  Paired browsers yet, nor by `c2 web list`
-  ([#1423](https://github.com/jackgeek/climon2/issues/1423)).
+- With two pages of one browser open when its subscription ends, both make
+  another, and the one that the web monitor keeps may be the one that the
+  other page ended. The next notification then finds it gone, and it is made
+  again.
+- No test has a browser of its own make a subscription again at a real push
+  service. That a browser subscribes without a press while its user allows
+  notifications is what the Push API's specification says.
 
 In `page/src/`, `notifications.ts` holds the steps of turning them on and
 off and what the tab says, `registering.ts` what the browser is asked for,
@@ -2906,12 +3881,14 @@ What it promises:
   is pressed on, it goes to the nearest clear place, and with none it waits.
 - **It takes no drag** that began beside it, such as a selection in the
   session.
+- **It waits while [Snapshot mode](#snapshot-mode) is on.** The web view says
+  that it has no spot for it.
 - **It keeps its session from being viewed** while it shows
   ([When a session is viewed](#when-a-session-is-viewed)).
 - **A screen reader says each toast once.** `Needs attention` interrupts what
   it is saying, and the others wait. A toast is no `Tab` stop and never takes
-  the keyboard: the sessions list is the keyboard's way to a session that
-  needs attention.
+  the keyboard: [the attention jump](#the-attention-jump) and the sessions
+  list are the keyboard's ways to a session that needs attention.
 - **Nothing is shown late.** A web view that connects, or comes back, is told
   of no toast from before. Once the connection is lost no other toast shows,
   and the one that shows goes when its time is over by the page's own clock.
@@ -2928,18 +3905,50 @@ How a later part joins:
   `toasts.css`, and an entry in `urgent` of `toasts.ts` if it interrupts.
 - **A confirmation** that must be clear as a whole joins `WHOLE` in
   `toast-box.ts`. Every button and field is found by itself.
-- **A tap on a link's toast** opens the links dialog from `goes` in
-  `web-view.ts` ([#1409](https://github.com/jackgeek/climon2/issues/1409)).
-  Until then it dismisses the toast.
+- **A tap on a link's toast** opens the links dialog on that relay, from
+  `links` in `web-view.ts` (see [The links dialog](#the-links-dialog)).
 
 What it does not do yet:
 
-- The attention jump comes with the palette
-  ([#1396](https://github.com/jackgeek/climon2/issues/1396)).
 - A toast that lost its place in every web view is said again when it comes
   back, for it shows for its whole time anew.
 - News that comes while no web view is connected is told in no toast later.
   The session's status in the sessions list says it.
+
+### The first-run hint
+
+The first web view of a climon2 home that has room for it says once how to
+open the commands and how to leave the session
+([#1402](https://github.com/jackgeek/climon2/issues/1402)). It is the web
+view's [first-run toast](../../GLOSSARY.md#status-and-attention):
+
+| The device is used by | It says |
+|---|---|
+| A keyboard | `Press Ctrl+P for commands, and Ctrl+5 then Tab to leave the session`, with the prefix and the keys as they are bound now, spelled for the key mode. A command with no key is left out. |
+| A finger | `Tap ☰ (Sessions and commands) for commands and to leave the session` |
+
+What it promises:
+
+- **It has shown once it was drawn in full**, and not before: not while the
+  load screen may lie over it, in a page that cannot be seen, or with no clear
+  place for it. Then the page saves the preference `first_run_hint_shown`, and
+  no browser shows it again.
+- **It goes by the page's clock, and shows for eight seconds**, as long as the
+  terminal monitor's tips. A tap or its button dismisses it.
+- **Every toast of the web monitor goes first.** One that comes while the hint
+  shows takes its place, and the hint has its whole time again after it.
+- **With `tui.show_key_hints = false` there is none**, on a touch device
+  neither, and nothing is saved.
+
+What it does not promise:
+
+- Two pages that are opened at the same moment may both show it.
+- It is not kept from showing again if the preference could not be saved and
+  the web monitor starts again. A toast says that it could not.
+
+The page makes it (`page/src/first-run.ts`), because only the page knows the
+layout and the device, and draws it as it draws any toast. The web monitor
+numbers no toast for it and is told of none.
 
 ### Announcements
 
@@ -2981,6 +3990,9 @@ What it promises:
   of its own.
 - **A web view that is hidden is shown it when it is seen again**, as long
   as its connection lasts.
+- **A web view that had no spot for a toast is sent it all the same.** So
+  [Snapshot mode](#snapshot-mode), which holds other toasts back, does not
+  hold it back.
 - **No web view keeps it from another by saying nothing.** An announcement
   waits three seconds in all for a web view that does not answer, and no
   later one waits for that web view until it does ([Toasts](#toasts)).
@@ -3023,9 +4035,10 @@ What it does not promise:
   answer, was not sent are kept for as long as its connection lasts.
   Only a change to who can get in adds one, and only a paired browser or
   the serving machine makes such a change.
-- **No notification is sent** for a pairing to a browser that is not open
-  ([#1423](https://github.com/jackgeek/climon2/issues/1423)), and nothing
-  rings ([#1401](https://github.com/jackgeek/climon2/issues/1401)).
+- **A notification is sent** for a pairing, and for no other change, to
+  each browser that has notifications on
+  ([Notifications follow the pairing](#notifications-follow-the-pairing)).
+  Nothing rings ([#1401](https://github.com/jackgeek/climon2/issues/1401)).
 
 How a later part joins: a new way in which who can get in changes becomes a
 case of `Change` in `src/access.rs`, noted where it happens through
@@ -3051,7 +4064,9 @@ What the user sees:
 - **Once it is connected, the web view is there again**, with the session
   that the page showed last, if no other web view or client had it since.
   Otherwise that session has its take control screen. The page says that it
-  connected by itself, so it takes nothing from anybody. No panel is open.
+  connected by itself, so it takes nothing from anybody. No panel is open,
+  but the annotations editor is if it had
+  [unsaved text](#text-that-is-not-saved).
 - **A page that slept looks at the clock first.** When it is seen again,
   gets the keyboard back, is shown again by the browser, or finds that its
   clock jumped, it empties itself before it asks after its connection or
@@ -3077,7 +4092,10 @@ that the web monitor told, and what removes it:
 | The paired browsers and a name being typed for one | `browsers-panel.ts` | Its `close`. |
 | A pairing code, a check number and the name typed for that browser | `pair-dialog.ts` | Its `close`. |
 | The text in the composer's field | `compose-panel.ts` | The view's `close`, which leaves the field empty. What the composer holds stays, as said below. |
+| The texts and the colour of the annotations drawer, saved or not | `annotations-drawer.ts`, `annotating.ts`, `colouring.ts` | The view's `close`, which closes the drawer and leaves its fields empty. What is not saved stays, as said below. |
 | A snapshot in the copy panel, as lines and as cells | `copy-panel.ts`, `copy-grid.ts` | The view's `close`, which closes the panel. What had come of one on its way goes as the connection is lost. |
+| The picture of [Snapshot mode](#snapshot-mode), and what is selected in it | `picture.ts` | The view's `close`, which ends the mode. |
+| The text that is selected in the session | `marked.ts` | Discarded with the terminal. |
 | The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
 | What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
 | The time of the last update | The bar | Written empty. |
@@ -3098,6 +4116,9 @@ What stays, and why:
   it through the ten minutes. It is in the script's memory and not in the
   document, and is seen again when the page is connected. Leaving the page, and a browser that is
   signed out, remove them.
+- **A name or a note that is [not saved](#text-that-is-not-saved)**, with the
+  session reference of its session. It is kept and removed in the same way.
+  What was stored in its place is not kept.
 
 What it does not defend:
 
@@ -3123,7 +4144,7 @@ How a later part of the page joins:
 - **A draft** ([#1398](https://github.com/jackgeek/climon2/issues/1398),
   [#1407](https://github.com/jackgeek/climon2/issues/1407)) is kept beside
   the page's identifier in `web-view.ts`, outside `made`, so that `empty`
-  leaves it and `close` removes it, as `Composer` is. Its field is in the view, which is
+  leaves it and `close` removes it, as `Composer` and `Annotating` are. Its field is in the view, which is
   discarded: the field is made anew and given the draft back. A draft is the
   user's own text. If it is kept by its session, it is kept by the session
   reference alone.
@@ -3229,7 +4250,7 @@ alone ([#1387](https://github.com/jackgeek/climon2/issues/1387)):
 
 | Code | What the user sees | What the page does |
 |---|---|---|
-| 4000 | The page loads again, or the bar for a page that is [out of date](#a-page-that-is-out-of-date) | It reloads itself, once |
+| 4000 | The page loads again, or says that it is [out of date](#a-page-that-is-out-of-date) or that climon2 [was upgraded](#a-page-that-holds-text-after-an-upgrade) | It reloads itself, once, or waits for its user |
 | 4001 | `The web monitor is restarting`, **Retry now** | It tries at once, and its waits start again |
 | 4002 | `The web monitor was stopped`, **Retry now** | It tries as after any loss |
 | 4003 | The pairing page | It stops, and discards what it holds |
@@ -3316,7 +4337,7 @@ list in `src/views/seats.rs`.
 What a web view may hold counts against the monitor's memory,
 `monitor.limits.memory.total_bytes`
 ([#1384](https://github.com/jackgeek/climon2/issues/1384)). At its `hello` each
-web view reserves all of it, 7,872,512 bytes by default
+web view reserves all of it, 8,003,584 bytes by default
 ([what that is](../../docs/for-humans/behaviour/monitor/operational-limits.md#web-views-in-the-total)).
 The monitor library keeps the one account (`Monitor::reserve`).
 
@@ -3480,7 +4501,7 @@ machine they type into.
   chip for a relay, and the plain word `local` for this machine. The slot is
   as wide whichever is named. It shows only while there is a relay. Its
   accessible name says the same in words.
-- **A link that is down** has a red mark with a dashed outline, and the
+- **A link that is down** has a red mark that is struck through, and the
   accessible name says which link is down. On the strip one mark shows with
   the count of links that are down, `○ 2`, and only while one is down or
   changes are not followed.
@@ -3505,11 +4526,82 @@ strip say, and `links-slot.ts` draws the slot.
 
 What it does not do yet:
 
-- The links dialog, and with it pairing, renaming and disconnecting, come
-  with [#1409](https://github.com/jackgeek/climon2/issues/1409). The slot
-  opens nothing.
 - No toast says that changes are not followed. The slot says it.
 - A header with very many relays shows the first marks alone. The name stays.
+
+### The links dialog
+
+Every web view has the links dialog of the terminal monitor
+([#1409](https://github.com/jackgeek/climon2/issues/1409)): the relays, and
+pairing with one, editing, disconnecting, reconnecting and forgetting it. It
+opens from the command Monitor links, from a press on the links slot or on
+the strip's mark of the links, and from a tap on a link toast, which opens it
+on that toast's relay.
+
+- **A table when wide, cards on a phone.** The wide layout lists name, state,
+  version, address and the day last linked in columns. The phone layout
+  lists a card for each relay with its name and state. The highlighted relay
+  is expanded in both: its key fingerprint and the day it was paired, why
+  its link is down, and its commands as buttons. On a phone the expanded
+  card says the other columns too, and Pair is at the bottom edge of the
+  sheet.
+- **What applies is the web monitor's to say.** A row of
+  [`relays`](../../docs/for-humans/protocol/web-view/relays.md) names the commands that apply to its relay now,
+  and the page offers those and no others. The keys of the relay commands
+  act while the dialog has the keyboard and no form is open.
+- **Forms.** Pair asks for the address and the PIN, or for the PIN alone of
+  a relay that forgot this monitor. A new relay is then named, beside its
+  suggested name and its fingerprint. Edit sends only what changed. Forget
+  asks first, with Cancel focused.
+- **The PIN.** Its field shows a mark for each digit and has nothing that
+  shows the digits. It is no part of a form that a browser submits or
+  remembers. The page's logic is handed the PIN as it is submitted and keeps
+  nothing of it. The field is emptied when its form closes, when the pairing
+  succeeds, when the dialog closes and when the connection is lost, and it
+  takes no PIN while the connection is lost. A note beside it says that a
+  provider of the connection could see it. The web monitor reads the PIN as
+  its digits where the message arrives, uses it for the one pairing, and
+  writes it in no record.
+- **A pairing is the web monitor's.** Once submitted it ends the same
+  whether or not its web view stays. One runs at a time for the whole web
+  monitor: a second is refused with `a pairing is already under way`, and
+  its form stays as it was filled.
+- **A relay is told by its key.** A form stays with the relay it was opened
+  for. When that relay is forgotten from elsewhere, the form closes and the
+  dialog says `this relay is no longer remembered`; a request that was sent
+  already is answered with the same words.
+- **A tap outside** closes the list, cancels the confirmation of a Forget,
+  and does nothing over a form. Escape closes a form, and then the dialog.
+- **Records.** Each pairing, edit, disconnect, reconnect and forget that a
+  web view asked for is one record in the general log, done or not, with the
+  browser's name and browser ID and the relay's name and fingerprint. A
+  relay that was paired with or forgotten is one line on the terminal too.
+  Every web view is told the change in `relays`, with no toast. One request
+  leaves no record: a second pairing from the web view whose own pairing
+  runs. Its connection refuses it and asks the web monitor nothing.
+
+The requests are [`relay_pair`](../../docs/for-humans/protocol/web-view/relay-pair.md),
+[`relay_edit`](../../docs/for-humans/protocol/web-view/relay-edit.md),
+[`relay_disconnect`](../../docs/for-humans/protocol/web-view/relay-disconnect.md),
+[`relay_reconnect`](../../docs/for-humans/protocol/web-view/relay-reconnect.md) and
+[`relay_forget`](../../docs/for-humans/protocol/web-view/relay-forget.md). `src/linking.rs` reads them,
+`src/views/linking.rs` asks them of the thread that owns the monitor
+library, `src/library/linking.rs` makes each change and follows the one
+pairing, and `src/records/linked.rs` records them. In `page/src/`,
+`linking.ts` decides what the dialog shows and asks for, and
+`links-dialog.ts` draws it.
+
+What it does not do yet:
+
+- A relay command that is chosen in the palette says that it runs only in
+  the links dialog. That the palette opens the dialog for it comes with
+  [#1958](https://github.com/jackgeek/climon2/issues/1958).
+- While changes to the relays are not followed, the dialog says so and not
+  why. The reason is in the web monitor's log.
+- A pairing that ends after its web view's connection was lost is told to
+  that web view only by the list of relays.
+- The links slot and the strip's mark are pressed with a pointer. The
+  keyboard opens the dialog by the command's key or from the palette.
 
 ### What the document shows by itself
 
@@ -3687,20 +4779,56 @@ of a challenge, and status 409 for a pairing request
 itself, once:
 
 1. It leaves a marker, `reloaded`, in the tab's session storage and reloads.
-   The marker holds nothing else.
+   The marker holds the reference of the session that the page showed last, if
+   it showed one, and nothing else.
 2. The next page deletes the marker as it reads it. If the web monitor takes
    that page, all is as at any load, and a later upgrade reloads it again.
 3. If that page is of another build too, it stops. It says
    `This page is out of date.` with a Reload button, which has the keyboard,
    and shows and asks nothing else.
 
+The page that is loaded so **comes back as one that lost its connection does**
+([#1417](https://github.com/jackgeek/climon2/issues/1417)): it has its session
+again if nobody took it meanwhile, and otherwise shows the take control screen.
+One whose page before it showed no session shows the sessions list. A reload
+that the user makes is their act, as opening the page is.
+
 A page whose browser allows no session storage stops at once: it could not
 tell the next page that it had reloaded. A pairing that was under way is not
-taken up after the reload: the boxes for a code are shown again. A page that
-holds unsaved text will wait for the user instead, and one that shows a
-session will resume it
-([#1417](https://github.com/jackgeek/climon2/issues/1417)); neither exists
-yet.
+taken up after the reload: the boxes for a code are shown again. A browser that
+is paired after such a reload opens the page as any newly paired one does.
+
+### A page that holds text after an upgrade
+
+A page of another build does not reload itself while it holds text that its
+user typed and that a reload would lose
+([#1417](https://github.com/jackgeek/climon2/issues/1417)):
+
+| Where the text is | What counts |
+|---|---|
+| [The composer](#the-composer) | The draft, and an earlier insert that was changed in the field and not inserted again. Line ends alone do not count. |
+| [The annotations editor](#the-annotations-drawer) | A name or a note that differs from what is stored, one that the user emptied too, and one whose save was not answered. |
+
+The page then shows a card in place of the web view: `climon2 was upgraded.
+Reload to continue.`, each text in a field that can be read, selected and
+copied but not changed, and **Reload**.
+
+- **It waits without end**, and makes no attempt to connect. Also a page that
+  [was emptied](#emptying-the-page) before it learned of the upgrade shows the
+  texts.
+- **Nothing of a session is left on the page.** The card says under which field
+  a text was, and not of which session.
+- **The first text has the keyboard, not Reload.** So what the user is typing
+  as the card comes presses nothing. Tab goes to Reload.
+- **Reload discards the texts**, as the card says. It opens the page anew: the
+  page goes to the session that its paired browser showed last.
+
+What it does not keep: a colour whose save was not answered, what was typed
+into any other field, such as a new browser's name, and a paste that was on its
+way as the web monitor restarted. The last has left the composer's field.
+
+`page/src/versions.ts` decides between the reload, this card and the page that
+is out of date, and `page/src/upgraded.ts` draws the card.
 
 ### A page that cannot draw
 
@@ -3937,12 +5065,14 @@ The licences of the packages, the font and the icons are in
   text is drawn as text, what each command does to the layouts, which panel is
   open and what every open one does, what is a swipe, and when a size has
   settled. `main.ts`, `web-view.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
-  `delete-panel.ts`, `strip.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
+  `delete-panel.ts`, `palette-panel.ts`, `keys-panel.ts`, `strip.ts`, `sidebar.ts`, `items.ts`,
+  `picture.ts` and `snapshot-mode.ts` only join them to the document. `fit.test.ts` holds the order in
   which status items are cut and dropped, for WUI-07. `search.test.ts` holds
   the sessions half of WUI-06 at
   Contract: it runs the monitor library's
   `key-and-search-cases.json`, to which `page/tests` has a link, through the
-  page's search.
+  page's search. `ranking.test.ts` holds the palette's half with the same
+  file.
 - Rust unit tests sit beside the code. They bind only ports the system picks,
   through the same loopback seam.
 - `tests/web.rs` runs the executable in a test home: its arguments, its
@@ -3990,6 +5120,7 @@ The licences of the packages, the font and the icons are in
   size and a switch, and WTERM-02),
   `crates/climon2-e2e/tests/web_share.rs` (WSEL-01 and WSEL-09),
   `crates/climon2-e2e/tests/web_viewing.rs` (WSEL-02 and WSEL-07),
+  `crates/climon2-e2e/tests/web_jump.rs` (the attention jump, beside WKEY-07),
   `crates/climon2-e2e/tests/web_reopen.rs` (WSEL-03),
   `crates/climon2-e2e/tests/web_grace.rs` (WSEL-04 to WSEL-06),
   `crates/climon2-e2e/tests/web_loss.rs` (WLOSS-03),
@@ -4007,6 +5138,7 @@ The licences of the packages, the font and the icons are in
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_close_codes.rs` (WMSG-07 and WLOSS-13),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
+  `crates/climon2-e2e/tests/web_settings.rs` (WCMD-10),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04, WLIM-08 and WLOG-03),
   `crates/climon2-e2e/tests/web_status.rs` (WCMD-01 and WCMD-02),
   `crates/climon2-e2e/tests/web_passkey_pairing.rs` (WSIGN-11 and the
@@ -4038,8 +5170,9 @@ The licences of the packages, the font and the icons are in
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02,
   WPUSH-03, WPUSH-09 and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in, and a release archive sends to real push services
-  alone. So does `crates/climon2-e2e/tests/web_looking.rs` (WPUSH-04), on
-  the test's clock.
+  alone. So do `crates/climon2-e2e/tests/web_looking.rs` (WPUSH-04) and
+  `crates/climon2-e2e/tests/web_sending.rs` (WPUSH-05 and WPUSH-06), on the
+  test's clock.
 - `tests/notifications.rs` runs the executable in a home that holds a
   subscription: its log says what carries notifications, the push service
   stand-in it is told of or, told of none or of an address that is not
@@ -4078,13 +5211,113 @@ The licences of the packages, the font and the icons are in
   touch device and puts in the taps and swipes. The on-screen keyboard is the
   test's: it has the visual viewport say what a real one would, so no real
   phone or keyboard has a part in it. Key bindings that are
-  view-only on a touch device, the last part of WUI-01, come with
-  [#1395](https://github.com/jackgeek/climon2/issues/1395).
+  view-only on a touch device, the last part of WUI-01, are in
+  `key-bindings.spec.ts`.
 - `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
   WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix, which
-  is not built. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
+  `keys.spec.ts` holds. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
   which items are in sight and which are cut. In Chromium a real web monitor
   reads both settings from `config.toml`.
+- `crates/climon2-e2e/browser/tests/keys.spec.ts` holds the Page layer of
+  WKEY-01, and the default keys of WKEY-02, in Chromium, Firefox and WebKit.
+  It presses every default key of the library's own table in both key modes.
+  For each it asks the browser whether its own action was prevented, and the
+  page what it sent. In the composer it undoes, redoes, selects all, cuts and
+  pastes by their keys. The bound key, the rest of WKEY-02, is in `key-bindings.spec.ts`. WKEY-01 at the
+  Contract layer is `page/tests/routing.test.ts`: every case of
+  `climon2-monitor/key-and-search-cases.json`, which the library generates,
+  goes through the page's routing.
+- `crates/climon2-e2e/browser/tests/key-bindings.spec.ts` holds WKEY-03, WKEY-04
+  and the bound key of WKEY-02 at the Page layer, in Chromium, Firefox and
+  WebKit. In web views of two paired browsers of a real web monitor a key is
+  bound, taken from another command, removed and reset, and both show it. The
+  test reads `keybindings.toml`, puts a folder in its place so that it cannot
+  be written, and starts the web monitor with a damaged entry. A stand-in says
+  that the page is on no Mac. The browser is asked whether its own action was
+  prevented; which keys it never passes on is not tested, because Playwright
+  gives those to the page. That a touch device changes nothing is Chromium's
+  alone. `page/tests/rebinding.test.ts` holds the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/shared-settings.spec.ts` holds WCMD-10 at
+  the Page layer in Chromium, Firefox and WebKit, but for the clipboard limit,
+  which is WCLIP-05's. A real web monitor reads each setting from
+  `config.toml`. That key hints are off is read off the palette hint, which
+  the user's list asks for there.
+- `crates/climon2-e2e/browser/tests/palette.spec.ts` holds WKEY-06 and the
+  palette's half of WUI-06 at the Page layer, in Chromium, Firefox and WebKit.
+  It types the library's cases and compares the entries, their order and the
+  marked letters. It runs commands with another row highlighted, with another
+  session selected meanwhile and with the target gone, and holds that the
+  entries that cannot run do nothing. With real sessions it takes one back and
+  deletes it. What a finger does, and the phone's list, are Chromium's alone.
+- `crates/climon2-e2e/browser/tests/snapshot-mode.spec.ts` holds WTERM-10 at
+  the Page layer. Four of its tests run in Chromium, Firefox and WebKit, and
+  the others in Chromium. A page that is fed selects text of the sidebar, the
+  header and the session with the mouse while the session writes on, and the
+  picture stays as it was. The picture has the look and the place of the page,
+  and no text that the page cut or hid. A key and a paste end the mode and
+  reach the session once; so do another command, a switch, a resize, the
+  session's end and losing it. No mouse reaches a program that takes the
+  mouse. A toast waits, while an announcement and the lost-connection bar show
+  at once. With a real session the program runs on unseen, needs attention,
+  and gets the key that ends the mode. The writes to the clipboard are kept in
+  the page. That the bell still rings is not held: no web view rings yet
+  ([#1401](https://github.com/jackgeek/climon2/issues/1401)). That nothing of
+  the picture is left after the ten minutes is held by `emptied.spec.ts`.
+  `page/tests/frozen.test.ts`, `page/tests/picture-text.test.ts` and
+  `page/tests/marked.test.ts` hold the rules in the page's logic, and
+  `src/library/toasts.rs` that an announcement is sent to a web view with no
+  spot for a toast.
+- `crates/climon2-e2e/browser/tests/clipboard.spec.ts` holds WCLIP-01 and
+  WCLIP-07 at the Page layer in Chromium, Firefox and WebKit, and WCLIP-06 and
+  WCLIP-08 in Chromium. With a real session and two web views, each of two
+  copies toasts in both, nothing of either crosses before the command, a tap
+  on the toast fetches and writes nothing, and the web view that ran the
+  command is handed the latest copy exactly. A page that is fed has the write
+  begin inside the key press and inside the click, long before the copy
+  comes; has each ending say its own words and write nothing; says that it
+  fetches after one second on the test's clock; drops a copy that the browser
+  refuses; and cannot run the command with no clipboard function or with no
+  connection. The page's writes are kept in the page: no test writes or
+  reads a real clipboard, so what a device's clipboard holds afterwards is
+  not seen. A tap is a click of the mouse here. `page/tests/clipboard.test.ts`
+  holds the same rules in the page's logic, with every order of the answer,
+  the browser's refusal and a lost connection.
+- `crates/climon2-e2e/browser/tests/screen-reader.spec.ts` holds WACC-06 at
+  the Page layer in Chromium, Firefox and WebKit. A page that is fed frame
+  after frame of a full-screen program gives no row with the mode off. With it
+  on the list has every row, changes them once a second at most and does not
+  grow, and no region that speaks is ever given any of the session's text.
+  Each item lies over its drawn row, in two font sizes, and the list follows
+  the user back in the history. In both layouts the field's description
+  names the keys as they are bound, and those keys then do what it says. On
+  real sessions the switch turns the mode on in two browsers, and a reload
+  keeps it. In Chromium the browser's own accessibility tree has the
+  session's text in the list and nowhere else. No screen reader is run.
+  `page/tests/reader-rows.test.ts` holds the same in the page's logic, with
+  the pinned xterm.js.
+- `crates/climon2-e2e/browser/tests/key-row.spec.ts` holds the Page layer of
+  WKEY-05 in Chromium, Firefox and WebKit, and of WLOSS-03 for a tap on the
+  row. It reads what each key sends, alone and with each modifier, from the
+  row, from text and from presses, and that commands, both key modes and the
+  prefix hold for it. Firefox and WebKit simulate no touch device, so a
+  stand-in says that they are one, and the mouse clicks. In Chromium a
+  simulated finger types into a real session with the keyboard up and down,
+  and its own support for input methods composes. No real on-screen keyboard
+  has a part in it. A mouse holds each key that repeats, in the three
+  browsers, while the page's clock is moved, and the test reads every press
+  and what ends them. In Chromium the simulated finger holds a key, swipes
+  the row from it and leaves it. How long a real phone's long press is has no
+  part in it. `page/tests/hold.test.ts` holds the times without a browser.
+  In the three browsers it reads each message about a released modifier in the
+  status line, and that a tap and a locked modifier write none. No screen
+  reader has a part in it.
+- `crates/climon2-e2e/browser/tests/key-row-editor.spec.ts` holds WUI-12 at the
+  Page layer in Chromium, Firefox and WebKit. In web views of two paired
+  browsers of a real web monitor, each way of editing changes the row of both.
+  The real web monitor also takes a row with every key, and skips an unknown
+  name in its file. The keyboard does the same alone, and the test reads what
+  is said. In Chromium a simulated finger picks, places and drags on a phone.
+  `page/tests/row-editing.test.ts` holds the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/panels.spec.ts` holds WUI-08 at the Page
   layer, with a confirmation over a panel, and WACC-04 for the panels there
   are, in Chromium, Firefox and WebKit. In both layouts each panel of
@@ -4102,6 +5335,51 @@ The licences of the packages, the font and the icons are in
   for the connection. The finger and the on-screen keyboard are simulated, in
   Chromium alone. `page/tests/composer.test.ts` holds what is remembered in
   the page's logic.
+- `crates/climon2-e2e/browser/tests/annotations.spec.ts` holds WANN-01 to
+  WANN-04, WANN-06 and WANN-12 at the Page layer in Chromium, Firefox and
+  WebKit. With real sessions the drawer opens, closes and is dragged, a click
+  that the program does not hear saves a name, and a second web view takes
+  control. The other tests feed the page, so that a save fails or is answered
+  late when the test says so. The jump of WANN-02 is a tap on a toast there, and
+  the attention jump in `attention.spec.ts`. No headless browser
+  loses its window's focus, so the test gives the page the events that a
+  browser sends then. `page/tests/annotating.test.ts`,
+  `page/tests/annotation-text.test.ts` and `page/tests/drawer-height.test.ts`
+  hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/annotations-sheet.spec.ts` holds WANN-08 at
+  the Page layer. A real session keeps its size while the sheet and an on-screen
+  keyboard come and go. The other tests feed the page. The finger and the
+  on-screen keyboard are simulated, in Chromium alone. The use by the keyboard
+  alone and a mouse's swipe along the label are tested in Firefox and WebKit
+  too. The attention jump is one of the ways out of it. `page/tests/annotating.test.ts`, `layout.test.ts`,
+  `panels.test.ts`, `list.test.ts`, `swipe.test.ts` and `settled.test.ts` hold
+  the page's logic.
+- `crates/climon2-e2e/browser/tests/annotations-drafts.spec.ts` holds WANN-05,
+  WANN-09 and WANN-10 at the Page layer in Chromium, Firefox and WebKit, in the
+  drawer and in the sheet. Two real web views save one name. A real browser is
+  offline for ten minutes with a draft, in Chromium alone, and saves it
+  afterwards. The other tests feed the page, so that a save is never answered
+  and a session is removed when the test says so. What is left at ten minutes is
+  read from the document, and in Chromium from the script's memory too.
+  `page/tests/annotating.test.ts` holds the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/colour.spec.ts` holds WANN-07 at the Page
+  layer in Chromium, Firefox and WebKit, with Revert in the picker. One test
+  sees a colour of a real session in a second web view and after a reload. The
+  others feed the page, so that an answer is late or a failure when the test
+  says so. The finger is simulated, in Chromium alone.
+  `page/tests/colouring.test.ts`, `page/tests/swatches.test.ts` and
+  `page/tests/annotating.test.ts` hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/attention.spec.ts` holds WKEY-07 and
+  WUI-14 at the Page layer in Chromium, Firefox and WebKit. With real sessions
+  newer attention is raised while the composer has a draft, and the jump goes
+  there, then to the older one, and then says that there is none, with the
+  title counting them. The other tests feed the page, so that the answer comes
+  when the test says so: from each panel, from a confirmation in both layouts,
+  from the sidebar and from the annotations drawer, nothing closes before the
+  web monitor went to a session. That the title counts sessions of other
+  machines is fed there: the count is the web monitor's.
+  `page/tests/jump.test.ts` and `page/tests/title.test.ts` hold the same in the
+  page's logic.
 - `crates/climon2-e2e/browser/tests/copy.spec.ts` holds WTERM-08 at the Page
   layer, and what WLOSS-03 says of an open snapshot. A real session of several
   hundred rows is read, copied and refreshed. A rectangle is marked by mouse
@@ -4124,7 +5402,8 @@ The licences of the packages, the font and the icons are in
   layer in Chromium, Firefox and WebKit, but for the tab Notifications, which
   is `notifications.spec.ts`'s. The simulated finger is Chromium's alone.
 - `crates/climon2-e2e/browser/tests/notifications.spec.ts` holds the rest of
-  WUI-09, and WREQ-13, WPUSH-09 and WPUSH-10 at the Page layer
+  WUI-09, and WREQ-13, WPUSH-09 and WPUSH-10 at the Page layer, and the
+  page's part of WPUSH-05 and WPUSH-06
   ([Notifications in Settings](#notifications-in-settings) says what is not
   proven). In Chromium, Firefox and WebKit: the switches or the one message,
   with notifications offered and not, with a browser that refuses and with
@@ -4133,7 +5412,9 @@ The licences of the packages, the font and the icons are in
   exception registers the worker, which runs before the browser is asked to
   subscribe and controls no page; a browser with a push manager for pages,
   which gets no worker; a page opened by a made-up notification, in a
-  browser that is paired no longer, and in one that pairs first. In
+  browser that is paired no longer, and in one that pairs first; a browser
+  whose subscription ended, which makes another with no press and asks for no
+  permission; and a tap on the notification that says that more occurred. In
   Chromium alone: what the worker shows of each delivered message and that
   it adds nothing to what the browser keeps, the worker's removal, the
   page's start under no worker with the worker registered, and a tap with
@@ -4143,16 +5424,26 @@ The licences of the packages, the font and the icons are in
 - `crates/climon2-e2e/browser/tests/preferences.spec.ts` holds WPREF-01 and
   WPREF-03 at the Page layer in the three browsers, with web views of two
   paired browsers and one paired later. It changes what the page can change so
-  far: `sidebar`, `sidebar_width`, `drawers_hidden` and `font_size_wide`. A
+  far: `sidebar`, `sidebar_width`, `drawers_hidden`, `font_size_wide` and
+  `screen_reader_mode`. A
   ticket that lets the page change another preference adds it to `CHANGES`
   there.
+- `crates/climon2-e2e/browser/tests/first-run.spec.ts` holds WPREF-04. With a
+  real web monitor, in the three browsers: the first page draws the hint, the
+  file has it saved, and neither a reload nor a second paired browser shows it
+  again. With pages that the test feeds, in both layouts: the keys as they are
+  bound, which then do what it says, its words whole and over no control, none
+  with key hints off, one that waits for room and does not count meanwhile, and
+  one that gives way to a toast of the web monitor's. What it says to a finger
+  is held in Chromium, which simulates one. `page/tests/first-run.test.ts`
+  holds its words and its times.
 - `crates/climon2-e2e/browser/tests/font-size.spec.ts` holds WUI-13 at the
   Page layer in Chromium, Firefox and WebKit. On real sessions the size is
   changed by the mouse and by the keyboard, both layouts are reloaded, and
   every other text and part of the page is compared with what it was. With
   the page's clock stopped, each change gives the session one new size, and a
   web view that does not hold the session gives it none. Retained history is
-  read at sizes from 8 to 40 pixels, and at each of those 33 sizes every
+  read at sizes from 6 to 40 pixels, and at each of those 35 sizes every
   letter of a row of 200 is held to the place of its cell, within 1.6 pixels. The simulated finger is Chromium's
   alone.
 - `crates/climon2-e2e/browser/tests/awake.spec.ts` holds
@@ -4170,7 +5461,9 @@ The licences of the packages, the font and the icons are in
   without it. The test sees Chromium asked for the lock and give it, `Escape`
   reach the session, and the lock end with full screen. That holding `Escape`
   leaves is Chromium's own and is not tested. The browsers that have no full
-  screen, refuse it or refuse the lock are stand-ins. The simulated finger is Chromium's
+  screen, refuse it or refuse the lock are stand-ins. In the key row the
+  button is where `key_row` has it, and stays out of a row without it as the
+  page enters and leaves full screen. The simulated finger is Chromium's
   alone, and no real phone has a part in it.
 - `crates/climon2-e2e/browser/tests/rows.spec.ts` holds the Page layer of
   WUI-05, and of WUI-06 for the sessions list, in Chromium, Firefox and
@@ -4179,8 +5472,7 @@ The licences of the packages, the font and the icons are in
   written by hand, at three widths of the sidebar. The search is typed the
   library's cases, and pasted text of several lines and of too many bytes. On
   real sessions one is searched for and switched to by the keyboard alone.
-  The palette's half of WUI-06 comes with
-  [#1396](https://github.com/jackgeek/climon2/issues/1396).
+  The palette's half of WUI-06 is `palette.spec.ts`'s.
 - `crates/climon2-e2e/browser/tests/scroll-back.spec.ts` holds WTERM-07, at
   the Page layer in Chromium. A real session writes numbered rows while the
   browser's wheel, scroll bar, keyboard and fingers read back in them, and the
@@ -4238,10 +5530,10 @@ The licences of the packages, the font and the icons are in
   says, that its words are written once, how long it flashes, that the
   session keeps its room and its rows and is scrolled and copied, that the
   bar lies over the sessions list and over Settings, and that nothing is
-  sent, a preference included. After it the page connects again by itself. Not
-  held yet, because the parts are not built: a tap on a key of the key row
-  ([#1393](https://github.com/jackgeek/climon2/issues/1393)), copying an open
-  snapshot ([#1409](https://github.com/jackgeek/climon2/issues/1409)). `page/tests/loss.test.ts`,
+  sent, a preference included. After it the page connects again by itself. A tap
+  on a key of the key row is `key-row.spec.ts`'s. Not held yet, because the
+  part is not built: copying an open snapshot
+  ([#1409](https://github.com/jackgeek/climon2/issues/1409)). `page/tests/loss.test.ts`,
   `page/tests/bar.test.ts` and `page/tests/connection.test.ts` hold the
   page's side without a browser.
 - `crates/climon2-e2e/browser/tests/links.spec.ts` holds the Page layer of
@@ -4253,6 +5545,21 @@ The licences of the packages, the font and the icons are in
   with a second one down and changes not followed between. A machine name
   that is longer than the page is cut and leaves the label in sight.
   `page/tests/relays.test.ts`, `page/tests/header.test.ts` and
+  `page/tests/toasts.test.ts` hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/links-dialog.spec.ts` holds the Page
+  layer of WLINK-03 and WLINK-04, in both layouts. The test feeds the page
+  three relays and reads what the page sends. It reads from the browser that
+  the relays are a table in the wide layout and cards in the phone layout,
+  which commands the highlighted relay offers, and what an edit, a Forget
+  and a pairing ask for. The PIN's field is masked, is no part of a form,
+  has no control beside its two buttons, and its digits are in no storage,
+  address or text of the page. A refused pairing keeps its form filled, a
+  lost connection empties the PIN and takes no other, and a relay that is
+  forgotten from elsewhere closes its form with the agreed words. A tap
+  outside closes the list and the confirmation, and nothing over a form. A
+  tap on a link toast opens the dialog on that relay. The listing and the
+  pairing run in Chromium, Firefox and WebKit, the rest in Chromium.
+  `page/tests/linking.test.ts`, `page/tests/checked.test.ts` and
   `page/tests/toasts.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/close-codes.spec.ts` holds the Page layer
   of WMSG-07, WMSG-02 and WLOSS-13. With a real web monitor, the test closes
@@ -4572,6 +5879,20 @@ The licences of the packages, the font and the icons are in
   and starts afresh when Reload is pressed. The same holds for a code that is
   entered, which is not spent, and a page that falls behind while it waits
   for approval reloads to an empty pairing page. The marker is gone each time.
+- `crates/climon2-e2e/browser/tests/upgrade.spec.ts` holds the Page layer of
+  WLOSS-11 and WLIFE-03 in Chromium. Each test installs the second-release
+  fixture over an installation of its own, and the web monitor restarts into
+  it. A page that shows a session is closed with 4001, reloads once, finds the
+  session's reference as its marker and nothing else, and types into its
+  session again without a request. A page whose session another tab took
+  meanwhile shows the take control screen, and that tab types on. Pages with a
+  draft of the composer, with a changed note, and with both on a page that was
+  emptied before show the texts and do not reload; one waits eleven minutes of
+  the test's clock, and what is typed meanwhile presses nothing. **What is
+  simulated:** the fixture has the same page as the release before it, so the
+  test has the page that is there state another build in its sockets.
+  `page/tests/versions.test.ts`, `page/tests/composer.test.ts` and
+  `page/tests/annotating.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/impostor.spec.ts` holds WREQ-04 in
   Chromium, and WREQ-10 and WREQ-16 in all three browsers. The web monitor
   and its page are real; the other party is the impostor stand-in. Its
@@ -4727,6 +6048,8 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-04 and WLIFE-05 (supplement, #1416), in the crate: valid settings hold nothing back and are read only once another version is current; invalid ones hold the restart back without end, are read every 500 milliseconds to the millisecond and said once each; a version that is taken back is forgotten; the settings are judged with the words of a start, with the flags over them, and a transport's addresses stay while it is named; one record and one line; the web views at an address that goes get 4004 | `wlife_05_valid_settings_hold_nothing_back`, `wlife_05_settings_that_a_start_refuses_hold_the_restart_back`, `wlife_05_a_version_that_was_taken_back_is_forgotten` (`src/upgrade.rs`), `wlife_05_the_next_start_is_judged_as_a_start_is`, `wlife_05_an_unsafe_runtime_directory_refuses_the_next_start_too` (`src/start.rs`), `wlife_05_a_restart_that_waits_is_one_record_and_one_line_that_say_why` (`src/records.rs`), `wlife_04_a_restart_closes_the_web_views_at_an_address_that_goes_with_4004` (`src/serve/stopping.rs`), `wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn` (`src/serve.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WCMD-08 Web, `c2 exec`'s part: a mistake in the `web` table stops `c2 exec` with 125 and the registry's message, and no session starts | `wcmd_08_a_mistake_in_the_web_table_stops_c2_exec_too` (`climon2-e2e/tests/web.rs`) |
+| WCMD-10 Web: the prefix, the take-control key, the key mode, the key hints and the clipboard limit of `config.toml` each reach a web view; with other `tui` settings, of each of its tables, it is told exactly what it is told with none; a key mode that the user chose holds over the setting after a restart. What the limit does to a copy is WCLIP-05's, and the Page layer is in the prose above | `wcmd_10_a_web_view_follows_the_shared_settings_and_no_other_of_the_tui`, `wcmd_10_a_chosen_key_mode_outlives_the_setting` (`climon2-e2e/tests/web_settings.rs`) |
+| WCMD-10 (supplement, #1392): of every setting there is, the web monitor's read of the file holds exactly those that the registry says it is given, so of `tui` the key mode and the key hints alone; the start record holds each of them | `every_setting_is_given_to_exactly_the_artefacts_it_lists` (`climon2-core/tests/config_registry.rs`), `every_setting_the_registry_hands_to_the_web_monitor_is_recorded` (`src/settings.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
 | WREQ-02 Web, the `localhost` cases: `localhost` on any port is served; the two numeric addresses are redirected with 307 to the root of `localhost` on the web monitor's own port, whatever path was asked for; anything else, a missing or repeated `Host` included, gets 421 and the one fixed line; asked again afterwards, each address is answered as before | `wreq_02_localhost_is_served_the_numeric_addresses_redirected_and_the_rest_refused` (`climon2-e2e/tests/web_requests.rs`) |
@@ -4777,15 +6100,16 @@ scenario say `supplement` there instead of a layer.
 | WMSG-06 Web: a browser that offers compression gets a socket with no extension | `wmsg_06_no_compression_is_negotiated` (`climon2-e2e/tests/web_views.rs`) |
 | WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_bytes_are_sent_as_one_binary_message_of_65_536_bytes_at_most` (`src/socket.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
 | WMSG-02 Web, the web monitor's side: the same request at 65,536 bytes is done; each violation closes its socket with 4007, sets nothing, writes no file and leaves a web view of the same browser and one of another untold and open. Every message the stand-in is sent is within the limit | `wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect` (`climon2-e2e/tests/web_messages.rs`) |
-| WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Its Web layer comes with the requests | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
+| WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none, and every message is read. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
 | WTERM-02 Web: a session writes titles, links, clipboard writes, images, private strings, window operations and questions, in their escaped and their one-byte forms, before it is shown and while it is; the stand-in holds every byte it is sent, in the restoration and after it, to its own list of what may pass: well-formed text, no one-byte control in either form, no operating-system command and no other string, and none of the text those carried; the text around them is drawn. That the page's terminal answers nothing is held already (#1340); the rest of its Page layer comes with #1378 | `wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-02 (supplement, #1339), in the crate: the filter over every kind of string, every one-byte control in both forms, malformed and cut-off characters, an escape with controls before the byte that finishes it, and any cut of the stream into parts; a restoration and the bytes after it are one stream | `wterm_02_text_and_cell_control_pass_unchanged`, `wterm_02_no_one_byte_control_passes`, `wterm_02_no_operating_system_command_or_other_string_passes`, `wterm_02_an_escape_in_a_string_begins_something_new`, `wterm_02_a_control_does_not_finish_an_escape`, `wterm_02_bytes_that_are_no_text_do_not_pass`, `wterm_02_what_passes_does_not_depend_on_how_the_bytes_are_cut`, `wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control`, `wterm_02_the_pages_tests_have_what_the_filter_passes` (`src/filter.rs`), `wterm_02_everything_a_web_view_draws_passed_the_filter` (`src/library/viewers.rs`) |
 | WSEL-01 Web, beside a terminal's `c2 attach` and a monitor in a terminal: one `session_select` takes a session that nobody controls, one that the terminal controls and one that the monitor controls, and each of those two then shows that the session is viewed elsewhere; one `session_select` takes a session that another web view shows, at the new web view's size; the web view that lost it is told the take control screen and its words, is sent no byte more of the session, and what it types reaches no session; Take control takes a session back from the monitor and from the terminal; no text of a session is in the log. That no control period starts between web views is held with real session daemons on the monitor library (`a_choice_takes_a_session_from_another_holder_in_the_same_control_period`, `climon2-e2e/tests/holders_library.rs`). Its Page layer is `browser/tests/share.spec.ts`, above | `wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held` (`climon2-e2e/tests/web_share.rs`) |
 | WSEL-09 Web: Take control pressed three times before any answer is one takeover and one `show`, and each press has its one result; for a session the web view has not selected it is `unavailable`; once the web view that took a session lets go of it the session goes back to the other (WSEL-04), where Take control is then nothing; of two web views that ask one after the other the last has the session and neither takes it back; while a terminal's client takes it too the last takeover wins from either side; what is typed at a lost session reaches no session. Its Page layer is `browser/tests/share.spec.ts`, above | `wsel_09_take_control_acts_once_and_the_last_takeover_wins` (`climon2-e2e/tests/web_share.rs`) |
 | WSEL-03 Web, beside a terminal's `c2 attach`: a page opened by hand with nothing remembered has no session; reloaded after its user chose one it is shown that session and types in it, with no request; a second page of the same browser takes it from the first, which is told the take control screen; another paired browser has its own, none at first; the file has each and a web monitor started since goes there too; one that the terminal controls stays the terminal's until the user takes control; one that ended, also while it is listed with its history, and a browser revoked and paired again, bring no session and no error | `wsel_03_a_page_opened_by_hand_goes_to_the_session_its_browser_showed_last`, `wsel_03_a_page_opened_by_hand_takes_its_session_from_no_other_client`, `wsel_03_with_no_session_to_go_to_a_page_opens_on_the_sessions_list`, `wsel_03_a_session_that_ended_and_is_still_listed_is_not_gone_to` (`climon2-e2e/tests/web_reopen.rs`) |
-| WSEL-03 (supplement, #1370), in the crate: what the file holds for each browser and when it goes; that only a successful choice or Take control is remembered; which `hello` brings it back; that a page waits for the monitor's first look for sessions, and that a choice made meanwhile comes first; which sessions can be gone to | `wsel_03_each_paired_browser_has_the_session_it_showed_last`, `wsel_03_what_was_shown_last_goes_with_the_pairing` (`src/browsers/shown.rs`), `wsel_03_what_a_user_chose_is_what_their_browser_showed_last`, `wsel_03_a_choice_that_cannot_be_saved_is_recorded_without_its_session`, `wloss_10_a_page_goes_where_it_was_opened_or_comes_back_to_where_it_was` (`src/views/remembering.rs`), `wsel_03_a_page_goes_to_its_session_and_is_shown_it`, `wsel_03_a_page_takes_its_session_from_no_other_client`, `wsel_03_a_page_waits_for_its_session_until_somebody_chooses`, `wsel_03_a_session_that_ended_or_is_not_listed_is_not_gone_to`, `wsel_03_a_page_goes_to_a_listed_session_once_the_monitor_has_looked` (`src/library/opening.rs`) |
+| WSEL-03 (supplement, #1370), in the crate: what the file holds for each browser and when it goes; that only a successful choice, attention jump or Take control is remembered; which `hello` brings it back; that a page waits for the monitor's first look for sessions, and that a choice made meanwhile comes first; which sessions can be gone to | `wsel_03_each_paired_browser_has_the_session_it_showed_last`, `wsel_03_what_was_shown_last_goes_with_the_pairing` (`src/browsers/shown.rs`), `wsel_03_what_a_user_chose_is_what_their_browser_showed_last`, `wsel_03_the_session_of_a_jump_is_what_its_browser_showed_last`, `wsel_03_a_choice_that_cannot_be_saved_is_recorded_without_its_session`, `wloss_10_a_page_goes_where_it_was_opened_or_comes_back_to_where_it_was` (`src/views/remembering.rs`), `wsel_03_a_page_goes_to_its_session_and_is_shown_it`, `wsel_03_a_page_takes_its_session_from_no_other_client`, `wsel_03_a_page_waits_for_its_session_until_somebody_chooses`, `wsel_03_a_session_that_ended_or_is_not_listed_is_not_gone_to`, `wsel_03_a_page_goes_to_a_listed_session_once_the_monitor_has_looked` (`src/library/opening.rs`) |
 | WSEL-04 Web, on the test's clock: the web view that holds a session loses its connection with a paste under way; at 14.999 seconds the web monitor controls the session, another web view that has it selected is on the take control screen and the session got nothing; at 15 seconds the session is that web view's, with a `show` at its size, and with no such web view it is yielded at 15 seconds and not before; a web view that switches away has no wait: the session goes back at once, or is yielded at once, and a web view that left it has no claim to it | `wsel_04_control_is_kept_for_15_seconds_after_the_holder_is_lost_and_no_longer` (`climon2-e2e/tests/web_grace.rs`) |
 | WSEL-05 Web, beside a terminal's `c2 attach`: a session that nobody took comes back to its web view by itself; one that the terminal took comes back to the take control screen and the terminal goes on typing; Take control takes it; a session whose daemon withholds `yield-v1` stays controlled when its web view leaves it, where another is yielded, and a choice shows it again. That a return after a yield takes a session only when nobody controlled it since is held with real session daemons on the monitor library (`an_automatic_return_takes_back_only_what_nobody_controlled_since`, `climon2-e2e/tests/holders_library.rs`), and for a page that connects again in WLOSS-10 | `wsel_05_a_return_takes_a_session_from_nobody_and_a_choice_always_takes_it` (`climon2-e2e/tests/web_grace.rs`) |
+| WSEL-05, LIM-15 Web and Fault, with a packaged relay and a real session daemon on another machine: the web monitor is stopped until the relay leaves the session's stream as fallen behind, and yields the session; going on, the web view shows and controls the session again with nobody asking; after a second fall, with a monitor on that machine taking the session meanwhile, the web view shows the take control screen and that monitor keeps control until Take control is pressed | `wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it` (`climon2-e2e/tests/web_behind.rs`) |
 | WSEL-06 Web, on the test's clock: with every web view closed the session is yielded when the 15 seconds are over; a day later the web monitor runs, holds nothing, and shows a new web view the session with what it wrote meanwhile; killed outright while it holds a kept and an ordinary session, the kept one runs on with no controller and the ordinary one ends, and the next web monitor takes the kept one by a choice | `wsel_06_a_web_monitor_with_no_web_view_holds_nothing_and_runs_on` (`climon2-e2e/tests/web_grace.rs`) |
 | WSEL-04 and WSEL-06 (supplement, #1369), in the crate, on a clock the test moves and against a monitor library the test plays: the line of a lost connection is kept for 14.999 seconds and gone at 15, counted from the turn that found it lost; a silent web view's wait begins when it is given up; a web view that was closed has none; a revoked pairing ends its own wait and no other; a line nothing is kept for is let go; no more than 16 are kept; a web view that is away is reported covered, unfocused and without a size, is sent no screen and has its choice ended; it parts at once when it holds no session or loses it; the web view left says its size anew | `wsel_04_a_lost_connection_keeps_its_line_for_15_seconds_and_no_longer`, `wsel_04_the_grace_of_a_silent_web_view_begins_when_it_is_given_up`, `wsel_04_a_web_view_that_was_closed_has_no_grace`, `wsel_04_a_revoked_pairing_ends_its_grace_at_once`, `a_line_that_nothing_is_kept_for_is_let_go`, `wsel_04_no_more_lines_are_kept_than_there_may_be_web_views` (`src/views/lingering.rs`), `wsel_04_a_web_view_that_is_away_keeps_its_session_and_sends_it_nothing`, `wsel_04_the_web_view_a_session_goes_back_to_is_told_and_shown_it`, `wsel_04_a_session_goes_back_at_once_when_its_holder_switches_away`, `wsel_04_a_web_view_that_holds_no_session_has_no_grace`, `wsel_04_a_web_view_that_loses_its_session_while_away_parts_at_once`, `wsel_04_a_choice_that_waited_is_over_once_its_web_view_is_away`, `wsel_06_with_every_web_view_gone_no_holder_is_left` (`src/library/grace.rs`), `wsel_04_a_web_view_that_is_away_is_sent_nothing_and_named_until_it_is_gone`, `a_web_view_that_was_forgotten_is_named_no_more` (`src/showing/away.rs`) |
 | WSEL-08 Web, with three web views of different sizes on one session of a real daemon: the session fails, and all three read all of its history at the size it has under `Failed (exit 2) · read-only history`, the one that showed it without a new `show`; keys, mouse reports, a paste, another size, a second choice and Take control there change nothing and reach no program; the connection is lost and mended, and meanwhile all three read it, after which the web view that had the session has it back by itself and the two others show the take control screen until one asks for it; the daemon is killed, and the history stays under `Session no longer exists`, also for a web view that comes later; the session ends while its web view is away, while it is behind and while it is too large; a history larger than `web.limits.show_bytes` is cut to it, says so, and comes no faster than it is acknowledged. Its Page layer is `browser/tests/history.spec.ts`, above | `wsel_08_three_web_views_read_a_finished_session_at_once`, `wsel_08_a_session_that_comes_back_goes_to_the_web_view_that_had_it_alone`, `wsel_08_the_history_of_a_session_that_is_gone_stays`, `wsel_08_a_session_that_ends_while_its_web_view_is_away_is_read_in_the_other`, `wsel_08_a_large_history_is_held_to_the_limits_in_every_web_view`, `wsel_08_a_finished_session_whose_screen_is_too_large_says_so_everywhere` (`climon2-e2e/tests/web_history.rs`) |
@@ -4794,6 +6118,8 @@ scenario say `supplement` there instead of a layer.
 | WSEL-02 Web, two web views on one session: the one on the take control screen is hidden, loses and gets the focus, opens and closes a panel, has a row highlighted, scrolls and is typed at, and takes nothing; its session is a forgotten relay's, and it goes to the one beside it, which it does not take either; nothing typed reaches a session and the attention stays. A deletion by a web view is WSEL-11 | `wsel_02_nothing_but_a_deliberate_act_takes_a_session` (`climon2-e2e/tests/web_viewing.rs`) |
 | WSEL-07 Web, with a program that asked to be told of the focus: covered, glanced at, hidden, without the focus and scrolled back, the session stays controlled, its program hears that the focus went and that it came back, and attention stays until `session_acknowledge`, which waits for the session to be viewed; a choice, one made in a panel too, and Take control acknowledge once the session is drawn; a panel that opens first ends that; the take control screen and a page that is loaded again acknowledge nothing | `wsel_07_a_session_is_viewed_only_uncovered_and_acknowledged_only_by_an_act`, `wsel_07_a_choice_and_take_control_acknowledge_once_the_session_is_viewed` (`climon2-e2e/tests/web_viewing.rs`) |
 | WSEL-07 (supplement, #1371), in the crate, against a monitor library the test plays: a choice made in a panel is not covered by it, and a panel after it covers it; `session_acknowledge` is for the selected session alone | `wsel_07_a_choice_made_in_a_panel_is_not_covered_by_it`, `wsel_07_attention_is_acknowledged_for_the_selected_session_alone` |
+| WKEY-07 (supplement, #1397), with real sessions: the jump of a web view goes to the session that asked for attention last and not to the one that asked before it, and takes it; made in a panel, which closes, it acknowledges that session once it is viewed; the next jump goes to the other one; with none left, and with none at the start, it is `unavailable` with the words `No sessions need attention`, and the selection stays; a page opened afterwards goes to the session of the last jump | `wkey_07_a_jump_goes_to_the_session_that_asked_last_until_none_is_left` (`climon2-e2e/tests/web_jump.rs`) |
+| WKEY-07 (supplement, #1397), in the crate, against a monitor library the test plays and against the library itself: the session that the library went to is the web view's as a chosen one is; a panel that the jump was made in covers it no more; with none nothing changes | `wkey_07_a_jump_has_the_librarys_session_chosen`, `wkey_07_a_panel_that_the_jump_was_made_in_covers_its_session_no_more`, `wkey_07_a_jump_with_no_session_to_go_to_changes_nothing`, `wkey_07_the_library_goes_to_no_session_that_needs_no_attention`, `a_jump_went_where_the_library_chose` (`src/library/jumping.rs`) |
 | WSEL-11 Web, with several web views of two browsers on real sessions: a running session is deleted, and one that finished while its confirmation was open, and one whose connection is lost; a request with another offer, a second one and one for a session that is not listed begin nothing; the deleted session's program is gone, and its row, files and history with it; each web view that had it selected comes to its neighbour, or the one before, or none, and shows the take control screen, while the web view that holds the neighbour types on; a page opened later does not go to it; a web view that connects while the Delete is under way asks for nothing | `wsel_11_a_deleted_session_is_gone_everywhere_and_its_neighbour_is_taken_from_nobody`, `wsel_11_a_session_that_ended_meanwhile_is_deleted_only_as_it_is_offered_now`, `wsel_11_a_disconnected_session_is_deleted_once_its_daemon_is_reached` (`crates/climon2-e2e/tests/web_delete.rs`) |
 | WSEL-11 (supplement, #1373), in the crate, against a monitor library the test plays: the two offers and no other; the offer compared as the Delete is begun; a request answered once; nothing begun once the web monitor stops; a choice that waited takes no neighbour after its session was deleted | `wsel_11_a_delete_names_one_of_the_two_offers`, `wsel_11_a_delete_is_refused_when_its_offer_is_another_now`, `wsel_11_each_offer_has_its_word`, `wsel_11_a_choice_that_waited_takes_no_neighbour_once_its_session_is_deleted`, `wsel_11_no_delete_is_begun_once_the_web_monitor_stops`, `wsel_11_a_delete_is_asked_once_and_answered_once` |
 | WSEL-01 and WSEL-09 (supplement, #1368), in the crate, against a monitor library the test plays: a web view that lost its session is sent nothing more of it, with a full queue too, where its keys reach the session only while it holds it and a superseded restoration brings it no `show`; a lost session is let go of before its bytes are handed on; its input reaches no session; Take control is for the selected session alone; only the web view that shows a session hears that input was lost; a take that changes nothing has its answer and no new `selection`; two web views that take from each other in one turn; a later choice ends one that still waited for the session; a choice that got its session takes nothing back; nothing that waited is said to a web view without a picture; the two sentences of the take control screen; `session_take_control` is read and has one result | `wsel_01_a_web_view_that_lost_its_session_is_sent_nothing_more_of_it`, `wsel_01_a_lost_session_is_let_go_of_before_its_bytes_are_handed_on`, `wsel_09_input_of_a_web_view_that_lost_its_session_reaches_no_session`, `wsel_09_take_control_is_asked_for_the_selected_session_alone`, `wsel_09_a_take_that_changes_nothing_has_its_answer_and_no_new_selection`, `wsel_09_only_the_web_view_that_shows_a_session_hears_that_input_was_lost`, `wsel_09_two_web_views_take_a_session_from_each_other_in_one_turn`, `wsel_09_a_later_choice_ends_one_that_still_waited_for_the_session`, `wsel_09_a_choice_that_got_its_session_takes_nothing_back`, `wsel_01_a_web_view_that_is_behind_loses_its_session_and_is_sent_nothing` (`src/library/shared.rs`), `wsel_01_nothing_that_waited_is_said_to_a_web_view_without_a_picture` (`src/showing.rs`), `wterm_04_only_a_controlled_session_has_a_period_to_draw_in` (`src/library/stepped.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`) |
@@ -4803,16 +6129,25 @@ scenario say `supplement` there instead of a layer.
 | WTERM-05 (supplement, #1375), in the crate: what a paste types; which picture and which session it must name; one answer under its own number, with other requests between; a paste or a part that the protocol does not have closes the socket | `wterm_05_a_line_end_is_a_carriage_return_and_text_is_left_as_it_is`, `wterm_05_no_other_control_is_typed` (`src/pasted.rs`), `wterm_05_a_paste_is_for_the_session_as_it_is_shown_or_is_refused` (`src/library/viewers.rs`), `wterm_05_a_session_that_takes_no_input_takes_no_paste` (`src/library/stepped.rs`), `wterm_05_a_paste_is_passed_on_whole_and_answered_once`, `wmsg_02_a_paste_that_is_not_as_the_protocol_has_it_is_a_violation` (`src/views/pasting.rs`), `wmsg_03_a_request_in_parts_is_answered_under_its_own_number` (`src/asked.rs`) |
 | WANN-06 Web, from a browser stand-in beside a real session: a name of 64 characters and a note of 4,096 bytes are stored as they were sent, and one over is refused; a control character is refused, but a line feed and a tab in a note; each of the sixteen colour names is stored and nothing else is one; a refusal names the field and holds nothing of the value, and the session's daemon keeps what it had; null unsets a field; a session that is not listed is gone; the web view selected nothing; no name and no note is in the log. Its Page layer comes with the annotations editor | `wann_06_the_web_monitor_holds_what_a_browser_sends_to_the_daemons_limits` (`climon2-e2e/tests/web_annotations.rs`) |
 | WANN-06 (supplement, #1403), in the crate: the message and what is no `annotations_set`; each limit at its bound and one over, in characters of one to four bytes; each control character; the sixteen names; a refused value is asked of nobody and its number still counts; a save is asked of the library's thread as it was sent and has its one `result` when that thread answered | `wann_06_a_name_has_64_characters_at_most`, `wann_06_a_note_has_4096_bytes_at_most`, `wann_06_control_characters_are_refused_and_the_value_is_never_repeated`, `a_colour_is_one_of_the_sixteen_known_names`, `null_unsets_a_field`, `an_annotations_set_is_read_as_the_protocol_says` (`src/annotating.rs`), `wann_06_a_value_within_the_limits_is_saved_and_answered_once`, `wann_06_a_value_outside_the_limits_reaches_no_session`, `wmsg_02_a_save_whose_number_does_not_rise_is_a_violation` (`src/views/annotating.rs`) |
-| WANN-05 Web, its half without a page, two web views beside a real session, one showing it and one its take control screen: a save of either reaches both as the session's row and as nothing else; a field the other did not save stays; of two saves of one field the last wins in both web views and in the session's daemon; two saves sent at once have a `result` each; saving selects nothing and takes nothing. What a page does with a draft is its Page layer, which comes with the annotations editor | `wann_05_saves_from_two_web_views_reach_both_and_the_last_wins` (`climon2-e2e/tests/web_annotations.rs`) |
+| WANN-05 Web, its half without a page, two web views beside a real session, one showing it and one its take control screen: a save of either reaches both as the session's row and as nothing else; a field the other did not save stays; of two saves of one field the last wins in both web views and in the session's daemon; two saves sent at once have a `result` each; saving selects nothing and takes nothing. What a page does with a draft is its Page layer, in `annotations-drafts.spec.ts` | `wann_05_saves_from_two_web_views_reach_both_and_the_last_wins` (`climon2-e2e/tests/web_annotations.rs`) |
 | WANN-05 (supplement, #1403), in the crate, against a monitor library the test plays: each save has one answer for the web view that asked, in the order asked when two ask the same; another monitor's change answers nothing; a web view waits for one answer and a gone one for none; a save of a session that is listed no longer is gone; a reason that goes on is cut; an answer is left for the web view of its holder alone; a save for a session that is not connected or not listed, whatever the web view selected | `a_save_has_one_answer_for_the_web_view_that_asked`, `wann_05_the_same_save_from_two_web_views_has_an_answer_each`, `a_web_view_waits_for_one_answer_and_a_gone_one_for_none`, `a_save_of_a_session_that_is_listed_no_longer_is_gone`, `a_reason_that_goes_on_is_cut`, `an_answer_is_left_for_the_web_view_of_its_holder` (`src/library/saving.rs`), `a_save_is_answered_once_whatever_its_web_view_shows` (`src/library/stepped.rs`) |
 | WANN-11 (supplement, #1403), in the crate: a row's colour is one of the sixteen names, each for its own colour, and a colour a browser sends is one of them exactly as written | `wann_11_a_rows_colour_is_one_of_the_sixteen_names` (`src/library.rs`), `a_colour_is_one_of_the_sixteen_known_names` (`src/annotating.rs`) |
 | WANN-11 Web, with a session daemon stand-in, evidence for THR-07: a name, a note and a colour outside a limit, each alone and all together, reach the browser as not set; the session is still listed with its command; a colour reaches the browser only as one of the sixteen names; nothing of a value outside a limit is in any message; values at their limits pass as they are | `wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set` (`climon2-e2e/tests/web_annotations.rs`) |
-| WMSG-05 Web, for a paste (a snapshot is below, and a clipboard copy is not built yet), and WTERM-06 Web, its first half: 1 MiB comes in parts, each acknowledged, with session output, a ping and another request between them; the session is typed nothing before the last part, then all of it in one pair of brackets, then what is typed next; a run whose connection is lost is typed nowhere; one byte over the limit closes the socket and is typed nowhere | `wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole` (`climon2-e2e/tests/web_pasting.rs`) |
+| WMSG-03 Web, for the actions of the library: beside real sessions, each request that asks for one gets exactly one `result` when it is done, and one with the code of the protocol's page when its session is not listed; reports get none. The errors that need a session in a state of its own are in the files of those requests | `wmsg_03_each_action_that_is_asked_for_has_one_result` (`climon2-e2e/tests/web_actions.rs`) |
+| WMSG-05 Web, for a paste (a snapshot and a clipboard copy are below), and WTERM-06 Web, its first half: 1 MiB comes in parts, each acknowledged, with session output, a ping and another request between them; the session is typed nothing before the last part, then all of it in one pair of brackets, then what is typed next; a run whose connection is lost is typed nowhere; one byte over the limit closes the socket and is typed nowhere | `wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole` (`climon2-e2e/tests/web_pasting.rs`) |
 | WTERM-06 Web, its second half (its Page layer is `browser/tests/pasting.spec.ts`, above): input for a session that takes none is taken from the web view all the same; what there was room for reaches the session in order, and the rest is said to be discarded and never comes; nothing is typed into the middle of a paste | `wterm_06_input_that_a_session_cannot_take_is_discarded_and_said`, `wterm_06_nothing_is_typed_into_the_middle_of_a_paste` (`climon2-e2e/tests/web_pasting.rs`) |
 | WMSG-05, WTERM-06 (supplement, #1376), in the crate: a run is held to its order, its limit and 8 unacknowledged parts, and is given whole with its last one; keys that wait together are one request; which web view is told of discarded input, and once; a paste that the monitor library cannot send is refused | `wmsg_05_a_run_is_given_whole_with_its_last_part`, `wmsg_05_a_run_holds_no_more_than_its_limit`, `wmsg_05_a_part_out_of_its_order_or_with_nothing_is_not_taken`, `wmsg_05_no_more_than_eight_parts_are_unacknowledged` (`src/parts.rs`), `wmsg_05_a_paste_in_parts_is_asked_whole_after_the_last`, `wmsg_05_a_lost_run_is_never_resumed`, `wterm_06_discarded_input_is_said_once` (`src/views/pasting.rs`), `wterm_06_input_that_waits_together_is_one`, `wterm_06_input_joined_is_one_message_at_most` (`src/showing/waiting.rs`), `wterm_06_the_web_view_of_the_session_hears_that_input_was_lost` (`src/library/viewers.rs`), `wterm_06_a_paste_that_the_library_cannot_send_is_refused` (`src/library/stepped.rs`); the page's side: `page/tests/parts.test.ts`, `page/tests/pasting.test.ts`, `page/tests/said.test.ts` |
 | WMSG-05 Web, for a snapshot, and WTERM-08 Web: 9,000 rows come in parts of one message at most, eight before the first is acknowledged, with session output and another request between them, and are the whole session; a second is refused while one goes; Refresh has what was written since; a lost connection ends a run; an acknowledgement of a part that was not sent closes the socket | `wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session` (`climon2-e2e/tests/web_snapshot.rs`) |
 | WTERM-08 Web, its limit, its refusals and whose session it is (its Page layer is `browser/tests/copy.spec.ts`, above): at the least `web.limits.show_bytes` the oldest rows are left out and the `result` says so; without room it is refused and the session goes on; a web view gets it only of the session it shows, and one whose session is taken gets no more of it | `wterm_08_a_snapshot_is_cut_from_its_oldest_rows_at_the_limit`, `wterm_08_a_snapshot_is_refused_when_there_is_no_room`, `wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows` (`climon2-e2e/tests/web_snapshot.rs`) |
 | WMSG-05, WTERM-08 (supplement, #1380), in the crate: how rows are cut into messages, whatever their text; the run's window, its acknowledgements and its one result; that a snapshot is let go of once it is sent, refused, lost or not the web view's any more | `wmsg_05_a_snapshot_that_fits_is_one_part`, `wmsg_05_no_part_of_a_snapshot_is_over_the_message_limit`, `wmsg_05_a_part_is_filled_to_the_last_byte`, `wmsg_05_a_part_with_the_largest_numbers_fits`, `wmsg_05_a_row_of_many_marks_is_cut_between_whole_characters` (`src/snapshot.rs`), `wterm_08_a_snapshot_is_kept_until_it_is_sent_or_its_session_goes`, `wterm_08_no_snapshot_is_kept_for_a_connection_that_is_lost` (`src/showing/copied.rs`), `wterm_08_a_web_view_gets_a_snapshot_of_what_it_shows_alone`, `wterm_08_a_refusal_of_the_library_is_the_answer`, `wterm_08_a_snapshot_of_the_library_is_given_as_it_is`, `wterm_08_a_snapshot_goes_when_its_session_is_shown_no_more`, `wterm_08_there_is_no_snapshot_where_there_is_no_content` (`src/library/copying.rs`), `wmsg_05_no_more_than_eight_parts_go_before_the_first_is_taken`, `wterm_08_a_snapshot_says_whether_older_history_was_left_out`, `wterm_08_a_second_snapshot_is_refused_while_one_is_under_way`, `wterm_08_a_snapshot_is_over_when_its_session_goes`, `wmsg_05_an_acknowledgement_is_of_a_part_that_was_sent` (`src/views/copying.rs`) |
+| WCLIP-01 Web, with two web views of which one holds the session: each of two copies toasts in both with the session and the size, and each row says the copy's number and size; no part and no text of a copy is sent before one asks; only the web view that asked receives the latest copy, exactly; the holder may ask too, each request fetches again, and asking takes nothing | `wclip_01_a_copy_is_announced_in_every_web_view_and_sent_to_the_one_that_asks` (`climon2-e2e/tests/web_clipboard.rs`) |
+| WCLIP-02 Web, with a session behind a packaged relay and one of this machine: a web view that connects after a copy is shown no toast, is told its number and size and fetches it; a copy made while the link is down cannot be reached then and toasts when the link is back; a copy over its session's own limit says so with that limit, and the copy before it is still fetched | `wclip_02_a_late_web_view_a_link_gap_and_a_copy_too_large_for_its_session` (`climon2-e2e/tests/web_clipboard.rs`) |
+| WMSG-05 Web, for a clipboard copy, and WCLIP-03 Web: 1 MiB of text with characters of every length comes in parts of one message at most, eight before the first is acknowledged, with session output and other requests between them; the session copies again meanwhile, which is announced; the old copy arrives whole and exactly, and the next request gives the new one | `wmsg_05_a_copy_goes_in_parts_and_wclip_03_arrives_whole_though_the_session_copies_again` (`climon2-e2e/tests/web_clipboard.rs`) |
+| WCLIP-04 Web: a fetch in another web view abandons the one before it, which says so and is sent no part more; of two requests of one web view for one session the first is abandoned and the second is given the whole copy once; of two for two sessions the later one's copy arrives | `wclip_04_a_later_fetch_abandons_the_earlier_which_says_so` (`climon2-e2e/tests/web_clipboard.rs`) |
+| WCLIP-05 Web, with `monitor.limits.payload.clipboard_kib` of the web monitor below that of its sessions: a copy of exactly the limit arrives; one of a byte more is refused with both sizes, in its toast and when it is asked for; a copy that is not valid text is refused in the web monitor's words; no part of either is sent | `wclip_05_a_copy_over_the_limit_or_not_text_is_refused_whole` (`climon2-e2e/tests/web_clipboard.rs`) |
+| WCLIP-06 Web: a session with no copy, one whose daemon is lost while its copy is fetched, that session afterwards, one that has ended, and one that is not listed each have their own error, and no part is sent | `wclip_06_each_ending_has_its_own_error_and_sends_no_part` (`climon2-e2e/tests/web_clipboard.rs`) |
+| WCLIP-08 Web: the connection is lost while a copy is on its way; the page that connects again is sent nothing of it and no answer to it, and its own request fetches the copy anew | `wclip_08_a_fetch_ends_with_its_connection_and_is_not_resumed` (`climon2-e2e/tests/web_clipboard.rs`) |
+| WMSG-05, WCLIP-01, WCLIP-04, WCLIP-05, WCLIP-06, WCLIP-08 (supplement, #1411), in the crate: how a copy is cut into messages, whatever its text, and that it is printed as its size alone; the run's window and its acknowledgements; that a copy waits for the one web view that asked, and is let go of with its last part, with a later fetch of any web view and with a lost connection; each ending of the monitor library with its own code, against a library the test plays and against a real one | `wclip_05_a_copy_is_text_exactly_as_it_is_or_none`, `wclip_05_a_copy_is_printed_as_its_size_alone`, `wmsg_05_a_copy_that_fits_is_one_part`, `wmsg_05_no_part_of_a_copy_is_over_the_message_limit`, `wmsg_05_a_part_of_a_copy_is_filled_to_the_last_byte`, `wmsg_05_a_part_of_a_copy_with_the_largest_numbers_fits`, `wmsg_05_a_copy_is_cut_between_whole_characters`, `wmsg_05_each_part_of_a_copy_goes_on_where_the_last_ended` (`src/copy.rs`), `wmsg_05_a_run_that_goes_has_eight_parts_on_their_way_at_most` (`src/parts.rs`), `wclip_05_a_copy_waits_for_the_web_view_that_asked_until_it_is_sent`, `wclip_06_why_there_is_no_copy_is_given_once`, `wclip_04_what_an_earlier_request_came_to_is_dropped`, `wclip_04_a_later_fetch_abandons_a_copy_that_was_not_sent_whole`, `wclip_08_a_lost_connection_is_left_no_copy` (`src/showing/pulled.rs`), `wclip_01_a_copy_is_fetched_for_the_web_view_that_asks_and_no_other`, `wclip_05_a_copy_that_is_not_text_is_refused_and_not_kept`, `wclip_06_why_there_is_no_copy_is_the_answer`, `wclip_04_a_later_fetch_in_another_web_view_abandons_the_earlier`, `wclip_04_a_later_request_of_the_same_web_view_takes_the_place_of_its_earlier`, `wclip_08_a_copy_for_a_lost_connection_is_dropped`, `wclip_06_each_ending_of_the_library_has_its_own_code`, `wclip_06_the_library_is_asked_for_the_session_that_the_request_names`, `wclip_06_a_fetch_ends_once_with_its_copy_or_with_its_session` (`src/library/pulling.rs`), `wmsg_05_a_copy_goes_in_parts_of_which_eight_are_on_their_way_at_most`, `wclip_05_a_copy_is_dropped_with_its_last_part`, `wclip_06_a_fetch_without_a_copy_is_answered_with_why_and_no_part`, `wclip_04_a_later_request_abandons_the_earlier_of_the_same_web_view`, `wclip_04_a_copy_that_went_whole_is_done_whatever_follows`, `wclip_04_a_copy_that_another_web_view_abandons_ends_at_once`, `wmsg_05_an_acknowledgement_is_of_a_part_of_the_copy_that_was_sent`, `wmsg_05_a_copy_and_a_snapshot_go_side_by_side`, `wclip_08_a_copy_is_dropped_when_its_connection_is_lost` (`src/views/pulling.rs`) |
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WMSG-07 Web: a page of another build gets 4000, a browser that did not prove itself 4003, a 17th web view by itself and one that gave way 4005, a message the protocol does not allow 4007, and every web view 4002 as the web monitor stops; none names a reason beside its code. 4004 is in the next row and 4006 in WLIM-02's. 4001 is not sent before the upgrade of a running web monitor ([#1415](https://github.com/jackgeek/climon2/issues/1415)) | `wmsg_07_each_reason_to_close_a_web_view_has_its_own_code` (`climon2-e2e/tests/web_close_codes.rs`) |
 | WLOSS-13 Web, with the transport of a test build: the web view at an address that the transport withdraws is closed with 4004, its session is given up with no time passing, and requests there get the 421; an address that the settings list too, and `localhost`, are served as before; stopped, the web monitor closes the others with 4002 and nobody is let in; started again it lets each browser in with its pairing | `wloss_13_a_page_is_told_that_its_address_is_withdrawn_and_is_let_in_again_after_a_restart` (`climon2-e2e/tests/web_close_codes.rs`) |
@@ -4829,25 +6164,33 @@ scenario say `supplement` there instead of a layer.
 | WPREF-02 (supplement, #1345): the same cases, each kind of mistake in each field, and a key row that is mended without a problem | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`) |
 | WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, where the web view that chose it says so in a toast, is `browser/tests/preferences.spec.ts`, above | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345, #1399): the choice that is held and tried again, its answer, its one record, and the toast in the web view that chose it alone | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`), `wpref_03_a_choice_that_was_not_saved_is_said_in_a_toast` (`src/views/toasts.rs`) |
+| WKEY-04 Web, the damaged entry: with one in `keybindings.toml` the web monitor starts, says the first problem once on its terminal, records once that there is one, and tells its web views; the command of the entry keeps its default, the other entries hold, and a default key that the user gave to another command is no longer the first one's. What the key bindings screen shows is `browser/tests/key-bindings.spec.ts`, above | `wkey_04_a_damaged_entry_is_said_and_refuses_no_start` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-03 Web: a key bound, taken from another command, removed and reset by one web view is told to a web view of another browser at once and is in `keybindings.toml`, where every other entry stays; a key that another command has is refused with that command's ID, and `Tab`, `Shift+Tab` and a key outside the vocabulary with the terminal monitor's reasons, and nothing changes. Its Page layer is in the prose above | `wkey_03_a_changed_key_is_every_web_views_and_the_files` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-04 Web, the file that cannot be written: the key is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is gone after a restart | `wkey_04_a_key_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-03 and WKEY-04 (supplement, #1395), in the crate: the three requests as the protocol has them, each told to every web view after its `result`; a command that is none closes the web view; an ignored entry is marked until it is replaced, and what is wrong with the file is said for as long as it is so; a key not saved is one record | `the_binding_requests_are_read_as_the_protocol_says` (`src/hello.rs`), `wkey_03_a_change_is_every_web_views_and_the_files`, `wkey_03_a_refused_key_changes_nothing`, `a_command_that_is_none_is_a_protocol_violation` (`src/views/binding.rs`), `wkey_03_what_the_library_refuses_is_refused`, `wkey_04_an_ignored_entry_is_marked_until_it_is_replaced`, `wkey_04_a_file_that_is_none_is_said_until_a_change_writes_one`, `wkey_04_a_key_that_cannot_be_saved_holds` (`src/library/keys.rs`), `wkey_04_a_key_not_saved_is_one_record` (`src/records.rs`) |
+| #1391, for the Page layer of the palette and the keys: what a web view is told of what can run. With no session selected no command about one can run; with two web views on one session, the one that lost it can take control and the one that holds it cannot; Exit the monitor and Toggle chrome never can. Each command comes with its name and the session that it acts on (#1396) | `each_web_view_is_told_what_can_run_there`, `a_web_view_is_told_the_commands_by_their_names` (`climon2-e2e/tests/web_keys.rs`) |
+| WKEY-02, WKEY-04 and WKEY-06 (supplement, #1391), in the crate: every command of the library in its order, with its name, the session it acts on, where its keys act, each key, where that comes from and what may be wrong with it, but nothing that a browser does better than a terminal; the prefix and the take-control key of the settings; a damaged entry, a file that is none and an entry of 100,000 characters are each said in at most 300; a problem is one line on the terminal and one record that quotes nothing; each command that cannot run with why; both messages come before the preferences, and again only when they are others | `wkey_02_the_default_keys_are_the_librarys_table`, `wkey_02_the_users_keys_are_told_with_where_they_come_from`, `wkey_04_a_damaged_file_is_said_and_never_refused`, `wkey_06_what_cannot_run_is_told_with_why` (`src/library/keys.rs`), `wkey_04_a_damaged_key_bindings_file_is_one_record_and_one_line` (`src/records.rs`), `wkey_02_the_keys_and_what_can_run_are_told_before_the_preferences` (`src/telling.rs`) |
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WREV-01 (supplement, #1357): a lock that another program goes on holding is waited for with a limit; `c2 web revoke` and `c2 web edit` wait 5 seconds on their clock, once for both locks, change nothing under a lock they do not have, name it and fail; a lock let go in time is had; a turn of the web monitor tries 5 times more and then fails the change, with the file as it was | `a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing`, `the_locks_of_one_command_are_waited_for_5_seconds_in_all`, `a_lock_that_is_let_go_in_time_is_had` (`src/revoke.rs`), `a_lock_that_is_never_let_go_fails_the_command_and_renames_nobody` (`src/edit.rs`), `a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing` (`src/browsers.rs`, `src/passkeys.rs`), the tests of `src/lock.rs` |
 | WREV-03 Web: an unused pairing is there at 30 days less a second and ends at 30 days, with one record and one terminal line, and its good signature is refused from then on; a browser with a web view connected throughout stays paired at 30 and at 400 days; with `web.pairing_days = 1` the bound is a day, and it counts from the last use. That an expiry is announced in the web views is WTOAST-03's, below | `wrev_03_an_unused_pairing_ends_at_30_days_and_a_connected_browsers_never`, `wrev_03_the_days_are_those_of_the_setting_and_count_from_the_last_use` (`climon2-e2e/tests/web_expiry.rs`) |
 | WREV-03 (supplement, #1358): the rule to the second, the ending of the unused and never of the connected, a date that leaps, the judging once a second, a pairing that cannot be removed, the sign-in that refuses an ended pairing the file still holds, and the record and line | `wrev_03_a_pairing_ends_when_it_was_not_used_for_its_days`, `the_pairings_that_end_go_from_the_file_and_no_other` (`src/browsers.rs`), `wrev_03_an_unused_pairing_ends_at_the_bound_and_a_connected_one_never`, `wrev_03_the_days_count_from_the_last_use`, `wrev_03_a_date_that_leaps_ends_no_pairing_in_use`, `the_pairings_are_judged_once_a_second`, `an_ended_pairing_that_cannot_be_removed_is_recorded_once_and_tried_again` (`src/uses.rs`), `wrev_03_an_ended_pairing_signs_in_no_more_though_the_file_holds_it` (`src/site.rs`), `wrev_03_an_expiry_is_one_record_and_one_line` (`src/records.rs`), `wrev_03_a_turn_ends_the_pairing_that_was_not_used_for_its_days` (`src/serve.rs`) |
-| WREV-04 Web: last used is saved when the browser connects, at the hour and not a second before, and when its last web view leaves, not when one of two does; it is in the file after a restart, and the browser signs in again. That a notification is no use comes with #1423 | `wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept` (`climon2-e2e/tests/web_expiry.rs`) |
+| WREV-04 Web: last used is saved when the browser connects, at the hour and not a second before, and when its last web view leaves, not when one of two does; it is in the file after a restart, and the browser signs in again. A notification that is sent, and a fetch of the address it opens, are no use: the pairing ends at its days all the same | `wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept` (`climon2-e2e/tests/web_expiry.rs`), `wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends` (`climon2-e2e/tests/web_following.rs`) |
 | WREV-04 (supplement, #1358): when a last use is saved and which time, the hour on the measuring clock, a save that fails, and the file's entry | `wrev_04_a_last_use_is_saved_on_connecting_and_once_an_hour`, `wrev_04_a_last_use_is_saved_when_the_last_web_view_has_left`, `the_hour_is_measured_and_the_date_is_saved`, `a_last_use_that_cannot_be_saved_is_recorded_and_tried_again` (`src/uses.rs`), `a_last_use_is_saved_for_the_pairings_named_and_no_other`, `a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock`, `an_entry_with_no_last_use_counts_from_its_pairing` (`src/browsers.rs`), `wrev_04_a_turn_saves_the_last_use_of_a_browser_that_connects_and_that_leaves` (`src/serve.rs`) |
-| WCMD-01 Web: each verb that exists, `pair`, `status`, `list`, `edit` and `revoke`, by its name and by its shortcut, does what the command table says with a web monitor running and exits 0; bad usage exits 2; a climon2 error exits 125. `c2 web edit --notifications off` comes with #1423 | `wcmd_01_every_verb_and_its_shortcut_exits_0_2_or_125` (`climon2-e2e/tests/web_status.rs`) |
+| WCMD-01 Web: each verb that exists, `pair`, `status`, `list`, `edit` and `revoke`, by its name and by its shortcut, does what the command table says with a web monitor running and exits 0; bad usage exits 2; a climon2 error exits 125 | `wcmd_01_every_verb_and_its_shortcut_exits_0_2_or_125` (`climon2-e2e/tests/web_status.rs`) |
 | WCMD-02 Web: `c2 web status`, as text and as JSON, with the web monitor running, stopped, killed with its state file left behind, and with a state file that cannot be read, exits 0, 1, 1 and 125; both forms say how notifications stand, and name a push host that was refused with its browser and the setting that allows it, and nothing else of the address; the next web monitor remembers none. With a listed host removed and listed again: `wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to` | `wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not` (`climon2-e2e/tests/web_status.rs`), `wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to` (`climon2-e2e/tests/web_notifications.rs`) |
 | WCMD-02 (supplement, #1413): the exact text and JSON; who reads and who reaches an address, as a transport reported it; another home's web monitor at the same socket is not this home's; no answer within 5 seconds, another build and a damaged file are 125; what the web monitor answers; which web views count. With #1420: the lines and the JSON of notifications, offered or not; who counts as on and who as not working; the 8 refused hosts that are remembered | `wcmd_02_how_notifications_stand_is_said_with_each_host_that_is_not_known`, `wcmd_02_notifications_that_are_not_offered_are_said_with_the_reason`, `wcmd_02_the_last_refused_push_hosts_are_remembered_and_no_more` (`src/push/working.rs`), `wcmd_02_notifications_are_on_in_the_paired_browsers_whose_host_is_known` (`src/push/subscribers.rs`), `wcmd_02_no_state_file_and_one_left_behind_are_not_running`, `wcmd_02_a_web_monitor_that_runs_says_how_it_stands`, `an_address_says_who_reads_and_who_reaches_it`, `another_homes_web_monitor_is_not_this_homes`, `wcmd_02_what_cannot_be_told_fails_and_says_why` (`src/status.rs`), `a_command_is_told_how_the_web_monitor_stands` (`src/serve.rs`), `a_web_view_counts_from_its_hello_until_it_is_closed` (`src/views/counted.rs`), `status_exits_1_with_no_web_monitor_and_125_when_it_cannot_tell` (`tests/web.rs`) |
-| WCMD-04 Web, listing and renaming; muting comes with #1423 and revoking is WREV-01's: `c2 web list` and `c2 web edit` work with the web monitor running and stopped; a browser is named by its name or its browser ID; a shared name is refused with the IDs; `edit` needs its option; a running web monitor has acted on a rename when the command returns; stopped, a pairing whose days are over is not listed, and a `config.toml` that cannot be used fails the list | `wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped` (`climon2-e2e/tests/web_list.rs`) |
+| WCMD-04 Web, listing and renaming; revoking is WREV-01's: `c2 web list` and `c2 web edit` work with the web monitor running and stopped; a browser is named by its name or its browser ID; a shared name is refused with the IDs; `edit` needs its option; a running web monitor has acted on a rename when the command returns; stopped, a pairing whose days are over is not listed, and a `config.toml` that cannot be used fails the list | `wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped` (`climon2-e2e/tests/web_list.rs`) |
+| WCMD-04 Web, muting (#1423): `c2 web list` says `on` and `off` for each browser, as a table and as JSON; `c2 web edit --notifications off` deletes one browser's subscription with the web monitor running, which has told the web views when the command returns, and stopped; a web view does the same with `browser_mute`; the browser is told of nothing more and stays paired; `on` and any other value are bad usage | `wcmd_04_another_browsers_notifications_are_turned_off_and_never_on` (`climon2-e2e/tests/web_following.rs`) |
+| WCMD-04 (supplement, #1423): the option and its one value; the lines the command says; a shared name, nobody's name, the lock and a damaged file turn nothing off; the request, its answers and that nothing in it says on; how a browser's notifications stand in the lists, from a running web monitor and from the home's files, and `not known` | `edit_turns_notifications_off_and_never_on` (`climon2-core/tests/web.rs`), `wcmd_04_it_turns_the_notifications_of_the_named_browser_off`, `wcmd_04_it_renames_and_turns_notifications_off_at_once`, `wcmd_04_what_names_no_one_browser_turns_no_notifications_off`, `wcmd_04_nothing_is_turned_off_without_the_lock_or_in_a_damaged_file`, `wcmd_04_a_running_web_monitor_is_asked_once_notifications_are_off` (`src/edit.rs`), `wcmd_04_a_browser_is_muted_by_its_id_at_every_address`, `wcmd_04_a_browser_that_cannot_be_muted_stays_as_it_is` (`src/push/subscribers/pairing.rs`), `a_browser_mute_is_read_as_the_protocol_says` (`src/hello.rs`), `wcmd_04_the_list_says_how_the_notifications_of_each_browser_stand` (`src/listing.rs`), `wcmd_04_a_stopped_home_lists_how_notifications_stand`, `wcmd_04_a_damaged_file_of_subscriptions_is_not_read_as_off` (`src/list.rs`), the tests of `src/push/stands.rs` and `src/push/commanded.rs` |
 | WCMD-04 (supplement, #1356): the table and the JSON of a known home; who is connected as a running web monitor says it; `not known` and 125 when it does not say within 5 seconds or is another build; a damaged file; names shown in quotes; each refusal of a rename; the `list` command on the socket | the tests of `src/list.rs` and `src/edit.rs`, `a_question_is_answered_or_not_within_5_seconds` (`src/question.rs`), `list_is_answered_with_the_list_once`, `a_list_that_is_not_in_order_closes_its_connection` (`src/control.rs`) |
-| WREV-02 Web: with two paired browsers, a passkey, a pairing code out and three web views connected, one of which had not said `hello`, `c2 web revoke --all` closes every web view with 4003, the code is good no more, no pairing and no passkey is left, nothing either browser signs is accepted again and the web preferences file is as it was; the web monitor runs on; stopped, the command removes all the same. With notifications on and all 64 visitor connections in use: the command returns as without them, the subscription and the notification key are gone, nothing more is sent and the next key is a new one | `wrev_02_revoke_all_closes_every_web_view_ends_the_code_and_removes_everything`, `wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it` (`climon2-e2e/tests/web_revoke_all.rs`) |
+| WREV-02 Web: with two paired browsers, a passkey, a pairing code out and three web views connected, one of which had not said `hello`, `c2 web revoke --all` closes every web view with 4003, the code is good no more, no pairing and no passkey is left, nothing either browser signs is accepted again and the web preferences file is as it was; the web monitor runs on; stopped, the command removes all the same. With notifications on and all 64 visitor connections in use: the command returns as without them, the subscription and the notification key are gone, nothing more is sent and the next key is a new one. With an event after it: it is told to nobody | `wrev_02_revoke_all_closes_every_web_view_ends_the_code_and_removes_everything`, `wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it` (`climon2-e2e/tests/web_revoke_all.rs`), `wpush_07_a_pairing_that_ends_takes_its_subscription_with_it` (`climon2-e2e/tests/web_following.rs`) |
 | WREV-02 (supplement, #1357): the files go and nothing beside them, with no web monitor, twice, and in a home with no folder; the web monitor is asked once the files are gone; a reread that finds nobody paired cancels the pairing under way; the subscriptions and the key a web monitor held are held no more after a reread; each removal stands for itself; a lock that a hung web monitor or anybody else holds keeps no file, and one never let go is a failure after 5 seconds | `wrev_02_with_no_web_monitor_the_files_go_and_nothing_else`, `wrev_02_a_web_monitor_that_confirms_is_asked_once_the_files_are_gone`, `what_cannot_be_removed_is_a_failure_and_the_rest_goes`, `wrev_02_the_files_go_while_a_web_monitor_that_hangs_holds_their_locks`, `a_lock_that_is_never_let_go_fails_the_command_and_keeps_no_file`, `wrev_02_with_nobody_paired_the_pairing_under_way_is_cancelled`, `wrev_02_what_a_command_removed_is_held_no_more`, `wrev_02_after_a_reread_the_key_that_was_held_is_used_no_more`, `wrev_02_the_subscriptions_and_the_key_are_removed`, `revoke_all_removes_the_files_with_no_web_monitor` |
 | WCMD-05 Web, without the ordinary session, which ends with a web monitor that controlled it: the web monitor controls no session yet. A web monitor kept from answering has its files removed first, is not stopped at 4,999 ms on the test's clock and is killed at 5,000 ms; the command names the process and says that a session may have ended; the web view's connection ends; the kept session runs on and a terminal attaches to it; a new web monitor starts and refuses the browser. Revoking one browser kills nothing, exits 125 and names `--all` | `wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds` (`climon2-e2e/tests/web_revoke_all.rs`), `revoking_one_browser_stops_no_web_monitor_that_does_not_answer` (`climon2-e2e/tests/web_revoke.rs`) |
 | WCMD-05 (supplement, #1357): the process stopped is the one the lock's note names and the system finds at the command socket, by its process ID and start time; one that is not known for certain is not stopped and the command fails; the 5 seconds are counted once; what a web monitor wrote meanwhile goes and it is asked again; one that ended by itself was not killed; the executable's own run beside a web monitor its test started | `wcmd_05_a_web_monitor_that_does_not_confirm_is_stopped_at_5_seconds`, `wcmd_05_the_5_seconds_are_counted_once`, `wcmd_05_a_process_that_is_not_known_for_certain_is_not_stopped`, `thr_14_what_a_web_monitor_wrote_meanwhile_goes_and_it_is_asked_again`, `a_web_monitor_that_ended_by_itself_was_not_killed`, `wcmd_05_a_process_is_known_when_the_note_and_the_system_name_it`, `wcmd_05_a_process_that_cannot_be_reached_is_not_known`, `wcmd_05_a_stop_returns_once_the_process_is_gone`, `revoke_all_kills_a_web_monitor_that_does_not_confirm_at_5_seconds_and_not_before` |
 | WCMD-06 Web: from a `c2` that states another build, revoking one browser and revoking everything both work, the web views close and the web monitor is not killed; `list` and `pair` are refused, naming the version that runs | `wcmd_06_a_c2_of_another_version_revokes_and_stops_nothing` (`climon2-e2e/tests/web_revoke_all.rs`) |
 | WCMD-06 (supplement, #1357): the bytes of the opening, of `reread` and of their answers, held on the command's side and on the web monitor's; a command of another build that asks at once is still told the version | `wcmd_06_the_bytes_of_the_opening_and_of_reread_never_change`, `wcmd_06_a_command_of_another_build_that_asks_at_once_is_told_the_version`, `revoke_all_from_another_build_is_confirmed_and_stops_nothing` |
-| WREV-05 Web, without notifications, which come with #1423: a web view and `c2 web list` give the same list, each browser with its name, browser ID, pairing date, last use, address, and how many web views it has and since when, with the passkeys beside them; the list in a web view follows a browser that connects, leaves, renames itself and shares a name | `wrev_05_a_web_view_and_the_command_list_the_same_browsers_live` (`climon2-e2e/tests/web_list.rs`) |
+| WREV-05 Web: a web view and `c2 web list` give the same list, each browser with its name, browser ID, pairing date, last use, address, and how many web views it has and since when, with the passkeys beside them; the list in a web view follows a browser that connects, leaves, renames itself and shares a name | `wrev_05_a_web_view_and_the_command_list_the_same_browsers_live` (`climon2-e2e/tests/web_list.rs`) |
 | WREV-05 (supplement, #1356): the rows and nothing else in them; a full home's list is one message; the list is made while there is somebody to tell; the message is told whenever it is another; a rename from a web view at every address, and each refusal; the names the web views take when the file is read again | `wrev_05_a_row_holds_what_the_list_shows_and_nothing_else`, `the_list_of_a_full_home_is_one_message`, `a_web_monitor_makes_the_list_while_there_is_somebody_to_tell`, `a_pairing_that_ended_is_not_listed_unless_it_may_be_connected` (`src/listing.rs`), `a_pairing_that_ended_is_not_listed` (`src/list.rs`), `wrev_05_a_pairing_that_ends_is_out_of_the_list_in_that_turn` (`src/serve.rs`), `wrev_05_the_list_of_browsers_is_told_whenever_it_is_another` (`src/telling.rs`), `wrev_05_a_web_view_renames_a_browser_wherever_it_was_paired`, `wrev_05_a_rename_that_cannot_be_done_renames_nobody` (`src/views/browsers.rs`), `wrev_05_the_list_is_what_the_files_hold_and_who_is_connected` (`src/serve.rs`) |
 | WREV-06 Web: a second paired browser that connects while a web view is open changes the list, prints one line on the terminal and leaves a record; the web view is told by the list alone and gets no toast; a message that would disconnect a browser or ask for a history is no request and closes the socket. Its Page layer comes with the Settings panel (#1360) | `wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast` (`climon2-e2e/tests/web_list.rs`) |
 | WREV-06 (supplement, #1356): the record and the line, a browser's first web view alone, with a name cleaned and in quotes | `a_web_view_that_connects_is_a_record_and_a_browsers_first_is_a_line` (`src/records.rs`), `a_web_view_that_signs_in_is_recorded_and_printed` (`src/serve.rs`), `a_web_view_counts_for_its_pairing_since_it_signed_in` (`src/views/browsers.rs`) |
@@ -4886,12 +6229,15 @@ scenario say `supplement` there instead of a layer.
 | WLIM-08 (supplement, #1413): the limits that are recorded together, each with its value | `wlim_08_the_limits_the_release_fixes_are_named_with_their_values` (`src/limits.rs`) |
 | WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
-| WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The other reasons to withhold, the pairing kind and a subscription that is gone come with their tickets. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
+| WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The pairing kind comes with its ticket. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
 | WLOG-07 (supplement, #1419): each result and each kind in its record, and the level of a withheld one | `wlog_07_each_send_is_one_record_with_browser_host_kind_session_and_result`, `wlog_07_a_withheld_notification_is_recorded_only_at_the_most_detailed_level` (`src/push/outbox.rs`), `wlog_07_each_kind_has_its_word_in_a_record` (`src/push/text.rs`) |
 | WLINK-01, WLINK-02 (supplement, #1408), with the packaged programs: beside a packaged relay with a real session, two web views are told the relay by its key and the name the hub remembers; the relay is killed, and each is told that its link is down, lists its session as `Link lost` and is shown one `link` toast that names the relay apart from its text; the one that showed the session shows its history, read-only, under the banner of a lost link; the relay is back, the link is up, and no second toast is raised. What a page draws of it is the page's (`browser/tests/links.spec.ts`, above) | `wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast` (`climon2-e2e/tests/web_links.rs`) |
 | WLINK-01, WLINK-02 (supplement, #1408), in the crate: the `relays` message, which always fits a message, and that it is told when it is another; which links are down; the toast of a link that goes down and of a relay that forgot this home, once for all web views and none with no web view; the `toast` message of a link; a damaged pairing store | `wlink_02_web_views_are_told_each_relay_and_whether_its_link_is_down`, `the_relays_always_fit_a_message`, `lnk_08_a_link_going_down_raises_a_toast`, `wlink_02_a_relay_that_forgot_this_home_is_one_toast_in_every_web_view`, `a_link_toast_names_its_relay_within_the_limit_and_needs_a_web_view`, `a_damaged_pairing_store_is_told_as_changes_not_followed` (`src/library/links.rs`), `wlink_01_the_relays_are_told_whenever_they_are_others` (`src/telling.rs`), `wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link` (`src/library/toasts.rs`) |
+| WLINK-03 Web: with a packaged relay, a web view asks for a pairing that cannot be one and is refused before anything is begun; a wrong PIN pairs with nothing; the right one, typed with a hyphen and a space, answers with the relay, its suggested name and its fingerprint, and both web views are told the relay and its session with no toast; the pairing is one record with the browser ID and one line on the terminal, and no PIN that was typed is in a record or on the terminal. With an address that takes the dial and answers nothing, a second pairing is refused at once from both web views while other requests are answered; the web view that submitted goes, and the pairing ends and is recorded all the same; then another is begun | `wlink_03_a_web_view_pairs_with_a_relay_and_no_record_holds_the_pin`, `wlink_03_a_pairing_ends_without_its_web_view_and_a_second_is_refused_meanwhile` (`climon2-e2e/tests/web_links_dialog.rs`) |
+| WLINK-04 Web: beside a packaged relay with a real session, a web view renames the relay, gives it another address, and another disconnects and reconnects it; each change is told to both in the relay's row, with the commands that apply then; a name that the library refuses changes nothing; one forgets the relay, and the other's edit, disconnect, reconnect and forget of it are refused as gone with `this relay is no longer remembered`; each request is one record with the browser ID, and the forgetting one line on the terminal | `wlink_04_a_web_view_edits_disconnects_reconnects_and_forgets_a_relay` (`climon2-e2e/tests/web_links_dialog.rs`) |
+| WLINK-03, WLINK-04 (supplement, #1409), in the crate: how each of the five requests is read, with a PIN that is read once and never shown; that a change is asked once with its browser and answered once, and a pairing runs while other requests are answered; against a real monitor library, each change, a relay forgotten meanwhile, one pairing at a time that ends by itself, and what a pairing tells; that a web view that is lost is told of no pairing; what a row of relays holds for the dialog and the commands that apply; and what is recorded and printed, once, in the turn that follows | `a_relay_is_named_by_its_key_as_relays_writes_it`, `a_pin_is_read_once_and_never_shown`, `a_pairing_is_with_an_address_or_a_remembered_relay` (`src/linking.rs`), `wlink_04_a_change_is_asked_once_with_its_browser_and_answered_once`, `wlink_03_a_pairing_runs_while_other_requests_are_answered`, `wlink_03_a_pairing_names_an_address_or_a_relay_and_never_both` (`src/views/linking.rs`), `wlink_04_each_change_is_made_answered_and_recorded`, `wlink_04_a_relay_forgotten_meanwhile_is_gone`, `wlink_04_a_relay_that_forgot_this_home_is_not_reconnected`, `wlink_03_a_pairing_without_an_address_or_a_pin_dials_nothing`, `wlink_03_one_pairing_runs_at_a_time_and_ends_by_itself`, `wlink_03_a_pairing_that_paired_tells_its_relay` (`src/library/linking.rs`), `wlink_03_a_pairing_is_answered_to_its_web_view_once`, `wlink_03_a_web_view_that_is_lost_is_told_of_no_pairing`, `what_was_done_to_a_relay_waits_for_the_loop_once` (`src/showing/linked.rs`), `wlink_04_a_row_holds_what_the_links_dialog_shows`, `wlink_04_the_commands_that_apply_are_told_in_the_dialogs_order` (`src/library/links.rs`), `wlink_04_each_change_is_one_record_and_a_pairing_and_a_forgetting_one_line`, `wlink_03_what_was_not_done_is_a_record_with_its_reason_and_no_line` (`src/records/linked.rs`), `wlink_04_a_turn_records_what_a_web_view_did_to_a_relay_once` (`src/serve.rs`) |
 | WLINK-05 Web: 16 web views of a web monitor that is linked to one packaged relay each list the relay's session as connected and select it; the relay has logged one link | `wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it_has` (`climon2-e2e/tests/web_links.rs`) |
-| WTOAST-01 Web: three sessions need attention and two more after them, with two web views open; both are shown one toast at a time from one queue of three, and then one `More events occurred. Check sessions list`; a dismissal in one is one in both and acknowledges nothing; a session that is gone to or viewed has its toast cleared. The tap itself is the page's (`browser/tests/toasts.spec.ts`, above); a link toast is WLINK-02's, below, and the links dialog comes with #1409 | `wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both` (`climon2-e2e/tests/web_toasts.rs`) |
+| WTOAST-01 Web: three sessions need attention and two more after them, with two web views open; both are shown one toast at a time from one queue of three, and then one `More events occurred. Check sessions list`; a dismissal in one is one in both and acknowledges nothing; a session that is gone to or viewed has its toast cleared. The tap itself is the page's (`browser/tests/toasts.spec.ts`, above); a link toast is WLINK-02's, below, and a tap on one opens the links dialog (`browser/tests/links-dialog.spec.ts`) | `wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both` (`climon2-e2e/tests/web_toasts.rs`) |
 | WTOAST-01 (supplement, #1399): the `toast` message of each kind; a web view has its newest alone and is told it once, and its end once; what a web view did with a toast reaches the library | `wtoast_01_news_names_its_session_and_the_machine_that_is_remembered` (`src/library/toasts.rs`), `wtoast_01_a_web_view_has_its_newest_toast_alone` (`src/showing/toasts.rs`), `wtoast_01_a_toast_is_told_once_and_so_is_its_end` (`src/telling.rs`), `wtoast_01_what_a_web_view_did_with_a_toast_reaches_the_library` (`src/views/toasts.rs`) |
 | WTOAST-02 Web, on the test's clock: a toast is there until three seconds after a web view first shows it in full, and not a millisecond longer; a web view with no room delays nobody; a hidden one is told of none, and once it is seen again of the one that still shows, with the time that has left; one that connects while a toast shows is told of none | `wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delays_nobody` (`climon2-e2e/tests/web_toasts.rs`) |
 | WTOAST-02 (supplement, #1399): the three seconds on the web monitor's clock; a toast that waits for a web view with room; only the toast that shows is heard of; a hidden web view, and one that is back | `wtoast_02_a_web_view_is_told_the_toast_it_is_to_show_while_it_is_seen`, `wtoast_02_the_library_hears_only_of_the_toast_that_shows`, `wtoast_02_a_page_that_is_back_is_there_again_for_toasts`, `wtoast_02_a_toast_has_three_seconds_from_its_first_full_display`, `wtoast_02_a_toast_waits_for_a_web_view_that_has_room`, `wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen` (`src/library/toasts.rs`), `wtoast_02_the_librarys_thread_has_the_web_monitors_time` (`src/showing/toasts.rs`) |
@@ -4910,9 +6256,22 @@ scenario say `supplement` there instead of a layer.
 | WPUSH-03 (supplement, #1420, #1418): the rule itself, the one form a name is compared in, each known host and each name that resembles one; an address as it is read; the refusal, its record and its line; the check at every send; what the start says; what the connection refuses | `wpush_03_a_push_host_is_compared_in_one_form`, `wpush_03_each_known_push_host_is_allowed_and_named_by_its_company`, `wpush_03_a_name_that_only_resembles_a_known_push_host_is_refused`, `wpush_03_a_listed_host_is_allowed_by_its_exact_name_alone`, `wpush_03_the_companies_and_each_listed_host_are_named` (`src/push/hosts.rs`), `an_endpoint_is_an_https_address_with_a_plain_host_name` (`src/push/post.rs`), `wpush_03_a_subscription_is_taken_only_at_a_known_or_listed_host` (`src/push/subscribers.rs`), `wpush_03_a_subscription_whose_host_is_no_longer_known_is_kept_and_sent_nothing` (`src/push/outbox.rs`), `wpush_03_the_start_says_where_notifications_go_and_which_do_not_work` (`src/push.rs`), `wpush_03_a_turn_prints_what_there_is_to_say_of_notifications_once` (`src/serve.rs`); a redirect and an address that is not public, at the connection: `wpush_03_a_redirect_is_not_followed`, `wpush_03_a_name_that_leads_to_a_loopback_address_is_not_contacted`, `wpush_03_only_a_public_address_is_one_a_push_service_can_be_at` (`src/push/https.rs`) |
 | WPUSH-04 Web, on the test's clock: with no web view in front every browser is told at once; a browser whose own web view can be seen is told nothing, and the others at once while it is not focused; while it is focused they are told after `web.notifications.hold_seconds`, 15 by itself, 40 and 0, and not a millisecond sooner; an event whose toast is dismissed, whose session is viewed in the web view, or which is viewed in a terminal is told to nobody; once the connection of the one in front is lost, what is held is told at once. On a test build alone | `wpush_04_a_notification_is_sent_only_when_nobody_is_looking`, `wpush_04_a_notification_is_held_for_as_long_as_the_setting_says` (`climon2-e2e/tests/web_looking.rs`) |
 | WPUSH-04 (supplement, #1421): the rule itself; who looks, from the reports; what a web view did with a toast; the record | `wpush_04_with_nobody_in_front_all_is_told_at_once_but_where_it_is_seen`, `wpush_04_an_event_is_held_while_a_web_view_is_in_front_and_no_longer_than_the_hold`, `wpush_04_an_event_that_was_dealt_with_is_told_to_nobody`, `wpush_04_an_outcome_is_viewed_also_where_nothing_was_kept_of_its_session`, `wpush_04_a_browser_that_showed_the_toast_is_not_told_again`, `wpush_04_what_is_out_of_date_is_told_to_nobody`, `wpush_04_what_is_told_to_nobody_is_recorded_at_the_most_detailed_level` (`src/push/holding.rs`), `wpush_04_who_looks_is_what_each_web_view_reports_while_it_is_connected`, `wpush_04_a_session_is_viewed_where_its_user_sees_it_with_nothing_before_it`, `wpush_04_how_a_session_with_nothing_kept_stands_is_viewed_in_its_place`, `wpush_04_what_a_web_view_did_with_a_sessions_toast_is_known_for_one_turn`, `wpush_04_only_a_toast_of_attention_or_an_outcome_is_news` (`src/library/looking.rs`), `wpush_04_an_event_is_sent_when_nobody_looks_or_its_time_is_up` (`src/push.rs`), `wpush_04_a_browser_whose_web_view_says_it_is_sent_nothing` (`src/push/outbox.rs`) |
+| WPUSH-05 Web, on the test's clock: of the events of a minute a browser is sent five, then one that says more occurred and whose number stands for no session, then none until the first is a minute old, to the millisecond; the test notification, the notification of a pairing and a browser that is paired meanwhile are held back by none of it; a web view in front starts the count again; a session of another machine whose link is lost and comes back is not told of again until it was viewed; its outcome is. On a test build alone | `wpush_05_five_notifications_a_minute_then_one_that_says_more_occurred`, `wpush_05_attention_is_not_repeated_until_the_session_was_viewed` (`climon2-e2e/tests/web_sending.rs`) |
+| WPUSH-05 (supplement, #1422): the count, the repeat and the bound of what waits; what the one that says more occurred says; who is told of what is over | `wpush_05_five_events_a_minute_then_one_that_says_more_then_none`, `wpush_05_what_waits_is_bounded`, `wpush_05_the_test_notification_is_never_held_back`, `wpush_05_a_web_view_in_front_starts_the_count_again`, `wpush_05_attention_is_not_repeated_until_the_session_was_viewed` (`src/push/lane.rs`), `wpush_05_each_browser_has_a_count_of_its_own` (`src/push/queue.rs`), `wpush_05_the_one_that_says_more_occurred_stands_for_no_session` (`src/push/outbox.rs`), `wpush_05_no_number_that_is_drawn_is_the_one_that_says_more_occurred` (`src/push/composer.rs`), `wpush_05_the_one_that_says_more_occurred_names_no_session` (`src/push/text.rs`), `wpush_05_attention_that_was_seen_is_no_news` (`src/push/news.rs`) |
+| WPUSH-05 (supplement, #1423): a pairing and the warning of an end are held back by no count, and one of each waits at most | `wpush_05_a_pairing_and_the_expiry_warning_are_never_held_back` (`src/push/lane.rs`), `wpush_05_a_pairing_is_told_whatever_was_sent_before` (`src/push/outbox/pairing.rs`) |
+| WPUSH-07 Web, on the test's clock: of four browsers with notifications on, one is revoked by the command, one from a web view and one forgets itself, and each subscription is deleted from the file, which stays owner-only; the next event is told to the one that is left; "revoke all" deletes the file and the key, and the next event is told to nobody. Stopped: a revoked browser's subscription is deleted by the command, and the pairings that end unused while nothing runs have theirs deleted by the web monitor that starts, which tells them nothing. A browser that was paired at an address that is not served is sent nothing, keeps its pairing and its subscription, and is told nothing of it when the address is served again. On a test build alone | `wpush_07_a_pairing_that_ends_takes_its_subscription_with_it`, `wpush_07_a_pairing_that_ends_while_nothing_runs_leaves_no_subscription`, `wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later` (`climon2-e2e/tests/web_following.rs`) |
+| WPUSH-07 (supplement, #1423): every change of the file keeps only what is of a paired browser, under the lock, and writes nothing that is no change; what the loop deletes and what it cannot; the addresses told to the thread that sends; who is sent nothing; what a command deletes by itself; what a start deletes, and that it leaves a home with nothing to delete as it was; each pairing made and ended is followed once | `wpush_07_every_change_keeps_only_what_is_of_a_paired_browser`, `wpush_07_a_start_deletes_what_is_of_no_paired_browser_and_no_more`, `a_change_that_changes_nothing_writes_nothing`, `nothing_is_changed_without_the_lock_or_what_the_files_hold` (`src/push/subscriptions.rs`), `wpush_07_the_subscription_of_a_pairing_that_ended_is_deleted`, `wpush_07_a_subscription_that_cannot_be_deleted_is_recorded`, `wpush_07_the_served_addresses_are_told_when_they_change` (`src/push/subscribers/pairing.rs`), `wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later`, `wpush_07_a_browser_whose_pairing_expired_is_sent_nothing` (`src/push/outbox/pairing.rs`), `wpush_07_each_pairing_made_and_ended_is_given_once_to_be_followed` (`src/access.rs`), `wpush_07_a_turn_has_the_notifications_follow_the_pairings` (`src/serve/following.rs`), the tests of `src/push/commanded.rs` |
+| WPUSH-08 Web, on the test's clock: a browser is warned 27 days after its last use and not a second before, once; it ends at 30 days all the same and is told nothing more; a browser that was used meanwhile is warned for its own end, and again for the end after its next use. A web monitor that starts late warns each browser once, with the days that are left of its own pairing (#2285). A pairing is told to every browser that has notifications on, in fixed words, and not to one that has them off or to the new one. On a test build alone | `wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends`, `wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left`, `wpush_08_a_completed_pairing_is_told_to_the_other_browsers` (`climon2-e2e/tests/web_following.rs`) |
+| WPUSH-08 (supplement, #1423, #2285): the three days to the second, what is left in whole days, and a life too short for a warning; the words; who is told of a pairing; the mark that is written first, kept across a restart and for one end only; who is not warned | `wpush_08_a_pairing_is_close_to_its_end_three_days_before_it`, `wpush_08_what_is_left_is_said_in_whole_days`, `wpush_08_a_pairing_of_three_days_or_less_is_never_close_to_its_end` (`src/browsers/ending.rs`), `wpush_08_a_pairing_and_the_end_of_one_are_said_in_fixed_words` (`src/push/text.rs`), `what_a_browser_was_warned_for_is_kept_with_its_subscription` (`src/push/subscriptions.rs`), `wpush_08_a_pairing_is_told_to_every_other_subscribed_browser`, `wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends`, `wpush_08_a_warning_is_for_one_end_of_a_pairing`, `wpush_08_a_late_warning_says_what_is_left_of_each_pairing`, `wpush_08_a_browser_that_would_be_sent_nothing_is_not_warned`, `wpush_08_a_warning_that_cannot_be_marked_is_not_sent` (`src/push/subscribers/pairing.rs`), `wpush_08_the_named_browsers_alone_are_told_of_a_pairing_and_of_an_end` (`src/push/outbox/pairing.rs`) |
+| WPUSH-06 Web, on the test's clock: a send that cannot reach the push service, or that it asks to wait with, is tried again after 5 and 30 seconds, not a millisecond sooner, and no more; not once its session was viewed; one with no answer is given up after 10 seconds, and one that is refused is over; a subscription that is gone is deleted from the file, its browser is told, and is notified again once it subscribes again; with ten sends waiting at most four are under way, and one that hangs holds up no other browser. On a test build alone | `wpush_06_a_send_is_tried_again_only_when_the_push_service_is_out_of_reach_or_asks_to_wait`, `wpush_06_at_most_four_sends_run_at_once_and_one_that_hangs_holds_up_no_other_browser` (`climon2-e2e/tests/web_sending.rs`) |
+| WPUSH-06 Web, the renewal (#1423), on the test's clock: a browser whose subscription the push service ended hands on another as a renewal; it is kept, the next event is sent to it, and no test notification is; a user who turns notifications on where the subscription ended gets the test notification. On a test build alone | `wpush_06_a_renewal_gets_no_test_notification_and_a_press_does` (`climon2-e2e/tests/web_following.rs`) |
+| WPUSH-06 (supplement, #1423): the request says whether it is a renewal, and is refused without that; a renewal is kept and tested by nobody; the page says so only where nobody pressed | `the_requests_of_notifications_are_read_as_the_protocol_says` (`src/hello.rs`), `wpush_06_a_renewal_is_kept_and_is_sent_no_test_notification` (`src/push/subscribers.rs`), `wpush_06_a_renewal_keeps_the_subscription_and_a_press_is_tested` (`src/views/notifications.rs`), `wpush_06: a user who turns them on where the subscription ended is renewing nothing` (`page/tests/notifications.test.ts`), `WPUSH-06: a browser whose subscription is gone subscribes again when it next opens, with no press` (`climon2-e2e/browser/tests/notifications.spec.ts`) |
+| WPUSH-06 (supplement, #1422): each answer and what follows it; what ends a retry; the time of a send; the subscription that is gone; the page makes another | `wpush_06_what_a_push_service_answers_says_what_follows` (`src/push/outcome.rs`), `wpush_06_two_retries_after_5_and_30_seconds_in_two_cases_alone`, `wpush_06_what_is_over_or_replaced_is_not_tried_again`, `wpush_06_a_send_has_10_seconds` (`src/push/lane.rs`), `wpush_06_four_sends_at_once_and_one_for_each_browser`, `wpush_06_the_sends_that_had_their_time_are_named_once` (`src/push/queue.rs`), `wpush_06_attention_is_over_when_it_is_no_longer_needed`, `wpush_06_an_outcome_is_over_when_it_was_seen_or_its_session_is_gone`, `wpush_06_what_was_viewed_or_dismissed_in_a_web_view_is_over` (`src/push/past.rs`), `wpush_06_a_send_that_hangs_is_given_up_after_its_time`, `wpush_06_what_is_tried_again_is_judged_again`, `wpush_06_a_subscription_that_is_gone_is_used_no_more` (`src/push/outbox.rs`), `wpush_06_a_request_that_is_given_up_ends` (`src/push/https.rs`), `wpush_06_a_subscription_that_is_gone_is_deleted_and_its_browser_told` (`src/push/subscribers.rs`), `wpush_06_a_turn_deletes_a_subscription_that_is_gone` (`src/serve.rs`) |
 | WPUSH-09 Web: a paired browser turns notifications on at the push service stand-in, and every web view is told so; a session needs attention, and the number of the notification that the stand-in received takes a page that the tap opened, and a page that was open, to that session, whatever the browser showed last; a made-up number, a number in a `hello` whose `opened` is `user`, and the number of a session that was deleted go nowhere. Against a release archive it does not run | `wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-09 (supplement, #1424): a number stands for the one session it was drawn for; a tap chooses as a choice in the sessions list does, has no answer and goes nowhere for a session that is gone or not listed; what an open page says of a tap, and what is no such message | `wpush_09_a_number_stands_for_the_one_session_it_was_drawn_for` (`src/push/tags.rs`), `wpush_09_a_tapped_number_is_the_session_it_was_drawn_for_and_no_other` (`src/push/subscribers.rs`), `wpush_09_a_tap_chooses_its_session_as_a_choice_does_and_has_no_answer`, `wpush_09_a_tap_for_a_session_that_is_gone_goes_nowhere`, `wpush_09_a_tap_goes_to_a_listed_session_and_to_none_that_is_not_listed` (`src/library/opening.rs`), `wpush_09_a_tapped_page_goes_to_its_notifications_session_and_a_made_up_one_nowhere`, `wpush_09_an_open_page_goes_to_the_session_of_a_notification_its_user_tapped` (`src/views/remembering.rs`) |
 | WPUSH-10 (supplement, #1424): the worker is built into a small file of its own that holds nothing of the page's script, and is served at its one path, never stored | `wpush_10_the_notification_worker_is_a_small_file_of_its_own_that_keeps_nothing` (`tests/page.rs`) |
+| WPUSH-11 Web: with notifications on in two browsers and a push host listed, a web monitor that starts prints one line that says that two browsers have them on, names Apple, Google, Microsoft and Mozilla, and names the listed host. On a test build alone | `wcmd_04_another_browsers_notifications_are_turned_off_and_never_on` (`climon2-e2e/tests/web_following.rs`) |
+| WPUSH-11 (supplement, #1420): the line with and without a listed host, and with a subscription that is not working | `wpush_03_the_start_says_where_notifications_go_and_which_do_not_work` (`src/push.rs`) |
 | WUI-09 (supplement, #1424): a web view is told for each paired browser whether its notifications are on and whether they hide names | `wui_09_a_web_view_is_told_how_its_browsers_notifications_stand` (`src/serve.rs`) |
 | WREV-07 Contract: a web monitor that started, paired a browser, added a passkey, made its notification key, took a subscription, saved a preference and opened its log keeps each in a file that is its user's alone, in folders that are its user's alone, beside its locks and its state file, with its command socket alone in such a folder; the home and that folder are listed, and nothing else is there. The stand-in that holds the whole file of paired browsers and no browser's key is admitted with none of the answers it makes from it, and the browser's own answer is | `wrev_07_everything_a_web_monitor_keeps_is_its_users_alone` (`src/push.rs`), `wrev_07_what_the_file_of_paired_browsers_holds_signs_nobody_in` (`src/signin.rs`) |
 | WREV-07 Web: with no umask at all, the packaged web monitor keeps its pairings, passkeys, notification key, subscriptions, locks, state file and log in files with mode 600 that its user owns, in folders with mode 700, the folder of its command socket among them, and the preferences file it wrote is the same; the list is found by listing and holds nothing else; the user opens each; what `c2 web edit` writes while no web monitor runs is the same. The file of paired browsers holds a public key, a name, an address and two dates for each browser; the stand-in that is given all of it gets the one refusal for each answer it makes from it, and the browsers sign in before and after. Against a release archive no subscription is made | `wrev_07_only_the_user_can_open_what_the_web_monitor_keeps`, `wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in` (`climon2-e2e/tests/web_owner_only.rs`) |

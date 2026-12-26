@@ -6,25 +6,30 @@
 //! ([`Consumer`]); for a holder that is no web view's, nothing is
 //! painted, focused or placed.
 use super::{
-    View, history,
+    View, history, keys,
     library::{
         self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
-        Monitor, Placeholder, Returning, SessionAt, Short, System, toast::Toast,
+        Monitor, Returning, SessionAt, Short, System, TakeControlScreen, toast::Toast,
     },
+    linking::{Came, Linkings},
     links::Watch,
-    opening, reference,
+    opening,
+    pulling::{self, Fetched},
+    reference,
     saving::Saves,
-    toasts::Numbered,
+    toasts::{Numbered, is_announcement},
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
 };
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
-    showing::{How, Kind, Presence},
+    linking::{Asked, Done},
+    showing::{How, Kind, Presence, Viewing},
     snapshot::Snapshot,
 };
 use climon2_core::protocol::TerminalSize;
+use climon2_monitor::command::Context;
 use climon2_platform::clock;
 use std::time::{Duration, Instant};
 
@@ -41,10 +46,18 @@ pub(super) struct Stepped {
     /// What the relays were at the step before, by which link toasts are
     /// raised.
     pub(super) watch: Watch,
+    /// What the web views asked of the relays (`linking`).
+    pub(super) linking: Linkings,
     /// The control periods that the web monitor before this one
     /// remembered, each with its session's reference, until that session
     /// is listed (`restarting`).
     pub(super) recalled: Vec<(String, u64)>,
+    /// The session whose clipboard copy the monitor fetches for a web view
+    /// (`pulling`), until that has ended.
+    pub(super) pulling: Option<SessionAt>,
+    /// The copy that the monitor handed over, until the web views take it
+    /// in the same turn.
+    copied: Option<Box<[u8]>>,
 }
 
 impl Stepped {
@@ -56,7 +69,10 @@ impl Stepped {
             now: clock::epoch(),
             toast: Numbered::default(),
             watch: Watch::default(),
+            linking: Linkings::default(),
             recalled: Vec::new(),
+            pulling: None,
+            copied: None,
         }
     }
 
@@ -65,15 +81,22 @@ impl Stepped {
         self.now = clock::epoch() + now;
     }
 
-    /// Keeps what `events` say of a session's bytes, and what they answer
-    /// to a save of annotations. The other events are about what no web
-    /// view has yet: a toast, a bell, a copy.
+    /// Keeps what `events` say of a session's bytes, what they answer to a
+    /// save of annotations, the clipboard copy that a web view asked for
+    /// (`pulling`), and what they say of a pairing or of a change to a
+    /// relay (`linking`). The other events are about what no web view has
+    /// yet: a toast, a bell.
     pub(super) fn hears(&mut self, events: Vec<Event>) {
-        for event in events {
-            match event {
-                Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
-                other => self.heard.extend(of_bytes(other)),
-            }
+        events.into_iter().for_each(|event| self.hears_one(event));
+    }
+
+    /// Keeps what `event` says, each kind where it is read from.
+    fn hears_one(&mut self, event: Event) {
+        match event {
+            Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+            Event::Clipboard(copy) => self.copied = Some(copy),
+            Event::Link(news) => self.linking.heard(news),
+            other => self.heard.extend(of_bytes(other)),
         }
     }
 
@@ -91,6 +114,28 @@ impl Stepped {
         views: &Viewers<HolderId>,
     ) -> Vec<Event> {
         self.monitor.act_for(holder, action, self.now, views)
+    }
+}
+
+impl Stepped {
+    /// What the monitor's fetch of a copy came to, if it ended: its copy,
+    /// why it handed none over, or that its session is listed no longer,
+    /// of which the monitor says nothing more.
+    fn fetched(&mut self) -> Option<Fetched> {
+        if let Some(copy) = self.copied.take() {
+            return Some(Ok(copy));
+        }
+        if let Some((why, said)) = self.monitor.uncopied() {
+            let code = pulling::code(why);
+            return Some(Err(Refusal {
+                code,
+                text: Some(said),
+            }));
+        }
+        let rows = self.monitor.rows();
+        let listed = |id: &SessionAt| rows.iter().any(|row| row.id == *id);
+        let gone = self.pulling.as_ref().is_some_and(|id| !listed(id));
+        gone.then(|| Err(refusal(Code::Gone)))
     }
 }
 
@@ -179,6 +224,10 @@ impl Sessions for Stepped {
         Ok(())
     }
 
+    fn jump(&mut self, holder: HolderId, views: &Viewers<HolderId>) -> Result<String, Refusal> {
+        self.jumps(holder, views)
+    }
+
     /// Nothing is known of a session before the monitor's first look for
     /// sessions is over. One that is not listed then, or has ended, is no
     /// session to go to. Any other is the web view's from now on, and is
@@ -264,6 +313,19 @@ impl Sessions for Stepped {
         self.saves.take()
     }
 
+    fn link(
+        &mut self,
+        asker: (Viewing, HolderId),
+        asked: Asked,
+        views: &Viewers<HolderId>,
+    ) -> Option<Answer> {
+        self.links_as(asker, asked, views)
+    }
+
+    fn linked(&mut self) -> (Vec<Came>, Vec<Done>) {
+        Stepped::linked(self)
+    }
+
     /// One step, and the frame after it. A save of a session that is
     /// listed no longer is over. A session that is listed by now is
     /// recalled as the web monitor before this one remembered it
@@ -271,6 +333,7 @@ impl Sessions for Stepped {
     fn step(&mut self, views: &Viewers<HolderId>) {
         let events = self.monitor.step(&System, views);
         self.hears(events);
+        self.paired();
         self.recalls();
         self.links(views);
         let monitor = &self.monitor;
@@ -298,6 +361,10 @@ impl Sessions for Stepped {
         };
         let authority = self.monitor.authority_for(holder);
         Shape::of(&session).stands(reference(session.id), authority)
+    }
+
+    fn availability(&self, holder: HolderId) -> String {
+        keys::availability(self.monitor.availability_for(holder, &Context::default()))
     }
 
     fn now(&self) -> Duration {
@@ -330,6 +397,24 @@ impl Sessions for Stepped {
         self.announces(holders, text, views);
     }
 
+    /// The library's copy command, which is for the session that the web
+    /// view of `holder` answers with ([`Consumer::highlighted`]).
+    fn pull(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> Answer {
+        let id = self.listed(session).ok_or(refusal(Code::Gone))?;
+        self.pulling = Some(id);
+        let events = self.acts(holder, Action::Choose(Choice::Copy), views);
+        self.hears(events);
+        Ok(())
+    }
+
+    fn pulled(&mut self) -> Option<Fetched> {
+        let fetched = self.fetched();
+        if fetched.is_some() {
+            self.pulling = None;
+        }
+        fetched
+    }
+
     fn snapshot(&self, holder: HolderId, limit: usize) -> Result<Snapshot, Refusal> {
         self.copy_of(holder, limit)
     }
@@ -349,7 +434,7 @@ pub(super) enum Shape {
     Screen(Option<Control>),
     /// Somebody else controls it, or another web view shows it: no
     /// content of it, and whether it was taken from this one.
-    Placeholder(Placeholder),
+    Placeholder(TakeControlScreen),
     /// What was kept of a session that is not connected or that ended,
     /// under this banner.
     History(String),
@@ -371,10 +456,10 @@ const CONTROLS: [(Control, &str); 5] = [
 /// terminal interface's placeholder (owner's decision on #1455, item 6):
 /// that it is viewed elsewhere once another client or web view took it
 /// from this one, and otherwise only that it is not controlled here.
-fn placeholder(says: Placeholder) -> &'static str {
+fn placeholder(says: TakeControlScreen) -> &'static str {
     match says {
-        Placeholder::TakenOver => "This session is being viewed elsewhere.",
-        Placeholder::NotControlled => "This session is not controlled here.",
+        TakeControlScreen::TakenOver => "This session is being viewed elsewhere.",
+        TakeControlScreen::NotControlled => "This session is not controlled here.",
     }
 }
 
@@ -398,7 +483,7 @@ impl Shape {
             return Self::History(banner);
         }
         match session.canvas {
-            Canvas::Placeholder(says) => Self::Placeholder(says),
+            Canvas::TakeControlScreen(says) => Self::Placeholder(says),
             Canvas::NoContent(status, recovery) => {
                 Self::Nothing(history::stands(session.state, status, recovery))
             }
@@ -455,8 +540,10 @@ impl Consumer for Viewer<HolderId> {
         presence(Viewer::presence(self))
     }
 
-    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
-        None
+    /// The library asks this for its copy command alone: the session that
+    /// the web view's `clipboard_pull` names (`pulling`).
+    fn highlighted(&self, rows: &[View]) -> Option<Option<SessionAt>> {
+        pulling::highlighted(self.pulling.as_deref(), rows)
     }
 
     fn focused(&self) -> bool {
@@ -467,8 +554,8 @@ impl Consumer for Viewer<HolderId> {
         Viewer::size(self).map(|(cols, rows)| TerminalSize { cols, rows })
     }
 
-    fn fits(&self, _: &Toast) -> bool {
-        self.has_room()
+    fn fits(&self, toast: &Toast) -> bool {
+        self.has_room(is_announcement(toast))
     }
 
     fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
@@ -528,7 +615,7 @@ pub(super) mod tests {
     /// A monitor that lists its one session, its web views, and where they
     /// ask.
     pub(in crate::library) struct Stood {
-        _folder: tempfile::TempDir,
+        _folder: climon2_test_home::TempHome,
         pub(in crate::library) stepped: Stepped,
         pub(in crate::library) views: Viewers<HolderId>,
         pub(in crate::library) exchange: Exchange,
@@ -616,6 +703,28 @@ pub(super) mod tests {
             stood.stepped.monitor.selected_for(holder).is_some(),
             "the second stays"
         );
+    }
+
+    /// WKEY-06: a web view that chose a session is told what can run for it,
+    /// and one beside it that chose none is told as before.
+    #[test]
+    fn wkey_06_a_web_view_is_told_what_can_run_for_the_session_it_chose() {
+        let mut stood = Stood::new();
+        let [first, other] = [(); 2].map(|()| stood.exchange.line(VIEWED));
+        stood.turn();
+        let none = keys::unselected();
+        assert_eq!(first.availability(), none);
+        assert_eq!(stood.chooses(&first, LOCAL), Ok(()));
+        let told: Value = serde_json::from_str(&first.availability()).unwrap();
+        let why = |id: &str| {
+            let mut commands = told["commands"].as_array().unwrap().iter();
+            let command = commands.find(|command| command["id"] == id);
+            command.map(|command| command["reason"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(why("session.delete"), None, "{told}");
+        let elsewhere = "Only on the take control screen".to_owned();
+        assert_eq!(why("session.take_control"), Some(elsewhere));
+        assert_eq!(other.availability(), none);
     }
 
     /// WLIM-02: what the web views may hold is reserved in the monitor's own
@@ -787,10 +896,10 @@ pub(super) mod tests {
         );
         let not = Some("not_controlling");
         assert_eq!(said(screen(Control::NotControlling)), ("live", not, None));
-        let taken = Shape::Placeholder(Placeholder::TakenOver);
+        let taken = Shape::Placeholder(TakeControlScreen::TakenOver);
         let elsewhere = Some("This session is being viewed elsewhere.".to_owned());
         assert_eq!(said(taken), ("placeholder", not, elsewhere));
-        let unheld = Shape::Placeholder(Placeholder::NotControlled);
+        let unheld = Shape::Placeholder(TakeControlScreen::NotControlled);
         let not_here = Some("This session is not controlled here.".to_owned());
         assert_eq!(said(unheld), ("placeholder", not, not_here));
         let history = Some("history");
@@ -816,8 +925,8 @@ pub(super) mod tests {
             screen(Control::Acquiring),
             screen(Control::NotControlling),
             screen(Control::Ended),
-            Shape::Placeholder(Placeholder::TakenOver),
-            Shape::Placeholder(Placeholder::NotControlled),
+            Shape::Placeholder(TakeControlScreen::TakenOver),
+            Shape::Placeholder(TakeControlScreen::NotControlled),
             Shape::History(String::new()),
             Shape::Nothing(String::new()),
         ] {
@@ -868,8 +977,11 @@ pub(super) mod tests {
         let of = |control, canvas| shape(control, SessionState::Starting, canvas);
         let banner = "Succeeded \u{b7} read-only history".to_owned();
         assert_eq!(of("Ended", Canvas::Nothing), Shape::History(banner));
-        for says in [Placeholder::TakenOver, Placeholder::NotControlled] {
-            let placeholder = Canvas::Placeholder(says);
+        for says in [
+            TakeControlScreen::TakenOver,
+            TakeControlScreen::NotControlled,
+        ] {
+            let placeholder = Canvas::TakeControlScreen(says);
             assert_eq!(of("Not controlling", placeholder), Shape::Placeholder(says));
         }
         let acquiring = Shape::Screen(Some(Control::Acquiring));

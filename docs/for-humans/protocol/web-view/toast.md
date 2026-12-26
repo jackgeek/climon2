@@ -30,7 +30,7 @@ that `hello` lists as told once. It is one text message that holds a
 | `kind` | text | One of the kinds below. |
 | `state` | text or null | For the kind `link`, the state of the link as a word of `state` in [`sessions`](sessions.md), such as `link_lost` or `pair_again`. Null for every other kind. |
 | `session` | text or null | The session reference of the session it is about. Null for the kind `link`. |
-| `machine` | text or null | The name of a relay, as this web monitor remembers it: the session's relay for a toast that says what became of a session, and the relay itself for the kind `link`. Null for a session of the serving machine. |
+| `machine` | text or null | The name of a relay, as this web monitor remembers it: the session's relay for a toast that says what became of a session or that it made a copy, and the relay itself for the kind `link`. Null for a session of the serving machine. |
 | `text` | text | What it says. |
 | `detail` | text or null | A second line. |
 | `remaining_ms` | whole number from 0 | How much of its time was left when the message was made: 3,000 while no web view has shown it in full. |
@@ -43,7 +43,7 @@ that `hello` lists as told once. It is one text message that holds a
 | `copy` | A program in a session copied to the clipboard. |
 | `overflow` | `More events occurred. Check sessions list`: it stands for those that found the queue full. |
 | `notice` | Something about what the user of this web view did, such as a preference that could not be saved. |
-| `hint` | The first-run hint. It is not sent yet. |
+| `hint` | A hint about climon2 itself. It is not sent: the page makes the first-run hint by itself, and saves [`first_run_hint_shown`](preferences.md) once it was drawn. |
 | `announcement` | Who can get in changed: see [Announcements](#announcements). |
 
 ## The web view answers
@@ -55,8 +55,10 @@ it, and [`toast_dismissed`](toast-dismissed.md) when its user dismissed it.
 A toast waits three seconds in all, on the web monitor's clock, for a web
 view that was sent it and gives none of these answers. The time in which
 that web view is not `visible`, or has said `toast_blocked` and not reported
-itself since, does not count. Nothing else gives any of that time back: no
-[`report`](report.md), no other request, and no later toast. Then:
+itself since, does not count. An `announcement` waits its three seconds also
+for a web view that said `toast_blocked` of another toast. Nothing else gives
+any of that time back: no [`report`](report.md), no other request, and no
+later toast. Then:
 
 - The toast is over for that web view, as if it had answered
   `toast_dismissed`. It is not sent that toast again.

@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 pub(crate) enum Standing {
     /// It needs attention.
     NeedsAttention,
+    /// It needed attention, and its user has seen that, in any monitor.
+    Acknowledged,
     /// It has not ended and needs no attention: nobody has to deal with it
     /// any more, if somebody had to.
     Unremarkable,
@@ -77,7 +79,12 @@ impl Watch {
 fn news(earlier: Option<Standing>, now: Standing) -> Option<Kind> {
     let running = matches!(
         earlier,
-        Some(Standing::NeedsAttention | Standing::Unremarkable | Standing::Unreached)
+        Some(
+            Standing::NeedsAttention
+                | Standing::Acknowledged
+                | Standing::Unremarkable
+                | Standing::Unreached
+        )
     );
     match now {
         Standing::NeedsAttention if earlier != Some(now) => Some(Kind::Attention),
@@ -90,7 +97,7 @@ fn news(earlier: Option<Standing>, now: Standing) -> Option<Kind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Standing::{Failed, NeedsAttention, Succeeded, Unreached, Unremarkable};
+    use Standing::{Acknowledged, Failed, NeedsAttention, Succeeded, Unreached, Unremarkable};
 
     fn sighting(session: &str, standing: Standing) -> Sighting {
         Sighting {
@@ -145,6 +152,20 @@ mod tests {
             saw(&mut watch, &[("a", NeedsAttention), ("b", NeedsAttention)]),
             [told("a", Kind::Attention), told("b", Kind::Attention)]
         );
+    }
+
+    /// N11: attention that its user has seen is no news. A session that needs
+    /// attention once more after that is, and so is its outcome.
+    #[test]
+    fn wpush_05_attention_that_was_seen_is_no_news() {
+        let mut watch = Watch::default();
+        assert_eq!(saw(&mut watch, &[("a", Acknowledged)]), []);
+        assert_eq!(
+            saw(&mut watch, &[("a", NeedsAttention)]),
+            [told("a", Kind::Attention)]
+        );
+        assert_eq!(saw(&mut watch, &[("a", Acknowledged)]), []);
+        assert_eq!(saw(&mut watch, &[("a", Failed)]), [told("a", Kind::Failed)]);
     }
 
     /// N11: a final outcome is told once, of a session that was seen

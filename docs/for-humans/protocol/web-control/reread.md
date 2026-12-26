@@ -47,7 +47,12 @@ then on. Then it sends this, and ends the connection:
   started it, a command included: its code is good no more.
 - The web monitor also reads the file of notification subscriptions again,
   and lets go of the key that sends notifications. It sends nothing more to
-  a subscription that is gone, and uses a key that was removed no more.
+  a subscription that is gone, and uses a key that was removed no more. It
+  deletes the subscription of each browser that the file of paired browsers
+  holds no longer.
+- `c2 web edit --notifications off` deletes a browser's subscription from
+  that file before it sends this, so the web monitor has let go of it when
+  it answers.
 - A pairing is a key at an address. A web view stays when that pairing is
   still in the file, whatever else changed.
 - While the file cannot be read, nobody is paired: every web view is closed,

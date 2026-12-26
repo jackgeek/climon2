@@ -1,5 +1,5 @@
 //! What a web view asks and is told of the session it shows (web view
-//! protocol, `session_select`, `session_take_control`, `session_acknowledge`,
+//! protocol, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`,
 //! `report`, `ack`, `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
 //! and what that thread answers is said here ([`crate::showing`]).
 //!
@@ -112,6 +112,7 @@ impl Open {
     /// `ack`. Gives whether it was taken, as an error, and otherwise the
     /// message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
+        let message = self.jumps(message)?;
         match self.asked_of_a_session(message)? {
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
@@ -120,6 +121,17 @@ impl Open {
             Message::Ack { restoration, bytes } => Err(self.shows.acked(restoration, bytes)),
             other => Ok(other),
         }
+    }
+
+    /// Takes `message` when it is an `attention_jump`, whose `result` comes
+    /// once the library's thread has answered. That thread says which
+    /// session it went to. Gives whether it was taken, as an error, and
+    /// otherwise the message back.
+    fn jumps(&mut self, message: Message) -> Result<Message, bool> {
+        if let Message::AttentionJump { id } = message {
+            return Err(self.asks(id, Ask::Request(Request::Jump)));
+        }
+        Ok(message)
     }
 
     /// Takes `message` when it is a `session_select`, a
@@ -160,7 +172,7 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, `session_take_control`, `paste`,
+    /// `session_select`, `attention_jump`, `session_take_control`, `paste`,
     /// `annotations_set`, `session_delete` or `snapshot_take`, when it waits for one and the answer is there,
     /// is its `result` from now on, but for a snapshot that is there, which goes first. A session that its user has so is the
     /// one that its `browser` showed last, before the web view is told.
@@ -168,7 +180,9 @@ impl Open {
         if self.requests.is_awaiting()
             && let Some(answer) = self.shows.line.answer()
         {
+            let jumped = self.shows.line.jumped();
             let chosen = self.shows.chosen.take().filter(|_| answer.is_ok());
+            let chosen = chosen.or(jumped);
             news.revoking.remembers(&browser.paired, chosen);
             if !self.sends_copy(&answer) {
                 self.requests.settles(&answer);

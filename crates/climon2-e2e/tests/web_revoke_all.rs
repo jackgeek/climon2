@@ -347,6 +347,7 @@ fn wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it() {
     let turn_on = json!({
         "type": "notifications_on", "id": 2, "endpoint": at_phone.endpoint(),
         "key": at_phone.p256dh(), "secret": at_phone.auth(),
+        "renewal": false,
     });
     assert_eq!(answered(&mut view, &turn_on), done(2));
     assert_eq!(service.awaited(1).len(), 1, "the test notification");

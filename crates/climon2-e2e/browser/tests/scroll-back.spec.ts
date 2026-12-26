@@ -212,6 +212,13 @@ test("WTERM-07: the alternate screen uncovers no history, and the normal one is 
   // It asked for the cursor keys: one of the wheel, and one for each row of the finger.
   await scrolls();
   await program.gets("\x1b[A\x1b[A\x1b[A");
+  // With the mouse it gets the wheel, once for three rows, where the finger is.
+  await writes(clocks, frames, program, "\x1b[?1000h\x1b[?1006h\x1b[Hfull  screen\x1b[Hfull-screen ", "full-screen ");
+  await fingers.touch(1);
+  await fingers.draw(0, 6);
+  await fingers.draw(6, 3);
+  await fingers.lift();
+  await expect.poll(() => program.got()).toMatch(/^(\x1b\[A){3}(\x1b\[<64;\d+;\d+M){2}\x1b\[<65;\d+;\d+M$/);
 });
 
 test("WTERM-07: after an alternate screen in which nobody typed, the same rows are there", async ({ page, web, clocks, used }) => {

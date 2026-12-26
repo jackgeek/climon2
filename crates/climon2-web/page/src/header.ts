@@ -1,7 +1,8 @@
 // What the header and the status strip say of the selected session
 // (resolution #1139, item 20; #1137, "What replaces the status drawer and bar").
 import type { Kind } from "./fit";
-import type { Preferences, Relay, Row, Selection } from "./messages";
+import type { Preferences, Row, Selection } from "./messages";
+import type { Relay } from "./relays";
 import { trouble } from "./relays";
 import { full } from "./rows";
 import { incompletely } from "./vacant";
@@ -22,15 +23,21 @@ export type Facts = {
   /** The row of the selected session, if one is selected and listed. */
   row: Row | undefined;
   selection: Selection | undefined;
+  /** Whether Snapshot mode is on. */
+  snapshot: boolean;
   /** Whether the user is scrolled back in the session's history. */
   back: boolean;
   mode: Preferences["key_mode"];
+  /** Whether a prefix waits for the key after it. */
+  waits: boolean;
   /** Why the monitor's latest look for sessions was incomplete, if it was. */
   incomplete: string | null;
   /** The relays that the monitor remembers. */
   relays: Relay[];
   /** Whether changes to the relays are not followed. */
   unfollowed: boolean;
+  /** The key of the palette, where it is to be named. */
+  hint: string;
 };
 
 /** The text of each status item, empty for one with nothing to say. */
@@ -38,9 +45,13 @@ export type Texts = Record<Kind, string>;
 
 /**
  * The words of the control state of `selection`, none where it has none. A
- * live session's are `History` while the user is `back` in it.
+ * live session's are `History` while the user is `back` in it, and in
+ * Snapshot mode they say that.
  */
-function controlled(selection: Selection | undefined, back: boolean): string {
+function controlled({ selection, back, snapshot }: Pick<Facts, "selection" | "back" | "snapshot">): string {
+  if (snapshot) {
+    return "Snapshot";
+  }
   if (back && selection?.view === "live") {
     return "History";
   }
@@ -80,22 +91,28 @@ function lacking({ selection, incomplete }: Facts): string | null {
   return selection?.view === "none" ? null : incompletely(incomplete);
 }
 
+/** The cue that a prefix waits, in either row: it is no item of a list, and gives way to nothing. */
+export function cue({ mode, waits }: Pick<Facts, "mode" | "waits">): string {
+  return waits ? `${MODES[mode]} · prefix…` : "";
+}
+
 /**
  * What the header says now. Its links slot is drawn apart from its items
- * (relays.ts), and the hint of the palette comes with the palette (#1396).
+ * (relays.ts).
  */
 export function header(facts: Facts): Texts {
-  const { row, selection, back, mode } = facts;
+  const { row, mode, waits } = facts;
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
   return {
     label,
     status,
-    control: controlled(selection, back),
-    key_mode: MODES[mode],
+    control: controlled(facts),
+    // The cue stands in its place meanwhile.
+    key_mode: waits ? "" : MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.
     error: wrong(facts) ?? lacking(facts) ?? "",
     links: "",
-    palette_hint: "",
+    palette_hint: facts.hint,
   };
 }
 

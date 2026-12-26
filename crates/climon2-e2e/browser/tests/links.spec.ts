@@ -12,7 +12,7 @@
 // the Web layer (`tests/web_links.rs`). What is a chip is read from the
 // browser: where the text is, and how it is drawn.
 import type { Locator, Page } from "@playwright/test";
-import { PREFERENCES, fed, row, sessions, tell } from "../fed";
+import { PREFERENCES, fed, relay, row, sessions, tell } from "../fed";
 import { given } from "../given";
 import { expect, test } from "../harness";
 import { CONFIRMATION } from "../panels";
@@ -28,13 +28,13 @@ const DOWN = "rgb(224, 108, 117)";
 const LINK_LOST = "rgb(213, 139, 145)";
 
 function relays(down: string[] = [], notice = false): object {
+  // A relay may be called as this machine is.
   const rows = [
-    { relay: YAK, name: "yak" },
-    { relay: LAPTOP, name: "laptop" },
-    // A relay may be called as this machine is.
-    { relay: LOCAL, name: "local" },
+    [YAK, "yak"],
+    [LAPTOP, "laptop"],
+    [LOCAL, "local"],
   ];
-  return { type: "relays", rows: rows.map((one) => ({ ...one, down: down.includes(one.name) })), notice };
+  return { type: "relays", rows: rows.map(([key, name]) => relay(key, name, { down: down.includes(name) })), notice };
 }
 
 /** A session of this machine whose name and title are written to look like a machine's, and one of each relay. */
@@ -56,11 +56,13 @@ function selection(session: string | null, rest: object = {}): object {
   return { type: "selection", session, ...live, ...rest };
 }
 
-/** How `one` is drawn: its ground and the colour and the outline of its edge. */
-function drawn(one: Locator): Promise<{ ground: string; colour: string; outline: string }> {
+/** How `one` is drawn: its ground and its colour, and whether it is struck through as a mark is. */
+function drawn(one: Locator): Promise<{ ground: string; colour: string; struck: boolean }> {
   return one.evaluate((one) => {
-    const { backgroundColor, color, borderTopStyle } = getComputedStyle(one);
-    return { ground: backgroundColor, colour: color, outline: borderTopStyle };
+    const { backgroundColor, color } = getComputedStyle(one);
+    const stroke = getComputedStyle(one, "::after");
+    const seen = stroke.content !== "none" && stroke.backgroundColor === color && Number.parseFloat(stroke.height) >= 2;
+    return { ground: backgroundColor, colour: color, struck: seen };
   });
 }
 
@@ -216,7 +218,7 @@ test("WLINK-01: a relay's session has its machine as a chip apart from its text,
 test("WLINK-01: a long machine name is cut by the layout and the session's own text stays in sight", async ({ page, web }, info) => {
   const long = "a-machine-with-a-very-long-name-that-goes-on-and-on-past-every-edge";
   const rows = [row(`${YAK}/2`, { name: "web", title: "npm run dev", machine: long })];
-  const told = { type: "relays", rows: [{ relay: YAK, name: long, down: false }], notice: false };
+  const told = { type: "relays", rows: [relay(YAK, long)], notice: false };
   for (const [layout, size, label] of [
     ["wide", WIDE, "#label"],
     ["phone", PHONE, "#strip-label"],
@@ -252,7 +254,7 @@ for (const [layout, size] of [
     const count = page.locator("#strip-links");
     if (wide) {
       expect((await marks(page)).map(({ down }) => down)).toEqual([false, false, false, false]);
-      expect((await drawn(mark)).outline).toBe("solid");
+      expect((await drawn(mark)).struck).toBe(false);
     } else {
       await expect(count).toBeHidden();
     }
@@ -267,15 +269,15 @@ for (const [layout, size] of [
       { type: "toast", toast: { id: 1, kind: "link", state: "link_lost", session: null, machine: "laptop", text: "Link lost", detail: null, remaining_ms: 3000 } },
     ]);
     if (wide) {
-      // Red, and with another outline than a mark whose link is up; it is still the filled one.
+      // Red, and struck through, which no mark is whose link is up; it is still the filled one.
       expect(await marks(page)).toEqual([
         { source: false, down: false },
         { source: false, down: false },
         { source: true, down: true },
         { source: false, down: false },
       ]);
-      expect(await drawn(mark)).toMatchObject({ colour: DOWN, outline: "dashed" });
-      expect((await drawn(page.locator("#links .mark").nth(1))).outline).toBe("solid");
+      expect(await drawn(mark)).toMatchObject({ colour: DOWN, struck: true });
+      expect((await drawn(page.locator("#links .mark").nth(1))).struck).toBe(false);
       const says = "Selected session comes from the relay laptop. Link down: laptop.";
       await expect(page.getByRole("img", { name: says })).toBeVisible();
       // Its row shows the link's state.
@@ -316,7 +318,7 @@ for (const [layout, size] of [
     await expect(page.locator(status)).toHaveText("Idle");
     if (wide) {
       expect((await marks(page)).map(({ down }) => down)).toEqual([false, false, false, false]);
-      expect((await drawn(mark)).outline).toBe("solid");
+      expect((await drawn(mark)).struck).toBe(false);
       await expect(page.locator("#links-notice")).toBeHidden();
       await expect(page.locator(control)).toHaveText("Controlling");
     } else {

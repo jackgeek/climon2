@@ -30,12 +30,12 @@ const STATE: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferen
 
 /// The next six messages, which are the state messages once each: the
 /// first five of them. The sixth says that the web view's paired browser
-/// has no pairing under way.
+/// has no pairing under way; a toast may come before it.
 fn state(view: &mut Socket) -> [Value; 5] {
     let state = STATE.map(|_| next(view));
     assert_eq!(state.each_ref().map(|message| &message["type"]), STATE);
     let none = json!({ "type": "pairing", "pairing": null });
-    assert_eq!(next(view), none);
+    assert_eq!(beside_toasts(view), none);
     state
 }
 

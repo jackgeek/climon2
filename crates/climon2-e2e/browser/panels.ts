@@ -23,15 +23,25 @@ export type Panel = {
 /** The panels there are. A ticket that adds a panel or fills one changes this list. */
 export const PANELS: readonly Panel[] = [
   { name: "Sessions", dialog: "#list", tab: "tab-sessions", shows: "#search" },
-  // The palette is #1396's, and the key bindings screen #1395's.
-  { name: "Commands", dialog: "#list", tab: "tab-commands", shows: "text=Commands cannot be run from this page yet." },
-  { name: "Keys", dialog: "#list", tab: "tab-keys", shows: "text=The key bindings are not shown on this page yet." },
+  { name: "Commands", dialog: "#list", tab: "tab-commands", shows: "#palette-search", controls: ["palette-search"] },
+  {
+    name: "Keys",
+    dialog: "#list",
+    tab: "tab-keys",
+    shows: "#keys-search",
+    controls: ["keys-search", "keys-change", "keys-remove", "keys-reset", "keys-reset-all"],
+  },
   ...[
-    { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget"] },
+    { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget", "screen-reader"] },
     // In a browser that has notifications. One that has none is told so in their place (notifications.spec.ts).
     { name: "Notifications", tab: "tab-notifications", shows: "#notifications-on", controls: ["notifications-on", "notifications-hide"] },
-    // It is filled by the ticket named beside its part in the document.
-    { name: "Key row", tab: "tab-key-row", shows: "text=The key row cannot be changed on this page yet." },
+    {
+      name: "Key row",
+      tab: "tab-key-row",
+      shows: "#editor-spare",
+      // Each of the two groups of keys is one stop, and a button that can do nothing now is one too.
+      controls: ["editor-row", "editor-left", "editor-right", "editor-turn", "editor-reset", "editor-spare"],
+    },
     { name: "Paired browsers", tab: "tab-paired-browsers", shows: "#pair-browser", controls: ["pair-browser"] },
     // A new passkey's button is off until it has a name.
     { name: "Passkeys", tab: "tab-passkeys", shows: "#passkeys-summary", controls: ["passkey-name"], passkeys: true },

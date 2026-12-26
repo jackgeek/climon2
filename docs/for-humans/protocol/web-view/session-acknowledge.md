@@ -49,7 +49,8 @@ When the attention is acknowledged, the session's row in
 - On the take control screen and on history it changes nothing, and its
   `result` has no error.
 - It is needed only for a return.
-  [`session_select`](session-select.md) and
+  [`session_select`](session-select.md),
+  [`attention_jump`](attention-jump.md) and
   [`session_take_control`](session-take-control.md) acknowledge by
   themselves.
 - Nothing else acknowledges: not a new `report`, a connection, or attention

@@ -9,7 +9,7 @@ import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { PANELS } from "../panels";
-import { KEYBOARD, PHONE, Touch, middle, onScreenKeyboard, takesText } from "../phone";
+import { KEYBOARD, PHONE, Touch, device, inRow, middle, onScreenKeyboard, takesText } from "../phone";
 import { Program } from "../program";
 import { REST, noticed, resizeWindow } from "../room";
 import { shown } from "../shown";
@@ -104,16 +104,21 @@ test("WUI-01: the other tabs stay open across the threshold too, and the session
   await resizeWindow(page, WIDE_FROM - 1, 600);
   await page.keyboard.press("Control+s");
   await page.keyboard.type("al");
-  await page.getByRole("tab", { name: "Commands" }).click();
-  await resizeWindow(page, WIDE_FROM, 600);
-  const panel = page.getByRole("dialog", { name: "Commands" });
-  await expect(panel.locator(PANELS[1].shows)).toBeVisible();
-  await expect(page.locator("#annotations")).toBeHidden();
-  // The tab that had the keyboard is gone, and a key still closes the panel.
-  await expect(page.locator("#close-list")).toBeFocused();
-  await resizeWindow(page, WIDE_FROM - 1, 600);
-  await expect(panel.locator(PANELS[1].shows)).toBeVisible();
-  await expect(page.locator("#close-list")).toBeFocused();
+  // The tab that had the keyboard is gone in the wide layout. The panel's search has it then, and keeps it.
+  for (const [{ name, shows }, focused] of [
+    [PANELS[1], "#palette-search"],
+    [PANELS[2], "#keys-search"],
+  ] as const) {
+    await page.getByRole("tab", { name }).click();
+    await resizeWindow(page, WIDE_FROM, 600);
+    const panel = page.getByRole("dialog", { name });
+    await expect(panel.locator(shows)).toBeVisible();
+    await expect(page.locator("#annotations")).toBeHidden();
+    await expect(page.locator(focused)).toBeFocused();
+    await resizeWindow(page, WIDE_FROM - 1, 600);
+    await expect(panel.locator(shows)).toBeVisible();
+    await expect(page.locator(focused)).toBeFocused();
+  }
   await page.getByRole("tab", { name: "Sessions" }).click();
   await expect(page.locator("#search")).toHaveValue("al");
   await expect(page.locator(HIGHLIGHTED)).toHaveAttribute("title", /^alpha\n/);
@@ -235,7 +240,7 @@ for (const up of [false, true]) {
     for (const { name: tab, title, dialog, tab: id, shows: content } of PANELS) {
       await begins();
       const before = await rested(page, clocks, frames);
-      await touch.taps(await middle(page, title ? "#key-settings" : "#key-sessions"));
+      await touch.taps(await inRow(page.locator(title ? "#key-settings" : "#key-sessions")));
       const sheet = page.locator(dialog);
       await expect(sheet).toBeVisible();
       // What had the keyboard focus takes no text, so the browser puts the keyboard away.
@@ -268,7 +273,7 @@ for (const up of [false, true]) {
     await page.keyboard.type("typed");
     await program.gets("typed");
     // The button on the strip brings the keyboard back too.
-    await touch.taps(await middle(page, "#key-sessions"));
+    await touch.taps(await inRow(page.locator("#key-sessions")));
     await touch.taps(OUTSIDE);
     await expect(page.locator(SHEET)).toBeHidden();
     await touch.taps(await middle(page, "#strip-keyboard"));
@@ -435,11 +440,7 @@ test("WUI-04: what a finger presses is large enough, and a session's texts are t
   await pressed("#list :is(button, input):visible");
   await expect(page.locator("#list-rows .name").first()).toHaveText(named.name);
   await expect(page.locator("#view img")).toHaveCount(0);
-  // What `⋯` opens is #1406's: until then it cannot be pressed.
   await expect(page.locator("#list-rows .more")).toHaveText(["⋯", "⋯"]);
-  for (const more of await page.locator("#list-rows .more").all()) {
-    await expect(more).toBeDisabled();
-  }
   // Every row is as high as the next, and a field's text is large enough that no phone zooms in on it.
   const heights = await page.locator("#list-rows li").evaluateAll((rows) => rows.map((one) => one.clientHeight));
   expect(heights).toEqual([60, 60]);
@@ -470,7 +471,7 @@ test("#2211: what is wrong with a session is said on its row of the sheet, and n
     expect(await one.evaluate(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth)).toBe(true);
   }
   await expect(option("alpha").locator(".error")).toHaveText(refused);
-  await expect(page.getByRole("option", { name: `alpha • vim Idle ${refused}`, exact: true })).toHaveCount(1);
+  await expect(page.getByRole("gridcell", { name: `alpha • vim Idle ${refused}`, exact: true })).toHaveCount(1);
   await expect(option("gamma").locator(".title")).toHaveText("top");
   const heights = await page.locator("#list-rows li").evaluateAll((all) => all.map((one) => one.clientHeight));
   expect(heights).toEqual([60, 60, 60]);
@@ -478,4 +479,82 @@ test("#2211: what is wrong with a session is said on its row of the sheet, and n
   await tell(page, [{ ...sessions([row("alpha", { name: "alpha", title: "vim", order: 0 })]), complete: false }, selection("beta")]);
   await expect(wrong).toHaveCount(0);
   await expect(option("alpha").locator(".title")).toHaveText("vim");
+});
+
+test("#2360: the key row is under the session and the strip at the bottom, and Tab goes through them so @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  const place = async (part: string) => (await page.locator(part).boundingBox()) as { x: number; y: number; width: number; height: number };
+  await expect(page.locator("#strip")).toBeVisible();
+  const [terminal, row, strip] = [await place("#terminal"), await place("#key-row"), await place("#strip")];
+  expect(row).toMatchObject({ x: 0, y: terminal.y + terminal.height, width: PHONE.width });
+  expect(strip).toMatchObject({ x: 0, y: row.y + row.height, width: PHONE.width });
+  expect(strip.y + strip.height).toBe(PHONE.height);
+  await page.locator("#key-settings").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#strip-keyboard")).toBeFocused();
+});
+
+test("WACC-09: two fingers zoom a phone's page only while the preference is on", async ({ page, web }) => {
+  const zoom = (phone_zoom: boolean) => ({ ...PREFERENCES, phone_zoom });
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  const touch = await Touch.on(page);
+  await touch.primary(true);
+  const scale = () => page.evaluate(() => (window.visualViewport as VisualViewport).scale);
+
+  for (const part of ["#terminal", "#strip", "#key-row"]) {
+    await touch.spreads(await middle(page, part));
+    expect(await scale()).toBe(1);
+  }
+  await tell(page, [zoom(true)]);
+  await expect(page.locator("html")).not.toHaveClass(/no-zoom/);
+  await touch.spreads(await middle(page, "#terminal"));
+  await expect.poll(scale).toBeGreaterThan(1);
+  // It takes the zoom back at once.
+  await tell(page, [zoom(false)]);
+  await expect.poll(scale).toBe(1);
+});
+
+test("WACC-09: a phone's page refuses the gesture that WebKit zooms by, and the end of the page leads nowhere @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  const refused = () =>
+    page.evaluate(() => !document.body.dispatchEvent(new Event("gesturestart", { bubbles: true, cancelable: true })));
+  const viewport = page.locator('meta[name="viewport"]');
+  await expect(viewport).toHaveAttribute("content", /maximum-scale=1/);
+  expect(await refused()).toBe(true);
+  const past = await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorX);
+  expect(past).toBe("none");
+  // On its side it is a phone still, in the wide layout.
+  await resizeWindow(page, PHONE.height, PHONE.width);
+  await expect(page.locator("#view")).not.toHaveClass(/phone/);
+  expect(await refused()).toBe(true);
+  await tell(page, [{ ...PREFERENCES, phone_zoom: true }]);
+  await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
+  expect(await refused()).toBe(false);
+});
+
+test("WUI-01: the header of a touch device has no button that its key row has, and is one line on a phone's side @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, PHONE.height, PHONE.width);
+  const all = ["web.compose", "web.copy", "web.font_smaller", "web.font_larger", "web.full_screen"];
+  const has = (...names: string[]) => ({ ...PREFERENCES, key_row: ["sessions.large", "Esc", ...names, "web.settings"] });
+  await fed(page, web, [has(...all), sessions(titled("alpha")), selection("alpha")]);
+  const tools = page.locator("#toolbar button:visible");
+  const titles = () => tools.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).title));
+  await expect(page.locator("#key-row")).toBeVisible();
+  expect(await titles()).toEqual(["Keyboard"]);
+  const line = await page.locator("#header").boundingBox();
+  expect(line?.height).toBeLessThan(60);
+  // One that the user took out of the row is in the header.
+  await tell(page, [has("web.copy")]);
+  await expect.poll(async () => (await titles()).filter((title) => title !== "Full screen")).toEqual(["Compose", "Smaller font", "Larger font", "Keyboard"]);
+  // It brings the on-screen keyboard up, for the session.
+  expect(await takesText(page)).toBe(false);
+  await page.locator("#touch-keyboard").click();
+  expect(await takesText(page)).toBe(true);
 });

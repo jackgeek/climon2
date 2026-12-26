@@ -74,12 +74,12 @@ impl Editor {
         if chosen == self.choice(values) {
             return None;
         }
-        if self.saving.iter().any(|(part, _)| *part == Part::Colour) {
+        if self.saving.iter().any(|saving| saving.part == Part::Colour) {
             self.waiting = Some(chosen);
             return None;
         }
         let change = coloured(chosen)?;
-        self.saving.push((Part::Colour, change.clone()));
+        self.awaits(Part::Colour, change.clone());
         Some(change)
     }
 
@@ -316,10 +316,10 @@ mod tests {
 
     /// ANN-03 and ANN-07 (pure supplement, #1203): a colour changed on
     /// another monitor moves the focused picker in place and says nothing;
-    /// Revert field then still saves the colour from when the picker got
-    /// the focus, which a click on the picker itself does not change.
+    /// Revert field then restores that colour (#1496), which a click on the
+    /// picker itself does not change.
     #[test]
-    fn ann_03_a_colour_changed_elsewhere_shows_in_place_and_revert_saves() {
+    fn ann_03_a_colour_changed_elsewhere_shows_in_place_and_is_reverted_to() {
         let stored = values("api", Some(Color::Red), "n");
         let mut editor = Editor::open(id(), Part::Name, &stored);
         key(&mut editor, Press::Tab, &stored);
@@ -333,8 +333,13 @@ mod tests {
         assert_eq!(editor.choice(&changed), Some(Color::Cyan));
         assert!(!editor.edited(&changed));
         editor.clicked(Part::Colour, &changed, true);
-        assert_eq!(editor.revert(&changed, true), paints(Some(Color::Red)));
-        assert_eq!(editor.choice(&changed), Some(Color::Red));
+        assert_eq!(editor.revert(&changed, true), Step::default());
+        let step = key(&mut editor, Press::Left, &changed);
+        assert_eq!(step, paints(Some(Color::Magenta)));
+        let magenta = values("api", Some(Color::Magenta), "n");
+        answered(&mut editor, Some(Color::Magenta), Ok(()), &magenta);
+        assert_eq!(editor.revert(&magenta, true), paints(Some(Color::Cyan)));
+        assert_eq!(editor.choice(&magenta), Some(Color::Cyan));
         // Left and focused again before its colours are answered, the
         // picker reverts to the latest it showed.
         key(&mut editor, Press::Right, &changed);
@@ -342,6 +347,6 @@ mod tests {
         key(&mut editor, Press::BackTab, &changed);
         key(&mut editor, Press::Right, &changed);
         editor.revert(&changed, true);
-        assert_eq!(editor.choice(&changed), Some(Color::Green));
+        assert_eq!(editor.choice(&changed), Some(Color::White));
     }
 }

@@ -64,6 +64,7 @@ pub use climon2_link::{Pin, PublicKey};
 /// Read-only views of a session's terminal model: all of `climon2-vt` a
 /// consumer sees (ADR 0011, rule 4).
 pub use climon2_vt::view;
+pub use clipboard::Uncopied;
 pub use consumer::{Consumer, Presence};
 pub use delete::fallback;
 pub use greeting::Greeting;
@@ -75,7 +76,7 @@ pub use monitor::{
 pub use registry::{Detail, LOCAL, News, Offer, Recovery, View, truncate};
 pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
-pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
+pub use session::{Canvas, GONE, Session, TakeControlScreen, diagnostic};
 pub use shutdown::{Shutdown, Verdict, now as shutdown_now};
 pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};

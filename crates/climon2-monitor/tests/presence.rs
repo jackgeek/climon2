@@ -18,9 +18,9 @@ use common::*;
 use std::cell::Cell;
 
 /// A consumer with room for 80 by 24, whose window has focus, that places
-/// every toast and lets none cover the canvas, presenting the selected
-/// session as the test sets it.
-struct Presenting(Cell<Presence>);
+/// every toast, presenting the selected session as the test sets it, its
+/// canvas covered by any toast while the test says so.
+struct Presenting(Cell<Presence>, Cell<bool>);
 
 impl Consumer for Presenting {
     fn presence(&self) -> Presence {
@@ -44,7 +44,7 @@ impl Consumer for Presenting {
     }
 
     fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-        false
+        self.1.get()
     }
 }
 
@@ -125,7 +125,7 @@ fn paste(bytes: &[u8]) -> Action {
 
 /// A monitor that remembers one relay playing `id(1)`'s client with
 /// application focus, and the consumer stepping it, viewing it.
-fn playing() -> (tempfile::TempDir, Monitor, Presenting, Served) {
+fn playing() -> (climon2_test_home::TempHome, Monitor, Presenting, Served) {
     let (directory, root) = home();
     let relay = TestRelay::answering(Streams::Focusing);
     let (stored, own) = record(&relay, "buildbox");
@@ -133,7 +133,7 @@ fn playing() -> (tempfile::TempDir, Monitor, Presenting, Served) {
     let served = relay.serve(own.public());
     let monitor = started_with(&root, CONFIG);
     served.say(session(1, "vim"));
-    let consumer = Presenting(Cell::new(Presence::Viewed));
+    let consumer = Presenting(Cell::new(Presence::Viewed), Cell::new(false));
     (directory, monitor, consumer, served)
 }
 
@@ -260,6 +260,31 @@ fn attention_raised_while_viewed_toasts_once_the_session_is_glanced() {
         monitor.toasts().shown().is_some()
     });
     assert_eq!(monitor.toasts().shown().unwrap().label, TITLE);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// TST-09 (Library, #2082): a session a tip covers is not viewed, so
+/// attention arriving under the tip is announced, as under any other toast,
+/// and its toast takes the tip off the screen.
+#[test]
+fn tst_09_attention_arriving_under_a_tip_is_announced() {
+    let (_directory, mut monitor, consumer, served) = playing();
+    until(&mut monitor, &consumer, |monitor| {
+        monitor.taking(&consumer).is_some()
+    });
+    until_heard(&mut monitor, &consumer, &served, |heard| {
+        flags(heard).0 == Some(1)
+    });
+    consumer.1.set(true);
+    monitor.tip("a tip".to_owned(), std::time::Duration::from_secs(8));
+    until_heard(&mut monitor, &consumer, &served, |heard| {
+        flags(heard).0 == Some(0)
+    });
+    let shown = |monitor: &Monitor| monitor.toasts().shown().map(|toast| toast.label.clone());
+    assert_eq!(shown(&monitor).as_deref(), Some("a tip"));
+    needs_attention(&mut monitor, &consumer, &served, 7);
+    settle(&mut monitor, &consumer);
+    assert_eq!(shown(&monitor).as_deref(), Some(TITLE));
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 

@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn wsel_08_the_banner_says_the_status_and_what_happens_next() {
         use super::super::library::{
-            Canvas, Control, Placeholder, Recovery, Session, SessionAt, SessionState,
+            Canvas, Control, Recovery, Session, SessionAt, SessionState, TakeControlScreen,
             annotations::Annotations,
         };
         let model = climon2_test_term::model::blank();
@@ -358,7 +358,7 @@ mod tests {
         for canvas in [Canvas::View(model.view()), Canvas::Nothing] {
             assert_eq!(banner(running, "Running", live, canvas), None);
         }
-        let elsewhere = Canvas::Placeholder(Placeholder::TakenOver);
+        let elsewhere = Canvas::TakeControlScreen(TakeControlScreen::TakenOver);
         assert_eq!(banner(running, "Running", not, elsewhere), None);
         let nothing = Canvas::NoContent("Disconnected", Some(&retrying));
         assert_eq!(banner(lost, "Disconnected", not, nothing), None);
