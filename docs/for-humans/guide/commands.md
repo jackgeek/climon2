@@ -573,7 +573,11 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   cannot be written, the terminal says so once and the web monitor keeps
   running.
 
-On Windows the web monitor is not available yet, and `c2 web` fails there.
+On Windows Ctrl+Break stops the web monitor as Ctrl+C does, and closing its
+console window, signing out and shutting down stop it too. While you select
+text in the console window, Windows holds back what `c2 web` prints there;
+the web monitor keeps serving. Its files are open to you alone, by their
+owner and access list instead of a file mode.
 
 ### Using its page
 

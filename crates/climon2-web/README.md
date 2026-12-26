@@ -711,7 +711,7 @@ Limits:
   hand, a page that comes back shows the take control screen.
 - Of several pages that showed or waited for one session, the first that is
   back has it.
-- On Windows the web monitor does not run yet, and its restart there is
+- Nothing of this is promised on Windows yet: the restart there is
   [#1438](https://github.com/jackgeek/climon2/issues/1438).
 
 #### Which settings the restarted web monitor has
@@ -5334,37 +5334,39 @@ so there is none for a browser to take from it.
 
 ## On Windows
 
-The crate compiles, and its executable only says that the web monitor is
-not yet available on Windows, with status 125 (`src/run.rs`,
-`tests/windows.rs`): `climon2_platform::loopback::served` says that climon2
-serves nothing there yet, and the check comes before anything else. It is not
-in the Windows release. The crate holds no platform code
-([ADR 0003](../../docs/adr/0003-platform-and-shell-seams.md)).
+`c2 web` runs there as it does on macOS and Linux
+([#1433](https://github.com/jackgeek/climon2/issues/1433)), with the protection
+that [ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md) records.
+The crate holds no platform code
+([ADR 0003](../../docs/adr/0003-platform-and-shell-seams.md)): what differs is
+in `climon2-platform`.
 
-Three things about the terminal are left for when it serves there:
+- **Its addresses are its own.** While it runs, no other program binds
+  `127.0.0.1` or `::1` at its port, whatever the program asks for and whoever
+  runs it. When another program has one of them, `c2 web` does not start.
+- **How it stops.** Ctrl+C and Ctrl+Break in its console stop it with 130. A
+  console that closes, a sign-out and a shutdown stop it with 129. Windows has
+  no termination signal, so nothing gives 143. Windows ends a process that has
+  not stopped some seconds after the console closes. A web monitor ended so
+  leaves its state file, as a killed one does.
+- **Its output may go anywhere.** Windows says of a console alone whether it
+  takes a line, so a file or a pipe counts as taking every one. A console
+  takes none while its user selects text in it: the web monitor serves on
+  meanwhile, and does not wait for it when it stops. A console paused with
+  Ctrl+S does not say so, and can hold up the stop for 5 seconds.
 
-- `climon2_platform::terminal::takes_output` always answers yes, so a console
-  whose user is selecting text, which holds up a write, would hold up the stop
-  for the five seconds. It needs a real answer.
-- `climon2_platform::terminal::output` refuses output that is no console, so
-  `c2 web` with its output redirected would not start.
-- A process that ends while its thread waits in a console write has to be
-  shown to end.
-
-No page is built for a Windows target: `pins/bun.txt` pins no Bun for
-Windows, and the table compiled in there is empty.
-[#1433](https://github.com/jackgeek/climon2/issues/1433) builds it there.
+No test selects text in a real console, nor signs a user out or shuts the
+machine down.
 
 That only the user reaches what the web monitor keeps (WREV-07, WCMD-07) is
-shown on macOS and Linux alone so far. Three things are left for Windows:
+shown in full on macOS and Linux alone so far. On Windows the harness holds
+each file and folder the web monitor keeps to the private descriptor, before
+it stops one (`climon2_test_term::web::kept`). Two things are left there:
 
 - The Windows forms of the two scenarios, `WREV-07-W` and `WCMD-07-W`: the
   owner and the access list of each file, each folder and the command
   socket are read, and a changed one is refused by name and left as it was
   ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md)).
-- The harness's check of what a web monitor keeps
-  (`climon2_test_term::web::kept`) reads owners and file modes. On Windows it
-  has to read the private descriptor instead.
 - No connection's peer is checked on Windows, which reports none, so the
   part of WCMD-07 that gives the web monitor another user's identity has no
   Windows form: the runtime directory's descriptor is the only barrier
@@ -6456,6 +6458,8 @@ scenario say `supplement` there instead of a layer.
 |---|---|
 | WREQ-01 Web: `c2 web` listens on TCP loopback only, IPv4 and IPv6, and speaks plain HTTP, whatever the other `web` settings say | `wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http` (`climon2-e2e/tests/web.rs`) |
 | WREQ-01 Web: with the port taken on either loopback address, it refuses to start, says so, and tries no other port | `wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other` (`climon2-e2e/tests/web.rs`) |
+| WREQ-01-W Web: no other program binds either address at the port of a running `c2 web`, with any socket option, as the same account and as a second one, and what connects to `localhost` still reaches it, also with another program on the machine's other addresses at that port. That it refuses to start with an address taken is WREQ-01's | `wreq_01_w_no_other_program_takes_an_address_of_c2_web` (`climon2-e2e/tests/web_windows.rs`) |
+| WLIFE-02-W Web, the part with no web view: Ctrl+C and Ctrl+Break stop it with 130 and a console that closes with 129; the state file and the port are gone, and the home starts another | `wlife_02_w_ctrl_c_and_ctrl_break_stop_c2_web_with_130`, `wlife_02_w_closing_the_console_stops_c2_web_with_129` (`climon2-e2e/tests/web_windows.rs`) |
 | WLIFE-01 Web: a second web monitor in a home, on the same port or another, fails with the climon2 error code naming the first's process and port, and changes nothing; two homes do not affect each other | `wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first` (`climon2-e2e/tests/web.rs`) |
 | WLIFE-02 Web: stopped by SIGINT, SIGTERM, SIGHUP and Ctrl+C while it controls a kept session, an ordinary one and one it took from a terminal, with a web view on each, one that shows none and one that said no `hello`: every web view is closed with 4002, the exit status is 130, 143 or 129, what was typed just before reached each session, the terminal controls its session again and the others run on with no controller, and the next web monitor shows them; the state file, the command socket and the port are gone, `c2 web list` works and `c2 web pair` says that none runs; no session text is in the log | `wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_termination_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002` (`climon2-e2e/tests/web_stop.rs`) |
 | WLIFE-02 Web, on the test's clocks: web views that never answer keep the web monitor for 2 seconds and no longer, while its sessions are left, and further signals change nothing; a session kept for a web view that lost its connection is left as any other; a paste that was taken is handed over whole, and so are the keys of a session that answers late; a session whose daemon does not answer holds up no web view and no other session, no second web monitor starts meanwhile, and at the monitor's own deadline, not a millisecond before, the status is 125 with that session named; web views that read the history of a session that ended and of one that waits for its next retry are closed as any other, and neither session is waited for. That a web monitor which is killed leaves its sessions to the same rules is WSEL-06 | `wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2_seconds`, `wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other`, `wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop`, `wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_session`, `wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for` (`climon2-e2e/tests/web_stop.rs`) |

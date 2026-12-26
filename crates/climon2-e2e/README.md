@@ -2,6 +2,11 @@
 
 The default macOS and GNU/Linux packaged acceptance tier (#38), using the public installer,
 the PATH launcher, real sibling binaries and `climon2-test-term` PTYs.
+On Windows only four of its test files build, those of the packaged web monitor
+([#1433](https://github.com/jackgeek/climon2/issues/1433)): `web.rs`,
+`web_requests.rs` and `web_page.rs`, which every platform runs, and
+`web_windows.rs`. `tests/windows/mod.rs` gives them there what
+`tests/support/mod.rs` gives them elsewhere.
 There are no nested Cargo builds, ignored packaged tests, test retries, or shortened
 production deadlines. A client discards keys typed during a restoration, the detach
 keys excepted (#2213), which every grant starts (a new attachment, take control or hand-back), and nothing on the screen

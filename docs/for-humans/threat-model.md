@@ -709,8 +709,10 @@ switcher, and the web view cannot clear it.
 Built by
 [The web monitor restarts itself in place when a new version is installed](https://github.com/jackgeek/climon2/issues/1415).
 When a new version of climon2 is installed, a running web monitor starts
-that version's web monitor in its own place, at once. This is on macOS and
-Linux; the web monitor does not run on Windows yet.
+that version's web monitor in its own place, at once. What follows holds on
+macOS and Linux. On Windows the restart is
+[#1438](https://github.com/jackgeek/climon2/issues/1438)'s to build and to
+test, and nothing is promised of it yet.
 
 - The port never closes and the home stays locked. The new web monitor is
   handed the two listeners and the lock of the old one, and no other

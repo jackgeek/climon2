@@ -163,12 +163,16 @@ jobs carry their result to Windows
   Chromium. Node, Playwright and Chromium are pinned by hash in
   `pins/page-tests.txt`, at the versions Linux has.
 
-The zip holds no web monitor yet. Until
-[#1433](https://github.com/jackgeek/climon2/issues/1433) builds it, the one
-test in the Windows page job holds that `c2 web` says it cannot start and that
-Chromium finds no page. The test fails as soon as `c2 web` starts, and the
-[Windows set](../behaviour/web-monitor/acceptance.md#windows) then takes its
-place ([#1441](https://github.com/jackgeek/climon2/issues/1441)).
+So far one test runs there: the zip's web monitor serves its page, and the
+page's script runs. The
+[Windows set](../behaviour/web-monitor/acceptance.md#windows) comes beside it
+([#1441](https://github.com/jackgeek/climon2/issues/1441)).
+
+What `c2 web` does with no browser is tested in the Test job, against the same
+zip: `web.rs`, `web_requests.rs` and `web_page.rs` of
+`crates/climon2-e2e/tests`, which run on macOS and Linux too, and
+`web_windows.rs`, which holds what is promised on Windows alone. They are the
+only tests of that package that build on Windows.
 
 ### When a change affects Windows
 

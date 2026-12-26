@@ -17,9 +17,11 @@ price is a set of limits a Windows user must accept, stated below. The owner
 named three of them: an administrator, a roaming profile and the unchecked
 peer.
 
-This is a plan. No Windows code of the web monitor exists yet: tickets
-[#1432](https://github.com/jackgeek/climon2/issues/1432) to
-[#1442](https://github.com/jackgeek/climon2/issues/1442) build it.
+Tickets [#1432](https://github.com/jackgeek/climon2/issues/1432) to
+[#1442](https://github.com/jackgeek/climon2/issues/1442) build it. Since
+[#1433](https://github.com/jackgeek/climon2/issues/1433) `c2 web` runs on
+Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
+([#1438](https://github.com/jackgeek/climon2/issues/1438)).
 
 #### What protects the web monitor on Windows
 

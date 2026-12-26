@@ -103,6 +103,7 @@ flowchart TB
             wclient["climon2-client.exe<br/>described above"]
             wmonitor["climon2-monitor.exe<br/>described above"]
             wrelay["climon2-relay.exe<br/>described above"]
+            wweb["climon2-web.exe<br/>described above"]
             wlibrary[["climon2_client.dll"]]
             conpty[["conpty.dll"]]
             openconsole["OpenConsole.exe"]
@@ -116,6 +117,7 @@ flowchart TB
         wclient -->|"loads the copy beside itself by exact path; current"| wlibrary
         wmonitor -->|"loads each session version's copy by exact path; never frees it; current"| wlibrary
         wrelay -->|"loads each session version's copy by exact path; never frees it; current (#548)"| wlibrary
+        wweb -->|"loads each session version's copy by exact path; never frees it; current (#1433)"| wlibrary
         wdaemon -->|"loads by full path from own folder"| conpty
         conpty -->|"starts from beside the DLL"| openconsole
         openconsole -->|"hosts the session pseudoconsole"| wcommand
@@ -130,7 +132,7 @@ flowchart TB
 | Node | Purpose |
 |---|---|
 | `c2.exe` | The frozen launcher, the only command name. Windows cannot replace a process, so it starts the CLI and waits for it. |
-| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`, `climon2-relay.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe`, and for `relay` its own version's `climon2-relay.exe`, and waits for it. The relay does not yet restart itself for an upgrade on Windows (#551). `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
+| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`, `climon2-relay.exe`, `climon2-web.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe`, and for `relay` its own version's `climon2-relay.exe`, for `web` its own version's `climon2-web.exe`, and waits for it. The relay does not yet restart itself for an upgrade on Windows (#551). `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
 | `climon2_client.dll` | The client library, the Windows build of the Rust cdylib above. It links the C runtime statically, as every Windows build does, imports only Windows system DLLs and exports only its bootstrap symbol. The loader never frees it and refuses it when Windows loaded another file for its path. |
 | `conpty.dll` | Microsoft's pinned ConPTY library, shipped in each version folder. Only the daemon loads it. |
 | `OpenConsole.exe` | The console host that `conpty.dll` starts for each session, from the same pinned package. |
@@ -143,10 +145,10 @@ starts it by its resolved path. A `.bat` or `.cmd` command runs through the
 system's `cmd.exe`, which is not part of the release
 ([Windows platform and lifecycle contract](../windows/lifecycle.md#command-resolution-and-arguments)).
 
-**Current (#319, #329, #327):** the Windows release zip carries `c2.exe`,
+**Current (#319, #329, #327, #1433):** the Windows release zip carries `c2.exe`,
 `install.exe` and, in its version folder, `climon2-cli.exe`,
 `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`,
-`climon2-relay.exe` (#548), `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
+`climon2-relay.exe` (#548), `climon2-web.exe`, `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
 `cargo xtask dist` checks that each file is x86-64 code of its kind and that
 none imports the Visual C++ runtime
 ([Windows packaging](../windows/distribution.md#how-it-is-built)). The download
@@ -472,9 +474,16 @@ monitor lock of its climon2 home (`web/web.lock`) and listens on TCP at
 runs, `web/state.json` in the home holds its process ID, its port, the
 public addresses it serves, when it started and its version. The `web` folder and both files are readable by
 their owner alone, and they are private to climon2: their form can change
-with any version. On
-Windows no version folder holds a `climon2-web.exe` yet
-([#1433](https://github.com/jackgeek/climon2/issues/1433)).
+with any version.
+
+**Current (#1433):** the Windows version folder ships `climon2-web.exe`,
+which does the same there. Windows cannot replace a process, so the launcher
+and the CLI wait for it and end with its status. No other program can bind
+either of its addresses at its port while it runs, and its folder and files
+carry the
+[private descriptor](../../adr/0025-web-monitor-windows-security.md). Ctrl+C
+and Ctrl+Break stop it with 130; a console that closes, a sign-out and a
+shutdown stop it with 129.
 
 **Current (#1329):** the `climon2-web` executable holds its page: the
 document, one script, one stylesheet, the terminal's font, two icons and the

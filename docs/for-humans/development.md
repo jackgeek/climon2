@@ -80,9 +80,7 @@ So building needs:
   `registry.npmjs.org` for the packages, which Bun then keeps in its own
   cache;
 - Linux or macOS, on x86-64 or aarch64. Bun's Linux release needs glibc,
-  and on x86-64 a processor with AVX2. Cargo builds no page for a Windows
-  target yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)), but
-  `cargo xtask page-build` builds it on x86-64 Windows.
+  and on x86-64 a processor with AVX2. Or Windows, on x86-64.
 
 The page is the same bytes on every system. To compare two builds of it, run
 `cargo xtask page-build <dir> --same-as <other dir>`, which names each file
