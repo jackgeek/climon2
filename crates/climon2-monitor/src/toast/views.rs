@@ -55,6 +55,7 @@ impl Toasts {
     /// `view` is gone, and what only it was to show goes with it.
     pub(crate) fn part(&mut self, view: HolderId) {
         self.views.remove(&view);
+        self.bells.remove(&view);
         let mut left = |queued: &mut Queued| {
             queued.views.remove(&view);
             !queued.views.is_empty()
@@ -366,7 +367,8 @@ mod tests {
     }
 
     /// WTOAST-02: the three seconds run from the first view to show the
-    /// title in full, whichever it is, and only that one rings. A view that
+    /// title in full, whichever it is, and only that one is told that its
+    /// bell rings. A view that
     /// had no room can show what is left.
     #[test]
     fn a_toasts_time_runs_from_its_first_full_display_in_any_view() {

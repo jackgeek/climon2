@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod bells;
 mod shown;
 mod timing;
 mod views;
@@ -112,6 +113,8 @@ pub struct Toasts {
     tip: Option<Queued>,
     /// Every view there is.
     views: Views,
+    /// The views whose bell is to ring and was not asked for yet (`bells`).
+    bells: Views,
     shown: Option<Shown>,
 }
 
@@ -143,6 +146,7 @@ impl Toasts {
             announcements: VecDeque::new(),
             tip: None,
             views: Views::from([HolderId::SOLE]),
+            bells: Views::new(),
             shown: None,
         }
     }
