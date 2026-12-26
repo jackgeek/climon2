@@ -3415,6 +3415,62 @@ What it does not promise:
 `page/src/reader-rows.ts` says which rows are given, when, and what the field
 says. `page/src/screen-reader.ts` draws them, and the switch.
 
+### What the page is for assistive technology
+
+The page aims at WCAG 2.2 level AA in every panel and state, in both layouts
+and on the pages before and after the web view
+([#1427](https://github.com/jackgeek/climon2/issues/1427), as
+[#1141](https://github.com/jackgeek/climon2/issues/1141) decided). What a
+session draws is outside that aim. A phone does not zoom the web view unless
+its user has it do so: that is the one named departure.
+
+What it promises:
+
+- **Every control has a name and a role**, and what is written on a control
+  is in its name, so that who speaks to the computer can say what they see.
+- **No state is told by its colour alone.** The highlighted row of a list has
+  a bar at its start. A toast says whether its session `Needs attention`,
+  `Failed` or `Succeeded`.
+- **A dialog has the keyboard for as long as it is open.** It takes the
+  keyboard as it opens, keeps `Tab` inside, and hides the rest of the page
+  from the keyboard, the pointer and assistive technology. As it closes the
+  keyboard goes back to where it was or to the session, and on a touch device
+  to the key row. The bar of a lost connection and a toast lie over a dialog
+  and stay in use. In the wide layout the annotations are no dialog.
+- **A screen reader is told each of these once**, when it is done with what it
+  is saying:
+
+  | What happens | What is said |
+  |---|---|
+  | Another session is shown | Its name and title, and its machine on a line of its own |
+  | Control of it settles on something new | `Controlling` or `Not controlling` |
+  | The user scrolls back in its history | `History`, and `Controlling` as they come back |
+  | The user chooses the other key mode in this web view | `Direct mode` or `Prefixed mode` |
+  | A prefix waits for its key | `Prefix. Waiting for its key` |
+  | A modifier of the key row lets go | `Ctrl released` |
+  | Something is thrown away while the connection is lost | `Not sent: the connection is lost`, once for as long as the bar flashes |
+  | The connection is back | `Reconnected` |
+
+  Toasts, the bar of a lost connection and a text that is copied say
+  themselves. Only a toast that needs attention, an
+  [announcement](#announcements) and the bar interrupt.
+- **Nothing else speaks by itself**: no output of a session, no title that a
+  program sets, no row that changes, and no attempt to connect.
+
+What it does not promise:
+
+- No screen reader has been tried with it. The tests read what the browser
+  gives one.
+- Contrast, reduced motion, zoom to 200% and the size of controls are
+  [#1428](https://github.com/jackgeek/climon2/issues/1428)'s. What is out of
+  date under the bar of a lost connection is dimmed below the agreed contrast
+  until then.
+- A click on an item of the header opens what it stands for, and the item is
+  no button: each has a button, a key or a command that does the same.
+
+`page/src/following.ts` decides what is said of the session and of a prefix,
+and `announced.ts` puts each text into the live region.
+
 ### A session's clipboard copy
 
 A program in a session may copy text. The session's daemon holds it, and a
@@ -3909,7 +3965,7 @@ The bar is no banner. The banner of
 is grey, lies in the session's room and says how the session stands. The bar
 is amber, has a mark and a border, lies at the top of the page and says how
 the page's own connection stands. A screen reader is told the bar's words
-once, as an alert. No meaning is in a colour alone.
+once, as an alert, and hears once that the page is connected again. No meaning is in a colour alone.
 
 What it promises:
 
@@ -4764,7 +4820,8 @@ on that toast's relay, and from a relay command that is chosen in
   once the connection is lost, the keyboard is on Close.
 - **The keyboard stays in the dialog.** The button of a command keeps it
   while the list changes around it. When the button goes, because the
-  command applies to the highlighted relay no more, Close has it.
+  command applies to the highlighted relay no more, Close has it. Left and
+  Right go along the buttons under the list, Pair the last of them.
 - **A tap outside** closes the list, cancels the confirmation of a Forget,
   and does nothing over a form. Escape closes a form, and then the dialog.
 - **Records.** Each pairing, edit, disconnect, reconnect and forget that a
@@ -5752,6 +5809,19 @@ The licences of the packages, the font and the icons are in
   that is longer than the page is cut and leaves the label in sight.
   `page/tests/relays.test.ts`, `page/tests/header.test.ts` and
   `page/tests/toasts.test.ts` hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/accessibility.spec.ts` holds WACC-01 at
+  the Page layer, in Chromium: the rules engine axe-core goes over every panel
+  and state of the page on five devices, the pages without a web view
+  included, and Chromium has a name and a role for each control. The panels
+  and states are the walks of `browser/places.ts`. A part of the document or
+  a state of the stylesheet that no walk brings into sight fails the test by
+  its name. What is let pass is a list of single rules for single parts, each
+  with its reason, and one that is found no more fails too. A second test
+  compares how states look without their colours, and what is told of each.
+  `modal.spec.ts` holds WACC-04 for every dialog, also after what opened it is
+  gone, and `announcements.spec.ts` WACC-05, by a recorder of every live
+  region of the document. `page/tests/following.test.ts` and
+  `page/tests/announced.test.ts` hold WACC-05 in the page's logic.
 - `crates/climon2-e2e/browser/tests/links-dialog.spec.ts` holds the Page
   layer of WLINK-03, WLINK-04 and WLINK-06, in both layouts. The test feeds
   the page three relays and reads what the page sends. It reads from the
@@ -6160,8 +6230,9 @@ The licences of the packages, the font and the icons are in
   public address through the transport stand-in. Every request and socket
   went to that address of the web monitor, and the browser told the page
   of no violation but the one the test makes last, to show that it would
-  have. The parts are one list, `PARTS`: a ticket that adds a panel adds a
-  part. For WREQ-12 the document comes with a policy without the
+  have. Notifications are on from the first part, with a push service of the
+  test's. The parts are one list, `PARTS`: a ticket that adds a panel adds a
+  part, and the test fails when a panel of the page was never open. For WREQ-12 the document comes with a policy without the
   permission for inline styles: the browser refuses the styles xterm.js
   writes, and red text is not drawn red. For WREQ-17 the page breaks its
   policy twice in one way and once in another, with control characters in

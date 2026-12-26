@@ -35,6 +35,11 @@ how to write one.
 | `annotations.ts` | The annotations drawer: its parts, its edge and its colour picker, a page that a test feeds with sessions to annotate, and what that page asked to be saved. |
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
 | `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
+| `places.ts` | Every panel and state of the page, as walks that a test goes through, the devices to do so on, and how each dialog is opened. A ticket that adds a panel or a state adds it here. |
+| `looks.ts` | Which parts and states of the page a test left out, and how one looks to who sees no colours. |
+| `rules.ts` | What of a page breaks a rule of WCAG 2.2 AA, by the rules engine axe-core, and which controls have no name or role. |
+| `heard.ts` | What the live regions of a page say, each once and with its urgency. |
+| `push.ts` | The push service of a browser, as a test has it. |
 | `memory.ts` | What a page still holds: all the text of its document, hidden or not, and in Chromium what the memory of its script holds after a garbage collection. |
 | `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |
 | `resizing.ts` | That a session is given one new size for a change of its room, and none without one. |
