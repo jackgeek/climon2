@@ -1,7 +1,7 @@
 //! Short flags, clusters, per-command help and usage problems, driven from
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
-    cli::{self, CliArgs, CommandArgs, Problem, flags},
+    cli::{self, CliArgs, CommandArgs, PluginArgs, Problem, flags},
     config::view::{Form, Shown},
     failure::Failure,
     lifetime::Start,
@@ -365,7 +365,11 @@ fn plugin_list_takes_json_alone() {
         (&["plugin", "list", "--json"], true),
         (&["p", "l", "-j"], true),
     ] {
-        assert_eq!(parse(args), Ok(CliArgs::PluginList { json }), "{args:?}");
+        assert_eq!(
+            parse(args),
+            Ok(CliArgs::Plugin(PluginArgs::List { json })),
+            "{args:?}"
+        );
     }
     for args in [
         &["plugin"][..],
@@ -373,6 +377,42 @@ fn plugin_list_takes_json_alone() {
         &["plugin", "list", "ssh"],
         &["plugin", "list", "-j", "-j"],
         &["plugin", "-j", "list"],
+    ] {
+        let usage = parse(args).unwrap_err();
+        assert_eq!(usage.problem, Problem::Wrong, "{args:?}");
+        assert_eq!(usage.command(), Some("plugin"));
+    }
+}
+
+/// A lone `-` is a command's name, not a flag: `c2 -` names no command.
+#[test]
+fn a_lone_hyphen_is_an_unknown_command() {
+    let problem = |arg: &str| parse(&[arg]).unwrap_err().problem;
+    assert_eq!(problem("-"), Problem::UnknownCommand("-".to_owned()));
+    assert_eq!(problem("-z"), Problem::UnknownFlag("-z".to_owned()));
+}
+
+/// PLG-09: `plugin options` and `p o` take a kind and a name, and nothing
+/// else. The words are handed on as typed.
+#[test]
+fn plg_09_plugin_options_takes_a_kind_and_a_name() {
+    let asked = |kind: &str, name: &str| {
+        Ok(CliArgs::Plugin(PluginArgs::Options {
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+        }))
+    };
+    let long = parse(&["plugin", "options", "transport", "ssh"]);
+    assert_eq!(long, asked("transport", "ssh"));
+    assert_eq!(parse(&["p", "o", "t", "ssh"]), asked("t", "ssh"));
+    assert_eq!(parse(&["p", "o", "moon", "My.X"]), asked("moon", "My.X"));
+    for args in [
+        &["plugin", "options"][..],
+        &["plugin", "options", "transport"],
+        &["plugin", "options", "transport", "ssh", "ngrok"],
+        &["plugin", "options", "transport", "--json"],
+        &["plugin", "options", "-j", "ssh"],
+        &["plugin", "option", "transport", "ssh"],
     ] {
         let usage = parse(args).unwrap_err();
         assert_eq!(usage.problem, Problem::Wrong, "{args:?}");

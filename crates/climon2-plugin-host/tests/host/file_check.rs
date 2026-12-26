@@ -235,6 +235,9 @@ fn a_start_uses_the_paths_the_check_examined() {
         }
     );
     assert_eq!(metadata.roles().collect::<Vec<_>>(), [Role::Hub]);
+    // A command that only reads the metadata file reads it there too.
+    let read = places.metadata(&name("x")).unwrap();
+    assert_eq!(read.roles().collect::<Vec<_>>(), [Role::Hub]);
     let lacking = Err(NotLoaded::Lacks(Role::Web));
     assert_eq!(places.load(&name("x"), Role::Web), lacking);
 

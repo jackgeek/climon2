@@ -130,8 +130,10 @@ a message out of order.
 ## Plain text
 
 Some of what a plugin sends is text for a person: the `message` of an
-[error](errors.md) or a `state`, the `text` of a [prompt](show.md), and each
-line of its [stderr](starting-and-stopping.md#standard-error). The host makes
+[error](errors.md) or a `state`, the `text` of a [prompt](show.md), each line
+of its [stderr](starting-and-stopping.md#standard-error), and the keys,
+descriptions and values of the option tables in its
+[metadata file](metadata-file.md). The host makes
 such text **plain** before it shows or logs it. It removes:
 
 - every [control character](../TERMS.md#c1-and-del);

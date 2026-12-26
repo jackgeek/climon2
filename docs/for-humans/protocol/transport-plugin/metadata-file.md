@@ -1,6 +1,6 @@
 # The metadata file
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads the roles and ends (#2388). The option tables are for `c2 plugin options` ([#2390](https://github.com/jackgeek/climon2/issues/2390)), and the `[windows]` table comes with [#2442](https://github.com/jackgeek/climon2/issues/2442).**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads the roles and ends (#2388). `c2 plugin options` prints the option tables (#2390), and the `[windows]` table comes with [#2442](https://github.com/jackgeek/climon2/issues/2442).**
 
 A small [TOML](../TERMS.md#toml) file beside every
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)'s
@@ -68,8 +68,9 @@ the option's name in the [options file](options-file.md).
 
 These tables are only for showing the user what there is to set.
 `c2 plugin options transport <name>` prints them as an options file with every
-line commented out, retired options last. It removes [control characters](../TERMS.md#c1-and-del) and
-shows at most 500 characters of a description.
+line commented out, retired options last. It makes every text of the tables
+[plain](README.md#plain-text) and shows at most 500 characters of a
+description.
 
 climon2 never checks a user's options against the tables, and a table that is
 missing or wrong does not keep a plugin from starting. The plugin is the only

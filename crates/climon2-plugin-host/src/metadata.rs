@@ -1,6 +1,7 @@
 //! The metadata file beside every plugin (#938, items 9 to 13; #977, item
-//! 22): which roles and ends the plugin supports, known without starting it.
-use crate::{NotLoaded, toml_file};
+//! 22): which roles and ends the plugin supports and which options it takes,
+//! known without starting it.
+use crate::{Declared, NotLoaded, declared, toml_file};
 use serde::Deserialize;
 use std::{collections::BTreeSet, path::Path};
 
@@ -23,11 +24,13 @@ impl Role {
     }
 }
 
-/// What a metadata file says. Its words are third-party text: only what
-/// climon2 knows is kept, so nothing the file wrote can reach a screen.
+/// What a metadata file says. Its words are third-party text: of its roles
+/// only what climon2 knows is kept, and its options are kept as
+/// [`Declared`], made safe to show.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Metadata {
     roles: BTreeSet<Role>,
+    options: Vec<Declared>,
 }
 
 /// The file's known keys; serde ignores the rest.
@@ -37,12 +40,20 @@ struct Raw {
     web: bool,
     #[serde(default)]
     link: Vec<String>,
+    /// Of any shape: these tables are for display only, so a fault in one
+    /// never keeps a plugin from loading.
+    options: Option<toml::Value>,
 }
 
 impl Metadata {
     /// The roles and ends declared, the web role first.
     pub fn roles(&self) -> impl Iterator<Item = Role> {
         self.roles.iter().copied()
+    }
+
+    /// The options declared, by key, the retired ones last.
+    pub fn options(&self) -> &[Declared] {
+        &self.options
     }
 
     /// Whether the plugin may be started for `role`.
@@ -66,6 +77,7 @@ impl Metadata {
         let ends = raw.link.iter().filter_map(|end| end_named(end));
         Some(Self {
             roles: web.into_iter().chain(ends).collect(),
+            options: declared::read(raw.options),
         })
     }
 }
