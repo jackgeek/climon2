@@ -456,9 +456,10 @@ run. Struck through are those that exist:
   standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
-  harness), ~~and those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393),
-  ~~and a program, with the defects of WIRE-11, WIRE-13, WIRE-15 and HST-04
-  and the blanket checks~~ (#2396, in the test-only
+  harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~its
+  prompts, for PRM-01, PRM-06 and HST-05~~ (#2394), ~~and a program, with
+  the defects of WIRE-11, WIRE-13, WIRE-15 and HST-04 and the blanket
+  checks~~ (#2396, in the test-only
   [`climon2-plugin-stand-in`](../../../../crates/climon2-plugin-stand-in/README.md)).
   The program's defects for the rest of the hostile catalogue and for KIT-01
   do not exist yet;

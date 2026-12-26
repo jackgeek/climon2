@@ -9,9 +9,10 @@ exchange over the plugin's [standard streams](../TERMS.md#standard-streams).
 The host's code keeps the rules of this page, holds the `hello` exchange
 (#2391), sends `start` and reads `state` (#2392), at the hub end sends
 `resolve` and `release` and reads `ready` (#2395), and stops, kills and
-restarts a plugin (#2393). No climon2 program starts a plugin yet, and no
-release contains any part of this. Until a release does, version 1 may still
-change.
+restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
+answers it (#2394). No climon2 program starts a plugin or draws a prompt yet,
+and no release contains any part of this. Until a release does, version 1 may
+still change.
 
 **Audience:** Integrators and Contributors.
 
@@ -55,9 +56,9 @@ messages of version 1 are:
 | [`resolve`](resolve.md) | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
 | [`release`](release.md) | Notification | Host -> plugin, hub end | Say that one relay's path is no longer needed. |
 | [`ready`](ready.md) | Notification | Plugin -> host, hub end | Say that candidates are ready, so the host may ask at once. |
-| `show` | Request | Plugin -> host | Show the user a message, such as a sign-in address. |
-| `ask` | Request | Plugin -> host | Ask the user for one line of text. |
-| `prompt-done` | Notification | Plugin -> host | Withdraw the open `show` or `ask`. |
+| [`show`](show.md) | Request | Plugin -> host | Show the user a message, such as a sign-in address. |
+| [`ask`](ask.md) | Request | Plugin -> host | Ask the user for one line of text. |
+| [`prompt-done`](prompt-done.md) | Notification | Plugin -> host | Withdraw the open `show` or `ask`. |
 | [`stop`](stop.md) | Notification | Host -> plugin | Take everything down and exit. |
 
 No capability has been added since version 1 was agreed.
@@ -237,7 +238,7 @@ message in quotes after it:
 | `provider-error` | `its provider reported a fault` |
 | `not-ready` | `not ready yet` |
 | `internal`, or a code the host does not know | `the plugin failed` |
-| `cancelled` | None: it is the host's own answer to a plugin. From a plugin it shows as `internal` does. |
+| `cancelled` | None: it is the host's own answer to a plugin's [prompt](show.md#errors). From a plugin it shows as `internal` does. |
 
 ```text
 its provider reported a fault; the plugin says "service returned 503"

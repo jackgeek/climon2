@@ -4,10 +4,12 @@
 //! the ones their user installed (#2389) and reads its metadata file, reads
 //! the options files of a home once (#2392), and talks to a started plugin:
 //! `hello` (#2391), then `start` and the plugin's `state` notices (#2392),
-//! and at the hub end `resolve`, `release` and `ready` (#2395). It stops a
-//! plugin, kills one that breaks the contract and restarts one that
-//! crashed (#2393). The plugin's program is run as a process of the
-//! host's (#2396). It creates nothing and prints nothing.
+//! and at the hub end `resolve`, `release` and `ready` (#2395). It holds the
+//! one prompt a plugin has open, `show` or `ask`, until its user replies or
+//! the plugin withdraws it with `prompt-done` (#2394). It stops a plugin,
+//! kills one that breaks the contract and restarts one that crashed
+//! (#2393). The plugin's program is run as a process of the host's (#2396).
+//! It creates nothing and prints nothing.
 //!
 //! [`Places::load`] and then [`Snapshot::of`] are the way to a plugin that
 //! is to be started, and [`Places::list`] what `c2 plugin list` and the
@@ -42,6 +44,10 @@ pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
 pub use envelope::{Code, Fault, Id};
 pub use hello::{HelloRefusal, Started};
+pub use host::{
+    Answer, LONGEST_ANSWER, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT, LONGEST_PROMPT_URL, Prompt,
+    PromptKind, PromptNumber, Reply,
+};
 pub use host::{Candidates, MOST_CANDIDATES, RESOLVE_WITHIN, RelayNumber, Unresolved};
 pub use host::{Event, HELLO_WITHIN, Host, START_WITHIN, STOP_WITHIN, State};
 pub use line::{LONGEST_LINE, Lines, Violation};

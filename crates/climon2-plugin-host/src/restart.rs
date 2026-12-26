@@ -107,6 +107,8 @@ pub struct Plugin<L: Launch> {
     /// Its last crash, shown until a new process is loaded.
     crashed: Option<Crash>,
     backoff: Backoff,
+    /// Whether its host has nowhere to show a prompt.
+    cannot_prompt: bool,
 }
 
 impl<L: Launch> Plugin<L> {
@@ -131,6 +133,7 @@ impl<L: Launch> Plugin<L> {
             course: Course::Started,
             crashed: None,
             backoff: Backoff { next: FIRST_DELAY },
+            cannot_prompt: false,
         };
         plugin.begin(now);
         plugin
@@ -201,6 +204,16 @@ impl<L: Launch> Plugin<L> {
         }
     }
 
+    /// This host has nowhere to show a prompt, as [`Host::cannot_prompt`]
+    /// says, for the process it talks to now and for each one a restart
+    /// starts.
+    pub fn cannot_prompt(&mut self) {
+        self.cannot_prompt = true;
+        if let Some(host) = &mut self.host {
+            host.cannot_prompt();
+        }
+    }
+
     /// Whether nothing of the plugin runs and nothing will: until then
     /// the host's loop keeps calling [`Plugin::turn`].
     pub fn finished(&self) -> bool {
@@ -213,10 +226,18 @@ impl<L: Launch> Plugin<L> {
         self.course = match self.launched(now) {
             Ok(host) => {
                 self.host = Some(host);
+                self.muted();
                 Course::Started
             }
             Err(why) => Course::NotLoaded(HelloRefusal { why, says: None }),
         };
+    }
+
+    /// A new process is told what its host was: that it cannot prompt.
+    fn muted(&mut self) {
+        if self.cannot_prompt {
+            self.cannot_prompt();
+        }
     }
 
     /// The checks in their order: the files, then the options. A plugin
