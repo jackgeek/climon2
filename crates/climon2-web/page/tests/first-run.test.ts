@@ -70,6 +70,8 @@ function page() {
     shows(toast) {
       page.toast = toast;
       log.push(toast && toast.text);
+      // What the page shows has changed.
+      first.looks();
     },
     shown() {
       // From now on nobody is to be shown it.

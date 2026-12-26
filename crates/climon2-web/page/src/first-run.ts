@@ -74,7 +74,7 @@ export class FirstRun {
   /** Whether nothing keeps it from being shown but another toast. */
   private ready = false;
   /** Whether the web monitor has a toast to be shown. */
-  private waits = false;
+  private waits: boolean | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly asks: Asks) {}
@@ -94,13 +94,13 @@ export class FirstRun {
 
   /** The web monitor has the page show `toast`, or none. */
   tells(toast: Toast | null): void {
-    this.waits = this.waits || toast !== null;
+    // First: what the page then shows has it look again at once.
+    this.waits = toast !== null;
     if (this.ready) {
       clearTimeout(this.timer);
     }
     this.offered = undefined;
     this.asks.shows(toast);
-    this.waits = toast !== null;
     this.looks();
   }
 
@@ -112,7 +112,7 @@ export class FirstRun {
     const text = this.drawn ?? this.asks.words();
     if (text !== this.offered) {
       this.offered = text;
-      this.asks.shows(text === undefined ? null : hint(text));
+      this.asks.shows(hint(text));
     }
   }
 
@@ -135,7 +135,10 @@ export class FirstRun {
   }
 }
 
-/** The toast that says `text`. */
-function hint(text: string): Toast {
+/** The toast that says `text`, or none without. */
+function hint(text: string | undefined): Toast | null {
+  if (text === undefined) {
+    return null;
+  }
   return { id: HINT, kind: "hint", session: null, machine: null, state: null, text, detail: null, remaining_ms: SHOWN };
 }
