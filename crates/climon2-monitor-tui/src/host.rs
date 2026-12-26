@@ -278,16 +278,29 @@ fn read_on<R: Read>(
     most: usize,
     mut comes: impl FnMut(&mut R) -> bool,
 ) -> io::Result<usize> {
-    let mut count = input.read(&mut buffer[..most])?;
+    let count = input.read(&mut buffer[..most])?;
     let emptied = count >= FULL;
-    while buffer[..count].ends_with(&[ESC]) && (!emptied || comes(input)) {
+    let more = |input: &mut R| !emptied || comes(input);
+    Ok(read_past_escapes(input, buffer, count, more))
+}
+
+/// Reads on behind the first `count` bytes of `buffer`, a byte at a time,
+/// while they end with an Escape and there may be `more`; gives the new
+/// count.
+fn read_past_escapes<R: Read>(
+    input: &mut R,
+    buffer: &mut [u8],
+    mut count: usize,
+    mut more: impl FnMut(&mut R) -> bool,
+) -> usize {
+    while buffer[..count].ends_with(&[ESC]) && more(input) {
         let next = buffer.get_mut(count..=count).unwrap_or_default();
         match input.read(next) {
             Ok(1) => count += 1,
             _ => break,
         }
     }
-    Ok(count)
+    count
 }
 
 /// A `read` of host input, dropped: one that would block read nothing, and
