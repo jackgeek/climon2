@@ -481,6 +481,21 @@ test("#2211: what is wrong with a session is said on its row of the sheet, and n
   await expect(option("alpha").locator(".title")).toHaveText("vim");
 });
 
+test("#2360: the key row is under the session and the strip at the bottom, and Tab goes through them so @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  const place = async (part: string) => (await page.locator(part).boundingBox()) as { x: number; y: number; width: number; height: number };
+  await expect(page.locator("#strip")).toBeVisible();
+  const [terminal, row, strip] = [await place("#terminal"), await place("#key-row"), await place("#strip")];
+  expect(row).toMatchObject({ x: 0, y: terminal.y + terminal.height, width: PHONE.width });
+  expect(strip).toMatchObject({ x: 0, y: row.y + row.height, width: PHONE.width });
+  expect(strip.y + strip.height).toBe(PHONE.height);
+  await page.locator("#key-settings").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#strip-keyboard")).toBeFocused();
+});
+
 test("WACC-09: two fingers zoom a phone's page only while the preference is on", async ({ page, web }) => {
   const zoom = (phone_zoom: boolean) => ({ ...PREFERENCES, phone_zoom });
   await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);

@@ -2735,9 +2735,13 @@ straight to the session.
 
 | Part | What it shows and does |
 |---|---|
-| Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
+| Status strip | At the bottom, under the key row. The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is directly under the session, in the wide layout too. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
+
+The key row is not at the very bottom of a phone, because a finger that goes
+sideways there is taken for a gesture of the system's
+([#2360](https://github.com/jackgeek/climon2/issues/2360)).
 
 Without a key row the strip has the button that opens the sheet. With one the
 strip has a button that brings the on-screen keyboard up.
