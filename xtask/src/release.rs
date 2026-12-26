@@ -22,6 +22,7 @@ pub(crate) const PACKAGES: &[(&str, &str)] = &[
     ("climon2-monitor-tui", "climon2-monitor"),
     ("climon2-relay", "climon2-relay"),
     ("climon2-transport-tailscale", "climon2-transport-tailscale"),
+    ("climon2-transport-devtunnel", "climon2-transport-devtunnel"),
 ];
 /// The packages a Windows release builds, each with its binary: the
 /// launcher, the installer, then the version folder's programs.
@@ -35,6 +36,7 @@ pub(crate) const WINDOWS_PACKAGES: &[(&str, &str)] = &[
     ("climon2-monitor-tui", "climon2-monitor"),
     ("climon2-relay", "climon2-relay"),
     ("climon2-transport-tailscale", "climon2-transport-tailscale"),
+    ("climon2-transport-devtunnel", "climon2-transport-devtunnel"),
 ];
 /// What each archive is built for. Either Mac builds both slices of the
 /// universal binaries.

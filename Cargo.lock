@@ -607,6 +607,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "climon2-transport-devtunnel"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-plugin-base",
+ "climon2-provider-stand-in",
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "climon2-transport-tailscale"
 version = "0.1.0-rc.1"
 dependencies = [
