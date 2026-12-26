@@ -1,0 +1,211 @@
+<!doctype html>
+<!-- Throwaway: compare three phone-first layouts at demo-prototype.html?variant=A, B or C. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>climon2 / Demo layout prototype</title>
+<style>
+* {box-sizing:border-box}
+body {margin:auto;max-width:1180px;background:#050605;color:#eee;font:16px/1.45 system-ui,sans-serif;padding:16px 3vw 100px;color-scheme:dark}
+header,nav,.row,form {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header {justify-content:space-between;border-bottom:1px solid #333;padding-bottom:12px}
+strong,small {color:#70df50}
+small {font:13px monospace;letter-spacing:.04em}
+button,input,summary {font:inherit;cursor:pointer;border-radius:9px;padding:10px 13px;min-height:44px}
+button,input {background:#212421;color:inherit;border:1px solid #414641}
+button:hover,summary:hover {background:#343934}
+button[aria-pressed=true],.primary {background:#70df50;color:#041204;border-color:#70df50}
+:focus-visible {outline:3px solid #ffd487;outline-offset:2px}
+input {min-width:0;flex:1;cursor:text;background:#090a09}
+h1 {font-size:clamp(1.8rem,4vw,3.6rem);line-height:1.04;letter-spacing:-.045em;margin:12px 0}
+p {color:#bfc6bf;max-width:50ch;margin:10px 0}
+section,article,aside,div {min-width:0}
+.story,.duo,.desk,.gallery {display:grid;align-items:center;gap:24px;margin:22px 0}
+.story {grid-template-columns:1fr 1fr;max-width:960px;margin-inline:auto}
+.story.expanded {grid-template-columns:1fr 2.4fr}
+.duo {grid-template-columns:minmax(300px,1fr) 2fr}
+.desk {grid-template-columns:1fr 280px;align-items:start}
+.gallery {grid-template-columns:1fr 1fr;align-items:start}
+.desk .gallery {grid-template-columns:1fr}
+.device {scroll-margin-bottom:74px}
+.device {width:100%;margin:auto;border:1px solid #444;border-radius:14px;overflow:hidden;background:#121512}
+.phone {max-width:362px;border:7px solid #353935;border-radius:32px}
+.screen {display:flex;flex-direction:column;min-height:clamp(350px,60dvh,570px)}
+.wide .screen {min-height:390px}
+.screen>* {padding:12px}
+.screen nav {gap:4px}
+.screen nav button {padding:6px 8px;font-size:14px;flex:auto}
+.wide .screen {display:grid;grid-template-columns:minmax(120px,28%) 1fr;grid-template-rows:auto 1fr auto}
+.wide nav {grid-area:2/1/4;display:flex;flex-direction:column;align-items:stretch}
+.wide nav button {flex:none;text-align:left}
+.wide .title {grid-column:1/-1}
+.title {display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap}
+pre {margin:0;flex:1;white-space:pre-wrap;overflow-wrap:anywhere;background:#080b09;color:#d5e9d7;font:14px/1.6 monospace;padding:15px}
+.notice {background:#eef3ed;color:#111;border-radius:16px;margin:10px;padding:14px}
+.notice button {background:white;color:#111;border:1px solid #aaa}
+.lock {background:linear-gradient(155deg,#184345,#13202e 60%,#262038);text-align:center;justify-content:center}
+.clock {font-size:3.6rem;font-weight:250}
+.pending {color:#ffd487}
+.sketch {border:1px dashed #596259;padding:12px;border-radius:10px}
+.sketch p {font-size:14px}
+summary {background:#171b18;margin-top:10px}
+#switch {position:fixed;bottom:10px;left:50%;transform:translateX(-50%);background:white;color:black;border-radius:40px;padding:5px;box-shadow:0 5px 24px #0009;flex-wrap:nowrap;white-space:nowrap;font-size:14px;font-weight:bold}
+#switch button {border-radius:50%;color:white;width:44px}
+#switch[hidden],body:has(input:focus) #switch {display:none}
+#status {font:13px/1.5 monospace;color:#ffd487;margin:12px 0}
+@media(max-width:800px){
+ .story,.duo,.desk,.gallery,.story.expanded {grid-template-columns:1fr;gap:14px;margin:12px auto}
+ .story h1 {font-size:1.6rem}
+ .duo .wide .screen {min-height:230px}
+ .phone {border-width:3px;border-radius:22px}
+ .screen {min-height:clamp(280px,50dvh,450px)}
+ .wide .screen {grid-template-columns:105px 1fr}
+ .wide nav button {overflow-wrap:anywhere}
+ .screen>* {padding:8px}
+ .clock {font-size:2.3rem}
+ body:has(input:focus) .screen {min-height:0}
+ form {scroll-margin-block:90px}
+}
+</style>
+<header><strong>climon2 / demo</strong><small>LAYOUT PROTOTYPE · SIMULATED</small></header>
+<main></main>
+<div id="status" role="status"></div>
+<nav id="switch" aria-label="Compare prototypes" hidden>
+ <button aria-label="Previous layout" data-do="-1">←</button>
+ <span></span>
+ <button aria-label="Next layout" data-do="1">→</button>
+</nav>
+<script>
+const main=document.querySelector('main'), bar=document.querySelector('#switch')
+const names=['Build logs','Coding assistant','Shell']
+const layouts={A:'Guided switch',B:'Handoff',C:'Workspace'}
+const params=new URLSearchParams(location.search)
+let variant=Object.hasOwn(layouts,params.get('variant'))?params.get('variant'):'A'
+const initial=()=>({view:'phone',session:0,phase:'start',pending:false,answer:'',draft:['','',''],shell:''})
+let s=initial()
+const btn=(action,text,cls='')=>`<button data-do="${action}" class="${cls}">${text}</button>`
+const esc=t=>t.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const locked=()=>['alert','dismissed'].includes(s.phase)
+function controls(){
+ return `<nav>${btn('try',s.phase==='start'?'Try it':'Try again','primary')}
+ ${s.phase==='start'?btn('skip','Skip to explore'):btn('reset','Restart demo')}
+ ${locked()||variant==='B'?'':btn('swap',s.view==='phone'?'Show wide view':'Show phone')}</nav>`
+}
+function hint(){
+ if(locked())return 'With notifications enabled, climon2 can notify you when the web monitor is in the background. This demo shows a preview only.'
+ if(s.pending)return 'Use Jump to attention to find the newest request.'
+ if(s.phase==='prompt'&&!s.answer)return 'Attention acknowledged. The assistant still needs your answer.'
+ if(s.phase==='start')return 'You’re away from your desk. Your assistant has a question.'
+ return 'Switch sessions or try ls in Shell. Your work follows you.'
+}
+function device(view){
+ const phone=view==='phone'
+ const frame=content=>`<article aria-label="${view} monitor" class="device ${view}">${content}</article>`
+ if(phone&&locked())return frame(`<div class="screen lock"><b>Notification preview</b>
+ <div class="clock">9:41</div>${s.phase==='alert'?`<div class="notice" data-card>
+ <b>climon2 · Coding assistant</b><br>Editing parser.rs<br>Needs attention
+ <div class="row" style="justify-content:center;margin-top:12px">${btn('open','Open session')}${btn('dismiss','Dismiss')}</div></div>`:
+ `<div>Dismissed · Still needs attention<br>${btn('return','Open monitor')}</div>`}</div>`)
+ if(view!==s.view)return frame(`<div class="screen"><div class="title">${phone?'Phone':'Wide web view'}</div>
+ <pre style="grid-column:1/-1">${locked()?'Monitor in background':names[s.session]+'\nControlled on '+s.view}</pre>
+ <div>${locked()?'Open the phone first.':btn('swap','Continue here')}</div></div>`)
+ const sessions=`<nav>${names.map((n,i)=>`<button data-do="s${i}" aria-pressed="${s.session===i}">${n}${i===1&&s.pending?' (!)':''}</button>`).join('')}</nav>`
+ const prompt=s.session===1&&s.phase==='prompt'&&!s.answer
+ const text=['$ cargo build\n   Compiling parser v0.8\n   Compiling cli v0.8\n   Linking demo…',
+ '› Editing parser.rs\n'+(s.answer|| (prompt?'✓ Edit complete.\n\nRun the tests? [y/n]':'Working…')),
+ '~/parser $ '+s.shell][s.session]
+ const input=s.session===0?'':`<form><input aria-label="Terminal input" autocomplete="off" placeholder="${prompt?'y or n':s.session===2?'Try ls':'Ask something'}" value="${esc(s.draft[s.session])}"><button>Send</button></form>`
+ return frame(`<div class="screen"><div class="title"><strong>${names[s.session]}</strong>
+ ${s.pending?btn('jump','Jump to attention','pending'):`<small>${phone?'Phone':'Wide'} · in control</small>`}</div>
+ ${phone?'':sessions}<pre>${esc(text)}</pre><div>${prompt?`<div class="row">${btn('yes','Run (y)','primary')}${btn('no','Skip (n)')}</div>`:''}
+ ${input}</div>${phone?sessions:''}</div>`)
+}
+function examples(){
+ return `<div class="gallery"><div class="sketch"><small>TUI · SCREENSHOT PLACEHOLDER</small>
+ <pre>Claude Code ◀   Copilot\nBuild logs   Shell\n\n[!] Coding assistant needs attention</pre>
+ <p>The TUI and web monitor have feature parity. This is the terminal’s foreground toast.</p></div>
+ <div class="sketch"><small>RELAY · SCREENSHOT PLACEHOLDER</small>
+ <pre>Relay on laptop: linked\n\nHub monitor ┬─ laptop relay → build\n            └─ lab relay → tests</pre>
+ <p>One monitor, several computers. Commands run on their own machines.</p></div></div>`
+}
+function VariantA(){
+ return `<section class="story ${s.view==='wide'?'expanded':''}"><aside><small>01 / AWAY FROM YOUR DESK</small>
+ <h1>Keep work moving from your phone.</h1><p>${hint()}</p>${controls()}</aside>${device(s.view)}</section>
+ <details><summary>See the terminal and remote computers</summary>${examples()}</details>`
+}
+function VariantB(){
+ return `<section><h2>Start on your phone. Continue at your desk.</h2>${controls()}<p>${hint()}</p>
+ <div class="duo">${device('phone')}${device('wide')}</div></section>${examples()}`
+}
+function VariantC(){
+ return `<section class="desk"><div>${device(s.view)}</div>
+ <aside><small>DEMO CONTROLS</small><p>${hint()}</p>${controls()}
+ <details><summary>Terminal & relays</summary>${examples()}</details></aside></section>`
+}
+function render(){
+ const expanded=main.querySelector('details')?.open
+ main.innerHTML={A:VariantA,B:VariantB,C:VariantC}[variant]()
+ if(expanded&&main.querySelector('details'))main.querySelector('details').open=true
+ document.querySelector('#status').textContent=`${variant} · ${s.phase} · ${locked()?'background':s.view} · ${names[s.session]} · ${s.pending?'attention pending':'no pending attention'}`
+ bar.querySelector('span').textContent=variant+' / '+layouts[variant]
+}
+function cycle(step){
+ variant='ABC'[('ABC'.indexOf(variant)+step+3)%3]
+ const url=new URL(location.href)
+ url.searchParams.set('variant',variant)
+ history.replaceState(null,'',url)
+ render()
+ window.scrollTo(0,0)
+}
+function act(a){
+ if(a==='1'||a==='-1')return cycle(Number(a))
+ if(a==='reset')s=initial()
+ if(a==='try'){
+  Object.assign(s,{view:'phone',session:0,phase:'alert',pending:true,answer:''})
+  s.draft[1]=''
+ }
+ if(a==='dismiss')s.phase='dismissed'
+ if(a==='return'||a==='skip')s.phase='explore'
+ if(a==='swap')s.view=s.view==='phone'?'wide':'phone'
+ if(/^s\d$/.test(a))s.session=Number(a[1])
+ if(a==='jump'||a==='open')s.session=1
+ if(s.session===1&&s.pending){s.pending=false;s.phase='prompt'}
+ if(a==='yes'||a==='no'){
+  s.answer=a==='yes'?'42 passed. Even the one nobody touches.':'Tests skipped. Confidence remains unmeasured.'
+  s.phase='explore'
+  s.draft[1]=''
+ }
+ render()
+ const target=main.querySelector(({try:'[data-do=open]',dismiss:'[data-do=return]',return:'[data-do=jump]',reset:'[data-do=try]'})[a]||'.device.'+s.view+' button.primary')||main.querySelector('button[aria-pressed=true]')
+ target?.focus({preventScroll:true})
+ main.querySelector('.device.'+s.view)?.scrollIntoView({block:'nearest'})
+}
+document.addEventListener('click',e=>{
+ const a=e.target.closest('[data-do]')?.dataset.do
+ if(a)act(a)
+ else if(e.target.closest('[data-card]'))act('open')
+})
+main.oninput=e=>s.draft[s.session]=e.target.value
+main.onsubmit=e=>{
+ e.preventDefault()
+ const q=s.draft[s.session].trim()
+ if(s.phase==='prompt'&&s.session===1){
+  if(/^[yn]$/i.test(q))act(q.toLowerCase()==='y'?'yes':'no')
+  return
+ }
+ if(s.session===2)s.shell=q+'\n'+(q==='ls'?'Cargo.toml  src/  tests/':'Layout stub: try ls')
+ else s.answer='› '+q+'\nI consulted the rubber duck. It wants more tests.'
+ s.draft[s.session]=''
+ render()
+ main.querySelector('input').focus()
+}
+bar.hidden=!['file:'].includes(location.protocol)&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)
+document.onkeydown=e=>{
+ if(bar.hidden||e.target.closest('input,textarea,[contenteditable]')||e.altKey||e.metaKey||e.ctrlKey)return
+ if(['ArrowLeft','ArrowRight'].includes(e.key)){
+  e.preventDefault()
+  cycle(e.key==='ArrowRight'?1:-1)
+ }
+}
+render()
+</script>
