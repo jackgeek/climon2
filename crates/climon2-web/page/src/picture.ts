@@ -16,7 +16,7 @@ const LOOKS = [
   "border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width",
   "border-left-color border-left-style border-left-width border-right-color border-right-style border-right-width",
   "border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width box-shadow color",
-  "direction font-family font-size font-style font-weight letter-spacing line-height opacity overflow-wrap",
+  "direction filter font-family font-size font-style font-weight letter-spacing line-height opacity overflow-wrap",
   "outline-color outline-offset outline-style outline-width",
   "padding-bottom padding-left padding-right padding-top text-align text-decoration-color text-decoration-line",
   "text-decoration-style text-overflow text-transform unicode-bidi vertical-align visibility white-space",

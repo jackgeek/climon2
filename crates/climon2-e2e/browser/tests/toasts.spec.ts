@@ -361,7 +361,7 @@ for (const { name, ...size } of LAYOUTS) {
     await expect(page.locator("#lost")).toBeVisible();
     await place(page);
     expect(await covers(page)).toEqual([]);
-    await expect(box(page)).toHaveCSS("opacity", "0.6");
+    await expect(box(page)).toHaveCSS("filter", "grayscale(1)");
     await page.locator("#toast-go").click();
     await expect(page.locator("#lost")).toHaveClass("flash");
     await tell(page, [toast(2, { text: "later" })]);

@@ -18,7 +18,8 @@
   align-items: center;
   align-self: start;
   justify-self: center;
-  width: min(760px, 96%);
+  /* The buttons of the header are at its right, in 304 pixels at most. */
+  width: min(760px, 100% - 624px);
   /* It takes no click from what it covers: what is under it is used as
      before. Its own buttons take theirs. They are in a line below the band
      of the headings, so that they are over no button that closes a panel
@@ -75,6 +76,10 @@
   pointer-events: auto;
 }
 
+#view #lost button:disabled {
+  color: #c4b183;
+}
+
 #view #lost button:enabled:not([aria-disabled="true"]):hover {
   background: #59461d;
 }
@@ -105,7 +110,7 @@
 
 @keyframes lost-flash {
   30% {
-    background: #8a6a1c;
+    background: #7d6019;
   }
 }
 
@@ -126,28 +131,34 @@
   pointer-events: none;
 }
 
-/* What is stale: the sidebar is hatched, and the header, the strip, the
-   lists and what the page said are dimmed. The session is dimmed less, so
-   that it reads well. The time is in the bar and nowhere else. */
-#view.stale #sidebar {
+/* What is stale is hatched, and all of it but the sidebar has lost its
+   colours. No text is dimmed: each keeps its contrast, and a session's name
+   and the mark of the links, which are in a colour, have that of the text.
+   The session itself is dimmed a little, unless its user asked for more
+   contrast in it. The time is in the bar and nowhere else. */
+#view.stale :is(#sidebar, #header, #strip, #said, #list-rows, #annotations, #browsers, #pair-states, #toast) {
   background-image: repeating-linear-gradient(
     135deg,
-    rgb(229 192 123 / 12%) 0 6px,
+    rgb(229 192 123 / 10%) 0 6px,
     transparent 6px 12px
   );
 }
 
-#view.stale #header,
-#view.stale #strip,
-#view.stale #said,
-#view.stale #list-rows,
-#view.stale #annotations,
-#view.stale #browsers,
-#view.stale #pair-states {
-  opacity: 0.6;
+#view.stale :is(#header, #strip, #said, #list-rows, #annotations, #browsers, #pair-states, #toast) {
+  filter: grayscale(1);
 }
 
-#view.stale #terminal {
+#view.stale .status-items :is(.label, .links) {
+  color: inherit !important;
+}
+
+/* The highlighted row is a little darker, so that the edge of a session in
+   red is still seen on it without its colour. */
+#view.stale #list-rows button:is([aria-selected="true"], :focus) {
+  background: #173f6c;
+}
+
+#view.stale #terminal:not(.contrast) {
   opacity: 0.85;
 }
 
@@ -160,11 +171,14 @@
   margin-top: 80px;
 }
 
-/* The header may fold in a page of this width, with the widest sidebar, and
-   its buttons are then a line lower (main.css). So are the bar's. */
+/* A page of this width has no room for the bar beside those buttons. It lies
+   under the header, over the top of the session. */
 @media (width < 1168px) {
   #view:not(.phone, .empty) > #lost {
-    grid-template-rows: 100px 34px auto;
+    grid-row-start: 2;
+    width: min(760px, 96%);
+    border-top-width: 2px;
+    border-radius: 10px;
   }
 
   #view.stale #banner {

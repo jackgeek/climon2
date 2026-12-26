@@ -129,8 +129,3 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-
-/* The connection is lost, and what the toast says may be past. */
-#view.stale #toast {
-  opacity: 0.6;
-}

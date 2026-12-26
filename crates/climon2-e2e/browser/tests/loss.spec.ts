@@ -102,7 +102,7 @@ function stale(page: Page) {
     const drawn = (id: string) => getComputedStyle(document.getElementById(id) as HTMLElement);
     return {
       view: (document.getElementById("view") as HTMLElement).className.split(" ").includes("stale"),
-      dimmed: ["header", "strip", "said", "list-rows"].map((id) => drawn(id).opacity),
+      grey: ["header", "strip", "said", "list-rows"].map((id) => drawn(id).filter),
       hatched: drawn("sidebar").backgroundImage.startsWith("repeating-linear-gradient"),
     };
   });
@@ -112,7 +112,7 @@ test("WLOSS-02: the bar says at once what is lost and when the page was last tol
   for (const [code, says] of REASONS) {
     await fed(page, web, [PREFERENCES, sessions([row("1", { title: "vim" })]), { type: "selection", session: "1", ...live }]);
     await expect(bar(page)).toBeHidden();
-    expect(await stale(page)).toEqual({ view: false, dimmed: ["1", "1", "1", "1"], hatched: false });
+    expect(await stale(page)).toEqual({ view: false, grey: ["none", "none", "none", "none"], hatched: false });
     await page.clock.runFor(7000);
     await tell(page, [{ type: "ping" }]);
     const last = await page.evaluate(() => new Date(Date.now()).toTimeString().slice(0, 8));
@@ -131,7 +131,7 @@ test("WLOSS-02: the bar says at once what is lost and when the page was last tol
     await expect(bar(page)).toHaveRole("alert");
     await expect(page.locator("#lost-says")).toHaveText(says);
     await expect(page.locator("#lost-at")).toHaveText(`last update ${last}`);
-    expect(await stale(page)).toEqual({ view: true, dimmed: ["0.6", "0.6", "0.6", "0.6"], hatched: true });
+    expect(await stale(page)).toEqual({ view: true, grey: Array(4).fill("grayscale(1)"), hatched: true });
     // Its words were written once, each part of them, and a flash writes none.
     expect(await page.evaluate(() => written)).toBe(2);
     await page.locator("#terminal").click();
