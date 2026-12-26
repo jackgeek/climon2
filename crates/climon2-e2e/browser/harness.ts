@@ -68,6 +68,8 @@ interface Fixtures {
    * unless a file's `test.extend` says otherwise.
    */
   reported: string[];
+  /** Whether the web monitor's home has yet to show the first-run hint. It has shown it, unless a file's `test.use` says otherwise. */
+  introduces: boolean;
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -116,8 +118,9 @@ function scenarios(judge: (faults: string[]) => void) {
     addresses: [[], { option: true }],
     settings: [[], { option: true }],
     reported: [[], { option: true }],
-    web: async ({ addresses, settings, reported, used }, use, info) => {
-      const web = await WebMonitor.start(addresses, settings, reported);
+    introduces: [false, { option: true }],
+    web: async ({ addresses, settings, reported, introduces, used }, use, info) => {
+      const web = await WebMonitor.start(addresses, settings, reported, introduces);
       await use(web);
       try {
         // It still runs, unless the blanket checks stopped it.

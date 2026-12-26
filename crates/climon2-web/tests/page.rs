@@ -202,6 +202,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/emulator.ts",
             "src/failing.ts",
             "src/finger.ts",
+            "src/first-run.ts",
             "src/fit.ts",
             "src/font-buttons.ts",
             "src/foreign.ts",

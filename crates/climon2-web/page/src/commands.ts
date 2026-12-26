@@ -117,22 +117,32 @@ function beside({ id, session }: Command, listed: boolean): string | undefined {
   return id === "session.take_control" ? NO_SCREEN : undefined;
 }
 
-/**
- * The keys of `command` as the palette names them, spelled for `mode`: a key
- * that is pressed after `prefix` says so, and one that acts inside one
- * element is alone. The prefix twice sends it.
- */
-export function spelled({ id, scope, keys }: Command, mode: Mode, prefix: string): string[] {
-  const own = keys.map(({ key, source }) => {
-    const pressed = scope !== "everywhere" || alone(mode, key) ? key : `${prefix} then ${key}`;
+/** What the user presses for `key` of `command` in `mode`: a command's key inside one element is alone, and one that is pressed after `prefix` says so. */
+function pressing({ scope }: Command, key: string, mode: Mode, prefix: string): string {
+  return scope !== "everywhere" || alone(mode, key) ? key : `${prefix} then ${key}`;
+}
+
+/** The keys of `command` as the palette names them, spelled for `mode`. The prefix twice sends it. */
+export function spelled(command: Command, mode: Mode, prefix: string): string[] {
+  const own = command.keys.map(({ key, source }) => {
+    const pressed = pressing(command, key, mode, prefix);
     return source === "fixed" ? `${pressed} (fixed)` : pressed;
   });
-  return id === "session.send_prefix" ? [`${prefix} then ${prefix}`, ...own] : own;
+  return command.id === "session.send_prefix" ? [`${prefix} then ${prefix}`, ...own] : own;
+}
+
+/** The keys that the web monitor told, as far as naming one goes. */
+export type Bound = { prefix: string; commands: readonly Command[] };
+
+/** What the user presses in `mode` for the command `id`, by its first key. Nothing when it has none. */
+export function first(id: string, { prefix, commands }: Bound, mode: Mode): string | undefined {
+  const command = commands.find((command) => command.id === id);
+  const key = command?.keys[0]?.key;
+  return command && key !== undefined ? pressing(command, key, mode, prefix) : undefined;
 }
 
 /** The hint of the palette, which names its first key. Empty where it has none. */
-export function hint(bindings: { prefix: string; commands: readonly Command[] } | undefined, mode: Mode): string {
-  const palette = bindings?.commands.find(({ id }) => id === "palette");
-  const [key] = bindings && palette ? spelled(palette, mode, bindings.prefix) : [];
+export function hint(bindings: Bound | undefined, mode: Mode): string {
+  const key = bindings && first("palette", bindings, mode);
   return key === undefined ? "" : `${key}: Commands`;
 }

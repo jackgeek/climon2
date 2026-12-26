@@ -43,7 +43,7 @@ that `hello` lists as told once. It is one text message that holds a
 | `copy` | A program in a session copied to the clipboard. |
 | `overflow` | `More events occurred. Check sessions list`: it stands for those that found the queue full. |
 | `notice` | Something about what the user of this web view did, such as a preference that could not be saved. |
-| `hint` | The first-run hint. It is not sent yet. |
+| `hint` | A hint about climon2 itself. It is not sent: the page makes the first-run hint by itself, and saves [`first_run_hint_shown`](preferences.md) once it was drawn. |
 | `announcement` | Who can get in changed: see [Announcements](#announcements). |
 
 ## The web view answers

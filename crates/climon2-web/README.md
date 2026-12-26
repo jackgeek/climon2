@@ -2351,7 +2351,7 @@ reads them when it starts:
 | `client.escape_prefix` | The prefix |
 | `client.take_control_key` | The key of Take control on the take control screen |
 | `tui.keys.mode` | The key mode until the user chooses one. The choice is a [preference](#preferences) and holds from then on, whatever the setting says. |
-| `tui.show_key_hints` | Whether the page may name keys as a reminder, as the palette hint does. The first-run hint comes with [#1402](https://github.com/jackgeek/climon2/issues/1402). |
+| `tui.show_key_hints` | Whether the page may name keys as a reminder, as the palette hint does, and whether it shows [the first-run hint](#the-first-run-hint). |
 | `monitor.limits`, with `payload.clipboard_kib` | What the web monitor may hold, and the largest [copy](#a-sessions-clipboard-copy) it fetches |
 
 **No other `tui` setting changes a web view.** The web monitor's read of the
@@ -3700,6 +3700,44 @@ What it does not do yet:
 - News that comes while no web view is connected is told in no toast later.
   The session's status in the sessions list says it.
 
+### The first-run hint
+
+The first web view of a climon2 home that has room for it says once how to
+open the commands and how to leave the session
+([#1402](https://github.com/jackgeek/climon2/issues/1402)). It is the web
+view's [first-run toast](../../GLOSSARY.md#status-and-attention):
+
+| The device is used by | It says |
+|---|---|
+| A keyboard | `Press Ctrl+P for commands, and Ctrl+5 then Tab to leave the session`, with the prefix and the keys as they are bound now, spelled for the key mode. A command with no key is left out. |
+| A finger, in the phone layout | `Tap ☰ (Sessions and commands) for commands and to leave the session` |
+| A finger, in the wide layout | `Tap Commands, the first button of the toolbar, or ☰ (Sessions and commands) to leave the session` |
+
+What it promises:
+
+- **It has shown once it was drawn in full**, and not before: not while the
+  load screen may lie over it, in a page that cannot be seen, or with no clear
+  place for it. Then the page saves the preference `first_run_hint_shown`, and
+  no browser shows it again.
+- **It goes by the page's clock, and shows for eight seconds**, as long as the
+  terminal monitor's tips. A tap or its button dismisses it.
+- **Every toast of the web monitor goes first.** One that comes while the hint
+  shows takes its place, and the hint has its whole time again after it.
+- **With `tui.show_key_hints = false` there is none**, on a touch device
+  neither, and nothing is saved.
+
+What it does not promise:
+
+- Two pages that are opened at the same moment may both show it.
+- It is not kept from showing again if the preference could not be saved and
+  the web monitor starts again. A toast says that it could not.
+- While the user has hidden the drawers, the wide layout has no toolbar until
+  they are shown again, and the hint for a finger names it all the same.
+
+The page makes it (`page/src/first-run.ts`), because only the page knows the
+layout and the device, and draws it as it draws any toast. The web monitor
+numbers no toast for it and is told of none.
+
 ### Announcements
 
 Every change to who can get in is announced
@@ -5005,6 +5043,15 @@ The licences of the packages, the font and the icons are in
   far: `sidebar`, `sidebar_width`, `drawers_hidden` and `font_size_wide`. A
   ticket that lets the page change another preference adds it to `CHANGES`
   there.
+- `crates/climon2-e2e/browser/tests/first-run.spec.ts` holds WPREF-04. With a
+  real web monitor, in the three browsers: the first page draws the hint, the
+  file has it saved, and neither a reload nor a second paired browser shows it
+  again. With pages that the test feeds, in both layouts: the keys as they are
+  bound, which then do what it says, its words whole and over no control, none
+  with key hints off, one that waits for room and does not count meanwhile, and
+  one that gives way to a toast of the web monitor's. What it says to a finger
+  is held in Chromium, which simulates one. `page/tests/first-run.test.ts`
+  holds its words and its times.
 - `crates/climon2-e2e/browser/tests/font-size.spec.ts` holds WUI-13 at the
   Page layer in Chromium, Firefox and WebKit. On real sessions the size is
   changed by the mouse and by the keyboard, both layouts are reloaded, and

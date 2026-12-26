@@ -159,15 +159,17 @@ export class WebMonitor {
    * lists the public addresses `addresses`, each written as the
    * `web.addresses` setting has it: `https://` and a host name. Each of
    * `settings` is one more line of its `config.toml`. Its transport, which
-   * only a test build has, reports the addresses `reported`.
+   * only a test build has, reports the addresses `reported`. Its home has
+   * shown the first-run hint already, unless `introduces` is true.
    */
   static async start(
     addresses: readonly string[] = [],
     settings: readonly string[] = [],
     reported: readonly string[] = [],
+    introduces = false,
   ): Promise<WebMonitor> {
     for (let tries = 1; ; tries += 1) {
-      const started = await WebMonitor.tried(await freePort(), addresses, settings, reported);
+      const started = await WebMonitor.tried(await freePort(), addresses, settings, reported, introduces);
       if (started instanceof WebMonitor) {
         return started;
       }
@@ -183,6 +185,7 @@ export class WebMonitor {
     addresses: readonly string[],
     settings: readonly string[],
     reported: readonly string[],
+    introduces: boolean,
   ): Promise<WebMonitor | string> {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
@@ -191,6 +194,9 @@ export class WebMonitor {
     const transport = `web.transport = "${reported.length > 0 ? "mytunnel" : "none"}"`;
     const lines = [`web.port = ${port}`, listed, transport, ...settings, ""];
     await writeFile(join(home, "config.toml"), lines.join("\n"));
+    if (!introduces) {
+      await writeFile(join(home, "web-preferences.toml"), "version = 1\nfirst_run_hint_shown = true\n", { mode: 0o600 });
+    }
     await writeFile(clockFile(folder), "0");
     await writeFile(transportFile(folder), reported.join("\n"));
     const web = new WebMonitor(home, folder, port, addresses, reported);
