@@ -90,6 +90,11 @@ export class Showing {
     }
   }
 
+  /** Whether a picture of this connection has begun, in the place of any before. */
+  get began(): boolean {
+    return this.latest !== undefined;
+  }
+
   private freezes(): void {
     this.screen.freeze(this.stale || this.small || this.view === "history");
   }

@@ -8,7 +8,7 @@ import { Frames } from "../frames";
 import { given } from "../given";
 import { type Clocks, expect, test } from "../harness";
 import { signedIn } from "../pairing";
-import { Touch, middle } from "../phone";
+import { Touch, inRow } from "../phone";
 import { keepsSize, long, resizesOnce } from "../resizing";
 import { resizeWindow } from "../room";
 import { seen, wheel } from "../scrolling";
@@ -99,6 +99,9 @@ test("WUI-13: smaller and larger change the session's text alone, in each layout
   await expect(larger(page)).toBeFocused();
   await once(() => page.keyboard.press("Enter"));
   await fills(page, 16, frames);
+  // Back in the session, as it was before: the line of where the keyboard is goes.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#away")).toBeHidden();
   expect(await others(page)).toEqual(before);
   expect(await program.got()).toBe("a");
 
@@ -131,11 +134,13 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
     frames.latest.columns === frames.sizes.at(-1)?.columns && frames.latest.rows === frames.sizes.at(-1)?.rows ? true : undefined,
   );
   await fills(page, 12, frames);
+  // The row goes sideways to its end, where the font buttons are, and stays there.
+  await inRow(page.locator("#key-settings"));
   const before = await others(page);
   const once = (act: () => Promise<void>) => resizesOnce(page, clocks, frames, act);
   const [less, more] = ["Smaller font", "Larger font"].map((name) => page.locator("#key-row").getByRole("button", { name }));
   // They are at the right, before Settings (resolution #1139, item 6).
-  expect(await page.locator("#key-row button:visible").evaluateAll((all) => all.map((one) => one.id))).toEqual([
+  expect(await page.locator("#key-row button:not(.key):visible").evaluateAll((all) => all.map((one) => one.id))).toEqual([
     "key-sessions",
     "key-compose",
     "key-copy",
@@ -144,9 +149,9 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
     "key-full-screen",
     "key-settings",
   ]);
-  await once(async () => touch.taps(await middle(page, "#key-larger-font")));
+  await once(async () => touch.taps(await inRow(page.locator("#key-larger-font"))));
   await fills(page, 13, frames);
-  await once(async () => touch.taps(await middle(page, "#key-smaller-font")));
+  await once(async () => touch.taps(await inRow(page.locator("#key-smaller-font"))));
   await fills(page, 12, frames);
   await more.focus();
   await once(() => page.keyboard.press("Enter"));
@@ -164,12 +169,12 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
   await fills(page, 13, frames);
 });
 
-test("WUI-13: the size ends at 8 and at 40 pixels, where its button says so and does nothing @all", async ({ page, web, clocks }) => {
+test("WUI-13: the size ends at 6 and at 40 pixels, where its button says so and does nothing @all", async ({ page, web, clocks }) => {
   await given(page, web, "text");
   await shows(page, clocks, "text");
   const chosen = async () => (await asked(page, "preference_set")).map(({ name, value }) => [name, value]);
   for (const [size_, at, other, end] of [
-    [9, smaller(page), larger(page), 8],
+    [7, smaller(page), larger(page), 6],
     [39, larger(page), smaller(page), 40],
   ] as const) {
     await tell(page, [{ ...PREFERENCES, font_size_wide: size_ }]);
@@ -294,7 +299,7 @@ test("WUI-13: retained history keeps its cells and the user's place at every siz
     expect([columns, rows.length], `${pixels} pixels`).toEqual([120, 40]);
   };
   // A user at the newest row stays there.
-  for (const pixels of [30, 8, 13]) {
+  for (const pixels of [30, 6, 13]) {
     await sized(pixels);
     expect((await inSight(page)).at(-1), `${pixels} pixels`).toMatch(/^row 300\./);
   }
@@ -366,7 +371,7 @@ test("WUI-13: a user who is scrolled back in a live session stays on their rows,
   });
   const reports = async () => (await asked(page, "report")).filter(({ scrolled }) => !scrolled).length;
   const live = await reports();
-  for (const pixels of [40, 8, 21]) {
+  for (const pixels of [40, 6, 21]) {
     await tell(page, [{ ...PREFERENCES, font_size_wide: pixels }]);
     await expect.poll(() => size(page)).toBe(pixels);
     await clocks.advance(FRAME);
@@ -387,7 +392,7 @@ test("WUI-13: every cell is in its place at every size @all", async ({ page, web
   const looks = [...["\x1b[0m", "\x1b[1m", "\x1b[3m"].map((look) => look + letters), "\x1b[0m" + "\x1b[31ma\x1b[0m\u2502 b".repeat(columns / 4)];
   await page.evaluate((output) => gives(output), looks.join("\r\n"));
   await shows(page, clocks, letters);
-  for (let pixels = 8; pixels <= 40; pixels += 1) {
+  for (let pixels = 6; pixels <= 40; pixels += 1) {
     await tell(page, [{ ...PREFERENCES, font_size_wide: pixels }]);
     await expect.poll(() => size(page)).toBe(pixels);
     await clocks.advance(FRAME);

@@ -31,6 +31,7 @@ use climon2_platform::{
     link_socket::{self, LinkListener, LinkStream},
     randomness,
 };
+use climon2_test_home::{TempHome, temp_home};
 #[allow(unused_imports)] // Not every test file leaves.
 pub use leaving::{Standing, leave};
 use std::{
@@ -914,8 +915,8 @@ impl Consumer for Fake {
     }
 }
 
-pub fn home() -> (tempfile::TempDir, PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+pub fn home() -> (TempHome, PathBuf) {
+    let directory = temp_home();
     let root = fs::canonicalize(directory.path()).unwrap();
     (directory, root)
 }

@@ -1,0 +1,31 @@
+// Draws which parts of the page show around the session, and the sidebar's
+// width and what it is: expanded, or collapsed to its circles. What shows is
+// decided in layout.ts, and what each part holds is its own file's.
+import type { Layout } from "./layout";
+
+const element = (id: string) => document.getElementById(id) as HTMLElement;
+
+/** Draws the parts of `layout`. The sidebar has its list once the sessions are `listed`. */
+export function draw(layout: Layout, listed: boolean): void {
+  const { shown, sidebar } = layout;
+  const collapsed = sidebar === "collapsed";
+    element("sidebar").hidden = !shown.sidebar;
+    element("sessions").hidden = !listed;
+    element("sessions").classList.toggle("compact", !collapsed);
+    element("sidebar").classList.toggle("collapsed", collapsed);
+    const width = layout.width(innerWidth);
+    element("sidebar").style.width = collapsed ? "53px" : `${width}px`;
+    element("edge").setAttribute("aria-valuenow", `${width}`);
+    const swap = collapsed ? "Expand sessions" : "Collapse sessions";
+    element("collapse").title = swap;
+    element("collapse").setAttribute("aria-label", swap);
+    element("header").hidden = !shown.header;
+    element("show-sessions").hidden = sidebar !== "closed";
+    element("show-drawers").hidden = !shown.wayBack;
+    element("strip").hidden = !shown.strip;
+    // The key row has the way to the sessions where there is one. It needs
+    // no button for a keyboard that a device has by itself.
+    element("strip-sessions").hidden = shown.keyRow;
+    element("strip-keyboard").hidden = !shown.keyRow;
+    element("touch-keyboard").hidden = !shown.keyRow;
+}

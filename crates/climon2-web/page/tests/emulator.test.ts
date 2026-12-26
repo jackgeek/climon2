@@ -18,11 +18,13 @@ afterEach(() => {
 
 const encoder = new TextEncoder();
 
-function started() {
+function started(awaits = false) {
   /** What it said, in order: input as its kind and text, and each new place of the user. */
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
+    made: (text) => text !== "used up",
+    awaits: () => awaits,
     pasted: (text) => said.push(["pasted", text]),
     reads: ({ back, older }) => said.push(older ? "older" : back),
   });
@@ -370,4 +372,46 @@ test("a frozen picture keeps the user's place, and takes nothing typed or pasted
   terminal.input("k");
   emulator.pastes("text");
   expect(said()).toEqual([false, [KEYS, "k"], ["pasted", "text"]]);
+});
+
+test("a text that no key made is typed, unless a command had it, and so are keys that the page read", () => {
+  const { emulator, terminal, said } = started();
+  const textarea = { value: "typed before" };
+  Object.defineProperty(terminal, "textarea", { value: textarea });
+  emulator.makes("used up");
+  expect(said()).toEqual([]);
+  emulator.makes("é");
+  expect(textarea.value).toBe("typed before");
+  emulator.types("\x1d");
+  expect(textarea.value).toBe("");
+  // The characters of its bytes.
+  expect(said()).toEqual([
+    [KEYS, "\xc3\xa9"],
+    [KEYS, "\x1d"],
+  ]);
+});
+
+test("a press that the page made is heard with Alt as Alt, and it is told whether anything took it", () => {
+  const { emulator, terminal } = started();
+  const heard: unknown[] = [];
+  const press = { key: "x" } as KeyboardEvent;
+  for (const free of [true, false]) {
+    const textarea = {
+      dispatchEvent(event: Event) {
+        heard.push([event, terminal.options.macOptionIsMeta]);
+        return free;
+      },
+    };
+    Object.defineProperty(terminal, "textarea", { value: textarea, configurable: true });
+    expect(emulator.presses(press)).toBe(free);
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+  }
+  expect(heard).toEqual([
+    [press, true],
+    [press, true],
+  ]);
+});
+
+test("the user's part says whether the next character is a key", () => {
+  expect([started(true).emulator.awaits, started(false).emulator.awaits]).toEqual([true, false]);
 });

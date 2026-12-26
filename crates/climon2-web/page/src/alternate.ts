@@ -7,9 +7,14 @@ import type { Terminal } from "@xterm/xterm";
 
 const ALTERNATE_SCROLL = 1007;
 
+/** How many rows of the finger are one turn of the wheel: most programs scroll by as many for it. */
+const TURN = 3;
+
 export class Alternate {
   /** Whether the program asked for the cursor keys. */
   private asked = false;
+  /** The rows of the finger that are no whole turn of the wheel yet. */
+  private rest = 0;
 
   constructor(private readonly terminal: Terminal) {
     const { parser } = terminal;
@@ -38,21 +43,39 @@ export class Alternate {
     return this.asked || !this.alone;
   }
 
+  /** A finger was put on the session. */
+  touched(): void {
+    this.rest = 0;
+  }
+
   /**
-   * A finger was drawn `rows` rows on, or back if negative. A program that
-   * has the mouse is told nothing of it: a finger is no wheel.
+   * A finger was drawn `rows` rows on, or back if negative. Returns how many
+   * turns of the wheel that is, on or back, for a program that has the mouse.
    */
-  drawn(rows: number): void {
+  drawn(rows: number): number {
     if (this.asked && this.alone) {
       const key = this.terminal.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[";
       const [up, down] = [Math.max(-rows, 0), Math.max(rows, 0)];
       this.terminal.input(`${key}A`.repeat(up) + `${key}B`.repeat(down));
     }
+    return this.full && !this.alone ? this.turns(rows) : 0;
+  }
+
+  /** How many turns of the wheel `rows` more rows of the finger make. */
+  private turns(rows: number): number {
+    this.rest += rows;
+    const turns = Math.trunc(this.rest / TURN);
+    this.rest -= turns * TURN;
+    return turns;
+  }
+
+  /** Whether the alternate screen is there. */
+  private get full(): boolean {
+    return this.terminal.buffer.active.type === "alternate";
   }
 
   /** Whether the alternate screen is there, and its program does not have the mouse. */
   private get alone(): boolean {
-    const { buffer, modes } = this.terminal;
-    return buffer.active.type === "alternate" && modes.mouseTrackingMode === "none";
+    return this.full && this.terminal.modes.mouseTrackingMode === "none";
   }
 }

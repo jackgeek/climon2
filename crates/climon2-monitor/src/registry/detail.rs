@@ -1,7 +1,7 @@
 //! What a row lists beyond its [`View`](super::View), for a consumer that
 //! sends rows to a device that lays them out and sorts them itself, as the
 //! web monitor does (#1337).
-use super::{Group, Registry, State, literal};
+use super::{Group, Registry, literal};
 use crate::machine::SessionAt;
 use std::time::SystemTime;
 
@@ -40,11 +40,12 @@ impl Registry {
     /// What `id`'s row lists beyond its view, if it has a row.
     pub(crate) fn detail(&self, id: &SessionAt) -> Option<Detail> {
         let row = self.rows.get(id)?;
-        let (group, changed, _) = row.standing_while(self.down_since(id.machine));
+        let down = self.down_since(id.machine);
+        let (group, changed, _) = row.standing_while(down);
         Some(Detail {
             title: row.title.as_deref().map(literal),
             command: literal(&row.listing.command()),
-            needs_attention: group == Group::Status(State::NeedsAttention),
+            needs_attention: row.needing_since(down).is_some(),
             order: group.place(),
             changed,
         })

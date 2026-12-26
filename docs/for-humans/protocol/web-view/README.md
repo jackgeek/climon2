@@ -66,16 +66,28 @@ Use the [overview](../README.md), the
 | [setup.md](setup.md) | `setup`: what does not change while a web view is connected. |
 | [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
-| [relays.md](relays.md) | `relays`: the relays, and whether the link to each is down. |
+| [relays.md](relays.md) | `relays`: the relays, how the link to each stands, and what applies to it. |
+| [relay-pair.md](relay-pair.md) | `relay_pair`: a web view has the web monitor pair with a relay. |
+| [relay-edit.md](relay-edit.md) | `relay_edit`: a web view changes a relay's name, its address or both. |
+| [relay-disconnect.md](relay-disconnect.md) | `relay_disconnect`: a web view closes the link to a relay. |
+| [relay-reconnect.md](relay-reconnect.md) | `relay_reconnect`: a web view has the link to a relay dialled again. |
+| [relay-forget.md](relay-forget.md) | `relay_forget`: a web view forgets a relay. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
+| [bindings.md](bindings.md) | `bindings`: the commands and their keys. |
+| [binding-set.md](binding-set.md) | `binding_set`: a web view gives a command another key. |
+| [binding-remove.md](binding-remove.md) | `binding_remove`: a web view takes a key from a command. |
+| [binding-reset.md](binding-reset.md) | `binding_reset`: a web view gives one command its default keys again, or every command. |
+| [availability.md](availability.md) | `availability`: the commands that cannot run now, and why. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
+| [attention-jump.md](attention-jump.md) | `attention_jump`: a web view goes to the newest session that needs attention. |
 | [session-acknowledge.md](session-acknowledge.md) | `session_acknowledge`: a web view says that its user came back to its session. |
 | [session-take-control.md](session-take-control.md) | `session_take_control`: a web view takes control from its take control screen. |
 | [session-delete.md](session-delete.md) | `session_delete`: a web view deletes a session, as its user confirmed it. |
 | [annotations-set.md](annotations-set.md) | `annotations_set`: a web view saves a session's name, colour or note. |
 | [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
 | [snapshot-take.md](snapshot-take.md) | `snapshot_take`: a web view asks for the screen and history of its session as plain text. |
-| [part.md](part.md) | `part`: one part of that paste, or of that snapshot. |
+| [clipboard-pull.md](clipboard-pull.md) | `clipboard_pull`: a web view asks for the text that a session last copied. |
+| [part.md](part.md) | `part`: one part of that paste, of that snapshot, or of that copy. |
 | [part-ack.md](part-ack.md) | `part_ack`: the side that takes the parts has taken these. |
 | [input-discarded.md](input-discarded.md) | `input_discarded`: the session could not take some of a web view's input. |
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
@@ -93,6 +105,7 @@ Use the [overview](../README.md), the
 | [browsers.md](browsers.md) | `browsers`: every paired browser and passkey, and who is connected. |
 | [browser-rename.md](browser-rename.md) | `browser_rename`: a web view renames one paired browser. |
 | [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
+| [browser-mute.md](browser-mute.md) | `browser_mute`: a web view turns one paired browser's notifications off. |
 | [result.md](result.md) | `result`: the one answer to a request. |
 | [pairing.md](pairing.md) | `pairing`: the pairing of another browser that this paired browser started. |
 | [pairing-start.md](pairing-start.md) | `pairing_start`: a web view starts pairing another browser. |
@@ -156,7 +169,9 @@ any version can learn that it is out of date:
 
 On code 4000 or status 409 the page reloads itself, with two exceptions:
 
-- It holds unsaved text. It says `climon2 was upgraded. Reload to continue.`
+- It holds text that its user typed and has neither inserted nor saved: in
+  the composer, or in a session's name or note. It says
+  `climon2 was upgraded. Reload to continue.`, shows that text to be copied,
   and waits for the user.
 - It has just reloaded itself for this reason. It says
   `This page is out of date.` with a Reload button and does not try again, so
@@ -164,7 +179,11 @@ On code 4000 or status 409 the page reloads itself, with two exceptions:
 
 So that the next page knows, the page leaves a marker before it reloads
 itself, in the browser's session storage, which belongs to that one tab. The
-next page deletes it as it reads it. A page counts as just reloaded until the
+marker holds the session reference of the session that the page showed last, or
+nothing, and nothing else. The next page deletes it as it reads it. It then says
+[`hello`](#hello) as a page that connected again `itself`, with that session,
+so it takes the session from nobody. A page that has to pair first, or that its
+user reloads, says that its `user` opened it. A page counts as just reloaded until the
 web monitor sends it a challenge or answers its `POST` with status 200. Where
 the browser keeps no session storage, the page does not reload itself and
 shows the button at once.
@@ -304,11 +323,12 @@ The side that takes a run acknowledges its parts with
 too. The last part has none: what completes the run follows it. A part that
 is not the last holds text.
 
-So far a paste ([`paste`](paste.md)) and a snapshot
-([`snapshot_take`](snapshot-take.md)) travel so.
+A paste ([`paste`](paste.md)), a snapshot
+([`snapshot_take`](snapshot-take.md)) and a clipboard copy
+([`clipboard_pull`](clipboard-pull.md)) travel so.
 
-Lists have no such run. `sessions` and `relays` send each changed row on its
-own, many to a message.
+Lists have no such run. `sessions` sends each changed row on its own, many
+to a message, and `relays` sends its whole list each time.
 
 ## Messages from the web monitor
 
@@ -333,10 +353,10 @@ the web monitor keeps only the newest of each.
 | [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
-| [`relays`](relays.md) | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. So far it holds the whole list in `rows`, with `relay`, `name` and `down` for each, and `notice`. |
+| [`relays`](relays.md) | `rows`, `notice` | The links dialog and the links slot. It holds the whole list each time. `notice` is set while changes are not followed. |
 | [`toast`](toast.md) | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, state, session, machine, text, detail, remaining_ms}`. Not sent before the web view's first toast. |
-| `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
-| `availability` | `commands` | For the selected session, each command that cannot run now and why. |
+| [`bindings`](bindings.md) | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, its group, where its keys act (`scope`), whether its saved entry is ignored, keys, each key's source and warnings. `notice` names a problem with the saved file. |
+| [`availability`](availability.md) | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
 | [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
@@ -360,10 +380,10 @@ delete_label, delete_error, annotate}`:
 - `delete_error` is null, or why the latest Delete did not end the session.
 - `annotate` is null, or why annotations cannot be changed now.
 
-A row of `relays` is `{relay, name, state, version, address, last_linked,
-fingerprint, paired, reason, next, commands}`. A session's relay is the first
-half of its session reference. So far a row is `{relay, name, down}`
-([`relays`](relays.md)).
+A row of `relays` is `{relay, name, down, state, label, version, address,
+last_linked, fingerprint, paired, reason, commands}`
+([`relays`](relays.md)). A session's relay is the first half of its session
+reference.
 
 ### Events
 
@@ -390,7 +410,7 @@ Reports have no answer.
 | [`pong`](pong.md) | | Answers `ping`. |
 | [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
 | [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
-| [`part_ack`](part-ack.md) | `id`, `number` | The page has taken this part of a snapshot, and every one before it. |
+| [`part_ack`](part-ack.md) | `id`, `number` | The page has taken this part of a snapshot or of a clipboard copy, and every one before it. |
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
 | [`toast_shown`](toast-shown.md) | `toast` | The toast is fully drawn and visible. |
@@ -410,27 +430,27 @@ never sent again.
 | Type | Fields | Purpose |
 |---|---|---|
 | [`session_select`](session-select.md) | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
-| `attention_jump` | | Select the newest session needing attention. |
+| [`attention_jump`](attention-jump.md) | | Select the newest session needing attention, and take it. |
 | [`session_take_control`](session-take-control.md) | `session` | Take control from the placeholder. |
 | [`session_acknowledge`](session-acknowledge.md) | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
 | [`session_delete`](session-delete.md) | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
 | [`annotations_set`](annotations-set.md) | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
 | [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |
-| `clipboard_pull` | `session` | Fetch the session's clipboard copy, as parts. |
+| [`clipboard_pull`](clipboard-pull.md) | `session` | Fetch the session's clipboard copy, as parts. A later one takes the place of an earlier one, in any web view. |
 | [`snapshot_take`](snapshot-take.md) | `session` | Fetch the screen and history as plain text, as parts. One at a time for each web view. |
-| `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
-| `binding_remove` | `command`, `key` | Remove a key. |
-| `binding_reset` | `command` | Restore one command's keys, or all when null. |
+| [`binding_set`](binding-set.md) | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
+| [`binding_remove`](binding-remove.md) | `command`, `key` | Remove a key. |
+| [`binding_reset`](binding-reset.md) | `command` | Restore one command's keys, or all when null. |
 | [`preference_set`](preference-set.md) | `name`, `value` | Change one web view preference. |
-| `relay_pair` | `address`, `pin` | Pair a relay. |
-| `relay_edit` | `relay`, `name`, `address` | Change a relay's name, address or both. |
-| `relay_disconnect`, `relay_reconnect`, `relay_forget` | `relay` | The links dialog's commands. |
+| [`relay_pair`](relay-pair.md) | `relay`, `address`, `pin` | Pair with a new relay at `address`, or again with the remembered `relay`. One at a time for the whole web monitor. Its `result` comes when the pairing has ended. |
+| [`relay_edit`](relay-edit.md) | `relay`, `name`, `address` | Change a relay's name, address or both. Null leaves one as it is. |
+| [`relay_disconnect`](relay-disconnect.md), [`relay_reconnect`](relay-reconnect.md), [`relay_forget`](relay-forget.md) | `relay` | The links dialog's commands. |
 | [`pairing_start`](pairing-start.md) | `address` | Start pairing another browser. |
 | [`pairing_approve`](pairing-approve.md) | `name` | Approve it under this name. |
 | [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
 | [`browser_rename`](browser-rename.md) | `browser`, `name` | Rename a paired browser. |
 | [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
-| `browser_mute` | `browser` | Turn another browser's notifications off. |
+| [`browser_mute`](browser-mute.md) | `browser` | Turn a browser's notifications off. Nothing turns another browser's on. |
 | [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |
 | [`passkey_add`](passkey-add.md) | `name`, `credential`, `client_data`, `attestation` | Add the passkey a device made. |
 | [`passkey_revoke`](passkey-revoke.md) | `passkey` | Remove a passkey, named by its [passkey ID](sign-in.md#the-passkey-id). |
@@ -466,8 +486,8 @@ What a page opened by the user goes to is kept in the web monitor's record of
 the paired browser, and the page neither keeps nor sends it:
 
 - The session shown last is the last one that the user of any web view of
-  that paired browser selected with [`session_select`](session-select.md) or
-  took with [`session_take_control`](session-take-control.md), where the
+  that paired browser selected with [`session_select`](session-select.md),
+  went to with [`attention_jump`](attention-jump.md) or took with [`session_take_control`](session-take-control.md), where the
   `result` had no error. A session that came back to a web view without a
   request changes nothing.
 - Another web view that shows the session is sent the take control screen,
@@ -593,6 +613,11 @@ in `preferences`, under the
 follows. It sends the bytes xterm.js made, or the request of the command. It
 also filters the sessions list and ranks the command palette itself.
 
+A text field of the page, such as the composer, keeps the keys that edit text in
+it, and no command runs by them there. The
+[web monitor's README](../../../../crates/climon2-web/README.md#keys) lists
+them. The session's terminal is no text field.
+
 The monitor library still owns the table. It checks every key a user binds and
 says which commands are available. Both sides are tested against one file of
 cases generated from the library.
@@ -620,7 +645,9 @@ had no web view connected for five minutes.
 ### Clipboard copies and snapshots
 
 - The web monitor fetches and checks the whole copy before it sends the first
-  part, so a copy that fails sends no part.
+  part, so a copy that fails sends no part. It sends it to the web view that
+  asked and to no other, and keeps nothing of it afterwards
+  ([`clipboard_pull`](clipboard-pull.md)).
 - The page writes to the user's clipboard only after the last part and a
   `result` without an error.
 - A snapshot holds the screen, then history from the newest row back, until
@@ -659,7 +686,7 @@ close code after an accepted upgrade. The close reason text is always empty.
 
 | Code | Reason | The page then |
 |---|---|---|
-| 4000 | Reload | Reloads itself ([Versions](#versions)). |
+| 4000 | Reload | Reloads itself, or waits for its user where it holds unsaved text ([Versions](#versions)). |
 | 4001 | Restarting for an upgrade | Retries at once, then on the usual schedule. |
 | 4002 | Stopped | Retries on the usual schedule. |
 | 4003 | Not paired | Stops, discards everything it holds and shows the pairing page. |

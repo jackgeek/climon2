@@ -1,5 +1,6 @@
 //! The clock the CLI's own deadlines are set and checked on: a new
-//! daemon's readiness and `c2 kill`'s wait for its client. It is the
+//! daemon's readiness, `c2 kill`'s wait for its client, and the hello of
+//! each session that `list`, `attach` and `kill` probe. It is the
 //! system's monotonic clock (`climon2_platform::clock::monotonic`), or in a
 //! test build the hook clock that the file `CLIMON2_CLI_CLOCK` names says
 //! (`climon2_platform::hook_clock`, ADR 0004). A scenario that stands it
@@ -39,8 +40,14 @@ pub(crate) fn spawn(
 #[cfg(not(feature = "test-hooks"))]
 pub(crate) fn lend(_command: &mut Command) {}
 
+/// The clock a session probe's hello deadline is set and checked on.
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn probes() -> climon2_discovery::System {
+    climon2_discovery::System
+}
+
 #[cfg(feature = "test-hooks")]
-pub(crate) use hooked::{kept, lend, now};
+pub(crate) use hooked::{kept, lend, now, probes};
 
 /// Starts the daemon `command` names, its readiness deadline set and
 /// checked on the CLI's clock (`daemon::spawn_paced`).
@@ -132,6 +139,34 @@ mod hooked {
         }
     }
 
+    /// The CLI's clock for the probes of one discovery pass. Each probe
+    /// runs on a thread of its own, which has no log of its own: what it
+    /// keeps goes to the log of the thread that called [`probes`].
+    pub(crate) struct Probes {
+        log: tracing::Dispatch,
+    }
+
+    /// The clock a session probe's hello deadline is set and checked on.
+    pub(crate) fn probes() -> Probes {
+        Probes {
+            log: tracing::dispatcher::get_default(Clone::clone),
+        }
+    }
+
+    impl climon2_discovery::Clock for Probes {
+        fn now(&self) -> Duration {
+            now()
+        }
+
+        fn kept(&self, _now: Duration) {
+            tracing::dispatcher::with_default(&self.log, || kept("session probe"));
+        }
+
+        fn look(&self, left: Duration) -> Duration {
+            looked(left)
+        }
+    }
+
     /// A new daemon's readiness wait, on the CLI's clock.
     pub(super) struct Readiness;
 
@@ -177,6 +212,20 @@ mod hooked {
             assert_eq!(STILL.get(), None);
             assert_eq!(looked(LOOK * 100), LOOK * 100);
             kept("nothing");
+        }
+
+        /// A session probe reads the CLI's clock, and waits as long as that
+        /// clock allows a look: all the time left while it runs.
+        #[test]
+        fn a_probe_runs_on_the_clis_clock() {
+            use climon2_discovery::Clock;
+            let clock = probes();
+            let first = now();
+            assert!(clock.now() >= first);
+            clock.kept(first);
+            assert_eq!(clock.look(LOOK * 100), LOOK * 100);
+            STILL.set(Some(Duration::ZERO));
+            assert_eq!(clock.look(LOOK * 100), LOOK);
         }
 
         /// A kill client runs on the CLI's clock unless it has its own; no

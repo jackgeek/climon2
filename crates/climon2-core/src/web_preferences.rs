@@ -22,7 +22,7 @@ const SESSIONS: &str = "sessions.large";
 const SETTINGS: &str = "web.settings";
 
 /// The key row of a user who has not changed it.
-const DEFAULT_ROW: [&str; 21] = [
+const DEFAULT_ROW: [&str; 22] = [
     SESSIONS,
     "Esc",
     "Tab",
@@ -43,6 +43,7 @@ const DEFAULT_ROW: [&str; 21] = [
     "web.copy",
     "web.font_smaller",
     "web.font_larger",
+    "web.full_screen",
     SETTINGS,
 ];
 
@@ -60,7 +61,7 @@ const PIXELS: Kind = Kind::Integer {
 };
 
 /// The size of the session's text, in CSS pixels.
-const FONT_SIZE: Kind = Kind::Integer { min: 8, max: 40 };
+const FONT_SIZE: Kind = Kind::Integer { min: 6, max: 40 };
 
 const FIELDS: [Field; 14] = [
     Field {
@@ -133,7 +134,7 @@ const FIELDS: [Field; 14] = [
         name: "screen_reader_mode",
         kind: Kind::Boolean,
         default: FieldDefault::Boolean(false),
-        changed_by: "\"Toggle screen reader mode\"",
+        changed_by: "\"Toggle screen reader mode\", and the tab This browser in Settings",
     },
     Field {
         name: "minimum_contrast",
@@ -205,6 +206,6 @@ mod tests {
         assert_eq!(key_row(DEFAULT_ROW), DEFAULT_ROW);
         let all: Vec<_> = key_row_names().collect();
         assert_eq!(key_row(all.iter().copied()), all);
-        assert_eq!(all.len(), 38);
+        assert_eq!(all.len(), 39);
     }
 }

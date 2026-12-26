@@ -27,6 +27,8 @@ use crate::{
 use climon2_core::VersionName;
 use std::io;
 
+mod linked;
+
 /// What to do when the monitor's memory has no room for a web view.
 const RAISE: &str = "Raise monitor.limits.memory.total_bytes.";
 
@@ -124,6 +126,11 @@ impl Records {
         self.terminal.say_all(now.wall, &lines);
         if let Some(problem) = serving.preferences().problem() {
             self.preferences_problem(now, problem);
+        }
+        if let Some(problem) = serving.keys().problem() {
+            // It may quote the file, which no record does.
+            tracing::warn!("saved key bindings not used as they are");
+            self.say(now, problem);
         }
         self.tell_trouble(now);
         Ok(())
@@ -375,6 +382,13 @@ pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
     tracing::warn!(field, %error, "web view preference not saved");
 }
 
+/// A change of the key bindings could not be saved (F20). The web view that
+/// made it says so to its user, and the terminal does not. The record names
+/// no command and no key.
+pub(crate) fn key_bindings_not_saved(error: &io::Error) {
+    tracing::warn!(%error, "key bindings not saved");
+}
+
 /// Pairings that ended could not be taken from the file of paired
 /// browsers (P13). They sign in no more all the same, and each second
 /// tries again; this is recorded when it begins.
@@ -501,7 +515,7 @@ pub(crate) mod tests {
     const HOUR: u64 = 60 * 60;
 
     /// `seconds` past a start at 23:05:09 UTC on 2026-12-22.
-    fn after(seconds: u64) -> Now {
+    pub(super) fn after(seconds: u64) -> Now {
         Now {
             monotonic: Duration::from_secs(seconds),
             wall: Duration::from_secs(1_797_980_709 + seconds),
@@ -521,7 +535,7 @@ pub(crate) mod tests {
 
     /// What `work` recorded and printed, with room for `room` records, by a
     /// web monitor that started in a zone one hour ahead of UTC.
-    fn recorded(room: usize, work: impl FnOnce(&mut Records)) -> (String, String) {
+    pub(super) fn recorded(room: usize, work: impl FnOnce(&mut Records)) -> (String, String) {
         let (held, printed) = (Held::with_room(room), Printed::default());
         logged(&held, |log| {
             work(&mut Records::since(after(0), log, printed.lines(|_| 3600)));
@@ -704,7 +718,7 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "visitor_ms_most"), "10000");
         assert_eq!(field(&log, "visitors_summary_ms"), "60000");
         assert_eq!(field(&log, "web_views_most"), "16");
-        assert_eq!(field(&log, "web_view_bytes"), "7872512");
+        assert_eq!(field(&log, "web_view_bytes"), "8003584");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
         assert_eq!(field(&log, "silence_ms_most"), "15000");
@@ -848,6 +862,32 @@ pub(crate) mod tests {
         assert!(!log.contains("secret") && !printed.contains("secret"));
     }
 
+    /// WKEY-04: a saved key bindings file with a damaged entry leaves one
+    /// more record and one more line. The line says what is wrong with it,
+    /// and the record holds nothing of the file.
+    #[test]
+    fn wkey_04_a_damaged_key_bindings_file_is_one_record_and_one_line() {
+        let home = start::tests::home();
+        let text = "version = 1\n[bindings]\nexit = \"Hyper+X\"\n";
+        fs::write(home.path().join("keybindings.toml"), text).unwrap();
+        let serving = start::tests::plain(home.path());
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.started(after(0), &serving).unwrap();
+        });
+        let [_, record] = log.lines().collect::<Vec<_>>()[..] else {
+            panic!("{log}");
+        };
+        let expected = " WARN climon2_web::records: saved key bindings not used as they are";
+        assert!(record.ends_with(expected), "{record}");
+        let [_, _, _, _, line] = printed.lines().collect::<Vec<_>>()[..] else {
+            panic!("{printed}");
+        };
+        let expected =
+            "Saved key bindings: exit: invalid key string \"Hyper+X\"; using defaults for exit";
+        assert_eq!(line, format!("2026-12-23 00:05:09 c2 web: {expected}"));
+        assert!(!log.contains("Hyper"), "{log}");
+    }
+
     /// WPREF-03 (F19): a choice that cannot be saved is one record, with
     /// the field and why.
     #[test]
@@ -859,6 +899,22 @@ pub(crate) mod tests {
         assert!(log.contains(" WARN "), "{log}");
         assert!(
             log.ends_with("web view preference not saved field=\"bell\" error=no room\n"),
+            "{log}"
+        );
+        assert_eq!(printed, "");
+    }
+
+    /// WKEY-04 (F20): a change of the key bindings that cannot be saved is
+    /// one record, with why, and no line on the terminal.
+    #[test]
+    fn wkey_04_a_key_not_saved_is_one_record() {
+        let (log, printed) = recorded(usize::MAX, |_| {
+            key_bindings_not_saved(&io::Error::other("no room"));
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains(" WARN "), "{log}");
+        assert!(
+            log.ends_with("key bindings not saved error=no room\n"),
             "{log}"
         );
         assert_eq!(printed, "");

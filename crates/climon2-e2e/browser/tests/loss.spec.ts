@@ -10,7 +10,7 @@
 // that can still be copied is copy.spec.ts's.
 import type { Locator, Page } from "@playwright/test";
 import { FRAME, choose, shows } from "../drawn";
-import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
+import { PREFERENCES, asked, fed, feed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { given, input } from "../given";
 import { expect, test } from "../harness";
@@ -311,9 +311,9 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
     await flashes(page);
     await expect(page.locator('#sessions [aria-current="true"]')).toContainText("Fixture");
     // The buttons that ask the web monitor for something are disabled.
-    // The composer, Settings, the size of the text and full screen ask it for nothing, and work.
+    // The palette, the composer, the key bindings, Settings, the size of the text, full screen and the button of a touch device's keyboard ask it for nothing, and work.
     // The copy panel opens too, and says that it needs the connection (copy.spec.ts).
-    const works = "#compose, #copy, #settings, #smaller-font, #larger-font, #full-screen";
+    const works = "#commands, #compose, #copy, #keys, #settings, #smaller-font, #larger-font, #full-screen, #touch-keyboard";
     for (const button of await page.locator(`#toolbar button:not(${works})`).all()) {
       await expect(button).toBeDisabled();
     }
@@ -403,3 +403,30 @@ test("WLOSS-03: Take control is disabled while the connection is lost", async ({
   await expect(button).toBeDisabled();
   expect(await asked(page, "session_take_control")).toEqual([]);
 });
+
+for (const early of [true, false]) {
+  test(`#2366: a session's new picture that comes ${early ? "before" : "after"} the preferences is what the page shows once it is connected again @all`, async ({ page, web, clocks }) => {
+    await given(page, web, "the lost picture");
+    await shows(page, clocks, "the lost picture");
+    await page.evaluate(() => ends());
+    const picture = async () => {
+      await tell(page, [{ type: "show", restoration: 7, session: "1", columns: 60, rows: 10 }]);
+      await page.evaluate(() => gives("the new picture"));
+    };
+    const live = { type: "selection", session: "1", view: "live", control: "controlling", message: null, older_omitted: false };
+    await feed(page, [sessions([row("1", { title: "Fixture" })]), live]);
+    if (early) {
+      await picture();
+    }
+    await tell(page, [PREFERENCES]);
+    await expect(page.locator("#lost")).toBeHidden();
+    if (!early) {
+      // Of the picture that was lost, nothing is left meanwhile.
+      await clocks.advance(FRAME);
+      expect((await seen(page)).join("")).toBe("");
+      await picture();
+    }
+    await clocks.advance(FRAME);
+    expect((await seen(page)).join("")).toBe("the new picture");
+  });
+}

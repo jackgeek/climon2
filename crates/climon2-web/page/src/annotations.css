@@ -1,0 +1,212 @@
+/* The annotations drawer (resolutions #916 and #1139, items 32 and 33): under
+   the session and beside the sidebar. The name and under it the colour are in
+   the left column, and the note fills the rest. At its least height of 180
+   pixels the drawer holds the left column exactly. */
+#annotations-drawer {
+  display: flex;
+  position: relative;
+  grid-area: 3 / 2;
+  box-sizing: border-box;
+  flex-direction: column;
+  min-width: 0;
+  border-top: 2px solid var(--edge, #3a3f4b);
+  background: #1c1f26;
+}
+
+/* It lies over the last pixels of the session's place, as the sidebar's does. */
+#annotations-edge {
+  position: absolute;
+  z-index: 2;
+  top: -5px;
+  right: 0;
+  left: 0;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+#annotations-edge:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -2px;
+}
+
+#annotations-drawer .title {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  height: 40px;
+  padding: 0 8px 0 16px;
+  white-space: nowrap;
+}
+
+#annotations-drawer h2 {
+  flex: none;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+#annotations-machine {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+#annotations-label {
+  flex: 0 9999 auto;
+  min-width: 22px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+#view #close-annotations {
+  width: 36px;
+  height: 36px;
+  margin-inline-start: auto;
+}
+
+#annotations-fields {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / 240px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  padding: 0 16px 8px;
+}
+
+#annotations-fields .column {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+}
+
+#annotations-fields .caption {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  height: 20px;
+  color: #a9aebb;
+}
+
+#annotations-fields .caption:has(+ :focus) :is(label, #annotations-colour-caption) {
+  color: #d8dbe2;
+  font-weight: 600;
+}
+
+/* It reads as a link, and is a button: it does something and leads nowhere.
+   Only the field that has the keyboard shows it. */
+#view #annotations-fields .revert {
+  color: #7aa2f7;
+  text-decoration: underline;
+}
+
+#annotations-fields .caption:not(:has(+ :focus)) .revert {
+  display: none;
+}
+
+#annotations-fields :is(input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: inherit;
+}
+
+#annotations-fields input {
+  height: 34px;
+}
+
+#annotations-fields textarea {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+}
+
+#annotations-fields :is(input, textarea):focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+/* By its words, and not by its colour alone. */
+#annotations-fields .unsaved {
+  margin-inline-start: 6px;
+  color: #e5c07b;
+}
+
+.swatches[aria-disabled="true"] {
+  opacity: 0.6;
+}
+
+#annotations-colour-name {
+  margin-inline-start: 6px;
+  color: #d8dbe2;
+}
+
+/* Two rows of nine places. There is no swatch under none. */
+.swatches {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(9, 24px);
+  gap: 2px;
+  justify-content: space-between;
+  border-radius: 0.25rem;
+}
+
+.swatches:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: 1px;
+}
+
+/* A finger needs all of the 24 pixels, of which the colour fills the inside. */
+.swatches [role="option"] {
+  box-sizing: border-box;
+  height: 24px;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 0.25rem;
+  background-clip: content-box;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.swatches [role="option"]:nth-child(10) {
+  grid-column: 2;
+}
+
+/* A line round each colour, by which black is seen on the dark ground. */
+.swatches [style] {
+  outline: 1px solid #8d94a3;
+  outline-offset: -5px;
+}
+
+/* The frame tells the chosen one by its shape, and its name is in the caption. */
+.swatches [aria-selected="true"] {
+  border-color: #d8dbe2;
+}
+
+/* It takes room from the note only while it says something, so the session
+   keeps its size. */
+#annotations-says {
+  flex: none;
+  margin: 0;
+  padding: 4px 0 0;
+  color: #d58b91;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+#annotations-says:empty {
+  display: none;
+}
+
+#header-items .label {
+  cursor: pointer;
+}

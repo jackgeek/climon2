@@ -13,9 +13,9 @@
 //!
 //! A view that comes back to a session by itself, with no choice of its
 //! user's, takes it from no view either ([`Monitor::come_back`]): where
-//! another view holds the session it shows the placeholder, and has no
+//! another view holds the session it shows the take control screen, and has no
 //! claim to the session later, since it never held it. Where another view
-//! held it since and let go of it, it shows the placeholder too: the views
+//! held it since and let go of it, it shows the take control screen too: the views
 //! share the monitor's control periods, so the session daemon alone cannot
 //! tell that ([`Terminal::last_held`]). A view that was gone too long, so
 //! that its holder parted, comes back as the same holder
@@ -50,7 +50,7 @@ impl Monitor {
     /// selection falls to it. It takes nothing from that view (#239, item
     /// 6; #1137).
     /// It lets go of the session it
-    /// showed before, has `id` selected and shows the placeholder, until
+    /// showed before, has `id` selected and shows the take control screen, until
     /// its user chooses the session or takes control. One that shows that
     /// already is not changed.
     pub(super) fn defer(&mut self, holder: HolderId, id: &SessionAt) {
@@ -107,13 +107,13 @@ mod tests {
     const MIDDLE: TerminalSize = TerminalSize { cols: 60, rows: 20 };
 
     /// What a view shows in its session's place: `content` for anything of
-    /// the session, or what its placeholder says.
+    /// the session, or what its take control screen says.
     fn shows(two: &Two, holder: HolderId) -> String {
         let rows = two.monitor.rows();
         let session = two.monitor.session_for(holder, &rows);
         let session = session.expect("a session is selected");
         match session.canvas {
-            Canvas::Placeholder(says) => format!("{says:?}, {}", session.control),
+            Canvas::TakeControlScreen(says) => format!("{says:?}, {}", session.control),
             _ => format!("content, {}", session.control),
         }
     }
@@ -153,12 +153,12 @@ mod tests {
 
     /// #239, item 6; #1137: a view comes back by itself to a session that
     /// another view holds. It takes nothing: it has the session selected
-    /// and shows the placeholder, the session it showed before is yielded,
+    /// and shows the take control screen, the session it showed before is yielded,
     /// and the view that holds the session is not changed. Nothing is
     /// asked of the session, and the consumer is told of no refusal.
     /// Coming back again changes nothing.
     #[test]
-    fn a_view_that_comes_back_to_a_session_another_view_holds_shows_the_placeholder() {
+    fn a_view_that_comes_back_to_a_session_another_view_holds_shows_the_take_control_screen() {
         let mut two = two(Returning::Retake);
         let [alpha, beta] = two.showing();
         let [holder, back] = two.holders;
@@ -274,7 +274,7 @@ mod tests {
     }
 
     /// The same while the view that took it shows it still: the view that
-    /// comes back has the session selected behind the placeholder, is
+    /// comes back has the session selected behind the take control screen, is
     /// refused nothing, and the other keeps it.
     #[test]
     fn a_view_that_is_there_again_leaves_a_session_to_the_view_that_shows_it() {
@@ -467,7 +467,7 @@ mod tests {
 
     /// A session that another client controls is taken from nobody by
     /// going back to a view: nothing is asked of its session daemon, and
-    /// the view shows the placeholder. When that client leaves and the
+    /// the view shows the take control screen. When that client leaves and the
     /// session daemon hands control back to this monitor, the view that
     /// holds the session shows it.
     #[test]
@@ -503,9 +503,9 @@ mod tests {
 
     /// Control that the session daemon gives this monitor by itself is
     /// kept only for a session that a view holds. Where the only views
-    /// that have it selected show the placeholder for it, because they
+    /// that have it selected show the take control screen for it, because they
     /// came back to it or lost it and its holder is gone, it is yielded at
-    /// once, and they show the placeholder still.
+    /// once, and they show the take control screen still.
     #[test]
     fn control_given_for_a_session_no_view_holds_is_yielded_at_once() {
         let mut two = two(Returning::Retake);
