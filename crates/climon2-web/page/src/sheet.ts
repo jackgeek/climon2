@@ -71,6 +71,25 @@ const FIELDS: Partial<Record<Panel, { field: string; rest: string }>> = {
   annotations: { field: "annotations-name", rest: "close-annotations" },
 };
 
+/** The buttons of the page that open a panel. */
+const WAYS: Partial<Record<Panel, readonly string[]>> = {
+  sessions: ["open-list", "strip-sessions", "key-sessions"],
+  commands: ["commands"],
+  keys: ["keys"],
+  "this-browser": ["settings", "key-settings"],
+  compose: ["compose", "key-compose"],
+  copy: ["copy", "key-copy"],
+};
+
+/** Has `opens` hear of each button that opens a panel. */
+export function hearsWays(opens: (panel: Panel) => void, signal: AbortSignal): void {
+  for (const [panel, ways] of Object.entries(WAYS)) {
+    for (const way of ways) {
+      element(way).addEventListener("click", () => opens(panel as Panel), { signal });
+    }
+  }
+}
+
 /** What may have the keyboard, of which some cannot be reached with Tab. */
 const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
 

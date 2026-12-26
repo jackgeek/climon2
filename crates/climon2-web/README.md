@@ -2529,9 +2529,11 @@ Close button, so the composer keeps its text. A confirmation, of a Delete, of
 a change to the keys or of a pairing, stays, and the key does nothing there.
 
 It holds the commands of the monitor library in the order of its table, and
-then the web view's own: Compose, Select and copy, Smaller font, Larger font
-and Toggle screen reader mode. Those have no key, and no other monitor has
-them.
+then the web view's own: Compose, Select and copy, Smaller font, Larger font,
+Toggle screen reader mode and Settings. Those have no key, and no other
+monitor has them. Settings is the way to that panel in a narrow window of a
+device without touch, where neither the toolbar nor the key row shows
+([#2286](https://github.com/jackgeek/climon2/issues/2286)).
 
 What it promises:
 

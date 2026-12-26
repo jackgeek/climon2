@@ -37,7 +37,7 @@ import type { Mode, Scope } from "./routing";
 import { RowEditor } from "./row-editor";
 import { lines } from "./rows";
 import { settings } from "./settings";
-import { Sheet } from "./sheet";
+import { Sheet, hearsWays } from "./sheet";
 import { enters as entersSidebar, hears as hearsSidebar } from "./sidebar";
 import type { Taken } from "./snapshot";
 import { Spot } from "./spot";
@@ -219,6 +219,7 @@ export class View {
     "web.copy": () => this.opens("copy"),
     "web.font_smaller": () => this.enlarges(-1),
     "web.font_larger": () => this.enlarges(1),
+    "web.settings": () => this.opens("this-browser"),
   };
 
   constructor(
@@ -792,12 +793,7 @@ export class View {
       },
       { signal },
     );
-    for (const way of ["open-list", "strip-sessions", "key-sessions"]) {
-      element(way).addEventListener("click", () => this.opens("sessions"), { signal });
-    }
-    for (const panel of ["commands", "keys"] as const) {
-      element(panel).addEventListener("click", () => this.opens(panel), { signal });
-    }
+    hearsWays((panel) => this.opens(panel), signal);
     for (const row of ["header-items", "strip-items"]) {
       element(row).addEventListener(
         "click",
@@ -813,14 +809,6 @@ export class View {
     }
     for (const cancel of ["pair-cancel", "rebind-cancel"]) {
       element(cancel).addEventListener("click", () => this.closes(), { signal });
-    }
-    for (const way of ["settings", "key-settings"]) {
-      element(way).addEventListener("click", () => this.opens("this-browser"), { signal });
-    }
-    for (const panel of ["compose", "copy"] as const) {
-      for (const way of [panel, `key-${panel}`]) {
-        element(way).addEventListener("click", () => this.opens(panel), { signal });
-      }
     }
     hearsFonts((by) => this.enlarges(by), signal);
     const { keyboard } = navigator as Navigator & { keyboard?: KeyboardLock };

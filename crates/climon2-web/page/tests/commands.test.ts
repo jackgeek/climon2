@@ -34,6 +34,7 @@ test("the web view's own commands come after the library's, and have no key", ()
       ["web.font_smaller", "Smaller font"],
       ["web.font_larger", "Larger font"],
       ["web.screen_reader", "Toggle screen reader mode"],
+      ["web.settings", "Settings"],
     ].map(([id, name]) => ({ id, name, session: null, scope: "everywhere", keys: [] })),
   );
   expect(commands(undefined)).toEqual(ALL.slice(TOLD.length));

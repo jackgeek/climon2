@@ -26,6 +26,7 @@ const OWN = [
   ["web.font_smaller", "Smaller font"],
   ["web.font_larger", "Larger font"],
   ["web.screen_reader", "Toggle screen reader mode"],
+  ["web.settings", "Settings"],
 ].map(([id, name]): Command => ({ id, name, session: null, scope: "everywhere", keys: [] }));
 
 /** The commands that are not built yet, by the ticket that builds them. */
