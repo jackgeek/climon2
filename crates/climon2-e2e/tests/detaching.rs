@@ -14,7 +14,7 @@ use climon2_test_term::{Terminal, give_up, hook_clock::StillClock};
 use support::{
     Package,
     library::archive,
-    remote::{enter, finish, kept_hooked, local_monitor, received_by, sessions_until, shows},
+    remote::{enter, finish, kept_hooked, local_monitor, received_by, sessions, shows},
 };
 
 /// When the daemon ends a synchronized update that its command left open.
@@ -34,6 +34,18 @@ fn unrestored(package: &Package) -> (String, StillClock) {
     let open = package.isolation.home().join("open");
     give_up::wait_for("the update to be open", || open.exists().then_some(()));
     (id, timers)
+}
+
+/// Ends the session. What its daemon waits for as it ends passes only as
+/// the clock moves, a second at each look.
+fn ends(package: &Package, timers: &StillClock) {
+    finish(package);
+    let mut millis = UPDATE_ENDS;
+    give_up::wait_for("the session to end", || {
+        millis += 1_000;
+        timers.set(millis);
+        sessions(package).is_empty().then_some(())
+    });
 }
 
 fn attach(package: &Package, id: &str) -> Terminal {
@@ -75,8 +87,7 @@ fn detaching_from_c2_attach_before_the_screen_is_restored_leaves_at_once() {
     attached.send(b"k").unwrap();
     received_by(&package, "Alpha", b"k");
     support::detach(&mut attached, &id);
-    finish(&package);
-    sessions_until(&package, <[String]>::is_empty);
+    ends(&package, &timers);
 }
 
 /// The monitor's own commands never waited for the restoration: Exit typed
@@ -104,7 +115,6 @@ fn the_monitor_exits_while_its_session_is_restored() {
         }
         assert_eq!(monitor.wait_exit().unwrap(), 0, "{}", monitor.screen());
         received_by(&package, "Alpha", b"");
-        finish(&package);
-        sessions_until(&package, <[String]>::is_empty);
+        ends(&package, &timers);
     }
 }
