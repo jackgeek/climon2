@@ -21,7 +21,9 @@ const GIB: u64 = 1 << 30;
 /// Where a removed build waits, renamed, until its files are gone. Whatever ends the
 /// removal early, no Cargo run finds half a build under the build's own name.
 const REMOVED: &str = "kept-builds-removed";
-/// What tests write in a build, `CARGO_TARGET_TMPDIR`. A killed test leaves it behind.
+/// Where tests write in a build, `CARGO_TARGET_TMPDIR`. A killed test leaves its files
+/// behind. Cargo makes the folder only when it compiles an integration test, so a build
+/// with nothing to compile must keep one, empty.
 const SCRATCH: &str = "tmp";
 
 /// The most each kept build in `target` may hold when a gate starts, in GiB, on the system
@@ -90,10 +92,7 @@ fn trim_to(
         if !exists(&build) {
             continue;
         }
-        if exists(&build.join(SCRATCH)) {
-            let scratch = format!("{name}/{SCRATCH}");
-            said.push(discard(&target, &scratch, "tests left it"));
-        }
+        said.extend(empty_scratch(&target, &name));
         said.push(match size_up_to(&build, limit) {
             Ok(size) if size <= limit => {
                 format!("kept target/{name}: {}, at most {}", gib(size), gib(limit))
@@ -118,6 +117,25 @@ fn trim_to(
         });
     }
     said
+}
+
+/// Leaves the build `name` in `target` an empty folder for its tests to write in, and says
+/// what that took: nothing when the folder was empty or missing.
+fn empty_scratch(target: &Path, name: &str) -> Vec<String> {
+    let scratch = format!("{name}/{SCRATCH}");
+    let folder = target.join(&scratch);
+    let mut said = Vec::new();
+    if exists(&folder) && !is_empty(&folder) {
+        said.push(discard(target, &scratch, "tests left it"));
+    }
+    if let Err(error) = fs::create_dir_all(&folder) {
+        said.push(format!("WARNING: cannot make target/{scratch}: {error}"));
+    }
+    said
+}
+
+fn is_empty(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 /// Removes the folder `name` in `target`, and says so with the reason `why`, or says why it
@@ -230,6 +248,44 @@ mod tests {
         assert!(kept.exists(), "{said:?}");
         assert!(!left.exists(), "{said:?}");
         assert_eq!(said[0], "removed target/mutation-tests/tmp: tests left it");
+    }
+
+    /// Cargo makes the folder only when it compiles an integration test, so without it
+    /// every test that writes there fails in a build with nothing to compile.
+    #[test]
+    fn a_kept_build_has_an_empty_folder_for_its_tests() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "mutation-tests/debug/a", 1);
+        write(root.path(), "mutation-tests/tmp/left", 1);
+        write(root.path(), "coverage-build/debug/a", 1);
+        write(root.path(), "mutation-kept/worker-0/t/debug/a", 1);
+        let kept = [
+            "mutation-tests",
+            "coverage-build",
+            "mutation-kept/worker-0/t",
+        ];
+        // The next gate finds nothing left there, and so says nothing of it.
+        for removed in [1, 0] {
+            let said = trimmed(root.path());
+            assert_eq!(said.len(), kept.len() + removed, "{said:?}");
+            for build in kept {
+                let folder = root.path().join("target").join(build).join(SCRATCH);
+                assert!(folder.is_dir() && is_empty(&folder), "{build}: {said:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_for_tests_that_cannot_be_made_is_said() {
+        let root = tempfile::tempdir().unwrap();
+        // A file is where the build should be, so nothing can be made in it.
+        write(root.path(), "mutation-tests", 1);
+        let said = empty_scratch(&root.path().join("target"), "mutation-tests");
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("WARNING: cannot make target/mutation-tests/tmp: "),
+            "{said:?}"
+        );
     }
 
     /// A Windows worker's junction to its overlay and its notes stay; only its build goes.
