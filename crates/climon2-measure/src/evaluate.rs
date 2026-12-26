@@ -185,8 +185,8 @@ pub enum Finding {
     /// to the window's end, so the memory measured is not theirs all.
     WebViewsLost { shown: u32, offered: u32 },
     /// WMEAS-01: beside its web views the web monitor admitted fewer
-    /// sessions than the terminal monitor.
-    WebRoom { web: u32, monitor: u32 },
+    /// sessions than it must.
+    WebRoom { admitted: u32, least: u32 },
 }
 
 impl fmt::Display for Finding {
@@ -261,10 +261,10 @@ impl fmt::Display for Finding {
                 formatter,
                 "only {shown} of {offered} web views showed their session to the window's end"
             ),
-            Self::WebRoom { web, monitor } => write!(
+            Self::WebRoom { admitted, least } => write!(
                 formatter,
-                "beside its web views the web monitor admitted {web} sessions, the terminal \
-                 monitor {monitor}"
+                "beside its web views the web monitor admitted {admitted} sessions, fewer than \
+                 {least}"
             ),
         }
     }

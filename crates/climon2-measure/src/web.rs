@@ -6,6 +6,7 @@
 
 use crate::{
     evaluate::{Distribution, Finding, Latencies, Probe},
+    matrix::{Case, Scenario},
     report::{Mode, Record, Run, mib, millis, outcome_cell, percentiles},
 };
 use climon2_core::config::Limits;
@@ -71,22 +72,31 @@ pub fn total_bytes() -> u64 {
     Limits::default().memory().total_bytes
 }
 
-/// What a web monitor's case shows: memory above its limit, web views that
-/// were lost, and fewer sessions than the terminal monitor admitted in the
-/// same case. The typing delay and the page load are never a finding.
+/// The sessions that three web views must leave room for, at the default
+/// limits and 200x60. Decided by the owner on 2026-12-26 (#1430): 92 is
+/// enough, though the terminal monitor has room for 97.
+pub const ROOM: u32 = 92;
+
+/// What a web monitor's `case` shows: memory above its limit, web views that
+/// were lost, and room for fewer than [`ROOM`] sessions. The typing delay and the page load are never a finding.
 ///
 /// The limit is `memory.total_bytes` alone. The monitor's own measurements
 /// set no allowance for what a process holds outside its tracked memory, and
 /// LIM-13 gives the relay none, so none is given here.
-pub fn findings(runs: &[Run]) -> Vec<Finding> {
-    let admitted = |mode: Mode| runs.iter().find(|run| run.mode == mode)?.admitted;
+pub fn findings(case: &Case, runs: &[Run]) -> Vec<Finding> {
     let mut findings: Vec<Finding> = runs.iter().flat_map(memory_findings).collect();
-    if let (Some(web), Some(monitor)) = (admitted(Mode::Web), admitted(Mode::Monitor))
-        && web < monitor
-    {
-        findings.push(Finding::WebRoom { web, monitor });
+    if case.scenario == Scenario::WebRoom {
+        findings.extend(runs.iter().filter_map(room_finding));
     }
     findings
+}
+
+fn room_finding(run: &Run) -> Option<Finding> {
+    let admitted = run.admitted.filter(|_| run.mode == Mode::Web)?;
+    (admitted < ROOM).then_some(Finding::WebRoom {
+        admitted,
+        least: ROOM,
+    })
 }
 
 fn memory_findings(run: &Run) -> Vec<Finding> {
@@ -440,28 +450,28 @@ mod tests {
         assert_eq!(total_bytes(), 603_979_776);
     }
 
-    /// WMEAS-01: beside its web views the web monitor admits as many
-    /// sessions as the terminal monitor did, and one fewer is a finding. A
-    /// monitor that admits fewer than were offered is PERF-01's finding.
+    /// WMEAS-01: beside its web views the web monitor admits 92 sessions,
+    /// the owner's number, and one fewer is a finding. What the terminal
+    /// monitor admits is not held to it, nor are the 16 sessions of the
+    /// other case.
     #[test]
-    fn web_views_leave_room_for_the_monitors_sessions() {
-        let outcome = |web, monitor| {
+    fn web_views_leave_room_for_92_sessions() {
+        let outcome = |only, web, monitor| {
             let runs = vec![run(Mode::Monitor, monitor, None), run(Mode::Web, web, None)];
-            record("web-room", runs).outcome
+            record(only, runs).outcome
         };
-        assert_eq!(outcome(97, 97), Outcome::Met);
-        assert_eq!(outcome(98, 97), Outcome::Met);
+        assert_eq!(outcome("web-room", 92, 97), Outcome::Met);
+        assert_eq!(outcome("web-room", 97, 91), Outcome::Met);
         let short = Finding::WebRoom {
-            web: 96,
-            monitor: 97,
+            admitted: 91,
+            least: 92,
         };
         assert_eq!(
             short.to_string(),
-            "beside its web views the web monitor admitted 96 sessions, the terminal monitor 97"
+            "beside its web views the web monitor admitted 91 sessions, fewer than 92"
         );
-        assert_eq!(outcome(96, 97), Outcome::Failed(vec![short]));
-        let alone = record("web-room", vec![run(Mode::Web, 1, None)]);
-        assert_eq!(alone.outcome, Outcome::Met);
+        assert_eq!(outcome("web-room", 91, 97), Outcome::Failed(vec![short]));
+        assert_eq!(outcome("web-views", 16, 97), Outcome::Met);
     }
 
     /// WMEAS-02 and WMEAS-03 have no pass mark: no delay is a finding,

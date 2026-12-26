@@ -271,8 +271,10 @@ browser.
   end.
 - **`WMEAS-01/200x60/100/web-room`**: the terminal monitor runs on 100 silent
   sessions. Then a web monitor is given three web views, and after them 100
-  silent sessions. Pass mark: the web monitor admits at least as many sessions
-  as the terminal monitor did.
+  silent sessions. Pass mark: the web monitor admits at least 92
+  sessions. The owner decided on 2026-12-26 that this is enough
+  ([#1430](https://github.com/jackgeek/climon2/issues/1430)); the terminal
+  monitor's number, 97 then, stands beside it in the report.
 - **`WMEAS-02/200x60/2/web-typing`**: one key at a time is typed in a page for
   the window. Then a second browser shows a session that writes 262144 B/s, and
   the first page is typed in for another window. No pass mark.
@@ -378,7 +380,7 @@ per run. `report.json` keeps every latency sample.
 | #860's drawer fades (CHR-12 Measure): one case at 500x200 with 100 sessions; three runs; changes end at their end state with nothing faded | `matrix::tests::the_drawer_fades_run_once_at_the_boundary_geometry`, `harness::fades::tests::*` |
 | #860's outcome: no overrun at the default frame cap with colour replies, and some fade shown; other runs recorded without target | `fades::tests::*`, `report::tests::a_fades_run_is_held_to_its_latencies_and_its_fades`, `the_report_shows_each_fades_run` |
 | The monitor logs the first overrun of each drawer change | climon2-monitor-tui `screen::covering::tests::the_first_overrun_of_a_change_is_logged` |
-| WMEAS-01 (supplement, #1430): its cases, and its limits at the memory total and a byte above it, a lost web view, and room for one session fewer | `matrix::tests::the_web_monitors_cases_run_once_at_200x60`, `web::tests::the_web_monitor_is_held_to_its_memory_total_with_every_web_view_shown`, `web::tests::web_views_leave_room_for_the_monitors_sessions`, `web::tests::a_viewer_acknowledges_what_it_is_sent` |
+| WMEAS-01 (supplement, #1430): its cases, and its limits at the memory total and a byte above it, a lost web view, and room for 92 sessions but not 91 | `matrix::tests::the_web_monitors_cases_run_once_at_200x60`, `web::tests::the_web_monitor_is_held_to_its_memory_total_with_every_web_view_shown`, `web::tests::web_views_leave_room_for_92_sessions`, `web::tests::a_viewer_acknowledges_what_it_is_sent` |
 | WMEAS-02 and WMEAS-03 (supplement, #1430): not run on Windows or without a browser; no delay is a finding; the report and the lines of the browser's driver | `matrix::tests::a_case_that_cannot_be_measured_says_why`, `web::tests::a_delay_in_the_browser_is_recorded_and_never_a_finding`, `web::tests::the_report_shows_memory_beside_its_limit_and_delays_without_one`, `web::tests::the_drivers_lines_are_read` |
 | Command line | `args::tests::*`; xtask `measure::tests::measure_runs_the_release_harness_with_the_given_flags` |
 | Workflow placement (release candidates and dispatch, three runners, not on pull requests, not gating publication) | `xtask/tests/workflows.rs` |

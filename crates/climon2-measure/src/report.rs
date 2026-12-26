@@ -111,7 +111,7 @@ pub enum Outcome {
 /// their own ([`web::findings`]).
 pub fn outcome(case: &Case, runs: &[Run]) -> Outcome {
     let findings = match case.scenario.web() {
-        Some(_) => web::findings(runs),
+        Some(_) => web::findings(case, runs),
         None => findings(case, runs),
     };
     if findings.is_empty() {
