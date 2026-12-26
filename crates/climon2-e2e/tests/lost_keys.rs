@@ -60,6 +60,19 @@ fn daemon(package: &Package, id: &str) -> Pid {
     Pid::from_raw(metadata["daemon_pid"].as_i64().unwrap().try_into().unwrap())
 }
 
+/// Stops the daemon `daemon`, and waits until it has: until then it may
+/// still answer a key.
+fn stop(daemon: Pid) {
+    kill(daemon, Signal::SIGSTOP).unwrap();
+    give_up::wait_for("the daemon to stop", || {
+        let output = std::process::Command::new("/bin/ps")
+            .args(["-p", &daemon.to_string(), "-o", "state="])
+            .output()
+            .unwrap();
+        output.stdout.starts_with(b"T").then_some(())
+    });
+}
+
 /// The packaged monitor with a toast's longest hold and no first-run toast
 /// or tip.
 fn monitor(package: &Package) -> Terminal {
@@ -125,7 +138,7 @@ fn tst_11_a_session_lost_with_a_key_unanswered_is_said_and_one_without_is_not() 
     support::drawer::wait_closed(&mut monitor);
 
     let daemon = daemon(&package, &builder);
-    kill(daemon, Signal::SIGSTOP).unwrap();
+    stop(daemon);
     monitor.send("c").unwrap();
     // The palette opens only once the monitor has taken the key before it.
     monitor.send("\x10").unwrap();

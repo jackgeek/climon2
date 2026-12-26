@@ -889,8 +889,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   too-small host, after a new restoration once its Ready is accepted.
 - **Input that may not have arrived** (#2114, `src/unconfirmed.rs`).
   `Event::Unconfirmed` names a session whose typed input is in doubt: its
-  client ended with keys or a paste unanswered or kept, one of them failed
-  without a refusal, or a new restoration or the client's end cut a paste.
+  client ended with keys or a paste unanswered, kept or still queued in the
+  client library (`cancelled`), one of them failed without a refusal, or a new restoration or the client's end cut a paste.
   It comes once a step, not at all once the command has ended, and nothing
   is sent again. A mouse report counts for nothing.
   When control changes hands nothing is owed: the daemon itself ends a
