@@ -367,6 +367,9 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     for done in hall.board.lines().links() {
         records.linked(now, &done);
     }
+    for activity in hall.board.lines().acts() {
+        records.acted(now, &activity);
+    }
     records.visitors(now, hall.site.refused());
     records.violations(now, &mut hall.violations);
     announced(hall, now, records);
@@ -1978,6 +1981,36 @@ pub(crate) mod tests {
             let lost = "a change to who can get in was not announced in the web views";
             assert_eq!(log.matches(lost).count(), 1, "{log}");
             assert_eq!(log.matches("pairing expired").count(), 3, "{log}");
+        }
+
+        /// WLOG-02, WLOG-05 (D3, D14): what a web view did with a session
+        /// is recorded in the turn that follows it, once, and not printed.
+        #[test]
+        fn wlog_02_a_turn_records_what_a_web_view_did_with_a_session_once() {
+            use crate::{
+                linking::tests::who,
+                log::tests::{Held, logged},
+                showing::{Activity, What},
+            };
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            hall.board.lines().acted(Activity {
+                by: who(),
+                session: Some("0b7c".to_owned()),
+                what: What::Gained,
+            });
+            let printed = Printed::default();
+            let held = Held::with_room(usize::MAX);
+            logged(&held, |_| {
+                let mut records = printing(at(Duration::ZERO), printed.lines(|_| 0));
+                recorded_turn_at(&mut hall, at(SECOND), &mut records);
+                recorded_turn_at(&mut hall, at(SECOND * 2), &mut records);
+            });
+            let log = held.text();
+            let gained = "control gained browser=\"Phone\" id=5f2c91ab session=\"0b7c\"";
+            assert_eq!(log.matches(gained).count(), 1, "{log}");
+            assert_eq!(printed.text(), "");
         }
 
         /// WLINK-03, WLINK-04 (RL, "Records"), evidence for THR-04: what a

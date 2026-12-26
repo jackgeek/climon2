@@ -50,6 +50,7 @@ use crate::{
     policy::{Seen, Violations},
     preferences::{Choice, Preferences},
     push::Subscribers,
+    records,
     setup::Setup,
     showing::{Exchange, Said},
     site::Site,
@@ -681,6 +682,7 @@ impl View {
         self.received.hears(heard);
         self.stage.heard(news.now.monotonic);
         if !self.stage.allows(heard, &self.browser, news) {
+            records::protocol_violation(&self.browser.paired);
             self.closes(close::VIOLATION, news.now.monotonic);
         }
     }
@@ -2233,7 +2235,18 @@ mod tests {
         for message in after {
             let mut hall = Hall::new();
             let mut browser = hall.opened();
-            hall.sent(browser.get_ref(), vec![message.clone()], AT + SECOND);
+            let held = crate::log::tests::Held::with_room(usize::MAX);
+            crate::log::tests::logged(&held, |_| {
+                hall.sent(browser.get_ref(), vec![message.clone()], AT + SECOND);
+            });
+            // WLOG-01 (D2): it is one record with the browser, and
+            // nothing of what was sent.
+            let phone = paired_at(HERE, "Phone");
+            let violation = format!("protocol violation browser=\"Phone\" id={}", phone.id());
+            let log = held.text();
+            let records: Vec<&str> = log.lines().collect();
+            assert_eq!(records.len(), 1, "{log}");
+            assert!(records[0].ends_with(&violation), "{log}");
             let closed = browser.read().unwrap();
             let Frame::Close(Some(frame)) = closed else {
                 panic!("{message:?}: {closed:?}");

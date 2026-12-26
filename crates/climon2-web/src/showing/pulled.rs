@@ -43,11 +43,14 @@ impl Slot {
 impl Exchange {
     /// The `clipboard_pull` with the number `id` of `view` came to
     /// `pulled`, unless its connection is lost: nobody would send it.
-    pub(crate) fn pulled(&self, view: Viewing, id: u64, pulled: Pulled) {
-        self.with(view, |slot| {
+    /// Whether it was left for the web view.
+    pub(crate) fn pulled(&self, view: Viewing, id: u64, pulled: Pulled) -> bool {
+        let left = self.with(view, |slot| {
             let there = !(slot.away || slot.gone);
             slot.pulled = there.then_some(Came { id, pulled });
+            there
         });
+        left == Some(true)
     }
 
     /// `view` asks for a copy: nothing of an earlier request of its own

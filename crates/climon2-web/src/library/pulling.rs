@@ -33,7 +33,7 @@ use super::{
 use crate::{
     asked::{Code, Refusal},
     copy::Text,
-    showing::{Exchange, Viewing},
+    showing::{Exchange, Viewing, What},
 };
 use std::sync::Arc;
 
@@ -46,10 +46,12 @@ pub(super) type Fetched = Result<Box<[u8]>, Refusal>;
 
 /// The web view that the library's fetch is for, and the number of its
 /// request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Puller {
     view: Viewing,
     id: u64,
+    /// The session reference that the request names.
+    session: String,
 }
 
 /// Why the library handed no copy over, as the protocol says it.
@@ -99,7 +101,12 @@ impl<H: Copy + Eq> Viewers<H> {
         exchange: &Exchange,
     ) {
         exchange.pulls(view);
-        let earlier = self.puller.replace(Puller { view, id });
+        let puller = Puller {
+            view,
+            id,
+            session: session.clone(),
+        };
+        let earlier = self.puller.replace(puller);
         if let Some(earlier) = earlier.filter(|earlier| earlier.view != view) {
             exchange.pulled(earlier.view, earlier.id, Err(refusal(Code::Abandoned)));
         }
@@ -131,8 +138,14 @@ impl<H: Copy + Eq> Viewers<H> {
         let Some(fetched) = sessions.pulled() else {
             return;
         };
-        if let Some(Puller { view, id }) = self.puller.take() {
-            exchange.pulled(view, id, fetched.and_then(text));
+        if let Some(Puller { view, id, session }) = self.puller.take() {
+            let size = fetched.as_ref().map_or(0, |bytes| bytes.len());
+            let copy = fetched.and_then(text);
+            let whole = copy.is_ok();
+            // What is handed over is recorded, and nothing of the copy.
+            if exchange.pulled(view, id, copy) && whole {
+                Self::did(view, Some(session), What::Pulled(size), exchange);
+            }
         }
     }
 }

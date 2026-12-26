@@ -178,6 +178,7 @@ impl Views {
         };
         let View { stage, browser, .. } = &mut self.views[index];
         let line = news.lines.opens(hello.report());
+        line.is_of(super::linking::who(browser));
         remembering::opens(hello, &line, browser, news);
         *stage = Stage::Open(Box::new(Open::at(now, line, seat)));
     }

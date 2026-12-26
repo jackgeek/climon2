@@ -52,6 +52,7 @@
 //! The rules are written against [`Sessions`], what this module asks of
 //! the monitor library, so that they are tested without a session.
 use super::{
+    activity::{Stand, Stood},
     history::Of,
     library::toast::Toast,
     linking::Came,
@@ -504,6 +505,8 @@ pub(super) struct Viewer<H> {
     /// The session reference of the session whose clipboard copy it asks
     /// the library for, while it asks (`pulling`).
     pub(super) pulling: Option<String>,
+    /// How it stood when it was last told (`activity`).
+    pub(super) stands: Stand,
 }
 
 impl<H> Viewer<H> {
@@ -538,6 +541,7 @@ impl<H> Viewer<H> {
             away: false,
             toast: Toasting::default(),
             pulling: None,
+            stands: Stand::default(),
         }
     }
 
@@ -833,6 +837,8 @@ pub(super) struct Viewers<H> {
     /// The web view that the library fetches a clipboard copy for
     /// (`pulling`).
     pub(super) puller: Option<Puller>,
+    /// How each holder stood at the end of the last turn (`activity`).
+    pub(super) stood: Vec<Stood<H>>,
 }
 
 impl<H: Copy + Eq> Viewers<H> {
@@ -844,6 +850,7 @@ impl<H: Copy + Eq> Viewers<H> {
             gone: Gone::default(),
             answered: Vec::new(),
             puller: None,
+            stood: Vec::new(),
         }
     }
 
@@ -884,6 +891,7 @@ impl<H: Copy + Eq> Viewers<H> {
         self.fetched(sessions, exchange);
         self.tells_toasts(sessions, exchange);
         self.came(exchange);
+        self.notes(exchange);
     }
 
     /// Each web view lets go of a screen that is no picture of how its
@@ -1043,7 +1051,11 @@ impl<H: Copy + Eq> Viewers<H> {
                 self.pulls((view, holder), (id, session), sessions, exchange);
                 None
             }
-            Listed::Delete(delete) => Some(sessions.delete(holder, delete, self)),
+            Listed::Delete(delete) => {
+                let answer = sessions.delete(holder, delete.clone(), self);
+                Self::asked_delete(view, &delete, &answer, exchange);
+                Some(answer)
+            }
             Listed::Relay(asked) => sessions.link((view, holder), asked, self),
             Listed::Save(save) => {
                 sessions.save(holder, save, self);
@@ -1255,6 +1267,7 @@ impl<H: Copy + Eq> Viewers<H> {
             show.into_iter().for_each(|show| exchange.show(view, show));
         }
         viewer.rests(view, exchange);
+        viewer.stands = Stand::of(&standing);
         if let Some(selection) = viewer.tells(&standing) {
             exchange.select(view, selection);
             // What can run rests on the session and how it stands alone.
@@ -1475,7 +1488,8 @@ pub(super) mod tests {
             let Delete { session, offer } = delete;
             self.log
                 .push(format!("delete {holder} {session} {offer:?}"));
-            Ok(())
+            let refused = self.refuses.take();
+            refused.map_or(Ok(()), |code| Err(Refusal { code, text: None }))
         }
 
         fn saved(&mut self) -> Vec<(u32, Answer)> {

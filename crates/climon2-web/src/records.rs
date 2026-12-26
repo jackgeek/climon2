@@ -29,6 +29,10 @@ use std::io;
 
 mod ended;
 mod linked;
+mod noted;
+mod session;
+
+pub(crate) use noted::{address_withdrawn, protocol_violation};
 
 /// What to do when the monitor's memory has no room for a web view.
 const RAISE: &str = "Raise monitor.limits.memory.total_bytes.";

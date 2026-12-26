@@ -69,6 +69,22 @@ mod tests {
         log.lines().map(record).collect()
     }
 
+    /// Each record of `log`, which is of a violation of the protocol, from
+    /// what it says on.
+    fn broken(log: &str) -> Vec<&str> {
+        let record = |line| {
+            let line: &str = line;
+            &line[line.find("protocol violation").expect(line)..]
+        };
+        log.lines().map(record).collect()
+    }
+
+    /// What is recorded of a violation of the protocol by these tests' web
+    /// view: its browser, and nothing it sent.
+    fn the_violation() -> String {
+        format!("protocol violation browser=\"Phone\" id={}", id())
+    }
+
     /// The browser ID of these tests' web view.
     fn id() -> String {
         paired_at(HERE, "Phone").browser.key.browser_id()
@@ -159,7 +175,7 @@ mod tests {
 
     /// A10: a report is read only from a web view that said `hello`.
     /// Before that it is a violation of the protocol, which closes the
-    /// socket and leaves no record.
+    /// socket and is recorded as one, with nothing of the report.
     #[test]
     fn wreq_17_a_report_before_hello_is_not_read() {
         let mut hall = Hall::new();
@@ -170,7 +186,11 @@ mod tests {
             hall.sent(&stream, vec![report, Frame::text(HELLO)], AT);
             counted(&mut hall);
         });
-        assert_eq!(held.text(), "");
+        assert_eq!(
+            broken(&held.text()),
+            [the_violation()],
+            "nothing of the report"
+        );
         let mut browser = reading(stream);
         let Frame::Close(Some(frame)) = browser.read().unwrap() else {
             panic!("no close");
@@ -179,7 +199,7 @@ mod tests {
     }
 
     /// A report that is not as the protocol has it closes the socket, and
-    /// leaves no record.
+    /// is recorded as a violation of the protocol, with nothing of it.
     #[test]
     fn wmsg_02_a_report_that_is_not_as_the_protocol_has_it_is_a_violation() {
         for (why, message) in [
@@ -211,7 +231,7 @@ mod tests {
                 sends(&mut hall, &browser, &[message, json!({ "type": "ping" })]);
                 counted(&mut hall);
             });
-            assert_eq!(held.text(), "", "{why}");
+            assert_eq!(broken(&held.text()), [the_violation()], "{why}");
             let Frame::Close(Some(frame)) = browser.read().unwrap() else {
                 panic!("no close: {why}");
             };
