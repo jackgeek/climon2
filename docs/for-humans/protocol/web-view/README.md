@@ -169,7 +169,9 @@ any version can learn that it is out of date:
 
 On code 4000 or status 409 the page reloads itself, with two exceptions:
 
-- It holds unsaved text. It says `climon2 was upgraded. Reload to continue.`
+- It holds text that its user typed and has neither inserted nor saved: in
+  the composer, or in a session's name or note. It says
+  `climon2 was upgraded. Reload to continue.`, shows that text to be copied,
   and waits for the user.
 - It has just reloaded itself for this reason. It says
   `This page is out of date.` with a Reload button and does not try again, so
@@ -177,7 +179,11 @@ On code 4000 or status 409 the page reloads itself, with two exceptions:
 
 So that the next page knows, the page leaves a marker before it reloads
 itself, in the browser's session storage, which belongs to that one tab. The
-next page deletes it as it reads it. A page counts as just reloaded until the
+marker holds the session reference of the session that the page showed last, or
+nothing, and nothing else. The next page deletes it as it reads it. It then says
+[`hello`](#hello) as a page that connected again `itself`, with that session,
+so it takes the session from nobody. A page that has to pair first, or that its
+user reloads, says that its `user` opened it. A page counts as just reloaded until the
 web monitor sends it a challenge or answers its `POST` with status 200. Where
 the browser keeps no session storage, the page does not reload itself and
 shows the button at once.
@@ -680,7 +686,7 @@ close code after an accepted upgrade. The close reason text is always empty.
 
 | Code | Reason | The page then |
 |---|---|---|
-| 4000 | Reload | Reloads itself ([Versions](#versions)). |
+| 4000 | Reload | Reloads itself, or waits for its user where it holds unsaved text ([Versions](#versions)). |
 | 4001 | Restarting for an upgrade | Retries at once, then on the usual schedule. |
 | 4002 | Stopped | Retries on the usual schedule. |
 | 4003 | Not paired | Stops, discards everything it holds and shows the pairing page. |
