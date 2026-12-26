@@ -446,10 +446,10 @@ A squash-merge of a branch that is up to date with `main` gives `main` the same
 **tree**, the snapshot of every file, as the branch's last commit. So on a
 push to `main`, a job on a GitHub-hosted runner runs
 `tools/quality-prior-run.py` before the gates start. The script looks through
-the last 100 successful `quality.yml` runs for a push to another branch whose
-commit has that tree. When it finds one in which every gate passed, the gates
-on `main` are skipped. The run's summary names the tree and the run it relied
-on.
+the last 100 successful `quality.yml` runs for one on another branch whose
+commit has that tree, whether a push or the merge loop started it. When it
+finds one in which every gate passed, the gates on `main` are skipped. The
+run's summary names the tree and the run it relied on.
 
 "Every gate" means each gate the push to `main` selects and the repository
 variable `CLIMON2_OWN_RUNNERS` enables (see [Turning it on](#turning-it-on)).
@@ -1395,8 +1395,10 @@ builds it afresh:
 | `quality-run` | `cargo xtask` itself | 5 GiB |
 | `mutation-kept/<worker>/t` | Each Windows worker's own build | 5 GiB each |
 
-It also removes the `tmp` folder that tests left in each of them, and
-`mutation-load`, which only a killed load measurement leaves behind. The log
+It also empties the `tmp` folder that tests write to in each of them, and
+removes `mutation-load`, which only a killed load measurement leaves behind. It
+makes `tmp` where it is missing: Cargo makes it only when it compiles an
+integration test, which a build of a tree already built does not. The log
 has a line for each:
 
 ```text

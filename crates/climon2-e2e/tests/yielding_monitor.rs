@@ -272,15 +272,18 @@ fn ctl_09_two_monitors_showing_one_session_settle() {
     let both = json!({"lifecycle": "attached", "attachments": 2, "controlled": true});
     let mut first = local_monitor(&package);
     controls(&package, &mut first, "Alpha", "one");
+    // Initial selection took Alpha first, so the Enter may still be on its
+    // way; the key arrives only after it (`support::remote::settled`).
+    types(&package, &mut first, "f", ("Alpha", b"f"));
     let mut second = local_monitor(&package);
     controls(&package, &mut second, "Alpha", "two");
     shows(&mut first, VIEWED_ELSEWHERE);
     state_is(&package, &alpha, &both);
 
     first.send("x").unwrap();
-    types(&package, &mut second, "a", ("Alpha", b"a"));
+    types(&package, &mut second, "a", ("Alpha", b"fa"));
     past_restoration(&package, &mut second, "Alpha", "three");
-    types(&package, &mut second, "b", ("Alpha", b"ab"));
+    types(&package, &mut second, "b", ("Alpha", b"fab"));
     assert!(controlling(&second, "Alpha"), "{}", second.screen());
     let lost = first.screen();
     assert!(lost.contains(VIEWED_ELSEWHERE), "{lost}");
@@ -290,9 +293,9 @@ fn ctl_09_two_monitors_showing_one_session_settle() {
     ready(&package, &mut first, "Alpha", "four");
     shows(&mut second, VIEWED_ELSEWHERE);
     second.send("y").unwrap();
-    types(&package, &mut first, "c", ("Alpha", b"abc"));
+    types(&package, &mut first, "c", ("Alpha", b"fabc"));
     past_restoration(&package, &mut first, "Alpha", "five");
-    types(&package, &mut first, "d", ("Alpha", b"abcd"));
+    types(&package, &mut first, "d", ("Alpha", b"fabcd"));
     assert!(controlling(&first, "Alpha"), "{}", first.screen());
     let lost = second.screen();
     assert!(lost.contains(VIEWED_ELSEWHERE), "{lost}");

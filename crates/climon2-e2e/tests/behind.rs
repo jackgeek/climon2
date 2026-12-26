@@ -8,6 +8,12 @@
 //! test holds it: the monitor library is not stepped, and a process is
 //! stopped. The daemon's turn clock stands still, and so does the client
 //! library's, so no five seconds pass.
+//!
+//! A release archive has no test hooks: its daemon keeps real time, and
+//! loses a client that reads nothing for five seconds (ADR 0027), which a
+//! slow machine may take to print the flood (#2380). There a client is
+//! never held: it reads all through the same flood, whether or not it falls
+//! behind, and the rest of the scenario is the same.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -77,13 +83,29 @@ fn flooding(title: &str) -> String {
 /// Has the [`flooding`] session `title` print `bytes` bytes, and waits
 /// until it has written them all.
 fn floods(package: &Package, title: &str, bytes: usize) {
+    floods_while(package, title, bytes, || ());
+}
+
+/// [`floods`], calling `meanwhile` at each look.
+fn floods_while(package: &Package, title: &str, bytes: usize, mut meanwhile: impl FnMut()) {
     let home = package.isolation.home();
     let staged = home.join(format!("{title}.flood.new"));
     fs::write(&staged, bytes.to_string()).unwrap();
     fs::rename(staged, home.join(format!("{title}.flood"))).unwrap();
     let written = home.join(format!("{title}.flooded"));
-    give_up::wait_for("the flood to be written", || written.exists().then_some(()));
+    give_up::wait_for("the flood to be written", || {
+        meanwhile();
+        written.exists().then_some(())
+    });
     fs::remove_file(written).unwrap();
+}
+
+/// Has the [`flooding`] session `title` show `text`.
+fn says(package: &Package, title: &str, text: &str) {
+    let home = package.isolation.home();
+    let staged = home.join(format!("{title}.say.new"));
+    fs::write(&staged, text).unwrap();
+    fs::rename(staged, home.join(format!("{title}.say"))).unwrap();
 }
 
 /// What the [`flooding`] session `title` has received.
@@ -109,6 +131,14 @@ fn stop(pid: i32) {
             .unwrap();
         output.stdout.starts_with(b"T").then_some(())
     });
+}
+
+/// Holds the `c2 attach` process `pid` still until [`resume`]; a release
+/// archive's client goes on.
+fn hold(pid: i32) {
+    if !archive() {
+        stop(pid);
+    }
 }
 
 fn resume(pid: i32) {
@@ -227,9 +257,30 @@ impl Stepped {
     /// a retry that waits comes due.
     fn round(&mut self) {
         *self.clock.0.lock().unwrap() += Duration::from_secs(1);
+        self.reads();
+    }
+
+    /// A round in which no time passes.
+    fn reads(&mut self) {
         self.events.extend(self.monitor.step(&System, &Viewing));
         self.monitor.frame(self.clock.now(), &Viewing);
         self.monitor.painted(&Viewing);
+    }
+
+    /// Has `package`'s session Alpha print `bytes` bytes. The monitor
+    /// leaves them unread; a release archive's reads them all, so nothing
+    /// is left that its daemon could lose it for.
+    fn flooded(&mut self, package: &Package, bytes: usize) {
+        if !archive() {
+            return floods(package, "Alpha", bytes);
+        }
+        floods_while(package, "Alpha", bytes, || self.reads());
+        let last = format!("after {bytes}");
+        says(package, "Alpha", &last);
+        give_up::wait_for("the flood to be read", || {
+            self.reads();
+            self.shows(&last).then_some(())
+        });
     }
 
     fn taking(&self) -> bool {
@@ -277,19 +328,21 @@ fn a_key_typed_as_the_monitor_library_falls_behind_arrives_once() {
     let mut watching = Stepped::controlling(&package);
     let before = watching.monitor.authority().unwrap();
 
-    floods(&package, "Alpha", WITHIN);
+    watching.flooded(&package, WITHIN);
     watching.types(b"a");
     received_by(&package, "Alpha", b"a");
 
-    floods(&package, "Alpha", PAST);
+    watching.flooded(&package, PAST);
     held(&package, &id);
     watching.types(INTERRUPT);
-    // The daemon takes it though the client has read nothing yet.
+    // The daemon takes it though a held client has read nothing yet.
     received_by(&package, "Alpha", &[b"a", INTERRUPT].concat());
-    give_up::wait_for("the session to be restored again", || {
-        watching.round();
-        (watching.monitor.authority() != Some(before)).then_some(())
-    });
+    if !archive() {
+        give_up::wait_for("the session to be restored again", || {
+            watching.round();
+            (watching.monitor.authority() != Some(before)).then_some(())
+        });
+    }
     // Typed until that restoration takes input.
     watching.types(b"y");
     watching.until_taking("the new restoration to take input");
@@ -376,10 +429,7 @@ fn flushing_at(package: &Package, timers: &StillClock, millis: u64) {
 /// Waits until `monitor` controls the session `title`, whose live output
 /// then shows `text`.
 fn ready(package: &Package, monitor: &mut Terminal, title: &str, text: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{title}.say.new"));
-    fs::write(&staged, text).unwrap();
-    fs::rename(staged, home.join(format!("{title}.say"))).unwrap();
+    says(package, title, text);
     give_up::until(|gave_up| {
         let screen = monitor.screen();
         let top = screen.lines().next().unwrap_or_default();
@@ -467,7 +517,7 @@ fn a_key_typed_as_c2_attach_falls_behind_arrives_once() {
     attached.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
     let pid = package.client_pid();
-    stop(pid);
+    hold(pid);
     floods(&package, "Alpha", PAST);
     held(&package, &id);
     attached.send(INTERRUPT).unwrap();
@@ -491,7 +541,7 @@ fn c2_attach_detaches_as_it_falls_behind() {
     let mut attached = Terminal::spawn(command, SIZE.rows, SIZE.cols).unwrap();
     past_restoration(&package, &mut attached, "Alpha", "one");
     let pid = package.client_pid();
-    stop(pid);
+    hold(pid);
     floods(&package, "Alpha", PAST);
     held(&package, &id);
     attached.send(b"\x1ddafter").unwrap();

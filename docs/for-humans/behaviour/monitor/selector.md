@@ -41,11 +41,14 @@ the monitor runs in. A session whose variables it only inherited, in a
 terminal that a program of that session opened, is listed (owner decision on
 [#681](https://github.com/jackgeek/climon2/issues/681), 2026-12-17); that
 includes a monitor in tmux inside the session. Its keys come from the input router of
-[#109](https://github.com/jackgeek/climon2/issues/109) (INP-02), which uses no timer (owner decision on #109): a lone Escape is
+[#109](https://github.com/jackgeek/climon2/issues/109) (INP-02): a lone Escape is
 classified by the byte after it, so a cursor key split across host reads,
-even right after its Escape, never closes the selector, and Escape closes it
-when the next key arrives, which is then routed as itself (Escape followed by
-a key in one read behaves the same). The same holds for the key
+even right after its Escape, does not close the selector when its rest comes
+within 20 ms. Escape closes it by itself once those have passed (owner
+decision on [#2385](https://github.com/jackgeek/climon2/issues/2385), which
+replaces waiting for the next key), or at the next key if that comes sooner,
+which is then routed as itself (Escape followed by a key in one read behaves
+the same). The same holds for the key
 introduction. Bytes bound for the selected session, a lone Escape with no more
 input waiting behind it included, go to it at once. Enter selects the highlighted row
 ([#108](https://github.com/jackgeek/climon2/issues/108)): a connected row not
