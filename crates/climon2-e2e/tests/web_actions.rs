@@ -75,6 +75,9 @@ fn wmsg_03_each_action_that_is_asked_for_has_one_result() {
         fields["session"] = json!(gone);
         assert_eq!(asks(&mut page, &mut id, kind, fields), code, "{kind}");
     }
+    // The attention jump names no session, and none needs attention.
+    let jump = asks(&mut page, &mut id, "attention_jump", json!({}));
+    assert_eq!(jump, "unavailable");
     assert_eq!(page.selection["view"], "none");
 
     let on = |session: &str| json!({ "session": session });

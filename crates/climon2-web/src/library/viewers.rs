@@ -179,6 +179,14 @@ pub(super) trait Sessions {
         views: &Viewers<Self::Holder>,
     ) -> Answer;
 
+    /// `holder` chooses the newest session that needs attention and takes
+    /// it: that session's reference (`jumping`).
+    fn jump(
+        &mut self,
+        holder: Self::Holder,
+        views: &Viewers<Self::Holder>,
+    ) -> Result<String, Refusal>;
+
     /// The user of `holder` opened its page, which goes to the session
     /// with the reference `session` (`opening`). False while it is not
     /// known yet whether it can: it is asked again then.
@@ -988,6 +996,7 @@ impl<H: Copy + Eq> Viewers<H> {
     ) -> Option<Answer> {
         let answer = match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
+            Request::Jump => self.jumps(view, holder, sessions, exchange),
             Request::OfSelected(act, session) => {
                 self.acts(view, holder, act, &session, sessions, exchange)
             }
@@ -1067,15 +1076,26 @@ impl<H: Copy + Eq> Viewers<H> {
     ) -> Answer {
         let answer = sessions.select(holder, session, self);
         if answer.is_ok() {
-            let chosen = self.views.get_mut(&view);
-            chosen.into_iter().for_each(|viewer| viewer.chose(session));
-            self.outranks(view, session);
-            // How the choice stands is judged now: once it needs nothing
-            // more it is over, whatever becomes of the session later in
-            // this turn.
-            self.honours(view, holder, sessions);
+            self.has(view, holder, session, sessions);
         }
         answer
+    }
+
+    /// The web view `view`, the library's `holder`, has `session` by its
+    /// user's choice.
+    pub(super) fn has<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        session: &str,
+        sessions: &mut S,
+    ) {
+        let chosen = self.views.get_mut(&view);
+        chosen.into_iter().for_each(|viewer| viewer.chose(session));
+        self.outranks(view, session);
+        // How the choice stands is judged now: once it needs nothing more
+        // it is over, whatever becomes of the session later in this turn.
+        self.honours(view, holder, sessions);
     }
 
     /// The user of `view` chose `session`, or asked for control of it.
@@ -1254,6 +1274,8 @@ pub(super) mod tests {
         pub(in crate::library) stands: BTreeMap<u32, Standing>,
         pub(in crate::library) restores: BTreeMap<u32, Result<Restored, Unrestored>>,
         pub(in crate::library) heard: Vec<Heard>,
+        /// The session that needs attention last, if one does.
+        pub(in crate::library) needs: Option<String>,
         /// What the next `select` is refused with.
         pub(in crate::library) refuses: Option<Code>,
         /// How the web views presented their sessions each time the library
@@ -1356,6 +1378,16 @@ pub(super) mod tests {
                     Ok(())
                 }
             }
+        }
+
+        fn jump(&mut self, holder: u32, _: &Viewers<u32>) -> Result<String, Refusal> {
+            self.log.push(format!("jump {holder}"));
+            let session = self.needs.clone().ok_or_else(|| Refusal {
+                code: Code::Unavailable,
+                text: Some("No sessions need attention".to_owned()),
+            })?;
+            self.passed();
+            Ok(session)
         }
 
         fn reopen(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> bool {

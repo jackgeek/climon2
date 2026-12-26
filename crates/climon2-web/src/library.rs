@@ -47,6 +47,7 @@ mod copying;
 mod deleting;
 mod grace;
 mod history;
+mod jumping;
 mod keys;
 mod leaving;
 mod links;

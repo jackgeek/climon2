@@ -42,7 +42,7 @@ test("the web view's own commands come after the library's, and have no key", ()
 test("the commands of later tickets say that they are not there yet, and no others do", () => {
   const later = ALL.filter(({ id }) => why(id, { editing: true }) !== undefined);
   expect(later.map(({ id }) => id)).toEqual([
-    ...["attention.jump", "clipboard.copy", "selection.copy", "session.snapshot"],
+    ...["clipboard.copy", "selection.copy", "session.snapshot"],
     "bell.toggle",
     ...["links.open", "links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
     "web.screen_reader",

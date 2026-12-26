@@ -74,6 +74,7 @@ Use the [overview](../README.md), the
 | [binding-reset.md](binding-reset.md) | `binding_reset`: a web view gives one command its default keys again, or every command. |
 | [availability.md](availability.md) | `availability`: the commands that cannot run now, and why. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
+| [attention-jump.md](attention-jump.md) | `attention_jump`: a web view goes to the newest session that needs attention. |
 | [session-acknowledge.md](session-acknowledge.md) | `session_acknowledge`: a web view says that its user came back to its session. |
 | [session-take-control.md](session-take-control.md) | `session_take_control`: a web view takes control from its take control screen. |
 | [session-delete.md](session-delete.md) | `session_delete`: a web view deletes a session, as its user confirmed it. |
@@ -418,7 +419,7 @@ never sent again.
 | Type | Fields | Purpose |
 |---|---|---|
 | [`session_select`](session-select.md) | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
-| `attention_jump` | | Select the newest session needing attention. |
+| [`attention_jump`](attention-jump.md) | | Select the newest session needing attention, and take it. |
 | [`session_take_control`](session-take-control.md) | `session` | Take control from the placeholder. |
 | [`session_acknowledge`](session-acknowledge.md) | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
 | [`session_delete`](session-delete.md) | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
@@ -474,8 +475,8 @@ What a page opened by the user goes to is kept in the web monitor's record of
 the paired browser, and the page neither keeps nor sends it:
 
 - The session shown last is the last one that the user of any web view of
-  that paired browser selected with [`session_select`](session-select.md) or
-  took with [`session_take_control`](session-take-control.md), where the
+  that paired browser selected with [`session_select`](session-select.md),
+  went to with [`attention_jump`](attention-jump.md) or took with [`session_take_control`](session-take-control.md), where the
   `result` had no error. A session that came back to a web view without a
   request changes nothing.
 - Another web view that shows the session is sent the take control screen,

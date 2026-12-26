@@ -10,9 +10,9 @@
 // no text looks like, and comes from the web monitor alone.
 //
 // It has no Tab stop. The keyboard's ways to a session that needs attention
-// are the sessions list and, once there is one, the attention jump. A screen
-// reader is told each toast by a line that nobody sees. The polite one of
-// them also says what the key row released (key-row.ts).
+// are the attention jump and the sessions list. A screen reader is told each
+// toast by a line that nobody sees. The polite one of them also says what the
+// key row released (key-row.ts).
 import type { Row, Toast } from "./messages";
 import { type Box, GAP, spot } from "./placing";
 import { type Draws, texts, tint, urgent } from "./toasts";

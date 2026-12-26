@@ -33,6 +33,13 @@ pub fn watched(package: &Package, title: &str) -> String {
     kept(package, &watching(title))
 }
 
+/// As [`watched`], its daemon's clock standing `later` milliseconds after
+/// that of the other sessions: what changes there is newer than what
+/// changes in them.
+pub fn watched_later(package: &Package, title: &str, later: u64) -> String {
+    kept_hooked(package, &[], &watching(title), &[], later)
+}
+
 /// What a [`watched`] session titled `title` runs. The title is session
 /// text, which the blanket check of a web monitor scenario looks for.
 fn watching(title: &str) -> String {
@@ -136,7 +143,7 @@ pub fn kept(package: &Package, script: &str) -> String {
 
 /// [`kept`], started with `options` of `c2 exec`.
 pub fn kept_with(package: &Package, options: &[&str], script: &str) -> String {
-    kept_hooked(package, options, script, &[])
+    kept_hooked(package, options, script, &[], 0)
 }
 
 /// As [`watched`], by a session daemon that does not offer the capability
@@ -144,18 +151,20 @@ pub fn kept_with(package: &Package, options: &[&str], script: &str) -> String {
 /// before that family.
 pub fn watched_without(package: &Package, title: &str, family: &Path) -> String {
     let withheld = [("CLIMON2_DAEMON_WITHHOLD", family)];
-    kept_hooked(package, &[], &watching(title), &withheld)
+    kept_hooked(package, &[], &watching(title), &withheld, 0)
 }
 
-/// [`kept_with`], its daemon given `more` test hooks too.
+/// [`kept_with`], its daemon given `more` test hooks too, and a clock that
+/// stands `later` milliseconds after [`T0`].
 fn kept_hooked(
     package: &Package,
     options: &[&str],
     script: &str,
     more: &[(&str, &Path)],
+    later: u64,
 ) -> String {
-    let clock = package.isolation.home().join("clock");
-    fs::write(&clock, T0.to_string()).unwrap();
+    let clock = package.isolation.home().join(format!("clock-{later}"));
+    fs::write(&clock, (T0 + later).to_string()).unwrap();
     let mut hooks = more.to_vec();
     if !archive() {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));

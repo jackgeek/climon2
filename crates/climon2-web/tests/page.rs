@@ -144,7 +144,7 @@ fn wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another()
     let changed = Changed::new("changed-document");
     changed.replace(
         "src/index.html",
-        "<title>climon2</title>",
+        "<title>🔗 climon2</title>",
         "<title>climon 2</title>",
     );
     let other = changed.build(&xterm_pin()).unwrap();
@@ -211,8 +211,10 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/history-pane.ts",
             "src/history.ts",
             "src/hold.ts",
+            "src/in-place.ts",
             "src/input.ts",
             "src/items.ts",
+            "src/jump.ts",
             "src/key-row.css",
             "src/key-row.ts",
             "src/keys-panel.css",
@@ -289,6 +291,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/swatches.ts",
             "src/swipe.ts",
             "src/take.ts",
+            "src/title.ts",
             "src/toast-box.ts",
             "src/toasts.css",
             "src/toasts.ts",
@@ -302,6 +305,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/viewing.ts",
             "src/violations.ts",
             "src/web-view.ts",
+            "src/window.ts",
             "src/worker.ts",
         ]
     );

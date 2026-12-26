@@ -3,8 +3,7 @@
 // resolution #1138 (items 3, 13 and 29 to 31) and from resolution #1139
 // (items 29, 32, 33 and 46).
 //
-// The attention jump comes with #1397 and goes the way of a tap on a toast,
-// which is tested here. Where a session keeps its size or hears nothing, it
+// Where a session keeps its size or hears nothing, it
 // is real. The other tests feed the page, so that a save is answered when the
 // test says so. The finger and the on-screen keyboard are simulated, in
 // Chromium alone.
@@ -128,8 +127,8 @@ test("WANN-08: a row's button opens the sheet over the list, and selects nothing
   await expect(page.locator("#strip-label")).toHaveText("name alpha • title alpha");
 });
 
-/** Every way out of the sheet by a finger, and the session that is shown then. */
-const LEAVES: { name: string; leaves: (page: Page, touch: Touch) => Promise<void>; to?: string }[] = [
+/** Every way out of the sheet, by a finger or a key, and the session that is shown then, which the page asks for by `asks`. */
+const LEAVES: { name: string; leaves: (page: Page, touch: Touch) => Promise<void>; to?: string; asks?: { type: string; session?: string } }[] = [
   { name: "a tap outside", leaves: (_, touch) => touch.taps(OUTSIDE) },
   { name: "the Close button", leaves: async (page, touch) => touch.taps(await middle(page, "#close-annotations")) },
   {
@@ -141,10 +140,22 @@ const LEAVES: { name: string; leaves: (page: Page, touch: Touch) => Promise<void
       await tell(page, [{ type: "toast", toast: null }]);
     },
     to: "gamma",
+    asks: { type: "session_select", session: "gamma" },
+  },
+  {
+    name: "the attention jump",
+    async leaves(page) {
+      await page.keyboard.press("Control+f");
+      const [jump] = (await asked(page, "attention_jump")).slice(-1);
+      await expect(sheet(page)).toBeVisible();
+      await tell(page, [result(jump.id)]);
+    },
+    to: "gamma",
+    asks: { type: "attention_jump" },
   },
 ];
 
-for (const { name, leaves, to } of LEAVES) {
+for (const { name, leaves, to, asks } of LEAVES) {
   test(`WANN-08: the sheet saves and closes by ${name}, and stays with what was not saved`, async ({ page, web }) => {
     const touch = await phone(page, web);
     for (const saved of [true, false]) {
@@ -156,8 +167,8 @@ for (const { name, leaves, to } of LEAVES) {
       await onScreenKeyboard(page, KEYBOARD);
       await leaves(page, touch);
       expect((await saves(page)).at(-1)).toMatchObject({ session: "beta", note: "draft" });
-      if (to) {
-        expect((await asked(page, "session_select")).at(-1)).toMatchObject({ session: to });
+      if (asks && to) {
+        expect((await asked(page, asks.type)).at(-1)).toMatchObject(asks);
         await tell(page, [selection(to)]);
         await expect(page.locator("#strip-label")).toHaveText(`name ${to} • title ${to}`);
       } else {

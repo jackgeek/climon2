@@ -14,6 +14,7 @@ src/edge.ts
 src/font-buttons.ts
 src/history-pane.ts
 src/history.ts
+src/in-place.ts
 src/input.ts
 src/items.ts
 src/key-row.ts
@@ -36,4 +37,5 @@ src/strip.ts
 src/toast-box.ts
 src/view.ts
 src/web-view.ts
+src/window.ts
 src/worker.ts

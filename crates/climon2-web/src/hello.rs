@@ -1,6 +1,6 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
+//! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
 //! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
 //! `binding_set`, `binding_remove`, `binding_reset`,
@@ -53,6 +53,11 @@ pub(crate) enum Message {
     SessionSelect {
         id: u64,
         session: String,
+    },
+    /// A request to select the newest session that needs attention, and to
+    /// take it. The page names none: which it is, the library says.
+    AttentionJump {
+        id: u64,
     },
     /// A request to take control of the session with the session
     /// reference `session`, made on its take control screen.
@@ -461,6 +466,7 @@ pub(crate) mod tests {
             "ack",
             "policy_violation",
             "session_select",
+            "attention_jump",
             "session_take_control",
             "paste",
             "part",
@@ -495,7 +501,7 @@ pub(crate) mod tests {
         for kind in read {
             assert!(knows(kind), "{kind}");
         }
-        for kind in ["sign_in", "attention_jump", "show", "result", ""] {
+        for kind in ["sign_in", "relay_pair", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
         // WSEL-10 (supplement): there is no other, so none that stops the
@@ -1158,7 +1164,12 @@ pub(crate) mod tests {
             session: "0b7c".to_owned(),
         };
         assert_eq!(read(back), Some(acknowledged));
+        let jump = r#"{"type":"attention_jump","id":10}"#;
+        assert_eq!(read(jump), Some(Message::AttentionJump { id: 10 }));
         for (whole, part, wrong) in [
+            (jump, ",\"id\":10", ""),
+            (jump, "10", "null"),
+            (jump, "}", ",\"session\":\"0b7c\"}"),
             (take, "\"id\":8,", ""),
             (take, ",\"session\":\"0b7c\"", ""),
             (take, "\"0b7c\"", "null"),
