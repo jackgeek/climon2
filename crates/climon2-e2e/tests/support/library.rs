@@ -4,9 +4,11 @@
 
 use super::{CLIENT_CLOCK, LIBRARY, Package, hooked, run_installer_with};
 use climon2_core::layout::ExecutableHome;
+use climon2_embed::load::{self, Load};
 use climon2_fixtures::second_release;
 use climon2_test_term::{
-    bin_path, copy_executable, hook_clock::StillClock, output, process_command, release_timing,
+    bin_path, copy_executable, hook_clock::StillClock, output, output_of_run, process_command,
+    release_timing,
 };
 use serde_json::Value;
 use std::{
@@ -110,6 +112,55 @@ pub fn observe(mut host: Command) -> Value {
 /// no test hooks.
 pub fn archive() -> bool {
     std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
+}
+
+/// Whether this process holds still the clock of a client library it loads
+/// itself. A library reads its clock's file from its process's environment,
+/// which a [`Package`] sets only for the commands it starts, so a test that
+/// loads one by itself would run its limits on real time (#2461). A release
+/// archive's library has no such clock.
+pub fn holds_client_clock() -> bool {
+    archive() || std::env::var_os(CLIENT_CLOCK).is_some()
+}
+
+/// For a test that loads the client library into its own process: whether
+/// to go on in this one, since it [holds that clock](holds_client_clock).
+/// If not, the test has been run, to its successful end, in a process of
+/// its own that does. `test` is its name, as `--exact` takes it.
+pub fn alone(test: &str) -> bool {
+    if holds_client_clock() {
+        return true;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let clock = StillClock::stopped(folder.path().join("client-clock"));
+    let mut command = process_command(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", test, "--nocapture"])
+        .env(CLIENT_CLOCK, clock.file());
+    let ended = output_of_run(&mut command);
+    let said = String::from_utf8_lossy(&ended.stdout);
+    let failed = String::from_utf8_lossy(&ended.stderr);
+    assert!(ended.status.success(), "{test}:\n{said}\n{failed}");
+    assert!(said.contains("1 passed"), "{test} did not run:\n{said}");
+    false
+}
+
+/// The loader of the client libraries in `executables`, for a test that
+/// loads them into this process, which [holds their clock](holds_client_clock).
+/// Every test here gets its loader from this file
+/// (`xtask/tests/conventions.rs`).
+pub fn loader(executables: ExecutableHome) -> Load {
+    assert!(
+        holds_client_clock(),
+        "a client library loaded here would run on real time: run the test `alone`"
+    );
+    load::loader(executables)
+}
+
+/// The loader of a monitor that connects to no session of its own machine,
+/// so loads no client library: a relay's sessions come over its link.
+pub fn no_library() -> Load {
+    Box::new(|version| panic!("the client library of {version} is loaded after all"))
 }
 
 /// One host scenario over the installed library, with `fault` selecting the
