@@ -23,6 +23,8 @@ export type Facts = {
   /** The row of the selected session, if one is selected and listed. */
   row: Row | undefined;
   selection: Selection | undefined;
+  /** Whether Snapshot mode is on. */
+  snapshot: boolean;
   /** Whether the user is scrolled back in the session's history. */
   back: boolean;
   mode: Preferences["key_mode"];
@@ -43,9 +45,13 @@ export type Texts = Record<Kind, string>;
 
 /**
  * The words of the control state of `selection`, none where it has none. A
- * live session's are `History` while the user is `back` in it.
+ * live session's are `History` while the user is `back` in it, and in
+ * Snapshot mode they say that.
  */
-function controlled(selection: Selection | undefined, back: boolean): string {
+function controlled({ selection, back, snapshot }: Pick<Facts, "selection" | "back" | "snapshot">): string {
+  if (snapshot) {
+    return "Snapshot";
+  }
   if (back && selection?.view === "live") {
     return "History";
   }
@@ -95,12 +101,12 @@ export function cue({ mode, waits }: Pick<Facts, "mode" | "waits">): string {
  * (relays.ts).
  */
 export function header(facts: Facts): Texts {
-  const { row, selection, back, mode, waits } = facts;
+  const { row, mode, waits } = facts;
   const [label, status] = row ? [full(row), row.status] : ["No session selected", ""];
   return {
     label,
     status,
-    control: controlled(selection, back),
+    control: controlled(facts),
     // The cue stands in its place meanwhile.
     key_mode: waits ? "" : MODES[mode],
     // What is wrong with the session comes before what is wrong elsewhere.

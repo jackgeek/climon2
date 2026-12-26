@@ -4,7 +4,7 @@
 // #1263 (items 14, 16, 27 and 28) and from the web view protocol's pages of
 // `clipboard_pull`, `part` and `part_ack`.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Copies, writer } from "../src/clipboard";
+import { Copies, gives, writer } from "../src/clipboard";
 import type { CopyPart, Result } from "../src/messages";
 import { Requests } from "../src/requests";
 
@@ -328,4 +328,29 @@ test("WCLIP-07: a browser that cannot take the write refuses it, and one with no
   expect(writer({ write: "write" } as never, Item as never)).toBeUndefined();
   expect(writer(clipboard as never, undefined)).toBeUndefined();
   expect(writer(clipboard as never, {} as never)).toBeUndefined();
+});
+
+test("WTERM-10: Copy selection writes the user's text in their turn and says how many characters it is", async () => {
+  const said: string[] = [];
+  const says = (text: string) => void said.push(text);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const wrote: Promise<string>[] = [];
+  const ended = gives("two\nrows", (text) => (wrote.push(text), promise), says);
+  // Before this turn is over.
+  expect(wrote.length).toBe(1);
+  expect(await wrote[0]).toBe("two\nrows");
+  await settled();
+  expect(said).toEqual([]);
+  resolve();
+  expect(await ended).toBe(true);
+  expect(said.splice(0)).toEqual(["Copied 8 characters"]);
+  expect(await gives("text", () => Promise.reject(new Error("not allowed")), says)).toBe(false);
+  expect(said.splice(0)).toEqual(["The browser did not allow the copy"]);
+  // Nothing to copy, and nothing to copy it with.
+  const never = () => {
+    throw new Error("nothing is to be written");
+  };
+  expect(await gives("", never, says)).toBe(false);
+  expect(await gives("text", undefined, says)).toBe(false);
+  expect(said).toEqual([]);
 });

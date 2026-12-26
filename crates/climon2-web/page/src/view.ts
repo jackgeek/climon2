@@ -18,6 +18,7 @@ import { type Entry, HEADER } from "./fit";
 import { drawFonts, hearsFonts } from "./font-buttons";
 import { type KeyboardLock, fullScreen } from "./full-screen";
 import { Gestures } from "./gestures";
+import { covers, gives, keeps, leaves } from "./frozen";
 import { cue, fault, type Facts, header, strip } from "./header";
 import { draw as drawInPlace } from "./in-place";
 import { Items } from "./items";
@@ -29,6 +30,7 @@ import { LargeList } from "./large-list";
 import { LinksDialog } from "./links-dialog";
 import { draw as drawSlot } from "./links-slot";
 import { draw } from "./list";
+import type { Marked } from "./marked";
 import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
 import { PalettePanel } from "./palette-panel";
 import { cleared, type Panel } from "./panels";
@@ -43,6 +45,7 @@ import { settings } from "./settings";
 import { Sheet } from "./sheet";
 import { enters as entersSidebar, hears as hearsSidebar } from "./sidebar";
 import type { Taken } from "./snapshot";
+import { SnapshotMode } from "./snapshot-mode";
 import { Spot } from "./spot";
 import { Strip } from "./strip";
 import { TakeControl } from "./take";
@@ -67,6 +70,10 @@ export type Page = Composing & Copying & {
   copies(session: string | null): void;
   /** Whether the browser has a function that writes the device's clipboard. */
   writes(): boolean;
+  /** What is selected in the session's terminal. */
+  marked(): Pick<Marked, "any" | "text" | "clear">;
+  /** The user runs Copy selection: the browser's write of `text` begins before this returns. Whether it ended well. */
+  gives(text: string): Promise<boolean>;
   /** The user asked for the attention jump: the request's number. */
   jump(): number;
   /** The user asked for control of `session` on its take control screen: the request's number. */
@@ -93,6 +100,8 @@ export type Page = Composing & Copying & {
   types(keys: string): void;
   /** Has the document and then the session's terminal hear `press`, which the page made. Whether nothing took it. */
   presses(press: KeyboardEvent): boolean;
+  /** Has the session's terminal hear a copy of `press`, which a keyboard made elsewhere on the page. Whether nothing took it. */
+  passes(press: KeyboardEvent): boolean;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -191,6 +200,9 @@ export class View {
     isMac(navigator.platform),
     this.heard.signal,
   );
+  private readonly mode = new SnapshotMode(this.heard.signal);
+  /** Whether a key that ended Snapshot mode is on its way to the session, and is nobody else's. */
+  private passing = false;
   private readonly awake = new Awake(async () => navigator.wakeLock.request("screen"));
   /** Whether the keyboard went to the session last, whose terminal may not have been on the page. */
   private awaited = false;
@@ -205,6 +217,8 @@ export class View {
       }
     },
     "clipboard.copy": ({ target }) => this.page.copies(target),
+    "selection.copy": () => void this.copies(),
+    "session.snapshot": () => this.snaps(),
     "links.open": () => this.linked(),
     "sessions.focus": () => this.browses(),
     "sessions.large": () => this.opens("sessions"),
@@ -266,7 +280,7 @@ export class View {
         runs: ({ id }) => {
           const { aim } = this;
           this.closes();
-          this.commands[id]?.(aim);
+          this.does(id, aim);
         },
       },
       this.heard.signal,
@@ -359,6 +373,7 @@ export class View {
    * modifier of the key row made another key of it.
    */
   typed(text: string): boolean {
+    this.thaws("session");
     return !this.keyRow.takes(text) && !this.routed(() => this.router.text(text));
   }
 
@@ -379,6 +394,7 @@ export class View {
   /** The key row made `text` of a key: a capital, or nothing. */
   private types(text: string): void {
     if (text && !this.routed(() => this.router.text(text))) {
+      this.thaws("session");
       this.page.types(text);
       this.page.thrown();
     }
@@ -431,6 +447,7 @@ export class View {
    */
   private lands(there = true): void {
     const { layout } = this;
+    this.thaws();
     // With nothing to close, a touch device keeps its keyboard as it is.
     let place = layout.touch && !this.drawer.at ? undefined : layout.home;
     if (cleared(layout, this.drawer)) {
@@ -445,6 +462,7 @@ export class View {
 
   /** Monitor links (`links.open`). From a toast it opens on the relay called `name`, in place of every panel but the dialog of a pairing. */
   linked(name?: string): void {
+    this.thaws();
     if (name !== undefined) {
       cleared(this.layout, this.drawer);
     }
@@ -454,7 +472,7 @@ export class View {
 
   /** What of the view is between the user and the session. */
   get between(): Omit<Between, "over"> {
-    return { panel: this.layout.panel !== undefined, sidebar: this.within(), annotations: this.drawer.at !== undefined };
+    return { snapshot: this.mode.on, panel: this.layout.panel !== undefined, sidebar: this.within(), annotations: this.drawer.at !== undefined };
   }
 
   /** Discards what it holds of the user's sessions, and hears nothing more. */
@@ -464,6 +482,7 @@ export class View {
       // Each panel holds something of a session's.
     }
     this.drawer.close();
+    this.mode.ends();
     const nothing = { rows: undefined, selection: undefined, starting: null, incomplete: null, small: false, relays: [], attention: 0 };
     this.told = { ...this.told, ...nothing, back: false, pairing: false };
     this.draw();
@@ -497,8 +516,23 @@ export class View {
     return new Spot((document.activeElement ?? document.body) as HTMLElement);
   }
 
+  /** What Snapshot mode's picture is of: it ends once the page shows another session, or this one no longer live. */
+  private get about(): (string | null | undefined)[] {
+    const { session, view } = this.told.selection ?? {};
+    return [session, view];
+  }
+
+  /** Whether Snapshot mode is on. */
+  get snapshot(): boolean {
+    return this.mode.on;
+  }
+
   /** Draws everything as it is now, and has the screen kept on for it or not. */
   draw(): void {
+    if (this.mode.on && !this.mode.holds(this.about)) {
+      this.thaws();
+      return;
+    }
     document.title = title(this.told.attention);
     this.awake.wants(watched(this.told, document.visibilityState === "visible"));
     const { layout } = this;
@@ -594,7 +628,7 @@ export class View {
     }
     const row = this.rows.find((row) => row.session === selected);
     const mode = this.choices.now.key_mode;
-    const facts: Facts = { row, selection, back, mode, waits: this.router.waits, incomplete, relays, unfollowed, hint: this.showsHints ? hint(this.told.bindings, mode) : "" };
+    const facts: Facts = { row, selection, snapshot: this.mode.on, back, mode, waits: this.router.waits, incomplete, relays, unfollowed, hint: this.showsHints ? hint(this.told.bindings, mode) : "" };
     for (const id of ["prefix", "strip-prefix"]) {
       // Before the items, which have the room that it leaves.
       element(id).textContent = cue(facts);
@@ -615,6 +649,7 @@ export class View {
   /** The user chose `session`. A choice that is thrown away leaves everything as it is. */
   private chosen(session: string): void {
     if (this.page.choose(session)) {
+      this.thaws();
       this.moved(this.layout.chose());
     }
   }
@@ -672,7 +707,10 @@ export class View {
   private moved(place?: Place | Spot): void {
     this.draw();
     this.awaited = place ? place === "session" : this.awaited;
-    if (place instanceof Spot) {
+    if (this.mode.on && place && place !== "panel") {
+      // The picture has the keyboard for as long as it is there.
+      this.mode.focus();
+    } else if (place instanceof Spot) {
       place.focus();
     } else if (place === "session") {
       this.page.focus();
@@ -716,6 +754,51 @@ export class View {
     }
   }
 
+  /** The user turns Snapshot mode on or off. */
+  private snaps(): void {
+    if (this.thaws(this.layout.home)) {
+      return;
+    }
+    // What was selected in the session is ended by it, and is in no picture.
+    this.page.marked().clear();
+    this.mode.begins(this.about);
+    this.draw();
+    this.mode.takes();
+    this.page.presents();
+  }
+
+  /** Ends Snapshot mode, if it is on. The keyboard goes to `place` if the picture has it. Whether it was on. */
+  private thaws(place: Place = this.layout.home): boolean {
+    const { focused } = this.mode;
+    const on = this.mode.ends();
+    if (on) {
+      this.moved(focused ? place : undefined);
+    }
+    return on;
+  }
+
+  /** Copy selection: the text selected in the picture or all of its text, or what is selected in the session. */
+  private async copies(): Promise<void> {
+    const from = this.mode.on ? this.mode : this.page.marked();
+    const { text } = from;
+    // The browser may take its time, and the user may select something else.
+    if ((await this.page.gives(text)) && from.text === text) {
+      if (from === this.mode) {
+        this.mode.unmarks();
+      } else {
+        this.page.marked().clear();
+      }
+    }
+  }
+
+  /** Runs the command `id`, which can run now, on `aim`. Any other command than those of Snapshot mode ends that first. */
+  private does(id: string, aim: Aim): void {
+    if (!keeps(id)) {
+      this.thaws();
+    }
+    this.commands[id]?.(aim);
+  }
+
   /** The window or the device may ask for another layout. What had the keyboard may be gone with it. */
   private arranges(): void {
     const { layout } = this;
@@ -728,6 +811,7 @@ export class View {
 
   /** Draws the page at its new size, with the chosen tab in sight. */
   private sizes(): void {
+    this.thaws();
     fits();
     this.draw();
     if (this.layout.panel) {
@@ -752,8 +836,16 @@ export class View {
     // Before the paste itself is sent.
     document.addEventListener(
       "paste",
-      () => {
+      (event) => {
         this.routed(() => ({ used: false, types: this.router.pasted(this.keyboard) }));
+        // One that comes to the picture is the session's, and ends Snapshot mode.
+        if (!this.layout.panel && this.thaws("session") && !element("terminal").contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!page.thrown()) {
+            page.inserts(event.clipboardData?.getData("text/plain") ?? "");
+          }
+        }
       },
       { capture: true, signal },
     );
@@ -847,6 +939,9 @@ export class View {
   /** A key was pressed, on a keyboard or by the key row. Whether that is used up. A key of the row is the session's wherever the keyboard is, but in the sidebar. */
   private pressed(event: KeyboardEvent): boolean {
     const { keyRow, keyboard } = this;
+    if (this.passing) {
+      return false;
+    }
     if (this.layout.panel === "keys" && this.keys.captures(event)) {
       return true;
     }
@@ -855,11 +950,34 @@ export class View {
       return true;
     }
     const place = made && keyboard !== "sidebar" ? "session" : keyboard;
-    return this.routed(() => this.router.press(event, place, this.inside, made));
+    const does = this.hearsKey(() => this.router.press(event, place, this.inside, made));
+    if (place === "session" && !this.layout.panel && leaves(event, does) && this.thaws("session") && !does.used) {
+      return this.passes(event);
+    }
+    return does.used;
+  }
+
+  /** The session has `press`, which ended Snapshot mode, as if it had been pressed there. Whether that is used up here. */
+  private passes(press: KeyboardEvent): boolean {
+    if (element("terminal").contains(press.target as Node)) {
+      return false;
+    }
+    this.passing = true;
+    const free = this.page.passes(press);
+    this.passing = false;
+    const text = free ? gives(press) : "";
+    if (text) {
+      this.page.types(text);
+    }
+    // What nothing took is the browser's, as the key by which it pastes.
+    return !free || text !== "";
   }
 
   /** Where the keyboard is, for the keys. */
   private get keyboard(): Keyboard {
+    if (this.mode.on && !this.layout.panel) {
+      return "session";
+    }
     if (element("terminal").contains(document.activeElement)) {
       return "session";
     }
@@ -897,6 +1015,8 @@ export class View {
       editing: this.drawer.at !== undefined,
       lost: told.lost,
       clipboard: this.page.writes(),
+      marked: this.page.marked().any,
+      snapshot: this.mode.on,
     });
   }
 
@@ -913,9 +1033,15 @@ export class View {
 
   /** Does what `router` says becomes of what the user did. Whether that is used up. */
   private routed(router: () => Does): boolean {
+    return this.hearsKey(router).used;
+  }
+
+  /** The same, and what `router` says. */
+  private hearsKey(router: () => Does): Does {
     this.looks();
     const { waits } = this.router;
-    const { used, run, types } = router();
+    const does = router();
+    const { run, types } = does;
     if (types) {
       this.page.types(types);
     }
@@ -925,7 +1051,7 @@ export class View {
     if (this.router.waits !== waits) {
       this.draw();
     }
-    return used;
+    return does;
   }
 
   /**
@@ -943,7 +1069,7 @@ export class View {
     const acts = !panel || (id === "attention.jump" && panel !== "pair") || (id === "session.revert_field" && panel === "annotations");
     const command = commands(this.told.bindings).find((command) => command.id === id);
     if (acts && command && this.unable(command, this.aimed) === undefined) {
-      this.commands[id]?.(this.aimed);
+      this.does(id, this.aimed);
     }
   }
 
@@ -997,6 +1123,7 @@ export class View {
 
   /** Makes the session's text `by` pixels larger, where it can be. */
   private enlarges(by: number): void {
+    this.thaws();
     this.layout.enlarge(by);
     this.draw();
   }
@@ -1004,6 +1131,9 @@ export class View {
   /** Opens `panel`, unless a panel is open. */
   private opens(panel: Panel): void {
     if (!this.layout.panel) {
+      if (!covers(panel)) {
+        this.thaws();
+      }
       this.aim = this.aimed;
       this.goes(this.layout.open(panel, this.spot));
     }
