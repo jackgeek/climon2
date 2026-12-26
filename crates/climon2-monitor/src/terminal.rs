@@ -522,6 +522,7 @@ mod tests {
     pub(super) const LIMITS: Limits = Limits {
         bytes: 64 << 20,
         history_rows: 1000,
+        history_bytes: usize::MAX,
     };
 
     pub(super) fn authority(period: u64, restoration: u64) -> Authority {

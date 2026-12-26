@@ -288,6 +288,7 @@ mod tests {
             climon2_vt::Limits {
                 bytes: 64 << 20,
                 history_rows: 200,
+                history_bytes: usize::MAX,
             },
         )
         .unwrap();
@@ -355,6 +356,7 @@ mod tests {
         let mut terminal = Terminal::new(climon2_vt::Limits {
             bytes: 64 << 20,
             history_rows: 200,
+            history_bytes: usize::MAX,
         });
         assert_eq!(says(Some(&terminal)), TakeControlScreen::NotControlled);
         let held = terminal::Authority {
@@ -382,6 +384,7 @@ mod tests {
         let mut terminal = Terminal::new(climon2_vt::Limits {
             bytes: 64 << 20,
             history_rows: 200,
+            history_bytes: usize::MAX,
         });
         assert!(retained(Kind::Retained, false, Some(&terminal)).is_none());
         let held = terminal::Authority {
@@ -415,6 +418,7 @@ mod tests {
         let mut terminal = Terminal::new(climon2_vt::Limits {
             bytes: 64 << 20,
             history_rows: 200,
+            history_bytes: usize::MAX,
         });
         let held = terminal::Authority {
             generation: 1,

@@ -258,7 +258,8 @@ Windows builds no release-check."],
                 )],
                 details: &["\
 measure runs the PERF-01 matrix on an exact candidate archive (climon2-measure; see its
-README): a missed target is a failed Measure case in the report, not a failed command."],
+README): a missed target is a failed Measure case in the report, not a failed command.
+--with-browser also measures the web monitor's page in Chromium, with the page tests' tools."],
             },
             Command {
                 name: "release-timing",

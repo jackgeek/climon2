@@ -69,6 +69,36 @@ mod tests {
             .map(|at| two.monitor.terminals[&at].history_bytes())
     }
 
+    /// Between two steps, before anything yields, no session's restoration
+    /// holds more history than `memory.history_bytes_per_session` (#2485):
+    /// 9,000 rows arrive for each, and at the default 16 MiB, 200 columns
+    /// keep three chunks of them.
+    #[test]
+    fn a_restoration_is_staged_within_the_history_of_its_session() {
+        use crate::terminal::Presentation;
+        let mut two = two(Returning::Retake);
+        let ids = two.showing();
+        let budget = two.monitor.memory.history_bytes_per_session as usize;
+        let rows: String = (1..=9000).map(|row| format!("row{row}\r\n")).collect();
+        let geometry = climon2_vt::Geometry::for_host(200, 60).unwrap();
+        for (at, period) in ids.iter().zip([5, 10]) {
+            let held = authority(period);
+            for presentation in [
+                Presentation::Granted(held, geometry),
+                Presentation::Begin(held, geometry),
+                Presentation::Display(rows.as_bytes().to_vec()),
+            ] {
+                two.hears(at, presentation);
+            }
+            let terminal = &two.monitor.terminals[at];
+            let blank = climon2_vt::Model::mandatory(geometry, 1).current_model;
+            // The staged model beside the blank one it is to replace.
+            let staged = terminal.history_bytes() - blank;
+            assert!(staged <= budget, "{staged} > {budget}");
+            assert!(staged > budget / 2, "{staged}");
+        }
+    }
+
     /// What fits is granted to the byte, and yields nothing. It counts in
     /// what the monitor tracks until less is reserved, and what is reserved
     /// takes the place of what was.

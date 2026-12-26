@@ -8,6 +8,7 @@ pub fn blank() -> Model {
     let geometry = Geometry::for_host(80, 24).expect("a size every host has");
     let limits = Limits {
         history_rows: 1,
+        history_bytes: usize::MAX,
         bytes: 1 << 20,
     };
     Model::new(geometry, limits).expect("room for one screen")

@@ -205,6 +205,7 @@ impl Page {
                 let limits = Limits {
                     bytes: 1 << 30,
                     history_rows: 100_000,
+                    history_bytes: usize::MAX,
                 };
                 self.model = Some((Model::new(geometry, limits).unwrap(), Parser::new()));
                 self.drawn = 0;

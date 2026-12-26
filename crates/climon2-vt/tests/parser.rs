@@ -11,6 +11,7 @@ fn model(cols: u16, rows: u16, history_rows: usize) -> Model {
     let limits = Limits {
         bytes: ROOMY,
         history_rows,
+        history_bytes: usize::MAX,
     };
     Model::new(Geometry::for_host(cols, rows).unwrap(), limits).unwrap()
 }
