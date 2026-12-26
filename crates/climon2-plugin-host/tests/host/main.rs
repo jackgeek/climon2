@@ -12,6 +12,7 @@ mod metadata;
 mod options;
 mod places;
 mod prompts;
+mod prompts_ending;
 mod prompts_hostile;
 mod resolve;
 mod restart;
