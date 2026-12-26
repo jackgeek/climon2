@@ -1,6 +1,9 @@
 //! A climon2 home and a version folder of a test's own, and plugins in them.
+pub mod harness;
+pub mod stand_in;
+
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
-use climon2_plugin_host::Places;
+use climon2_plugin_host::{Found, Metadata, Places};
 use std::{
     env::consts::EXE_SUFFIX,
     fs,
@@ -57,4 +60,16 @@ pub fn install(folder: &Path, name: &str, metadata: &[u8]) {
         metadata,
     )
     .unwrap();
+}
+
+/// What the host reads from a metadata file that says `text`.
+pub fn metadata(text: &str) -> Metadata {
+    let installed = Installed::new();
+    install(&installed.plugins(), "foo", text.as_bytes());
+    let listed = installed.places.list().unwrap();
+    let read = listed.into_iter().find_map(|listed| match listed.found {
+        Found::Plugin { name, loaded, .. } if name.as_str() == "foo" => loaded.ok(),
+        _ => None,
+    });
+    read.unwrap()
 }

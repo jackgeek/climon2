@@ -91,7 +91,7 @@ impl Metadata {
 
 /// The end of a link `word` names; a word climon2 does not know is ignored,
 /// as an unknown key is.
-fn end_named(word: &str) -> Option<Role> {
+pub(crate) fn end_named(word: &str) -> Option<Role> {
     match word {
         "hub" => Some(Role::Hub),
         "relay" => Some(Role::Relay),

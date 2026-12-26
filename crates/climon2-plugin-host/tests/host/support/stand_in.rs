@@ -1,0 +1,175 @@
+//! The plugin stand-in in its in-memory form: a transport plugin that
+//! keeps the contract exactly, or breaks it in the one way a test names.
+//! It is written from the contract and uses none of the host's code but
+//! the [`Pipes`] it is reached through.
+use climon2_plugin_host::{Pipes, Read};
+use serde_json::{Value, json};
+use std::{cell::RefCell, io, rc::Rc};
+
+/// What the stand-in does with `hello`.
+#[derive(Clone, Debug)]
+pub enum Hello {
+    /// Replies as the contract says.
+    Exact,
+    /// Replies with this field of the result set to this value.
+    With(&'static str, Value),
+    /// Replies with this field of the result left out.
+    Without(&'static str),
+    /// Replies with these bytes and nothing else.
+    Raw(Vec<u8>),
+    /// Answers with this error code and message, then exits.
+    Error(&'static str, &'static str),
+    /// Never replies.
+    Silent,
+    /// Exits without a reply.
+    Exits,
+}
+
+#[derive(Debug)]
+pub struct StandIn {
+    name: &'static str,
+    web: bool,
+    link: Vec<&'static str>,
+    hello: Hello,
+    /// Whether it leaves the host's other requests unanswered until told.
+    holds: bool,
+    /// Every line the host wrote to it, whole.
+    pub heard: Vec<String>,
+    unread: Vec<u8>,
+    output: Vec<u8>,
+    exited: bool,
+    pub killed: bool,
+}
+
+impl StandIn {
+    /// An exact plugin called `foo` that supports every role and end.
+    pub fn exact() -> Self {
+        Self {
+            name: "foo",
+            web: true,
+            link: vec!["hub", "relay"],
+            hello: Hello::Exact,
+            holds: false,
+            heard: Vec::new(),
+            unread: Vec::new(),
+            output: Vec::new(),
+            exited: false,
+            killed: false,
+        }
+    }
+
+    pub fn supporting(mut self, web: bool, link: &[&'static str]) -> Self {
+        (self.web, self.link) = (web, link.to_vec());
+        self
+    }
+
+    pub fn hello(mut self, hello: Hello) -> Self {
+        self.hello = hello;
+        self
+    }
+
+    pub fn holding(mut self) -> Self {
+        self.holds = true;
+        self
+    }
+
+    /// Writes `bytes` to its standard output, as they are.
+    pub fn say(&mut self, bytes: &[u8]) {
+        self.output.extend_from_slice(bytes);
+    }
+
+    /// Writes `message` as one line.
+    pub fn send(&mut self, message: &Value) {
+        self.say(format!("{message}\n").as_bytes());
+    }
+
+    pub fn exit(&mut self) {
+        self.exited = true;
+    }
+
+    fn hears(&mut self, line: &str) {
+        self.heard.push(line.to_owned());
+        let message: Value = serde_json::from_str(line).unwrap();
+        let (id, method) = (&message["id"], message["method"].as_str());
+        match method {
+            Some("hello") => self.greet(id),
+            Some(_) if id.is_i64() && !self.holds => self.send(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32601,
+                    "message": "Method not found",
+                    "data": {"code": "unsupported"},
+                },
+            })),
+            _ => {}
+        }
+    }
+
+    fn greet(&mut self, id: &Value) {
+        let mut result = json!({
+            "version": 1,
+            "name": self.name,
+            "web": self.web,
+            "link": self.link,
+            "capabilities": [],
+        });
+        match self.hello.clone() {
+            Hello::Exact => {}
+            Hello::With(field, value) => result[field] = value,
+            Hello::Without(field) => {
+                result.as_object_mut().unwrap().remove(field);
+            }
+            Hello::Raw(bytes) => return self.say(&bytes),
+            Hello::Error(code, message) => {
+                self.send(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {"code": -32000, "message": message, "data": {"code": code}},
+                }));
+                return self.exit();
+            }
+            Hello::Silent => return,
+            Hello::Exits => return self.exit(),
+        }
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    }
+}
+
+/// Pipes in memory, in place of a process: one end of a [`StandIn`] the
+/// test holds the other end of.
+pub struct Memory(pub Rc<RefCell<StandIn>>);
+
+impl Pipes for Memory {
+    fn write(&mut self, line: &[u8]) -> io::Result<()> {
+        let mut plugin = self.0.borrow_mut();
+        if plugin.exited || plugin.killed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        plugin.unread.extend_from_slice(line);
+        while let Some(end) = plugin.unread.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = plugin.unread.drain(..=end).collect();
+            plugin.hears(std::str::from_utf8(&line).unwrap());
+        }
+        Ok(())
+    }
+
+    fn read(&mut self) -> Read {
+        let mut plugin = self.0.borrow_mut();
+        assert!(!plugin.killed, "the host read from a plugin it had killed");
+        if !plugin.output.is_empty() {
+            return Read::Bytes(std::mem::take(&mut plugin.output));
+        }
+        if plugin.exited {
+            Read::Closed
+        } else {
+            Read::Nothing
+        }
+    }
+
+    fn kill(&mut self) {
+        let mut plugin = self.0.borrow_mut();
+        assert!(!plugin.killed, "the host killed a plugin twice");
+        plugin.killed = true;
+    }
+}
