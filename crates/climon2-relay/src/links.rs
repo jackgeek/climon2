@@ -1048,10 +1048,16 @@ fn advertise(
 /// this process's, moved on in a test build as `hooks::long_time` says, so
 /// that a packaged scenario can wait out a minute or a day.
 fn moved() -> Time {
+    Time::since_start(long())
+}
+
+/// The same time as a plain duration, which the relay's transport plugin
+/// runs on too (#2408).
+pub(crate) fn long() -> Duration {
     let system = clock::monotonic();
     #[cfg(feature = "test-hooks")]
     let system = crate::hooks::long_time(system);
-    Time::since_start(system)
+    system
 }
 
 /// The operating system's generator, which is all the link code draws on.

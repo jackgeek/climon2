@@ -173,6 +173,7 @@ mod tests {
                 failed: None,
             },
             remembered,
+            transport: None,
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,
