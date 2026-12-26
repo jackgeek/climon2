@@ -29,7 +29,7 @@ export function presence({ snapshot, panel, sidebar, annotations, over }: Betwee
   if (snapshot || panel) {
     return "covered";
   }
-  return sidebar || annotations || over ? "glanced" : "viewed";
+  return [sidebar, annotations, over].includes(true) ? "glanced" : "viewed";
 }
 
 /**

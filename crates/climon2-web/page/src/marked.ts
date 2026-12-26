@@ -23,22 +23,22 @@ type Writes = (span: Span) => string;
 
 const raw: Writes = ({ line, from, to }) => line.translateToString(true, from, to);
 
-/** What `cell` shows. The second half of a wide character is no cell of its own. */
+/** What `cell` shows. The second half of a wide character has no width of its own, and is nothing. */
 function drawn(cell: IBufferCell): string {
-  const width = cell.getWidth();
-  if (width === 0) {
-    return "";
-  }
-  return cell.isInvisible() || cell.getChars() === "" ? " ".repeat(width) : cell.getChars();
+  return cell.isInvisible() || cell.getChars() === "" ? " ".repeat(cell.getWidth()) : cell.getChars();
 }
 
+/** As it shows, up to the last cell that was written: a wide character that wrapped leaves one that was not. */
 const seen: Writes = ({ line, from, to }) => {
-  let text = "";
+  let [text, kept] = ["", ""];
   for (let column = from; column < to; column += 1) {
-    const cell = line.getCell(column);
-    text += cell ? drawn(cell) : "";
+    const cell = line.getCell(column) as IBufferCell;
+    text += drawn(cell);
+    if (cell.getChars() !== "") {
+      kept = text;
+    }
   }
-  return text;
+  return kept;
 };
 
 /** The text of `spans`, each written by `writes`. Rows that the terminal wrapped are one line, unless each is `apart`, as in a rectangle. */
@@ -55,7 +55,7 @@ export class Marked {
   /** The text of the selection when it was made, as the terminal gives it. */
   private held = "";
   /** The shape of its place then. */
-  private shape = "";
+  private shape: string | undefined;
 
   /** `changed` is called when a text comes to be selected, and when none is any more. */
   constructor(
@@ -117,20 +117,18 @@ export class Marked {
   private spans(first: number, last: number, columns: (row: number, columns: number) => [number, number]): Span[] {
     const spans: Span[] = [];
     for (let row = first; row <= last; row += 1) {
-      const line = this.terminal.buffer.active.getLine(row);
-      if (line) {
-        const [from, to] = columns(row, line.length);
-        spans.push({ line, from, to });
-      }
+      const line = this.terminal.buffer.active.getLine(row) as IBufferLine;
+      const [from, to] = columns(row, line.length);
+      spans.push({ line, from, to });
     }
     return spans;
   }
 }
 
-/** The shape of the selection, wherever its rows have moved to. */
-function shape(terminal: Selectable): string {
-  const { start, end } = terminal.getSelectionPosition() ?? { start: { x: 0, y: 0 }, end: { x: 0, y: 0 } };
-  return [start.x, end.x, end.y - start.y].join();
+/** The shape of the selection, wherever its rows have moved to. None when nothing is selected. */
+function shape(terminal: Selectable): string | undefined {
+  const place = terminal.getSelectionPosition();
+  return place && [place.start.x, place.end.x, place.end.y - place.start.y].join();
 }
 
 /** Whether `one` and `other` are one text, but for how their lines and their spaces are written. */

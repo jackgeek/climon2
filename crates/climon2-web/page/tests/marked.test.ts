@@ -82,12 +82,38 @@ test("a row that the terminal wrapped is one line, and a row's blank end is not 
   expect(marked.text).toBe("cdefghijklmno\nx  y");
 });
 
+test("a selection that begins in a wrapped line's second row has nothing before it", async () => {
+  const { marked, selects } = await terminal("abcdefghijklmno\nx  y", 10);
+  selects([2, 1], [1, 2], "mno\nx");
+  expect(marked.text).toBe("mno\nx");
+});
+
+test("a wide character that had no room at a row's end leaves no blank there, and a written one stays", async () => {
+  const { marked, selects } = await terminal("abcdefghi日本\r\nabcdefghi z", 10);
+  selects([0, 0], [4, 1], "abcdefghi日本");
+  expect(marked.text).toBe("abcdefghi日本");
+  selects([1, 2], [1, 3], "bcdefghi z");
+  expect(marked.text).toBe("bcdefghi z");
+});
+
+test("rows that end in written blanks are still a run, however the terminal ends its lines", async () => {
+  const { marked, selects } = await terminal("abc  \ndefgh\nij");
+  for (const end of ["\n", "\r\n"]) {
+    selects([1, 0], [2, 2], ["bc  ", "defgh", "ij"].join(end));
+    expect(marked.text).toBe("bc\ndefgh\nij");
+  }
+});
+
 test("a rectangle is copied as one, whichever way it was drawn, and its rows are apart", async () => {
   const { marked, selects } = await terminal("abcdefghijklmno\nrow three", 10);
   for (const [start, end] of [[[2, 0], [5, 2]], [[5, 0], [2, 2]]] as [Position, Position][]) {
     selects(start, end, "cde\nmno\nw t");
     expect(marked.text).toBe("cde\nmno\nw t");
   }
+  // As many rows as a run would have.
+  const plain = await terminal("abcdef\nghijkl");
+  plain.selects([1, 0], [3, 1], "bc\nhi");
+  expect(plain.marked.text).toBe("bc\nhi");
 });
 
 test("a concealed cell is a space, a wide character is one, and what draws nothing is left out", async () => {
@@ -128,7 +154,7 @@ test("a selection stays while its end is dragged, and where its rows move togeth
   renders();
   expect(marked.text).toBe("harmless");
   // It moved, and its text is another.
-  becomes("changed!", [0, 0], [8, 0]);
+  becomes("changed!", [0, 2], [8, 2]);
   renders();
   expect(selected()).toBe(false);
 });
