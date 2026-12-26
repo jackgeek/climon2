@@ -1,7 +1,37 @@
-//! A plugin's name (#902, item 2): the word the user's settings, a flag or a
+//! A plugin's kind (#977, item 25) and its name (#902, item 2): the word the user's settings, a flag or a
 //! relay's record names a plugin by. The host's plugin code
 //! (`climon2-plugin-host`) alone turns one into a file name.
 use std::fmt;
+
+/// What a plugin extends. Its word in commands and output is a compiled-in
+/// list's, in lowercase letters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PluginKind {
+    Transport,
+}
+
+impl PluginKind {
+    /// Every kind there is.
+    pub const ALL: [Self; 1] = [Self::Transport];
+
+    /// The kind `word` names, by its name or its one-letter short form.
+    pub fn parse(word: &str) -> Option<Self> {
+        let named = |kind: &Self| word == kind.as_str() || word == kind.shortcut();
+        Self::ALL.into_iter().find(named)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Transport => "transport",
+        }
+    }
+
+    fn shortcut(self) -> &'static str {
+        match self {
+            Self::Transport => "t",
+        }
+    }
+}
 
 /// The word that starts no plugin, which no plugin may have as its name.
 const NONE: &str = "none";

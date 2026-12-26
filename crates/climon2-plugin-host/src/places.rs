@@ -124,6 +124,14 @@ impl Places {
         Ok((files, metadata))
     }
 
+    /// What the metadata file of the plugin `name` says, once its files pass
+    /// the checks before a start that need no role. It is read at the path
+    /// the check resolved and examined, as a start reads it.
+    pub fn metadata(&self, name: &PluginName) -> Result<Metadata, NotLoaded> {
+        let checked = self.check(&self.files(name));
+        checked.map(|(_, metadata)| metadata)
+    }
+
     /// Every reserved name in its fixed order, then every plugin in the
     /// home's `plugins` folder by name, then that folder's files that can
     /// never run. A missing folder holds no plugins.

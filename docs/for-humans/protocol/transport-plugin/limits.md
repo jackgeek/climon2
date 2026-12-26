@@ -1,6 +1,6 @@
 # Limits and deadlines
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code keeps every one, except the shown length of an option's description, which comes with [#2390](https://github.com/jackgeek/climon2/issues/2390).**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code keeps every one.**
 
 Every size, count and time of contract version 1, and what happens past it. A
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)

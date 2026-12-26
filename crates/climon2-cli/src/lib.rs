@@ -197,13 +197,13 @@ fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
 
 /// The commands that run no home owner check: `config`, which reads
 /// `config.toml` (#1055), `config set` and `config unset`, which change it
-/// (#1058), and `plugin list`, which reads the plugins there are (#2388).
+/// (#1058), and `plugin`, which reads the plugins there are (#2388, #2390).
 /// What is left is printed text.
 fn answer(arguments: &CliArgs) -> Answered {
     match arguments {
         CliArgs::Config { shown, path, form } => config::run(*shown, path.as_deref(), *form),
         CliArgs::ConfigChange { path, change } => config::change::run(path, change),
-        CliArgs::PluginList { json } => plugin::list(*json),
+        CliArgs::Plugin(asked) => plugin::run(asked),
         other => printed(text(other)),
     }
 }

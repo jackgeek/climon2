@@ -22,6 +22,7 @@
 //! it is used, and its addresses are kept only in the shapes of
 //! [`Address`].
 mod address;
+mod declared;
 mod diagnostics;
 mod envelope;
 mod file_check;
@@ -42,6 +43,7 @@ mod toml_file;
 mod uses;
 
 pub use address::{Address, HostPort, TransportAddress, WebAddress};
+pub use declared::Declared;
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
 pub use envelope::{Code, Fault, Id};
 pub use hello::{Started, Unloaded};

@@ -2,11 +2,19 @@
 //! home's `plugins` folder. It only reads, as `c2 config` does: it runs no
 //! home owner check, starts no plugin, and creates neither the home, its
 //! log nor the `plugins` folder.
+mod options;
+
 use crate::{
     Error,
     list::{escaped, prefix, widths},
 };
-use climon2_core::{config::ConfigSource, exit::CLIMON2_ERROR, plugin::PluginName};
+use climon2_core::{
+    cli::PluginArgs,
+    config::ConfigSource,
+    exit::CLIMON2_ERROR,
+    layout::HomeLayout,
+    plugin::{PluginKind, PluginName},
+};
 use climon2_platform::home;
 use climon2_plugin_host::{
     Found, Listed, Metadata, NeverRun, NotLoaded, Origin, Places, Role, Uses,
@@ -15,20 +23,32 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// The kind of every plugin there is today (#977, item 25).
-const KIND: &str = "transport";
+const KIND: &str = PluginKind::Transport.as_str();
 const HEADERS: [&str; 7] = [
     "NAME", "KIND", "FROM", "SUPPORTS", "CHECK", "USED BY", "OPTIONS",
 ];
 
-pub fn list(as_json: bool) -> Result<u32, Error> {
+pub fn run(asked: &PluginArgs) -> Result<u32, Error> {
+    match asked {
+        PluginArgs::List { json } => list(*json),
+        PluginArgs::Options { kind, name } => options::print(kind, name),
+    }
+}
+
+fn list(as_json: bool) -> Result<u32, Error> {
     let home = home::named()?;
-    let version_folder = crate::executable_layout()?.version_folder();
     let config = ConfigSource::read(&home).and_then(|source| source.table());
     let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
-    let listed = Places::new(&version_folder, &home).list()?;
+    let listed = places(&home)?.list()?;
     let rows: Vec<Row> = listed.into_iter().map(|row| Row::of(row, &uses)).collect();
     print!("{}", [table, as_objects][usize::from(as_json)](&rows));
     Ok(0)
+}
+
+/// Where the running climon2's plugins are.
+fn places(home: &HomeLayout) -> Result<Places, Error> {
+    let version_folder = crate::executable_layout()?.version_folder();
+    Ok(Places::new(&version_folder, home))
 }
 
 /// What is shown of one plugin or file, in either form.
