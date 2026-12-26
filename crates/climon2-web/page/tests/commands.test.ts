@@ -3,7 +3,7 @@
 // that the monitor library generates, which is a link here.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { type Aim, type Command, type Now, commands, hint, spelled, unable } from "../src/commands";
+import { type Aim, type Command, type Now, commands, hint, listed, spelled, unable } from "../src/commands";
 
 type Named = Pick<Command, "id" | "name" | "session">;
 const file: { commands: Named[] } = JSON.parse(readFileSync(`${import.meta.dir}/key-and-search-cases.json`, "utf8"));
@@ -46,15 +46,25 @@ test("the web view's own commands come after the library's, and have no key", ()
 
 test("the commands of later tickets say that they are not there yet, and no others do", () => {
   const later = ALL.filter(({ id }) => why(id, { editing: true }) !== undefined);
-  expect(later.map(({ id }) => id)).toEqual([
-    "bell.toggle",
-    ...["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
-  ]);
-  // A relay command is the links dialog's, and runs there alone.
-  const relay = (id: string) => id.startsWith("links.");
-  expect(new Set(later.filter(({ id }) => relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Only in the links dialog"]));
+  expect(later.map(({ id }) => id)).toEqual(["bell.toggle"]);
+  expect(why("bell.toggle")).toBe("Not in the web view yet");
+});
+
+test("WLINK-06: no relay command is unavailable for the links dialog being closed, and each can still be for what the web monitor says", () => {
+  const relays = ["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"];
+  expect(relays.map((id) => why(id))).toEqual(relays.map(() => undefined));
   expect(why("links.open")).toBeUndefined();
-  expect(new Set(later.filter(({ id }) => !relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Not in the web view yet"]));
+  expect(why("links.edit", { told: new Map([["links.edit", "Links are off"]]) })).toBe("Links are off");
+});
+
+test("WLINK-06: the palette names a relay command's key with where it acts, and every other key as it is pressed", () => {
+  expect(listed(bound("links.pair", ["P"], "links_dialog"), "direct", "Ctrl+5")).toEqual(["P in the dialog"]);
+  expect(listed(bound("links.forget", ["Delete", "Ctrl+K"], "links_dialog"), "prefixed", "Ctrl+5")).toEqual(["Delete in the dialog", "Ctrl+K in the dialog"]);
+  expect(listed(bound("links.edit", [], "links_dialog"), "direct", "Ctrl+5")).toEqual([]);
+  expect(listed(bound("links.open", ["Ctrl+L"]), "direct", "Ctrl+5")).toEqual(["Ctrl+L"]);
+  expect(listed(bound("session.take_control", ["T"], "placeholder"), "prefixed", "Ctrl+5")).toEqual(["T"]);
+  expect(listed(bound("session.revert_field", ["Ctrl+R"], "annotations_editor"), "prefixed", "Ctrl+5")).toEqual(["Ctrl+R"]);
+  expect(listed(bound("session.send_prefix", ["F2"]), "direct", "Ctrl+5")).toEqual(["Ctrl+5 then Ctrl+5", "Ctrl+5 then F2"]);
 });
 
 test("WCLIP-07, WCLIP-08: Copy session clipboard cannot run without a clipboard function, nor while the connection is lost", () => {

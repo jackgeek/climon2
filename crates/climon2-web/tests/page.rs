@@ -277,6 +277,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/reading.ts",
             "src/rebinding.ts",
             "src/registering.ts",
+            "src/relay-commands.ts",
             "src/relays.ts",
             "src/report.ts",
             "src/requests.ts",

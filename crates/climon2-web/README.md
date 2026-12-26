@@ -2642,6 +2642,10 @@ What it promises:
   palette stays open. `Exit the monitor` and `Toggle chrome` never run in a
   web view. `Take control` says `Only on the take control screen` while a live
   session is shown.
+- **A relay command says where its key acts.** Its key is the links
+  dialog's, so the palette names it as `P in the dialog`, and choosing the
+  command [opens that dialog](#the-links-dialog) and does nothing to a
+  relay.
 - **The palette closes before a command runs.** The keyboard is back where it
   was, and the command finds the page as its key would have.
 - **A paste is text.** It is put into the field as one line and runs nothing.
@@ -4586,8 +4590,9 @@ Every web view has the links dialog of the terminal monitor
 ([#1409](https://github.com/jackgeek/climon2/issues/1409)): the relays, and
 pairing with one, editing, disconnecting, reconnecting and forgetting it. It
 opens from the command Monitor links, from a press on the links slot or on
-the strip's mark of the links, and from a tap on a link toast, which opens it
-on that toast's relay.
+the strip's mark of the links, from a tap on a link toast, which opens it
+on that toast's relay, and from a relay command that is chosen in
+[the palette](#the-command-palette).
 
 - **A table when wide, cards on a phone.** The wide layout lists name, state,
   version, address and the day last linked in columns. The phone layout
@@ -4621,6 +4626,20 @@ on that toast's relay.
   for. When that relay is forgotten from elsewhere, the form closes and the
   dialog says `this relay is no longer remembered`; a request that was sent
   already is answered with the same words.
+- **A relay command in the palette only opens the dialog**
+  ([#1958](https://github.com/jackgeek/climon2/issues/1958)). While the
+  dialog is closed the palette lists the five relay commands as ones that
+  can run, each with its key there, such as `P in the dialog`. Pair relay
+  opens the dialog on the form for a new relay, whichever relay is
+  highlighted. Edit, Disconnect, Reconnect and Forget open it with the
+  keyboard on that command's button. Up and Down choose the relay, and Enter
+  or Space presses the button. Nothing is asked of the web monitor before
+  that, and Forget still asks first, with Cancel focused. Where the
+  highlighted relay has no such button, where no relay is remembered, and
+  once the connection is lost, the keyboard is on Close.
+- **The keyboard stays in the dialog.** The button of a command keeps it
+  while the list changes around it. When the button goes, because the
+  command applies to the highlighted relay no more, Close has it.
 - **A tap outside** closes the list, cancels the confirmation of a Forget,
   and does nothing over a form. Escape closes a form, and then the dialog.
 - **Records.** Each pairing, edit, disconnect, reconnect and forget that a
@@ -4639,14 +4658,12 @@ The requests are [`relay_pair`](../../docs/for-humans/protocol/web-view/relay-pa
 `src/views/linking.rs` asks them of the thread that owns the monitor
 library, `src/library/linking.rs` makes each change and follows the one
 pairing, and `src/records/linked.rs` records them. In `page/src/`,
-`linking.ts` decides what the dialog shows and asks for, and
-`links-dialog.ts` draws it.
+`linking.ts` decides what the dialog shows and asks for,
+`relay-commands.ts` which commands are a relay's and where the keyboard is
+when the palette opens the dialog for one, and `links-dialog.ts` draws it.
 
 What it does not do yet:
 
-- A relay command that is chosen in the palette says that it runs only in
-  the links dialog. That the palette opens the dialog for it comes with
-  [#1958](https://github.com/jackgeek/climon2/issues/1958).
 - While changes to the relays are not followed, the dialog says so and not
   why. The reason is in the web monitor's log.
 - A pairing that ends after its web view's connection was lost is told to
@@ -5611,9 +5628,9 @@ The licences of the packages, the font and the icons are in
   `page/tests/relays.test.ts`, `page/tests/header.test.ts` and
   `page/tests/toasts.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/links-dialog.spec.ts` holds the Page
-  layer of WLINK-03 and WLINK-04, in both layouts. The test feeds the page
-  three relays and reads what the page sends. It reads from the browser that
-  the relays are a table in the wide layout and cards in the phone layout,
+  layer of WLINK-03, WLINK-04 and WLINK-06, in both layouts. The test feeds
+  the page three relays and reads what the page sends. It reads from the
+  browser that the relays are a table in the wide layout and cards in the phone layout,
   which commands the highlighted relay offers, and what an edit, a Forget
   and a pairing ask for. The PIN's field is masked, is no part of a form,
   has no control beside its two buttons, and its digits are in no storage,
@@ -5621,10 +5638,18 @@ The licences of the packages, the font and the icons are in
   lost connection empties the PIN and takes no other, and a relay that is
   forgotten from elsewhere closes its form with the agreed words. A tap
   outside closes the list and the confirmation, and nothing over a form. A
-  tap on a link toast opens the dialog on that relay. The listing and the
-  pairing run in Chromium, Firefox and WebKit, the rest in Chromium.
-  `page/tests/linking.test.ts`, `page/tests/checked.test.ts` and
-  `page/tests/toasts.test.ts` hold the same in the page's logic.
+  tap on a link toast opens the dialog on that relay. It holds WLINK-06
+  there too, in both layouts: with the dialog closed the palette lists the
+  five relay commands with their keys in the dialog and none as one that
+  cannot run; each that is chosen opens the dialog with the keyboard on its
+  button, or on Close where the relay has none, where no relay is remembered
+  and once the connection is lost; Pair opens the form for a new relay; and
+  the page has sent no request about a relay until a button is pressed
+  there. The listing, the pairing and WLINK-06 run in Chromium, Firefox and
+  WebKit, the rest in Chromium. `page/tests/linking.test.ts`,
+  `page/tests/relay-commands.test.ts`, `page/tests/commands.test.ts`,
+  `page/tests/checked.test.ts` and `page/tests/toasts.test.ts` hold the same
+  in the page's logic.
 - `crates/climon2-e2e/browser/tests/close-codes.spec.ts` holds the Page layer
   of WMSG-07, WMSG-02 and WLOSS-13. With a real web monitor, the test closes
   the page's socket with each code, with one that nobody knows and with none,

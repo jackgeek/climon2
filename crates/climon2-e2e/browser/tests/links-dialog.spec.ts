@@ -1,9 +1,10 @@
-// WLINK-03 and WLINK-04 at the Page layer (#1409): the links dialog of a web
-// view, as a table in the wide layout and as cards in the phone layout, its
+// WLINK-03 and WLINK-04 at the Page layer (#1409), and WLINK-06 (#1958):
+// the links dialog of a web view, as a table in the wide layout and as cards in the phone layout, its
 // forms, and what it asks the web monitor for. Every expectation is written
 // from those two rows, from resolution #1135 ("The links dialog" and
 // "Pairing runs"), from links-dialog.md of the terminal monitor, whose forms
-// and words these are, and from the web view protocol's pages of `relays`
+// and words these are ("From the palette" for WLINK-06), and from the web
+// view protocol's pages of `relays`
 // and the five relay requests.
 //
 // The test feeds the page what a web monitor would tell it and reads what
@@ -383,8 +384,6 @@ test("WLINK-04: Monitor links opens the dialog by its key and from the palette, 
   await page.keyboard.press("p");
   await expect(page.locator("#links-panel")).toBeHidden();
   await page.locator("#commands").click();
-  await page.locator("#palette-search").fill("relay");
-  await expect(page.locator("#palette-rows")).toContainText("Only in the links dialog");
   await page.locator("#palette-search").fill("Monitor links");
   await page.keyboard.press("Enter");
   await expect(page.locator("#links-panel")).toBeVisible();
@@ -397,3 +396,128 @@ test("WLINK-04: Monitor links opens the dialog by its key and from the palette, 
   await expect(page.locator("#links-list")).toBeVisible();
   expect(await asked(page, "relay_pair")).toEqual([]);
 });
+
+/** The requests that do something to a relay. */
+const REQUESTS = ["relay_pair", "relay_edit", "relay_disconnect", "relay_reconnect", "relay_forget"];
+
+/** Every request about a relay that the page sent, by its type. */
+async function sent(page: Page): Promise<string[]> {
+  const each = await Promise.all(REQUESTS.map(async (type) => (await asked(page, type)).map(() => type)));
+  return each.flat();
+}
+
+/** Opens the palette by its key, finds the command `name` and chooses it with Enter, which opens the dialog. */
+async function chooses(page: Page, name: string): Promise<void> {
+  await page.keyboard.press("Control+p");
+  await page.locator("#palette-search").fill(name);
+  await expect(page.locator('#palette-rows [aria-selected="true"] .name')).toHaveText(name);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#palette-search")).toBeHidden();
+  await expect(page.locator("#links-panel")).toBeVisible();
+}
+
+/** Closes the dialog with Escape. */
+async function closes(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#links-panel")).toBeHidden();
+}
+
+for (const [layout, size] of LAYOUTS) {
+  test(`WLINK-06: a relay command chosen in the palette opens the dialog and does nothing to a relay, in the ${layout} layout @all`, async ({ page, web }) => {
+    await page.setViewportSize(size);
+    await fed(page, web, TOLD);
+    // With the dialog closed each is listed with its key there, and none as one that cannot run.
+    await page.keyboard.press("Control+p");
+    await page.locator("#palette-search").fill(" relay");
+    const listed = await page.locator("#palette-rows li").evaluateAll((items) => items.map((item) => [item.children[0].textContent, item.children[1].textContent, item.getAttribute("aria-disabled")]));
+    expect(listed).toEqual([
+      ["Pair relay", "P in the dialog", "false"],
+      ["Edit relay", "E in the dialog", "false"],
+      ["Disconnect relay", "D in the dialog", "false"],
+      ["Reconnect relay", "R in the dialog", "false"],
+      ["Forget relay", "Delete in the dialog", "false"],
+    ]);
+    await page.keyboard.press("Escape");
+
+    // Forget: the keyboard is on its button, and stays there as another relay is chosen.
+    await chooses(page, "Forget relay");
+    await expect(page.locator("#links-title")).toHaveText("Monitor links");
+    expect(await highlighted(page)).toBe(YAK);
+    await expect(page.locator("#links-forget")).toBeFocused();
+    await expect(page.locator("#forget-panel")).toBeHidden();
+    await page.keyboard.press("ArrowDown");
+    expect(await highlighted(page)).toBe(LAPTOP);
+    await expect(page.locator("#links-forget")).toBeFocused();
+    // Pressed there, it asks first, with Cancel focused.
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#forget-panel")).toBeVisible();
+    await expect(page.locator("#forget-name")).toHaveText("laptop");
+    await expect(page.locator("#forget-cancel")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#forget-panel")).toBeHidden();
+    expect(await sent(page)).toEqual([]);
+    await closes(page);
+
+    // Disconnect: the dialog highlights the relay that it did, and nothing is asked for until the button is pressed.
+    await chooses(page, "Disconnect relay");
+    expect(await highlighted(page)).toBe(LAPTOP);
+    await expect(page.locator("#links-disconnect")).toBeFocused();
+    expect(await sent(page)).toEqual([]);
+    await page.keyboard.press("Space");
+    expect(await asked(page, "relay_disconnect")).toMatchObject([{ relay: LAPTOP }]);
+    // The button goes with the link, and the keyboard is on Close.
+    const disconnected = { down: true, state: "disconnected", label: "disconnected", reason: null, commands: ["pair", "edit", "reconnect", "forget"] };
+    await tell(page, [relays([relay(YAK, "yak"), relay(LAPTOP, "laptop", disconnected)])]);
+    await expect(page.locator("#links-disconnect")).toBeHidden();
+    await expect(page.locator("#close-links")).toBeFocused();
+    await closes(page);
+
+    // Reconnect: on its button, and on Close once a relay is chosen that has none.
+    await chooses(page, "Reconnect relay");
+    await expect(page.locator("#links-reconnect")).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    expect(await highlighted(page)).toBe(YAK);
+    await expect(page.locator("#close-links")).toBeFocused();
+    await closes(page);
+    // On Close at once where the highlighted relay has none.
+    await chooses(page, "Reconnect relay");
+    await expect(page.locator("#close-links")).toBeFocused();
+    await closes(page);
+
+    // Edit: on its button, with no form open.
+    await chooses(page, "Edit relay");
+    await expect(page.locator("#links-edit")).toBeFocused();
+    await expect(page.locator("#links-form")).toBeHidden();
+    await closes(page);
+
+    // Pair: the form for a new relay, whichever is highlighted.
+    await tell(page, [relays()]);
+    await page.keyboard.press("Control+l");
+    await card(page, OLD).click();
+    await closes(page);
+    await chooses(page, "Pair relay");
+    await expect(page.locator("#links-title")).toHaveText("Pair with a relay");
+    await expect(page.locator("#links-address")).toBeFocused();
+    await expect(page.locator("#links-address")).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#links-list")).toBeVisible();
+    expect(await highlighted(page)).toBe(OLD);
+    await closes(page);
+    expect(await sent(page)).toEqual(["relay_disconnect"]);
+
+    // With no relay remembered a command opens the dialog with the keyboard on Close.
+    await tell(page, [relays([])]);
+    await chooses(page, "Edit relay");
+    await expect(page.locator("#links-empty")).toBeVisible();
+    await expect(page.locator("#close-links")).toBeFocused();
+    await closes(page);
+
+    // Once the connection is lost nothing can be asked for: no form opens, and the keyboard is on Close.
+    await page.evaluate(() => ends());
+    await expect(page.locator("#lost")).toBeVisible();
+    await chooses(page, "Pair relay");
+    await expect(page.locator("#links-form")).toBeHidden();
+    await expect(page.locator("#close-links")).toBeFocused();
+    expect(await sent(page)).toEqual(["relay_disconnect"]);
+  });
+}
