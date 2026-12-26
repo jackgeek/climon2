@@ -65,18 +65,9 @@ pub enum CliArgs {
         path: String,
         change: Change,
     },
-    /// `plugin list`: every transport plugin found and what the host's
-    /// checks say of it (#2388). It starts no plugin and creates nothing.
-    PluginList {
-        json: bool,
-    },
-    /// `plugin options <kind> <name>`: the options file a user could save
-    /// for that plugin, commented (#2390). The two words are as typed; the
-    /// command says which one names nothing.
-    PluginOptions {
-        kind: String,
-        name: String,
-    },
+    /// `plugin`: what is asked of the plugins there are. It starts none of
+    /// them and creates nothing.
+    Plugin(PluginArgs),
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
     /// is used anyway, unclaimed (ADR 0014).
@@ -84,6 +75,17 @@ pub enum CliArgs {
     /// `--help`, for every command or for the one it names.
     Help(Option<&'static str>),
     Version,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PluginArgs {
+    /// `plugin list`: every transport plugin found and what the host's
+    /// checks say of it (#2388).
+    List { json: bool },
+    /// `plugin options <kind> <name>`: the options file a user could save
+    /// for that plugin, commented (#2390). The two words are as typed; the
+    /// command says which one names nothing.
+    Options { kind: String, name: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -363,7 +365,7 @@ static SUBCOMMANDS: [Subcommand; 9] = [
             summary: "Show the transport plugins climon2 finds",
             flags: &[],
         },
-        parse: |arguments| Ok(parse_plugin(arguments)?),
+        parse: |arguments| Ok(CliArgs::Plugin(parse_plugin(arguments)?)),
         forcible: false,
         reach: Reach::Anywhere,
         verbs: || vec![&PLUGIN_LIST, &PLUGIN_OPTIONS],
@@ -650,11 +652,11 @@ fn config_path(operands: &[OsString]) -> Result<Option<String>, UsageError> {
 }
 
 /// `plugin` takes the verb `list` or `options`, and then what that takes.
-fn parse_plugin(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+fn parse_plugin(arguments: Vec<OsString>) -> Result<PluginArgs, UsageError> {
     let (verb, rest) = arguments.split_first().ok_or(UsageError)?;
     let is = |syntax: &Syntax| verb == syntax.name || verb == syntax.shortcut;
     if is(&PLUGIN_LIST) {
-        return json_only(rest).map(|json| CliArgs::PluginList { json });
+        return json_only(rest).map(|json| PluginArgs::List { json });
     }
     is(&PLUGIN_OPTIONS)
         .then(|| plugin_options(rest))
@@ -663,11 +665,11 @@ fn parse_plugin(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
 
 /// `plugin options` takes exactly a kind and a name, neither of them a
 /// flag, which [`flags::expand`] has made long.
-fn plugin_options(operands: &[OsString]) -> Result<CliArgs, UsageError> {
+fn plugin_options(operands: &[OsString]) -> Result<PluginArgs, UsageError> {
     let words: Option<Vec<&str>> = operands.iter().map(|word| word.to_str()).collect();
     match words.as_deref() {
         Some([kind, name]) if ![kind, name].iter().any(|word| word.starts_with("--")) => {
-            Ok(CliArgs::PluginOptions {
+            Ok(PluginArgs::Options {
                 kind: (*kind).to_owned(),
                 name: (*name).to_owned(),
             })

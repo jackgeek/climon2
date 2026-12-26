@@ -14,9 +14,7 @@ use std::path::Path;
 
 /// Prints the options file of the plugin the two words name, as typed.
 pub fn print(kind: &str, name: &str) -> Result<u32, Error> {
-    let kind = PluginKind::parse(kind).ok_or_else(|| unknown_kind(kind))?;
-    let name =
-        PluginName::parse(name).ok_or_else(|| failed(format!("'{name}' is not a plugin name")))?;
+    let (kind, name) = named(kind, name)?;
     let home = home::named()?;
     let places = places(&home)?;
     let metadata = places
@@ -25,6 +23,13 @@ pub fn print(kind: &str, name: &str) -> Result<u32, Error> {
     let path = places.options_file(&name);
     print!("{}", file(kind, &name, &path, metadata.options()));
     Ok(0)
+}
+
+/// The kind and the name two words say, or which of them says none.
+fn named(kind: &str, name: &str) -> Result<(PluginKind, PluginName), Error> {
+    let kind = PluginKind::parse(kind).ok_or_else(|| unknown_kind(kind))?;
+    let unnamed = || failed(format!("'{name}' is not a plugin name"));
+    Ok((kind, PluginName::parse(name).ok_or_else(unnamed)?))
 }
 
 fn unknown_kind(word: &str) -> Error {

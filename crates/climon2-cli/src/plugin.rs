@@ -2,13 +2,14 @@
 //! home's `plugins` folder. It only reads, as `c2 config` does: it runs no
 //! home owner check, starts no plugin, and creates neither the home, its
 //! log nor the `plugins` folder.
-pub mod options;
+mod options;
 
 use crate::{
     Error,
     list::{escaped, prefix, widths},
 };
 use climon2_core::{
+    cli::PluginArgs,
     config::ConfigSource,
     exit::CLIMON2_ERROR,
     layout::HomeLayout,
@@ -27,7 +28,14 @@ const HEADERS: [&str; 7] = [
     "NAME", "KIND", "FROM", "SUPPORTS", "CHECK", "USED BY", "OPTIONS",
 ];
 
-pub fn list(as_json: bool) -> Result<u32, Error> {
+pub fn run(asked: &PluginArgs) -> Result<u32, Error> {
+    match asked {
+        PluginArgs::List { json } => list(*json),
+        PluginArgs::Options { kind, name } => options::print(kind, name),
+    }
+}
+
+fn list(as_json: bool) -> Result<u32, Error> {
     let home = home::named()?;
     let config = ConfigSource::read(&home).and_then(|source| source.table());
     let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);

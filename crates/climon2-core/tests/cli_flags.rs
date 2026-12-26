@@ -1,7 +1,7 @@
 //! Short flags, clusters, per-command help and usage problems, driven from
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
-    cli::{self, CliArgs, CommandArgs, Problem, flags},
+    cli::{self, CliArgs, CommandArgs, PluginArgs, Problem, flags},
     config::view::{Form, Shown},
     failure::Failure,
     lifetime::Start,
@@ -365,7 +365,11 @@ fn plugin_list_takes_json_alone() {
         (&["plugin", "list", "--json"], true),
         (&["p", "l", "-j"], true),
     ] {
-        assert_eq!(parse(args), Ok(CliArgs::PluginList { json }), "{args:?}");
+        assert_eq!(
+            parse(args),
+            Ok(CliArgs::Plugin(PluginArgs::List { json })),
+            "{args:?}"
+        );
     }
     for args in [
         &["plugin"][..],
@@ -385,10 +389,10 @@ fn plugin_list_takes_json_alone() {
 #[test]
 fn plg_09_plugin_options_takes_a_kind_and_a_name() {
     let asked = |kind: &str, name: &str| {
-        Ok(CliArgs::PluginOptions {
+        Ok(CliArgs::Plugin(PluginArgs::Options {
             kind: kind.to_owned(),
             name: name.to_owned(),
-        })
+        }))
     };
     let long = parse(&["plugin", "options", "transport", "ssh"]);
     assert_eq!(long, asked("transport", "ssh"));
