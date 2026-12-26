@@ -24,7 +24,7 @@ const toast = (id: number, rest: Partial<Toast> = {}): Toast => ({
 
 /** Toasts on a page that has a clear spot, can be seen and is connected, until the test says otherwise. */
 function page() {
-  const page = { room: true, visible: true, lost: false };
+  const page = { room: true, visible: true, lost: false, holds: false };
   /** What was sent, said and asked of the page, in its order. */
   const log: string[] = [];
   let drawn: number | undefined;
@@ -40,6 +40,7 @@ function page() {
     },
     {
       visible: () => page.visible,
+      holds: () => page.holds,
       thrown() {
         if (page.lost) {
           log.push("thrown");
@@ -55,6 +56,31 @@ function page() {
   );
   return { page, toasts, drawn: () => drawn, took: () => log.splice(0) };
 }
+
+test("WTERM-10: a toast waits for Snapshot mode to end, and an announcement does not", () => {
+  const { page: around, toasts, drawn, took } = page();
+  toasts.tells(toast(1));
+  took();
+  // The mode comes on over a toast that shows: the web monitor hears that there is no spot for it.
+  around.holds = true;
+  toasts.places();
+  expect(drawn()).toBeUndefined();
+  expect(took()).toEqual(["toast_blocked 1", "quiet", "clear"]);
+  toasts.tells(null);
+  toasts.places();
+  expect(took()).toEqual([]);
+  toasts.tells(toast(2, { kind: "announcement" }));
+  expect(drawn()).toBe(2);
+  expect(took()).toEqual(["says 2", "toast_shown 2", "over"]);
+  toasts.tells(toast(3, { kind: "notice" }));
+  expect(drawn()).toBeUndefined();
+  expect(took()).toEqual(["quiet", "clear", "toast_blocked 3"]);
+  toasts.tells(null);
+  // With the mode off there is room again, and the web monitor sends what waits.
+  around.holds = false;
+  toasts.places();
+  expect(took()).toEqual(["again"]);
+});
 
 test("wtoast_01: a toast is shown, said once and answered once, until the web monitor takes it away", () => {
   const { toasts, drawn, took } = page();

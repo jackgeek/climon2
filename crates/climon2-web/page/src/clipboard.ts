@@ -3,7 +3,8 @@
 // `part` and `part_ack`). It is the one thing that has the page write a
 // session's clipboard copy to the device's clipboard, and the one thing that
 // asks the web monitor for a copy: no toast, no message and no other command
-// does either.
+// does either. The page's other write of text that a session has is of what
+// the user sees and copies themselves (`gives`, and the copy panel).
 //
 // The browser's write begins in the turn in which the user runs the command,
 // with the text as a promise. The promise is kept when the web monitor says
@@ -20,7 +21,7 @@ import type { CopyPart, Result } from "./messages";
 
 /** What the user is told once the browser has the copy. */
 const WRITTEN = "Copied to this device's clipboard";
-/** What they are told when the browser does not take the write. It says nothing of the copy. */
+/** What they are told when the browser does not take a write. It says nothing of the copy. */
 const REFUSED = "The browser did not allow the copy";
 const FETCHING = "Fetching the copy…";
 const NOT_ARRIVED = "The copy did not arrive";
@@ -45,6 +46,25 @@ function reason(error: Result["error"]): string {
  * refuses.
  */
 export type Write = (copy: Promise<string>) => Promise<void>;
+
+/**
+ * Gives the browser `text` to `write`, which the user copies by the command
+ * Copy selection, and `says` to them how that ended. Whether the clipboard
+ * has it. A text with nothing in it is not written.
+ */
+export async function gives(text: string, write: Write | undefined, says: (text: string) => void): Promise<boolean> {
+  if (text === "" || !write) {
+    return false;
+  }
+  try {
+    await write(Promise.resolve(text));
+  } catch {
+    says(REFUSED);
+    return false;
+  }
+  says(`Copied ${text.length} characters`);
+  return true;
+}
 
 /** What the command asks of its connection and of the page. */
 export type Asks = {

@@ -12,6 +12,8 @@ import type { Report, Selection } from "./messages";
 
 /** What there is between the user and the session that the page shows. */
 export type Between = {
+  /** Snapshot mode shows a picture of the page in the session's place. */
+  snapshot: boolean;
   /** A panel is open. It covers the session, whatever of it can still be seen. */
   panel: boolean;
   /** The keyboard is in the sidebar. */
@@ -23,11 +25,11 @@ export type Between = {
 };
 
 /** How much of the session shows with `between` before it, when the page has room for one. */
-export function presence({ panel, sidebar, annotations, over }: Between): Report["presence"] {
-  if (panel) {
+export function presence({ snapshot, panel, sidebar, annotations, over }: Between): Report["presence"] {
+  if (snapshot || panel) {
     return "covered";
   }
-  return sidebar || annotations || over ? "glanced" : "viewed";
+  return [sidebar, annotations, over].includes(true) ? "glanced" : "viewed";
 }
 
 /**

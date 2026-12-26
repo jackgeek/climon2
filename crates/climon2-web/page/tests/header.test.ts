@@ -11,6 +11,7 @@ function selection(rest: Partial<Selection> = {}): Selection {
 const NOTHING: Facts = {
   row: undefined,
   selection: undefined,
+  snapshot: false,
   back: false,
   mode: "direct",
   waits: false,
@@ -44,6 +45,13 @@ test("the header says what is selected, how it stands and how keys work", () => 
     error: "",
     ...NONE,
   });
+});
+
+test("WTERM-10: in Snapshot mode the control text says so, in both layouts and whatever the session's state", () => {
+  for (const facts of [{ selection: selection() }, { selection: selection(), back: true }, { selection: selection({ view: "history", control: "history" }) }, {}]) {
+    const now = { ...NOTHING, ...facts, snapshot: true };
+    expect([header(now).control, strip(now).control]).toEqual(["Snapshot", "Snapshot"]);
+  }
 });
 
 test("each control state has its words, and one that does not apply has none", () => {

@@ -22,6 +22,8 @@ const NOW: Now = {
   editing: false,
   lost: false,
   clipboard: true,
+  marked: true,
+  snapshot: false,
 };
 const HERE: Aim = { target: "one", selected: "one" };
 const why = (id: string, now: Partial<Now> = {}, aim: Partial<Aim> = {}) =>
@@ -45,7 +47,6 @@ test("the web view's own commands come after the library's, and have no key", ()
 test("the commands of later tickets say that they are not there yet, and no others do", () => {
   const later = ALL.filter(({ id }) => why(id, { editing: true }) !== undefined);
   expect(later.map(({ id }) => id)).toEqual([
-    ...["selection.copy", "session.snapshot"],
     "bell.toggle",
     ...["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
   ]);
@@ -70,6 +71,21 @@ test("WCLIP-07, WCLIP-08: Copy session clipboard cannot run without a clipboard 
   expect(why("clipboard.copy", { told, lost: true })).toBe("Not connected");
   // No other command is judged by either.
   expect(why("session.delete", { lost: true, clipboard: false })).toBeUndefined();
+});
+
+test("WTERM-10: Copy selection can run with text selected or in Snapshot mode, whatever the web monitor says", () => {
+  const told = new Map([["selection.copy", "No text selected"], ["session.snapshot", "No session selected"]]);
+  for (const now of [{ marked: true }, { snapshot: true }, { marked: true, snapshot: true, lost: true }]) {
+    expect(why("selection.copy", { marked: false, ...now, told })).toBeUndefined();
+  }
+  expect(why("selection.copy", { marked: false })).toBe("No text selected");
+  // What never changes is said first.
+  for (const marked of [true, false]) {
+    expect(why("selection.copy", { marked, snapshot: marked, clipboard: false })).toBe("This browser has no clipboard function");
+  }
+  for (const snapshot of [true, false]) {
+    expect(why("session.snapshot", { told, snapshot, marked: false, clipboard: false, lost: true, selected: null })).toBeUndefined();
+  }
 });
 
 test("a command that the web monitor says cannot run gives its reason", () => {

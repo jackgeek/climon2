@@ -21,9 +21,11 @@ const EDITOR_ONLY = "Only in the annotations editor";
 /** What it says of a relay command, which runs on the highlighted relay of the links dialog, by its key or its button there. */
 const DIALOG_ONLY = "Only in the links dialog";
 const dialog = () => DIALOG_ONLY;
-/** What it says of Copy session clipboard where the browser gives the page no way to write the clipboard, and while nothing can be fetched. */
+/** What it says of the two commands that write the device's clipboard where the browser gives the page no way to, and of Copy session clipboard while nothing can be fetched. */
 const NO_CLIPBOARD = "This browser has no clipboard function";
 const NOT_CONNECTED = "Not connected";
+/** What it says of Copy selection with nothing to copy, in the library's words. */
+const NO_TEXT = "No text selected";
 
 /** The web view's own commands. They have no key, and no other monitor has them. */
 const OWN = [
@@ -37,9 +39,6 @@ const OWN = [
 
 /** The commands that are not built yet, by the ticket that builds them. */
 const LATER = new Set([
-  // #1986
-  "selection.copy",
-  "session.snapshot",
   // #1401
   "bell.toggle",
 ]);
@@ -73,6 +72,10 @@ export type Now = {
   lost: boolean;
   /** Whether the browser has a function that writes the device's clipboard. */
   clipboard: boolean;
+  /** Whether text of the session is selected. */
+  marked: boolean;
+  /** Whether Snapshot mode is on. */
+  snapshot: boolean;
 };
 
 /** Why Copy session clipboard cannot run in this browser now. Else the web monitor says whether it can. */
@@ -83,11 +86,22 @@ function copies({ clipboard, lost }: Now): string | undefined {
   return lost ? NOT_CONNECTED : undefined;
 }
 
+/** Why Copy selection cannot run now: it copies what this page shows, of which the web monitor knows nothing. */
+function selects({ clipboard, marked, snapshot }: Now): string | null {
+  if (!clipboard) {
+    return NO_CLIPBOARD;
+  }
+  return marked || snapshot ? null : NO_TEXT;
+}
+
 const wide = ({ wide }: Now) => (wide ? undefined : WIDE_ONLY);
 
 /** Why a command that the page judges cannot run. Null when it can, whatever the web monitor says, which knows nothing of the drawer. */
 const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined> = {
   "clipboard.copy": copies,
+  "selection.copy": selects,
+  // It is of the page, whatever that shows.
+  "session.snapshot": () => null,
   "drawers.toggle": wide,
   "sessions.collapse": wide,
   "session.revert_field": ({ editing }) => (editing ? null : EDITOR_ONLY),

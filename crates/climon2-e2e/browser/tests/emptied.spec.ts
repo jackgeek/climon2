@@ -29,6 +29,7 @@ import { SUGGESTED } from "../pairing";
 import { Program } from "../program";
 import { seen } from "../scrolling";
 import { shown } from "../shown";
+import { freezes, marks, picture } from "../snapshot-mode";
 import type { WebMonitor } from "../web-monitor";
 
 /** For how long a page keeps what it shows after it was last told something, in ms. */
@@ -229,6 +230,18 @@ const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<voi
       await snaps(page, ["snapshot of Opal", "and more"]);
       await box(page, "Rectangle selection").check();
       await expect(page.locator("#copy-rows")).toContainText("snapshot of Opal");
+    },
+  },
+  {
+    name: "the picture of Snapshot mode, with text of it selected",
+    texts: ["Onyx title"],
+    async plant(page) {
+      await tell(page, [sessions([row("1", { title: "Onyx title" })])]);
+      await page.getByRole("textbox", { name: "Terminal input" }).focus();
+      await freezes(page);
+      await marks(page, "Onyx title");
+      await tell(page, [sessions([row("1", { title: "Another" })])]);
+      await expect(picture(page)).toContainText("Onyx title");
     },
   },
   {

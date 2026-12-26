@@ -22,6 +22,7 @@
 @import "./toasts.css";
 @import "./lost.css";
 @import "./upgraded.css";
+@import "./picture.css";
 
 @font-face {
   font-family: "JetBrains Mono";
