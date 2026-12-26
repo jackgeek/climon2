@@ -4,13 +4,20 @@
 // only where the preference `phone_zoom` is on. Every other device zooms as
 // it always does.
 
+/**
+ * A screen with no side shorter than 600 pixels, which no phone has and a
+ * tablet has. It says what the device is, so it stays the same whatever width
+ * the user has the wide layout from.
+ */
+export const LARGE = "(min-device-width: 600px) and (min-device-height: 600px)";
+
 /** What the browser says of the device and of the page's window. */
 export type Device = {
   /** It is used by a finger first. */
   touch: boolean;
   /** The window is at least as wide as the wide layout. */
   wide: boolean;
-  /** Both sides of the screen are at least so long. */
+  /** The screen is `LARGE`. */
   large: boolean;
 };
 
