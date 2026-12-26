@@ -49,6 +49,8 @@ impl Ending {
 pub(crate) enum Event<'a> {
     End(Ending),
     Resize(TerminalSize),
+    /// Ctrl+Break, from a Windows console that reports it as an event.
+    Break,
     /// Raw host input, exactly as read.
     Input(&'a [u8]),
     Idle,
@@ -198,7 +200,7 @@ impl Host {
     }
 
     /// The next thing to act on: the first termination signal, once, then
-    /// resizes, then host input. Waiting for input also ends once the host
+    /// resizes, then Ctrl+Break, then host input. Waiting for input also ends once the host
     /// has room for `output`.
     pub(crate) fn next(&mut self, output: &Output) -> io::Result<Event<'_>> {
         let signal = self.signals.termination_signal();
@@ -208,6 +210,9 @@ impl Host {
         }
         if self.signals.take_resize() {
             return self.terminal.size().map(Event::Resize);
+        }
+        if self.signals.take_break() {
+            return Ok(Event::Break);
         }
         self.input(output)
     }

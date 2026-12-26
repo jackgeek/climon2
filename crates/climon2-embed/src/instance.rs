@@ -420,6 +420,7 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
         | Request::PullClipboard => unauthorized(request, generation),
         Request::Ready(held)
         | Request::Acknowledge(held)
+        | Request::Break(held)
         | Request::Focus(held, _)
         | Request::Viewing(held, _) => authorized(request, held),
         Request::Input(held, ref bytes)
@@ -533,7 +534,7 @@ fn kill_request(request_id: u64) -> native::Request {
     }
 }
 
-/// Ready, Acknowledge, Focus and Set viewing carry their authority, and
+/// Ready, Acknowledge, Break, Focus and Set viewing carry their authority, and
 /// Focus and Set viewing their value as a flag.
 fn authorized(request: &Request, held: Authority) -> (u32, native::RequestArgs) {
     let authority = native_authority(held);
@@ -541,6 +542,7 @@ fn authorized(request: &Request, held: Authority) -> (u32, native::RequestArgs) 
         Request::Focus(_, focused) => flag(native::FOCUS, authority, focused),
         Request::Viewing(_, viewing) => flag(native::VIEWING, authority, viewing),
         Request::Acknowledge(_) => (native::ACKNOWLEDGE, native::RequestArgs { authority }),
+        Request::Break(_) => (native::BREAK, native::RequestArgs { authority }),
         _ => (native::READY, native::RequestArgs { authority }),
     }
 }
@@ -691,7 +693,7 @@ mod tests {
     /// FOC-01 and STA-08 (pure supplement, the header's `CM1_VIEWING` and
     /// `CM1_ACKNOWLEDGE`; #114): Set viewing goes as a flag under its
     /// authority, 1 for viewing and 0 for not, with zero reserved bytes;
-    /// Acknowledge as its authority alone, as Ready does.
+    /// Acknowledge and Break as their authority alone, as Ready does.
     #[test]
     fn viewing_and_acknowledge_become_their_native_requests() {
         let held = Authority {
@@ -716,6 +718,7 @@ mod tests {
         }
         for (request, tag) in [
             (Request::Acknowledge(held), native::ACKNOWLEDGE),
+            (Request::Break(held), native::BREAK),
             (Request::Ready(held), native::READY),
         ] {
             let request = native_request(11, &request, 1);

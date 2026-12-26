@@ -83,7 +83,11 @@ impl Interface {
     /// a mouse report is the frozen picture's and goes no further (#1508).
     /// The paste a host makes of a right-click that copied is dropped before
     /// anything hears of it (#2048).
-    fn routed(&mut self, routed: Routed, typed: &mut Gathered) -> io::Result<Option<Ending>> {
+    pub(super) fn routed(
+        &mut self,
+        routed: Routed,
+        typed: &mut Gathered,
+    ) -> io::Result<Option<Ending>> {
         if self.router.click_paste.drops(&routed) {
             return Ok(None);
         }
@@ -95,6 +99,7 @@ impl Interface {
         match routed {
             Routed::Paste(pasted) => self.paste(pasted, typed),
             Routed::Mouse(mouse) => self.mouse(mouse, typed),
+            Routed::Break => self.broken(typed),
             keyed => self.keyed(keyed, typed),
         }
     }
@@ -128,6 +133,17 @@ impl Interface {
         if waiting && !self.queries.waiting() {
             self.queries_ended("host queries answered");
         }
+    }
+
+    /// Ctrl+Break goes to the session taking input, after what was typed
+    /// before it, and nowhere else: no element and no command has it.
+    fn broken(&mut self, typed: &mut Gathered) -> io::Result<Option<Ending>> {
+        self.submit(typed);
+        if self.taking().is_some() {
+            self.selecting.end();
+            self.ask(library::Action::Drive(Drive::Break));
+        }
+        Ok(None)
     }
 
     /// Ends the wait for the answers once it has lasted 1 second.

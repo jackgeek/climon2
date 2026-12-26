@@ -19,8 +19,8 @@ mod support;
 
 use climon2_platform::process;
 use climon2_test_term::{
-    HostModel, HostSettings, HostSignal, JobShape, Options, Terminal, controlled_pwsh,
-    rerun_outside,
+    HostModel, HostSettings, HostSignal, JobShape, Key, Modifiers, Options, Terminal,
+    controlled_pwsh, rerun_outside,
 };
 use std::{
     fs, io,
@@ -87,6 +87,22 @@ while (-not (Test-Path "$Dir\finish")) {
     }
     Start-Sleep -Milliseconds 50
 }
+"#;
+
+/// What [`WATCHED`] runs first to keep each Ctrl+C or Ctrl+Break event its
+/// console gets in `$Dir\$Name.breaks`, surviving it.
+const COUNTS_BREAKS: &str = r#"Add-Type -TypeDefinition @'
+using System; using System.IO;
+public static class Breaks {
+    public static void Keep(string path) {
+        Console.CancelKeyPress += (sender, pressed) => {
+            pressed.Cancel = true;
+            File.AppendAllText(path, pressed.SpecialKey + " ");
+        };
+    }
+}
+'@
+[Breaks]::Keep("$Dir\$Name.breaks")
 "#;
 
 /// The monitor's root OSC 7501 reports (docs/for-humans/protocol/monitor-host).
@@ -404,6 +420,46 @@ fn opens_lists_switches_and_types_only_into_the_selected_session_under_an_older_
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code() {
     if !rerun_outside() {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::VsCode);
+    }
+}
+
+/// INP-07 (#2295): Ctrl+Break pressed between two keys in the monitor gives
+/// the console of the session taking input Ctrl+Break, once, and the session
+/// no `0x03`: Ctrl+C is input to its program, so it would have read one.
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break(model: HostModel) {
+    let Some((package, home, pwsh)) = setup() else {
+        return;
+    };
+    let counting = WATCHED.replacen("$e = ", &format!("{COUNTS_BREAKS}$e = "), 1);
+    let script = support::handed::reading(&counting);
+    fs::write(work(&home).join("watched.ps1"), script).unwrap();
+    kept(&package, &home, &pwsh, "Alpha");
+    let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
+    select(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
+    terminal.send("a").unwrap();
+    terminal.press(Key::Break, Modifiers::CTRL).unwrap();
+    let breaks = work(&home).join("Alpha.breaks");
+    let kept = || fs::read_to_string(&breaks).unwrap_or_default();
+    climon2_test_term::give_up::poll_for(|| (!kept().is_empty()).then_some(()));
+    terminal.send("b").unwrap();
+    got_exactly(&terminal, &home, "Alpha", "97 98 ");
+    assert_eq!(kept(), "ControlBreak ", "{}", home.logs());
+    exit_monitor(&mut terminal, &home);
+    finish(&home);
+}
+
+#[test]
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_windows_terminal() {
+    if !rerun_outside() {
+        inp_07_ctrl_break_reaches_the_session_as_ctrl_break(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_07_ctrl_break_reaches_the_session_as_ctrl_break(HostModel::OlderWindowsTerminal);
     }
 }
 

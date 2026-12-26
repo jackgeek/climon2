@@ -91,6 +91,10 @@ pub enum Drive {
     /// A mouse report for the target taking input now. It is dropped if
     /// the target takes none, and never sent again.
     Pointer(Vec<u8>),
+    /// Ctrl+Break for the target taking input now, which has no byte
+    /// (#2295). It is dropped if the target takes none, does nothing where
+    /// the session's console has no Ctrl+Break, and is never sent again.
+    Break,
     /// One part of a paste, for the target that took input when it began.
     Paste(Paste),
     /// The size its consumer can show changed: the selected controller is

@@ -3,11 +3,13 @@
 use super::*;
 
 impl Monitor {
-    /// Gives the session `holder` selected the user's keys or mouse report.
+    /// Gives the session `holder` selected the user's keys, mouse report or
+    /// Ctrl+Break.
     pub(super) fn give(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
         match input {
             Drive::Input(bytes) => self.submit(holder, bytes, consumer),
             Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
+            Drive::Break => self.interrupt(holder, consumer),
             _ => {}
         }
     }
@@ -137,6 +139,18 @@ impl Monitor {
         if let Some((id, authority)) = target {
             self.terminal(&id).return_live();
             self.request(&id, Some(Request::Pointer(authority, bytes)));
+        }
+    }
+
+    /// Asks for Ctrl+Break on the console of the target taking input now;
+    /// without one it is dropped, never kept for a later one (#326).
+    fn interrupt(&mut self, holder: HolderId, consumer: &dyn Consumer) {
+        let target = self
+            .target(holder, consumer)
+            .map(|(id, _, authority)| (id.clone(), authority));
+        if let Some((id, authority)) = target {
+            self.terminal(&id).return_live();
+            self.request(&id, Some(Request::Break(authority)));
         }
     }
 

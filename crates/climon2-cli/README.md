@@ -113,7 +113,9 @@ between them, typed keys (Ctrl+C as `0x03`) reach only the selected one,
 a resize redraws the monitor and resizes the selected session, a session
 needing attention is toasted with one bell, the host hears only the
 monitor's own attention reports, Ctrl+F jumps to it, and prefix+x exits 0
-leaving every session running. Each of these runs under both the Windows
+leaving every session running. Ctrl+Break gives the selected session's
+console Ctrl+Break and no `0x03`, under both Windows Terminal models
+(INP-07, #2295). Each of the others runs under both the Windows
 Terminal and the VS Code host models. Closing the console ends the monitor
 and leaves sessions running, and a library load held by an oplock leaves
 the monitor responsive until it completes. A host that stops reading the

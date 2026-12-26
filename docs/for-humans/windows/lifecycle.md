@@ -377,6 +377,12 @@ helper looks again every 10 ms until the leader has joined
 exit status 125, when the leader ends first or has no console, as a program
 with only windows of its own has none.
 
+The [monitor](../behaviour/monitor/README.md) passes Ctrl+Break on to the
+session taking input in the same way
+([#2295](https://github.com/jackgeek/climon2/issues/2295)). It turns on the
+kitty keyboard protocol, and Windows Terminal 1.25 then sends the key as
+`CSI 3 ; 5 u` with no console event, so it reads both forms.
+
 Windows Terminal also sends a key-up record carrying `0x03` with Ctrl+Break;
 ignoring key-up records keeps it from arriving as Ctrl+C.
 

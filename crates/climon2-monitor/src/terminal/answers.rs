@@ -104,6 +104,8 @@ impl Terminal {
             Request::Annotate(_) | Request::PullClipboard | Request::Yield | Request::Retake(_) => {
                 false
             }
+            // A console without Ctrl+Break refuses it: the key does nothing.
+            Request::Break(_) => false,
         }
     }
 

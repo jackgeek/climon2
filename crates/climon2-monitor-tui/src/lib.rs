@@ -504,6 +504,8 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Drive(Drive::Input(_))
     // A mouse report over the selected session's application.
     | library::Action::Drive(Drive::Pointer(_))
+    // Ctrl+Break while the selected session takes input (#2295).
+    | library::Action::Drive(Drive::Break)
     // A bracketed paste from the host.
     | library::Action::Drive(Drive::Paste(_))
     // A host resize.

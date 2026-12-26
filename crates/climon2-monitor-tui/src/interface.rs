@@ -508,6 +508,7 @@ impl Interface {
                 self.ask(library::Action::Drive(Drive::Resize));
                 self.show().map(|()| None)
             }
+            Event::Break => self.routed(Routed::Break, &mut Default::default()),
             Event::Input(bytes) => self.input(bytes),
             Event::Idle => Ok(None),
         }

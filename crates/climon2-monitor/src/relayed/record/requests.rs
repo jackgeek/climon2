@@ -74,6 +74,7 @@ fn authorized(request: &climon2_embed::request::Request) -> Arguments {
     match request {
         Asked::Ready(held) => Arguments::Ready(authority(held)),
         Asked::Acknowledge(held) => Arguments::Acknowledge(authority(held)),
+        Asked::Break(held) => Arguments::Break(authority(held)),
         Asked::Focus(..) | Asked::Viewing(..) => flagged(request),
         resized => self::resized(resized),
     }
@@ -160,6 +161,7 @@ mod tests {
                 Asked::Acknowledge(held()),
                 Arguments::Acknowledge(link_held()),
             ),
+            (Asked::Break(held()), Arguments::Break(link_held())),
             (
                 Asked::Resize(held(), size),
                 Arguments::Resize(Resize {

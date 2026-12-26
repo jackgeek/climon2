@@ -64,6 +64,10 @@ pub(crate) enum Routed {
     /// receives both, a modal neither. Last, the key it names, decoded
     /// from the kitty keyboard protocol on a kitty host (#1503).
     Unknown(u8, Key, Option<climon2_monitor::command::Key>),
+    /// Ctrl+Break, which has no byte: the console of the session taking
+    /// input gets it (#2295). It runs no command and leaves a pending
+    /// prefix pending, as the console event for it does.
+    Break,
     /// The rest of a key whose Escape was released to the application
     /// before the rest arrived: an application receives the key without its
     /// leading Escape, a modal nothing.
