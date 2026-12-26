@@ -89,6 +89,21 @@ Three other boundaries have their own records and are not repeated here:
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
+- **A transport plugin at the hub end of a link** decides where the hub
+  monitor dials a relay and nothing else. The monitor gives it the relay's
+  stored address, the user's name for the relay and a handle drawn at
+  random. It gives it no key, PIN or invitation, and nothing a link carries
+  passes through the plugin's process. The monitor dials each address the
+  plugin answers with itself and then makes the same handshake against the
+  key pinned at pairing as for a stored address, so an address that leads
+  to another machine links nothing. A reply that arrives before that
+  handshake is not proof of who sent it, and never stops the monitor from
+  trying the addresses left. A plugin's addresses are used for one attempt
+  and are never stored. This does not hide from the plugin, or from the
+  provider behind it, which relays the user links to and when; and a plugin
+  that answers with nothing useful can keep a relay from being reached,
+  though never an established link from staying up
+  ([candidates from a transport plugin](../../crates/climon2-monitor/README.md#candidates-from-a-transport-plugin-2399)).
 - **A transport plugin's prompts** are shown as the plugin's words and never
   as climon2's. A plugin may ask climon2 to show the user a message, or to
   ask them for one line, so that it can sign them in to its provider. climon2

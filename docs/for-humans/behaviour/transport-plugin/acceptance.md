@@ -474,7 +474,15 @@ run. Struck through are those that exist:
 - a clock input for each first-party plugin's own timers, and the test-build
   clock hook for Plugin-layer waits over 15 seconds. The Plugin-layer tests
   of `climon2-plugin-host` need no hook: the test supplies the host's time
-  itself (#2396). A monitor or a relay that starts plugins will need one;
+  itself (#2396). ~~A monitor that starts plugins needs one~~: its plugins'
+  deadlines run on the hook clock of its links (#2399). A relay that starts
+  plugins will need one;
+- ~~the Host layer for the hub monitor: plugins in memory handed to the
+  monitor library, on the links' clock the test moves~~ (#2399, in the
+  tests of `climon2-monitor`), and ~~the plugin stand-in installed in a
+  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). No
+  command writes a relay's transport yet, so those scenarios write it into
+  the link store themselves;
 - ~~the protocol transcripts~~ (#2397), and the replay of the Python example
   plugin against them;
 - a way for the Windows gate, which runs as a service, to start a process as
