@@ -53,6 +53,39 @@ for (const device of [...DEVICES, ...SMALL]) {
   });
 }
 
+test("WACC-10: an edge that a finger drags takes its room from its drawer: a session's first column and last row, and the drawer's buttons, are not under it", async ({ browser, web, clocks, used }) => {
+  const [, tablet] = DEVICES;
+  const page = await on(browser, clocks, tablet);
+  const under = new Set<string>();
+  let drawer = false;
+  await WALKS.writes({
+    page,
+    web,
+    clocks,
+    used,
+    device: tablet,
+    look: async () => {
+      drawer ||= await page.locator("#annotations-edge").isVisible();
+      const parts = await page.evaluate(() => {
+        const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("[id]")?.id;
+        const session = (document.querySelector("#terminal") as HTMLElement).getBoundingClientRect();
+        // As much of the session as an edge has where a mouse drags it is 5 pixels.
+        const points = [at(session.left + 6, session.top + 100), at(session.left + 200, session.bottom - 6)];
+        const buttons = [...document.querySelectorAll<HTMLElement>("#sidebar .heading button, #annotations-drawer .title button")].filter((one) => one.checkVisibility());
+        const corners = buttons.flatMap((one) => {
+          const { left, right, top, bottom } = one.getBoundingClientRect();
+          return [at(left + 4, top + 4), at(right - 4, top + 4), at(left + 4, bottom - 4), at(right - 4, bottom - 4)];
+        });
+        return [...points, ...corners].filter((id) => id?.endsWith("edge")) as string[];
+      });
+      parts.forEach((part) => under.add(part));
+    },
+  });
+  expect(drawer).toBe(true);
+  expect([...under]).toEqual([]);
+  await page.close();
+});
+
 const COLOURS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"].flatMap((name) => [name, `bright-${name}`]);
 /** A session in each colour, and one with none. */
 const COLOURED = [...COLOURS, null].map((colour, order) => row(`${order + 1}`, { name: colour ?? "plain", title: "the title", colour, order, state: "running", status: "Running", letter: "R" }));

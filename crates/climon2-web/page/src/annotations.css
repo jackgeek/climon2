@@ -25,11 +25,17 @@
   touch-action: none;
 }
 
-/* A finger needs more of it than a mouse. The close button is under it. */
+/* A finger needs more of it than a mouse. It has that from the title, whose
+   buttons lie over it, and no more of the session. */
 @media (pointer: coarse) {
   #annotations-edge {
-    top: -18px;
+    z-index: 1;
     height: 24px;
+  }
+
+  #annotations-drawer .title button {
+    position: relative;
+    z-index: 2;
   }
 }
 

@@ -312,11 +312,17 @@ body {
   touch-action: none;
 }
 
-/* A finger needs more of it than a mouse. */
+/* A finger needs more of it than a mouse. It has that from the sidebar, whose
+   buttons lie over it, and no more of the session, where a drag selects. */
 @media (pointer: coarse) {
   #edge {
-    right: -12px;
+    z-index: 1;
     width: 24px;
+  }
+
+  #sidebar .heading button {
+    position: relative;
+    z-index: 2;
   }
 }
 
