@@ -16,6 +16,8 @@ Quality tools
   fixtures-check                      Refuse edits to existing metadata goldens
 
 Release
+  build-web-demo --inspect --product-ref <ref>
+                                      Inspect a pinned product checkout for the demo
   dist                                Build verified release artifacts in target/dist
   install [--dir <directory>]         Build production artifacts and install them
   release-check                       Prove per-package releases are sound

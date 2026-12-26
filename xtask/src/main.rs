@@ -57,6 +57,13 @@ fn main() -> ExitCode {
         result
     } else if let Some(workspace) = test_options(&args) {
         test(workspace, &run)
+    } else if let [command, inspect, flag, reference] = args.as_slice()
+        && command == "build-web-demo"
+        && inspect == "--inspect"
+        && flag == "--product-ref"
+        && !reference.is_empty()
+    {
+        xtask::web_demo::inspect(workspace_root(), reference)
     } else if args == ["dist"] {
         dist::run(workspace_root())
     } else if args == ["install"] {
