@@ -90,7 +90,7 @@ async function cuts(page: Page, text: string): Promise<void> {
   await page.locator("#terminal textarea").focus();
 }
 
-/** What each built command does, and then the way back. Every other command with a key cannot run here, and its key is its own all the same. */
+/** What each built command does, and then the way back. Every other command with a key cannot run here: its key is its own all the same, and leaves the keyboard with the session. */
 function does(page: Page, press: (id: string) => Promise<void>): Record<string, () => Promise<void>> {
   const chosen = async (session: string) => {
     const [last] = (await requests(page, "session_select")).slice(-1);
@@ -113,6 +113,7 @@ function does(page: Page, press: (id: string) => Promise<void>): Record<string, 
     "session.annotations": annotates("#annotations-name"),
     "session.rename": annotates("#annotations-name"),
     "session.note": annotates("#annotations-note"),
+    "session.colour": annotates("#annotations-colour"),
     "sessions.focus": crossed,
     "focus.next": crossed,
     "focus.previous": crossed,
@@ -129,6 +130,12 @@ function does(page: Page, press: (id: string) => Promise<void>): Record<string, 
     "keys.list": async () => {
       await expect(page.getByRole("combobox", { name: "Search commands" })).toBeFocused();
       await page.keyboard.press("Escape");
+      await keyboard(page, "#terminal");
+    },
+    "links.open": async () => {
+      await expect(page.locator("#links-panel")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#links-panel")).toBeHidden();
       await keyboard(page, "#terminal");
     },
     "sessions.next": () => chosen("2"),
@@ -171,7 +178,7 @@ for (const mode of ["direct", "prefixed"]) {
           await kept(page);
           await presses(key);
           expect(await kept(page)).toBe(true);
-          await effects[id]?.();
+          await (effects[id]?.() ?? keyboard(page, "#terminal"));
         });
       }
     }
