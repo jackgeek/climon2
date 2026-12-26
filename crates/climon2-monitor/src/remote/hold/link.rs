@@ -5,11 +5,13 @@ use super::*;
 
 impl Linking {
     /// One link connection to `relay` over `stream`, driven until it
-    /// ends: how it ended, and how long it was linked; nothing when the
-    /// store withdrew it, with a Close or without: the next turn reads
-    /// the record that withdrew it, and the "disconnected" and
-    /// "forgotten" endings are never reported (#775, item 6).
-    pub(super) fn link(&self, relay: &Relay, stream: LinkStream) -> Option<(Ending, Duration)> {
+    /// ends. One the relay answered ends the pass with how it ended and
+    /// how long it was linked; one it did not is a candidate that failed.
+    /// One the store withdrew, with a Close or without, ends the pass with
+    /// nothing: the next turn reads the record that withdrew it, and the
+    /// "disconnected" and "forgotten" endings are never reported (#775,
+    /// item 6).
+    pub(super) fn link(&self, relay: &Relay, stream: LinkStream) -> Tried {
         let own = StaticKey::from_private(*relay.private_key.expose());
         let name = display_name(&host_name::get().unwrap_or_default());
         let hello = self.greeting.hello(&name);
@@ -36,7 +38,12 @@ impl Linking {
         let cause = noted.cause().to_owned();
         let ending = redial::ended(end.opening(), end.link());
         let Some(withdrawn) = withdrawal.get() else {
-            return Some(self.ended(relay, &end, linked, &wire, &cause));
+            let ended = self.ended(relay, &end, linked, &wire, &cause);
+            return if redial::answered(end.opening(), end.link()) {
+                Tried::Break(Some(ended))
+            } else {
+                Tried::Continue(())
+            };
         };
         // A withdrawn connection that ended with no Close was left.
         if ending == redial::LOST {
@@ -44,7 +51,7 @@ impl Linking {
         } else {
             self.ended(relay, &end, linked, &wire, &cause);
         }
-        None
+        Tried::Break(None)
     }
 
     /// Between two steps of the link: its establishment and what the

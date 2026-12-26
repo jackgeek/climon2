@@ -656,6 +656,43 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `LD_AUDIT`, `LD_LIBRARY_PATH` and `GLIBC_TUNABLES` are neither cleared nor
   a reason to refuse.
 
+## The plugin file check
+
+A transport plugin is an optional program a climon2 host starts, with a
+metadata file beside it (spec #2370). `plugin_file::Check` says whether a
+plugin's two files are ones no other user could have replaced (#2389). A
+host runs it before every start of a plugin, and `c2 plugin list` runs it
+for every plugin it shows. It remembers nothing between runs and never
+repairs what it finds.
+
+- `Check::real()` is this platform's check of the real files, and
+  `run(executable, metadata)` gives `Ok` or a `Refusal`.
+- On Linux and macOS each file is first resolved through any symbolic link,
+  and what it resolves to is checked. It must be a regular file, and the
+  executable must have an execute bit (`NotRegular`). It must be owned by the
+  user or by root, and neither its group nor others may write it
+  (`Replaceable`, with which of the two). The folder the file's name is in
+  and the folder its target is in must be owned and kept the same way. A
+  refusal names the part at fault: the executable, the metadata file or a
+  folder. A file that is not there is `Missing`, and whatever cannot be
+  examined is `Unchecked`, never passed.
+- The check does not cover the folders above those, or a change made after
+  it by the user or by root.
+- `Check::unix(source)` runs the same rules over file facts a `Source`
+  supplies: the user's ID, where a path resolves to, and a path's kind,
+  owner and permission bits. Tests use it, on every platform, for cases
+  real files cannot make without a second account.
+- Windows has no form yet (#2440). There a plugin whose executable exists is
+  refused as `Unchecked`, so none is started without a check.
+
+`tests/seam_plugin_file.rs` is the contract suite, over supplied facts:
+acceptance scenario PLG-03's cases for each file and the folder (missing, a
+directory, not executable, owned by another user, group-writable and
+world-writable), a link's target and its folder, the order faults are named
+in, and that every run reads the facts afresh. `tests/plugin_file_unix.rs`
+makes the mode, directory and symbolic-link cases on real files on Linux and
+macOS. `tests/plugin_file_windows.rs` holds the Windows refusal.
+
 ## Windows
 
 Platform files, named `.windows.rs`, give the Windows bodies (#316; ADR 0003, "Windows

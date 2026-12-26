@@ -88,8 +88,8 @@ fn plg_04_a_missing_metadata_file_is_told_from_one_that_is_no_file() {
     fs::remove_file(&metadata).unwrap();
     let load = || installed.places.load(&name("foo"), Role::Web);
     let missing = load().unwrap_err();
-    assert_eq!(missing, NotLoaded::MetadataMissing);
+    assert_eq!(missing, NotLoaded::METADATA_MISSING);
     assert_eq!(missing.to_string(), "its metadata file is missing");
     fs::create_dir(&metadata).unwrap();
-    assert_eq!(load(), Err(NotLoaded::MetadataUnreadable));
+    assert_eq!(load().unwrap_err().to_string(), UNREADABLE);
 }

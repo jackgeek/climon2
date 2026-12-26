@@ -2,7 +2,7 @@
 //! a reserved name the version folder climon2 runs from, any other name the
 //! climon2 home's `plugins` folder. Nothing here reads `PATH` or the
 //! working directory, or creates anything.
-use crate::{Metadata, NotLoaded, Role, options};
+use crate::{Check, Metadata, NotLoaded, Role, options};
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use std::{
     collections::BTreeSet,
@@ -41,6 +41,7 @@ pub struct Files {
 pub struct Places {
     version_folder: PathBuf,
     home: HomeLayout,
+    check: Check,
 }
 
 /// One row of [`Places::list`].
@@ -75,12 +76,20 @@ pub enum NeverRun {
 
 impl Places {
     /// The places of the climon2 installed in `version_folder`, used with
-    /// `home`.
+    /// `home`. Their plugins' files get this platform's check.
     pub fn new(version_folder: &Path, home: &HomeLayout) -> Self {
         Self {
             version_folder: version_folder.to_owned(),
             home: home.clone(),
+            check: Check::real(),
         }
+    }
+
+    /// These places with their plugins' files checked by `check`: how a
+    /// test supplies the file facts.
+    #[must_use]
+    pub fn checked_by(self, check: Check) -> Self {
+        Self { check, ..self }
     }
 
     /// The plugin `name`'s files, whether or not they exist: the one place
@@ -100,14 +109,14 @@ impl Places {
     /// start calls it afresh: nothing is remembered between calls.
     pub fn load(&self, name: &PluginName, role: Role) -> Result<Files, NotLoaded> {
         let files = self.files(name);
-        check(&files)?.serves(role)?;
+        self.check(&files)?.serves(role)?;
         Ok(files)
     }
 
     /// What the metadata file of the plugin `name` says, once its files pass
     /// the checks before a start that need no role.
     pub fn metadata(&self, name: &PluginName) -> Result<Metadata, NotLoaded> {
-        check(&self.files(name))
+        self.check(&self.files(name))
     }
 
     /// Every reserved name in its fixed order, then every plugin in the
@@ -141,7 +150,7 @@ impl Places {
         Listed {
             from: origin(&name),
             found: Found::Plugin {
-                loaded: check(&files),
+                loaded: self.check(&files),
                 options_file: self.options_file(&name).exists(),
                 name,
             },
@@ -154,17 +163,15 @@ impl Places {
     pub fn options_file(&self, name: &PluginName) -> PathBuf {
         self.home.root().join(options::file_name(name))
     }
-}
 
-/// The checks before a plugin's start that need no role, in order, giving
-/// what its metadata file says. Listing makes them too, so a list shows
-/// what a start would meet. The check of who owns the two files and their
-/// folder, and who may write them, goes between these two steps (#2389).
-fn check(files: &Files) -> Result<Metadata, NotLoaded> {
-    if matches!(files.executable.try_exists(), Ok(false)) {
-        return Err(NotLoaded::NotInstalled);
+    /// The checks before a plugin's start that need no role, in order,
+    /// giving what its metadata file says: the file check (#2389), which
+    /// finds a plugin that is not installed, then the metadata file's own.
+    /// Listing makes them too, so a list shows what a start would meet.
+    fn check(&self, files: &Files) -> Result<Metadata, NotLoaded> {
+        self.check.run(&files.executable, &files.metadata)?;
+        Metadata::read(&files.metadata)
     }
-    Metadata::read(&files.metadata)
 }
 
 fn origin(name: &PluginName) -> Origin {

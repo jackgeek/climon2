@@ -8,6 +8,11 @@
 //! "forgotten" and after its own user's disconnect it never dials. There
 //! is no attempt-count cutoff. Each ending also says what the relay's rows
 //! show while its link is down (#511, `down.rs`).
+//!
+//! One redial attempt for one relay is a pass (#2398; resolution #901): it
+//! tries its candidates, the addresses the relay may be reached at, one at
+//! a time and in order, until one links or the relay answers. The backoff
+//! counts passes, not candidates.
 
 use crate::{
     down::{Behind, Label},
@@ -15,7 +20,7 @@ use crate::{
 };
 use climon2_core::{config::Backoff, monitor_status::Cause};
 use climon2_link::{Ended, HubClose, HubLink, Link, Opening, RelayClose, Revisions};
-use std::time::Duration;
+use std::{ops::ControlFlow, time::Duration};
 
 /// The pace against a refusing relay, in milliseconds: a release constant.
 const SLOW_MS: u64 = 60_000;
@@ -174,6 +179,36 @@ pub(crate) fn ended(opening: &Opening, link: &HubLink) -> Ending {
     }
 }
 
+/// Whether the relay answered on a link connection whose opening exchange
+/// ended as `opening` and whose link ended as `link`: it linked, or it
+/// refused this monitor. Anything else, such as another key, garbage or a
+/// deadline passed, is a candidate that failed.
+pub(crate) fn answered(opening: &Opening, link: &HubLink) -> bool {
+    let failed = matches!(link, Link::Pending | Link::Ended(Ended::Failed));
+    !failed || matches!(opening, Opening::Incompatible { .. })
+}
+
+/// How a pass, or a link connection, ended and how long it was linked;
+/// nothing when the store withdrew it or the monitor stops.
+pub(crate) type Outcome = Option<(Ending, Duration)>;
+
+/// What trying one candidate means for its pass: the pass goes on to the
+/// next candidate, or is over with this outcome.
+pub(crate) type Tried = ControlFlow<Outcome>;
+
+/// One pass: `dial` tries each of `candidates` in order, each only once
+/// the one before it has failed, until one ends the pass. A pass that runs
+/// out of candidates is one failed dial, however many there were.
+pub(crate) fn pass<C>(
+    candidates: impl IntoIterator<Item = C>,
+    dial: impl FnMut(C) -> Tried,
+) -> Outcome {
+    match candidates.into_iter().try_for_each(dial) {
+        ControlFlow::Break(outcome) => outcome,
+        ControlFlow::Continue(()) => Some((LOST, Duration::ZERO)),
+    }
+}
+
 /// The ending a status file gives by its `cause`, and by `behind` for an
 /// incompatible one (#793): none for a cause this release does not know,
 /// or an incompatible one that names no machine to upgrade.
@@ -209,7 +244,7 @@ impl Redial {
         }
     }
 
-    /// The wait before the next dial after a connection that ended as
+    /// The wait before the next pass after one that ended as
     /// `ending`, having been linked for `up`; none when it is never dialled
     /// again. `random`, a uniformly random value, picks the jitter.
     pub(crate) fn after(&mut self, ending: Ending, up: Duration, random: u64) -> Option<Duration> {
@@ -458,6 +493,57 @@ mod tests {
             label,
         };
         assert_eq!(ending, expected);
+    }
+
+    /// #2398 (resolution #901, items 4, 5, 12 and 13): a pass tries its
+    /// candidates in order and stops at the first that ends it, whatever
+    /// its outcome; one that runs out of candidates, or has none, is one
+    /// failed dial.
+    #[test]
+    fn a_pass_tries_its_candidates_in_order_until_one_ends_it() {
+        let refused = Some((closed(RelayClose::Busy), Duration::ZERO));
+        let linked = Some((LOST, 20 * SECOND));
+        for outcome in [refused, linked, None] {
+            let mut tried = Vec::new();
+            let over = pass(["a", "b", "c"], |candidate| {
+                tried.push(candidate);
+                match candidate {
+                    "b" => ControlFlow::Break(outcome),
+                    _ => ControlFlow::Continue(()),
+                }
+            });
+            assert_eq!((over, tried), (outcome, vec!["a", "b"]));
+        }
+        let lost = Some((LOST, Duration::ZERO));
+        let mut tried = Vec::new();
+        let over = pass(["a", "b"], |candidate| {
+            tried.push(candidate);
+            ControlFlow::Continue(())
+        });
+        assert_eq!((over, tried), (lost, vec!["a", "b"]));
+        assert_eq!(pass([(); 0], |()| ControlFlow::Break(None)), lost);
+    }
+
+    /// #2398 (resolution #901, items 12 and 13): a relay that linked,
+    /// closed the link for any reason or shares no link revision answered;
+    /// a connection that failed before its link was established did not.
+    #[test]
+    fn a_relay_answered_when_it_linked_or_refused() {
+        let pending = Opening::Pending;
+        for (reason, _) in RELAY_CLOSES {
+            let link = Link::Ended(Ended::Closed(reason));
+            assert!(answered(&pending, &link), "{reason:?}");
+        }
+        let left = Link::Ended(Ended::Left(HubClose::ProtocolViolation));
+        assert!(answered(&pending, &left));
+        assert!(answered(&pending, &Link::Ended(Ended::Lost)));
+        let theirs = Revisions::new(&[2]).unwrap();
+        let incompatible = Opening::Incompatible { theirs };
+        for failed in [Link::Pending, Link::Ended(Ended::Failed)] {
+            assert!(answered(&incompatible, &failed));
+            assert!(!answered(&pending, &failed));
+            assert!(!answered(&Opening::Failed, &failed));
+        }
     }
 
     /// #793: every ending a link can end with is found again by the cause

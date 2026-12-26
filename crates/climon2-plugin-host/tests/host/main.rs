@@ -4,6 +4,7 @@ mod addresses;
 mod answers;
 mod declared;
 mod errors;
+mod file_check;
 mod framing;
 mod growth;
 mod hello;

@@ -450,9 +450,8 @@ evidence with the provider's version, the date and what was seen.
 Each of the following must be built before the scenarios that need it can
 run. Struck through are those that exist:
 
-- the Host layer's harness: ~~in-memory pipes and a supplied clock~~ (#2391,
-  in the tests of `climon2-plugin-host`), and supplied file facts, which it
-  does not have yet;
+- ~~the Host layer's harness: in-memory pipes, a supplied clock~~ (#2391) ~~and
+  supplied file facts~~ (#2389), all in the tests of `climon2-plugin-host`;
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-06 and WIRE-08 to WIRE-10~~ (#2391 and #2392, beside the
   harness), and a program with one
