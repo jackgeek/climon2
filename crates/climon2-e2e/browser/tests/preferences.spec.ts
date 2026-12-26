@@ -8,9 +8,7 @@ import type { Page } from "@playwright/test";
 import { stored } from "../blanket";
 import { type Clocks, expect, test } from "../harness";
 import { another, pair, signedIn } from "../pairing";
-
-/** How long a toast shows, in ms. */
-const SHOWN = 3_000;
+import { SHOWN, toastGoes } from "../toast";
 
 /** What the page shows of the preferences. */
 type Shown = { sidebar: "expanded" | "collapsed" | "closed"; width: number; hidden: boolean; font: number };
@@ -33,8 +31,7 @@ function shown(page: Page): Promise<Shown> {
 async function announced(page: Page, clocks: Clocks): Promise<void> {
   await expect(page.locator("#toast")).toHaveAttribute("data-kind", "announcement");
   await expect(page.locator("#toast")).toBeVisible();
-  await clocks.advance(SHOWN);
-  await expect(page.locator("#toast")).toBeHidden();
+  await toastGoes(clocks, [page]);
 }
 
 /** What a user does to change each preference, by the mouse and by the keyboard, and what every web view shows then. */

@@ -19,6 +19,7 @@ import { Program } from "../program";
 import { resizeWindow, settles } from "../room";
 import { wheel } from "../scrolling";
 import { shown } from "../shown";
+import { toastGoes } from "../toast";
 
 /** What a terminal tells a program that asked to be told of the focus. */
 const [FOCUSED, UNFOCUSED] = ["\x1b[I", "\x1b[O"];
@@ -236,8 +237,7 @@ test("WSEL-07: a panel, the sidebar, a hidden tab, scrolling back and a notice e
     };
     const waits = async () => {
       await expect(page.locator("#toast-rest")).toHaveText("Quartz");
-      await clocks.advance(3000);
-      await expect(page.locator("#toast")).toBeHidden();
+      await toastGoes(clocks, [page]);
     };
     await viewed.without(raises, waits, false);
   });
