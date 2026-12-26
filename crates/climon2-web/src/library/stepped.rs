@@ -145,6 +145,7 @@ fn of_bytes(event: Event) -> Option<Heard> {
         Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
         Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
         Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
+        Event::Unconfirmed(id) => Some(Heard::Unconfirmed(reference(&id))),
         _ => None,
     }
 }
@@ -391,6 +392,10 @@ impl Sessions for Stepped {
 
     fn notice(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
         self.notes(holder, text, views);
+    }
+
+    fn doubts(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) {
+        self.doubted(holder, session, views);
     }
 
     fn announce(&mut self, holders: &[HolderId], text: String, views: &Viewers<HolderId>) {
@@ -825,12 +830,14 @@ pub(super) mod tests {
             Event::Presentation(id.clone(), b"bytes".to_vec()),
             Event::Selected,
             Event::Superseded(id.clone()),
-            Event::Unsent(id),
+            Event::Unsent(id.clone()),
+            Event::Unconfirmed(id),
         ]);
         let heard = [
             Heard::Bytes(LOCAL.to_owned(), b"bytes".to_vec()),
             Heard::Superseded(LOCAL.to_owned()),
             Heard::Unsent(LOCAL.to_owned()),
+            Heard::Unconfirmed(LOCAL.to_owned()),
         ];
         assert_eq!(stood.stepped.heard(), heard);
         assert_eq!(stood.stepped.heard(), []);

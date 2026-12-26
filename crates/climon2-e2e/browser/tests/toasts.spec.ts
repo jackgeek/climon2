@@ -258,6 +258,21 @@ for (const { name, ...size } of LAYOUTS) {
   });
 }
 
+test("#2114: a toast about keys that may not have arrived is in the colour of an error, whole, and leads to its session @all", async ({ page, web }) => {
+  await stands(page, web, { width: PHONE.width, height: PHONE.height });
+  const text = "Some keys may not have reached api. Check before typing them again.";
+  await tell(page, [toast(1, { kind: "unconfirmed", state: null, machine: "desk", text })]);
+  await place(page);
+  await expect(box(page)).toHaveCSS("border-top-color", "rgb(224, 108, 117)");
+  await expect(page.locator("#toast-machine")).toHaveText("desk");
+  await expect(page.locator("#toast-rest")).toHaveText(text);
+  const cut = await page.locator("#toast-rest").evaluate((rest) => rest.scrollWidth > rest.clientWidth || rest.scrollHeight > rest.clientHeight);
+  expect(cut).toBe(false);
+  await expect(page.locator("#toast-status")).toHaveText(`desk ${text}`);
+  await page.locator("#toast-go").click();
+  expect((await asked(page, "session_select")).map(({ session }) => session)).toEqual(["2"]);
+});
+
 test("WTOAST-02: with a confirmation where it would go a toast waits, and shows as soon as that is closed @all", async ({ page, web }) => {
   await stands(page, web, { width: 720, height: 260 });
   await page.locator('#sessions button[data-session="3"]').focus();

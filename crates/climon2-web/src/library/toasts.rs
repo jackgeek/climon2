@@ -42,17 +42,18 @@ use super::{
     View,
     library::{
         Action, HolderId, Look, Machine, SessionState, Toasting as Does,
-        toast::{Kind, Timings, Toast},
+        toast::{Kind, Timings, Toast, unconfirmed},
     },
     links::NAME_MOST,
     reference,
     stepped::Stepped,
-    viewers::{Sessions, Viewer, Viewers},
+    viewers::{Heard, Sessions, Viewer, Viewers},
 };
 use crate::{
     board::{fitted, within},
     showing::{Ask, Exchange, How, NO_TOAST, Toasted, Viewing},
 };
+use climon2_core::wire::Name;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -246,6 +247,16 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
+    /// When the library said that input for a session may not have arrived,
+    /// the web view that shows that session says so in a toast (#2114).
+    pub(super) fn doubted<S: Sessions<Holder = H>>(&self, heard: &Heard, sessions: &mut S) {
+        let Heard::Unconfirmed(session) = heard else {
+            return;
+        };
+        let typed = self.views.values().filter(|view| view.pictures(session));
+        typed.for_each(|view| sessions.doubts(view.holder, session, self));
+    }
+
     /// Has each announcement that the loop left on `exchange` said, in the
     /// order they were left, by every web view that was connected when it
     /// was left and still is. With none it is dropped.
@@ -369,6 +380,16 @@ impl Stepped {
         self.hears(events);
     }
 
+    /// `holder`'s web view, and no other, is to say that input for `session`
+    /// may not have arrived. A session that is listed no longer has nothing
+    /// said of it.
+    pub(super) fn doubted(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) {
+        if let Some(id) = self.listed(session) {
+            let events = self.acts(holder, toasting(Does::Unconfirmed(id)), views);
+            self.hears(events);
+        }
+    }
+
     /// The web views of `holders` are each to say `text` in an
     /// announcement: the library has it interrupt any other toast, and
     /// keeps it until each of them that is still there has shown it.
@@ -393,7 +414,7 @@ fn toasting(does: Does) -> Action {
 
 /// The protocol's word for each kind of toast but a link toast's, which
 /// is `link`. A kind that is not here is a `notice`.
-const WORDS: [(Kind, &str); 7] = [
+const WORDS: [(Kind, &str); 8] = [
     (Kind::Announcement, "announcement"),
     (Kind::Attention, "attention"),
     (Kind::Failed, "failed"),
@@ -401,6 +422,7 @@ const WORDS: [(Kind, &str); 7] = [
     (Kind::Copy, "copy"),
     (Kind::Overflow, "overflow"),
     (Kind::Hint, "hint"),
+    (Kind::Unconfirmed, "unconfirmed"),
 ];
 
 fn word(kind: Kind) -> &'static str {
@@ -420,10 +442,24 @@ fn linked(kind: Kind) -> Option<SessionState> {
     }
 }
 
-/// Whether a toast of `kind` says what became of its session, so that its
+/// Whether a toast of `kind` says something of its session, so that its
 /// text names the session and its machine is said beside it.
 fn news(kind: Kind) -> bool {
-    [Kind::Attention, Kind::Failed, Kind::Succeeded].contains(&kind)
+    let told = [Kind::Attention, Kind::Failed, Kind::Succeeded];
+    told.contains(&kind) || kind == Kind::Unconfirmed
+}
+
+/// What `toast` says, whose session is called `name` if it is news of one
+/// that has a name: the name before the session's title, or that input for
+/// the session may not have arrived.
+fn words(toast: &Toast, name: Option<&str>) -> String {
+    if toast.kind == Kind::Unconfirmed {
+        return unconfirmed(name.unwrap_or(&toast.label));
+    }
+    name.map_or_else(
+        || toast.label.clone(),
+        |name| format!("{name} \u{2022} {}", toast.label),
+    )
 }
 
 /// The machine to say beside a toast about the session of `row`: the name
@@ -452,10 +488,7 @@ fn message(number: u64, toast: &Toast, rows: &[View], remaining: Duration) -> St
     let session = toast.session.as_ref().filter(|_| news(toast.kind));
     let row = rows.iter().find(|row| session == Some(&row.id));
     let name = row.and_then(|row| row.annotations.name.as_ref());
-    let text = name.map_or_else(
-        || toast.label.clone(),
-        |name| format!("{} \u{2022} {}", name.as_str(), toast.label),
-    );
+    let text = words(toast, name.map(Name::as_str));
     let message = json!({
         "type": "toast",
         "toast": {
@@ -487,7 +520,6 @@ mod tests {
     };
     use super::*;
     use crate::showing::{Line, Presence, Report, Request, coming_tests::page, tests::VIEWED};
-    use climon2_core::wire::Name;
     use climon2_monitor::{PublicKey, SessionAt, annotations::Annotations};
     use serde_json::Value;
     use std::time::UNIX_EPOCH;
@@ -1222,6 +1254,45 @@ mod tests {
         }
     }
 
+    /// #2114: the toast about input that may not have arrived
+    /// names the session, by its title where it has no name, and the machine
+    /// that is remembered.
+    #[test]
+    fn input_that_may_not_have_arrived_is_said_with_the_sessions_name() {
+        let local = SessionAt::local(ID.parse().unwrap());
+        let relayed = SessionAt {
+            machine: Machine::Relay(PublicKey::from_bytes([7; 32])),
+            ..local.clone()
+        };
+        let says = |name: &str| {
+            format!("Some keys may not have reached {name}. Check before typing them again.")
+        };
+        let named = row(relayed.clone(), "desk", Some("api"));
+        let told = |id, shown: Option<&View>| told(Kind::Unconfirmed, id, shown);
+        assert_eq!(told(&relayed, Some(&named)), (json!("desk"), says("api")));
+        let bare = row(local.clone(), climon2_monitor::LOCAL, None);
+        let title = says("laptop: build");
+        assert_eq!(told(&local, Some(&bare)), (Value::Null, title.clone()));
+        assert_eq!(told(&local, None), (Value::Null, title));
+    }
+
+    /// #2114: the web view that is asked says it of a session in
+    /// the list, and nothing is said of one that is not.
+    #[test]
+    fn the_library_is_asked_for_a_session_that_is_listed() {
+        let mut stood = Stood::new();
+        let _line = stood.exchange.line(VIEWED);
+        stood.turn();
+        let holder = stood.stepped.monitor.holders()[1];
+        let said = |stood: &Stood| stood.stepped.toast_said(holder).map(|toast| toast.kind);
+        stood.stepped.doubted(holder, OTHER, &stood.views);
+        stood.turn();
+        assert_eq!(said(&stood), None);
+        stood.stepped.doubted(holder, ID, &stood.views);
+        stood.turn();
+        assert_eq!(said(&stood), Some(Kind::Unconfirmed));
+    }
+
     /// WLINK-02: a link toast names its relay as the library gives it, apart
     /// from its text, which is the label of the state alone, and says that
     /// state by its word, in which the page draws it. No other toast has a
@@ -1273,6 +1344,7 @@ mod tests {
             Kind::Hint,
             Kind::Link(SessionState::LinkLost),
             Kind::Link(SessionState::PairAgain),
+            Kind::Unconfirmed,
         ];
         let words = [
             "announcement",
@@ -1285,6 +1357,7 @@ mod tests {
             "hint",
             "link",
             "link",
+            "unconfirmed",
         ];
         assert_eq!(kinds.map(word), words);
     }

@@ -43,6 +43,7 @@ that `hello` lists as told once. It is one text message that holds a
 | `copy` | A program in a session copied to the clipboard. |
 | `overflow` | `More events occurred. Check sessions list`: it stands for those that found the queue full. |
 | `notice` | Something about what the user of this web view did, such as a preference that could not be saved. |
+| `unconfirmed` | Keys typed into the session, or text pasted, may not have arrived: `Some keys may not have reached build. Check before typing them again.` |
 | `hint` | A hint about climon2 itself. It is not sent: the page makes the first-run hint by itself, and saves [`first_run_hint_shown`](preferences.md) once it was drawn. |
 | `announcement` | Who can get in changed: see [Announcements](#announcements). |
 
@@ -88,6 +89,10 @@ shows the toast.
   none of the earlier ones, whether they still show or not.
 - Attention, and the end of a session, are no toast for the web view that
   viewed the session at that moment. A `notice` is for one web view alone.
+- An `unconfirmed` toast is for the web view that shows the session, whether or
+  not its user views it at that moment. `text` names the session by its name, or
+  its title without one. The web monitor never sends that input again, because
+  it may have arrived, and says nothing of a session whose command has ended.
 - A `link` toast is for every web view, whatever each one shows. A link that
   comes back raises none, and neither does one that the user disconnected.
   A web view draws it in the colour of its `state`, with `machine` as the

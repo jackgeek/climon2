@@ -147,6 +147,9 @@ pub(super) enum Heard {
     /// The session with this reference could not take some of its input,
     /// which is lost.
     Unsent(String),
+    /// Keys typed into the session with this reference, or text pasted, may
+    /// not have arrived (#2114).
+    Unconfirmed(String),
 }
 
 /// What this module asks of the monitor library.
@@ -313,6 +316,11 @@ pub(super) trait Sessions {
 
     /// The web view of `holder`, and no other, is to say `text` in a toast.
     fn notice(&mut self, holder: Self::Holder, text: String, views: &Viewers<Self::Holder>);
+
+    /// The web view of `holder`, and no other, is to say in a toast that
+    /// input for the session with the reference `session` may not have
+    /// arrived.
+    fn doubts(&mut self, holder: Self::Holder, session: &str, views: &Viewers<Self::Holder>);
 
     /// The web views of `holders` are each to say `text` in an
     /// announcement (`toasts`).
@@ -655,6 +663,13 @@ impl<H> Viewer<H> {
         })
     }
 
+    /// Whether it has a picture of `session`: then it is the web view that
+    /// typed into it.
+    pub(super) fn pictures(&self, session: &str) -> bool {
+        let screen = self.screen.as_ref();
+        screen.is_some_and(|screen| screen.session == session)
+    }
+
     /// The library said `heard`. Bytes for the session its screen follows
     /// pass the filter and are returned. A superseded restoration ends
     /// what follows its screen, and a new `show` is due. A session that
@@ -673,7 +688,7 @@ impl<H> Viewer<H> {
                 self.superseded(session);
                 None
             }
-            Heard::Unsent(_) => None,
+            Heard::Unsent(_) | Heard::Unconfirmed(_) => None,
         }
     }
 
@@ -875,6 +890,7 @@ impl<H: Copy + Eq> Viewers<H> {
         self.releases(sessions, exchange);
         for heard in sessions.heard() {
             self.hears(&heard, exchange);
+            self.doubted(&heard, sessions);
         }
         for view in views {
             self.settles(view, sessions, exchange);
@@ -1218,8 +1234,7 @@ impl<H: Copy + Eq> Viewers<H> {
             return;
         };
         for (view, viewer) in &self.views {
-            let screen = viewer.screen.as_ref();
-            if screen.is_some_and(|screen| screen.session == *session) {
+            if viewer.pictures(session) {
                 exchange.discards(*view);
             }
         }
@@ -1548,6 +1563,10 @@ pub(super) mod tests {
 
         fn notice(&mut self, holder: u32, text: String, _: &Viewers<u32>) {
             self.log.push(format!("notice {holder} {text}"));
+        }
+
+        fn doubts(&mut self, holder: u32, session: &str, _: &Viewers<u32>) {
+            self.log.push(format!("doubts {holder} {session}"));
         }
 
         fn announce(&mut self, holders: &[u32], text: String, _: &Viewers<u32>) {

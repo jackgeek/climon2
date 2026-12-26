@@ -312,7 +312,8 @@ export type Kind =
   | "notice"
   | "hint"
   | "announcement"
-  | "link";
+  | "link"
+  | "unconfirmed";
 
 /** A toast, as every web view is told it. */
 export type Toast = {

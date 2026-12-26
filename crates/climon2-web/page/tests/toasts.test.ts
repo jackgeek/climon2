@@ -350,7 +350,7 @@ test("a toast's words are its session's name in its colour, and what comes after
 });
 
 test("only attention and an announcement interrupt a screen reader", () => {
-  const kinds = ["attention", "announcement", "failed", "succeeded", "copy", "overflow", "notice", "hint"] as const;
+  const kinds = ["attention", "announcement", "failed", "succeeded", "copy", "overflow", "notice", "hint", "unconfirmed"] as const;
   expect(kinds.filter(urgent)).toEqual(["attention", "announcement"]);
 });
 

@@ -150,7 +150,7 @@ const invited = either(
 
 const toast = object<Toast>({
   id: whole(1),
-  kind: word("attention failed succeeded copy overflow notice hint announcement link"),
+  kind: word("attention failed succeeded copy overflow notice hint announcement link unconfirmed"),
   state: maybe(state),
   session: maybe(text),
   machine: maybe(text),
