@@ -1,9 +1,9 @@
 // The text that is selected in the session's terminal, for the command Copy
-// selection (#1986; docs/for-humans/threat-model.md, "Copies from a web view
-// to the device's clipboard"). xterm.js keeps a selection as a place and not
-// as text: what the program writes there afterwards would be copied, though
-// the user never selected it. So the text is remembered as it was selected,
-// and a selection whose text is another by now is ended.
+// selection (#1986; docs/for-humans/threat-model.md, "Copies of selected text
+// from a web view"). xterm.js keeps a selection as a place and not as text:
+// what the program writes there afterwards would be copied, though the user
+// never selected it. So the text is remembered as it was selected, and a
+// selection whose text is another by now is ended.
 //
 // What is copied is what is shown: a cell that the program concealed is a
 // space, and a character that draws nothing is left out.

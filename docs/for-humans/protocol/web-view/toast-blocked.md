@@ -10,7 +10,10 @@ A [web view](../../../../GLOSSARY.md#web-monitor) has no clear spot for its
 ## The web view sends
 
 When every place a toast may go covers a confirmation, a field in use or the
-control under a finger, and when a toast that shows has no such place any more. It is one text message that holds a
+control under a finger, and when a toast that shows has no such place any more.
+While [Snapshot mode](../../../../crates/climon2-web/README.md#snapshot-mode)
+is on, for every toast but an [announcement](toast.md#announcements).
+It is one text message that holds a
 [JSON](../TERMS.md#json) object with exactly these fields:
 
 | Field | Type | Meaning |
@@ -33,8 +36,9 @@ Nothing at once. When no other web view has room for the toast either, a
 - Once no web view it is for has room, the toast goes back to the front of the
   queue and later shows for its whole time, with another `id`.
 - This web view is sent no new toast on its own account until its next
-  [`report`](report.md). When it has room again and nothing else to report, it
-  sends its last report once more.
+  [`report`](report.md), but for an [announcement](toast.md#announcements).
+  One that had no spot for an announcement is sent neither. When it has room
+  again and nothing else to report, it sends its last report once more.
 - About a toast that is not the one this web view is to show now, it changes
   nothing. That toast can be over by the time the message arrives.
 - A field that is missing, unknown, given twice or of another type, and a
