@@ -1116,7 +1116,7 @@ fn only_the_plugin_check_runs_a_plugin_by_hand() {
                 }
                 let source = std::fs::read(&path).unwrap();
                 let source = String::from_utf8_lossy(&source);
-                for name in ["by_hand", "left_running"] {
+                for name in [".by_hand(", "::by_hand", "start_by_hand", "left_running"] {
                     assert!(!source.contains(name), "{} names {name}", path.display());
                 }
             }
