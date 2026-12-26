@@ -6,8 +6,9 @@ toasts, annotations, links, preferences and accessibility. The
 [acceptance criteria](acceptance.md) define the columns, the layers, the
 decision keys and the test tools.
 
-A window narrower than `web.wide_from_px` gets the **phone layout** and any
-other the **wide layout**. A **touch-primary** device is one the browser
+A window narrower than `web.wide_from_px` gets the **phone layout**, and so
+does a phone on its side: a touch-primary device whose screen has a side
+shorter than that. Any other window gets the **wide layout**. A **touch-primary** device is one the browser
 reports as having a coarse pointer and no hover. The **key row** is the row of
 buttons for keys that a phone's keyboard lacks. A **panel** is a part of the
 page that opens over or beside the session. A **modal** panel takes every key
@@ -17,7 +18,7 @@ and tap until it closes.
 
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
-| WUI-01 | Cross the width threshold in both directions, one pixel at a time, with a search typed and a row highlighted. Make a wide device touch-primary. Change the setting. | Width alone chooses the layout, and touch alone adds the key row and makes key bindings view-only. The search, highlight and target survive. The saved wide layout is not overwritten. | WD, BH, C17 | Page |
+| WUI-01 | Cross the width threshold in both directions, one pixel at a time, with a search typed and a row highlighted. Make a wide device touch-primary. Turn a phone on its side. Change the setting. | Width chooses the layout, but a phone keeps the phone layout on its side. Touch alone adds the key row and makes key bindings view-only. The search, highlight and target survive. The saved wide layout is not overwritten. | WD, BH, C17 | Page |
 | WUI-02 | In the wide layout collapse, expand and drag the sidebar, open the large list, and hide all drawers. Run Open sessions drawer with the sidebar expanded and the keyboard in the session, with the keyboard in it, with it collapsed, with all drawers hidden, and with a saved choice of a closed sidebar. | The sidebar is expanded, closed, or collapsed to one circle for each session. A circle has its session's colour and holds the letter of its status, a click on it switches, and its hover title and accessible name give the session's label and its status in full. Open sessions drawer collapses an expanded sidebar that has the keyboard, and the session has the keyboard then. In every other state it shows the sidebar expanded, with the keyboard in it. It never closes the sidebar: only Hide all drawers hides it. The large list covers the session and closes back without a resize. A closed sidebar and hidden drawers each leave a way back, and the key row stays. The session is resized once, when a movement has settled. | WD, BH, LK16-18, LK24, F9, TL3, TL8 | Page |
 | WUI-03 | Narrow a wide window until the header has no room for its parts, then widen it, a pixel at a time. | The links slot and the buttons fold onto a second row together, and the panels' headings grow with it. At no width does the header fold and unfold repeatedly. | LK16, LK20-21 | Page |
 | WUI-04 | In the phone layout open each panel, with the on-screen keyboard up and down. Tap outside. Swipe along the strip. Open Sessions, Commands and Keys. | Everything is reached from the bottom of the screen. Each panel is a sheet, those three share tabs, and a tap outside closes the top one and does nothing else. Opening a sheet puts the keyboard away, and closing it does not bring the keyboard up. On a touch device choosing a session does not bring it up either, in both layouts. What is wrong with a session is on its row of the sessions list, and by default not on the strip. The swipe selects the next or previous session. | MB, BH, LK6, LK29 | Page |
