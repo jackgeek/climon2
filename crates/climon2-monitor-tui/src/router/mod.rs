@@ -4,13 +4,13 @@
 //! a key that reaches an application is its host bytes, re-encoded only for
 //! the application's cursor and keypad modes.
 //!
-//! Classification never depends on how the host splits its reads, and no
-//! timer is involved: a sequence waits for its next byte whatever read
-//! brings it. A lone Escape, which also begins every sequence, waits for
-//! the byte after it too (owner decision on #109): `[`, `O`, `]`, `P`, `_`
-//! or `^` begins a sequence, and anything else makes it a bare Escape
-//! followed by that key. So in the large sessions drawer and the key introduction
-//! Escape takes effect when the next key arrives. A lone Escape bound for an
+//! A sequence waits for its next byte whatever read brings it, with no
+//! timer. A lone Escape, which also begins every sequence, waits for the
+//! byte after it too: `[`, `O`, `]`, `P`, `_` or `^` begins a sequence, and
+//! anything else makes it a bare Escape followed by that key. Where nothing
+//! comes for a moment, the interface, which has the clock, asks for it as
+//! the Escape key ([`Router::lone`], owner decision on #2385), so Escape
+//! closes a drawer or a dialog by itself. A lone Escape bound for an
 //! application is instead released to it at once ([`Router::release`]):
 //! applications do their own Escape timing, and the rest of a sequence that
 //! follows goes after it. The host's reads end with an Escape only when no
@@ -313,6 +313,18 @@ impl Router {
         let releasable = self.lone_escape() && !self.routing.pending() && self.prefix != ESC;
         self.released |= releasable;
         releasable.then_some(Routed::Key(Key::Escape))
+    }
+
+    /// The lone Escape the reads so far end with, as the key it is once
+    /// nothing has come after it for a while: the bytes after it are read
+    /// afresh. One that may be more than a key waits on, as for
+    /// [`Router::release`], but for a pending prefix, whose key it is.
+    pub(crate) fn lone(&mut self) -> Option<Routed> {
+        if !self.lone_escape() || self.prefix == ESC {
+            return None;
+        }
+        self.scan = Scan::Ground;
+        self.token(Token::Key(Key::Escape))
     }
 
     /// Whether the reads so far end with an Escape not yet released that
@@ -801,6 +813,45 @@ mod tests {
         let mut escape = self::router("Ctrl+[");
         assert_eq!(escape.read(b"\x1b"), []);
         assert_eq!(escape.release(), None);
+    }
+
+    /// INP-02 (pure input-router supplement, #2385): a lone Escape asked for
+    /// is the Escape key, once, and what follows is read afresh; it is a
+    /// pending prefix's key and a captured one as any key is. One released
+    /// already, the prefix `Ctrl+[`, one of a kitty host, one that may begin
+    /// a right-click's paste and a sequence under way are not given.
+    #[test]
+    fn a_lone_escape_asked_for_is_the_escape_key() {
+        let mut router = router("Ctrl+]");
+        assert_eq!(router.lone(), None);
+        assert_eq!(router.read(b"\x1b"), []);
+        assert_eq!(router.lone(), Some(ESCAPE));
+        assert_eq!(router.lone(), None);
+        assert_eq!(router.read(b"[A"), [bytes(b"["), bytes(b"A")]);
+        assert_eq!(router.read(b"\x1d\x1b"), []);
+        assert_eq!(router.lone(), Some(unbound(0x1d, Key::Escape)));
+        assert!(!router.waiting());
+        router.capture(true);
+        assert_eq!(router.read(b"\x1b"), []);
+        assert!(matches!(
+            router.lone(),
+            Some(Routed::Captured(Key::Escape, _))
+        ));
+        router.capture(false);
+        assert_eq!(router.read(b"\x1b"), []);
+        assert_eq!(router.release(), Some(ESCAPE));
+        assert_eq!(router.lone(), None);
+        assert_eq!(router.read(b"[A\x1b["), [Routed::Rest(Key::Cursor(b'A'))]);
+        assert_eq!(router.lone(), None);
+        assert_eq!(router.read(b"A\x1b"), [Routed::Key(Key::Cursor(b'A'))]);
+        router.click_paste.clicked(true);
+        assert_eq!(router.lone(), None);
+        router.click_paste = Default::default();
+        router.enhance();
+        assert_eq!(router.lone(), None);
+        let mut escape = self::router("Ctrl+[");
+        assert_eq!(escape.read(b"\x1b"), []);
+        assert_eq!(escape.lone(), None);
     }
 
     /// INP-02 (pure input-router supplement), with Ctrl+[ as the prefix: a

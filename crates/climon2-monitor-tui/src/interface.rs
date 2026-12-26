@@ -504,12 +504,13 @@ impl Interface {
         }
     }
 
-    /// What the host says beside its input, if anything: its new size, or
-    /// Ctrl+Break, from a console that reports the key as an event.
+    /// What the host says beside its input: its new size, Ctrl+Break, from
+    /// a console that reports the key as an event, or that no input waits.
     fn signalled(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {
         match event {
             Event::Resize(size) => self.sized(size).map(|()| None),
             Event::Break => self.routed(Routed::Break, &mut Default::default()),
+            Event::Idle => self.lone_escape(),
             _ => Ok(None),
         }
     }

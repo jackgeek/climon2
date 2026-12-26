@@ -4,6 +4,10 @@
 use super::*;
 use screen::Spot;
 
+/// How long a lone Escape that no session gets at once waits for the rest
+/// of a sequence it may begin.
+const ESCAPE_WAIT: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// What gathered application bytes are: keys, which are kept while a resize
 /// restores the session again, or mouse reports, which are not (#1919).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,13 +57,33 @@ impl Interface {
         if ending.is_none() {
             self.release()?;
         }
-        self.read_resized();
-        self.context = self.context();
+        self.routed_all();
         Ok(ending)
     }
 
+    /// No input waits: a lone Escape that ended the last read is the Escape
+    /// key once the rest of a sequence has had [`ESCAPE_WAIT`] to come
+    /// (owner decision on #2385).
+    pub(super) fn lone_escape(&mut self) -> io::Result<Option<Ending>> {
+        if self.clock.now().saturating_duration_since(self.read) < ESCAPE_WAIT {
+            return Ok(None);
+        }
+        let Some(escape) = self.router.lone() else {
+            return Ok(None);
+        };
+        let ending = self.route(vec![escape])?;
+        self.routed_all();
+        Ok(ending)
+    }
+
+    /// Everything read so far is routed.
+    fn routed_all(&mut self) {
+        self.read_resized();
+        self.context = self.context();
+    }
+
     /// A lone Escape that ends a read goes at once to a session taking
-    /// input, while a modal waits for the next byte.
+    /// input; anywhere else it waits ([`Interface::lone_escape`]).
     fn release(&mut self) -> io::Result<()> {
         if self.accepting().is_none() {
             return Ok(());
@@ -456,10 +480,127 @@ fn inspected(mouse: Mouse, view: &vt::View<'_>) -> Option<isize> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Runtime, Stopping, started, started_with};
+    use super::super::tests::{Runtime, Still, Stopping, started, started_with};
+    use super::super::{Ending, Event, Interface};
     use super::{Drive, Gathered, Kind, Mouse, for_session, inspected};
     use crate::router::{Key, Routed};
     use climon2_monitor::command::{Command, ConsumerCommand};
+
+    /// Runs `test` on an interface on an empty home, and with `idle`, which
+    /// lets so many milliseconds pass and then finds no input waiting.
+    fn on_a_still_clock(
+        test: impl FnOnce(&mut Interface, &dyn Fn(&mut Interface, u64) -> Option<Ending>),
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let clock = std::sync::Arc::new(Still::at(climon2_platform::clock::epoch()));
+        stopping.0.clock = clock.clone();
+        test(&mut stopping.0, &|interface, ms| {
+            clock.moved(std::time::Duration::from_millis(ms));
+            interface.handle(Event::Idle).unwrap()
+        });
+    }
+
+    /// INP-02 (Monitor supplement, #2385): a lone Escape closes the large
+    /// sessions drawer, the palette, the links dialog and the key bindings
+    /// screen by itself, 20 ms after its read and no sooner, and only the
+    /// topmost of two. Two Escapes close two, whether or not the second
+    /// comes with the first.
+    #[test]
+    fn inp_02_a_lone_escape_closes_the_topmost_modal_after_20_ms() {
+        on_a_still_clock(|interface, idle| {
+            let modal = |interface: &Interface| interface.device.context().modal;
+            for open in [&b"\x07"[..], b"\x10", b"\x0c", b"\x02"] {
+                interface.input(open).unwrap();
+                let opened = modal(interface);
+                assert!(opened.is_some(), "{open:x?}");
+                interface.input(b"\x1b").unwrap();
+                idle(interface, 19);
+                assert_eq!(modal(interface), opened, "{open:x?}: 19 ms");
+                idle(interface, 1);
+                assert_eq!(modal(interface), None, "{open:x?}: 20 ms");
+            }
+            interface.input(b"\x02").unwrap();
+            let under = modal(interface);
+            interface.input(b"\x10").unwrap();
+            interface.input(b"\x1b").unwrap();
+            idle(interface, 20);
+            assert_eq!(modal(interface), under, "one level");
+            idle(interface, 1000);
+            assert_eq!(modal(interface), under, "once");
+            for reads in [&[&b"\x1b\x1b"[..]][..], &[b"\x1b", b"\x1b"]] {
+                interface.input(b"\x10").unwrap();
+                for read in reads {
+                    interface.input(read).unwrap();
+                }
+                assert_eq!(modal(interface), under, "the first, at the second");
+                idle(interface, 20);
+                assert_eq!(modal(interface), None, "the second, alone");
+                interface.input(b"\x02").unwrap();
+            }
+        });
+    }
+
+    /// INP-02 (Monitor supplement, #2385): the rest of a cursor key or of a
+    /// mouse report that comes within 20 ms of its Escape completes it: the
+    /// palette stays open with its search as typed, however long nothing
+    /// comes after. Later than that the Escape has closed the palette.
+    #[test]
+    fn inp_02_a_sequence_whose_rest_comes_in_time_closes_nothing() {
+        on_a_still_clock(|interface, idle| {
+            let open = |interface: &Interface| interface.device.palette.is_open();
+            interface.input(b"\x10links").unwrap();
+            for rest in [&b"[C"[..], b"OC", b"[<35;30;6M"] {
+                interface.input(b"\x1b").unwrap();
+                idle(interface, 19);
+                interface.input(rest).unwrap();
+                idle(interface, 1000);
+                assert!(open(interface), "{rest:x?}");
+            }
+            interface.input(b"\r").unwrap();
+            assert!(interface.device.links.is_open(), "the entry searched for");
+            interface.input(b"\x1b").unwrap();
+            idle(interface, 20);
+            interface.input(b"\x10links").unwrap();
+            interface.input(b"\x1b").unwrap();
+            idle(interface, 20);
+            assert!(!open(interface));
+            interface.input(b"[C").unwrap();
+            assert!(!open(interface), "keys of their own, for no one here");
+        });
+    }
+
+    /// INP-02 (Monitor supplement, #2385): a key read with an Escape, as
+    /// Alt and that key are, or before its 20 ms are up, still is Escape
+    /// and then that key; a resize or Ctrl+Break meanwhile neither acts for
+    /// the Escape nor loses it.
+    #[test]
+    fn inp_02_an_escape_waits_through_a_resize_and_a_key_ends_its_wait() {
+        on_a_still_clock(|interface, idle| {
+            let large = |interface: &Interface| interface.device.drawer.is_large();
+            for reads in [&[&b"\x1b\x10"[..]][..], &[b"\x1b", b"\x10"]] {
+                interface.input(b"\x07").unwrap();
+                for read in reads {
+                    interface.input(read).unwrap();
+                }
+                assert!(!large(interface));
+                assert!(interface.device.palette.is_open());
+                interface.input(b"\x1b").unwrap();
+                idle(interface, 20);
+            }
+            let size = climon2_core::protocol::TerminalSize { cols: 90, rows: 30 };
+            for event in [Event::Resize(size), Event::Break] {
+                interface.input(b"\x07\x1b").unwrap();
+                idle(interface, 19);
+                interface.handle(event).unwrap();
+                assert!(large(interface), "19 ms");
+                idle(interface, 1);
+                assert!(!large(interface), "20 ms");
+            }
+        });
+    }
 
     /// KEY-05 (pure supplement): with the small drawer focused, a session
     /// taking input gets only the keys the user sent on to it; without, any
