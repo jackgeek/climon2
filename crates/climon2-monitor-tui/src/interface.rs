@@ -510,8 +510,7 @@ impl Interface {
         match event {
             Event::Resize(size) => self.sized(size).map(|()| None),
             Event::Break => self.routed(Routed::Break, &mut Default::default()),
-            Event::Idle => self.lone_escape(),
-            _ => Ok(None),
+            _ => self.lone_escape(),
         }
     }
 
