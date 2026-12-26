@@ -409,20 +409,23 @@ while `c2` runs. Keep secrets out of them.
 
 ## Listing
 
-`c2 list` shows live sessions, newest first, in these columns: SESSION,
-CREATED, VERSION, STATE, CLIENTS, NAME, COMMAND and ARGS.
+`c2 list` shows live sessions, and those that did not answer it in time,
+newest first, in these columns: SESSION, CREATED, VERSION, STATE, CLIENTS,
+NAME, COMMAND and ARGS.
 
 - STATE is `starting`, `attached`, `detached` or `terminating`. It is
-  `unknown` for a session that does not report it. A kept session is never
+  `unknown` for a session that answers but does not report it, and
+  `unanswered` for one that did not answer. A kept session is never
   `starting`: it is `detached` whenever no client is attached.
 - CLIENTS counts attached clients, or shows `-` when unknown.
 - NAME is the session's [name](#naming-a-session), or `-` when it has none or
   does not report it.
 
 `c2 list` asks each session for its state and waits up to two seconds for the
-answer. On a very busy machine a running session can miss that limit. It is
-then left out of the list, but nothing happens to it: run `c2 list` again to
-see it.
+answer. A session that is stuck, or a running one on a very busy machine, can
+miss that limit. Its STATE is then `unanswered`, its CLIENTS and NAME are `-`,
+and nothing happens to it: run `c2 list` again to ask it again. The exit status
+is 0 all the same. A session that has ended is not listed.
 
 A monitor can watch a session without attaching to it (a **passive**
 connection). That does not count as attaching. It never adds to CLIENTS or
@@ -430,9 +433,11 @@ changes STATE until the monitor takes control or inherits it (see
 [what happens when clients leave](#sessions) above). From then on it counts as an
 attached client.
 
-`c2 list --json` prints an array of objects, one per session. Each has a
-`state` key holding `{"lifecycle": …, "attachments": …, "controlled": …}`, or
-`null` when the session does not report a valid state. Each also has `name`,
+`c2 list --json` prints an array of objects, one per session. Each has an
+`answered` key: `true`, or `false` for a session that did not answer in time.
+Each has a `state` key holding
+`{"lifecycle": …, "attachments": …, "controlled": …}`, or `null` when the
+session did not answer or does not report a valid state. Each also has `name`,
 `color` and `note` keys: the session's [annotations](#naming-a-session) as
 text, or `null` for each one that is not set or not known.
 
