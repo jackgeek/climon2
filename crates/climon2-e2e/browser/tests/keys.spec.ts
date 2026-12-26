@@ -4,6 +4,7 @@
 // each key does and what is typed; the last test has a real web monitor and
 // real sessions.
 import type { Page } from "@playwright/test";
+import { keepsWrites } from "../clipboard";
 import { shows } from "../drawn";
 import { BINDINGS, row, sessions, tell } from "../fed";
 import { COLUMNS, ROWS, given, input } from "../given";
@@ -23,6 +24,8 @@ const SENT = "\x1d";
 
 /** Shows the middle one of three sessions, with the keyboard in it, and keeps every key press. */
 async function opened(page: Page, web: WebMonitor, clocks: Clocks): Promise<void> {
+  // Copy session clipboard begins a write of the clipboard, which is kept in the page.
+  await keepsWrites(page);
   await given(page, web, "ready");
   // The session takes keys once it is drawn.
   await shows(page, clocks, "ready");
@@ -131,6 +134,15 @@ function does(page: Page, press: (id: string) => Promise<void>): Record<string, 
       await page.keyboard.press("Escape");
       await keyboard(page, "#terminal");
     },
+    "clipboard.copy": async () => {
+      const [last] = (await requests(page, "clipboard_pull")).slice(-1);
+      expect(last).toMatchObject({ session: "1" });
+    },
+    "links.open": async () => {
+      await expect(page.getByRole("dialog", { name: "Monitor links" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await keyboard(page, "#terminal");
+    },
     "sessions.next": () => chosen("2"),
     "sessions.previous": () => chosen("0"),
     "drawers.toggle": async () => {
@@ -230,7 +242,7 @@ test("WKEY-02: a text field keeps the keys that edit its text, and no command ru
   await page.keyboard.press("Control+y");
   expect(await kept(page)).toBe(true);
   expect(await input(page)).toEqual([]);
-  expect(await requests(page, "clipboard_pull")).toEqual([]);
+  expect(await requests(page, "clipboard_pull")).toMatchObject([{ session: "1" }]);
 });
 
 test("WKEY-01: a prefix waits for the key after it, and a key is a command's or the session's @all", async ({ page, web, clocks }) => {
