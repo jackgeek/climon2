@@ -20,6 +20,13 @@
   z-index: 2;
 }
 
+/* The button of the sessions and commands is over it too, but not over a
+   panel. */
+#view:has(> #picture:not([hidden])):not(:has(> [role="dialog"]:not([hidden]))) :is(#header-sessions, #strip-sessions) {
+  position: relative;
+  z-index: 3;
+}
+
 /* Where no control text can be seen, it says that the mode is on. */
 #picture-notice {
   z-index: 3;
