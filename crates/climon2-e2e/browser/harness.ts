@@ -1,11 +1,13 @@
 // What a page test gets besides Playwright's own `page`: a web monitor of its
 // own, and the clocks of both, which stand still until the test moves them.
 // Every test ends with the two blanket checks (blanket.ts), and one that
-// fails keeps what its web monitor printed and its connections (kept.ts).
+// fails keeps what its web monitor printed, its connections and which pages
+// were still drawn (kept.ts).
 import { type Page, test as base, expect } from "@playwright/test";
 import { Requests, Used, found } from "./blanket";
 import { Crashes } from "./crashes";
 import { keep } from "./kept";
+import { listens } from "./toast";
 import { WebMonitor } from "./web-monitor";
 
 export { expect } from "@playwright/test";
@@ -28,6 +30,7 @@ export class Clocks {
     private readonly web: WebMonitor,
   ) {
     this.pages = [page];
+    listens(page);
   }
 
   /**
@@ -37,6 +40,7 @@ export class Clocks {
   async joins(page: Page): Promise<void> {
     await page.clock.pauseAt(START + this.passed);
     this.pages.push(page);
+    listens(page);
   }
 
   /**
@@ -119,13 +123,13 @@ function scenarios(judge: (faults: string[]) => void) {
     settings: [[], { option: true }],
     reported: [[], { option: true }],
     introduces: [false, { option: true }],
-    web: async ({ addresses, settings, reported, introduces, used }, use, info) => {
+    web: async ({ browser, addresses, settings, reported, introduces, used }, use, info) => {
       const web = await WebMonitor.start(addresses, settings, reported, introduces);
       await use(web);
       try {
         // It still runs, unless the blanket checks stopped it.
         if (info.errors.length > 0) {
-          await keep(web, used, info);
+          await keep(web, browser, used, info);
         }
       } finally {
         await web.stop();

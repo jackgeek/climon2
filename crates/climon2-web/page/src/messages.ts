@@ -31,6 +31,8 @@ export type Row = {
   delete_label: string | null;
   /** Why its latest Delete ended no session, if it did not. */
   delete_error: string | null;
+  /** Why its annotations cannot be changed now, if they cannot. */
+  annotate: string | null;
 };
 
 /** What does not change while the page is connected, as far as the page uses it. */
@@ -67,7 +69,28 @@ export type Relay = {
   name: string;
   /** Whether its link is down, other than by its user's disconnect. */
   down: boolean;
+  /** The status of its link as one word: `linked`, or one of the closed set of a row's `state`. */
+  state: string;
+  /** The same in the monitor library's words, as the links dialog shows it. */
+  label: string;
+  /** The version of its program, once a link told it. */
+  version: string | null;
+  /** The address that reaches it. */
+  address: string;
+  /** The day it was last linked, or the library's word for never. */
+  last_linked: string;
+  /** The fingerprint of its key, to compare with its own screen. */
+  fingerprint: string;
+  /** The day it was paired with. */
+  paired: string;
+  /** Why its link is down and what to do next, while it is. */
+  reason: string | null;
+  /** The relay commands that apply to it now, in the order of the dialog's buttons. */
+  commands: RelayCommand[];
 };
+
+/** A relay command, as a row of relays names it. */
+export type RelayCommand = "pair" | "pair_again" | "edit" | "disconnect" | "reconnect" | "forget";
 
 /** Every relay that the monitor remembers, in the order of the links dialog, and whether changes to them are not followed. */
 export type Relays = { type: "relays"; rows: Relay[]; notice: boolean };
@@ -202,6 +225,21 @@ export type Part = { type: "part"; id: number; number: number; rows: TextRow[]; 
  * browser subscribes.
  */
 export type Keyed = Result & { error: null; key: string };
+
+/** The answer to a `relay_pair` that paired: the relay, and what it is called. */
+export type Linked = Result & {
+  error: null;
+  /** The relay's public key in hexadecimal. */
+  relay: string;
+  /** The name it is remembered by now. */
+  name: string;
+  /** The name the relay suggested for itself. */
+  suggested: string;
+  /** The fingerprint of its key, to compare with its own screen. */
+  fingerprint: string;
+  /** Whether it was remembered already, and so keeps its name. */
+  known: boolean;
+};
 
 /** The part `number` of the request `id` came, and every one before it. */
 export type PartAck = { type: "part_ack"; id: number; number: number };

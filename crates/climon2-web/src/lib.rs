@@ -48,6 +48,7 @@ mod json;
 mod key;
 mod library;
 mod limits;
+mod linking;
 mod list;
 mod listen;
 mod listing;

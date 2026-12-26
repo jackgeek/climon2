@@ -13,10 +13,8 @@ import { type Clocks, expect, test } from "../harness";
 import { another, pair, signedIn } from "../pairing";
 import { KEYBOARD, PHONE, device, onScreenKeyboard } from "../phone";
 import { resizeWindow } from "../room";
+import { toastGoes } from "../toast";
 import type { WebMonitor } from "../web-monitor";
-
-/** How long a toast shows, in ms. */
-const TOAST = 3_000;
 
 const LIVE = [
   PREFERENCES,
@@ -69,8 +67,7 @@ async function two(page: Page, browser: Browser, web: WebMonitor, clocks: Clocks
   await pair(other, web, clocks, used);
   // The first page announces the other browser, and no longer.
   await expect(page.locator("#toast")).toBeVisible();
-  await clocks.advance(TOAST);
-  await expect(page.locator("#toast")).toBeHidden();
+  await toastGoes(clocks, [page]);
   return other;
 }
 

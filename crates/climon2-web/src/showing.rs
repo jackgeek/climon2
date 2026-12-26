@@ -32,6 +32,7 @@ use std::{
 mod away;
 mod coming;
 mod copied;
+mod linked;
 mod pulled;
 mod room;
 mod stopping;
@@ -150,7 +151,8 @@ pub(crate) enum Request {
     Listed(Listed),
 }
 
-/// A request about a session that is listed.
+/// A request about what is listed: a session, or a relay that the home
+/// remembers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Listed {
     /// `annotations_set`: its user saves this. It is answered once its
@@ -162,6 +164,9 @@ pub(crate) enum Listed {
     /// session reference. What it came to is there later
     /// ([`Line::pulled`]), under its number.
     Pull { id: u64, session: String },
+    /// It is about the relays. A change has its answer at once, and a
+    /// pairing has it once it ended.
+    Relay(crate::linking::Asked),
 }
 
 /// What a web view asks of the library's thread.
@@ -289,6 +294,9 @@ struct Slot {
     /// What its `clipboard_pull` came to, until the loop has said it
     /// (`pulled`).
     pulled: Option<pulled::Came>,
+    /// What its `relay_pair` came to, until the loop has said it
+    /// (`linked`).
+    paired: Option<linked::Came>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
     discarded: Option<()>,
@@ -316,6 +324,7 @@ impl Slot {
             jumped: None,
             snapshot: None,
             pulled: None,
+            paired: None,
             discarded: None,
             show: None,
             restoration: Queue::default(),
@@ -376,6 +385,9 @@ struct Slots {
     /// The announcements that the library's thread has not taken yet
     /// (`toasts`).
     announced: Vec<toasts::Announced>,
+    /// What web views did to the relays that the loop has not recorded
+    /// yet (`linked`).
+    linked: Vec<crate::linking::Done>,
 }
 
 /// Where the loop and the library's thread leave each other what the web

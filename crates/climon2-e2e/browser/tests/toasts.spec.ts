@@ -18,10 +18,8 @@ import { signedIn } from "../pairing";
 import { Program } from "../program";
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
+import { SHOWN, listens, toastGoes, toastHeard } from "../toast";
 import type { WebMonitor } from "../web-monitor";
-
-/** How long a toast shows, in ms. */
-const SHOWN = 3000;
 const WIDE = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
 const LAYOUTS = [
@@ -86,6 +84,7 @@ test("WTOAST-01: one queue shows one toast at a time in both web views, a dismis
   const frames = new Frames(page);
   const program = await shown(page, web, clocks, used);
   const other = await context.newPage();
+  listens(other);
   await other.goto(web.address);
   await signedIn(other);
   const views = [page, other];
@@ -123,12 +122,10 @@ test("WTOAST-01: one queue shows one toast at a time in both web views, a dismis
   await both(OVERFLOW);
 
   // It stands for the last two. The three seconds pass on the clocks that the test moves.
+  await toastHeard(...views);
   await clocks.advance(SHOWN - 1);
   await both(OVERFLOW);
-  await clocks.advance(1);
-  for (const view of views) {
-    await expect(box(view)).toBeHidden();
-  }
+  await toastGoes(clocks, views, 1);
   for (const missed of programs.slice(3)) {
     expect(frames.states[missed.session]).toBe("needs_attention");
   }

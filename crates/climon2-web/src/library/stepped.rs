@@ -11,6 +11,7 @@ use super::{
         self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
         Monitor, Returning, SessionAt, Short, System, TakeControlScreen, toast::Toast,
     },
+    linking::{Came, Linkings},
     links::Watch,
     opening,
     pulling::{self, Fetched},
@@ -23,7 +24,8 @@ use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
     deleting::Delete,
-    showing::{How, Kind, Presence},
+    linking::{Asked, Done},
+    showing::{How, Kind, Presence, Viewing},
     snapshot::Snapshot,
 };
 use climon2_core::protocol::TerminalSize;
@@ -44,6 +46,8 @@ pub(super) struct Stepped {
     /// What the relays were at the step before, by which link toasts are
     /// raised.
     pub(super) watch: Watch,
+    /// What the web views asked of the relays (`linking`).
+    pub(super) linking: Linkings,
     /// The control periods that the web monitor before this one
     /// remembered, each with its session's reference, until that session
     /// is listed (`restarting`).
@@ -65,6 +69,7 @@ impl Stepped {
             now: clock::epoch(),
             toast: Numbered::default(),
             watch: Watch::default(),
+            linking: Linkings::default(),
             recalled: Vec::new(),
             pulling: None,
             copied: None,
@@ -77,16 +82,21 @@ impl Stepped {
     }
 
     /// Keeps what `events` say of a session's bytes, what they answer to a
-    /// save of annotations, and the clipboard copy that a web view asked
-    /// for (`pulling`). The other events are about what no web view has
+    /// save of annotations, the clipboard copy that a web view asked for
+    /// (`pulling`), and what they say of a pairing or of a change to a
+    /// relay (`linking`). The other events are about what no web view has
     /// yet: a toast, a bell.
     pub(super) fn hears(&mut self, events: Vec<Event>) {
-        for event in events {
-            match event {
-                Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
-                Event::Clipboard(copy) => self.copied = Some(copy),
-                other => self.heard.extend(of_bytes(other)),
-            }
+        events.into_iter().for_each(|event| self.hears_one(event));
+    }
+
+    /// Keeps what `event` says, each kind where it is read from.
+    fn hears_one(&mut self, event: Event) {
+        match event {
+            Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+            Event::Clipboard(copy) => self.copied = Some(copy),
+            Event::Link(news) => self.linking.heard(news),
+            other => self.heard.extend(of_bytes(other)),
         }
     }
 
@@ -303,6 +313,19 @@ impl Sessions for Stepped {
         self.saves.take()
     }
 
+    fn link(
+        &mut self,
+        asker: (Viewing, HolderId),
+        asked: Asked,
+        views: &Viewers<HolderId>,
+    ) -> Option<Answer> {
+        self.links_as(asker, asked, views)
+    }
+
+    fn linked(&mut self) -> (Vec<Came>, Vec<Done>) {
+        Stepped::linked(self)
+    }
+
     /// One step, and the frame after it. A save of a session that is
     /// listed no longer is over. A session that is listed by now is
     /// recalled as the web monitor before this one remembered it
@@ -310,6 +333,7 @@ impl Sessions for Stepped {
     fn step(&mut self, views: &Viewers<HolderId>) {
         let events = self.monitor.step(&System, views);
         self.hears(events);
+        self.paired();
         self.recalls();
         self.links(views);
         let monitor = &self.monitor;

@@ -12,6 +12,8 @@ const editor = (page: Page) => page.locator("#annotations-drawer");
 export const field = (page: Page, name: "Name" | "Note") => editor(page).getByRole("textbox", { name, exact: true });
 export const heading = (page: Page) => page.locator("#annotations-label");
 export const error = (page: Page) => page.locator("#annotations-says");
+/** The mark beside the caption of `name`, which is empty while there is nothing to say. */
+export const unsaved = (page: Page, name: "Name" | "Note") => page.locator(`#unsaved-${name.toLowerCase()}`);
 export const revert = (page: Page) => editor(page).getByRole("button", { name: "Revert" });
 
 /** The colour picker, its choices in order, and the name that its caption says. */

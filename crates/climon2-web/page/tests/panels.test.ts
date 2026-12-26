@@ -1,7 +1,7 @@
 // Which panels are open, how they share a sheet, and how a row of tabs is
 // walked by the keyboard.
 import { expect, test } from "bun:test";
-import { ALL, Panels, SHEETS, turned } from "../src/panels";
+import { ALL, cleared, Panels, SHEETS, turned } from "../src/panels";
 
 /** Panels of a page whose first sheet has three tabs. */
 function panels() {
@@ -15,8 +15,8 @@ test("the panels of the page are the tabs of two sheets, in their order", () => 
   ]);
 });
 
-test("WUI-08: the composer, the copy panel, the annotations sheet and each confirmation have a sheet of their own, beside those of tabs, and the pairing of another browser one over all", () => {
-  expect(ALL).toEqual([...SHEETS, ["compose"], ["copy"], ["annotations"], ["delete"], ["rebind"], ["pair"]]);
+test("WUI-08: the composer, the copy panel, the annotations sheet, the links dialog and each confirmation have a sheet of their own, beside those of tabs, and the pairing of another browser one over all", () => {
+  expect(ALL).toEqual([...SHEETS, ["compose"], ["copy"], ["annotations"], ["delete"], ["rebind"], ["links"], ["forget"], ["pair"]]);
 });
 
 test("a panel opens and closes, and gives back where the keyboard was", () => {
@@ -116,4 +116,21 @@ test("a sheet closes wherever it lies, and those over and under it stay as they 
   expect(mine.open).toEqual(["d"]);
   mine.drops("d");
   expect([mine.open, mine.close()]).toEqual([[], undefined]);
+});
+
+test("making room closes the annotations and every panel but the dialog of a pairing, whatever a panel waits for", () => {
+  const room = (open: string[]) => {
+    const log: string[] = [];
+    const layout = {
+      get panel() {
+        return open.at(-1);
+      },
+      close: () => void log.push(`close ${open.pop()}`),
+    };
+    const closed = cleared(layout, { leaves: () => void log.push("annotations") });
+    return { closed, log, open };
+  };
+  expect(room(["sessions", "links", "forget"])).toEqual({ closed: true, log: ["annotations", "close forget", "close links", "close sessions"], open: [] });
+  expect(room(["links", "pair"])).toEqual({ closed: false, log: ["annotations"], open: ["links", "pair"] });
+  expect(room([])).toEqual({ closed: false, log: ["annotations"], open: [] });
 });

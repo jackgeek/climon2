@@ -475,7 +475,7 @@ test("#2256: a finger that holds a key repeats it, and one that swipes the row o
   await page.evaluate(() => {
     globalThis.left = [];
     const row = document.getElementById("key-row") as HTMLElement;
-    for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+    for (const type of ["pointerup", "pointercancel", "pointerleave", "scrollend"]) {
       row.addEventListener(type, () => globalThis.left.push(type), { capture: true });
     }
   });
@@ -507,7 +507,6 @@ test("#2256: a finger that holds a key repeats it, and one that swipes the row o
   // Sideways, at once and after it repeated.
   const scrolled = () => page.locator("#key-row").evaluate((row) => row.scrollLeft);
   for (const [held, sent] of [[0, ""], [450, "\x1b[D\x1b[D"]] as const) {
-    await page.locator("#key-row").evaluate((row) => row.scrollTo(0, 0));
     const from = await inRow(key(page, "Left"));
     const before = await scrolled();
     await touch.down(from);
@@ -519,6 +518,10 @@ test("#2256: a finger that holds a key repeats it, and one that swipes the row o
     await touch.lifts();
     await expect.poll(scrolled).toBeGreaterThan(before + 50);
     expect(await input(page)).toEqual([]);
+    // The row goes on by itself after a swipe. Only once it is at rest does it stay where the next round has it.
+    await left("scrollend");
+    await page.locator("#key-row").evaluate((row) => row.scrollTo(0, 0));
+    await left("scrollend");
   }
   await expect(page.getByRole("textbox", { name: TERMINAL })).toBeFocused();
 });

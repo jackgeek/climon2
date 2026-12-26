@@ -19,6 +19,7 @@ impl Slot {
         self.answer = None;
         self.snapshot = None;
         self.pulled = None;
+        self.paired = None;
         self.discarded = None;
         self.drop_waiting();
     }

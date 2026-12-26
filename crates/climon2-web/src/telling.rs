@@ -86,6 +86,12 @@ impl Room {
 }
 
 impl Told {
+    /// The last `monitor` message.
+    #[cfg(test)]
+    pub(crate) fn monitor(&self) -> &str {
+        &self.monitor
+    }
+
     /// The next message for the web view, given the newest state `shown`,
     /// its newest `selection`, the newest `bindings`, its newest
     /// `availability`, the newest `preferences` and `browsers`

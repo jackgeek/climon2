@@ -2,6 +2,13 @@
 // that the packaged web monitor serves, and time passes only when a test
 // says so. `@all` runs a test in every browser (playwright.config.ts).
 import { START, expect, test } from "../harness";
+import { another, pair } from "../pairing";
+import { SHOWN, toastGoes, toastHeard } from "../toast";
+
+declare global {
+  /** Sends what a test held back. */
+  var letsGo: (() => void) | undefined;
+}
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -64,4 +71,37 @@ test("the web monitor's clock moves with the page's", async ({ page, web, clocks
   await clocks.advance(1);
   expect(await web.log()).toContain("still running");
   expect(await page.evaluate(() => Date.now())).toBe(START + DAY);
+});
+
+test("a toast's time is waited for from when the web monitor hears that the page shows it", async ({ page, browser, web, clocks, used }) => {
+  // The page's word of its toast is held back until the test lets it go.
+  await page.addInitScript(() => {
+    const { send } = WebSocket.prototype;
+    WebSocket.prototype.send = function (this: WebSocket, data) {
+      if (typeof data === "string" && data.includes('"toast_shown"')) {
+        globalThis.letsGo = () => send.call(this, data);
+      } else {
+        send.call(this, data);
+      }
+    };
+  });
+  await pair(page, web, clocks, used);
+  const other = await another(browser, clocks);
+  await pair(other, web, clocks, used);
+  await expect(page.locator("#toast")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => globalThis.letsGo !== undefined)).toBe(true);
+  // Its time has not begun, whatever the test sees. The web monitor waits
+  // three seconds for the page's word, of which the pairing took two.
+  await clocks.advance(500);
+  await expect(page.locator("#toast")).toBeVisible();
+  let heard = false;
+  const hears = toastHeard(page).then(() => (heard = true));
+  await page.evaluate(() => document.title);
+  expect(heard).toBe(false);
+  await page.evaluate(() => globalThis.letsGo?.());
+  await hears;
+  await clocks.advance(SHOWN - 1);
+  await expect(page.locator("#toast")).toBeVisible();
+  await toastGoes(clocks, [page], 1);
+  await other.context().close();
 });

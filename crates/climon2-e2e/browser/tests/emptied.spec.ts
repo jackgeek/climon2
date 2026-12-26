@@ -10,9 +10,10 @@
 // others feed a page what a web monitor would tell it, so that each part of
 // the page holds something at a moment the test knows. A sleeping page is
 // one whose clock jumps, and a page that is seen again is told so by the
-// test: no headless browser hides a page. There are no unsaved annotations
-// yet (#1407). A toast is no part of the list below: once the connection is
-// lost it goes when its three seconds are over, and has a test of its own.
+// test: no headless browser hides a page. Unsaved annotations have their
+// test in annotations-drafts.spec.ts. A toast is no part of the list below:
+// once the connection is lost it goes when its three seconds are over, and
+// has a test of its own.
 import type { BrowserContext, Page } from "@playwright/test";
 import { STEADY, connected, cut, lastHeard, made, waits, watched } from "../attempts";
 import type { Used } from "../blanket";

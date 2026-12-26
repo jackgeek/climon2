@@ -12,9 +12,7 @@ import { expect, test } from "../harness";
 import { another, pair, signedIn } from "../pairing";
 import { PHONE, type Point, Touch, device, inRow, middle as middleOf } from "../phone";
 import { resizeWindow } from "../room";
-
-/** How long a toast shows, in ms. */
-const TOAST = 3_000;
+import { toastGoes } from "../toast";
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
@@ -96,8 +94,7 @@ test("WUI-12: each way of editing changes the row at once in every open web view
   await pair(other, web, clocks, used);
   // The first page announces the other browser, and no longer.
   await expect(page.locator("#toast")).toBeVisible();
-  await clocks.advance(TOAST);
-  await expect(page.locator("#toast")).toBeHidden();
+  await toastGoes(clocks, [page]);
   const views = [page, other];
   for (const view of views) {
     await edits(view);

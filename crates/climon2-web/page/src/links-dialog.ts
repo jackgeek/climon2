@@ -1,0 +1,332 @@
+// Draws the links dialog and the confirmation of a Forget, and hears their
+// buttons, fields and keys (linking.ts decides what they do). The relays are
+// a table in the wide layout and cards in the phone layout, which is the
+// stylesheet's (links-dialog.css): the highlighted relay is the one that is
+// expanded, with its fingerprint, why its link is down, and its commands as
+// buttons.
+//
+// What a relay supplied, its name, address and version, and what the web
+// monitor says of it, is only ever set as the text of an element.
+//
+// The PIN is in its field and nowhere else. The field shows a mark for each
+// digit and has nothing that shows the digits. It is no part of a form that
+// a browser submits, so that no browser keeps it or offers it again, and it
+// is emptied when its form closes, when the pairing succeeds, when the
+// dialog closes and when the connection is lost.
+import { step } from "./browsing";
+import { aimed } from "./delete";
+import { named } from "./keys";
+import { Linking, type Send } from "./linking";
+import { painted } from "./list";
+import type { Bindings, Relay, RelayCommand, Result } from "./messages";
+import { Keymap } from "./routing";
+
+const element = (id: string) => document.getElementById(id) as HTMLElement;
+const field = (id: string) => element(id) as HTMLInputElement;
+
+/** What the dialog asks of the view. */
+export type Around = {
+  /** Asks the web monitor for a request: its number, or nothing while the connection is lost, which the user is told. */
+  asks: Send;
+  /** What the dialog shows, or whether its confirmation is open, may be another thing now. */
+  changed(): void;
+  /** Closes the confirmation, which is on top. */
+  close(): void;
+};
+
+/** What the web monitor told that the dialog shows. */
+export type Shown = { relays: Relay[]; unfollowed: boolean; lost: boolean; bindings: Bindings | undefined };
+
+/** The relay command of each command of the monitor library that is the dialog's. */
+const COMMANDS: Record<string, RelayCommand | undefined> = {
+  "links.pair": "pair",
+  "links.edit": "edit",
+  "links.disconnect": "disconnect",
+  "links.reconnect": "reconnect",
+  "links.forget": "forget",
+};
+
+/** The button of each relay command of the highlighted relay. */
+const BUTTONS: [RelayCommand, string][] = [
+  ["pair_again", "links-pair-again"],
+  ["edit", "links-edit"],
+  ["disconnect", "links-disconnect"],
+  ["reconnect", "links-reconnect"],
+  ["forget", "links-forget"],
+];
+
+/** The cells of a relay, each with what the phone layout calls it. */
+const CELLS: [keyof Relay & string, string][] = [
+  ["name", ""],
+  ["label", ""],
+  ["version", "Version"],
+  ["address", "Address"],
+  ["last_linked", "Last linked"],
+];
+
+/** What each form is called, what it says, what its button says, and which of its fields it has. */
+const FORMS = {
+  pair: { title: "Pair with a relay", does: "Pair", fields: ["address", "pin"] },
+  naming: { title: "Name the relay", does: "Keep name", fields: ["name"] },
+  edit: { title: "Edit the relay", does: "Save", fields: ["name", "address"] },
+};
+const FIELDS = ["name", "address", "pin"];
+
+/** One relay as the list draws it. */
+function drawn(relay: Relay, highlighted: boolean): HTMLElement {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "relay";
+  button.dataset.relay = relay.relay;
+  button.setAttribute("aria-expanded", `${highlighted}`);
+  for (const [name, label] of CELLS) {
+    const cell = document.createElement("span");
+    cell.className = name;
+    cell.dataset.label = label;
+    // Each text keeps its writing direction to itself.
+    const text = document.createElement("bdi");
+    text.textContent = relay[name] as string | null;
+    cell.append(text);
+    if (name === "label") {
+      painted(text, relay.state === "linked" ? "running" : relay.state);
+    }
+    button.append(cell);
+  }
+  item.append(button);
+  return item;
+}
+
+export class LinksDialog {
+  private readonly linking: Linking;
+  /** The relays and the highlight as the list was drawn. */
+  private listed = "";
+  /** The form whose fields were filled. */
+  private filled: unknown;
+  private keymap: Keymap | undefined;
+  private lost = false;
+
+  constructor(
+    private readonly around: Around,
+    private readonly mac: boolean,
+    signal: AbortSignal,
+  ) {
+    this.linking = new Linking(around.asks, []);
+    const { linking } = this;
+    const hears = (id: string, type: string, does: (event: Event) => void) =>
+      element(id).addEventListener(
+        type,
+        (event) => {
+          does(event);
+          around.changed();
+        },
+        { signal },
+      );
+    hears("links-rows", "click", ({ target }) => {
+      const relay = (target as Element).closest<HTMLElement>("[data-relay]")?.dataset.relay;
+      linking.highlights(relay ?? "");
+    });
+    hears("links-pair", "click", () => linking.runs("pair"));
+    for (const [command, id] of BUTTONS) {
+      hears(id, "click", () => linking.runs(command));
+    }
+    hears("links-cancel", "click", () => linking.cancels());
+    hears("links-submit", "click", () => this.submits());
+    hears("links-panel", "keydown", (event) => this.key(event as KeyboardEvent));
+    hears("forget-confirm", "click", () => linking.forgets());
+    element("forget-cancel").addEventListener("click", () => around.close(), { signal });
+    element("forget-panel").addEventListener(
+      "keydown",
+      (event) => {
+        const to = aimed(event, "forget");
+        if (to) {
+          event.preventDefault();
+          element(to).focus();
+        }
+      },
+      { signal },
+    );
+    if (!CSS.supports("-webkit-text-security", "disc")) {
+      // The digits are never shown: where the stylesheet cannot mask them, the browser does.
+      field("links-pin").type = "password";
+    }
+  }
+
+  /** The dialog opens, on the relay called `name` if one is. */
+  opens(name?: string): void {
+    this.linking.opens(name);
+  }
+
+  /** Whether a form is open over the list: a tap outside the dialog does nothing then. */
+  get typing(): boolean {
+    return this.linking.form !== undefined && !this.asks;
+  }
+
+  /** Whether the confirmation of a Forget is to be open. */
+  get asks(): boolean {
+    return this.linking.form?.kind === "forget";
+  }
+
+  /** The confirmation is closed unanswered. */
+  cancels(): void {
+    this.linking.cancels();
+  }
+
+  /** The web monitor answered a request. */
+  answered(result: Result): void {
+    this.linking.answered(result);
+  }
+
+  /** The user submits the open form. */
+  private submits(): void {
+    const { linking } = this;
+    const [name, address, pin] = FIELDS.map((one) => field(`links-${one}`).value);
+    if (linking.form?.kind === "pair") {
+      linking.submits(address, pin);
+    } else {
+      linking.saves(name, address);
+    }
+  }
+
+  /** A key was pressed in the dialog. */
+  private key(event: KeyboardEvent): void {
+    const { linking } = this;
+    const { key } = event;
+    if (this.typing) {
+      if (key === "Escape" || (key === "Enter" && event.target instanceof HTMLInputElement)) {
+        // The form's alone: Escape closes it, and not the dialog.
+        event.preventDefault();
+        event.stopPropagation();
+        (key === "Escape" ? () => linking.cancels() : () => this.submits())();
+      }
+      return;
+    }
+    const by = step(event, 1);
+    const command = COMMANDS[this.keymap?.command("links_dialog", named(event, this.mac)) ?? ""];
+    if (by !== undefined) {
+      event.preventDefault();
+      linking.steps(by);
+    } else if (command && !this.lost) {
+      event.preventDefault();
+      linking.keyed(command);
+    }
+  }
+
+  /**
+   * Shows the relays of `shown` and the open form, or nothing where the
+   * dialog is not `open`. Once the connection is lost it can be read, and
+   * nothing can be asked for.
+   */
+  draw(open: boolean, { relays, unfollowed, lost, bindings }: Shown): void {
+    const { linking } = this;
+    this.keymap = bindings && new Keymap(bindings);
+    linking.told(relays);
+    if (lost && !this.lost) {
+      linking.lost();
+    }
+    this.lost = lost;
+    if (!open) {
+      linking.cancels();
+    }
+    this.lists(relays);
+    element("links-unfollowed").hidden = !unfollowed;
+    element("links-empty").hidden = relays.length > 0;
+    element("links-heads").hidden = relays.length === 0;
+    element("links-said").textContent = linking.said ?? "";
+    this.forms(lost);
+    const forgetting = linking.form?.kind === "forget" ? linking.form : undefined;
+    element("forget-name").textContent = forgetting?.name ?? "";
+    this.disables("forget-confirm", lost, "forget-cancel");
+  }
+
+  /** Draws the relays, and the highlighted one with its details and commands. Nothing is made again while they are the same. */
+  private lists(relays: Relay[]): void {
+    const { highlighted } = this.linking;
+    const relay = relays.find((one) => one.relay === highlighted);
+    const now = JSON.stringify([relays, highlighted]);
+    if (now !== this.listed) {
+      this.listed = now;
+      const more = element("links-more");
+      const focused = (document.activeElement as HTMLElement | null)?.dataset.relay;
+      const items = relays.map((one) => drawn(one, one.relay === highlighted));
+      element("links-rows").replaceChildren(...items);
+      (items[relays.indexOf(relay as Relay)] ?? element("links-list")).append(more);
+      more.hidden = !relay;
+      element("links-print").textContent = relay ? `Fingerprint ${relay.fingerprint} · paired ${relay.paired}` : "";
+      element("links-reason").textContent = relay?.reason ?? "";
+      const again = [...element("links-rows").querySelectorAll<HTMLElement>("[data-relay]")];
+      again.find((button) => focused !== undefined && button.dataset.relay === focused)?.focus();
+    }
+    for (const [command, id] of BUTTONS) {
+      element(id).hidden = !relay?.commands.includes(command);
+      this.disables(id, this.lost, "links-pair");
+    }
+    this.disables("links-pair", this.lost, "close-links");
+  }
+
+  /** Draws the open form over the list, and gives it the keyboard as it opens. */
+  private forms(lost: boolean): void {
+    const { linking } = this;
+    const form = this.typing ? linking.form : undefined;
+    const kind = form?.kind as keyof typeof FORMS | undefined;
+    const has = kind ? FORMS[kind] : undefined;
+    const pin = field("links-pin");
+    element("links-list").hidden = form !== undefined;
+    element("links-form").hidden = form === undefined;
+    element("links-title").textContent = has?.title ?? "Monitor links";
+    for (const one of FIELDS) {
+      element(`links-${one}-row`).hidden = !has?.fields.includes(one);
+    }
+    const again = form?.kind === "pair" && form.relay !== null;
+    element("links-address-row").hidden ||= again;
+    element("links-form-says").textContent = says(form, linking.pairs);
+    element("links-error").textContent = linking.error ?? "";
+    element("links-submit").textContent = has?.does ?? "";
+    if (lost || form?.kind !== "pair") {
+      pin.value = "";
+    }
+    // No PIN is typed that cannot be sent.
+    pin.disabled = lost;
+    this.disables("links-submit", lost || linking.pairs, "links-cancel");
+    if (form !== this.filled) {
+      const was = this.filled !== undefined;
+      this.filled = form;
+      this.fills(form, was);
+    }
+  }
+
+  /** Fills the fields for `form`, which has just opened, and gives its first one the keyboard, or the list as a form closes. */
+  private fills(form: Linking["form"], was: boolean): void {
+    const of = form as { name?: string; suggested?: string; address?: string } | undefined;
+    field("links-name").value = of?.suggested ?? of?.name ?? "";
+    field("links-address").value = of?.address ?? "";
+    field("links-pin").value = "";
+    const first = FIELDS.map((one) => field(`links-${one}`)).find((one) => one.getClientRects().length > 0);
+    if (first) {
+      first.focus();
+      first.select();
+    } else if (was && !element("links-panel").hidden) {
+      (element("links-rows").querySelector<HTMLElement>("[aria-expanded=true]") ?? element("links-pair")).focus();
+    }
+  }
+
+  /** Has the button `id` disabled or not. One that is disabled does not keep the keyboard, which goes to `other`. */
+  private disables(id: string, disabled: boolean, other: string): void {
+    const button = element(id) as HTMLButtonElement;
+    if (disabled && document.activeElement === button) {
+      element(other).focus();
+    }
+    button.disabled = disabled;
+  }
+}
+
+/** What the open form says above its fields. */
+function says(form: Linking["form"], pairs: boolean): string {
+  if (form?.kind === "naming") {
+    return `Paired. Suggested name: ${form.suggested}. Its key fingerprint is ${form.fingerprint}: compare it with the relay's screen.`;
+  }
+  if (form?.kind === "pair" && pairs) {
+    return `Pairing with the relay at ${form.address}...`;
+  }
+  return form?.kind === "pair" && form.relay !== null ? `Pair again with the relay at ${form.address}.` : "";
+}

@@ -19,7 +19,8 @@
 // large-list.ts's, the palette palette-panel.ts's, the composer
 // compose-panel.ts's, the key bindings and their confirmation
 // keys-panel.ts's, the copy panel copy-panel.ts's, the confirmation of a
-// Delete delete-panel.ts's and the pairing's dialog pair-dialog.ts's. The
+// Delete delete-panel.ts's, the links dialog and the confirmation of a
+// Forget links-dialog.ts's, and the pairing's dialog pair-dialog.ts's. The
 // annotations drawer is a panel only in the phone layout: annotations-drawer.ts
 // makes it a dialog there.
 import { Held, asks, beyond, layers } from "./modal";
@@ -45,6 +46,8 @@ const DIALOGS: Record<Panel, string> = {
   annotations: "annotations-drawer",
   delete: "delete-panel",
   rebind: "rebind-panel",
+  links: "links-panel",
+  forget: "forget-panel",
   pair: "pair-panel",
 };
 
@@ -53,13 +56,16 @@ const DIALOGS: Record<Panel, string> = {
  * composer gives it to its field, and so has the on-screen keyboard of a
  * touch device while it is open (resolution #1139, item 29). The copy panel
  * gives it to its text, which cannot be typed into: on a touch device it is
- * `readonly` and brings up none.
+ * `readonly` and brings up none. The links dialog gives it to Pair, which is
+ * there whatever relays there are.
  */
 const FIRST: Partial<Record<Panel, string>> = {
   compose: "compose-text",
   copy: "copy-text",
   delete: "delete-cancel",
   rebind: "rebind-cancel",
+  links: "links-pair",
+  forget: "forget-cancel",
   pair: "pair-cancel",
 };
 
@@ -70,25 +76,6 @@ const FIELDS: Partial<Record<Panel, { field: string; rest: string }>> = {
   keys: { field: "keys-search", rest: "keys-rows" },
   annotations: { field: "annotations-name", rest: "close-annotations" },
 };
-
-/** The buttons of the page that open a panel. */
-const WAYS: Partial<Record<Panel, readonly string[]>> = {
-  sessions: ["open-list", "strip-sessions", "key-sessions"],
-  commands: ["commands"],
-  keys: ["keys"],
-  "this-browser": ["settings", "key-settings"],
-  compose: ["compose", "key-compose"],
-  copy: ["copy", "key-copy"],
-};
-
-/** Has `opens` hear of each button that opens a panel. */
-export function hearsWays(opens: (panel: Panel) => void, signal: AbortSignal): void {
-  for (const [panel, ways] of Object.entries(WAYS)) {
-    for (const way of ways) {
-      element(way).addEventListener("click", () => opens(panel as Panel), { signal });
-    }
-  }
-}
 
 /** What may have the keyboard, of which some cannot be reached with Tab. */
 const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
@@ -101,6 +88,8 @@ export type Around = {
   tab(panel: Panel): void;
   /** The user closes the top panel. */
   close(): void;
+  /** The user tapped outside the top panel, which closes it unless something typed would be lost. */
+  outside(): void;
 };
 
 /** The controls that Tab reaches while `dialog` is on top, in their order: its own, and those of the lost-connection bar that lies over it. */
@@ -129,7 +118,7 @@ export class Sheet {
       button.addEventListener("click", () => around.close(), { signal });
     }
     // A tap outside. What is under the scrim hears nothing of it.
-    element("scrim").addEventListener("click", () => around.close(), { signal });
+    element("scrim").addEventListener("click", () => around.outside(), { signal });
     // Before anything else of the page hears of the key.
     document.addEventListener(
       "keydown",
@@ -172,7 +161,10 @@ export class Sheet {
     }
     event.preventDefault();
     if (asked === "close") {
-      around.close();
+      // A key that is held closes once: the annotations sheet may warn, and discards a text when it is closed again.
+      if (!event.repeat) {
+        around.close();
+      }
     } else {
       const at = document.activeElement ?? document.body;
       (beyond<Element>(stops(this.top), at, asked === "previous") as HTMLElement | undefined)?.focus();

@@ -5,7 +5,7 @@
 // A colour is saved the moment it is chosen, so it has no draft. While one is
 // not answered no other is sent, and the latest that was chosen waits. A save
 // that fails puts the picker back on what is stored, and drops the one that
-// waits. So does a colour that another client stored. Revert chooses the
+// waits. So does a lost connection, and a colour that another client stored. Revert chooses the
 // colour from when the keyboard came to the picker.
 import type { Result } from "./messages";
 import type { Colour } from "./swatches";
@@ -89,8 +89,15 @@ export class Colouring {
     return false;
   }
 
-  /** The connection is lost, and with it the answer. */
-  drops(): void {
+  /** The connection is lost, and with it the answer. The choice was not saved, unless the session has that colour when it is told again. */
+  loses(): void {
+    if (this.asked) {
+      this.error = { code: "unavailable", text: null };
+    }
+    this.drops();
+  }
+
+  private drops(): void {
     this.asked = undefined;
     this.waiting = undefined;
   }
