@@ -577,8 +577,10 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     link.loss.arrives();
     if (told.lost) {
       // The picture is another connection's, whose session may be shown
-      // elsewhere by now.
-      parts.emulator.blank();
+      // elsewhere by now. A `show` of this connection took its place.
+      if (!link.showing.began) {
+        parts.emulator.blank();
+      }
       parts.pane.reads(undefined);
       told.lost = false;
     }

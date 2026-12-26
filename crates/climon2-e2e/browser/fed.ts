@@ -107,6 +107,7 @@ export async function feed(page: Page, messages: object[]): Promise<void> {
       signedIn(socket, () => {});
       globalThis.says = (message) => socket.onmessage?.({ data: JSON.stringify(message) });
       globalThis.ends = (code) => socket.onclose?.({ code });
+      globalThis.gives = (output) => socket.onmessage?.({ data: new TextEncoder().encode(output).buffer });
       messages.forEach(says);
     },
     [script, [SETUP, BINDINGS, ...messages]] as const,

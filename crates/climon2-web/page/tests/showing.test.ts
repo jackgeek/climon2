@@ -396,3 +396,14 @@ test("WTERM-09: a connection that begins with too little room takes no input unt
   showing.typed(KEYS, input);
   expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
 });
+
+test("#2366: a picture has begun from the first show on, whether the screen has come to it or not", () => {
+  const { showing, does } = view(true);
+  expect(showing.began).toBe(false);
+  showing.told({ type: "selection", session: "s1", view: "live", control: "controlling", message: null, older_omitted: false });
+  expect(showing.began).toBe(false);
+  showing.told({ type: "show", restoration: 1, session: "s1", columns: 80, rows: 24 });
+  expect(showing.began).toBe(true);
+  does();
+  expect(showing.began).toBe(true);
+});
