@@ -24,7 +24,6 @@ impl Stage {
 
     pub(crate) fn copy_payload(&self, payload: &Payload) -> io::Result<()> {
         fs::create_dir(self.version())?;
-        set_mode(&self.version(), EXECUTABLE)?;
         self.copy_companions(payload)?;
         fs::copy(&payload.launcher, self.launcher())?;
         fs::write(self.current(), format!("{}\n", payload.version()))?;
@@ -33,13 +32,11 @@ impl Stage {
 
     fn copy_companions(&self, payload: &Payload) -> io::Result<()> {
         for (name, source) in &payload.companions {
-            let staged = self.version().join(name);
-            fs::copy(source, &staged)?;
-            set_mode(&staged, mode(name))?;
+            copy_as(source, &self.version().join(name), mode(name))?;
             #[cfg(feature = "test-hooks")]
             crate::hooks::checkpoint(&format!("copy-{name}"))?;
         }
-        Ok(())
+        set_mode(&self.version(), EXECUTABLE)
     }
 
     pub(crate) fn version(&self) -> PathBuf {
@@ -59,6 +56,11 @@ impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+fn copy_as(source: &Path, staged: &Path, mode: u32) -> io::Result<()> {
+    fs::copy(source, staged)?;
+    set_mode(staged, mode)
 }
 
 /// Gives `path` the permissions `mode` whatever the user's umask and the

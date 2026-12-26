@@ -41,6 +41,12 @@ impl End {
             Self::Relay => "relay",
         }
     }
+
+    pub(crate) fn named(word: &str) -> Option<Self> {
+        [Self::Hub, Self::Relay]
+            .into_iter()
+            .find(|end| end.word() == word)
+    }
 }
 
 impl Plugin {

@@ -7,6 +7,7 @@ use crate::{
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
+    iter,
     process::ExitCode,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
@@ -53,12 +54,16 @@ pub fn serve<T: Transport>(
     let mut session = Session::<T>::new(plugin);
     loop {
         let next = take(&mut session, &inbox, clock)?;
-        output.write_all(&session.said())?;
-        output.flush()?;
+        write(&mut output, &session.said())?;
         if next == Next::Ends {
             return Ok(());
         }
     }
+}
+
+fn write(output: &mut impl Write, said: &[u8]) -> io::Result<()> {
+    output.write_all(said)?;
+    output.flush()
 }
 
 /// Hands the session the next thing that happens: a line, the time it waits
@@ -87,11 +92,8 @@ fn broken(_: Broken) -> io::Error {
 /// past the contract's limit, or one cut off, is the end too.
 fn listen(input: impl Read, lines: &Sender<Vec<u8>>) {
     let mut input = BufReader::new(input);
-    while let Some(line) = line(&mut input) {
-        if lines.send(line).is_err() {
-            return;
-        }
-    }
+    // A line nobody waits for any more is lost with the process.
+    let _ = iter::from_fn(|| line(&mut input)).try_for_each(|line| lines.send(line));
 }
 
 fn line(input: &mut impl BufRead) -> Option<Vec<u8>> {

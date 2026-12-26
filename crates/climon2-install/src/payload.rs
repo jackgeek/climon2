@@ -30,8 +30,8 @@ pub fn version_files() -> Vec<String> {
         .collect()
 }
 
-/// Where a Cargo build leaves a version-folder file it builds: Cargo uplifts binaries
-/// into its output directory, but leaves a dependency's cdylib in `deps/`.
+/// Where Cargo leaves a version-folder file that it builds: it uplifts
+/// binaries into its output directory, but leaves a dependency's cdylib in `deps/`.
 pub fn cargo_output(directory: &Path, name: &str) -> PathBuf {
     if name == client_library_name() {
         directory.join("deps").join(name)

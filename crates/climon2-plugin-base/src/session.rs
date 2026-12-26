@@ -152,10 +152,11 @@ impl<T: Transport> Session<T> {
                 Ok(())
             }
         };
-        let Err(trouble) = done else {
-            return Next::Goes;
-        };
-        self.host.refuse(id, &trouble);
+        done.map_or_else(|trouble| self.refuse(id, &trouble), |()| Next::Goes)
+    }
+
+    fn refuse(&mut self, id: RequestId, trouble: &Trouble) -> Next {
+        self.host.refuse(id, trouble);
         match trouble.code {
             Code::UnsupportedVersion => Next::Ends,
             _ => Next::Goes,
@@ -235,10 +236,9 @@ impl<T: Transport> Session<T> {
 
 impl Asked {
     fn by(params: &Map<String, Value>) -> Option<Self> {
-        match (text(params, "role")?, text(params, "end")) {
-            ("web", _) => Some(Self::Web),
-            ("link", Some("hub")) => Some(Self::Link(End::Hub)),
-            ("link", Some("relay")) => Some(Self::Link(End::Relay)),
+        match text(params, "role")? {
+            "web" => Some(Self::Web),
+            "link" => text(params, "end").and_then(End::named).map(Self::Link),
             _ => None,
         }
     }
@@ -246,10 +246,10 @@ impl Asked {
     /// What `start` asks to be served. A missing port is an error, never
     /// any port.
     fn serving(self, params: &Map<String, Value>) -> Option<Serving> {
-        let port = || is_port(params.get("port")?.as_u64()?);
+        let port = port(params);
         match self {
-            Self::Web => Some(Serving::Web { port: port()? }),
-            Self::Link(End::Relay) => Some(Serving::Relay { port: port()? }),
+            Self::Web => port.map(|port| Serving::Web { port }),
+            Self::Link(End::Relay) => port.map(|port| Serving::Relay { port }),
             Self::Link(End::Hub) => Some(Serving::Hub),
         }
     }
@@ -265,6 +265,10 @@ impl Resolve {
             label: field("label")?,
         })
     }
+}
+
+fn port(params: &Map<String, Value>) -> Option<u16> {
+    is_port(params.get("port")?.as_u64()?)
 }
 
 fn text<'a>(params: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
