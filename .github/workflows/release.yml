@@ -111,7 +111,7 @@ jobs:
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev shellcheck vim less
+        run: bash tools/apt-install.sh clang shellcheck vim less
       # macOS takes the pinned release binary: Homebrew has no Intel bottle
       # and builds GHC from source there (#1128).
       - name: Install pinned ShellCheck on macOS

@@ -1,18 +1,21 @@
 # part
 
-One part of the text of a [`paste`](paste.md). See the
+One part of the text of a [`paste`](paste.md), of the rows that a
+[`snapshot_take`](snapshot-take.md) asked for, or of the copy that a
+[`clipboard_pull`](clipboard-pull.md) asked for. See the
 [shared rules](README.md), the [glossary](../../../../GLOSSARY.md) and the
 [technical terms](../TERMS.md).
 
 **Status: implemented
 ([#1375](https://github.com/jackgeek/climon2/issues/1375),
-[#1376](https://github.com/jackgeek/climon2/issues/1376)) for a paste. The
-parts of a clipboard copy and of a snapshot, which the web monitor sends, come
-with their own tickets.**
+[#1376](https://github.com/jackgeek/climon2/issues/1376)) for a paste,
+([#1380](https://github.com/jackgeek/climon2/issues/1380)) for a snapshot, and
+([#1411](https://github.com/jackgeek/climon2/issues/1411)) for a clipboard
+copy.**
 
 ## The web view sends
 
-After the `paste` with the same `id`. It is one text message that holds a
+The parts of a paste, after the `paste` with the same `id`. It is one text message that holds a
 [JSON](../TERMS.md#json) object with exactly these fields:
 
 | Field | Type | Meaning |
@@ -29,7 +32,40 @@ A [`part_ack`](part-ack.md) for a part that is not the last, or for several of
 them at once. After the last part comes the `paste`'s [`result`](result.md)
 instead.
 
-## Rules
+## The web monitor sends
+
+The parts of a snapshot, after the `snapshot_take` with the same `id`. Each is
+one text message that holds a JSON object with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `part` |
+| `id` | whole number | The `id` of the `snapshot_take`. |
+| `number` | whole number from 0 | Which part it is: 0 for the first, and one more for each after it. |
+| `rows` | list of objects | The next rows, from the top. Never empty but in the only part of a snapshot without rows. |
+| `last` | true or false | Whether it is the snapshot's last part. |
+
+| Field of a row | Type | Meaning |
+|---|---|---|
+| `text` | text | The row's characters without colour. Blanks at its end are left out, unless its text goes on in the next row. |
+| `wrapped` | true or false | Whether the text goes on in the next row: the program wrote both as one line. False for the rows that were on the session's screen when the web monitor connected to it, which it is not told. |
+
+The parts of a clipboard copy, after the `clipboard_pull` with the same `id`.
+Each is one text message that holds a JSON object with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `part` |
+| `id` | whole number | The `id` of the `clipboard_pull`. |
+| `number` | whole number from 0 | Which part it is: 0 for the first, and one more for each after it. |
+| `text` | text | The next piece of the copy, exactly as the session copied it. Never empty. |
+| `last` | true or false | Whether it is the copy's last part. |
+
+## The web view answers
+
+A `part_ack` for a part that is not the last, or for several of them at once.
+
+## Rules of a paste
 
 - The web monitor makes the session's [bytes](../TERMS.md#byte) of the whole
   text. Each line end, `CR LF`, `LF` or `CR`, becomes one `CR`, as the Enter
@@ -47,6 +83,29 @@ instead.
   one; a ninth unacknowledged part; a part that takes the text over 1 MiB; an
   empty `text` in a part that is not the last; and a field that is missing,
   unknown, given twice or of another type.
+
+## Rules of a snapshot
+
+- Each part has as many whole rows as fit one message.
+- A row of more than 8,192 bytes, which has many marks on its characters, is
+  sent as several, each but the last of them with `wrapped` true. So the lines
+  that a page joins are right all the same.
+- At most 8 parts are unacknowledged. Other messages pass between the parts,
+  and the session's bytes pass while the web monitor waits for a `part_ack`.
+- Nothing of it is used before the [`result`](result.md) that follows the last
+  part.
+
+## Rules of a clipboard copy
+
+- Each part has as much text as fits one message, cut between
+  [Unicode scalar values](../TERMS.md#unicode-scalar-value). Nothing is left
+  out, added or changed: a control and a line end stay as they are.
+- At most 8 parts are unacknowledged. Other messages pass between the parts.
+- Nothing of it is used before the [`result`](result.md) that follows the
+  last part, and only when that has no error.
+- The parts stop when the copy is abandoned
+  ([`clipboard_pull`](clipboard-pull.md)): its `result` then has an error,
+  and the page discards the parts it has.
 
 ## Example
 

@@ -144,21 +144,11 @@ impl super::Screen {
         self.slide_time = duration;
     }
 
-    /// The drawer's text takes `fades`, out then in, to fade out and in
-    /// between small and large from now on: none with animations off
+    /// The sessions list's text takes `fades`, out then in, to fade out as
+    /// it closes and in as it opens from now on: none with animations off
     /// (#911). The pair passes whole, so no caller can swap its halves.
     pub(crate) fn text_fades(&mut self, fades: (Duration, Duration)) {
         self.text_fades = fades;
-    }
-
-    /// How long each step of a change of a covering drawer takes.
-    pub(super) fn times(&self) -> super::fade::Times {
-        let (out, into) = self.text_fades;
-        super::fade::Times {
-            out,
-            slide: self.slide_time,
-            into,
-        }
     }
 
     /// The last frame took `took`, longer than the frame interval: while a
@@ -166,7 +156,7 @@ impl super::Screen {
     /// is over (#911). The monitor's log says so once per change, for
     /// #860's Measure case (#946).
     pub(crate) fn overran(&mut self, took: Duration) {
-        let changing = self.covering.changing() || self.growing.changing();
+        let changing = self.covering.changing();
         if changing && !self.overran {
             let took_ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
             tracing::info!(
@@ -202,12 +192,8 @@ impl super::Screen {
 
     /// [`Screen::sessions`](super::Screen::sessions), the drawer sliding
     /// from `now` as it opens or closes.
-    pub(crate) fn sessions_at(
-        &mut self,
-        width: Option<climon2_core::config::tui::Width>,
-        now: Instant,
-    ) {
-        self.resessioned(width, Some(now));
+    pub(crate) fn sessions_at(&mut self, beside: Option<crate::drawer::Beside>, now: Instant) {
+        self.resessioned(beside, Some(now));
     }
 
     /// At start-up every drawer slides in from `now`, the session already
@@ -225,49 +211,58 @@ impl super::Screen {
         self.drawer_slide.settle(now) | status
     }
 
-    /// The form the status shows in when it shows, and its rows: the
-    /// status drawer with chrome on and room for it, otherwise the bar.
-    pub(super) fn form(&self) -> (super::Top, u16) {
-        if self.chrome.on && self.size.rows >= super::DRAWER_HOST_ROWS {
-            (super::Top::Drawer, super::DRAWER_ROWS)
-        } else {
-            (super::Top::Bar, super::BAR_ROWS)
-        }
-    }
-
-    /// The session's area as the drawers show, `slid`: right of the small
-    /// sessions drawer's shown columns and below the status's shown rows.
+    /// The area round the session as the drawers show, `slid`: right of
+    /// the small sessions drawer's shown columns and below the band's and
+    /// any frame top's shown rows.
     pub(super) fn slid_area(&self, (top, left): (u16, u16)) -> Rect {
         let TerminalSize { cols, rows } = self.size;
         let (x, y) = (left.min(cols), top.min(rows));
         Rect::new(x, y, cols - x, rows - y)
     }
 
-    /// Where the small sessions drawer is drawn whole, below `top`: at its
-    /// widest while it `sliding`, otherwise as wide as `drawer` shows while
-    /// the layout gives it columns; nowhere while it takes none or the host
-    /// is too small.
+    /// Where the session's canvas is drawn as the drawers show, `slid`:
+    /// [`Screen::slid_area`] less the annotations editor's rows, and the
+    /// session frame and its padding while they show.
+    pub(super) fn canvas_area(&self, slid: (u16, u16)) -> Rect {
+        let mut area = self.slid_area(slid);
+        area.height = area.height.saturating_sub(self.editor_rows());
+        super::inset(area, self.inset())
+    }
+
+    /// Where the sessions drawer is drawn whole: the large one centred, and
+    /// the small one below `top`, at its widest while it is `sliding`,
+    /// otherwise as wide as `drawer` shows while the layout gives it
+    /// columns; nowhere while it takes none or the host is too small.
     pub(super) fn drawer_place(
         &self,
         drawer: &crate::drawer::SessionsDrawer,
         sliding: bool,
         top: u16,
     ) -> Option<crate::drawer::Place> {
-        let placed = drawer.is_large() || self.left() > 0;
-        let open = placed.then(|| drawer.shown(self.size.cols));
+        if drawer.is_large() {
+            return self.drawer(drawer);
+        }
+        let open = (self.left() != 0).then(|| drawer.shown(self.size.cols));
         let width = if sliding {
             self.drawer_slide.full()
         } else {
             open.unwrap_or(0)
         };
+        self.small_place((width, drawer.shape(self.size)), top)
+    }
+
+    /// Where the drawer beside the session is drawn `width` columns wide
+    /// and of `shape`, below `top`; nowhere with no width or on a host too
+    /// small.
+    pub(super) fn small_place(
+        &self,
+        (width, shape): (u16, crate::drawer::Shape),
+        top: u16,
+    ) -> Option<crate::drawer::Place> {
+        let width = std::num::NonZeroU16::new(width)?;
+        self.desire()?;
         let area = self.slid_area((top, 0));
-        (width > 0 && self.desire().is_some()).then_some(crate::drawer::Place {
-            area: Rect {
-                width: width.min(area.width),
-                ..area
-            },
-            bordered: self.chrome.on,
-        })
+        Some(self.small_in(area, (width.get(), shape)))
     }
 
     /// Where the drawers show at `now`: the status drawer's or bar's rows
@@ -391,9 +386,9 @@ mod tests {
         hidden: true,
     };
 
-    /// A 60x10 host whose drawers slide over 150 ms, with `chrome`.
+    /// A 72x10 host whose drawers slide over 150 ms, with `chrome`.
     fn screen(chrome: Chrome) -> Screen {
-        let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+        let mut screen = Screen::new(TerminalSize { cols: 72, rows: 10 }, &keymap("t"), true);
         screen.chrome(chrome);
         screen.slide_time(SLIDE);
         screen
@@ -408,7 +403,7 @@ mod tests {
         row: u16,
     ) -> ((u16, u16), String, bool) {
         let now = ms(start, at);
-        let session = model(60, 7, b"top\r\nnext");
+        let session = model(72, 7, b"top\r\nnext");
         let frame = framed(screen, &session, drawer, now);
         let resized = screen.settle(now);
         let desire = screen.desire().unwrap();
@@ -421,30 +416,50 @@ mod tests {
         row.chars().take(3).collect()
     }
 
+    /// `row` with its blanks trimmed from both ends and its runs of the
+    /// session frame's top edge cut to one.
+    fn squeezed(row: &str) -> String {
+        let mut squeezed = String::new();
+        for cell in row.trim().chars() {
+            if !(cell == '▄' && squeezed.ends_with('▄')) {
+                squeezed.push(cell);
+            }
+        }
+        squeezed
+    }
+
     /// DRW-11 (pure supplement, #860): the small drawer slides in from the
-    /// left, its right part first, while the session's text slides right
-    /// with it, clipped at the host's edge; the session keeps all 60
-    /// columns until the drawer stops, and is then resized once, to 48.
+    /// left, its right part first, its rule beside the session frame's
+    /// top edge, while the framed session's text slides right with it,
+    /// clipped at the host's edge; the session keeps its 68 columns until
+    /// the drawer stops, and is then resized once, to 56.
     #[test]
     fn the_small_drawer_slides_in_and_the_session_is_resized_when_it_stops() {
         let start = epoch();
         let mut screen = screen(ON);
         let open = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
         screen.sessions_at(open.committed(), start);
-        let frames = [0, 50, 75, 149].map(|ms| at(&mut screen, &open, (start, ms), 3));
+        let frames = [0, 50, 75, 149].map(|ms| {
+            let (desire, rule, _) = at(&mut screen, &open, (start, ms), 1);
+            let (_, text, resized) = at(&mut screen, &open, (start, ms), 3);
+            (desire, squeezed(&rule), text.find('█'), resized)
+        });
         assert_eq!(
-            frames.map(|(desire, row, resized)| (desire, row, resized)),
+            frames,
             [
-                ((60, 7), "top".to_owned(), false),
-                ((60, 7), "ons╮top".to_owned(), false),
-                ((60, 7), "sions╮top".to_owned(), false),
-                ((60, 7), "─ sessions╮top".to_owned(), false),
+                ((68, 5), "▄".to_owned(), Some(0), false),
+                ((68, 5), "────▄".to_owned(), Some(4), false),
+                ((68, 5), "──────▄".to_owned(), Some(6), false),
+                ((68, 5), "───────────▄".to_owned(), Some(11), false),
             ]
         );
         let stopped = at(&mut screen, &open, (start, 150), 3);
-        assert_eq!(stopped, ((48, 7), "╭─ sessions╮top".to_owned(), true));
+        let framed = format!("{:12}█ top", "");
+        assert_eq!(stopped.0, (56, 5));
+        assert!(stopped.1.starts_with(&framed), "{}", stopped.1);
+        assert!(stopped.2);
         let after = at(&mut screen, &open, (start, 200), 3);
-        assert_eq!(after, ((48, 7), "╭─ sessions╮top".to_owned(), false));
+        assert_eq!((after.0, after.2), ((56, 5), false));
     }
 
     /// DRW-11 (pure supplement, #858, #911): the large drawer opened
@@ -459,12 +474,12 @@ mod tests {
             .with_large(Width::Cells(40), 64);
         screen.sessions_at(open.committed(), start);
         open.enlarge(&[], None);
-        let (_, row, _) = at(&mut screen, &open, (start, 50), 3);
-        assert!(row.starts_with('╭'), "{row}");
-        assert_eq!(row.chars().position(|cell| cell == '╮'), Some(39), "{row}");
+        let (_, row, _) = at(&mut screen, &open, (start, 50), 1);
+        let at = |corner| row.chars().position(|cell| cell == corner);
+        assert_eq!((at('╭'), at('╮')), (Some(16), Some(55)), "{row}");
     }
 
-    /// DRW-11 (pure supplement, #860): closing gives the session all 60
+    /// DRW-11 (pure supplement, #860): closing gives the session all 72
     /// columns at once, then slides the drawer out, its text clipped at
     /// the host's left edge, while the session's text slides left.
     #[test]
@@ -473,26 +488,78 @@ mod tests {
         let mut screen = screen(ON);
         let open = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
         screen.sessions(open.committed());
-        assert_eq!(screen.desire().map(|size| size.cols), Some(48));
+        assert_eq!(screen.desire().map(|size| size.cols), Some(56));
         let closed = crate::drawer::SessionsDrawer::new(false, Width::Cells(12));
         screen.sessions_at(closed.committed(), start);
-        let frames = [0, 75, 150].map(|ms| at(&mut screen, &closed, (start, ms), 3));
+        let frames = [0, 75, 150].map(|ms| {
+            let (desire, rule, resized) = at(&mut screen, &closed, (start, ms), 1);
+            (desire, squeezed(&rule), resized)
+        });
         assert_eq!(
             frames,
             [
-                ((60, 7), "╭─ sessions╮top".to_owned(), false),
-                ((60, 7), "sions╮top".to_owned(), false),
-                ((60, 7), "top".to_owned(), false),
+                ((68, 5), "────────────▄".to_owned(), false),
+                ((68, 5), "──────▄".to_owned(), false),
+                ((68, 5), "▄".to_owned(), false),
             ]
         );
     }
 
-    /// CHR-07 (pure supplement, #860): when the drawers come back from
-    /// hidden the status drawer slides down, its bottom border first, the
-    /// session's text sliding down with it; the session keeps all ten rows
-    /// until the drawer stops, and is then resized once, to seven.
+    /// DRW-01 and DRW-11 (pure supplement, #1478): collapsing the drawer
+    /// and restoring it jump, resizing the session once; the collapsed
+    /// drawer slides out as it is, its blocks clipped at the host's edge.
     #[test]
-    fn the_status_drawer_slides_down_on_restore_and_resizes_when_it_stops() {
+    fn drw_01_collapsing_jumps_and_the_collapsed_drawer_slides_out_whole() {
+        let start = epoch();
+        let mut screen = screen(ON);
+        let mut drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        screen.sessions(drawer.committed());
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), start);
+        let (desire, rule, resized) = at(&mut screen, &drawer, (start, 0), 1);
+        assert_eq!((desire, resized), ((63, 5), false));
+        assert!(rule.starts_with("─────▄"), "{rule}");
+        let (_, band, _) = at(&mut screen, &drawer, (start, 0), 0);
+        assert!(band.starts_with("  ≫   Paint"), "{band}");
+        let drawer = crate::drawer::SessionsDrawer::new(false, Width::Cells(12)).folded(true);
+        screen.sessions_at(drawer.committed(), start);
+        let (desire, rule, _) = at(&mut screen, &drawer, (start, 60), 1);
+        assert_eq!(desire, (68, 5));
+        assert!(rule.starts_with("───▄"), "{rule}");
+        let place = screen.drawer_place(&drawer, true, 1).unwrap();
+        assert_eq!(
+            (place.area.width, place.shape()),
+            (5, crate::drawer::Shape::Blocks)
+        );
+    }
+
+    /// CHR-08 (pure supplement, #1478): with chrome off the status bar is
+    /// reversed over the collapsed drawer too, one row deep.
+    #[test]
+    fn chr_08_the_status_bar_covers_the_collapsed_drawers_heading() {
+        let mut screen = screen(Chrome { on: false, ..ON });
+        let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12)).folded(true);
+        screen.sessions(drawer.committed());
+        let session = model(72, 9, b"top");
+        let frame = framed(&mut screen, &session, &drawer, epoch());
+        let reversed = |y| {
+            let is = |x| {
+                frame.buffer[(x, y)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            };
+            (0..5).filter(|&x| is(x)).count()
+        };
+        assert_eq!([0, 1].map(reversed), [5, 0]);
+    }
+
+    /// CHR-07 (pure supplement, #860): when the drawers come back from
+    /// hidden the band slides down with the session frame's top, its
+    /// padding row first, the session's text sliding down with it; the
+    /// session keeps the whole host until the band stops, and is then
+    /// resized once, to the frame's 68 by 5.
+    #[test]
+    fn the_band_slides_down_on_restore_and_resizes_when_it_stops() {
         let start = epoch();
         let mut screen = screen(HIDDEN);
         let closed = crate::drawer::SessionsDrawer::new(false, Width::Cells(12));
@@ -500,15 +567,18 @@ mod tests {
         let (desire, row, resized) = at(&mut screen, &closed, (start, 50), 0);
         assert_eq!(
             (desire, first(&row), resized),
-            ((60, 10), "╰──".to_owned(), false)
+            ((72, 10), "█  ".to_owned(), false)
         );
-        assert_eq!(at(&mut screen, &closed, (start, 50), 1).1, "top");
+        let below = at(&mut screen, &closed, (start, 50), 1).1;
+        assert!(below.starts_with("█ top"), "{below}");
         let (desire, row, resized) = at(&mut screen, &closed, (start, 150), 0);
         assert_eq!(
             (desire, first(&row), resized),
-            ((60, 7), "╭─ ".to_owned(), true)
+            ((68, 5), " Pa".to_owned(), true)
         );
-        assert_eq!(at(&mut screen, &closed, (start, 150), 3).1, "top");
+        assert_eq!(at(&mut screen, &closed, (start, 150), 1).1, "▄".repeat(72));
+        let below = at(&mut screen, &closed, (start, 150), 3).1;
+        assert!(below.starts_with("█ top"), "{below}");
     }
 
     /// CHR-07 (pure supplement, #860): hiding the drawers gives the session
@@ -523,15 +593,15 @@ mod tests {
         screen.chrome_at(HIDDEN, start);
         assert_eq!(
             screen.desire().map(|size| (size.cols, size.rows)),
-            Some((60, 10))
+            Some((72, 10))
         );
+        let (_, row, _) = at(&mut screen, &open, (start, 50), 0);
+        assert_eq!(squeezed(&row), "────────▄".to_owned());
         let (_, row, _) = at(&mut screen, &open, (start, 50), 1);
-        assert_eq!(first(&row), "╰──".to_owned());
-        let (_, row, _) = at(&mut screen, &open, (start, 50), 2);
-        assert_eq!(row, "essions╮top");
+        assert!(row.starts_with("        █ "), "{row}");
         assert_eq!(screen.on_status((5, 0)), None);
         let (desire, row, resized) = at(&mut screen, &open, (start, 150), 0);
-        assert_eq!((desire, row, resized), ((60, 10), "top".to_owned(), false));
+        assert_eq!((desire, row, resized), ((72, 10), "top".to_owned(), false));
     }
 
     /// CHR-07 (pure supplement, #860): at start-up the drawers slide in
@@ -546,24 +616,23 @@ mod tests {
         screen.sessions(open.committed());
         screen.arrive(start);
         let (desire, row, resized) = at(&mut screen, &open, (start, 50), 0);
-        assert_eq!(
-            (desire, first(&row), resized),
-            ((48, 7), "╰──".to_owned(), false)
-        );
+        assert_eq!((desire, resized), ((56, 5), false));
+        assert!(row.starts_with("────█"), "{row}");
         assert!(!at(&mut screen, &open, (start, 150), 3).2);
         let off = Chrome { on: false, ..ON };
         screen.chrome_at(off, start);
         assert_eq!(screen.slid(start), (1, 12));
-        screen.sessions_at(Some(Width::Cells(20)), start);
-        assert_eq!(screen.slid(start), (1, 20));
-        screen.resize(TerminalSize { cols: 60, rows: 5 });
+        let narrower = crate::drawer::SessionsDrawer::new(true, Width::Cells(8));
+        screen.sessions_at(narrower.committed(), start);
+        assert_eq!(screen.slid(start), (1, 8));
+        screen.resize(TerminalSize { cols: 72, rows: 5 });
         screen.chrome_at(HIDDEN, start);
-        screen.resize(TerminalSize { cols: 60, rows: 10 });
+        screen.resize(TerminalSize { cols: 72, rows: 10 });
         assert_eq!(screen.slid(start), (0, 0));
         screen.slide_time(Duration::ZERO);
         screen.chrome_at(ON, start);
-        assert_eq!(screen.slid(start), (3, 20));
-        assert_eq!(screen.desire().map(|size| size.cols), Some(40));
+        assert_eq!(screen.slid(start), (3, 8));
+        assert_eq!(screen.desire().map(|size| size.cols), Some(60));
     }
 
     /// CHR-07 (pure supplement, #860): only appearing and leaving slide;

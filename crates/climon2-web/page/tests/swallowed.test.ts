@@ -31,6 +31,8 @@ function started() {
   const said: unknown[] = [];
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
+    made: () => true,
+    awaits: () => false,
     pasted: (text) => said.push(["paste", text]),
     reads: (place) => said.push(place),
   });

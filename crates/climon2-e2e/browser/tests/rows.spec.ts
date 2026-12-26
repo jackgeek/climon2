@@ -214,17 +214,25 @@ const CASES: {
 );
 
 test("WUI-06: the search finds what the monitor library finds, and never reorders @all", async ({ page, web }) => {
-  const rows = CASES.rows.map(({ label, ...rest }, order) => row(`${order}`, { ...rest, title: label, order }));
+  const rows = CASES.rows.map(({ label, status, machine, name }, order) =>
+    row(`${order}`, { status, machine, name, title: label, order }),
+  );
   await fed(page, web, [PREFERENCES, sessions(rows)]);
   await page.getByRole("button", { name: "Sessions list" }).click();
   const search = page.getByRole("combobox", { name: "Search sessions" });
   await expect(search).toBeFocused();
+  // Playwright empties a field with the Delete key, which in an empty one asks to delete the highlighted session.
+  const searches = async (text: string) => {
+    if ((await search.inputValue()) !== text) {
+      await search.fill(text);
+    }
+  };
   const found = () =>
     page.locator("#list-rows li button").evaluateAll((rows) =>
       rows.map((row) => Number(row.getAttribute("data-session"))),
     );
   for (const { query, matches } of CASES.search) {
-    await search.fill(query);
+    await searches(query);
     expect(await found(), JSON.stringify(query)).toEqual(matches);
     const said = matches.length > 0 ? "" : "No session matches";
     await expect(page.locator("#search-said")).toHaveText(said);
@@ -234,18 +242,18 @@ test("WUI-06: the search finds what the monitor library finds, and never reorder
   const pasted = CASES.pasted.filter(({ limit }) => limit === 4096);
   expect(pasted.length).toBeGreaterThan(0);
   for (const { pasted: text, query } of [...pasted, { pasted: "\u001b\r\u0007vim\n", query: " vim " }]) {
-    await search.fill("");
+    await searches("");
     await pastes(page, text);
     await expect(search).toHaveValue(query);
   }
   await expect(page.locator("#list-rows li")).not.toHaveCount(0);
   // An Enter that an input method took is the input method's.
-  await search.fill("");
+  await searches("");
   await does(page, [{ compose: ["vi", "vim"] }, { key: "Enter", code: 229 }]);
   await expect(search).toHaveValue("vim");
   await expect(page.getByRole("dialog", { name: "Sessions" })).toBeVisible();
   // One that is too long changes nothing, and the page says so.
-  await search.fill("vim");
+  await searches("vim");
   await pastes(page, "x".repeat(4094));
   await expect(search).toHaveValue("vim");
   await expect(page.locator("#search-said")).toHaveText("Search is limited to 4096 bytes");
