@@ -204,7 +204,10 @@ fn input_that_waits_for_the_command_leaves_the_daemon_asleep_until_it_reads() {
 }
 
 /// While the next controller's input waits behind it, the daemon sleeps too,
-/// and no longer than until the five seconds are over.
+/// and no longer than until the five seconds are over. The status detector
+/// is due too, once the user window of `next ` is over: 500 to 1,500 ms
+/// after each of its samples, at random. The turn at 3,000 ms sets such a
+/// time and the one at 4,501 ms is past it, so the next is after 5,000 ms.
 #[test]
 fn a_daemon_that_waits_for_the_command_sleeps_until_the_five_seconds_are_over() {
     let (session, _timers) = idle::resting("reads-late");
@@ -214,10 +217,10 @@ fn a_daemon_that_waits_for_the_command_sleeps_until_the_five_seconds_are_over() 
     let mut next = controlling(&session);
     let from = asleep(&session, 60_000);
     next.typed(b"next ");
-    for waited in [1, 4_321] {
+    for waited in [1, 3_000, 4_501] {
         advance(&session, from + waited);
     }
-    for (left, now) in [(679, 4_999), (1, 5_000)] {
+    for (left, now) in [(499, 4_999), (1, 5_000)] {
         advance(&session, from + now);
         assert_eq!(last_rest(&session), left);
     }
