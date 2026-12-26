@@ -454,16 +454,21 @@ impl<L: Launch + Clone> Owner<L> {
 /// request. An error once the monitor stops, or no link thread is left to
 /// ask anything.
 fn next(asked: &Receiver<Request>, wait: Option<Duration>) -> Result<Option<Request>, RecvError> {
-    let request = match wait {
-        None => asked.recv().map(Some)?,
-        Some(wait) => match asked.recv_timeout(wait) {
-            Err(RecvTimeoutError::Timeout) => None,
-            request => Some(request.map_err(|_| RecvError)?),
-        },
-    };
-    match request {
-        Some(Request::Stop) => Err(RecvError),
-        request => Ok(request),
+    match received(asked, wait) {
+        Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => Err(RecvError),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Ok(request) => Ok(Some(request)),
+    }
+}
+
+/// The request that comes within `wait`, or whenever it comes with none.
+fn received(
+    asked: &Receiver<Request>,
+    wait: Option<Duration>,
+) -> Result<Request, RecvTimeoutError> {
+    match wait {
+        Some(wait) => asked.recv_timeout(wait),
+        None => Ok(asked.recv()?),
     }
 }
 
