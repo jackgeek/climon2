@@ -4,6 +4,10 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
+mod condition;
+
+pub use condition::Condition;
+
 /// What a plugin extends. Its word in commands and output is a compiled-in
 /// list's, in lowercase letters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

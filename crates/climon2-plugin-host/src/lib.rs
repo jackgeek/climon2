@@ -22,6 +22,7 @@
 //! it is used, and its addresses are kept only in the shapes of
 //! [`Address`].
 mod address;
+mod condition;
 mod declared;
 mod diagnostics;
 mod envelope;
