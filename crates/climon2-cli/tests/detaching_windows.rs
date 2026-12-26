@@ -123,8 +123,11 @@ fn detaching_before_the_screen_is_restored_leaves_at_once() {
     });
 
     let mut attached = attach(&package, &home, &id);
-    give_up::wait_for("the client to be attached", || {
-        (logged(&home, "client attached") == 1).then_some(())
+    // At rest on its standing clock: however long this test takes, the
+    // client does not give up on the restoration.
+    give_up::wait_for("the attached client to be at rest", || {
+        let rests = logged(&home, "rested at 0 ms on a clock standing still") > 0;
+        (rests && logged(&home, "client attached") == 1).then_some(())
     });
     attached.send(b"before\x1ddafter").unwrap();
     leaves(&home, &mut attached, &id);

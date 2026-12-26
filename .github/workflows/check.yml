@@ -939,7 +939,7 @@ jobs:
       - *crash-dumps
       # The suites install these beside the CLI. Each comes from a test build
       # of its own package, which on Windows turns on the hooks of the daemon,
-      # the monitor and the relay; a plain `cargo build` leaves them out.
+      # the client, the monitor and the relay; a plain `cargo build` leaves them out.
       - name: Build the programs with their test hooks
         run: |
           cargo test --locked -p climon2-daemon --test windows --no-run
