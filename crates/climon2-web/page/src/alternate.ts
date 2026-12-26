@@ -54,11 +54,16 @@ export class Alternate {
    */
   drawn(rows: number): number {
     if (this.asked && this.alone) {
-      const key = this.terminal.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[";
-      const [up, down] = [Math.max(-rows, 0), Math.max(rows, 0)];
-      this.terminal.input(`${key}A`.repeat(up) + `${key}B`.repeat(down));
+      this.arrows(rows);
     }
     return this.full && !this.alone ? this.turns(rows) : 0;
+  }
+
+  /** Types an arrow key for each of `rows` rows: down, or up if negative. */
+  private arrows(rows: number): void {
+    const key = this.terminal.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[";
+    const [up, down] = [Math.max(-rows, 0), Math.max(rows, 0)];
+    this.terminal.input(`${key}A`.repeat(up) + `${key}B`.repeat(down));
   }
 
   /** How many turns of the wheel `rows` more rows of the finger make. */

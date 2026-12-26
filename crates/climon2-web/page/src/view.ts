@@ -55,12 +55,19 @@ import { type Between, returned, watched } from "./viewing";
 import { hearsWays } from "./ways";
 import { Whereabouts } from "./whereabouts";
 import { fits, hears as hearsWindow } from "./window";
-import { LARGE, widely, zooms } from "./zoom";
+import { widely, zooms } from "./zoom";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** A device that is used by a finger first, and has no keyboard of its own (resolution #916). */
 const TOUCH = "(pointer: coarse) and (hover: none)";
+
+/**
+ * A screen with no side shorter than 600 pixels, which no phone has and a
+ * tablet has. It says what the device is, so it stays the same whatever width
+ * the user has the wide layout from.
+ */
+const LARGE = "(min-device-width: 600px) and (min-device-height: 600px)";
 
 export class View {
   private readonly heard = new AbortController();
