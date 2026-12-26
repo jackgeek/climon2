@@ -6,14 +6,16 @@
 //! `hello` (#2391), then `start` and the plugin's `state` notices (#2392),
 //! and at the hub end `resolve`, `release` and `ready` (#2395). It stops a
 //! plugin, kills one that breaks the contract and restarts one that
-//! crashed (#2393). It starts no process itself, creates nothing and
-//! prints nothing.
+//! crashed (#2393). The plugin's program is run as a process of the
+//! host's (#2396). It creates nothing and prints nothing.
 //!
 //! [`Places::load`] and then [`Snapshot::of`] are the way to a plugin that
 //! is to be started, and [`Places::list`] what `c2 plugin list` and the
 //! transport choosers show. [`Host`] talks to a started plugin through its
 //! [`Pipes`], on the time its caller passes in, and [`Plugin`] keeps one
-//! named plugin checked, started and restarted through a [`Launch`]. Whatever a plugin writes is
+//! named plugin checked, started and restarted through a [`Launch`]:
+//! [`Programs`] is the one that runs the plugin's file, and a test hands
+//! in one that starts nothing. Whatever a plugin writes is
 //! untrusted: it is cut into bounded lines by [`Lines`] and checked before
 //! it is used, and its addresses are kept only in the shapes of
 //! [`Address`].
@@ -28,6 +30,7 @@ mod metadata;
 mod options;
 mod pipes;
 mod places;
+mod program;
 mod report;
 mod restart;
 mod sentence;
@@ -46,6 +49,7 @@ pub use metadata::{Metadata, Role};
 pub use options::{Options, Snapshot};
 pub use pipes::{Pipes, Read};
 pub use places::{Files, Found, Listed, NeverRun, Origin, Places};
+pub use program::{MOST_UNSENT, Program, Programs};
 pub use report::{MOST_ADDRESSES, Report, Up};
 pub use restart::{Crash, FIRST_DELAY, LONGEST_DELAY, Launch, Plugin, STEADY_AFTER, Standing};
 pub use sentence::UNUSABLE_ADDRESS;
@@ -81,6 +85,9 @@ pub enum NotLoaded {
     /// It was started and broke the contract before it acknowledged
     /// `start`, so it was killed.
     BrokeContract(Violation),
+    /// This platform has no way to start a plugin yet (#2441), so it was
+    /// not started.
+    NoStart,
 }
 
 /// Why a started plugin was stopped at the first exchange (#905, item 11).
@@ -143,6 +150,7 @@ impl NotLoaded {
             Self::BadOptions(name) => return Code::BadOptions.sentence(name),
             Self::Files(refusal) => file_check::sentence(*refusal),
             Self::Lacks(role) => role.lacking(),
+            Self::NoStart => "it cannot be started on Windows yet",
             _ => "its metadata file cannot be read",
         };
         sentence.to_owned()

@@ -346,6 +346,22 @@ fn a_plugin_that_fails_the_check_before_a_start_gets_no_process() {
     assert!(kept.plugin.finished());
 }
 
+/// Where the platform has no way to start a plugin yet, the plugin is not
+/// loaded, with a sentence that says so.
+#[test]
+fn a_platform_with_no_start_leaves_the_plugin_not_loaded() {
+    let launcher = Launcher::default();
+    launcher.fail_as(std::io::ErrorKind::Unsupported);
+    let kept = Kept::launched(Kept::home(EVERYTHING), [], launcher);
+    assert_eq!(kept.standing(), not_loaded(NotLoaded::NoStart));
+    assert_eq!(
+        NotLoaded::NoStart.to_string(),
+        "it cannot be started on Windows yet"
+    );
+    assert_eq!(kept.starts(), 0);
+    assert!(kept.plugin.finished());
+}
+
 /// A start the operating system refuses at a restart ends the restarts.
 #[test]
 fn a_restart_the_operating_system_refuses_ends_the_restarts() {

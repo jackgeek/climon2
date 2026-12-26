@@ -489,10 +489,20 @@ version = "0.1.0-rc.1"
 dependencies = [
  "climon2-core",
  "climon2-platform",
+ "climon2-plugin-stand-in",
  "serde",
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "climon2-plugin-stand-in"
+version = "0.1.0-rc.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
