@@ -62,7 +62,7 @@ test("wpref_04: there is none once it was shown, with key hints off, or before t
 
 /** The hint on a page where it says `says`, until the test says otherwise. */
 function page() {
-  const page: { says: string | undefined; toast: Toast | null } = { says: "Press F1", toast: null };
+  const page: { says: string | undefined; toast: Toast | null; room: boolean } = { says: "Press F1", toast: null, room: true };
   /** What the page was asked to show, by its text, and how often the hint was said to have been shown. */
   const log: (string | null)[] = [];
   const first: FirstRun = new FirstRun({
@@ -70,8 +70,10 @@ function page() {
     shows(toast) {
       page.toast = toast;
       log.push(toast && toast.text);
-      // What the page shows has changed.
-      first.looks();
+      // What the page shows has changed, if it has room for a toast.
+      if (page.room) {
+        first.looks();
+      }
     },
     shown() {
       // From now on nobody is to be shown it.
@@ -127,6 +129,16 @@ test("wpref_04: until it is drawn it follows the keys, and goes when another bro
   first.looks();
   first.looks();
   expect(took()).toEqual(["Press F1", "Press F2", null]);
+});
+
+test("wpref_04: it comes after a toast of the web monitor's that never found room", () => {
+  const { page: around, first, took } = page();
+  around.room = false;
+  first.begins(0);
+  first.tells(theirs);
+  jest.advanceTimersByTime(0);
+  first.tells(null);
+  expect(took()).toEqual(["theirs", null, "Press F1"]);
 });
 
 test("wpref_04: a toast of the web monitor's goes first, and it has its whole time after that", () => {
