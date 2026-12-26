@@ -82,3 +82,9 @@ const PILLS: Record<string, Pill> = {
 export function pill(state: string): Pill {
   return PILLS[state];
 }
+
+/** The colour of the text of the status `state`, empty for one that the page does not know. */
+export function ink(state: string | null): string {
+  const known: Pill | undefined = PILLS[String(state)];
+  return known?.ink ?? "";
+}

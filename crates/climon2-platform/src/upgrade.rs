@@ -22,7 +22,7 @@ use std::{
 };
 
 /// How often `current` is read.
-const LOOK: Duration = Duration::from_millis(500);
+pub const LOOK: Duration = Duration::from_millis(500);
 
 /// What a program can say of an upgrade that is coming.
 #[derive(Clone, Debug, PartialEq, Eq)]

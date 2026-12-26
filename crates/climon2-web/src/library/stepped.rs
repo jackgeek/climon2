@@ -6,21 +6,32 @@
 //! ([`Consumer`]); for a holder that is no web view's, nothing is
 //! painted, focused or placed.
 use super::{
-    View,
+    View, history, keys,
     library::{
-        self, Action, Authority, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId,
-        Monitor, Placeholder, Returning, SessionAt, System, toast::Toast,
+        self, Action, Authority, Canvas, Choice, Consumer, Control, Drive, Event, HolderId, Look,
+        Monitor, Returning, SessionAt, Short, System, TakeControlScreen, toast::Toast,
     },
+    linking::{Came, Linkings},
+    links::Watch,
+    opening,
+    pulling::{self, Fetched},
     reference,
     saving::Saves,
+    toasts::Numbered,
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
 };
 use crate::{
     annotating::Save,
     asked::{Answer, Code, Refusal},
-    showing::{Kind, Presence},
+    deleting::Delete,
+    linking::{Asked, Done},
+    showing::{How, Kind, Presence, Viewing},
+    snapshot::Snapshot,
 };
 use climon2_core::protocol::TerminalSize;
+use climon2_monitor::command::Context;
+use climon2_platform::clock;
+use std::time::{Duration, Instant};
 
 /// The monitor, and what it said of its sessions that the web views have
 /// not heard yet.
@@ -29,6 +40,24 @@ pub(super) struct Stepped {
     heard: Vec<Heard>,
     /// The saves of annotations that wait for the monitor's answer.
     pub(super) saves: Saves<HolderId>,
+    /// The time on the web monitor's clock, by which toasts are timed.
+    pub(super) now: Instant,
+    pub(super) toast: Numbered,
+    /// What the relays were at the step before, by which link toasts are
+    /// raised.
+    pub(super) watch: Watch,
+    /// What the web views asked of the relays (`linking`).
+    pub(super) linking: Linkings,
+    /// The control periods that the web monitor before this one
+    /// remembered, each with its session's reference, until that session
+    /// is listed (`restarting`).
+    pub(super) recalled: Vec<(String, u64)>,
+    /// The session whose clipboard copy the monitor fetches for a web view
+    /// (`pulling`), until that has ended.
+    pub(super) pulling: Option<SessionAt>,
+    /// The copy that the monitor handed over, until the web views take it
+    /// in the same turn.
+    copied: Option<Box<[u8]>>,
 }
 
 impl Stepped {
@@ -37,30 +66,76 @@ impl Stepped {
             monitor,
             heard: Vec::new(),
             saves: Saves::default(),
+            now: clock::epoch(),
+            toast: Numbered::default(),
+            watch: Watch::default(),
+            linking: Linkings::default(),
+            recalled: Vec::new(),
+            pulling: None,
+            copied: None,
         }
     }
 
-    /// Keeps what `events` say of a session's bytes, and what they answer
-    /// to a save of annotations. The other events are about what no web
-    /// view has yet: a toast, a bell, a copy.
-    fn hears(&mut self, events: Vec<Event>) {
-        for event in events {
-            match event {
-                Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
-                other => self.heard.extend(of_bytes(other)),
-            }
+    /// The web monitor's clock reads `now`.
+    pub(super) fn reads(&mut self, now: Duration) {
+        self.now = clock::epoch() + now;
+    }
+
+    /// Keeps what `events` say of a session's bytes, what they answer to a
+    /// save of annotations, the clipboard copy that a web view asked for
+    /// (`pulling`), and what they say of a pairing or of a change to a
+    /// relay (`linking`). The other events are about what no web view has
+    /// yet: a toast, a bell.
+    pub(super) fn hears(&mut self, events: Vec<Event>) {
+        events.into_iter().for_each(|event| self.hears_one(event));
+    }
+
+    /// Keeps what `event` says, each kind where it is read from.
+    fn hears_one(&mut self, event: Event) {
+        match event {
+            Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+            Event::Clipboard(copy) => self.copied = Some(copy),
+            Event::Link(news) => self.linking.heard(news),
+            other => self.heard.extend(of_bytes(other)),
         }
     }
 
     /// The listed session with the session reference `session`.
-    fn listed(&self, session: &str) -> Option<SessionAt> {
+    pub(super) fn listed(&self, session: &str) -> Option<SessionAt> {
         let mut ids = self.monitor.rows().into_iter().map(|row| row.id);
         ids.find(|id| reference(id) == session)
     }
 
     /// Asks `action` of the monitor for `holder`.
-    fn acts(&mut self, holder: HolderId, action: Action, views: &Viewers<HolderId>) -> Vec<Event> {
-        self.monitor.act_for(holder, action, System.now(), views)
+    pub(super) fn acts(
+        &mut self,
+        holder: HolderId,
+        action: Action,
+        views: &Viewers<HolderId>,
+    ) -> Vec<Event> {
+        self.monitor.act_for(holder, action, self.now, views)
+    }
+}
+
+impl Stepped {
+    /// What the monitor's fetch of a copy came to, if it ended: its copy,
+    /// why it handed none over, or that its session is listed no longer,
+    /// of which the monitor says nothing more.
+    fn fetched(&mut self) -> Option<Fetched> {
+        if let Some(copy) = self.copied.take() {
+            return Some(Ok(copy));
+        }
+        if let Some((why, said)) = self.monitor.uncopied() {
+            let code = pulling::code(why);
+            return Some(Err(Refusal {
+                code,
+                text: Some(said),
+            }));
+        }
+        let rows = self.monitor.rows();
+        let listed = |id: &SessionAt| rows.iter().any(|row| row.id == *id);
+        let gone = self.pulling.as_ref().is_some_and(|id| !listed(id));
+        gone.then(|| Err(refusal(Code::Gone)))
     }
 }
 
@@ -113,12 +188,16 @@ fn pasted(events: Vec<Event>) -> (Answer, Vec<Event>) {
     (answer, others)
 }
 
-fn refusal(code: Code) -> Refusal {
+pub(super) fn refusal(code: Code) -> Refusal {
     Refusal { code, text: None }
 }
 
 impl Sessions for Stepped {
     type Holder = HolderId;
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), usize> {
+        self.monitor.reserve(bytes).map_err(|Short(bytes)| bytes)
+    }
 
     fn join(&mut self) -> HolderId {
         self.monitor.join(Returning::Retake)
@@ -145,8 +224,51 @@ impl Sessions for Stepped {
         Ok(())
     }
 
+    fn jump(&mut self, holder: HolderId, views: &Viewers<HolderId>) -> Result<String, Refusal> {
+        self.jumps(holder, views)
+    }
+
+    /// Nothing is known of a session before the monitor's first look for
+    /// sessions is over. One that is not listed then, or has ended, is no
+    /// session to go to. Any other is the web view's from now on, and is
+    /// taken from another web view and from no other client.
+    fn reopen(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> bool {
+        if self.monitor.starting().is_some() {
+            return false;
+        }
+        if let Some(id) = opening::going(self.monitor.rows(), session) {
+            let events = self.acts(holder, Action::Choose(Choice::Reopen(id)), views);
+            self.hears(events);
+        }
+        true
+    }
+
+    fn rejoin(&mut self, holder: HolderId) {
+        self.monitor.rejoin(holder, Returning::Retake);
+    }
+
+    /// Nothing is known of a session before the monitor's first look for
+    /// sessions is over. One that is not listed then is no session to come
+    /// back to. Any other is selected, one that has ended too, whose
+    /// history the page showed or can show.
+    fn come_back(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> bool {
+        if self.monitor.starting().is_some() {
+            return false;
+        }
+        if let Some(id) = self.listed(session) {
+            let events = self.acts(holder, Action::Choose(Choice::Return(id)), views);
+            self.hears(events);
+        }
+        true
+    }
+
     fn take(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
         let events = self.acts(holder, Action::Drive(Drive::TakeControl), views);
+        self.hears(events);
+    }
+
+    fn acknowledge(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, Action::Look(Look::Acknowledge), views);
         self.hears(events);
     }
 
@@ -183,15 +305,37 @@ impl Sessions for Stepped {
         self.hears(events);
     }
 
+    fn delete(&mut self, holder: HolderId, delete: Delete, views: &Viewers<HolderId>) -> Answer {
+        self.deletes(holder, &delete, views)
+    }
+
     fn saved(&mut self) -> Vec<(HolderId, Answer)> {
         self.saves.take()
     }
 
+    fn link(
+        &mut self,
+        asker: (Viewing, HolderId),
+        asked: Asked,
+        views: &Viewers<HolderId>,
+    ) -> Option<Answer> {
+        self.links_as(asker, asked, views)
+    }
+
+    fn linked(&mut self) -> (Vec<Came>, Vec<Done>) {
+        Stepped::linked(self)
+    }
+
     /// One step, and the frame after it. A save of a session that is
-    /// listed no longer is over.
+    /// listed no longer is over. A session that is listed by now is
+    /// recalled as the web monitor before this one remembered it
+    /// (`restarting`), before any web view comes to it.
     fn step(&mut self, views: &Viewers<HolderId>) {
         let events = self.monitor.step(&System, views);
         self.hears(events);
+        self.paired();
+        self.recalls();
+        self.links(views);
         let monitor = &self.monitor;
         let listed = || monitor.rows().into_iter().map(|row| row.id).collect();
         self.saves.lists(listed);
@@ -201,7 +345,7 @@ impl Sessions for Stepped {
     /// A frame as the web views present it now: no session takes input or
     /// is viewed before the library heard that its picture is drawn.
     fn seen(&mut self, views: &Viewers<HolderId>) {
-        self.monitor.frame(System.now(), views);
+        self.monitor.frame(self.now, views);
         let events = self.monitor.painted(views);
         self.hears(events);
     }
@@ -215,9 +359,64 @@ impl Sessions for Stepped {
         let Some(session) = self.monitor.session_for(holder, &rows) else {
             return Standing::default();
         };
-        let shape = Shape::of(session.control, &session.canvas);
         let authority = self.monitor.authority_for(holder);
-        shape.stands(reference(session.id), authority)
+        Shape::of(&session).stands(reference(session.id), authority)
+    }
+
+    fn availability(&self, holder: HolderId) -> String {
+        keys::availability(self.monitor.availability_for(holder, &Context::default()))
+    }
+
+    fn now(&self) -> Duration {
+        self.now.duration_since(clock::epoch())
+    }
+
+    fn toast(&mut self, holder: HolderId) -> Option<u64> {
+        self.shows(holder)
+    }
+
+    fn toast_said(&self, holder: HolderId) -> Option<Toast> {
+        self.monitor
+            .toast_for(holder)
+            .map(|(_, toast)| toast.clone())
+    }
+
+    fn toast_message(&self, holder: HolderId) -> String {
+        self.says_toast(holder)
+    }
+
+    fn toasted(&mut self, holder: HolderId, how: How, views: &Viewers<HolderId>) {
+        self.does(holder, how, views);
+    }
+
+    fn notice(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
+        self.notes(holder, text, views);
+    }
+
+    fn announce(&mut self, holders: &[HolderId], text: String, views: &Viewers<HolderId>) {
+        self.announces(holders, text, views);
+    }
+
+    /// The library's copy command, which is for the session that the web
+    /// view of `holder` answers with ([`Consumer::highlighted`]).
+    fn pull(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) -> Answer {
+        let id = self.listed(session).ok_or(refusal(Code::Gone))?;
+        self.pulling = Some(id);
+        let events = self.acts(holder, Action::Choose(Choice::Copy), views);
+        self.hears(events);
+        Ok(())
+    }
+
+    fn pulled(&mut self) -> Option<Fetched> {
+        let fetched = self.fetched();
+        if fetched.is_some() {
+            self.pulling = None;
+        }
+        fetched
+    }
+
+    fn snapshot(&self, holder: HolderId, limit: usize) -> Result<Snapshot, Refusal> {
+        self.copy_of(holder, limit)
     }
 
     fn restoration(&mut self, holder: HolderId, budget: usize) -> Result<Restored, Unrestored> {
@@ -235,11 +434,12 @@ pub(super) enum Shape {
     Screen(Option<Control>),
     /// Somebody else controls it, or another web view shows it: no
     /// content of it, and whether it was taken from this one.
-    Placeholder(Placeholder),
-    /// What was kept of a session that is not connected, and what its
-    /// recovery says.
-    Kept(Option<String>),
-    /// No terminal content, and what its row says.
+    Placeholder(TakeControlScreen),
+    /// What was kept of a session that is not connected or that ended,
+    /// under this banner.
+    History(String),
+    /// No terminal content, what its row says, and what is done to reach
+    /// it again.
     Nothing(String),
 }
 
@@ -256,16 +456,11 @@ const CONTROLS: [(Control, &str); 5] = [
 /// terminal interface's placeholder (owner's decision on #1455, item 6):
 /// that it is viewed elsewhere once another client or web view took it
 /// from this one, and otherwise only that it is not controlled here.
-fn placeholder(says: Placeholder) -> &'static str {
+fn placeholder(says: TakeControlScreen) -> &'static str {
     match says {
-        Placeholder::TakenOver => "This session is being viewed elsewhere.",
-        Placeholder::NotControlled => "This session is not controlled here.",
+        TakeControlScreen::TakenOver => "This session is being viewed elsewhere.",
+        TakeControlScreen::NotControlled => "This session is not controlled here.",
     }
-}
-
-/// What a session's recovery says in its place.
-fn recovering(recovery: &library::Recovery) -> String {
-    library::diagnostic(recovery).to_owned()
 }
 
 /// The control that the library labels `label`.
@@ -280,44 +475,28 @@ fn word(control: Control) -> Option<&'static str> {
     found.map(|(_, word)| *word)
 }
 
-/// What a web view draws of a session's own screen under `control`: it
-/// is live while its command runs, and history once it ended.
-fn drawn(control: Option<Control>) -> &'static str {
-    match control {
-        Some(Control::Ended) => "history",
-        _ => "live",
-    }
-}
-
 impl Shape {
-    /// The shape of a session that the library labels `control` and whose
-    /// canvas is `canvas`.
-    pub(super) fn of(control: &str, canvas: &Canvas<'_>) -> Self {
-        match canvas {
-            Canvas::Placeholder(says) => Self::Placeholder(*says),
-            Canvas::NoContent(status, _) => Self::Nothing((*status).to_owned()),
-            screen => Self::screened(control, screen),
+    /// The shape of `session`: its history, or its own screen, live or not
+    /// there yet, where nothing is said in its place.
+    pub(super) fn of(session: &library::Session<'_>) -> Self {
+        if let Some(banner) = history::banner(session) {
+            return Self::History(banner);
         }
-    }
-
-    /// The shape of a session whose canvas `canvas` is a screen: what was
-    /// kept of one that is not connected, or its own, live or not there
-    /// yet, under the control the library labels `control`.
-    fn screened(control: &str, canvas: &Canvas<'_>) -> Self {
-        match canvas {
-            Canvas::Retained(_, recovery) => Self::Kept(recovery.map(recovering)),
-            _ => Self::Screen(labelled(control)),
+        match session.canvas {
+            Canvas::TakeControlScreen(says) => Self::Placeholder(says),
+            Canvas::NoContent(status, recovery) => {
+                Self::Nothing(history::stands(session.state, status, recovery))
+            }
+            _ => Self::Screen(labelled(session.control)),
         }
     }
 
     /// What the protocol's `selection` says of it: what is drawn in the
-    /// session's place, its control state, and what to say there. What
-    /// was kept of a session that is not connected is history. Showing
-    /// history comes with a later ticket: so far it is only said.
+    /// session's place, its control state, and what to say there.
     fn says(&self) -> (&'static str, Option<&'static str>, Option<String>) {
         match self {
-            Self::Screen(control) => (drawn(*control), control.and_then(word), None),
-            Self::Kept(says) => ("history", Some("history"), says.clone()),
+            Self::Screen(control) => ("live", control.and_then(word), None),
+            Self::History(banner) => ("history", Some("history"), Some(banner.clone())),
             Self::Placeholder(says) => {
                 let says = placeholder(*says).to_owned();
                 ("placeholder", Some("not_controlling"), Some(says))
@@ -348,20 +527,23 @@ impl Shape {
 fn presence(presence: Presence) -> library::Presence {
     match presence {
         Presence::Covered => library::Presence::Covered,
+        Presence::Undrawn => library::Presence::Undrawn,
         Presence::Glanced => library::Presence::Glanced,
         Presence::Viewed => library::Presence::Viewed,
     }
 }
 
-/// One web view answers for its own holder. It shows no toast yet, so
-/// none has room and none covers its session.
+/// One web view answers for its own holder. Where a toast goes is the web
+/// view's to say: a toast that it shows is in the way of its session.
 impl Consumer for Viewer<HolderId> {
     fn presence(&self) -> library::Presence {
         presence(Viewer::presence(self))
     }
 
-    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
-        None
+    /// The library asks this for its copy command alone: the session that
+    /// the web view's `clipboard_pull` names (`pulling`).
+    fn highlighted(&self, rows: &[View]) -> Option<Option<SessionAt>> {
+        pulling::highlighted(self.pulling.as_deref(), rows)
     }
 
     fn focused(&self) -> bool {
@@ -373,11 +555,11 @@ impl Consumer for Viewer<HolderId> {
     }
 
     fn fits(&self, _: &Toast) -> bool {
-        false
+        self.has_room()
     }
 
     fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-        false
+        self.toast.shown
     }
 }
 
@@ -417,7 +599,7 @@ impl Consumer for Viewers<HolderId> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     // The monitor library as the web views' sessions are asked of it,
     // against a monitor on a home of the test's own. That home lists one
     // session whose daemon cannot be reached, so what needs a session that
@@ -426,22 +608,27 @@ mod tests {
     // protocol's pages for `selection` and `session_select`.
     use super::super::tests::{LOCAL, monitor, uncertain};
     use super::*;
-    use crate::showing::{Ask, Exchange, Line, Request, tests::VIEWED};
+    use crate::showing::{Ask, Exchange, Line, Listed, Request, tests::VIEWED};
     use climon2_test_term::give_up;
     use serde_json::{Value, json};
 
     /// A monitor that lists its one session, its web views, and where they
     /// ask.
-    struct Stood {
-        _folder: tempfile::TempDir,
-        stepped: Stepped,
-        views: Viewers<HolderId>,
-        exchange: Exchange,
+    pub(in crate::library) struct Stood {
+        _folder: climon2_test_home::TempHome,
+        pub(in crate::library) stepped: Stepped,
+        pub(in crate::library) views: Viewers<HolderId>,
+        pub(in crate::library) exchange: Exchange,
     }
 
     impl Stood {
-        fn new() -> Self {
-            let (folder, monitor) = monitor(uncertain);
+        pub(in crate::library) fn new() -> Self {
+            Self::on(uncertain)
+        }
+
+        /// One on a home that `prepare` filled, which lists a session.
+        pub(in crate::library) fn on(prepare: impl FnOnce(&std::path::Path)) -> Self {
+            let (folder, monitor) = monitor(prepare);
             let mut stood = Self {
                 _folder: folder,
                 stepped: Stepped::new(monitor),
@@ -456,8 +643,20 @@ mod tests {
             stood
         }
 
-        fn turn(&mut self) {
+        pub(in crate::library) fn turn(&mut self) {
             self.views.turn(&mut self.stepped, &self.exchange);
+        }
+
+        /// The home of its monitor.
+        pub(in crate::library) fn home(&self) -> &std::path::Path {
+            self._folder.path()
+        }
+
+        /// What the web view of `holder` answers about `toast`: whether it
+        /// has room for it, and whether it is in the way of its session.
+        pub(in crate::library) fn covers(&self, holder: HolderId, toast: &Toast) -> (bool, bool) {
+            let view = self.views.view(holder).unwrap();
+            (view.fits(toast), view.obscures(toast, Some((80, 24))))
         }
 
         /// What `line` is answered when it chooses `session`.
@@ -506,10 +705,47 @@ mod tests {
         );
     }
 
+    /// WKEY-06: a web view that chose a session is told what can run for it,
+    /// and one beside it that chose none is told as before.
+    #[test]
+    fn wkey_06_a_web_view_is_told_what_can_run_for_the_session_it_chose() {
+        let mut stood = Stood::new();
+        let [first, other] = [(); 2].map(|()| stood.exchange.line(VIEWED));
+        stood.turn();
+        let none = keys::unselected();
+        assert_eq!(first.availability(), none);
+        assert_eq!(stood.chooses(&first, LOCAL), Ok(()));
+        let told: Value = serde_json::from_str(&first.availability()).unwrap();
+        let why = |id: &str| {
+            let mut commands = told["commands"].as_array().unwrap().iter();
+            let command = commands.find(|command| command["id"] == id);
+            command.map(|command| command["reason"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(why("session.delete"), None, "{told}");
+        let elsewhere = "Only on the take control screen".to_owned();
+        assert_eq!(why("session.take_control"), Some(elsewhere));
+        assert_eq!(other.availability(), none);
+    }
+
+    /// WLIM-02: what the web views may hold is reserved in the monitor's own
+    /// account, which refuses to the byte what it has no room for.
+    #[test]
+    fn wlim_02_the_monitors_memory_is_what_web_views_reserve() {
+        let Stood { mut stepped, .. } = Stood::new();
+        let all = usize::try_from(i64::MAX).unwrap();
+        let most = all - stepped.reserve(all).unwrap_err();
+        assert_eq!(stepped.reserve(most + 1), Err(1));
+        assert_eq!(stepped.reserve(most), Ok(()));
+        let default = climon2_core::config::Limits::default();
+        let total = usize::try_from(default.memory().total_bytes).unwrap();
+        assert!(most < total && most > total / 2, "{most} of {total}");
+    }
+
     /// Each web view answers the library for its own holder with what it
-    /// reported, covered while it has drawn nothing. For a holder that is
+    /// reported, undrawn while it has drawn nothing. For a holder that is
     /// no web view's nothing is painted, focused or placed, and no toast
-    /// has room anywhere.
+    /// has room. A web view that can be seen has room for one, and has it in
+    /// the way once it shows it (`toasts`).
     #[test]
     fn a_web_view_answers_for_its_own_holder_and_nobody_for_any_other() {
         let mut stood = Stood::new();
@@ -519,13 +755,14 @@ mod tests {
         let toast = Toast {
             kind: climon2_monitor::toast::Kind::Notice,
             session: None,
+            machine: None,
             label: "A notice".to_owned(),
             detail: None,
         };
         let views = &stood.views;
         assert!(views.view(HolderId::SOLE).is_none());
         let view = views.view(holder).unwrap();
-        assert_eq!(view.presence(), library::Presence::Covered);
+        assert_eq!(view.presence(), library::Presence::Undrawn);
         assert!(view.focused());
         assert_eq!(view.size(), Some(TerminalSize { cols: 80, rows: 24 }));
         let nobody: &dyn Consumer = views;
@@ -534,13 +771,21 @@ mod tests {
         assert_eq!(nobody.size(), None);
         for consumer in [view, nobody] {
             assert_eq!(consumer.highlighted(&[]), None);
-            assert!(!consumer.fits(&toast), "it has no room for a toast");
             assert!(!consumer.obscures(&toast, None));
             assert!(!consumer.obscures(&toast, Some((80, 24))));
         }
-        let words = [Presence::Covered, Presence::Glanced, Presence::Viewed].map(presence);
+        assert!(view.fits(&toast));
+        assert!(!nobody.fits(&toast), "it has no room for a toast");
+        let words = [
+            Presence::Covered,
+            Presence::Undrawn,
+            Presence::Glanced,
+            Presence::Viewed,
+        ];
+        let words = words.map(presence);
         let library = [
             library::Presence::Covered,
+            library::Presence::Undrawn,
             library::Presence::Glanced,
             library::Presence::Viewed,
         ];
@@ -651,18 +896,16 @@ mod tests {
         );
         let not = Some("not_controlling");
         assert_eq!(said(screen(Control::NotControlling)), ("live", not, None));
-        let taken = Shape::Placeholder(Placeholder::TakenOver);
+        let taken = Shape::Placeholder(TakeControlScreen::TakenOver);
         let elsewhere = Some("This session is being viewed elsewhere.".to_owned());
         assert_eq!(said(taken), ("placeholder", not, elsewhere));
-        let unheld = Shape::Placeholder(Placeholder::NotControlled);
+        let unheld = Shape::Placeholder(TakeControlScreen::NotControlled);
         let not_here = Some("This session is not controlled here.".to_owned());
         assert_eq!(said(unheld), ("placeholder", not, not_here));
         let history = Some("history");
-        assert_eq!(said(screen(Control::Ended)), ("history", history, None));
-        assert_eq!(said(Shape::Kept(None)), ("history", history, None));
         let lost = "Connection lost".to_owned();
         assert_eq!(
-            said(Shape::Kept(Some(lost.clone()))),
+            said(Shape::History(lost.clone())),
             ("history", history, Some(lost.clone()))
         );
         assert_eq!(
@@ -682,9 +925,9 @@ mod tests {
             screen(Control::Acquiring),
             screen(Control::NotControlling),
             screen(Control::Ended),
-            Shape::Placeholder(Placeholder::TakenOver),
-            Shape::Placeholder(Placeholder::NotControlled),
-            Shape::Kept(None),
+            Shape::Placeholder(TakeControlScreen::TakenOver),
+            Shape::Placeholder(TakeControlScreen::NotControlled),
+            Shape::History(String::new()),
             Shape::Nothing(String::new()),
         ] {
             let stands = stands(shape);
@@ -716,21 +959,62 @@ mod tests {
     /// content, with what its row says.
     #[test]
     fn a_sessions_shape_is_what_its_canvas_shows() {
-        for says in [Placeholder::TakenOver, Placeholder::NotControlled] {
-            let placeholder = Canvas::Placeholder(says);
-            assert_eq!(
-                Shape::of("Not controlling", &placeholder),
-                Shape::Placeholder(says)
-            );
+        use library::{Recovery, SessionState, annotations::Annotations};
+        let id = SessionAt::local(climon2_core::SessionId::from_bytes([1; 16]));
+        let annotations = Annotations::default();
+        let shape = |control, state, canvas| {
+            Shape::of(&library::Session {
+                id: &id,
+                label: "Alpha",
+                status: "Succeeded",
+                state,
+                control,
+                error: None,
+                canvas,
+                annotations: &annotations,
+            })
+        };
+        let of = |control, canvas| shape(control, SessionState::Starting, canvas);
+        let banner = "Succeeded \u{b7} read-only history".to_owned();
+        assert_eq!(of("Ended", Canvas::Nothing), Shape::History(banner));
+        for says in [
+            TakeControlScreen::TakenOver,
+            TakeControlScreen::NotControlled,
+        ] {
+            let placeholder = Canvas::TakeControlScreen(says);
+            assert_eq!(of("Not controlling", placeholder), Shape::Placeholder(says));
         }
-        let nothing = Shape::Nothing("Starting".to_owned());
-        let starting = Canvas::NoContent("Starting", None);
-        assert_eq!(Shape::of("Not controlling", &starting), nothing);
         let acquiring = Shape::Screen(Some(Control::Acquiring));
-        assert_eq!(Shape::of("Acquiring", &Canvas::Nothing), acquiring);
-        assert_eq!(Shape::of("", &Canvas::Nothing), Shape::Screen(None));
-        let rejected = library::Recovery::Rejected("Rejected by the test".to_owned());
-        assert_eq!(recovering(&rejected), "Rejected by the test");
+        assert_eq!(of("Acquiring", Canvas::Nothing), acquiring);
+        assert_eq!(of("", Canvas::Nothing), Shape::Screen(None));
+        // WSEL-10 (supplement): what is done to reach it again is said too.
+        let retrying = Recovery::Retrying("Connection refused".to_owned());
+        let rejected = Recovery::Rejected("Incompatible release".to_owned());
+        for (state, status, recovery, says) in [
+            (SessionState::Starting, "Starting", None, "Starting"),
+            (
+                SessionState::Starting,
+                "Starting",
+                Some(&retrying),
+                "Disconnected · Reconnecting...",
+            ),
+            (
+                SessionState::Unavailable,
+                "Unavailable",
+                Some(&rejected),
+                "Unavailable · Not reconnecting: Incompatible release",
+            ),
+            (
+                SessionState::Disconnected,
+                "Disconnected",
+                Some(&Recovery::Gone),
+                "Session no longer exists",
+            ),
+        ] {
+            let nothing = Canvas::NoContent(status, recovery);
+            let shape = shape("Not controlling", state, nothing);
+            assert_eq!(shape, Shape::Nothing(says.to_owned()));
+        }
     }
 
     /// A save is answered once, whichever session its web view selected:
@@ -747,7 +1031,7 @@ mod tests {
         let save = |session: &str| {
             let change = Change::new(None, Some(Some(Color::Red)), None).unwrap();
             let session = session.to_owned();
-            Ask::Request(Request::Save(Save { session, change }))
+            Ask::Request(Request::Listed(Listed::Save(Save { session, change })))
         };
         let not_connected = || {
             Err(Refusal {

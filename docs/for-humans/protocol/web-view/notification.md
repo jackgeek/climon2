@@ -12,7 +12,12 @@ device. See the [shared rules](README.md), the
 **Status: the payload, its encryption and the request are implemented
 ([#1418](https://github.com/jackgeek/climon2/issues/1418)), and so are the
 test notification and the record of each send
-([#1419](https://github.com/jackgeek/climon2/issues/1419)). It is sent
+([#1419](https://github.com/jackgeek/climon2/issues/1419)), what a tap
+brings ([#1424](https://github.com/jackgeek/climon2/issues/1424)), that
+one is sent only when nobody is looking
+([#1421](https://github.com/jackgeek/climon2/issues/1421)), and how many one
+browser is sent, and what is tried again
+([#1422](https://github.com/jackgeek/climon2/issues/1422)). It is sent
 over HTTPS by a web monitor that
 [offers notifications](notifications-key.md#where-notifications-are-offered).**
 
@@ -20,8 +25,9 @@ over HTTPS by a web monitor that
 
 One payload for each subscribed browser when a session comes to need
 attention, and when a session reaches its final outcome. One more goes to a
-browser that has just turned notifications on with
-[`notifications_on`](notifications-on.md): the test notification. It is a
+browser whose user has just turned notifications on with
+[`notifications_on`](notifications-on.md): the test notification. And when
+more happened than a browser is told of, one says so. It is a
 [JSON](../TERMS.md#json) object in the declarative format of Web Push,
 which a browser shows as it is, with exactly these fields:
 
@@ -41,6 +47,12 @@ The test notification is about no session. Its `title` is `climon2` and its
 `body` is `Notifications are on`, for every browser, and its number stands
 for no session.
 
+The notification that says that more occurred is about no session either. Its
+`title` is `climon2` and its `body` is `More events occurred. Open climon2`,
+for every browser. Its number is always 0, which is never the number of a
+session, so a device that honours `tag` replaces an older one with it. A tap
+on it opens the sessions list.
+
 ## Rules
 
 - **Text.** `title` and `body` are plain text. A title holds no control
@@ -49,7 +61,17 @@ for no session.
 - **The number** is drawn at random when a session is first told of, and
   stays the same while the web monitor runs. It means nothing to anybody
   else. A page that was opened by a tap gives it back in
-  [`hello`](hello.md).
+  [`hello`](hello.md), and a page that was open already in
+  [`notification_tap`](notification-tap.md).
+- **In the browser.** A browser that shows a declared payload itself
+  needs no worker, and gets none. In any other, the page registers the
+  notification worker of [`/notify/worker.js`](http.md) when its user
+  turns notifications on, and unregisters it when they are off. The
+  worker shows the title, the body and the tag of a payload that is
+  exactly as above, and fixed words that name no session for anything
+  else. On a tap it opens or focuses the page at the page's own address,
+  with the number when `navigate` is exactly that address and a number,
+  and never any other address. It keeps nothing and answers no request.
 - **Encryption.** The payload is encrypted to the subscription's key as
   [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) says, with a new
   sender key and salt each time, as one record of the `aes128gcm` content
@@ -74,11 +96,35 @@ for no session.
   opens the web view, which signs in as always.
 - **Who is sent one.** Only a browser that is paired at that moment, at
   the address it was paired at. A subscription whose browser is no longer
-  paired is sent nothing.
+  paired is sent nothing. Nor is a browser with a web view that is
+  `visible` by its last [`report`](report.md): that web view shows the
+  [toast](toast.md). Nor is one whose web view said
+  [`toast_shown`](toast-shown.md) of that event while it was held.
+- **When it is sent.** At once when no web view of any browser is `visible`
+  and `focused`. While one is, it is held for the seconds of
+  `web.notifications.hold_seconds`, or until none is. A web view whose
+  connection was lost or closed is neither.
+- **When it is dropped.** While it is held, a notification is dropped for
+  every browser when a web view sends
+  [`toast_dismissed`](toast-dismissed.md) for its toast, when its session is
+  viewed in a web view, when a session that needed attention no longer
+  does, and when its session is no longer listed.
+- The test notification is sent at once, whoever is looking.
 - **Where it is sent.** Only to a known push host or to a host the user
   listed, as [`notifications_on`](notifications-on.md) says, and the host
   is checked again for each one. A subscription whose host is no longer
   listed is kept and sent nothing.
+- **How many.** One browser is sent at most five notifications of sessions in
+  any 60 seconds. When there are more, it is sent the one that says that more
+  occurred, at most once in 60 seconds, and nothing of the rest. One that the
+  push service did not take does not count. The count starts again when a web
+  view of that browser is `visible` and `focused`. The test notification is
+  not counted, and nothing holds it back.
+- **What is not repeated.** While the last notification that a browser was
+  sent of a session said that it needs attention, that browser is not sent it
+  again until the session was viewed: in a web view of any browser, or in a
+  terminal while the session still needed attention. An outcome is sent
+  whatever came before it.
 - **The connection.** The push service's certificate is always checked,
   against the certificate authorities compiled into the web monitor
   ([ADR 0024](../../../adr/0024-web-monitor-links-a-closed-list-of-crates.md))
@@ -87,13 +133,34 @@ for no session.
   leads to an address of the serving machine or of a private network is
   not contacted. A send has 10 seconds in all, and each request has a
   connection of its own.
-- **Failure.** A request that cannot be made or sent, or that the push
-  service refuses, is not sent again. No web view is told.
+- **How many at once.** At most four sends are under way at one time, and at
+  most one for each browser. So one browser's notifications arrive at the push
+  service in the order they were made, except one that is sent again. A push
+  service that does not answer keeps no other browser waiting, unless four
+  sends are without an answer at once. At most nine wait for one browser: five of sessions,
+  the one that says that more occurred, the test notification, the one that
+  says that a browser was paired and the one that says that the browser's
+  pairing ends.
+- **What is sent again.** A notification that did not reach the push service,
+  or that it answered with status 429 or 503, is sent again 5 seconds after
+  that, and once more 30 seconds after the second failure. It is encrypted
+  anew each time, and everything on this page is judged again. It is not sent
+  again when its session was viewed, its toast was dismissed, the session no
+  longer needs attention or is no longer listed, or when a newer notification
+  of the session waits. A `Retry-After` header is not read.
+- **What is not sent again.** One that got no answer in its 10 seconds, for
+  the push service may have it; and one that the push service refused. No web
+  view is told of either.
+- **A subscription that is gone.** When the push service answers with status
+  404 or 410, the web monitor deletes the subscription. Every web view is told
+  so in [`browsers`](browsers.md), and the browser subscribes again when it is
+  next open, if its user still allows notifications.
 - **The record.** Each send is one record on the serving machine: the
   [browser ID](../../../../GLOSSARY.md#web-monitor), the push host, the kind
-  (`attention`, `outcome` or `test`), the
-  session reference and the result
-  (`accepted`, `refused`, `unreachable` or `not made`). It holds nothing
+  (`attention`, `outcome`, `more` or `test`), the
+  session reference, the result
+  (`accepted`, `gone`, `asked to wait`, `refused`, `unreachable`, `too slow`
+  or `not made`) and, when it is sent again, in how many milliseconds. It holds nothing
   else of the subscription or of the session. A notification that is
   withheld is recorded only at the most detailed level.
 - Outside the encrypted part, the requests about two sessions differ in

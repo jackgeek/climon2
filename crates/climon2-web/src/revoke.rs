@@ -19,6 +19,11 @@
 //! - It changes the file of paired browsers itself
 //!   ([`crate::browsers`]), so it works whether a web monitor runs or
 //!   not. From then on nothing that browser signs is accepted.
+//! - The subscription of a browser it revoked is deleted from the home's
+//!   file ([`crate::push::follow`]), so that nothing of its notifications
+//!   outlives the pairing, whether a web monitor runs or not. When that
+//!   cannot be done the browser is revoked all the same, and is sent
+//!   nothing: the command says the failure.
 //! - It then asks a web monitor that runs to read the file again
 //!   ([`crate::control`]), which closes every web view of a browser that
 //!   is paired no longer before it answers. It asks even when it removed
@@ -39,7 +44,7 @@ use crate::{
     clock::{self, Clock},
     lock,
     passkeys::{Passkey, Passkeys},
-    question,
+    push, question,
     supplied::Supplied,
 };
 use climon2_core::{exit, layout::HomeLayout};
@@ -117,6 +122,14 @@ impl Revoked {
             passkeys,
             failed: first.or(second).map(unchanged),
         }
+    }
+
+    /// It, once what follows the revocation of a browser came to
+    /// `followed`: a failure of that is the command's when nothing else
+    /// failed.
+    fn following(mut self, followed: io::Result<()>) -> Self {
+        self.failed = self.failed.or(followed.err().map(unchanged));
+        self
     }
 
     /// What the command says of it: a line for each entry that went, the
@@ -241,10 +254,13 @@ fn revoked(folder: &Path, named: &str, waits: &mut dyn FnMut() -> bool) -> Revok
     };
     let browsers = browser.map(|id| browsers::remove(folder, id, waits));
     let removed = passkey.then(|| passkeys.remove(named, waits));
+    // The notifications follow the pairing.
+    let followed = browser.map(|_| push::follow(folder, waits));
     Revoked::of(
         browsers.unwrap_or_else(|| Ok(Vec::new())),
         removed.unwrap_or_else(|| Ok(Vec::new())),
     )
+    .following(followed.unwrap_or(Ok(())))
 }
 
 /// The refusal of `named`, which names no one thing: nothing at all, in

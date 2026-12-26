@@ -85,7 +85,7 @@ fn requests(heard: &[HubRecord]) -> Vec<client::Request> {
 /// linked and advertising `id(1)`.
 struct Playing {
     /// The monitor's home, which must outlive it.
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     monitor: Monitor,
     relay: TestRelay,
     /// The monitor's key for the relay.
@@ -448,7 +448,7 @@ fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
         link: Arc::new(Clock),
         look: Arc::new(Clock),
         schedule: Arc::new(schedule.clone()),
-        shutdown: Arc::new(climon2_monitor::Shutdown),
+        shutdown: Arc::new(Standing),
     };
     let mut monitor = started_clocked(&root, config, clocks, "info");
     served.say(session(1, "vim"));
@@ -620,13 +620,14 @@ fn closed(heard: &[HubRecord], stream: u32) -> Option<usize> {
 /// (`src/supervisor.rs`).
 #[test]
 fn an_unanswered_stream_is_kept_before_its_start_deadline_and_given_up_at_exit() {
-    // An exit that waits for the stream lasts five minutes, then fails.
+    // An exit that waits for the stream never ends by itself: it fails when
+    // the test gives up on it.
     let Playing {
         _directory,
         mut monitor,
         served,
         ..
-    } = unanswered("deadlines = { start_ms = 3600000, shutdown_ms = 300000 }");
+    } = unanswered("deadlines.start_ms = 3600000");
     served.say(session(2, "top"));
     until(&mut monitor, |_| opened(&served.heard()).len() >= 2);
     let heard = served.heard();
@@ -693,7 +694,7 @@ deadlines.shutdown_ms = 1500
     served.heard_until(|heard| heard.iter().any(|record| record.record == HubStream::Close));
     // ...and given up once it has passed.
     deadlines.advance(Duration::from_millis(1));
-    let verdict = left_on(&mut monitor, &deadlines);
+    let verdict = leaving::left_on(&mut monitor, &deadlines);
     let why = format!("monitor shutdown unconfirmed: session {remote}: Leave unconfirmed");
     assert_eq!(verdict, Verdict::Failed(why));
     let heard = served.heard();
@@ -756,11 +757,11 @@ fn takes_control(heard: &[HubRecord]) -> bool {
         .any(|request| matches!(request.arguments, client::Arguments::TakeControl(_)))
 }
 
-/// Whether the selected session shows the non-controller placeholder.
-fn shows_placeholder(monitor: &Monitor) -> bool {
+/// Whether the selected session shows the take control screen.
+fn shows_take_control_screen(monitor: &Monitor) -> bool {
     let rows = monitor.rows();
     let session = monitor.session(&rows);
-    session.is_some_and(|session| matches!(session.canvas, Canvas::Placeholder(_)))
+    session.is_some_and(|session| matches!(session.canvas, Canvas::TakeControlScreen(_)))
 }
 
 /// Whether the selected session is Disconnected, its history shown while
@@ -809,12 +810,12 @@ fn loss_06_control_held_at_the_drop_is_taken_back_after_the_reconnect() {
 }
 
 /// After the reconnect, recovery is passive: the selected session shows
-/// the placeholder, and nothing on the new link takes control.
+/// the take control screen, and nothing on the new link takes control.
 fn passive(monitor: &mut Monitor, again: &Served) {
     until(monitor, running);
     settle(monitor);
     assert!(!taking(monitor));
-    assert!(shows_placeholder(monitor));
+    assert!(shows_take_control_screen(monitor));
     assert!(!takes_control(&again.heard()), "{:?}", again.heard());
 }
 
@@ -841,7 +842,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         data: client::Data::Revoked(revoked),
     };
     served.send(1, climon2_link::RelayStream::Event(event));
-    until(&mut monitor, shows_placeholder);
+    until(&mut monitor, shows_take_control_screen);
     served.drop_link();
     until(&mut monitor, redialled);
     let again = relay.serve(own);

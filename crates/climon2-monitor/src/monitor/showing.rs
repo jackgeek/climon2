@@ -7,8 +7,9 @@
 //! A session has one holder at most. One that another holder shows is
 //! read instead while it is not connected (`reading`, #1315). While it is
 //! connected, its user's choice takes it from that holder (`sharing`,
-//! #1368), and an automatic return shows the placeholder for it
-//! (`succession`, #1369). A fall and initial selection are refused it.
+//! #1368), and an automatic return shows the take control screen for it
+//! (`succession`, #1369), as a fall does for a holder that takes nothing
+//! from anyone. Any other fall and initial selection are refused it.
 use super::*;
 
 impl Monitor {
@@ -76,7 +77,7 @@ impl Monitor {
     pub(super) fn let_go(&mut self, holder: HolderId) {
         let record = self.holders.get_mut(holder);
         if let Some(id) = record.and_then(|record| record.select(None)) {
-            self.pass_on(&id);
+            self.pass_on(holder, &id);
         }
     }
 
@@ -90,8 +91,18 @@ impl Monitor {
         holder
     }
 
+    /// The view of `holder`, which parted, is there again: it is the same
+    /// holder, as it was when it joined. What it held last is known by its
+    /// identity, so it may come back to that session
+    /// ([`Monitor::come_back`]). For one that is there nothing changes but
+    /// that toasts are for it again, if it lapsed ([`Monitor::lapse`]).
+    pub fn rejoin(&mut self, holder: HolderId, returning: Returning) {
+        self.holders.rejoin(holder, returning);
+        self.toasts.join(holder);
+    }
+
     /// `holder` is gone: it lets go of its session at once, and shows
-    /// nothing again. A session that goes back to another view by that
+    /// nothing unless it is there again ([`Monitor::rejoin`]). A session that goes back to another view by that
     /// ([`Monitor::pass_on`]) has that view's size with the consumer's
     /// next report of sizes (`Drive::Resize`).
     pub fn part(&mut self, holder: HolderId) {
@@ -122,6 +133,7 @@ pub(super) mod tests {
     };
     use climon2_core::protocol::TerminalSize;
     use climon2_embed::instance::Declined;
+    use climon2_test_home::TempHome;
     use std::cell::Cell;
 
     pub(in crate::monitor) const SMALL: TerminalSize = TerminalSize { cols: 40, rows: 10 };
@@ -186,7 +198,7 @@ pub(super) mod tests {
         pub(in crate::monitor) monitor: Monitor,
         pub(in crate::monitor) holders: [HolderId; 2],
         pub(in crate::monitor) views: Views,
-        _home: tempfile::TempDir,
+        _home: TempHome,
     }
 
     /// Several views, by the holder each is.
@@ -268,6 +280,10 @@ pub(super) mod tests {
 
         pub(in crate::monitor) fn returns(&mut self, view: usize, at: &SessionAt) -> Vec<Event> {
             self.act(view, Action::Choose(Choice::Return(at.clone())))
+        }
+
+        pub(in crate::monitor) fn reopens(&mut self, view: usize, at: &SessionAt) -> Vec<Event> {
+            self.act(view, Action::Choose(Choice::Reopen(at.clone())))
         }
 
         pub(in crate::monitor) fn selected(&self, view: usize) -> Option<&SessionAt> {
@@ -549,7 +565,10 @@ pub(super) mod tests {
         let rows = two.monitor.rows();
         let session = two.monitor.session_for(two.holders[0], &rows).unwrap();
         assert_eq!(session.error, None);
-        assert!(matches!(session.canvas, crate::Canvas::Placeholder(_)));
+        assert!(matches!(
+            session.canvas,
+            crate::Canvas::TakeControlScreen(_)
+        ));
         two.asked();
 
         two.returns(0, &alpha);
@@ -699,10 +718,13 @@ pub(super) mod tests {
         }
     }
 
-    /// #1314: a selection that falls to a session another holder shows, as
-    /// its own row is deleted, is refused it: it is left with none.
+    /// #1314, #1137 (WSEL-11): a selection falls, as its own row is deleted,
+    /// to a session another holder shows. It is taken from nobody, and that
+    /// holder's session is sent nothing. A holder that takes control of what
+    /// it shows is refused it and left with none; any other has it selected
+    /// and shows the take control screen.
     #[test]
-    fn a_session_another_holder_shows_is_refused_to_a_fall() {
+    fn a_fall_takes_no_session_from_the_holder_that_shows_it() {
         for returning in [Returning::Retake, Returning::TakeControl] {
             let mut two = two(returning);
             let [alpha, beta] = two.showing();
@@ -710,10 +732,18 @@ pub(super) mod tests {
             two.accepted(&alpha, Request::Focus(held, true));
             two.accepted(&alpha, Request::Viewing(held, true));
             two.monitor.dismiss(&beta);
-            let events = two.monitor.events();
-            assert_eq!(events[0], refused(&two, &alpha));
-            assert!(matches!(&events[1], Event::Removed { id, .. } if *id == beta));
-            assert_eq!(two.selected(1), None);
+            let mut events = two.monitor.events();
+            let removed = events.pop();
+            assert!(matches!(removed, Some(Event::Removed { id, .. }) if id == beta));
+            if returning == Returning::TakeControl {
+                assert_eq!(events, [refused(&two, &alpha)]);
+                assert_eq!(two.selected(1), None);
+            } else {
+                assert_eq!(events, []);
+                assert_eq!(two.selected(1), Some(&alpha));
+                assert!(two.monitor.takes_control_for(two.holders[1], &alpha));
+            }
+            assert!(!two.monitor.takes_control_for(two.holders[0], &alpha));
             unmoved(&mut two, &alpha);
         }
     }

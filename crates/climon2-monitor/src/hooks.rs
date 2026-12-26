@@ -4,6 +4,7 @@ use climon2_platform::hook_clock::{self, HookClock};
 use std::{
     cell::Cell,
     io,
+    path::Path,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -62,6 +63,28 @@ pub(crate) fn identifiers(
 pub fn stall(point: &str) {
     while selected(point) {
         std::thread::park();
+    }
+}
+
+/// Holds back that the client of the session `id` is destroyed, while the
+/// file that `CLIMON2_MONITOR_FAULT=hold-done:<file>` names holds that ID:
+/// a scenario has a session's last steps come as late as it likes (#2253).
+pub(crate) fn hold_done(id: &climon2_core::SessionId) {
+    let fault = std::env::var("CLIMON2_MONITOR_FAULT").unwrap_or_default();
+    hold_while_named(fault.strip_prefix("hold-done:").map(Path::new), id);
+}
+
+/// Returns once the file at `path` does not hold `id`, or at once without
+/// one; says in the log that it waits.
+fn hold_while_named(path: Option<&Path>, id: &climon2_core::SessionId) {
+    let read = || path.and_then(|path| std::fs::read_to_string(path).ok());
+    let held = || read().is_some_and(|named| named == id.as_str());
+    if held() {
+        tracing::info!(session = %id, "test hook: client's end held");
+    }
+    while held() {
+        // The pace of the look, never a deadline: the clock seam's rest.
+        climon2_platform::clock::rest(LOOK);
     }
 }
 
@@ -246,6 +269,36 @@ mod tests {
         let line = "test hook: take-back settled session=0d5c0000-0000-4000-8000-000000000001 \
                     taken=true";
         assert!(log.contains(line), "{log}");
+    }
+
+    /// A client's end is held back only while the named file holds its
+    /// session's ID: not with no file named, none there or another's ID.
+    #[test]
+    fn a_clients_end_is_held_only_while_the_file_names_its_session() {
+        let [id, other]: [climon2_core::SessionId; 2] = [1, 2].map(|last| {
+            format!("0d5c0000-0000-4000-8000-00000000000{last}")
+                .parse()
+                .unwrap()
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("held");
+        hold_while_named(None, &id);
+        hold_while_named(Some(&file), &id);
+        std::fs::write(&file, other.as_str()).unwrap();
+        hold_while_named(Some(&file), &id);
+        std::fs::write(&file, id.as_str()).unwrap();
+        let (said, says) = std::sync::mpsc::channel();
+        let held = {
+            let (file, id) = (file.clone(), id.clone());
+            std::thread::spawn(move || {
+                hold_while_named(Some(&file), &id);
+                said.send(()).unwrap();
+            })
+        };
+        assert_eq!(says.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        std::fs::remove_file(&file).unwrap();
+        held.join().unwrap();
+        assert_eq!(says.try_recv(), Ok(()));
     }
 
     /// The system's clock of a test: it stands still until the test moves

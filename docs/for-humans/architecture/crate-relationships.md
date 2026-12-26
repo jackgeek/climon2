@@ -77,7 +77,7 @@ flowchart TB
 | `climon2-install` | The installer: it places a release into a climon2 executable home, atomically on macOS and Linux; on Windows it also adds that home to the user's `PATH`. |
 | `climon2-platform` | The shared platform seams of [ADR 0003](../../adr/0003-platform-and-shell-seams.md): connections, processes, PTYs, terminals, the runtime directory and logging. |
 | `climon2-core` | Platform-neutral session contracts, such as identity, configuration, the hello, metadata and exit status. It parses and applies policy, never performs platform I/O. |
-| `climon2-config` | The checks of `config.toml` that need more than `climon2-core`: the monitor's limits must hold one session's terminal model, so it reads the model's sizes from `climon2-vt`. The monitor library checks its configuration through it, and so does `c2 config`, which keeps the CLI off the monitor library. |
+| `climon2-config` | The checks of `config.toml` that need more than `climon2-core`: the monitor's limits must hold one session's terminal model, and a web monitor's one web view beside it, so it reads the model's sizes from `climon2-vt`. The monitor library checks its configuration through it, and so does `c2 config`, which keeps the CLI off the monitor library. |
 | `climon2-vt` | The virtual terminal of the session daemon and of the monitor library's per-session models: a pure, platform-neutral adapter around upstream Alacritty that keeps every engine type private. |
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
@@ -147,6 +147,7 @@ flowchart TB
         test_term["climon2-test-term"]
         test_net["climon2-test-net"]
         transport["climon2-transport-stand-in"]
+        test_home["climon2-test-home"]
         link_peers["climon2-link-peers"]
         e2e["climon2-e2e"]
         fixtures["climon2-fixtures"]
@@ -189,6 +190,12 @@ flowchart TB
     web -.->|"dev, Unix"| test_term
     test_term --> test_net
     test_term --> vt
+    test_term --> test_home
+    test_home --> core
+    test_home --> platform
+    monitor -.->|"dev"| test_home
+    relay -.->|"dev"| test_home
+    web -.->|"dev"| test_home
     monitor -.->|"dev"| test_net
     tui -.->|"dev"| test_net
     transport -.->|"dev"| test_term
@@ -236,7 +243,8 @@ flowchart TB
 | Crate | Purpose |
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. It also holds the Web harness, which runs the web monitor in a test home with no terminal, lists what it listens on and sends it requests, and the blanket checks that end every scenario of the monitor links and of the web monitor. |
-| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
+| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
+| `climon2-test-home` | Temporary climon2 homes for tests, whose runtime directories, which the product keeps outside the home, are removed with them. `climon2-test-term` depends on the monitor, the relay and the web monitor, so their own tests use this crate directly. |
 | `climon2-transport-stand-in` | The [transport stand-in](../../../GLOSSARY.md#testing): a local HTTPS front that gives a web monitor a public address, with a certificate that exists only in the test that opened it. It is the one crate that links a TLS library, and it depends on no workspace crate. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
@@ -338,7 +346,8 @@ the home's layout and the read of `config.toml`, `climon2-platform` for the
 home, its lock, private files, signals, the loopback listener and, for
 pairing (#1332), the command socket, its peer check, the terminal of
 `c2 web pair` and random bytes, and
-`climon2-config` for the check that the monitor's limits hold one session.
+`climon2-config` for the check that the monitor's limits hold one session
+and one web view.
 The architecture guard allows it those three and the monitor library, and
 rejects any other workspace edge: to `climon2-vt` and to `climon2-relay`,
 in its tests too, and to any other program. No crate depends on it. Its
@@ -557,7 +566,7 @@ browser. All current workspace crates above remain unchanged.
 
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md) specifies
 concurrent per-instance shutdown/joins (implemented by #118) and exponential
-passive recovery (implemented by #116). Selector
+passive recovery (implemented by #116). The sessions drawer's
 Delete reuses Kill and dismisses a row/cache only after definitive termination
 and local cleanup (implemented by #117). Implemented kept-session creation changes only an explicitly
 kept session's zero-client lifetime. Its policy type lives in

@@ -18,7 +18,10 @@ use crate::{
     render::{cells, wrapped},
 };
 use alacritty_terminal::{
-    Grid, event::VoidListener, grid::Dimensions, term::cell::Cell as EngineCell,
+    Grid,
+    event::VoidListener,
+    grid::Dimensions,
+    term::cell::{Cell as EngineCell, Flags},
 };
 
 /// The value paired with the first key in `table` that `matches`.
@@ -231,6 +234,19 @@ impl<'a> Rows<'a> {
     }
 }
 
+/// The characters of `cells` with their combining marks, the spacer of a
+/// wide one skipped.
+fn printed(cells: &[EngineCell]) -> String {
+    let mut text = String::new();
+    for cell in cells.iter().map(Cell::of) {
+        if let Content::Narrow(glyph) | Content::Wide(glyph) = cell.content {
+            text.push(glyph.character);
+            text.extend(glyph.combining);
+        }
+    }
+    text
+}
+
 /// One row's cells, left to right.
 #[derive(Clone, Copy)]
 pub struct Row<'a> {
@@ -246,15 +262,23 @@ impl<'a> Row<'a> {
     /// The row as plain text: each character with its combining marks, a
     /// wide character's spacer skipped, trailing blanks trimmed.
     pub fn text(&self) -> String {
-        let mut text = String::new();
-        for cell in self.cells() {
-            if let Content::Narrow(glyph) | Content::Wide(glyph) = cell.content {
-                text.push(glyph.character);
-                text.extend(glyph.combining);
-            }
-        }
+        let mut text = printed(self.cells);
         text.truncate(text.trim_end().len());
         text
+    }
+
+    /// The row as a part of a text that goes on in the next row where this
+    /// one wraps: as [`Self::text`], but a row that wraps keeps its
+    /// trailing blanks, which lie between its text and what follows. A last
+    /// column that was left free because a wide character had no room there
+    /// is no blank of the text.
+    pub fn running_text(&self) -> String {
+        if !self.wraps() {
+            return self.text();
+        }
+        let left_free = |cell: &&EngineCell| cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER);
+        let free = self.cells.last().filter(left_free);
+        printed(&self.cells[..self.cells.len() - free.iter().count()])
     }
 
     /// Whether the row wraps: the text printed on it went on past its last

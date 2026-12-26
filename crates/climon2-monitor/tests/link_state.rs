@@ -24,7 +24,7 @@ const SECOND: Duration = Duration::from_secs(1);
 /// A hub monitor that remembers one relay, `buildbox`, which plays its
 /// sessions' clients, on a links' clock the test moves.
 struct Hub {
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     root: std::path::PathBuf,
     monitor: Monitor,
     clock: Manual,

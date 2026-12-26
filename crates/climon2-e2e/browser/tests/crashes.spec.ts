@@ -1,46 +1,10 @@
 // What a failure says when the browser crashed (#2106). Each test runs one
 // test of `crashing/`, which fails on purpose, as the page tests are run,
 // and reads its failure.
-import { execFile } from "node:child_process";
-import { createRequire } from "node:module";
-import { join } from "node:path";
-import type { TestInfo } from "@playwright/test";
+import { failure } from "../failing";
 import { expect, test } from "../harness";
 
-/** A part of the report of a run: a file of tests or a group in one. */
-interface Suite {
-  suites?: Suite[];
-  specs?: { title: string; tests: { results: { errors: { message: string }[] }[] }[] }[];
-}
-
 const SAYS = "crashed";
-
-function errors(suite: Suite): string[] {
-  return [
-    ...(suite.suites ?? []).flatMap(errors),
-    ...(suite.specs ?? [])
-      .flatMap(({ tests }) => tests.flatMap(({ results }) => results.flatMap((one) => one.errors)))
-      .map(({ message }) => message),
-  ];
-}
-
-/** What the one test of `crashing/` that fails under `title` says, each error by itself. */
-async function failure(info: TestInfo, title: string): Promise<string[]> {
-  const folder = join(__dirname, "..");
-  const cli = createRequire(__filename).resolve("@playwright/test/cli");
-  const args = [cli, "test", "--config", "crashing.config.ts", "--reporter", "json"];
-  args.push("--project", info.project.name, "--grep", title);
-  const env = { ...process.env, CLIMON2_PAGE_RESULTS: info.outputPath("crashing") };
-  const [status, out, err] = await new Promise<[unknown, string, string]>((resolve) => {
-    execFile(process.execPath, args, { cwd: folder, env }, (error, out, err) =>
-      resolve([error?.code, out, err]),
-    );
-  });
-  expect(status, out + err).toBe(1);
-  const report = JSON.parse(out) as Suite & { stats: { unexpected: number } };
-  expect(report.stats.unexpected, out + err).toBe(1);
-  return errors(report);
-}
 
 const KILLED = {
   chromium: "with SIGKILL",
@@ -65,7 +29,7 @@ for (const [title, ends] of Object.entries(ENDS)) {
   test(`a failure names the browser and how it ended when ${title} @all`, async ({
     browserName,
   }, info) => {
-    const said = await failure(info, title);
+    const { said } = await failure(info, title);
 
     expect(said.at(-1)).toMatch(
       new RegExp(
@@ -79,7 +43,7 @@ for (const [title, ends] of Object.entries(ENDS)) {
 test("a failure tells a page that crashed from a browser that did @all", async ({
   browserName,
 }, info) => {
-  const said = await failure(info, "its page's process ends");
+  const { said } = await failure(info, "its page's process ends");
 
   expect(said.at(-1)).toMatch(
     new RegExp(`^Error: A page crashed: .* http://localhost:\\d+/.* ${browserName}`),
@@ -95,7 +59,7 @@ const BLAMELESS = [
 ];
 for (const title of BLAMELESS) {
   test(`no browser is blamed for a test when ${title} @all`, async ({}, info) => {
-    const said = await failure(info, title);
+    const { said } = await failure(info, title);
 
     expect(said).toHaveLength(1);
     expect(said.join("\n")).not.toContain(SAYS);

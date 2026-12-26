@@ -1,5 +1,6 @@
 // What a user does to read back in a session's history, by the browser's own
 // input: the wheel, and one finger. Each returns once the page has heard it.
+// And what the browser's own copy takes of a row that the user dragged over.
 import { type CDPSession, type Page, expect } from "@playwright/test";
 import { drawn, texts } from "./drawn";
 
@@ -125,4 +126,42 @@ export class Fingers {
 /** The text of the rows that `page` shows now. */
 export async function seen(page: Page): Promise<string[]> {
   return texts(await drawn(page));
+}
+
+/** The user drags over the row of `page` that reads `text`. */
+export async function drags(page: Page, text: string): Promise<void> {
+  await page.bringToFront();
+  const row = page.locator("#terminal .xterm-rows > div").filter({ hasText: text }).first();
+  const { x, y, width, height } = (await row.boundingBox()) as { x: number; y: number; width: number; height: number };
+  // Past the sidebar's edge, which can be dragged, and still in the first half of the first letter.
+  await page.mouse.move(x + 3.5, y + height / 2);
+  await page.mouse.down();
+  // Never past the page: Firefox does not tell it of a pointer there.
+  await page.mouse.move(x + Math.min(400, width - 8), y + height / 2, { steps: 4 });
+  await page.mouse.up();
+}
+
+/**
+ * What the browser's own copy takes of the row of `page` that reads `text`,
+ * once the user dragged over it. `frame` lets a frame of the page pass.
+ */
+export async function copies(page: Page, frame: () => Promise<void>, text: string): Promise<string> {
+  await drags(page, text);
+  await frame();
+  await page.evaluate(() => {
+    document.addEventListener(
+      "copy",
+      ({ clipboardData }) => {
+        document.body.dataset.copied = clipboardData?.getData("text/plain");
+      },
+      { once: true },
+    );
+  });
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBeDefined();
+  return page.evaluate(() => {
+    const { copied } = document.body.dataset;
+    delete document.body.dataset.copied;
+    return (copied ?? "").trim();
+  });
 }
