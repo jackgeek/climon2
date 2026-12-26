@@ -10,6 +10,7 @@ import { FRAME, choose, drawing, drawn, shows, texts } from "../drawn";
 import { BINDINGS, PREFERENCES, asked, tell } from "../fed";
 import { ROWS, given } from "../given";
 import { type Clocks, expect, test } from "../harness";
+import { documentText } from "../memory";
 import { another, pair, signedIn } from "../pairing";
 import { settings } from "../paired";
 import { PHONE } from "../phone";
@@ -26,6 +27,8 @@ declare global {
 
 /** How long the rows stay as they were given, in ms. */
 const PACE = 1000;
+/** For how long a page keeps what it shows after it was last told something, in ms. */
+const KEPT = 600_000;
 /** What a row with nothing on it says. */
 const BLANK = "\u00a0";
 
@@ -196,6 +199,21 @@ test("WACC-06: each row of the list lies over the row that is drawn, follows the
   // What stands in the session's place is not its rows.
   await tell(page, [{ type: "selection", session: "1", view: "too_large", control: null, message: "Too large", older_omitted: false }]);
   await expect(list(page)).toHaveCount(0);
+});
+
+test("WACC-06: a lost connection leaves the rows to be read, and nothing of them once the page is emptied", async ({ page, web, clocks }) => {
+  await given(page, web, "\x1b[?1049h");
+  await field(page).focus();
+  await redraws(page, clocks, 1, 5);
+  await toggles(page);
+  await page.evaluate(() => ends(4001));
+  await expect(page.locator("#lost")).toBeVisible();
+  await expect(items(page)).toHaveText(frame(5));
+  await clocks.advance(KEPT);
+  await expect(page.locator("#view")).toHaveClass(/(^| )empty( |$)/);
+  const text = await documentText(page);
+  expect(text.includes("frame")).toBe(false);
+  await expect(page.locator("#reader-rows")).toHaveCount(0);
 });
 
 const READ = "Select and copy, there, gives the session as text to read.";
