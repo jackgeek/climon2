@@ -27,6 +27,7 @@ use crate::{
 use climon2_core::VersionName;
 use std::io;
 
+mod ended;
 mod linked;
 
 /// What to do when the monitor's memory has no room for a web view.

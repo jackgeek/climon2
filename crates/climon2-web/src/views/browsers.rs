@@ -303,7 +303,7 @@ mod tests {
                 monotonic: admitted,
                 wall: WALL + admitted,
             };
-            let arrived = hall.views.admit(vec![signed], now);
+            let arrived = hall.views.admit(vec![signed], now, &hall.notifications);
             assert_eq!(arrived.len(), 1);
             assert!(arrived[0].browser.is(paired));
             assert_eq!(arrived[0].browser.browser.name, paired.browser.name);

@@ -175,17 +175,33 @@ pub(crate) fn until_ended(
 ) -> io::Result<Ended> {
     let mut hall = Hall::behind(doors)?;
     let left = turns(&mut hall, clock, records, &mut stopped, &mut due)?;
-    closed(&mut hall, clock, left)
+    closed(&mut hall, clock, records, left)
 }
 
-/// Closes the web views of `hall`, whose turns are over because of `left`:
-/// how the loop ended.
-fn closed(hall: &mut Hall<'_>, clock: &mut dyn Clock, left: Left) -> io::Result<Ended> {
-    match left {
-        Left::Stopped(signal) => stopping::stop(hall, clock).map(|()| Ended::Stopped(signal)),
-        Left::Due(Due { restart, serves }) => {
-            stopping::restart(hall, clock, &serves).map(|()| Ended::Restarting(restart))
-        }
+/// Closes the web views of `hall`, whose turns are over because of `left`,
+/// and records each as it ended: how the loop ended.
+fn closed(
+    hall: &mut Hall<'_>,
+    clock: &mut dyn Clock,
+    records: &mut Records,
+    left: Left,
+) -> io::Result<Ended> {
+    let (now, ended) = match left {
+        Left::Stopped(signal) => (stopping::stop(hall, clock)?, Ended::Stopped(signal)),
+        Left::Due(Due { restart, serves }) => (
+            stopping::restart(hall, clock, &serves)?,
+            Ended::Restarting(restart),
+        ),
+    };
+    left_views(&mut hall.views, now, records);
+    Ok(ended)
+}
+
+/// Records at `now` each of `views` that ended and was not recorded yet
+/// (D2, D12, D14).
+fn left_views(views: &mut Views, now: Now, records: &mut Records) {
+    for ended in views.ended() {
+        records.ended(now, &ended);
     }
 }
 
@@ -288,7 +304,8 @@ pub(crate) fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// its user opened. An address that the transport withdrew is served no
 /// more, before any request of the turn is read, and its web views are
 /// closed, one that signed in during the turn among them, and nothing is sent to a browser that was paired
-/// there. What there is to say of notifications since the
+/// there. A web view whose connection is over is recorded with its close
+/// reason and its counters. What there is to say of notifications since the
 /// last turn began is printed first, so that what is said of them at the
 /// start comes before anything a turn does. At the end the list of paired
 /// browsers and passkeys is made of what the files hold and of who is
@@ -325,10 +342,11 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     displaced
         .iter()
         .for_each(|(browser, why)| records.displaced(now, browser, *why));
+    left_views(&mut hall.views, now, records);
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
-    let arrived = hall.views.admit(signed, now);
+    let arrived = hall.views.admit(signed, now, hall.notifications);
     arrived
         .iter()
         .for_each(|arrived| records.connected(now, arrived));
@@ -1334,7 +1352,7 @@ pub(crate) mod tests {
                 since,
                 challenge: 0,
             };
-            hall.views.admit(vec![signed], START);
+            hall.views.admit(vec![signed], START, hall.notifications);
             browsers.push(end);
         }
         let mut command = SocketStream::connect(folder.join("web.sock")).unwrap();
@@ -1824,7 +1842,7 @@ pub(crate) mod tests {
                 since: now.monotonic,
                 challenge: 0,
             };
-            hall.views.admit(vec![signed], now);
+            hall.views.admit(vec![signed], now, hall.notifications);
             end
         }
 
@@ -1915,6 +1933,7 @@ pub(crate) mod tests {
             let id = phone.id();
             let said = format!(
                 "2026-12-19 09:12:00 c2 web: pairing expired: \"Phone\" ({id}) at {HERE} was not used\n\
+                 2026-12-23 09:12:00 c2 web: \"Laptop\" ({id}) left\n\
                  2026-12-23 09:12:00 c2 web: pairing expired: \"Laptop\" ({id}) at http://there was not \
                  used\n"
             );
@@ -2143,7 +2162,7 @@ pub(crate) mod tests {
                     since: START.monotonic,
                     challenge: 0,
                 };
-                hall.views.admit(vec![signed], START);
+                hall.views.admit(vec![signed], START, hall.notifications);
                 ends.push(end);
             }
             let both = answered(&mut hall, &folder, "list");
@@ -2226,7 +2245,7 @@ pub(crate) mod tests {
                 since: START.monotonic,
                 challenge: 0,
             };
-            hall.views.admit(vec![signed], START);
+            hall.views.admit(vec![signed], START, hall.notifications);
             let mut view = &end;
             view.set_nonblocking(true).unwrap();
             view.write_all(&framed(vec![Message::text(HELLO)])).unwrap();
@@ -2386,7 +2405,7 @@ pub(crate) mod tests {
                 since: before.monotonic,
                 challenge: 0,
             };
-            hall.views.admit(vec![signed], before);
+            hall.views.admit(vec![signed], before, hall.notifications);
             let turn_at = |hall: &mut Hall<'_>, now: Now| {
                 let nothing = vec![false; hall.listeners.len() + hall.views.len()];
                 turn(hall, &nothing, now, &mut unread(at(Duration::ZERO))).unwrap();
