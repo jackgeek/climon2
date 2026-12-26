@@ -442,13 +442,12 @@ impl Monitor {
         }
     }
 
-    /// Takes control of the selected session, sends its application input
-    /// or a paste, or keeps its size.
+    /// Takes control of the selected session, keeps its size, or gives it
+    /// what the user typed or did over it.
     fn drive(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
         match drive {
             Drive::TakeControl => self.take_control(holder, consumer),
             Drive::Resize => self.resize(consumer),
-            Drive::Paste(part) => self.paste(holder, part, consumer),
             typed => self.give(holder, typed, consumer),
         }
     }

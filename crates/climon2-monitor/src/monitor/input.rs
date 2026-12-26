@@ -3,11 +3,20 @@
 use super::*;
 
 impl Monitor {
-    /// Gives the session `holder` selected the user's keys, mouse report or
-    /// Ctrl+Break.
+    /// Gives the session `holder` selected the user's keys or paste, or
+    /// what only a [target](Monitor::strike) takes.
     pub(super) fn give(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
         match input {
             Drive::Input(bytes) => self.submit(holder, bytes, consumer),
+            Drive::Paste(part) => self.paste(holder, part, consumer),
+            fleeting => self.strike(holder, fleeting, consumer),
+        }
+    }
+
+    /// Gives a mouse report or Ctrl+Break to the target taking input now:
+    /// neither is kept for one that takes input later.
+    fn strike(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
+        match input {
             Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
             Drive::Break => self.interrupt(holder, consumer),
             _ => {}

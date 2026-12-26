@@ -74,15 +74,16 @@ fn authorized(request: &climon2_embed::request::Request) -> Arguments {
     match request {
         Asked::Focus(..) | Asked::Viewing(..) => flagged(request),
         Asked::Resize(..) => resized(request),
-        bare => self::bare(bare),
+        Asked::Ready(held) => Arguments::Ready(authority(held)),
+        key => pressed(key),
     }
 }
 
-/// Ready, Acknowledge or Break: its authority alone.
-fn bare(request: &climon2_embed::request::Request) -> Arguments {
+/// What a key of the user's asks of the session with no byte of its own,
+/// Acknowledge or Break: its authority alone.
+fn pressed(request: &climon2_embed::request::Request) -> Arguments {
     use climon2_embed::request::Request as Asked;
     match request {
-        Asked::Ready(held) => Arguments::Ready(authority(held)),
         Asked::Acknowledge(held) => Arguments::Acknowledge(authority(held)),
         Asked::Break(held) => Arguments::Break(authority(held)),
         other => unreachable!("{other:?} carries more than its authority"),
