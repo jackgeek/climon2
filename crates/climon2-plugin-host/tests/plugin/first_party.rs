@@ -350,9 +350,12 @@ fn fp_07_two_instances_for_one_home_and_a_sign_in_completed_by_one() {
         packaged.prompted(plugin);
     }
     let scenario = &packaged.scenario;
-    for (plugin, nth) in plugins.iter_mut().zip([3, 4]) {
+    // Which sign-in is whose is not known: both go on until either stops.
+    for nth in [3, 4] {
         let login = packaged.provider.wait_for_call(LOGIN, nth);
         assert_eq!(login.end(), None);
+    }
+    for plugin in &mut plugins {
         plugin.stop(scenario.now);
         scenario.finish(plugin);
     }
