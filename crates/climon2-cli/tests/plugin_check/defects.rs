@@ -439,24 +439,23 @@ fn kit_01_files_that_change_meanwhile_fail_the_files() {
     assert!(findings.to_string().contains(seen), "{findings}");
 }
 
-/// A plugin that takes the unknown option and is gone at once has taken it
-/// all the same. The host reads both in one turn.
+/// A plugin that takes the unknown option has taken it, even if the host
+/// reads at once with that a line that breaks the contract.
 #[test]
 #[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
-fn kit_01_a_plugin_that_takes_the_option_and_exits_has_taken_it() {
+fn kit_01_a_plugin_that_takes_the_option_and_says_more_has_taken_it() {
     let setup = Setup::installed();
-    setup
-        .stand_in
-        .always(Behaviour::exact().start(Start::Silent));
-    let mut ended = false;
+    let silent = Behaviour::exact().start(Start::Silent);
+    setup.stand_in.always(silent);
+    let mut said = false;
     let findings = setup.check_on(&mut || {
         let runs = setup.stand_in.runs();
         let started = runs.last().filter(|run| heard(run, "start"));
-        if let Some(run) = started.filter(|_| !ended) {
-            ended = true;
-            run.acknowledge();
-            run.crash();
-            run.wait_until_gone();
+        if let Some(run) = started.filter(|_| !said) {
+            said = true;
+            let start = run.wait_for_message("start");
+            let taken = json!({"jsonrpc": "2.0", "id": start["id"], "result": {}});
+            run.say(format!("{taken}\nWelcome!\n").as_bytes());
         }
         Duration::from_secs(1000)
     });

@@ -253,15 +253,19 @@ impl Kit<'_> {
                 self.settle(Check::ByHand, judged);
                 Ok(true)
             }
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-                Err(cannot(&NotLoaded::NoStart))
-            }
-            Err(error) => {
-                let seen = format!("a program that cannot be started: {error}");
-                self.findings.failed(Check::Files, seen);
-                Ok(false)
-            }
+            Err(error) => self.unstartable(&error),
         }
+    }
+
+    /// The program cannot be started, which is the plugin's fault unless
+    /// this platform starts none.
+    fn unstartable(&mut self, error: &io::Error) -> Result<bool, Error> {
+        if error.kind() == io::ErrorKind::Unsupported {
+            return Err(cannot(&NotLoaded::NoStart));
+        }
+        let seen = format!("a program that cannot be started: {error}");
+        self.findings.failed(Check::Files, seen);
+        Ok(false)
     }
 
     /// A plugin is started in the climon2 home, which nothing here makes.
@@ -364,21 +368,7 @@ impl Kit<'_> {
             self.settle(of, seen.exited.then_some(()).ok_or_else(late));
         }
         if let Some(left) = &seen.left {
-            self.left_running(left);
-        }
-    }
-
-    /// The plugin exited by itself and left so many processes behind.
-    fn left_running(&mut self, left: &io::Result<usize>) {
-        match left {
-            Ok(0) => self.findings.passed(Check::LeftRunning),
-            Ok(left) => {
-                let seen = format!("{left} still running");
-                self.findings.failed(Check::LeftRunning, seen);
-            }
-            Err(_) => self
-                .findings
-                .skipped(Check::LeftRunning, "the processes could not be listed"),
+            self.findings.left_running(left);
         }
     }
 
@@ -442,7 +432,7 @@ fn came_to(plugin: &mut Plugin<Tapped>, until: Until) -> Option<End> {
     match plugin.standing() {
         Standing::NotLoaded(refusal) => Some(End::Refused(refusal)),
         Standing::Running(_) => reached(plugin.host()?.state(), until),
-        // It was accepted, and has crashed since.
+        // It was accepted, and broke the contract in the same breath.
         _ => Some(End::Accepted),
     }
 }
@@ -661,5 +651,18 @@ impl Counted {
             self.within = !ends;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only Windows says so today (#2440, #2441), and it starts no plugin.
+    #[test]
+    fn a_platform_that_starts_no_plugin_is_said_plainly() {
+        let error = cannot(&NotLoaded::NoStart).to_string();
+        let sentence = "c2 plugin check cannot check a plugin here: it cannot be started on ";
+        assert!(error.contains(sentence), "{error}");
     }
 }

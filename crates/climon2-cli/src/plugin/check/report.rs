@@ -1,7 +1,7 @@
 //! What `c2 plugin check` reports: one line for each check, then the rules
 //! for authors that it does not test.
 use climon2_plugin_host::{HELLO_WITHIN, Role, START_WITHIN, STOP_WITHIN};
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, io};
 
 /// One thing the default run checks, in the order it is reported.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -181,6 +181,7 @@ pub enum Verdict {
 
 const NOT_REACHED: Verdict = Verdict::Skipped("not made, since another check failed");
 const NOT_TIMED: Verdict = Verdict::Skipped("the time is not checked with --no-deadlines");
+const NOT_LISTED: Verdict = Verdict::Skipped("the processes could not be listed");
 
 /// The verdict on each check of one plugin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -227,8 +228,16 @@ impl Findings {
         }
     }
 
-    pub(super) fn skipped(&mut self, check: Check, why: &'static str) {
-        self.found.insert(check, Verdict::Skipped(why));
+    /// The plugin exited by itself and left so many processes behind.
+    pub(super) fn left_running(&mut self, left: &io::Result<usize>) {
+        let check = Check::LeftRunning;
+        match left {
+            Ok(0) => self.passed(check),
+            Ok(left) => self.failed(check, format!("{left} still running")),
+            Err(_) => {
+                self.found.insert(check, NOT_LISTED);
+            }
+        }
     }
 
     pub(super) fn has_passed(&self, check: Check) -> bool {
@@ -278,5 +287,19 @@ fn line(check: Check, verdict: &Verdict, formatter: &mut fmt::Formatter<'_>) -> 
             )
         }
         Verdict::Skipped(why) => writeln!(formatter, "skipped  {name}{rule}: {why}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processes_that_cannot_be_listed_are_not_said_to_be_gone() {
+        let mut findings = Findings::new(true);
+        findings.left_running(&Err(io::ErrorKind::PermissionDenied.into()));
+        let line = "\nskipped  processes (rule 21): the processes could not be listed\n";
+        assert!(findings.to_string().contains(line), "{findings}");
+        assert!(!findings.any_failed());
     }
 }
