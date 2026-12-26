@@ -800,7 +800,7 @@ mod tests {
         site::tests::{LIFE, zeros},
         socket::{
             MESSAGE_MOST,
-            tests::{browser, closing, connected, framed, rest},
+            tests::{browser, closing, connected, framed, rest, roomy},
         },
     };
     use climon2_core::config::web::WebConfig;
@@ -1625,6 +1625,18 @@ mod tests {
     pub(super) const MILLI: Duration = Duration::from_millis(1);
     pub(super) const SECOND: Duration = Duration::from_secs(1);
 
+    impl View {
+        /// How many sessions need attention, as this open web view was told
+        /// last.
+        fn attention(&self) -> u64 {
+            let Stage::Open(open) = &self.stage else {
+                panic!("a web view that is not open");
+            };
+            let monitor: serde_json::Value = serde_json::from_str(open.told.monitor()).unwrap();
+            monitor["attention"].as_u64().unwrap()
+        }
+    }
+
     /// Web views, and what the monitor shows them.
     pub(super) struct Hall {
         pub(super) views: Views,
@@ -2186,6 +2198,7 @@ mod tests {
         let mut slow = browser(slow);
         assert_eq!(FIRST.map(|_| said(&mut slow)), FIRST);
         let quick = hall.signs_in();
+        roomy(&quick);
         let mut other = &quick;
         other.write_all(&framed(vec![Frame::text(HELLO)])).unwrap();
         give_up::wait_for("the hello to arrive", || hall.arrived(1).then_some(()));
@@ -2193,34 +2206,41 @@ mod tests {
         let mut quick = browser(quick);
         assert_eq!(FIRST.map(|_| said(&mut quick)), FIRST);
 
-        let long = |says: usize| says.to_string().repeat(MESSAGE_MOST / 8);
-        // Changes until the slow one takes no more, and three after that.
+        // More than the system holds between the two ends: none of it goes
+        // out whole while its browser reads nothing.
+        let long = |says: u64| says.to_string().repeat(MESSAGE_MOST / 2);
+        // Changes until the slow one is told nothing of three in a row. The
+        // system may take what waited later than the change that filled it,
+        // so what the slow one is told of is noted at every turn.
         let mut change = 0;
-        let mut stuck = None;
-        while stuck.is_none_or(|stuck| change < stuck + 3) {
+        let mut noted: Vec<u64> = Vec::new();
+        while noted.last().is_none_or(|noted| change < noted + 3) {
             change += 1;
-            hall.shown = shown(change, &[row("a", &long(change))]);
+            hall.shown = shown(change as usize, &[row("a", &long(change))]);
             let reading = std::thread::spawn(move || {
                 let types = [(); 2].map(|()| said(&mut quick));
                 (quick, types)
             });
             give_up::wait_for("the quick one to be told", || {
                 hall.turn(&[false, false], AT);
+                let told = hall.views.views[0].attention();
+                if noted.last() != Some(&told) {
+                    noted.push(told);
+                }
                 reading.is_finished().then_some(())
             });
             let (back, types) = reading.join().unwrap();
             quick = back;
             assert_eq!(types, ["monitor", "sessions"]);
             assert_eq!(hall.views.views[1].interest(), Some(Interest::Read));
-            if hall.views.views[0].interest() == Some(Interest::ReadWrite) {
-                stuck = stuck.or(Some(change));
-            }
         }
         assert_eq!(hall.views.len(), 2);
+        assert_eq!(hall.views.views[0].interest(), Some(Interest::ReadWrite));
 
-        // It is told what it took and the one message that waited, then
-        // the newest, and nothing of the two changes between.
+        // It is told what was noted, whose last message waited, then the
+        // newest, and nothing of the two changes between.
         let last = long(change);
+        roomy(slow.get_ref());
         let reading = std::thread::spawn(move || {
             let mut counts = Vec::new();
             loop {
@@ -2237,9 +2257,8 @@ mod tests {
             hall.turn(&[false, false], AT);
             reading.is_finished().then_some(())
         });
-        let stuck = stuck.unwrap() as u64;
-        let told = (1..=stuck).chain([stuck + 3]).collect::<Vec<_>>();
-        assert_eq!(reading.join().unwrap(), told);
+        noted.push(change);
+        assert_eq!(reading.join().unwrap(), noted);
     }
 
     /// The web views are attended to in their order: one that is not ready
