@@ -22,8 +22,7 @@ pub(super) struct PtyWrites {
     input: VecDeque<Queued>,
     /// Follows the input as it is written.
     paste: PasteTracker,
-    /// When the controller's input was first seen to wait behind input that
-    /// was left.
+    /// When a client's input was first seen to wait, since a client left.
     held_up: Option<Duration>,
 }
 
@@ -118,9 +117,12 @@ impl PtyWrites {
 
     /// Drops what clients that left had typed once the controller's input
     /// has waited behind it for [`HELD_UP`]. Asked once a turn, with the
-    /// turn clock's reading.
+    /// turn clock's reading. The time runs for any client's input that waits,
+    /// and begins again whenever a client leaves: with nothing left ahead
+    /// there is nothing to drop.
     pub fn expire(&mut self, now: Duration) {
-        if !self.holds_up() {
+        let waits = self.owners().any(|owner| matches!(owner, Owner::Client(_)));
+        if !waits {
             self.held_up = None;
             return;
         }
@@ -128,13 +130,6 @@ impl PtyWrites {
         if now.saturating_sub(since) >= HELD_UP {
             self.drop_input(Owner::Left);
         }
-    }
-
-    /// Whether a client's input waits behind input that was left, which is
-    /// always ahead of it.
-    fn holds_up(&mut self) -> bool {
-        self.owners().any(|owner| *owner == Owner::Left)
-            && self.owners().any(|owner| matches!(owner, Owner::Client(_)))
     }
 
     /// Nothing is owed to the PTY.
