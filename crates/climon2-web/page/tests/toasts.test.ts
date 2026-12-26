@@ -47,7 +47,7 @@ function page() {
         }
         return page.lost;
       },
-      answers: (how, id) => void log.push(`${how} ${id}`),
+      answers: (how, id, held) => void log.push(`${how} ${id}${held ? " held" : ""}`),
       again: () => void log.push("again"),
       changed: () => void log.push(toasts.shown ? "over" : "clear"),
       goes: (session) => void log.push(`goes ${session}`),
@@ -65,7 +65,7 @@ test("WTERM-10: a toast waits for Snapshot mode to end, and an announcement does
   around.holds = true;
   toasts.places();
   expect(drawn()).toBeUndefined();
-  expect(took()).toEqual(["toast_blocked 1", "quiet", "clear"]);
+  expect(took()).toEqual(["toast_blocked 1 held", "quiet", "clear"]);
   toasts.tells(null);
   toasts.places();
   expect(took()).toEqual([]);
@@ -74,12 +74,47 @@ test("WTERM-10: a toast waits for Snapshot mode to end, and an announcement does
   expect(took()).toEqual(["says 2", "toast_shown 2", "over"]);
   toasts.tells(toast(3, { kind: "notice" }));
   expect(drawn()).toBeUndefined();
-  expect(took()).toEqual(["quiet", "clear", "toast_blocked 3"]);
+  expect(took()).toEqual(["quiet", "clear", "toast_blocked 3 held"]);
   toasts.tells(null);
   // With the mode off there is room again, and the web monitor sends what waits.
   around.holds = false;
   toasts.places();
   expect(took()).toEqual(["again"]);
+});
+
+test("WTERM-10: the web monitor hears when what a toast waits for is another thing", () => {
+  const { page: around, toasts, took } = page();
+  around.room = false;
+  toasts.tells(toast(1));
+  toasts.places();
+  expect(took()).toEqual(["toast_blocked 1"]);
+  around.holds = true;
+  toasts.places();
+  toasts.places();
+  expect(took()).toEqual(["toast_blocked 1 held"]);
+  around.holds = false;
+  toasts.places();
+  toasts.places();
+  expect(took()).toEqual(["toast_blocked 1"]);
+  // An announcement is not held back, though it may have no spot.
+  around.holds = true;
+  toasts.tells(toast(2, { kind: "announcement" }));
+  expect(took()).toEqual(["toast_blocked 2"]);
+});
+
+test("WTOAST-04, TST-07: the bell rings for the toast that is on the page, and for each while toasts are held back", () => {
+  const { page: around, toasts } = page();
+  expect([toasts.rings(null), toasts.rings(1)]).toEqual([false, false]);
+  toasts.tells(toast(1));
+  expect([toasts.rings(1), toasts.rings(2), toasts.rings(null)]).toEqual([true, false, false]);
+  toasts.dismissed();
+  expect(toasts.rings(1)).toBe(false);
+  // One with no clear spot is not on the page.
+  around.room = false;
+  toasts.tells(toast(2));
+  expect(toasts.rings(2)).toBe(false);
+  around.holds = true;
+  expect([toasts.rings(2), toasts.rings(null)]).toEqual([true, true]);
 });
 
 test("wtoast_01: a toast is shown, said once and answered once, until the web monitor takes it away", () => {

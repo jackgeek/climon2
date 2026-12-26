@@ -20,7 +20,7 @@ use std::fs;
 use support::{
     Package,
     library::archive,
-    remote::{finish, kept, watched},
+    remote::{finish, kept, report_state, watched},
     view::{Page, gets, got, says},
     web::{pair, stopped_clock},
 };
@@ -62,7 +62,8 @@ fn bursts(package: &Package, page: &mut Page, session: &str, number: u32) {
 /// WLIM-07 (B, M17-18, M20) and WTERM-04: a web view stops acknowledging
 /// while its session writes far more than may wait for it. It is sent
 /// 512 KiB that it did not acknowledge and no more, is still told the
-/// newest state, and stays for as long as it answers pings. Its session
+/// newest state, and stays for as long as it answers pings. The bell of a
+/// toast that it shows is dropped (M24). Its session
 /// writes on, and another web view types into another session and sees what
 /// that shows, as ever. When it acknowledges again it has one new `show`,
 /// of the session as it is then. Keys typed while it is behind, on the
@@ -109,6 +110,11 @@ fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
     says(&package, "Beta", "beta-goes-on");
     quick.until("what Beta says", |page| page.shows("beta-goes-on"));
     bursts(&package, &mut slow, &flood, 2);
+    // Its bell is dropped, and its toast is not.
+    report_state(&package, "Beta", "idle");
+    slow.is_shown_toast("Beta");
+    slow.answers_toast("toast_shown");
+    slow.caught_up();
 
     // It answers pings for longer than a silence lasts, and stays. A
     // release archive has no clock that a test moves.
@@ -141,6 +147,7 @@ fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
     gets(&package, "Flood", "abcde");
     slow.caught_up();
     assert_eq!(slow.show["restoration"], 2, "one show");
+    assert_eq!(slow.bells, [Value::Null; 0], "no bell is made up");
     quick.types(1, "d");
     gets(&package, "Beta", "bd");
     assert_eq!(quick.show["restoration"], 1);

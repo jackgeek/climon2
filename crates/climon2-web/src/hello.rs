@@ -161,9 +161,10 @@ pub(crate) enum Message {
         toast: u64,
     },
     /// The web view has no clear spot for the toast with the number
-    /// `toast`.
+    /// `toast`. It is `held` back when its Snapshot mode is why.
     ToastBlocked {
         toast: u64,
+        held: bool,
     },
     /// The user of the web view dismissed the toast with the number
     /// `toast`.

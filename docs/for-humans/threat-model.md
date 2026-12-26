@@ -858,6 +858,12 @@ use up ever refuses a paired browser.
   that says more events occurred. A session does not repeat that it needs
   attention until the user has looked at it. The notification of a new
   pairing is never held back ([THR-05](#thr-05)).
+- With the [bell](../../crates/climon2-web/README.md#the-bell) on, which it is
+  not by default, a toast about a session or its end makes at most one short
+  sound, in a web view that has the user's focus. The sound says nothing of
+  what the session holds. The browser makes it from numbers of the page's own,
+  so nothing is fetched and the page's content security policy allows no new
+  source.
 
 The limit already stated stands: a flood of traffic that uses up the serving
 machine or the transport is outside the model.

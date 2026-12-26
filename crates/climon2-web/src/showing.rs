@@ -286,6 +286,8 @@ struct Slot {
     /// The newest `toast` message. Empty while it had none to show: a web
     /// view begins with none.
     toast: String,
+    /// The `bell` message that it was not told yet (`toasts`).
+    bell: Option<String>,
     /// The answer to its `session_select`, `session_take_control`,
     /// `paste`, `annotations_set`, `session_delete` or `snapshot_take`,
     /// until the loop takes it.
@@ -325,6 +327,7 @@ impl Slot {
             selection: NO_SELECTION.to_owned(),
             availability: unselected(),
             toast: String::new(),
+            bell: None,
             answer: None,
             jumped: None,
             snapshot: None,
@@ -528,6 +531,7 @@ impl Exchange {
             if slot.flow == Flow::Following {
                 if slot.live.bytes + bytes.len() > LIVE_MOST {
                     slot.drop_waiting();
+                    slot.bell = None;
                     slot.flow = Flow::Behind;
                 } else {
                     slot.live.push(bytes);
