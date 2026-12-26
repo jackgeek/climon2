@@ -178,7 +178,7 @@ test("WTOAST-04, TST-07: Toggle bell turns it on and off, the palette says which
     const after = await page.evaluate((before) => sent.slice(before).map((one) => JSON.parse(one)), before);
     kept.push(after.map((message) => ({ ...message, toast: "it" })));
   };
-  await answers(1);
+  await raises(page, 1, "attention");
   expect(await page.evaluate(() => tones)).toEqual([]);
 
   const toggles = async (state: string, on: boolean) => {
@@ -196,8 +196,10 @@ test("WTOAST-04, TST-07: Toggle bell turns it on and off, the palette says which
   await toggles("on", false);
   await answers(3);
   expect(await page.evaluate(() => tones)).toEqual(["made", "sound", "closed"]);
-  expect(kept[1]).toEqual(kept[0]);
-  expect(kept[2]).toEqual(kept[0]);
+  // Both came right after the palette closed: the bell alone differs.
+  const [on, off] = kept;
+  expect(on).toContainEqual({ type: "toast_shown", toast: "it" });
+  expect(on).toEqual(off);
 });
 
 test("WTERM-10, TST-07: in Snapshot mode the bell rings while its toast waits, and not again when it shows @all", async ({ page, web, clocks }) => {
