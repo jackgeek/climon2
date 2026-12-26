@@ -669,8 +669,14 @@ view connects again by itself.
   field for text of several lines, what they inserted from it, by session
   reference, and a session's name or note that they changed and that is not
   saved, by session reference too. A note that was changed holds what the user
-  left of the stored one. The page shows none of it until it is connected again. Whoever
+  left of the stored one. The page shows none of it until it is connected again,
+  with one exception, which the next item states. Whoever
   can read the memory of the user's browser can read it.
+- A page that was left behind by an upgrade and holds such text, not inserted
+  or saved, does not reload itself. It discards everything else at once and
+  shows that text, however long it waits, until its user reloads or leaves the
+  page. It would otherwise be lost: that page never connects again. Whoever
+  can see the screen can read the text. It is not stored.
 - A page that was asleep measures those ten minutes by the clock when it
   wakes, before it shows anything else. The browser decides when a page that
   wakes first runs its script, so the picture that the browser itself kept
@@ -686,10 +692,12 @@ view connects again by itself.
   everything it holds, drafts included, so a copy the browser keeps for its
   Back button holds no session content. A restored copy loads afresh, which
   counts as the user opening the page.
-- The page reloads itself after an upgrade. Across that one reload it keeps a
+- The page otherwise reloads itself after an upgrade. Across that one reload it keeps a
   marker in the tab: that it reloaded itself, and the identifier of the
   session it was showing. The marker holds no session content, is deleted
-  when read, and is the only thing the web view keeps for a reload. A page
+  when read, and is the only thing the web view keeps for a reload. It proves
+  nothing: the next page signs in as any other, and by the marker it can take a
+  session from nobody. A page
   that reloads to be rid of an impostor's worker ([THR-19](#thr-19)) keeps
   a like marker across that reload, which says only that it reloaded.
 

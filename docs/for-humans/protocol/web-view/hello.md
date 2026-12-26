@@ -90,6 +90,9 @@ From then on it sends one of them again only when it changes.
   session is not kept as the one that the paired browser showed last.
 - A page that is already open when its user taps a notification sends
   [`notification_tap`](notification-tap.md).
+- `opened` is `itself` also when the page reloaded itself because it was of
+  another [build](README.md#versions). `page` is then new, and `session` is
+  that of the page before it, null if that one showed none.
 - `opened` is `user` also when the user pressed Reconnect. `session` is then
   null, though the page has shown one.
 - When `opened` is `user`, the web monitor does not act on `session`.

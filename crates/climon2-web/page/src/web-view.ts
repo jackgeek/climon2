@@ -73,6 +73,7 @@ import { ToastBox } from "./toast-box";
 import { Toasts } from "./toasts";
 import { Snapshots } from "./snapshot";
 import { type Told, View } from "./view";
+import type { Held, Resumed } from "./versions";
 import { presence } from "./viewing";
 import type { Violations } from "./violations";
 
@@ -91,6 +92,8 @@ export type Around = {
   forgets: (revoke: () => void) => void;
   /** The number of the notification whose tap opened the page, the first time it is asked for. */
   tapped: () => number | null;
+  /** What the page comes back to, if it reloaded itself after an upgrade. */
+  resumed: Resumed | null;
 };
 
 /** What a connection has of the web monitor's settings before the web monitor says them. */
@@ -170,11 +173,15 @@ export type WebView = {
    * and which session it showed last stay, and so do the user's drafts.
    */
   empty(): void;
+  /** The session that it showed last, by its reference. */
+  session(): string | null;
+  /** What the user typed and has neither inserted nor saved, also once the web view was emptied. */
+  held(): Held[];
   /** Discards everything that the web view shows and holds, for good. */
   close(): void;
 };
 
-export function webView({ bar, outage, violations, forgets, tapped }: Around): WebView {
+export function webView({ bar, outage, violations, forgets, tapped, resumed }: Around): WebView {
   /** The latest connection: the one that is there or on its way, or was lost last. */
   let link: Link | undefined;
   let shown: { view: View; layout: Layout; choices: Choices; setup: Setup } | undefined;
@@ -185,12 +192,13 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
    */
   const id = pageId();
   /**
-   * Whether the page has shown a web view. From then on it connects again
-   * by itself, also once it is emptied: no user opened it anew.
+   * Whether the page has shown a web view, or reloaded itself. From then on
+   * it connects again by itself, also once it is emptied: no user opened it
+   * anew.
    */
-  let resumes = false;
-  /** The session that the page showed last: its reference, which says nothing of the session. It stays when the page is emptied. */
-  let session: string | null = null;
+  let resumes = resumed !== null;
+  /** The session that the page showed last: its reference, which says nothing of the session. It stays when the page is emptied, and comes with a page that reloaded itself. */
+  let session = resumed?.session ?? null;
   /** What the user wrote to be inserted, and what they inserted. It stays when the page is emptied, for it is theirs and nothing that the web monitor told. */
   const composer = new Composer();
   /** The annotations that the user edits. What is not saved of them stays when the page is emptied, by the reference of its session. */
@@ -798,6 +806,9 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       });
     },
     empty,
+    session: () => session,
+    // The composer calls its field so (index.html).
+    held: () => [...composer.held.map((text) => ({ name: "Text to insert", text })), ...annotating.held],
     close() {
       closed.abort();
       violations.lost();

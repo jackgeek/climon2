@@ -74,6 +74,11 @@ interface Fixtures {
   reported: string[];
   /** Whether the web monitor's home has yet to show the first-run hint. It has shown it, unless a file's `test.use` says otherwise. */
   introduces: boolean;
+  /**
+   * Whether the scenario has programs installed for it alone, which it may
+   * upgrade. No, unless a file's `test.use` says otherwise.
+   */
+  installation: boolean;
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -123,8 +128,9 @@ function scenarios(judge: (faults: string[]) => void) {
     settings: [[], { option: true }],
     reported: [[], { option: true }],
     introduces: [false, { option: true }],
-    web: async ({ browser, addresses, settings, reported, introduces, used }, use, info) => {
-      const web = await WebMonitor.start(addresses, settings, reported, introduces);
+    installation: [false, { option: true }],
+    web: async ({ browser, addresses, settings, reported, introduces, installation, used }, use, info) => {
+      const web = await WebMonitor.start(addresses, settings, reported, introduces, installation);
       await use(web);
       try {
         // It still runs, unless the blanket checks stopped it.

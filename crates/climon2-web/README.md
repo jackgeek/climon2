@@ -709,8 +709,8 @@ Limits:
   not retaken by itself.
 - A web monitor that is stopped or killed passes nothing. After a start by
   hand, a page that comes back shows the take control screen.
-- The page does not yet come back to its session by itself after the reload
-  that follows ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
+- Of several pages that showed or waited for one session, the first that is
+  back has it.
 - On Windows the web monitor does not run yet, and its restart there is
   [#1438](https://github.com/jackgeek/climon2/issues/1438).
 
@@ -2275,7 +2275,8 @@ beside its caption until it is saved or reverted.
 - **The page does not say that the stored value changed meanwhile.** Leaving
   the field then writes over the other client's text.
 - **It is in the page's memory alone.** Leaving or reloading the page discards
-  it without a warning.
+  it without a warning. After an upgrade the page
+  [waits with its reload](#a-page-that-holds-text-after-an-upgrade).
 
 #### The annotations sheet
 
@@ -3041,7 +3042,9 @@ What it promises:
   of the insert.
 - **The text is in the page's memory alone.** It is in no storage of the
   browser and in no log, and only Insert sends it. A reload ends it, and so
-  do leaving the page and a browser that is signed out.
+  do leaving the page and a browser that is signed out. After an upgrade a page
+  with text that was not inserted
+  [waits with its reload](#a-page-that-holds-text-after-an-upgrade).
 - **A lost connection takes nothing.** The composer opens, closes and is
   written in as before. Insert is disabled until the web view is connected
   and its session is live on the page, and a line under the field says so.
@@ -3062,8 +3065,6 @@ What it does not do yet:
 
 - A narrow window without a touch screen has no button for it.
   [The palette](#the-command-palette) has the command.
-- A page that holds a draft does not yet wait with its reload after an upgrade
-  ([#1417](https://github.com/jackgeek/climon2/issues/1417)).
 
 ### The copy panel
 
@@ -4088,7 +4089,7 @@ alone ([#1387](https://github.com/jackgeek/climon2/issues/1387)):
 
 | Code | What the user sees | What the page does |
 |---|---|---|
-| 4000 | The page loads again, or the bar for a page that is [out of date](#a-page-that-is-out-of-date) | It reloads itself, once |
+| 4000 | The page loads again, or says that it is [out of date](#a-page-that-is-out-of-date) or that climon2 [was upgraded](#a-page-that-holds-text-after-an-upgrade) | It reloads itself, once, or waits for its user |
 | 4001 | `The web monitor is restarting`, **Retry now** | It tries at once, and its waits start again |
 | 4002 | `The web monitor was stopped`, **Retry now** | It tries as after any loss |
 | 4003 | The pairing page | It stops, and discards what it holds |
@@ -4617,20 +4618,56 @@ of a challenge, and status 409 for a pairing request
 itself, once:
 
 1. It leaves a marker, `reloaded`, in the tab's session storage and reloads.
-   The marker holds nothing else.
+   The marker holds the reference of the session that the page showed last, if
+   it showed one, and nothing else.
 2. The next page deletes the marker as it reads it. If the web monitor takes
    that page, all is as at any load, and a later upgrade reloads it again.
 3. If that page is of another build too, it stops. It says
    `This page is out of date.` with a Reload button, which has the keyboard,
    and shows and asks nothing else.
 
+The page that is loaded so **comes back as one that lost its connection does**
+([#1417](https://github.com/jackgeek/climon2/issues/1417)): it has its session
+again if nobody took it meanwhile, and otherwise shows the take control screen.
+One whose page before it showed no session shows the sessions list. A reload
+that the user makes is their act, as opening the page is.
+
 A page whose browser allows no session storage stops at once: it could not
 tell the next page that it had reloaded. A pairing that was under way is not
-taken up after the reload: the boxes for a code are shown again. A page that
-holds unsaved text will wait for the user instead, and one that shows a
-session will resume it
-([#1417](https://github.com/jackgeek/climon2/issues/1417)); neither exists
-yet.
+taken up after the reload: the boxes for a code are shown again. A browser that
+is paired after such a reload opens the page as any newly paired one does.
+
+### A page that holds text after an upgrade
+
+A page of another build does not reload itself while it holds text that its
+user typed and that a reload would lose
+([#1417](https://github.com/jackgeek/climon2/issues/1417)):
+
+| Where the text is | What counts |
+|---|---|
+| [The composer](#the-composer) | The draft, and an earlier insert that was changed in the field and not inserted again. Line ends alone do not count. |
+| [The annotations editor](#the-annotations-drawer) | A name or a note that differs from what is stored, one that the user emptied too, and one whose save was not answered. |
+
+The page then shows a card in place of the web view: `climon2 was upgraded.
+Reload to continue.`, each text in a field that can be read, selected and
+copied but not changed, and **Reload**.
+
+- **It waits without end**, and makes no attempt to connect. Also a page that
+  [was emptied](#emptying-the-page) before it learned of the upgrade shows the
+  texts.
+- **Nothing of a session is left on the page.** The card says under which field
+  a text was, and not of which session.
+- **The first text has the keyboard, not Reload.** So what the user is typing
+  as the card comes presses nothing. Tab goes to Reload.
+- **Reload discards the texts**, as the card says. It opens the page anew: the
+  page goes to the session that its paired browser showed last.
+
+What it does not keep: a colour whose save was not answered, what was typed
+into any other field, such as a new browser's name, and a paste that was on its
+way as the web monitor restarted. The last has left the composer's field.
+
+`page/src/versions.ts` decides between the reload, this card and the page that
+is out of date, and `page/src/upgraded.ts` draws the card.
 
 ### A page that cannot draw
 
@@ -5648,6 +5685,20 @@ The licences of the packages, the font and the icons are in
   and starts afresh when Reload is pressed. The same holds for a code that is
   entered, which is not spent, and a page that falls behind while it waits
   for approval reloads to an empty pairing page. The marker is gone each time.
+- `crates/climon2-e2e/browser/tests/upgrade.spec.ts` holds the Page layer of
+  WLOSS-11 and WLIFE-03 in Chromium. Each test installs the second-release
+  fixture over an installation of its own, and the web monitor restarts into
+  it. A page that shows a session is closed with 4001, reloads once, finds the
+  session's reference as its marker and nothing else, and types into its
+  session again without a request. A page whose session another tab took
+  meanwhile shows the take control screen, and that tab types on. Pages with a
+  draft of the composer, with a changed note, and with both on a page that was
+  emptied before show the texts and do not reload; one waits eleven minutes of
+  the test's clock, and what is typed meanwhile presses nothing. **What is
+  simulated:** the fixture has the same page as the release before it, so the
+  test has the page that is there state another build in its sockets.
+  `page/tests/versions.test.ts`, `page/tests/composer.test.ts` and
+  `page/tests/annotating.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/impostor.spec.ts` holds WREQ-04 in
   Chromium, and WREQ-10 and WREQ-16 in all three browsers. The web monitor
   and its page are real; the other party is the impostor stand-in. Its
