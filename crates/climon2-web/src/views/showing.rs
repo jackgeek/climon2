@@ -40,7 +40,8 @@ impl Shows {
             chosen: None,
             restorations: 0,
             stalls: 0,
-            stalled: false,
+            // A window that nothing was sent through has room.
+            stalled: bool::default(),
         }
     }
 
