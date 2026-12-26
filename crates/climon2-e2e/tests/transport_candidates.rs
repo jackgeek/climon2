@@ -10,6 +10,11 @@
 #[allow(dead_code)]
 mod support;
 
+/// #2401: a monitor's own plugin processes (TLK-02 crashed, TLK-09, TLK-10
+/// and HST-06).
+#[path = "transport_candidates/ownership.rs"]
+mod ownership;
+
 use climon2_plugin_stand_in::{Behaviour, EVERYTHING, PluginStandIn, Resolve, Run};
 use climon2_test_term::{Terminal, give_up, refusing::Refusing};
 use serde_json::{Value, json};
@@ -37,7 +42,11 @@ struct Paired {
 
 impl Paired {
     fn new() -> Self {
-        let hub = Package::new();
+        Self::of(Package::new())
+    }
+
+    /// The same, `hub` being the hub's home and installation.
+    fn of(hub: Package) -> Self {
         let still = StillLinks::new(&hub);
         let mut relay = still.relay();
         let pin = relay.mint();
@@ -62,9 +71,17 @@ impl Paired {
     /// Writes into the hub's record of the relay that it is reached
     /// through the plugin `foo`, at the stored address `address`.
     fn through_foo_at(&self, address: &str) {
+        self.edited(0, |record| {
+            record["transport"] = Value::from("foo");
+            record["address"] = Value::from(address);
+        });
+    }
+
+    /// Writes the hub's record of the relay it paired with at `index`, from
+    /// 0, as `edit` makes it.
+    fn edited(&self, index: usize, edit: impl FnOnce(&mut Value)) {
         let mut file = self.record_file();
-        file["relays"][0]["transport"] = Value::from("foo");
-        file["relays"][0]["address"] = Value::from(address);
+        edit(&mut file["relays"][index]);
         fs::write(links(&self.hub).join("relays.json"), file.to_string()).unwrap();
     }
 
