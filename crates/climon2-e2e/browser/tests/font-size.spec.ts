@@ -166,12 +166,12 @@ test("WUI-13: on a phone a finger and the keyboard change the size with the key 
   await fills(page, 13, frames);
 });
 
-test("WUI-13: the size ends at 8 and at 40 pixels, where its button says so and does nothing @all", async ({ page, web, clocks }) => {
+test("WUI-13: the size ends at 6 and at 40 pixels, where its button says so and does nothing @all", async ({ page, web, clocks }) => {
   await given(page, web, "text");
   await shows(page, clocks, "text");
   const chosen = async () => (await asked(page, "preference_set")).map(({ name, value }) => [name, value]);
   for (const [size_, at, other, end] of [
-    [9, smaller(page), larger(page), 8],
+    [7, smaller(page), larger(page), 6],
     [39, larger(page), smaller(page), 40],
   ] as const) {
     await tell(page, [{ ...PREFERENCES, font_size_wide: size_ }]);
@@ -296,7 +296,7 @@ test("WUI-13: retained history keeps its cells and the user's place at every siz
     expect([columns, rows.length], `${pixels} pixels`).toEqual([120, 40]);
   };
   // A user at the newest row stays there.
-  for (const pixels of [30, 8, 13]) {
+  for (const pixels of [30, 6, 13]) {
     await sized(pixels);
     expect((await inSight(page)).at(-1), `${pixels} pixels`).toMatch(/^row 300\./);
   }
@@ -368,7 +368,7 @@ test("WUI-13: a user who is scrolled back in a live session stays on their rows,
   });
   const reports = async () => (await asked(page, "report")).filter(({ scrolled }) => !scrolled).length;
   const live = await reports();
-  for (const pixels of [40, 8, 21]) {
+  for (const pixels of [40, 6, 21]) {
     await tell(page, [{ ...PREFERENCES, font_size_wide: pixels }]);
     await expect.poll(() => size(page)).toBe(pixels);
     await clocks.advance(FRAME);
@@ -389,7 +389,7 @@ test("WUI-13: every cell is in its place at every size @all", async ({ page, web
   const looks = [...["\x1b[0m", "\x1b[1m", "\x1b[3m"].map((look) => look + letters), "\x1b[0m" + "\x1b[31ma\x1b[0m\u2502 b".repeat(columns / 4)];
   await page.evaluate((output) => gives(output), looks.join("\r\n"));
   await shows(page, clocks, letters);
-  for (let pixels = 8; pixels <= 40; pixels += 1) {
+  for (let pixels = 6; pixels <= 40; pixels += 1) {
     await tell(page, [{ ...PREFERENCES, font_size_wide: pixels }]);
     await expect.poll(() => size(page)).toBe(pixels);
     await clocks.advance(FRAME);

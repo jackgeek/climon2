@@ -566,6 +566,13 @@ body {
   min-width: 100%;
 }
 
+/* After a change of the font size xterm.js leaves its text box where the
+   cursor was at the old one. It is not to make room to scroll to under the
+   last row, where nothing is. */
+#terminal.retained .xterm-screen {
+  overflow: clip;
+}
+
 /* What the page says over a session that is scrolled back, or whose older
    history is not shown and that has none to scroll to. It lies over the last
    rows, beside the scroll bar, so that the session keeps its room. The words

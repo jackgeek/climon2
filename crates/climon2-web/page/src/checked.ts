@@ -170,7 +170,7 @@ const refusal = object({
 
 /** A length on the page and a size of its text, in CSS pixels. */
 const pixels = whole(1, 65_535);
-const size = whole(8, 40);
+const size = whole(6, 40);
 
 /** The fields of the messages of each type, without `type` itself. */
 const TYPES: {

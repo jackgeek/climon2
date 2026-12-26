@@ -20,7 +20,7 @@ with exactly these fields:
 | `key_mode` | text | `direct` or `prefixed`. |
 | `sidebar` | text | `expanded`, `collapsed` or `closed`. |
 | `sidebar_width`, `annotations_height` | whole number, 1 to 65535 | A length in CSS pixels. The page keeps it within its layout's limits each time it draws. |
-| `font_size_wide`, `font_size_phone` | whole number, 8 to 40 | The size of the session's text in each layout, in CSS pixels. |
+| `font_size_wide`, `font_size_phone` | whole number, 6 to 40 | The size of the session's text in each layout, in CSS pixels. |
 | `key_row` | list of text | The keys and buttons of the key row, in order. |
 | `drawers_hidden`, `bell`, `first_run_hint_shown`, `strip_decorations`, `screen_reader_mode`, `minimum_contrast`, `phone_zoom` | true or false | |
 
