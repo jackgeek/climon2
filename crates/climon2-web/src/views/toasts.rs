@@ -17,14 +17,19 @@ impl Open {
     pub(super) fn toasts(&mut self, message: Message) -> Result<Message, bool> {
         let (toast, how) = match message {
             Message::ToastShown { toast } => (toast, How::Shown),
-            Message::ToastBlocked { toast, held: false } => (toast, How::Blocked),
-            Message::ToastBlocked { toast, held: true } => (toast, How::Held),
+            Message::ToastBlocked { toast, held } => (toast, blocked(held)),
             Message::ToastDismissed { toast } => (toast, How::Dismissed),
             other => return Ok(other),
         };
         self.shows.line().ask(Ask::Toast(Toasted { toast, how }));
         Err(true)
     }
+}
+
+/// What a web view did that has no clear spot for a toast, or that `held`
+/// it back.
+fn blocked(held: bool) -> How {
+    if held { How::Held } else { How::Blocked }
 }
 
 /// The web view of `line` says in a toast why the choice of a preference

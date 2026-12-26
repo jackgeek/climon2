@@ -91,6 +91,17 @@ enum Blocked {
 }
 
 impl Blocked {
+    /// What a web view has no spot for once it did `how` with a toast that
+    /// is an `announcement` or is not.
+    fn by(how: How, announcement: bool) -> Self {
+        match (how, announcement) {
+            (How::Blocked | How::Held, true) => Self::Everything,
+            (How::Blocked, false) => Self::Toasts,
+            (How::Held, false) => Self::Held,
+            (How::Shown | How::Dismissed, _) => Self::Nothing,
+        }
+    }
+
     /// Whether there may be a spot for a toast that is an `announcement`,
     /// or for one that is not.
     fn leaves_room(self, announcement: bool) -> bool {
@@ -134,12 +145,7 @@ impl Toasting {
     /// dismissed here, and one that it shows once that is told another.
     fn does(&mut self, how: How, announcement: bool, now: Duration) {
         self.shown = how == How::Shown;
-        self.blocked = match (how, announcement) {
-            (How::Blocked | How::Held, true) => Blocked::Everything,
-            (How::Blocked, false) => Blocked::Toasts,
-            (How::Held, false) => Blocked::Held,
-            (How::Shown | How::Dismissed, _) => Blocked::Nothing,
-        };
+        self.blocked = Blocked::by(how, announcement);
         self.owing(false, now);
         if how == How::Dismissed {
             self.waited = Duration::ZERO;
@@ -306,13 +312,21 @@ impl<H: Copy + Eq> Viewers<H> {
             let announcement = said.as_ref().is_some_and(is_announcement);
             let offered = toast.is_some() && viewer.toast.blocked.leaves_room(announcement);
             viewer.toast.owing(offered, now);
-            if viewer.toast.blocked == Blocked::Held {
-                sessions.holds(viewer.holder);
-            }
-            if sessions.bell(viewer.holder) {
+            if viewer.rings(sessions) {
                 exchange.bell(*view, viewer.toast.told);
             }
         }
+    }
+}
+
+impl<H: Copy> Viewer<H> {
+    /// Whether a bell is to ring in its web view now. One that holds its
+    /// toasts back has it ring for each that waits.
+    fn rings<S: Sessions<Holder = H>>(&self, sessions: &mut S) -> bool {
+        if self.toast.blocked == Blocked::Held {
+            sessions.holds(self.holder);
+        }
+        sessions.bell(self.holder)
     }
 }
 
@@ -644,6 +658,40 @@ mod tests {
         });
         assert_eq!(shown.asks([did(8, How::Held)]), ["Held 1"]);
         assert_eq!(room(&shown), [false, false]);
+    }
+
+    /// TST-07, WTERM-10, with the monitor library itself: a toast that a
+    /// web view holds back rings there once, as it comes to wait, and not
+    /// again as it shows. One that shows at once rings as it does.
+    #[test]
+    fn tst_07_the_library_rings_once_for_a_toast_that_a_web_view_holds_back() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        stood.turn();
+        let holder = stood.stepped.monitor.holders()[1];
+        let mut rings = |how: Option<How>, raised: Option<&str>| {
+            if let Some(text) = raised {
+                let toast = toasting(Does::Notice(Kind::Attention, text.to_owned()));
+                stood.stepped.acts(holder, toast, &stood.views);
+                stood.turn();
+            }
+            let toast: Value = serde_json::from_str(&line.toast()).unwrap();
+            if let Some(how) = how {
+                let toast = toast["toast"]["id"].as_u64().unwrap();
+                line.ask(Ask::Toast(Toasted { toast, how }));
+            }
+            stood.turn();
+            line.bell().is_some()
+        };
+        assert!(!rings(None, Some("one")), "nobody has shown it yet");
+        assert!(rings(Some(How::Shown), None));
+        assert!(!rings(Some(How::Dismissed), None));
+        assert!(rings(Some(How::Held), Some("two")));
+        assert!(!rings(None, None), "once");
+        assert!(rings(None, Some("three")), "another waits behind it");
+        line.ask(Ask::Report(VIEWED));
+        assert!(!rings(None, None));
+        assert!(!rings(Some(How::Shown), None), "it rang before");
     }
 
     /// WTOAST-02: a web view that is away has no room, and its page is
