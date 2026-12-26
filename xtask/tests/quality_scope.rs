@@ -1,12 +1,7 @@
 //! `tools/quality-scope.sh` decides, for one run of quality.yml, which
-//! own-hardware gates run and what they mutate against. On the TUI look
-//! feature's branches (`feature/tui-look` and its ticket branches,
-//! `tui-look/*`, #1455) a push runs no gate. A manual run on a ticket branch
-//! runs the Linux and the macOS gate against the feature branch; a manual run
-//! on the feature branch runs every gate against main (owner decisions,
-//! 2026-11-27 and 2026-12-18).
+//! own-hardware gates run and what they mutate against.
 //!
-//! #1733: on any other branch but main, a push gates only while an open pull
+//! #1733: on any branch but main, a push gates only while an open pull
 //! request that is not a draft has that branch as its head, and a manual run
 //! can ask to select gates by changed paths, as a push does (owner decision,
 //! 2026-12-20).
@@ -39,8 +34,8 @@ fn commit(dir: &Path, name: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-/// A checkout whose `origin/main` is `main`, whose `origin/feature/tui-look` is
-/// `feature`, one commit on, and whose `ticket` is one commit on from that.
+/// A checkout whose `origin/main` is `main`, whose `feature` is one commit on,
+/// and whose `ticket` is one commit on from that.
 struct Repo {
     dir: tempfile::TempDir,
     first: String,
@@ -57,10 +52,6 @@ fn repo() -> Repo {
     let main = commit(path, "main");
     git(path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let feature = commit(path, "feature");
-    git(
-        path,
-        &["update-ref", "refs/remotes/origin/feature/tui-look", "HEAD"],
-    );
     let ticket = commit(path, "ticket");
     Repo {
         dir,
@@ -169,55 +160,17 @@ fn moving_the_registry_without_editing_shipped_source_needs_no_native_worker() {
 }
 
 #[test]
-fn a_push_to_the_tui_look_features_branches_runs_no_gate() {
-    let repo = repo();
-    for (head, branch) in [
-        (&repo.ticket, "tui-look/1460-drawers"),
-        (&repo.feature, "feature/tui-look"),
-    ] {
-        let (_, gates) = scope(&repo, head, "push", branch, &repo.main);
-        assert_eq!(gates, "", "{branch}");
-    }
-}
-
-#[test]
-fn a_manual_run_on_a_tui_look_ticket_branch_runs_linux_and_macos_against_its_feature_branch() {
-    let repo = repo();
-    for branch in [
-        "tui-look/1460-drawers",
-        // The TUI look has no Stack W: a win- name gets no Windows gate.
-        "tui-look/win-1460-drawers",
-    ] {
-        let outcome = scope(&repo, &repo.ticket, "workflow_dispatch", branch, "");
-        assert_eq!(outcome, outputs(&repo.feature, "linux,macos"), "{branch}");
-    }
-}
-
-#[test]
-fn a_manual_run_on_the_tui_look_feature_branch_runs_every_gate_against_main() {
-    let repo = repo();
-    let outcome = scope(
-        &repo,
-        &repo.feature,
-        "workflow_dispatch",
-        "feature/tui-look",
-        "",
-    );
-    assert_eq!(outcome, outputs(&repo.main, ALL));
-}
-
-#[test]
 fn other_branches_select_against_main_and_manual_runs_allow_every_gate() {
     let repo = repo();
     for event in ["push", "workflow_dispatch"] {
-        // A name that only resembles the TUI look's is not one of its branches,
-        // and the web monitor's have no rule of their own.
+        // No feature's branches have a rule of their own: not the web monitor's,
+        // and no longer the TUI look's, which landed (#2153).
         for branch in [
             "fix/other",
             "feature/web-monitor",
             "web-monitor/1301-x",
-            "feature/tui-look-2",
-            "x/tui-look/1",
+            "feature/tui-look",
+            "tui-look/1460-drawers",
         ] {
             let outcome = scope(&repo, &repo.ticket, event, branch, &repo.feature);
             let gates = if event == "push" { "linux" } else { ALL };
@@ -326,14 +279,4 @@ fn a_manual_run_with_changed_paths_selects_the_gates_a_push_would() {
         &[("CHANGED", "true")],
     );
     assert_eq!(outcome, outputs(&repo.main, "linux,windows"));
-    // The TUI look feature's branches keep their own rules.
-    let outcome = scope_with(
-        &repo,
-        &repo.ticket,
-        "workflow_dispatch",
-        "tui-look/1460-drawers",
-        "",
-        &[("CHANGED", "true")],
-    );
-    assert_eq!(outcome, outputs(&repo.feature, "linux,macos"));
 }

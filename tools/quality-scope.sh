@@ -14,57 +14,35 @@
 set -euo pipefail
 
 gates=linux,windows,macos
-against=origin/main
-stack=
-# The TUI look feature (#1455) lands on one feature branch, feature/tui-look,
-# through ticket branches named tui-look/*. A ticket branch is gated on Linux
-# and macOS, against the feature branch; the feature branch on every platform,
-# against main. Neither is gated on a push: one manual run gates a whole stack
-# of ticket branches from its top (owner decisions, 2026-11-27 and 2026-12-18).
-# tools/agents/ci-failure.sh names tui-look/* too: any other branch whose push
-# selected no gate still needs a manual run to land (#2205).
-case "$REF" in
-  refs/heads/tui-look/*)
-    gates=linux,macos
-    against=origin/feature/tui-look
-    ;;
-esac
-case "$REF" in
-  refs/heads/tui-look/* | refs/heads/feature/tui-look)
-    if [[ "$EVENT" != workflow_dispatch ]]; then gates=; fi
-    stack=1
-    ;;
-esac
-# Hold by default (owner decision, 2026-12-20, #1733): a push to any other
-# branch gates only when an open pull request that is not a draft has that
+# Hold by default (owner decision, 2026-12-20, #1733): a push to any branch
+# but main gates only when an open pull request that is not a draft has that
 # branch as its head. A failed look-up leaves PR empty, and any doubt runs the
 # gates, as #447 does.
 if [[ "$EVENT" == push && "$REF" != refs/heads/main \
   && ("${PR:-}" == draft || "${PR:-}" == none) ]]; then
   gates=
 fi
-# A manual run asked to select by changed paths costs what a push would. The
-# TUI look feature's branches keep their own rules.
+# A manual run asked to select by changed paths costs what a push would.
 by_paths=
-if [[ "$EVENT" == push || ("$EVENT" == workflow_dispatch && "${CHANGED:-}" == true && -z "$stack") ]]; then
+if [[ "$EVENT" == push || ("$EVENT" == workflow_dispatch && "${CHANGED:-}" == true) ]]; then
   by_paths=1
 fi
 
 # main mutates what this push changed; any other branch what it changes
-# against the branch it will merge into, as a pull request's gate did.
+# against main.
 if [[ "$REF" == refs/heads/main ]]; then
   base="$BEFORE"
   if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
     base=HEAD~1
   fi
 else
-  base="$(git merge-base "$against" HEAD)"
+  base="$(git merge-base origin/main HEAD)"
 fi
 base=$(git rev-parse --verify "$base^{commit}")
 if [[ -n "$by_paths" && -n "$gates" ]]; then
   gates=$(python3 "$(dirname "$0")/quality_paths.py" "$base")
   if [[ -n "$gates" && "$REF" != refs/heads/main ]]; then
-    behind=$(git rev-list --first-parent --count "$base..$against")
+    behind=$(git rev-list --first-parent --count "$base..origin/main")
     if (( behind > 100 )); then
       echo "::error::Mutation base $base is $behind main-line commits behind. Update from main, or run Quality manually on this branch without changed_paths to qualify the full difference." >&2
       exit 1

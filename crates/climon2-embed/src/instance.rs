@@ -215,6 +215,9 @@ pub struct Declined {
     /// There was no room for it (`CM1_FULL`), and an answer still awaited
     /// frees some: the same request may be accepted after it (#1266).
     pub full: bool,
+    /// There was no room for it, so it was never sent, whether or not an
+    /// answer is to come that frees some (#2244).
+    pub unsent: bool,
     /// The daemon refused it without effect, so sending it again cannot
     /// repeat it (#1919).
     pub rejected: bool,
@@ -226,6 +229,7 @@ impl Declined {
         Self {
             why,
             full: code == native::FULL,
+            unsent: code == native::FULL,
             rejected: false,
         }
     }
@@ -258,6 +262,7 @@ impl From<String> for Declined {
         Self {
             why,
             full: false,
+            unsent: false,
             rejected: false,
         }
     }
@@ -420,6 +425,7 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
         | Request::PullClipboard => unauthorized(request, generation),
         Request::Ready(held)
         | Request::Acknowledge(held)
+        | Request::Break(held)
         | Request::Focus(held, _)
         | Request::Viewing(held, _) => authorized(request, held),
         Request::Input(held, ref bytes)
@@ -533,15 +539,23 @@ fn kill_request(request_id: u64) -> native::Request {
     }
 }
 
-/// Ready, Acknowledge, Focus and Set viewing carry their authority, and
+/// Ready, Acknowledge, Break, Focus and Set viewing carry their authority, and
 /// Focus and Set viewing their value as a flag.
 fn authorized(request: &Request, held: Authority) -> (u32, native::RequestArgs) {
     let authority = native_authority(held);
     match *request {
         Request::Focus(_, focused) => flag(native::FOCUS, authority, focused),
         Request::Viewing(_, viewing) => flag(native::VIEWING, authority, viewing),
-        Request::Acknowledge(_) => (native::ACKNOWLEDGE, native::RequestArgs { authority }),
-        _ => (native::READY, native::RequestArgs { authority }),
+        _ => (bare(request), native::RequestArgs { authority }),
+    }
+}
+
+/// The tag of a request that carries its authority alone.
+fn bare(request: &Request) -> u32 {
+    match request {
+        Request::Acknowledge(_) => native::ACKNOWLEDGE,
+        Request::Break(_) => native::BREAK,
+        _ => native::READY,
     }
 }
 
@@ -691,7 +705,7 @@ mod tests {
     /// FOC-01 and STA-08 (pure supplement, the header's `CM1_VIEWING` and
     /// `CM1_ACKNOWLEDGE`; #114): Set viewing goes as a flag under its
     /// authority, 1 for viewing and 0 for not, with zero reserved bytes;
-    /// Acknowledge as its authority alone, as Ready does.
+    /// Acknowledge and Break as their authority alone, as Ready does.
     #[test]
     fn viewing_and_acknowledge_become_their_native_requests() {
         let held = Authority {
@@ -716,6 +730,7 @@ mod tests {
         }
         for (request, tag) in [
             (Request::Acknowledge(held), native::ACKNOWLEDGE),
+            (Request::Break(held), native::BREAK),
             (Request::Ready(held), native::READY),
         ] {
             let request = native_request(11, &request, 1);
@@ -1059,9 +1074,11 @@ mod tests {
         let of = |code| Declined::of(code, "why".to_owned());
         assert!(of(native::FULL).full);
         assert_eq!(Declined::full("why".to_owned()), of(native::FULL));
-        for declined in [of(native::CLOSED), of(native::FULL).lasting(), "why".into()] {
+        assert!(of(native::FULL).unsent);
+        let lasting = (of(native::FULL).lasting(), true);
+        for (declined, unsent) in [(of(native::CLOSED), false), lasting, ("why".into(), false)] {
             assert_eq!((declined.why.as_str(), declined.full), ("why", false));
-            assert!(!declined.rejected);
+            assert_eq!((declined.unsent, declined.rejected), (unsent, false));
         }
     }
 

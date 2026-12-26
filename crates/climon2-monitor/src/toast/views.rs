@@ -128,6 +128,17 @@ impl Toasts {
         self.merge(plain(kind, text), views);
     }
 
+    /// Input typed into `id`, labelled `label`, may not have arrived
+    /// (#2114): merged as any notice is, for `view`, which it was typed in.
+    pub(crate) fn unconfirmed_in(&mut self, view: HolderId, id: SessionAt, label: String) {
+        let views = self.among(&[view]);
+        let toast = Toast {
+            session: Some(id),
+            ..plain(Kind::Unconfirmed, label)
+        };
+        self.merge(toast, views);
+    }
+
     /// An announcement saying `text` for `views`: each one shows it before
     /// any other toast, and before it can go.
     pub(crate) fn announcement(&mut self, views: &[HolderId], text: String) {

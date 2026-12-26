@@ -72,10 +72,21 @@ fn set_annotations(change: &Change) -> SetAnnotations {
 fn authorized(request: &climon2_embed::request::Request) -> Arguments {
     use climon2_embed::request::Request as Asked;
     match request {
-        Asked::Ready(held) => Arguments::Ready(authority(held)),
-        Asked::Acknowledge(held) => Arguments::Acknowledge(authority(held)),
         Asked::Focus(..) | Asked::Viewing(..) => flagged(request),
-        resized => self::resized(resized),
+        Asked::Resize(..) => resized(request),
+        Asked::Ready(held) => Arguments::Ready(authority(held)),
+        key => pressed(key),
+    }
+}
+
+/// What a key of the user's asks of the session with no byte of its own,
+/// Acknowledge or Break: its authority alone.
+fn pressed(request: &climon2_embed::request::Request) -> Arguments {
+    use climon2_embed::request::Request as Asked;
+    match request {
+        Asked::Acknowledge(held) => Arguments::Acknowledge(authority(held)),
+        Asked::Break(held) => Arguments::Break(authority(held)),
+        other => unreachable!("{other:?} carries more than its authority"),
     }
 }
 
@@ -160,6 +171,7 @@ mod tests {
                 Asked::Acknowledge(held()),
                 Arguments::Acknowledge(link_held()),
             ),
+            (Asked::Break(held()), Arguments::Break(link_held())),
             (
                 Asked::Resize(held(), size),
                 Arguments::Resize(Resize {

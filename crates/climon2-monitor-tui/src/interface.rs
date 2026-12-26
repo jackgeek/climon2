@@ -55,6 +55,8 @@ pub(super) struct Interface {
     /// The clock the interface paints, animates and acts by: the
     /// system's, which a test replaces with one it moves.
     clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    /// The clock the shutdown's deadline runs on, as the library has it.
+    leaves: std::sync::Arc<dyn library::Clock + Send + Sync>,
     /// When the host read being routed arrived, on that clock: the time of
     /// every mouse press in it, so the count of a double click that arrives
     /// whole never depends on how long the monitor took over it (#1506).
@@ -174,6 +176,7 @@ impl Interface {
             dispatch,
             filter,
             tips,
+            leaves,
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
@@ -214,7 +217,7 @@ impl Interface {
             link_clock: link_clock(),
             look_clock: std::sync::Arc::new(System),
             schedule_clock: schedule_clock(),
-            shutdown_clock: std::sync::Arc::new(library::Shutdown),
+            shutdown_clock: leaves.clone(),
             toasts: timings,
         })?;
         let clock = interface_clock();
@@ -242,6 +245,7 @@ impl Interface {
             asked,
             read: clock.now(),
             clock,
+            leaves,
             said: None,
             flash: dropped::Flash::new(beat),
             watch: links::Watch::default(),
@@ -290,7 +294,7 @@ impl Interface {
     fn shut_down(&mut self, host: &mut Host, hosting: bool) -> io::Result<()> {
         self.monitor.shut_down();
         let mut hosted = Ok(());
-        while let Some(waiting) = self.monitor.waiting(library::shutdown_now()) {
+        while let Some(waiting) = self.monitor.waiting(self.leaves.now()) {
             hosted = hosted.and_then(|()| self.exiting(host, hosting, waiting));
             self.monitor.waited();
         }
@@ -416,11 +420,13 @@ impl Interface {
     }
 
     /// An event that changes what the interface shows: a save's answer or
-    /// another monitor's change goes to the annotations editor, anything
-    /// else to the device.
+    /// another monitor's change goes to the annotations editor, typed keys
+    /// that may not have arrived are said by a toast, anything else goes to
+    /// the device.
     fn shown_event(&mut self, event: library::Event) {
         match event {
             library::Event::Annotations(id, annotated) => self.annotated(&id, annotated),
+            library::Event::Unconfirmed(id) => self.unconfirmed(id),
             event => self.device.delivered(event),
         }
     }
@@ -493,20 +499,33 @@ impl Interface {
     fn handle(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {
         match event {
             Event::End(ending) => Ok(Some(ending)),
-            Event::Resize(size) => {
-                self.thaw();
-                self.selecting.end();
-                self.device.screen.resize(size);
-                self.shrunk();
-                self.placed();
-                // The drawer may show another form, with other room for rows.
-                self.reveal(&self.monitor.rows());
-                self.ask(library::Action::Drive(Drive::Resize));
-                self.show().map(|()| None)
-            }
             Event::Input(bytes) => self.input(bytes),
-            Event::Idle => Ok(None),
+            beside => self.signalled(beside),
         }
+    }
+
+    /// What the host says beside its input, if anything: its new size, or
+    /// Ctrl+Break, from a console that reports the key as an event.
+    fn signalled(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {
+        match event {
+            Event::Resize(size) => self.sized(size).map(|()| None),
+            Event::Break => self.routed(Routed::Break, &mut Default::default()),
+            _ => Ok(None),
+        }
+    }
+
+    /// The host has `size` now: everything is laid out for it, and the
+    /// selected session resized.
+    fn sized(&mut self, size: climon2_core::protocol::TerminalSize) -> io::Result<()> {
+        self.thaw();
+        self.selecting.end();
+        self.device.screen.resize(size);
+        self.shrunk();
+        self.placed();
+        // The drawer may show another form, with other room for rows.
+        self.reveal(&self.monitor.rows());
+        self.ask(library::Action::Drive(Drive::Resize));
+        self.show()
     }
 
     /// Each step's frame: at once after a host read, so input, the large
@@ -822,7 +841,9 @@ mod tests {
     }
 
     /// [`started_on`], sharing the tip that `tips` leads to: every other
-    /// test's interface starts as with `tui.show_tips` off.
+    /// test's interface starts as with `tui.show_tips` off. Its shutdown's
+    /// deadline is on a clock that stands still, so no time the machine
+    /// takes over it makes it unconfirmed (#2240).
     pub(super) fn started_tipping(
         directory: &std::path::Path,
         config: &[u8],
@@ -847,6 +868,7 @@ mod tests {
             dispatch,
             filter: "info".to_owned(),
             tips,
+            leaves: std::sync::Arc::new(Still::at(climon2_platform::clock::epoch())),
         };
         super::Interface::start(size, started).unwrap()
     }
@@ -941,13 +963,14 @@ mod tests {
 
     impl Drop for Stopping {
         /// Shuts the monitor down and waits for it; the runtime directory
-        /// is kept when it did not stop cleanly.
+        /// is kept when it did not stop cleanly. One that hangs is given up
+        /// on, with what it waited for.
         fn drop(&mut self) {
             let monitor = &mut self.0.monitor;
             let used = monitor.runtime().to_owned();
             monitor.shut_down();
-            crate::give_up::wait_for("the monitor's shutdown", || {
-                if monitor.waiting(climon2_monitor::shutdown_now()).is_none() {
+            let ended = crate::give_up::poll_for(|| {
+                if monitor.waiting(self.0.leaves.now()).is_none() {
                     return Some(());
                 }
                 monitor.waited();
@@ -958,6 +981,7 @@ mod tests {
             self.1.kept = !stopped;
             if !std::thread::panicking() {
                 let runtime = self.1.path.display();
+                assert!(ended.is_some(), "gave up on a shutdown: {verdict:?}");
                 assert!(stopped, "{verdict:?}; {runtime} is left");
                 // The directory removed is the one the monitor itself
                 // used, so a monitor that moves its own cannot pass while

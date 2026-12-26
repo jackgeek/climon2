@@ -21,8 +21,10 @@
 //!    at most once and replaces at most one restoration.
 //! 3. Report each restoration whose every byte was sent with
 //!    [`Control::restored`].
-//! 4. Admit an attachment's application input only while
-//!    [`Control::admits_input`] holds for it.
+//! 4. Restore a ready controller that fell behind the session's output, and
+//!    caught up, with [`Control::redraw`].
+//! 5. Admit an attachment's application input only as [`Control::authorize`]
+//!    allows.
 
 mod attachments;
 mod authority;
@@ -89,7 +91,8 @@ pub enum Effect {
     },
     /// The size the controller's restoration is serialized for changed,
     /// before readiness or, for a canonical controller, at a new session
-    /// geometry: its current restoration ends now, and `authority` replaces
+    /// geometry, or the controller fell behind the session's output and is
+    /// redrawn: its current restoration ends now, and `authority` replaces
     /// it within the same period, snapshotted for a host of size `host`.
     Restore {
         conn: ConnectionId,
@@ -228,7 +231,8 @@ impl Control {
     }
 
     /// Whether `conn` is the controller and has confirmed readiness for its
-    /// current restoration.
+    /// current restoration. While a redraw catches it up it has not, though
+    /// its input is still admitted ([`Control::authorize`]).
     pub fn admits_input(&self, conn: ConnectionId) -> bool {
         match &self.stage {
             Stage::Open(Open::Attached(attachments)) => attachments.controller.admits(conn),
@@ -533,6 +537,26 @@ impl Control {
         if !restoring {
             return Vec::new();
         }
+        self.fail(conn)
+    }
+
+    /// The controller `conn`, ready, fell behind the session's output and
+    /// has caught up: a new restoration within its period, or its loss when
+    /// none can be issued.
+    pub fn redraw(&mut self, conn: ConnectionId) -> Vec<Effect> {
+        if !self.admits_input(conn) {
+            return Vec::new();
+        }
+        if !self.grants.issued.can_restore() {
+            return self.fail(conn);
+        }
+        attached(&mut self.stage)
+            .map(|attachments| attachments.controller.redraw(&mut self.grants.issued))
+            .unwrap_or_default()
+    }
+
+    /// Closes `conn`, which counts as lost.
+    fn fail(&mut self, conn: ConnectionId) -> Vec<Effect> {
         [vec![Effect::Disconnect { conn }], self.lost(conn)].concat()
     }
 
@@ -673,6 +697,7 @@ mod tests {
             Ok(Controlling {
                 authority: authority(period, restoration),
                 phase,
+                open_since: None,
             })
         }
 

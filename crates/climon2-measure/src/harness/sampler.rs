@@ -6,6 +6,7 @@
 use crate::sample::{self, Sample, Tick};
 use std::{
     collections::BTreeMap,
+    io,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -64,13 +65,18 @@ impl Baseline {
         }
     }
 
-    /// What `daemons` hold now, before any client.
-    pub fn of(daemons: &[i32]) -> Self {
-        let counts: Vec<(i32, u32)> = daemons
-            .iter()
-            .filter_map(|&pid| Some((pid, sample::sample(pid)?.descriptors)))
-            .collect();
-        Self::from_counts(&counts, cfg!(windows))
+    /// What `daemons` hold before any client, once each has held it for
+    /// [`HOLD`]: on Windows a daemon opens two handles more within
+    /// milliseconds of reporting readiness, which a baseline read before
+    /// that would take for a client's connection for ever (#2123). An error
+    /// if some daemon's count still changes at `bound`.
+    pub fn settled(daemons: &[i32], bound: Duration) -> io::Result<Self> {
+        let start = Instant::now();
+        let counts = settle(bound, || {
+            thread::sleep(Duration::from_millis(10));
+            (start.elapsed(), descriptors(daemons))
+        })?;
+        Ok(Self::from_counts(&counts, cfg!(windows)))
     }
 
     /// What `daemon` holds with no client: its own count if known, or what
@@ -81,12 +87,70 @@ impl Baseline {
 
     /// Whether a client is connected to `daemon`.
     pub fn connected(&self, daemon: i32) -> bool {
-        sample::sample(daemon).is_some_and(|sample| sample.descriptors > self.idle(daemon))
+        !self.attached(&[daemon]).is_empty()
     }
 
-    /// How many of `daemons` have a client connected.
-    pub fn count(&self, daemons: &[i32]) -> u32 {
-        daemons.iter().filter(|&&pid| self.connected(pid)).count() as u32
+    /// Of daemons' `counts`, those above what the daemon holds with no
+    /// client.
+    pub fn beyond(&self, counts: &[(i32, u32)]) -> Vec<(i32, u32)> {
+        let above = |&&(daemon, count): &&(i32, u32)| count > self.idle(daemon);
+        counts.iter().filter(above).copied().collect()
+    }
+
+    /// Those of `daemons` that have a client connected, each with the
+    /// descriptors it holds.
+    pub fn attached(&self, daemons: &[i32]) -> Vec<(i32, u32)> {
+        self.beyond(&descriptors(daemons))
+    }
+}
+
+/// How many descriptors each of `daemons` that runs holds now.
+fn descriptors(daemons: &[i32]) -> Vec<(i32, u32)> {
+    daemons
+        .iter()
+        .filter_map(|&pid| Some((pid, sample::sample(pid)?.descriptors)))
+        .collect()
+}
+
+/// What each daemon holds, and since when it has held just that.
+type Held = BTreeMap<i32, (u32, Duration)>;
+
+/// `counts`, read at `at`, each held since `before` if it has not changed.
+fn holding(before: &Held, at: Duration, counts: Vec<(i32, u32)>) -> Held {
+    let since = |daemon, count| match before.get(&daemon) {
+        Some(&(held, since)) if held == count => since,
+        _ => at,
+    };
+    counts
+        .into_iter()
+        .map(|(daemon, count)| (daemon, (count, since(daemon, count))))
+        .collect()
+}
+
+/// Each daemon's count once every one has held its own for [`HOLD`], look
+/// after look; `look` gives the time and the counts then.
+fn settle(
+    bound: Duration,
+    mut look: impl FnMut() -> (Duration, Vec<(i32, u32)>),
+) -> io::Result<Vec<(i32, u32)>> {
+    let mut held = Held::new();
+    loop {
+        let (at, counts) = look();
+        held = holding(&held, at, counts);
+        let changing = held
+            .iter()
+            .find(|(_, (_, since))| at.saturating_sub(*since) < HOLD);
+        let Some((daemon, (count, _))) = changing else {
+            return Ok(held
+                .into_iter()
+                .map(|(daemon, (count, _))| (daemon, count))
+                .collect());
+        };
+        if at >= bound {
+            return Err(io::Error::other(format!(
+                "daemon {daemon}'s descriptors never settled; it holds {count}"
+            )));
+        }
     }
 }
 
@@ -239,6 +303,45 @@ mod tests {
             (shared.mode, shared.idle(1), shared.idle(9)),
             (101, 101, 101)
         );
+    }
+
+    /// The counts a Windows runner gave (#2123): a daemon that has just
+    /// reported readiness holds 102 handles, and 104 a moment later.
+    /// Its baseline is the 104, and an idle daemon has no client.
+    #[test]
+    fn a_baseline_waits_until_a_starting_daemon_holds_all_it_will() {
+        let ms = Duration::from_millis;
+        let mut looks = [
+            (0, 102),
+            (3, 104),
+            (200, 104),
+            (302, 104),
+            (303, 104),
+            (304, 1),
+        ]
+        .into_iter()
+        .map(|(at, count)| (ms(at), vec![(7, count), (8, 110)]));
+        let counts = settle(ms(60_000), || looks.next().unwrap()).unwrap();
+        assert_eq!(counts, [(7, 104), (8, 110)]);
+        assert_eq!(looks.next().unwrap().0, ms(304), "settled at 303 ms");
+        let baseline = Baseline::from_counts(&counts, true);
+        assert_eq!(baseline.beyond(&[(7, 104), (8, 110)]), []);
+        assert_eq!(baseline.beyond(&[(7, 107), (8, 110)]), [(7, 107)]);
+    }
+
+    /// A daemon whose count never holds is an error at the bound, naming it.
+    #[test]
+    fn a_count_that_never_holds_is_an_error() {
+        let mut second = 0;
+        let error = settle(Duration::from_secs(60), || {
+            second += 1;
+            let at = Duration::from_millis(second * 200);
+            (at, vec![(7, 100 + second as u32 % 2), (8, 110)])
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("daemon 7's"), "{error}");
+        assert_eq!(second, 300);
     }
 
     /// A connection counts once held for 300 ms, sample after sample, from

@@ -2,7 +2,8 @@
 //! session, each in its own host terminal of the case's geometry.
 
 use super::{
-    Bench, Fleet, Measured, PREFIX, PROBE, Probes, Tokens, connected, disconnected, host, input,
+    Bench, Fleet, Measured, PREFIX, PROBE, Probes, Tokens, connected, departure, disconnected,
+    host, input,
     monitor::{arrival, new_arrival, storm_or_input},
     ready_for_input,
     sampler::{Sampler, Watched},
@@ -37,7 +38,8 @@ impl Bench {
         let (_, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
         probes.record(Probe::Readiness, Some(ready));
         let mut tokens = Tokens::default();
-        ready_for_input(&mut terminals[0], &mut tokens)?;
+        ready_for_input(&mut terminals[0], &mut tokens)
+            .map_err(|error| departure::unready(error, &mut terminals, &fleet.sessions))?;
         let sampler = Sampler::start(
             Watched {
                 clients: terminals.iter().map(host::pid).collect(),
@@ -119,7 +121,7 @@ impl Bench {
             },
             fleet.baseline.clone(),
         );
-        let mut display_bytes = 0;
+        let (mut display_bytes, mut late) = (0, 0);
         let mut readiness = Vec::new();
         let start = Instant::now();
         while readiness.len() < 2 || start.elapsed() < self.window {
@@ -137,12 +139,14 @@ impl Bench {
                 let _ = host::input_ready(terminal, &session.title, PROBE);
                 let _ = terminal.send(format!("{PREFIX}d"));
             }
-            for terminal in &mut terminals {
-                let _ = terminal.wait_exit_within(PROBE);
+            let mut stayed = Vec::new();
+            for (terminal, session) in terminals.iter_mut().zip(&fleet.sessions) {
+                stayed.extend(departure::stayed(terminal, &session.title, PROBE));
                 display_bytes += terminal.received_total();
             }
+            late += stayed.len();
             drop(terminals);
-            disconnected(&fleet.baseline, &live)?;
+            disconnected(&fleet.baseline, &live, &stayed)?;
         }
         Ok(Measured {
             admitted: None,
@@ -152,9 +156,11 @@ impl Bench {
             components: None,
             display_bytes,
             notes: vec![format!(
-                "{} starts: cold readiness {} ms, then warm",
+                "{} starts: cold readiness {} ms, then warm; {late} client(s) had not exited {} s \
+                 after the detach keys",
                 readiness.len(),
-                readiness[0].as_millis()
+                readiness[0].as_millis(),
+                PROBE.as_secs()
             )],
         })
     }

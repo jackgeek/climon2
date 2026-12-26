@@ -328,10 +328,7 @@ fn drw_03_keys_and_clicks_act_in_the_collapsed_drawer_as_in_the_small_one() {
         blocks.len() == 2 && blocks[at].selected && !blocks[1 - at].selected
     };
     // The upper row selected, whichever session it is.
-    terminal.send("\x1b[1;3A").unwrap();
-    until(&terminal, "the upper block marked", || {
-        selected(&terminal, 0)
-    });
+    step_until(&mut terminal, "\x1b[1;3A", |terminal| selected(terminal, 0));
     let upper = ["Alpha", "Beta"][usize::from(labelled(&terminal, "Beta"))];
     let lower = ["Beta", "Alpha"][usize::from(upper == "Beta")];
     sized(&package, &terminal, upper, FULL - COLLAPSED);
@@ -426,16 +423,14 @@ fn drw_04_the_wheel_scrolls_the_collapsed_drawer_one_session() {
         blocks.iter().map(|block| block.selected).collect()
     };
     // One of them marked: until the monitor has selected a session itself,
-    // a step up selects the last one, and two steps the one before it
-    // (#2019).
+    // a step up selects the last one (#2019).
     until(&terminal, "two blocks, one marked", || {
         let marks = marks(&terminal);
         marks.len() == 2 && marks.contains(&true)
     });
-    // The topmost session selected: a step up from it changes nothing.
-    terminal.send("\x1b[1;3A\x1b[1;3A").unwrap();
-    until(&terminal, "the topmost block marked", || {
-        marks(&terminal) == [true, false]
+    // The topmost session selected.
+    step_until(&mut terminal, "\x1b[1;3A", |terminal| {
+        marks(terminal) == [true, false]
     });
     terminal.mouse(Mouse::WheelDown, 3, 1).unwrap();
     until(&terminal, "one session scrolled past", || {

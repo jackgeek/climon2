@@ -243,7 +243,7 @@ impl Home {
 
     /// Waits until session `id`'s client is its ready controller, as the
     /// client's log says. Keys typed before, while it restores the screen,
-    /// are dropped, the escape prefix and `d` among them (#1854).
+    /// are dropped, except the detach keys (#2213).
     fn wait_for_client_ready(&self, id: &str) {
         self.wait_for_session_log(id, CLIENT_READY, 1);
     }

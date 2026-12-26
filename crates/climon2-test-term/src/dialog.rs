@@ -15,6 +15,21 @@ pub const LINKED_BUTTONS: &str = "[ P Pair ] [ E Edit ] [ D Disconnect ] [ Del";
 pub const WAITING_BUTTONS: &str =
     "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ Del Forget ]";
 
+/// The cells a line of the links dialog has between the spaces beside its
+/// border on a hub monitor's host, 300 columns wide, where the dialog is as
+/// wide as it gets: 92 cells (#1484).
+pub const LINKS_ROOM: usize = 88;
+
+/// `line`, one cell a character, as the links dialog shows it in
+/// [`LINKS_ROOM`]: whole where it fits, otherwise cut to end with `…`
+/// (links-dialog.md, "The look").
+pub fn fitted(line: &str) -> String {
+    if line.chars().count() <= LINKS_ROOM {
+        return line.to_owned();
+    }
+    line.chars().take(LINKS_ROOM - 1).chain(['…']).collect()
+}
+
 /// The lines inside the box on `screen` whose top edge starts with
 /// `title`, without its line or the spaces that pad them, an inner rule
 /// as its `─` alone; none while it is not drawn whole.
@@ -126,7 +141,17 @@ fn closes(rule: &[char]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LINKS, boxed, palette};
+    use super::{LINKS, LINKS_ROOM, boxed, fitted, palette};
+
+    /// A line as long as the links dialog's room is whole; one longer by a
+    /// character gives up two of its own for the `…` (#2310).
+    #[test]
+    fn a_line_is_cut_only_beyond_the_links_dialogs_room() {
+        let whole = "é".repeat(LINKS_ROOM);
+        assert_eq!(fitted(&whole), whole);
+        let cut = format!("{}…", "é".repeat(LINKS_ROOM - 1));
+        assert_eq!(fitted(&format!("{whole}x")), cut);
+    }
 
     /// The sessions list's search is no palette, with chrome on or off, nor
     /// is one whose title a repaint has cleared before it (#1489).

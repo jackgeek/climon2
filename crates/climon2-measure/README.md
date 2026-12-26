@@ -194,10 +194,9 @@ The run also records the relay:
 - from the relay's general log at the window's end, before the hub monitor
   leaves and so ends every stream, how many session streams opened, fell
   behind and ended. The log does not say why a stream that did not fall
-  behind ended. The cause known for a running session is its daemon dropping
-  the relay's client, which queued more than the daemon's 16 MiB for one
-  attachment before the relay's fall-behind deadline. The owner accepted that
-  on 2026-11-29, and these counts measure it.
+  behind ended. Its daemon no longer ends one that left more than 16 MiB of
+  output unread
+  ([ADR 0027](../../docs/adr/0027-a-client-that-falls-behind-is-restored-not-dropped.md)).
 
 A relay flood fails only when the relay's resident memory rises above its
 memory total, or when no remote session had a client at all. Latency, the

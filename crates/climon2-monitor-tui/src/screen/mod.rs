@@ -3,7 +3,7 @@
 use crate::{
     paint::{ANSI, Frame, HostCursor, Underlines, paint},
     theme::{self, Colours, Theme},
-    toast::{self, Room},
+    toast::{self, Room, Wraps},
 };
 use climon2_core::config::tui::{ToastColors, ToastSettings};
 use climon2_core::protocol::TerminalSize;
@@ -375,9 +375,11 @@ impl Screen {
 
     /// What `toast` says, about a session on `machine` with `name`, if any.
     pub(crate) fn says(&self, toast: &Toast, about: (Option<&str>, Option<&str>)) -> toast::Lines {
+        let lines = toast::lines(toast, about);
+        let tip = toast.kind == Kind::Hint && self.tip.as_ref() == Some(&toast.label);
         toast::Lines {
-            wraps: toast.kind == Kind::Hint && self.tip.as_ref() == Some(&toast.label),
-            ..toast::lines(toast, about)
+            wraps: if tip { Wraps::Whole } else { lines.wraps },
+            ..lines
         }
     }
 
@@ -765,7 +767,7 @@ mod tests {
         let mut screen = Screen::new(TerminalSize { cols: 80, rows: 12 }, &keymap("t"), true);
         let wraps = |screen: &Screen, kind, label: &str| {
             let toast = toast::tests::toast(kind, label);
-            screen.says(&toast, (None, None)).wraps
+            screen.says(&toast, (None, None)).wraps == Wraps::Whole
         };
         assert!(!wraps(&screen, Kind::Hint, "a tip"), "before one is shared");
         screen.tip("a tip".to_owned());

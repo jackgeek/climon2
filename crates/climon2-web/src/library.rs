@@ -481,6 +481,8 @@ pub(crate) mod tests {
                 Action::Drive(Drive::PasteWhole(_)) => Asked::Request("paste"),
                 // A web view's paste is whole before it is asked for.
                 Action::Drive(Drive::Paste(_)) => Asked::Never,
+                // Only a Windows console has it, and no web view sends it yet.
+                Action::Drive(Drive::Break) => Asked::Never,
                 // The protocol's two exceptions: a change of size and scrolling
                 // are part of a report.
                 Action::Drive(Drive::Resize) | Action::Look(Look::Scroll(_)) => {
@@ -489,6 +491,8 @@ pub(crate) mod tests {
                 Action::Look(Look::Toast(Toasting::Dismiss)) => Asked::Report("toast_dismissed"),
                 Action::Look(Look::Toast(Toasting::Requeue)) => Asked::Report("toast_blocked"),
                 Action::Look(Look::Toast(Toasting::Notice(..))) => Asked::Never,
+                // The web monitor asks for it when the library says so.
+                Action::Look(Look::Toast(Toasting::Unconfirmed(_))) => Asked::Never,
                 // The web monitor announces a pairing or a revocation itself.
                 Action::Look(Look::Toast(Toasting::Announce(..))) => Asked::Never,
                 // The web monitor raises a link toast itself, when a link goes down.
@@ -533,6 +537,7 @@ pub(crate) mod tests {
                 Toasting::Announce(Vec::new(), String::new()),
                 Toasting::Link(String::new(), climon2_monitor::SessionState::LinkLost),
                 Toasting::Requeue,
+                Toasting::Unconfirmed(session()),
             ];
             let changes = [edit, Change::Disconnect, Change::Reconnect, Change::Forget];
             let chosen = [
@@ -550,6 +555,7 @@ pub(crate) mod tests {
                 Drive::Paste(paste),
                 Drive::PasteWhole(Vec::new()),
                 Drive::Resize,
+                Drive::Break,
             ];
             let unset = annotations::Change::new(Some(None), None, None).unwrap();
             let mut actions: Vec<Action> = chosen.into_iter().map(Action::Choose).collect();

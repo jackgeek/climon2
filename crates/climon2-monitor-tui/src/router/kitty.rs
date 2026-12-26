@@ -5,7 +5,7 @@
 //! command registry resolves: there the protocol's distinctions count, so
 //! Escape is not `Ctrl+[`, `Alt+x` is not Escape then `x`, and
 //! `Ctrl+Shift+S` is not `Ctrl+S`.
-use super::{CURSOR, ESC, Key, Token};
+use super::{CURSOR, ESC, Key, Routed, Token};
 use crate::keys::{TAB, decode, same_byte};
 use climon2_monitor::command::{Code, Key as Named};
 
@@ -19,6 +19,10 @@ const LOCKS: u16 = 64 | 128;
 /// The protocol's Escape: never a key the registry names, so never
 /// `Ctrl+[`.
 const ESCAPE: u32 = 27;
+
+/// Windows Terminal's Ctrl+Break, once the protocol is on: no other key has
+/// this code, as Ctrl+C is `99` with Ctrl (docs/research/windows-terminal-keys.md).
+const BREAK: u32 = 3;
 
 /// Enter, Tab and Backspace by their codes, as a legacy host sends each
 /// without and with the modifier that changes it: none for Enter, Shift
@@ -142,6 +146,9 @@ fn unmodified(body: &[u8]) -> Key {
 /// A `u` key: its code and modifiers as the legacy key, and the key the
 /// registry names.
 fn unicode(code: u32, modifiers: u16) -> Option<Token> {
+    if code == BREAK {
+        return Some(Token::Through(Routed::Break));
+    }
     if PRIVATE.contains(&code) {
         return keypad(code, modifiers);
     }
@@ -319,6 +326,21 @@ mod tests {
         ] {
             assert_eq!(received(input, false, false), legacy, "{input:?}");
         }
+    }
+
+    /// INP-07 (pure input-router supplement, #2295): Windows Terminal's
+    /// Ctrl+Break, whatever the lock keys, is no byte for a session, and
+    /// leaves a pending prefix pending; Ctrl+C is still its byte.
+    #[test]
+    fn inp_07_a_kitty_ctrl_break_is_no_byte() {
+        for input in [&b"\x1b[3;5u"[..], b"\x1b[3;133u", b"\x1b[3;69u"] {
+            assert_eq!(kitty("Ctrl+B").read(input), [Routed::Break], "{input:?}");
+            assert_eq!(received(input, false, false), b"", "{input:?}");
+        }
+        let mut router = kitty("Ctrl+B");
+        assert_eq!(router.read(b"\x1b[98;5u\x1b[3;5u"), [Routed::Break]);
+        assert!(router.waiting());
+        assert_eq!(received(b"\x1b[99;5u", false, false), b"\x03");
     }
 
     /// TRM-09 (pure input-router supplement): from a kitty host cursor

@@ -81,7 +81,9 @@ first frame after [hello](../../../../GLOSSARY.md#sessions) or arrives on an
 then an unexpected departure. It accepts Input that passes
 the [authority checks](README.md#implemented-authority-checks), which need
 readiness: it comes from the ready controller under its current period and
-restoration ID. An empty payload is then `invalid_argument`. Every rejection
+restoration ID, or, while a controller that
+[fell behind](README.md#falling-behind) is restored again, under the one
+before. An empty payload is then `invalid_argument`. Every rejection
 has no effects, and the stream goes on. An accepted payload is queued whole
 for the command's terminal, after the Input and [Focus](request-focus.md)
 reports accepted before it, in request order whatever the read boundaries;

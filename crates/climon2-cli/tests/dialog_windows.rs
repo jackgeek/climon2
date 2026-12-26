@@ -17,7 +17,7 @@ use climon2_link_peers::{
     Advertisement, Session,
     stand_in::{StandInRelay, archive},
 };
-use climon2_test_term::{HostModel, Terminal, give_up, shown};
+use climon2_test_term::{HostModel, Terminal, dialog::fitted, give_up, shown};
 use std::fs;
 use support::{
     drawer,
@@ -151,7 +151,8 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         monitor
             .send(format!("{} {}\r", &digits[..4], &digits[4..]))
             .unwrap();
-        let suggests = format!("Paired. Suggested name: {host}.");
+        // This machine's name may be too long for the lines that quote it.
+        let suggests = fitted(&format!("Paired. Suggested name: {host}."));
         shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
         let print = relay_print(&hub, 1);
         let print_line = format!("Its key fingerprint is {print}:");
@@ -167,7 +168,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         assert!(held, "{named:?}");
         assert_eq!(names(&hub), [host.clone(), format!("{host}-2")]);
         monitor.send("\r").unwrap();
-        let refused = format!("another relay is already named {host}");
+        let refused = fitted(&format!("another relay is already named {host}"));
         shows(&mut monitor, LINKS, &["Name the relay", &refused]);
         monitor.send("\x7f".repeat(host.chars().count())).unwrap();
         monitor.send("yak\r").unwrap();

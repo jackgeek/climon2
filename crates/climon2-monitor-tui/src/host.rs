@@ -25,7 +25,12 @@ const LEAVE: &[u8] = b"\x1b[?1049l";
 /// How long one wait for host input, or room for host output, lasts before
 /// signals are checked again.
 const TICK: Duration = Duration::from_millis(20);
+/// The most one read of host input takes, before [`read_on`] goes on.
 const READ_BYTES: usize = 4096;
+const ESC: u8 = 0x1b;
+/// The least input that fills a host's terminal: macOS holds `TTYHOG - 2`
+/// bytes unread, Linux 4,095.
+const FULL: usize = 1022;
 
 /// Why the monitor leaves through its clean path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +54,8 @@ impl Ending {
 pub(crate) enum Event<'a> {
     End(Ending),
     Resize(TerminalSize),
+    /// Ctrl+Break, from a Windows console that reports it as an event.
+    Break,
     /// Raw host input, exactly as read.
     Input(&'a [u8]),
     Idle,
@@ -67,7 +74,8 @@ pub(crate) struct Host {
     /// the release of a presentation that never entered an alternate
     /// screen.
     baseline: Vec<u8>,
-    buffer: [u8; READ_BYTES],
+    /// One read, and room for what [`read_on`] adds to it.
+    buffer: [u8; 2 * READ_BYTES],
     /// When the monitor's own queries went (#854).
     asked: Asked,
     /// Whether host input read so far held the last answer to them.
@@ -109,7 +117,7 @@ impl Host {
             signals,
             terminal: Bridged::new(terminal)?,
             baseline: climon2_monitor::baseline(size),
-            buffer: [0u8; READ_BYTES],
+            buffer: [0u8; 2 * READ_BYTES],
             asked: Asked::now(queries::clock()),
             attributes: Attributes::default(),
             // No signal yet. Spelled `bool::default()`, false: a line
@@ -198,7 +206,7 @@ impl Host {
     }
 
     /// The next thing to act on: the first termination signal, once, then
-    /// resizes, then host input. Waiting for input also ends once the host
+    /// resizes, then Ctrl+Break, then host input. Waiting for input also ends once the host
     /// has room for `output`.
     pub(crate) fn next(&mut self, output: &Output) -> io::Result<Event<'_>> {
         let signal = self.signals.termination_signal();
@@ -208,6 +216,9 @@ impl Host {
         }
         if self.signals.take_resize() {
             return self.terminal.size().map(Event::Resize);
+        }
+        if self.signals.take_break() {
+            return Ok(Event::Break);
         }
         self.input(output)
     }
@@ -237,7 +248,10 @@ impl Host {
     }
 
     fn read(&mut self) -> io::Result<&[u8]> {
-        let count = self.terminal.read(&mut self.buffer)?;
+        let most = READ_BYTES;
+        #[cfg(feature = "test-hooks")]
+        let most = climon2_monitor::hooks::host_read(most);
+        let count = read_on(&mut self.terminal, &mut self.buffer, most)?;
         self.attributes.read(&self.buffer[..count]);
         match &self.buffer[..count] {
             [] => Err(io::Error::new(
@@ -247,6 +261,30 @@ impl Host {
             bytes => Ok(bytes),
         }
     }
+}
+
+/// Reads up to `most` bytes of host input into `buffer`, then on, a byte at
+/// a time, while they end with an Escape and more input waits: the byte
+/// after an Escape says whether it was pressed or begins a sequence, so an
+/// Escape ends what is read only when nothing waits behind it (#2316). It
+/// never waits for more. A failure to read on is met again by the next read.
+fn read_on(input: &mut impl Read, buffer: &mut [u8], most: usize) -> io::Result<usize> {
+    let mut count = input.read(&mut buffer[..most])?;
+    while buffer[..count].ends_with(&[ESC]) {
+        let next = buffer.get_mut(count..=count).unwrap_or_default();
+        match input.read(next) {
+            Ok(1) => count += 1,
+            _ => break,
+        }
+    }
+    Ok(count)
+}
+
+/// Whether the rest of what `read` ends in is still to come although none
+/// waited: a read this long emptied a full terminal, whose writer goes on
+/// only once there is room (#2316).
+pub(crate) fn cut_short(read: &[u8]) -> bool {
+    read.len() >= FULL
 }
 
 /// A `read` of host input, dropped: one that would block read nothing, and
@@ -374,6 +412,7 @@ pub(crate) fn write_host(bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
 
     /// A host with room for `room` more bytes, taking at most `chunk` a
     /// write, then refusing with `refusal`.
@@ -459,6 +498,80 @@ mod tests {
         assert!(dropped(Err(io::ErrorKind::WouldBlock.into())).is_ok());
         let failed = dropped(Err(io::ErrorKind::UnexpectedEof.into())).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    /// Host input that arrives as `chunks`, none of which one read crosses;
+    /// then a read would block, or fails with `end`.
+    struct Typed {
+        chunks: VecDeque<&'static [u8]>,
+        end: io::ErrorKind,
+    }
+
+    impl Read for Typed {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            let Some(chunk) = self.chunks.front_mut() else {
+                return Err(self.end.into());
+            };
+            let count = chunk.read(bytes)?;
+            if chunk.is_empty() {
+                self.chunks.pop_front();
+            }
+            Ok(count)
+        }
+    }
+
+    /// Everything the reads of `chunks` give, at most `most` bytes and the
+    /// bytes read on each, until one fails with `end`.
+    fn reads(chunks: &[&'static [u8]], most: usize, end: io::ErrorKind) -> Vec<Vec<u8>> {
+        let mut input = Typed {
+            chunks: chunks.iter().copied().collect(),
+            end,
+        };
+        let mut buffer = [0u8; 8];
+        let mut reads = Vec::new();
+        loop {
+            match read_on(&mut input, &mut buffer, most) {
+                Ok(count) => reads.push(buffer[..count].to_vec()),
+                Err(error) => {
+                    assert_eq!(error.kind(), end);
+                    return reads;
+                }
+            }
+        }
+    }
+
+    /// INP-02 (pure supplement, #2316): a read that ends with an Escape
+    /// goes on while more input waits, so no Escape of a report or a key is
+    /// taken for a pressed one; with nothing behind it, or a host that
+    /// failed, the Escape is given at once. Any other read stays as it is,
+    /// and a run of Escapes longer than the buffer ends with it.
+    #[test]
+    fn inp_02_a_read_ends_with_an_escape_only_when_nothing_waits_behind_it() {
+        let blocked = io::ErrorKind::WouldBlock;
+        assert_eq!(
+            reads(&[b"ab\x1b[<65;1;2M"], 3, blocked),
+            [&b"ab\x1b["[..], b"<65", b";1;", b"2M"]
+        );
+        assert_eq!(
+            reads(&[b"a\x1b", b"[A"], 4, blocked),
+            [&b"a\x1b["[..], b"A"]
+        );
+        assert_eq!(reads(&[b"\x1b\x1bq"], 1, blocked), [b"\x1b\x1bq"]);
+        for end in [blocked, io::ErrorKind::UnexpectedEof] {
+            assert_eq!(reads(&[b"a\x1b"], 4, end), [b"a\x1b"]);
+        }
+        assert_eq!(reads(&[b"abcd"], 2, blocked), [b"ab", b"cd"]);
+        assert_eq!(reads(&[&[ESC; 9]], 4, blocked), [&[ESC; 8][..], &[ESC][..]]);
+    }
+
+    /// INP-02 (pure supplement, #2316): a read as long as what a macOS
+    /// terminal holds may have cut its writer short, and no shorter one.
+    #[test]
+    fn inp_02_only_a_read_that_emptied_a_full_terminal_is_cut_short() {
+        assert!(!cut_short(b"\x1b"));
+        assert!(!cut_short(&[ESC; 1021]));
+        assert!(cut_short(&[ESC; 1022]));
+        assert!(cut_short(&[ESC; 4096]));
     }
 
     /// #285 (pure supplement): any other failure to write is the host's

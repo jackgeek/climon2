@@ -292,6 +292,9 @@ digit. Case and hyphens do not matter.
 - A badly formed `<session>` is a usage error (status 2).
 - No match, or more than one, fails with 125. If the start of an ID matches
   more than one session, every match is listed.
+- A match that runs but does not answer within two seconds also fails with 125.
+  The message says `session <id> did not answer` and why. Try again: the
+  computer may be busy.
 - You cannot attach to the session you are running inside (see
   [What counts as inside](#sessions)).
 
@@ -301,6 +304,12 @@ saved history, screen, cursor, modes and title. If a full-screen app is
 running, the normal screen behind it comes back too. A
 `[climon2: older session scrollback was discarded]` line marks where old
 history was dropped to stay under `scrollback.max_rows`.
+
+Keys you type while this redraw is under way are thrown away, because you have
+not yet seen the screen they would act on. The detach keys are the exception.
+They detach at once, without waiting for the redraw to finish. You can also
+press the escape prefix during the redraw and `d` after it. Any other key
+pressed after such a prefix goes to your command alone, without the prefix.
 
 **Several clients** can attach to one session. One of them, the
 **controller**, sends input and sets the session's size. The others show this
@@ -330,9 +339,11 @@ attached.
   period to reconnect. A kept session keeps running instead.
 - A client also counts as lost if any of these happen:
   - its terminal takes no output for five seconds;
-  - it falls more than 16 MiB behind;
   - it does not finish redrawing the session within 30 seconds, plus one
     second for each 4 MiB redrawn.
+- A client that falls more than 16 MiB behind is not lost. climon2 skips the
+  output it missed and draws the session again. What you type meanwhile
+  reaches the program.
 - An ordinary session ends if no client attaches within five seconds of its
   start. If its command exits before then, the exit is held for that first
   client until the five seconds are up. Kept sessions have no such limit.

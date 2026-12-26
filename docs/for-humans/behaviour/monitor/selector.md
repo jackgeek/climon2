@@ -46,8 +46,8 @@ classified by the byte after it, so a cursor key split across host reads,
 even right after its Escape, never closes the selector, and Escape closes it
 when the next key arrives, which is then routed as itself (Escape followed by
 a key in one read behaves the same). The same holds for the key
-introduction. Bytes bound for the selected session, a lone Escape included,
-go to it at once. Enter selects the highlighted row
+introduction. Bytes bound for the selected session, a lone Escape with no more
+input waiting behind it included, go to it at once. Enter selects the highlighted row
 ([#108](https://github.com/jackgeek/climon2/issues/108)): a connected row not
 known to be final is acquired, and a Starting row or an Unavailable row
 without a connected client is selected without acquiring

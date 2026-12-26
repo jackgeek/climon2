@@ -23,9 +23,8 @@ const DEADLINE: Duration = STARTUP.saturating_add(KILL);
 pub fn run(home: &std::path::Path, selector: &Selector) -> Result<u32, Error> {
     handoff::wait_through_console_events()?;
     let started = deadlines::now();
-    let sessions = list::discover_live(home)?;
-    let session = client::select(&sessions, selector)?;
-    let child = start(home, session)?;
+    let session = client::select(home, selector)?;
+    let child = start(home, &session)?;
     let id = &session.metadata.session_id;
     let waited = || deadlines::now().saturating_sub(started);
     let rest = || {

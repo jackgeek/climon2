@@ -13,7 +13,7 @@ mod support;
 
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
-    dialog::{LINKED_BUTTONS, LINKS, WAITING_BUTTONS, boxed},
+    dialog::{LINKED_BUTTONS, LINKS, WAITING_BUTTONS, boxed, fitted},
     give_up,
     refusing::Refusing,
 };
@@ -935,7 +935,8 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         &mut monitor,
         &format!("{} {}\r", &digits[..4], &digits[4..]),
     );
-    let suggests = format!("Paired. Suggested name: {host}.");
+    // This machine's name may be too long for the lines that quote it.
+    let suggests = fitted(&format!("Paired. Suggested name: {host}."));
     shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
     let print = relay_print(&hub, 1);
     let print_line = format!("Its key fingerprint is {print}:");
@@ -951,7 +952,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     assert!(held, "{named:?}");
     assert_eq!(names(&hub), [host.clone(), second_host_name()]);
     monitor.send("\r").unwrap();
-    let refused = format!("another relay is already named {host}");
+    let refused = fitted(&format!("another relay is already named {host}"));
     shows(&mut monitor, LINKS, &["Name the relay", &refused]);
     types(&mut monitor, &"\x7f".repeat(host.chars().count()));
     types(&mut monitor, "yak\r");

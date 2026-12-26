@@ -70,7 +70,7 @@ process abruptly.
 | | Windows Terminal model | VS Code model |
 | --- | --- | --- |
 | Creation flags | `0x08` | `0` |
-| Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding | plain VT sequences, or the [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol)'s once a program turns that on |
+| Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding, until a program turns the kitty keyboard protocol on | plain VT sequences, or the [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol)'s once a program turns that on |
 | Close | closes the pseudoconsole | waits 250 ms, closes the pseudoconsole, then ends the shell with `TerminateProcess(shell, 1)` |
 | Job around the shell | none | none |
 | What the shell's environment says of colour | `WT_SESSION` set, `COLORTERM` unset | `COLORTERM=truecolor`, `WT_SESSION` unset |
@@ -83,15 +83,21 @@ so VS Code sends it Escape as `CSI 27 u`. That matters because ConPTY drops a
 plain Escape byte when a focus report is right behind it in one read
 ([#1853](https://github.com/jackgeek/climon2/issues/1853)).
 
-The Windows Terminal model does not answer the kitty keyboard protocol, but
-the real application does: version 1.25.3551.0, measured in December 2026,
-answers it, and sends Escape in the protocol's form once the monitor turns it
-on. So in that version one Escape closes the sessions list at once. Under the
-model, as in a terminal without the protocol, Escape takes effect when the
-next key arrives, and the scenarios press one after it. How the real
-application sends its other keys with the protocol on is not measured.
+Windows Terminal answers that protocol from version 1.25, released in 2026,
+and so does its model. Until a program turns the protocol on, both send
+win32-input-mode key records. From then on they send none: every key is a VT
+sequence, those the protocol covers in its form, as
+[measured in version 1.25.3551.0](../../research/windows-terminal-keys.md). So
+one Escape closes the sessions list at once. A unit test holds the model to
+every key recorded there.
 
-Both models load the same pinned ConPTY package that climon2 ships: one
+A third model, the **older Windows Terminal model**, stands for versions before
+1.25. It is the Windows Terminal model without the protocol, so an Escape takes
+effect when the next byte arrives. Three scenarios run under it as well: the
+key table of an attached session, switching and typing in the monitor, and
+every key of the sessions drawer.
+
+All the models load the same pinned ConPTY package that climon2 ships: one
 version and one hash for the product and the harness. The real hosts ship
 their own ConPTY versions, which deliver close events in different orders, so
 scenarios about closing assert outcomes only (exit status, the session
@@ -625,6 +631,8 @@ models, with chrome on:
 | DRW-03 | Every key of the drawer's table arrives as itself in the small drawer and in the sessions list, Delete and the page keys among them, and no session reads any |
 | KEY-14 | Tab and Shift+Tab arrive apart: after the prefix each moves the keys between the session and the small drawer, which is saved as small; plain, they reach the program only while the session has the keys |
 | INP-06 | On a host a size record made too short, a key record and a paste each flash `Terminal too small` for one beat and reach no program |
+| INP-02 | A cursor key read a byte at a time, and 100 of them typed in one write, reach the program whole with no Escape of their own; an Escape alone then arrives with no key after it. Under Windows Terminal before 1.25, the one host model without the kitty keyboard protocol |
+| INP-07 | Ctrl+Break in the monitor gives the session's console Ctrl+Break once and its program no `0x03`, as the kitty key of Windows Terminal 1.25 and as the console event of an older one |
 | TST-10 | A tip's count is saved in the Windows home and kept by a restart with the count of an unknown tip; a broken file is replaced, with a backup beside it; with a file that cannot be read the monitor says so, shows no tip and leaves it alone |
 | ANN-04 | Every key of the editor's table arrives as itself in the name and the note; `Ctrl+R` and a click on the Revert cue revert; clicks move the keys and save; the wheel scrolls the note |
 | ANN-05 | A paste reaches the editor whole, line ends, tabs, control characters, wide characters and a character outside the basic plane among it, and is cut at a limit on whole characters |

@@ -53,6 +53,13 @@ impl Interface {
         self.ask(library::Action::Look(library::Look::Toast(notice)));
     }
 
+    /// Keys typed into `id`, or text pasted, may not have arrived: a toast
+    /// says so (#2114; toasts.md, "Keys that may not have arrived").
+    pub(super) fn unconfirmed(&mut self, id: library::SessionAt) {
+        let doubt = library::Toasting::Unconfirmed(id);
+        self.ask(library::Action::Look(library::Look::Toast(doubt)));
+    }
+
     /// Makes `choice` and saves it; a failed save is a notice (saved-files.md,
     /// "Writing"), and the choice holds for the rest of the run.
     pub(super) fn choose(&mut self, choice: Choice) {

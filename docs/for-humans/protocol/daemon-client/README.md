@@ -527,6 +527,9 @@ on:
    `stale_period`.
 7. Its restoration ID is the current one of that period, otherwise
    `stale_restoration`: a replacement restoration supersedes the earlier one.
+   While a client that [fell behind](#falling-behind) is restored again,
+   every request but Ready may also name the restoration it was last ready
+   under, or any since.
 8. The current restoration is far enough along: Resize and Set viewing
    false need nothing more, Ready needs a complete restoration, whose
    Restoration complete was sent, and Input, Focus, Set viewing true,
@@ -539,7 +542,8 @@ on:
 Each request then checks its own arguments. Periods and restoration IDs are
 session-wide and only increase: every grant starts a new period with its
 first restoration, and a replacement restoration within a period, after the
-controller's host changed before readiness, gets a new restoration ID.
+controller's host changed before readiness or the controller fell behind,
+gets a new restoration ID.
 Every attachment shares the same control, so the numbers one connection
 sees can skip. They never wrap or repeat: after the last value,
 18446744073709551615, work that needs a new one is refused before its
@@ -673,21 +677,55 @@ revision-1 connections, as daemon policy rather than wire values
 
 - It serves at most 64 connections at once, passive
   monitor connections included; a further connection is closed unanswered.
-- Each connection's output queue holds at most 16 MiB, charging each
-  queued frame's allocation, four-byte prefix included, and its place in
-  the queue until the frame is written whole, so its records are bounded
-  too (owner decision on #90).
-  Output that would exceed it fails that connection explicitly: the daemon
+- Each connection's queue holds at most 16 MiB of records other than live
+  output, charging each queued frame's allocation, four-byte prefix
+  included, and its place in the queue until the frame is written whole, so
+  their number is bounded too (owner decision on #90).
+  A record that would exceed it fails that connection explicitly: the daemon
   closes the stream at once, without a Fatal error, rather than drop or
-  coalesce a record. A peer reading more slowly than it receives therefore
-  gets a gap-free prefix of its records, then the end of the stream.
+  coalesce a record. A peer reading more slowly than it receives records
+  therefore gets a gap-free prefix of them, then the end of the stream.
+- Live output has a bound of its own, also 16 MiB, past which it is
+  [skipped](#falling-behind).
 - A connection with queued output that accepts none of it for five seconds
   is lost the same way.
+- A connection the daemon is closing, after a
+  [Fatal error](event-fatal-error.md), a rejected first role, an accepted
+  Leave or a Kill's answer, may stay open on Windows until the client closes
+  its end, for at most five seconds after the daemon last wrote to it. It
+  counts toward the 64 until then, and what the client sends is discarded
+  ([#2229](https://github.com/jackgeek/climon2/issues/2229)).
 - A controller that does not confirm [Ready](request-ready.md) within 30
   seconds, plus one second per 4 MiB of its restoration, is lost, an
   unexpected departure.
 - The daemon writes without blocking, so a congested connection delays no
   other connection, the reading of the command's output or control.
+
+### Falling behind
+
+A [controller](../../../../GLOSSARY.md#attachment-and-control) that would
+have more than 16 MiB of live output waiting is behind
+([ADR 0027](../../../adr/0027-a-client-that-falls-behind-is-restored-not-dropped.md)).
+Its connection, its attachment and its control period go on.
+
+- The daemon sends it no further [Display](event-display.md) for the
+  output from then on. What was queued before still arrives, and so does
+  every other record, in order.
+- Once less than 1 MiB is left queued, and the controller has confirmed
+  [Ready](request-ready.md) for its last restoration, a
+  [Restoration begin](event-restoration-begin.md) with a new restoration ID
+  follows, in the same control period, and then the session as it is by
+  then.
+- Until it confirms Ready for that restoration, its other requests are
+  accepted under the restoration it was last ready under, or any since.
+  From then on the earlier ones are `stale_restoration`.
+- It may fall behind again meanwhile. The next restoration waits for its
+  Ready, so each one arrives whole before another begins.
+- A [Command final](event-command-final.md) waits until it has been
+  restored, so it follows the session's last screen.
+- Once the session ended, what is still queued goes on arriving while it is
+  read, [for 30 seconds at most](event-command-final.md#implemented-behavior).
+- When no restoration ID is left, the connection ends instead.
 
 Frames never exceed the advertised 1,048,576 bytes in either direction: a
 request's prefix that declares more is `frame_too_large`, and the daemon

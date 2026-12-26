@@ -71,8 +71,8 @@ pub fn ordinary(relay: &RelayHome, title: &str) -> String {
         .into_iter()
         .find(|id| !before.contains(id))
         .expect("the new session is listed");
-    // Keys typed while a client restores are dropped: it detaches only
-    // once its restoration is over, which a live line shows.
+    // Detaches as the ready controller: a live line shows that the client's
+    // restoration is over.
     past_restoration(relay, &mut terminal, title, "LIVE-ordinary");
     terminal.send("\x1dd").unwrap();
     shows(

@@ -79,8 +79,16 @@ pub fn shows(terminal: &mut Terminal, text: &str) {
 /// `c2 monitor` on a host that answers its colours or not, once it shows
 /// the session, selected and controlled.
 pub fn monitor(package: &Package, answers: bool) -> Terminal {
+    monitor_hooked(package, answers, &[])
+}
+
+/// [`monitor`] with the test hooks `hooks`.
+pub fn monitor_hooked(package: &Package, answers: bool, hooks: &[(&str, &str)]) -> Terminal {
     let mut command = package.command("c2");
     command.arg("monitor");
+    for (name, value) in hooks {
+        command.env(name, value);
+    }
     command.env("COLORTERM", "truecolor");
     let options = Options {
         colours: [&[][..], ANSWERS][usize::from(answers)],

@@ -3,7 +3,7 @@
 //! accepts none. Keys typed meanwhile, and keys the daemon refused because
 //! they were on their way as it began, are kept and go once, in the order
 //! typed, as soon as it is ready. They never outlive their control period.
-use super::{Authority, Control, Declined, Request, Terminal, answers::not_sent};
+use super::{Authority, Control, Declined, Failure, Request, Terminal, answers::not_sent};
 
 /// The most bytes kept: a restoration takes a moment, so only a paste a
 /// host sends as typing comes near it.
@@ -30,6 +30,13 @@ impl Terminal {
     pub(crate) fn typing(&self) -> bool {
         let held = self.held.filter(|_| self.finished.is_none());
         held.is_some_and(|held| held.reached)
+    }
+
+    /// The connection is ending: whether keys were kept for the control
+    /// period held, which now never go (#2114).
+    pub(crate) fn forsakes_keys(&mut self) -> bool {
+        let kept = self.kept.take().zip(self.held);
+        kept.is_some_and(|(kept, held)| kept.period.same_period(held.authority))
     }
 
     /// Keys the user typed for this session while [`Terminal::typing`]: the
@@ -105,7 +112,8 @@ impl Terminal {
         if kept.len() + bytes.len() <= KEPT {
             end(&mut kept).extend_from_slice(bytes);
         } else {
-            self.error = Some(not_sent(bytes.len(), "the session is being restored"));
+            let why = not_sent(bytes.len(), "the session is being restored");
+            self.error = Some(Failure::lost(why, period));
             self.unsent = true;
         }
         self.kept = Some(kept).filter(|kept| kept.len() > 0);

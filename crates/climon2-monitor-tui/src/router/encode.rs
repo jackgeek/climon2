@@ -42,6 +42,7 @@ impl Routed {
         match self {
             Self::Command(_)
             | Self::Shared(..)
+            | Self::Break
             | Self::Paste(_)
             | Self::Mouse(_)
             | Self::Focus(_)

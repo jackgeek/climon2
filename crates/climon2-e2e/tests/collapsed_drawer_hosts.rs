@@ -183,11 +183,8 @@ fn drw_09_the_highlight_stays_in_sight_as_the_drawer_changes_form() {
     });
     let rows = |terminal: &Terminal| look::small_rows(&terminal.screen(), SMALL.into());
     // The topmost session selected, then the last one highlighted.
-    terminal.send("\x1b[1;3A\x1b[1;3A").unwrap();
-    until(&terminal, "the topmost block marked", || {
-        blocks(&terminal)
-            .first()
-            .is_some_and(|block| block.selected)
+    step_until(&mut terminal, "\x1b[1;3A", |terminal| {
+        blocks(terminal).first().is_some_and(|block| block.selected)
     });
     terminal.send("\x13\x1b[F").unwrap();
     until(&terminal, "the keys in the drawer", || focused(&terminal));
@@ -251,8 +248,10 @@ fn drw_13_a_short_host_shows_one_line_rows_and_what_is_out_of_sight() {
                 && rows.iter().any(|row| row.selected)
         },
     );
-    // The topmost session selected, by enough steps up from any other.
-    terminal.send("\x1b[1;3A".repeat(titles.len())).unwrap();
+    // The topmost session selected.
+    step_until(&mut terminal, "\x1b[1;3A", |terminal| {
+        tall(terminal).first().is_some_and(|row| row.selected) && cues(terminal) == ["", "▼ 2 more"]
+    });
     until(&terminal, "the first row framed", || {
         let marked = terminal
             .screen()
@@ -361,12 +360,11 @@ fn key_14_prefix_tab_on_a_narrow_and_a_short_host() {
             blocks.len() == 3 && marked && terminal.screen().contains('≫')
         },
     );
-    // The last session selected, by enough steps down from any other.
-    terminal.send("\x1b[1;3B".repeat(titles.len())).unwrap();
     let cues = |terminal: &Terminal, width: u16| look::cues(&terminal.screen(), width.into());
-    until(&terminal, "the last block marked, in sight", || {
-        blocks(&terminal).last().is_some_and(|block| block.selected)
-            && cues(&terminal, COLLAPSED) == ["▲", ""]
+    // The last session selected, in sight.
+    step_until(&mut terminal, "\x1b[1;3B", |terminal| {
+        blocks(terminal).last().is_some_and(|block| block.selected)
+            && cues(terminal, COLLAPSED) == ["▲", ""]
     });
     let title = *titles
         .iter()

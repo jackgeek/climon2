@@ -64,12 +64,17 @@ impl Entries {
     }
 }
 
-/// Every `.pty` entry of the home's sessions directory; other names are not metadata.
-pub(crate) fn entries(home: &HomeLayout, limits: MetadataLimits) -> io::Result<Entries> {
+/// Every `.pty` entry of the home's sessions directory that is `chosen`; other names are not
+/// metadata.
+pub(crate) fn entries(
+    home: &HomeLayout,
+    limits: MetadataLimits,
+    chosen: impl Fn(&Path) -> bool,
+) -> io::Result<Entries> {
     let mut entries = Entries::default();
     for path in candidates(home)?
         .into_iter()
-        .filter(|path| is_metadata(path))
+        .filter(|path| is_metadata(path) && chosen(path))
     {
         entries.add(path, limits);
     }

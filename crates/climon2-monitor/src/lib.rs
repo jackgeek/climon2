@@ -50,6 +50,7 @@ mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
+mod unconfirmed;
 
 pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
 pub use attention::NO_ATTENTION;

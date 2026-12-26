@@ -582,6 +582,20 @@ error while they wait. If no other request is unanswered, no answer will free
 room, so the monitor shows the refusal and does not wait. That can happen only
 under limits far below the defaults.
 
+What says that input was lost stays in the error slot through every later
+restoration of the same
+[control period](../../../../GLOSSARY.md#attachment-and-control), as a resize
+brings one
+([#2244](https://github.com/jackgeek/climon2/issues/2244); owner decision,
+2026-12-25). It goes when a newer message takes its place, when the user
+selects the session again, or when the control period ends. This holds for:
+
+- input refused for want of room, before a restoration begins or after it has
+- more than 64 KiB typed during a restoration
+- `Paste truncated`
+
+Any other error goes with the next restoration.
+
 Typing accepted after a refused Resize can therefore reach the session before
 the new size does. For a session on another machine, the relay's refusal is
 handled in the same way. So is the monitor's own limit on unanswered requests,
@@ -1023,12 +1037,11 @@ What the relay does within these limits:
   only once all of them have gone. The session keeps running, and the hub
   monitor's passive retry reopens the stream. The wait is a time, but the
   session daemon also bounds what it queues for one attachment: 16 MiB of
-  live output. A session that writes that much while the relay waits is
-  dropped by its daemon before the relay leaves, as a local client that falls
-  that far behind is. Its stream then ends with its Leave unconfirmed. The
-  owner accepted this on 2026-11-29;
-  [#519](https://github.com/jackgeek/climon2/issues/519) may revisit it with
-  measurements.
+  live output. When a session writes more than that while the relay waits,
+  its daemon skips the output and restores the session for the relay's
+  client once it reads again, as for a local client
+  ([ADR 0027](../../../adr/0027-a-client-that-falls-behind-is-restored-not-dropped.md)).
+  The stream goes on.
 - **Leaving.** A session daemon that does not accept a Leave is given up on
   after `deadlines.leave_ms`.
 - **Stopping.** A relay that stops, or restarts for an upgrade, waits for
