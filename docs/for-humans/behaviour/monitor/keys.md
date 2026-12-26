@@ -132,6 +132,9 @@ These rules are older than the key modes, and unchanged:
 - A pending prefix is dropped when the selected session, what covers it, or
   control changes. A resize changes none of them: the prefix still waits, and
   keys typed while the session is redrawn at its new size reach it.
+- A command runs whether or not the selected session is ready: Exit typed
+  while the session is being restored leaves the monitor at once. A prefix
+  pressed after control was granted still waits when the restoration ends.
 - A paste after a pending prefix gives a session that takes input one literal
   prefix, then the paste. A paste never runs or completes a command.
 - A lone Escape is classified by the byte after it.

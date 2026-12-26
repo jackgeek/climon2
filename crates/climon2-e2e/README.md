@@ -3,8 +3,8 @@
 The default macOS and GNU/Linux packaged acceptance tier (#38), using the public installer,
 the PATH launcher, real sibling binaries and `climon2-test-term` PTYs.
 There are no nested Cargo builds, ignored packaged tests, test retries, or shortened
-production deadlines. A client discards keys typed during a restoration, which every
-grant starts (a new attachment, take control or hand-back), and nothing on the screen
+production deadlines. A client discards keys typed during a restoration, the detach
+keys excepted (#2213), which every grant starts (a new attachment, take control or hand-back), and nothing on the screen
 marks its end, so typed input is ordered by observed output:
 before input that must reach the session, `type_until` retypes a harmless command
 until its output (or echo) appears, and the input itself is then sent exactly once.
@@ -586,6 +586,8 @@ records every clipboard store it is asked for.
 | 6.1.11 host released (modes, termios) on detach, takeover, exit and kill | `installed_client_releases_the_host_on_every_ending` |
 | 6.1.12 interrupted paste closed once on takeover, socket loss and readiness change | `installed_interrupted_paste_is_closed_once_without_stale_payload` |
 | #2114: the interrupt key typed into a session more than 16 MiB ahead of its client arrives once, and the client keeps the session and its control: the monitor library, the terminal monitor, which quits with status 0 while behind and after, a relayed session and `c2 attach`; an ordinary session goes on as its only client falls behind | `behind.rs` |
+| #2213: `c2 attach` detaches with status 0 while it is more than 16 MiB behind; the key typed before the detach arrives, none after it does | `c2_attach_detaches_as_it_falls_behind` (`tests/behind.rs`) |
+| COM-01 and #2213, test builds only: while a synchronized update keeps the restoration from starting, the detach keys end `c2 attach` with status 0 and no key typed with them reaches the command; the monitor's Exit works then too, also with its prefix pressed before the session is ready and its key after | `tests/detaching.rs` |
 | #2136, test builds only: a session ends with exit 3 while the monitor library has 15 MiB of its output to read; the library goes on reading past the second a daemon waits for a client that reads nothing, and shows `Failed (exit 3)` and the last screen | `a_monitor_library_behind_as_its_session_ends_learns_how_it_ended` (`tests/behind.rs`) |
 | 6.1.13 large restoration complete, live output once and in order | `installed_large_restoration_is_complete_and_ordered` |
 | 6.1.14 wide and tall hosts present the session rectangle | `installed_wide_host_presents_the_session_rectangle`, `installed_tall_host_scrolls_the_session_rectangle` |

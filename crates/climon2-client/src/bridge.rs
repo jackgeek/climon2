@@ -34,11 +34,12 @@ const CONSERVATIVE_RESET: &[u8] = b"\x1b[?2026l\x1b[0m\x1b[?25h\
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Role {
-    /// Not ready yet: under the authority of a grant once one came, and
-    /// under none while the session is ending.
+    /// Not ready yet: under the authority of a grant once one came.
     Restoring(Option<Authority>),
     Controlling(Authority),
     Observing,
+    /// The session is ending and took control away: its result follows.
+    Ending,
 }
 
 impl Role {
@@ -47,12 +48,24 @@ impl Role {
         match self {
             Self::Restoring(authority) => authority,
             Self::Controlling(authority) => Some(authority),
-            Self::Observing => None,
+            Self::Observing | Self::Ending => None,
         }
     }
 
     fn controlling(self) -> bool {
         matches!(self, Self::Controlling(_))
+    }
+
+    /// Whether `action`'s keys do anything in this role. Detaching is the
+    /// client's own command, so it needs no ready controller: the daemon
+    /// releases the terminal from whatever part of a restoration it wrote
+    /// (#2213). Once the session is ending, its result decides the exit.
+    fn heeds(self, action: &FilterAction) -> bool {
+        match action {
+            FilterAction::Input(_) => self.controlling(),
+            FilterAction::Detach => self != Self::Ending,
+            FilterAction::TakeControl => self == Self::Observing,
+        }
     }
 }
 
@@ -458,7 +471,7 @@ impl Bridge {
     fn revoked(&mut self, event: Event) {
         if let Event::Revoked { ending } = event {
             let role = if ending {
-                Role::Restoring(None)
+                Role::Ending
             } else {
                 Role::Observing
             };
@@ -492,7 +505,7 @@ impl Bridge {
         self.role = role;
         self.admitted = false;
         self.restored = None;
-        self.filter.role_changed();
+        self.filter.role_changed(matches!(role, Role::Restoring(_)));
         if role == Role::Observing {
             self.output
                 .append(take_control_start(self.size.rows, self.takeover));
@@ -509,7 +522,8 @@ impl Bridge {
     }
 
     /// An empty read is the terminal hanging up.
-    /// Keys typed while restoring are drained and dropped.
+    /// Keys typed while restoring are drained and dropped, but for the
+    /// detach keys, which act at once (#2213).
     fn forward(&mut self, read: &[u8]) -> bool {
         if read.is_empty() {
             return false;
@@ -528,13 +542,8 @@ impl Bridge {
     }
 
     fn apply(&mut self, actions: Vec<FilterAction>) {
-        if !matches!(self.role, Role::Restoring(_)) {
-            self.perform(actions);
-        }
-    }
-
-    fn perform(&mut self, actions: Vec<FilterAction>) {
-        for action in actions {
+        let role = self.role;
+        for action in actions.into_iter().filter(|action| role.heeds(action)) {
             self.act(action);
         }
     }
@@ -569,9 +578,9 @@ impl Bridge {
     }
 
     /// `Ready` waits until typed-ahead keys are drained and the restoration
-    /// has been written.
+    /// has been written. A client that is detaching confirms none.
     fn ready_after_drain(&mut self, reported: Reported) {
-        if reported.typed || !self.output.empty() {
+        if reported.typed || !self.output.empty() || self.pending_detach {
             return;
         }
         if let Some(authority) = self.restored.take() {
@@ -581,13 +590,14 @@ impl Bridge {
 
     /// The ready controller is viewing, focus assumed (#102); an explicit
     /// attach or takeover then acknowledges pending attention, once. Keys
-    /// read from here on are the controller's, the escape prefix and `d`
-    /// among them; every key read before was dropped. The log line says so
-    /// before the Ready leaves, so a test that types waits for it (#1854).
+    /// read from here on are the controller's; every key read before was
+    /// dropped, but a prefix still completes a detach (#2213). The log line
+    /// says so before the Ready leaves, so a test that types waits for it
+    /// (#1854).
     /// After a redraw nothing was dropped, so the keys go on as they were.
     fn ready(&mut self, authority: Authority) {
         if !self.admitted {
-            self.filter.role_changed();
+            self.filter.role_changed(true);
         }
         self.held(authority, Held::Confirm(Confirm::Ready));
         self.held(authority, Held::Viewing(true));
@@ -641,10 +651,10 @@ fn watch(watch: Watch<'_>, active: bool) -> Watch<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BridgeExit, result, take_control_end, take_control_lines, take_control_redraw,
-        take_control_start,
+        BridgeExit, FilterAction, Role, result, take_control_end, take_control_lines,
+        take_control_redraw, take_control_start,
     };
-    use crate::attachment::Ending;
+    use crate::attachment::{Authority, Ending};
     use climon2_core::keys::ControlKey;
     use std::io;
 
@@ -668,6 +678,30 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
         let error = result(Ending::Stopped, None).unwrap_err();
         assert_eq!(error.to_string(), "session result not confirmed");
+    }
+
+    /// #2213: detaching works in every role until the session is ending;
+    /// the take-control key acts only on the take control screen, and only
+    /// a ready controller's keys are input.
+    #[test]
+    fn a_role_heeds_detaching_until_the_session_ends() {
+        let heeded = |role: Role| {
+            [
+                FilterAction::Input(b"x".to_vec()),
+                FilterAction::Detach,
+                FilterAction::TakeControl,
+            ]
+            .map(|action| role.heeds(&action))
+        };
+        let authority = Authority::default();
+        assert_eq!(heeded(Role::Restoring(None)), [false, true, false]);
+        assert_eq!(
+            heeded(Role::Restoring(Some(authority))),
+            [false, true, false]
+        );
+        assert_eq!(heeded(Role::Controlling(authority)), [true, true, false]);
+        assert_eq!(heeded(Role::Observing), [false, true, true]);
+        assert_eq!(heeded(Role::Ending), [false; 3]);
     }
 
     #[test]
