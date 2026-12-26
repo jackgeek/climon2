@@ -3,7 +3,7 @@
 //! in release mode. A missed target is a failed Measure case in its report,
 //! not a failed command; only a harness error is.
 
-use crate::page_tests;
+use crate::browser_tools;
 use std::{
     ffi::OsString,
     io,
@@ -47,7 +47,7 @@ fn command(cargo: &str, root: &Path, args: &[OsString]) -> Command {
 }
 
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
-    let args = flags(args, || page_tests::provided(root))?;
+    let args = flags(args, || browser_tools(root))?;
     let status = command(env!("CARGO"), root, &args).status()?;
     if status.success() {
         Ok(())
