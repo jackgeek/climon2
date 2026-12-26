@@ -20,6 +20,7 @@ import { Linking, type Send } from "./linking";
 import { painted } from "./list";
 import type { Bindings, Relay, RelayCommand, Result } from "./messages";
 import { RELAY, focused } from "./relay-commands";
+import { pressedIn } from "./pressed";
 import { Keymap } from "./routing";
 import { filled, plain, undirected } from "./supplied";
 
@@ -69,35 +70,52 @@ const ALONG: Record<string, number | undefined> = { ArrowLeft: -1, ArrowRight: 1
 /** The button that closes the dialog. */
 const CLOSE = "close-links";
 
-/** One relay as the list draws it. */
-function drawn(relay: Relay, highlighted: boolean): HTMLElement {
+/** The row of a relay that the list did not have, still empty. */
+function made(relay: string): HTMLElement {
   const item = document.createElement("li");
   const button = document.createElement("button");
   button.type = "button";
   button.className = "relay";
-  button.dataset.relay = relay.relay;
-  button.setAttribute("aria-expanded", `${highlighted}`);
+  button.dataset.relay = relay;
   for (const [name, label] of CELLS) {
     const cell = document.createElement("span");
     cell.className = name;
     cell.dataset.label = label;
     // Each text keeps its writing direction to itself.
     const text = document.createElement("bdi");
-    plain(text, "links-row", relay[name] as string | null);
     cell.append(text);
-    if (name === "label") {
-      painted(text, relay.state === "linked" ? "running" : relay.state);
-    }
     button.append(cell);
   }
   item.append(button);
   return item;
 }
 
+/** The button of the row `item`. */
+const pressable = (item: Element) => item.querySelector<HTMLElement>("[data-relay]");
+
+/** The rows of `relays`: the ones that `rows` has, changed in place, and new ones for the others. */
+function drawn(rows: HTMLElement, relays: Relay[], highlighted: string | null): HTMLElement[] {
+  const had = new Map([...rows.children].map((item) => [pressable(item)?.dataset.relay, item as HTMLElement]));
+  return relays.map((relay) => {
+    const item = had.get(relay.relay) ?? made(relay.relay);
+    pressable(item)?.setAttribute("aria-expanded", `${relay.relay === highlighted}`);
+    for (const [at, text] of item.querySelectorAll<HTMLElement>("[data-relay] bdi").entries()) {
+      const [name] = CELLS[at];
+      plain(text, "links-row", relay[name] as string | null);
+      if (name === "label") {
+        painted(text, relay.state === "linked" ? "running" : relay.state);
+      }
+    }
+    return item;
+  });
+}
+
 export class LinksDialog {
   private readonly linking: Linking;
   /** The relays and the highlight as the list was drawn. */
   private listed = "";
+  /** The key of the relay whose details and commands are drawn. */
+  private detailed: string | null = null;
   /** The form whose fields were filled. */
   private filled: unknown;
   private keymap: Keymap | undefined;
@@ -123,9 +141,12 @@ export class LinksDialog {
       const relay = (target as Element).closest<HTMLElement>("[data-relay]")?.dataset.relay;
       linking.highlights(relay ?? "");
     });
-    hears("links-pair", "click", () => linking.runs("pair"));
+    // What is drawn stands still under a press, and may be out of date by its
+    // click: a button does nothing to another relay than it was drawn for, and
+    // nothing once the connection is lost.
+    hears("links-pair", "click", () => !this.lost && linking.runs("pair"));
     for (const [command, id] of BUTTONS) {
-      hears(id, "click", () => linking.runs(command));
+      hears(id, "click", () => !this.lost && this.detailed === linking.highlighted && linking.runs(command));
     }
     hears("links-cancel", "click", () => linking.cancels());
     hears("links-submit", "click", () => this.submits());
@@ -248,7 +269,8 @@ export class LinksDialog {
    * dialog is not `open`. Once the connection is lost it can be read, and
    * nothing can be asked for.
    */
-  draw(open: boolean, { relays, unfollowed, lost, bindings }: Shown): void {
+  draw(open: boolean, shown: Shown): void {
+    const { relays, lost, bindings } = shown;
     const { linking } = this;
     this.keymap = bindings && new Keymap(bindings);
     linking.told(relays);
@@ -259,20 +281,22 @@ export class LinksDialog {
     if (!open) {
       linking.cancels();
     }
-    this.lists(relays);
-    element("links-unfollowed").hidden = !unfollowed;
-    element("links-empty").hidden = relays.length > 0;
-    element("links-heads").hidden = relays.length === 0;
-    plain(element("links-said"), "links-said", linking.said);
+    // All that can move a row or a button waits for a press to end.
+    pressedIn(element("links-list")).moves(() => this.lists(shown));
     this.forms(lost);
     const forgetting = linking.form?.kind === "forget" ? linking.form : undefined;
     plain(element("forget-name"), "forget", forgetting?.name);
     this.disables("forget-confirm", lost, "forget-cancel");
   }
 
-  /** Draws the relays, and the highlighted one with its details and commands. Nothing is made again while they are the same. */
-  private lists(relays: Relay[]): void {
-    const { highlighted } = this.linking;
+  /** Draws the list: what it says, the relays, and the highlighted one with its details and commands. The relays are left alone while they are the same. */
+  private lists({ relays, unfollowed, lost }: Shown): void {
+    const { highlighted, said } = this.linking;
+    element("links-unfollowed").hidden = !unfollowed;
+    element("links-empty").hidden = relays.length > 0;
+    element("links-heads").hidden = relays.length === 0;
+    plain(element("links-said"), "links-said", said);
+    this.detailed = highlighted;
     const relay = relays.find((one) => one.relay === highlighted);
     // The button of a command keeps the keyboard as the list is drawn around it. One that goes with its command gives it to Close.
     const held = BUTTONS.map(([, id]) => element(id)).find((button) => button === document.activeElement);
@@ -281,21 +305,22 @@ export class LinksDialog {
       this.listed = now;
       const more = element("links-more");
       const focused = (document.activeElement as HTMLElement | null)?.dataset.relay;
-      const items = relays.map((one) => drawn(one, one.relay === highlighted));
-      element("links-rows").replaceChildren(...items);
+      const rows = element("links-rows");
+      const items = drawn(rows, relays, highlighted);
+      rows.replaceChildren(...items);
       (items[relays.indexOf(relay as Relay)] ?? element("links-list")).append(more);
       more.hidden = !relay;
       plain(element("links-fingerprint"), "links-detail", relay?.fingerprint);
       plain(element("links-paired"), "links-detail", relay?.paired);
       plain(element("links-reason"), "links-detail", relay?.reason);
-      const again = [...element("links-rows").querySelectorAll<HTMLElement>("[data-relay]")];
-      again.find((button) => focused !== undefined && button.dataset.relay === focused)?.focus();
+      const again = items.map(pressable);
+      again.find((button) => focused !== undefined && button?.dataset.relay === focused)?.focus();
     }
     for (const [command, id] of BUTTONS) {
       element(id).hidden = !relay?.commands.includes(command);
-      this.disables(id, this.lost, "links-pair");
+      this.disables(id, lost, "links-pair");
     }
-    this.disables("links-pair", this.lost, CLOSE);
+    this.disables("links-pair", lost, CLOSE);
     (held?.hidden ? element(CLOSE) : held)?.focus();
   }
 
