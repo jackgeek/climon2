@@ -113,6 +113,14 @@ fn wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another()
         tree(&first.folder.join("site")),
         tree(&second.folder.join("site"))
     );
+    // Each gzip copy names Unix as the system that made it, wherever it was
+    // made (RFC 1952): no system's own number is in the page.
+    for file in held(&first.folder.join("site/assets")) {
+        if file.ends_with(".gz") {
+            let copy = fs::read(first.folder.join("site/assets").join(&file)).unwrap();
+            assert_eq!(copy[9], 3, "{file}");
+        }
+    }
     // The program under test holds this build.
     assert_eq!(climon2_web::BUILD, first.build);
 
