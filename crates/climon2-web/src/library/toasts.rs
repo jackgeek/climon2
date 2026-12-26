@@ -451,10 +451,10 @@ fn news(kind: Kind) -> bool {
 
 /// What `toast` says, whose session is called `name` if it is news of one
 /// that has a name: the name before the session's title, or that input for
-/// the session may not have arrived.
+/// the session may not have arrived. Inside that sentence no page can keep
+/// the name's direction to itself, so it is written undirected.
 fn words(toast: &Toast, name: Option<&str>) -> String {
     if toast.kind == Kind::Unconfirmed {
-        // Inside a sentence no page can keep the name's direction to itself.
         return unconfirmed(&undirected(name.unwrap_or(&toast.label)));
     }
     name.map_or_else(

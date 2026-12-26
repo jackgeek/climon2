@@ -81,13 +81,28 @@ test("WTERM-03: a text inside a sentence of the page's loses every character tha
 
 const SOURCE = join(import.meta.dir, "../src");
 
-/** The page's source files but supplied.ts, each without its comments. */
-function sources(): [name: string, code: string][] {
+/**
+ * What a mutation run writes into each file that it mutates. Such a file
+ * is not as it was written, and is read in every other run.
+ */
+const REWRITTEN = /\bstryMutAct_\w+\(/;
+
+/** The page's source files but supplied.ts, each without its comments, and those that a mutation run rewrote apart. */
+function read(): { written: [name: string, code: string][]; rewritten: string[] } {
   const files = readdirSync(SOURCE).filter((name) => name.endsWith(".ts") && name !== "supplied.ts");
-  return files.sort().map((name) => {
+  const all = files.sort().map((name): [string, string] => {
     const text = readFileSync(join(SOURCE, name), "utf8");
     return [name, text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")];
   });
+  return {
+    written: all.filter(([, code]) => !REWRITTEN.test(code)),
+    rewritten: all.filter(([, code]) => REWRITTEN.test(code)).map(([name]) => name),
+  };
+}
+
+/** The page's source files as they were written. */
+function sources(): [name: string, code: string][] {
+  return read().written;
 }
 
 /** The attributes that say nothing: a state, a kind, or a name of the page's own for another element. */
@@ -168,7 +183,9 @@ test("WTERM-03: every statement that writes text into the document names its pla
   // a relay, a machine, another browser, a daemon or the web monitor, it is
   // written with a function of supplied.ts and its place is added to
   // WTERM-03's Page test. Where it says the page's own words, it is counted.
-  expect(Object.fromEntries(counted)).toEqual(Object.fromEntries(Object.entries(OWN).map(([name, [writes]]) => [name, writes])));
+  const { rewritten } = read();
+  const own = Object.entries(OWN).filter(([name]) => !rewritten.includes(name));
+  expect(Object.fromEntries(counted)).toEqual(Object.fromEntries(own.map(([name, [writes]]) => [name, writes])));
   for (const [name, [, why]] of Object.entries(OWN)) {
     expect(why.length, name).toBeGreaterThan(20);
   }
@@ -201,6 +218,9 @@ test("WTERM-03: each place of the list is written somewhere, and each use names 
       used.add(place.slice(1, -1));
     }
   }
-  expect([...used].sort()).toEqual([...PLACES].sort());
   expect(new Set(PLACES).size).toBe(PLACES.length);
+  // A file that a mutation run rewrote is not read, and its places are not missed.
+  const places: readonly string[] = PLACES;
+  expect([...used].filter((place) => !places.includes(place))).toEqual([]);
+  expect(read().rewritten.length > 0 ? [] : places.filter((place) => !used.has(place))).toEqual([]);
 });

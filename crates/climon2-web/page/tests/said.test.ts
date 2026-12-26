@@ -8,10 +8,13 @@ afterEach(() => jest.useRealTimers());
 
 test("a line is shown for 3 seconds from the last thing told", () => {
   expect(SHOWN).toBe(3000);
-  const line = { textContent: "", setAttribute() {} };
+  const marked: Record<string, string> = {};
+  const line = { textContent: "", setAttribute: (name: string, value: string) => void (marked[name] = value) };
   const said = new Said(line, () => {});
   said.say("one");
   expect(line.textContent).toBe("one");
+  // WTERM-03: it may hold another party's text, and is one of the page's places for such.
+  expect(marked).toEqual({ "data-plain": "said", dir: "auto" });
   jest.advanceTimersByTime(2999);
   said.say("two");
   expect(line.textContent).toBe("two");
