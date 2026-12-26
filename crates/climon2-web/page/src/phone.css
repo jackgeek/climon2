@@ -17,7 +17,7 @@
   gap: 8px;
   align-items: center;
   height: 44px;
-  padding: 0 4px 0 12px;
+  padding: 0 4px;
   border-top: 2px solid var(--edge, #3a3f4b);
   background: #1c1f26;
   user-select: none;

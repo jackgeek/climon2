@@ -2251,9 +2251,10 @@ What it promises:
   in it: whatever a label or a status says, the header stays as it is. The
   links slot must keep to that when it is filled.
 - **On a touch device no button is there twice.** The toolbar leaves out each
-  button that the [key row](#the-key-row) has, Commands and Keys too, which
-  are tabs of the row's ☰. One that the user takes out of the row is in the
-  toolbar. The toolbar has a button that brings the on-screen keyboard up, and
+  button that the [key row](#the-key-row) has. One that the user takes out of
+  the row is in the toolbar. ☰ is at the left of the header
+  ([#2386](https://github.com/jackgeek/climon2/issues/2386)), and Commands and
+  Keys, which are tabs of the sheet it opens, are not in the toolbar. The toolbar has a button that brings the on-screen keyboard up, and
   the header folds only below 240 pixels beside it, so a phone on its side
   keeps one line of it.
 - **The status items are the user's to choose.** See
@@ -2869,8 +2870,10 @@ The key row is not at the very bottom of a phone, because a finger that goes
 sideways there is taken for a gesture of the system's
 ([#2360](https://github.com/jackgeek/climon2/issues/2360)).
 
-Without a key row the strip has the button that opens the sheet. With one the
-strip has a button that brings the on-screen keyboard up.
+☰, the button that opens the sheet, is at the left end of the strip, where it
+is always in sight ([#2386](https://github.com/jackgeek/climon2/issues/2386)).
+The key row goes sideways and would take it along. With a key row the strip has
+at its right end a button that brings the on-screen keyboard up.
 
 What it promises:
 
@@ -2959,6 +2962,9 @@ What it promises:
   as the finger lifts. A finger that rests on a repeating key for 400 ms
   before it swipes has held it.
 - **A long press opens no menu** and selects no text.
+- **The row itself has the keyboard after a panel closes**, so no on-screen
+  keyboard comes up, and the session counts as viewed. `Tab` goes on to the
+  row's first key.
 - **A tap moves no keyboard.** The session keeps the keyboard focus if it has
   it, so an on-screen keyboard stays up, and one that is down stays down.
 - **The prefix key takes no modifier.** What is armed waits for the key after
@@ -3010,8 +3016,11 @@ open web view.
 
 What it promises:
 
-- **Sessions and Settings move and never leave**, by no way. The web monitor
-  refuses a row without them too, and puts them back when the file lacks them.
+- **Settings moves and never leaves**, by no way. The web monitor refuses a row
+  without it too, and puts it back when the file lacks it.
+- **☰ is no button of the row.** It is in the title bar
+  ([#2386](https://github.com/jackgeek/climon2/issues/2386)). A saved row that
+  names it is loaded without it.
 - **There is no Paste key**, in the row or to add. Text is pasted through the
   [composer](#the-composer).
 - **An added key goes before Settings** where that is the last of the row, and
@@ -3020,7 +3029,7 @@ What it promises:
   `Tab`, in which the arrow keys, `Home` and `End` go from key to key. From a
   picked key of the row, `Tab` leads on to what can be done with it.
 - **One line says what was picked and where it is now**, and a screen reader is
-  told it: `Esc is 3 of 22 in the row.`
+  told it: `Esc is 3 of 21 in the row.`
 - **A drag begins 8 pixels from where the pointer went down**, so a tap may
   slip. The key stays where it is seen when it is let go. If another web view
   changes the row meanwhile, the key falls back.

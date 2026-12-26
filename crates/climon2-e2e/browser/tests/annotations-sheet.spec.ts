@@ -34,7 +34,7 @@ async function phone(page: Page, web: Parameters<typeof stands>[1]): Promise<Tou
 
 /** Taps the button `⋯` of `session`, in the sessions list that it opens. */
 async function tapsMore(page: Page, touch: Touch, session: string): Promise<void> {
-  await touch.taps(await middle(page, "#key-sessions"));
+  await touch.taps(await middle(page, "#strip-sessions"));
   await expect(page.locator(LIST)).toBeVisible();
   await touch.taps(await middle(page, `#list-rows li:has([data-session="${session}"]) .more`));
   await expect(sheet(page)).toBeVisible();

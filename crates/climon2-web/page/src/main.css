@@ -399,8 +399,8 @@ body {
   white-space: nowrap;
 }
 
-/* The key row has it, and the header is one line. */
-#header .in-row {
+/* The key row has it, or the sheet, and the header is one line. */
+#header .elsewhere {
   display: none;
 }
 

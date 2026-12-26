@@ -143,8 +143,8 @@ test("WUI-01: a finger as the first pointer adds the key row, whatever the width
   await page.keyboard.press("Control+o");
   expect(await parts(page)).toEqual(["show-drawers", "key-row"]);
   await page.keyboard.press("Control+o");
-  // Its button opens the sessions list, and no on-screen keyboard.
-  await touch.taps(await middle(page, "#key-sessions"));
+  // The button at the left of the header opens the sessions list, and no on-screen keyboard.
+  await touch.taps(await middle(page, "#header-sessions"));
   await expect(page.locator(SHEET)).toBeVisible();
   expect(await takesText(page)).toBe(false);
   await page.locator("#close-list").click();
@@ -171,7 +171,7 @@ test("#2211: on a touch device in the wide layout a session is chosen with the o
   await page.locator('#sessions [data-session="beta"]').focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => selected(page)).toEqual(["alpha", "beta"]);
-  expect(await focus(page)).toBe("key-sessions");
+  expect(await focus(page)).toBe("key-row");
   await tell(page, [selection("beta")]);
   // The user asks for it, and it goes with the next choice.
   await tapsSession(page, touch);
@@ -242,7 +242,7 @@ for (const up of [false, true]) {
     for (const { name: tab, title, dialog, tab: id, shows: content } of PANELS) {
       await begins();
       const before = await rested(page, clocks, frames);
-      await touch.taps(await inRow(page.locator(title ? "#key-settings" : "#key-sessions")));
+      await touch.taps(await inRow(page.locator(title ? "#key-settings" : "#strip-sessions")));
       const sheet = page.locator(dialog);
       await expect(sheet).toBeVisible();
       // What had the keyboard focus takes no text, so the browser puts the keyboard away.
@@ -275,7 +275,7 @@ for (const up of [false, true]) {
     await page.keyboard.type("typed");
     await program.gets("typed");
     // The button on the strip brings the keyboard back too.
-    await touch.taps(await inRow(page.locator("#key-sessions")));
+    await touch.taps(await middle(page, "#strip-sessions"));
     await touch.taps(OUTSIDE);
     await expect(page.locator(SHEET)).toBeHidden();
     await touch.taps(await middle(page, "#strip-keyboard"));
@@ -350,7 +350,7 @@ test("WUI-04: a session is searched for and chosen in the sheet, and swiped to",
   await resizeWindow(page, PHONE.width, PHONE.height);
   const touch = await Touch.on(page);
   await touch.primary(true);
-  await touch.taps(await middle(page, "#key-sessions"));
+  await touch.taps(await middle(page, "#strip-sessions"));
   await expect(page.locator(SHEET)).toBeVisible();
   await touch.taps(await middle(page, "#search"));
   await expect(page.locator("#search")).toBeFocused();
@@ -515,6 +515,58 @@ test("WUI-01: a tablet is one still where the user has the wide layout from anot
   await expect.poll(() => parts(page)).toEqual(["strip", "key-row"]);
 });
 
+for (const [layout, window, bar, id] of [
+  ["phone", PHONE, "#strip", "strip-sessions"],
+  ["wide", { width: 1024, height: 768 }, "#header", "header-sessions"],
+] as const) {
+  test(`#2386: ☰ is at the left of the title bar, wherever the key row was moved, in the ${layout} layout @all`, async ({ page, web }) => {
+    await device(page);
+    await resizeWindow(page, window.width, window.height);
+    const names = "Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix F1 F2 F3 F4 F5 F6 F7 F8 F9".split(" ");
+    await fed(page, web, [{ ...PREFERENCES, key_row: [...names, "web.settings"] }, sessions(titled("alpha")), selection("alpha")]);
+    await expect(page.locator("#load-screen")).toBeHidden();
+    // It is there once: in the bar, and not in the row too.
+    const button = page.getByRole("button", { name: "Sessions and commands" });
+    await expect(button).toHaveCount(1);
+    await expect(button).toHaveAttribute("id", id);
+    const place = await button.boundingBox();
+    const [left, items] = [await page.locator(bar).boundingBox(), await page.locator(`${bar}-items`).boundingBox()];
+    expect((place?.x ?? 0) - (left?.x ?? 0)).toBeLessThan(20);
+    expect((place?.x ?? 0) + (place?.width ?? 0)).toBeLessThanOrEqual(items?.x ?? 0);
+    const row = page.locator("#key-row");
+    for (const to of [0, 10_000]) {
+      const at = await row.evaluate((one, to) => {
+        one.scrollLeft = to;
+        return one.scrollLeft;
+      }, to);
+      expect(at > 0).toBe(to > 0);
+      expect(await button.boundingBox()).toEqual(place);
+      await button.click();
+      await expect(page.locator(SHEET)).toBeVisible();
+      await page.locator("#close-list").click();
+      await expect(page.locator(SHEET)).toBeHidden();
+      // The keyboard rests in the row, which stays where it was, and the session is not left by that.
+      await expect(row).toBeFocused();
+      expect(await row.evaluate((one) => one.scrollLeft)).toBe(at);
+      expect(await takesText(page)).toBe(false);
+      await expect(page.locator("#away")).toBeHidden();
+    }
+    await page.keyboard.press("Tab");
+    await expect(page.locator('#key-row [data-key="Esc"]')).toBeFocused();
+  });
+}
+
+test("#2386: without a key row the strip has the same button at the same place, and the wide layout has it not @all", async ({ page, web }) => {
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  const button = page.getByRole("button", { name: "Sessions and commands" });
+  expect((await button.boundingBox())?.x).toBeLessThan(20);
+  await resizeWindow(page, 1280, 720);
+  await expect(button).toHaveCount(0);
+  await expect(page.locator("#commands")).toBeVisible();
+  await expect(page.locator("#keys")).toBeVisible();
+});
+
 test("#2360: the key row is under the session and the strip at the bottom, and Tab goes through them so @all", async ({ page, web }) => {
   await device(page);
   await resizeWindow(page, PHONE.width, PHONE.height);
@@ -575,7 +627,7 @@ test("WUI-01: the header of a touch device has no button that its key row has, a
   await device(page);
   await resizeWindow(page, WIDE_FROM, WIDE_FROM);
   const all = ["web.compose", "web.copy", "web.font_smaller", "web.font_larger", "web.full_screen"];
-  const has = (...names: string[]) => ({ ...PREFERENCES, key_row: ["sessions.large", "Esc", ...names, "web.settings"] });
+  const has = (...names: string[]) => ({ ...PREFERENCES, key_row: ["Esc", ...names, "web.settings"] });
   await fed(page, web, [has(...all), sessions(titled("alpha")), selection("alpha")]);
   const tools = page.locator("#toolbar button:visible");
   const titles = () => tools.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).title));

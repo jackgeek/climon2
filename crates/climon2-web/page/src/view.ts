@@ -646,7 +646,8 @@ export class View {
     } else if (place === "panel" && this.layout.panel) {
       this.sheet.enter(this.layout.panel, this.layout.touch);
     } else if (place === "rest") {
-      element("key-sessions").focus();
+      // The row stays where the user moved it to.
+      element("key-row").focus({ preventScroll: true });
     }
     this.page.presents();
   }

@@ -12,7 +12,7 @@ export function preferences(chosen: Partial<Preferences> = {}): Preferences {
     drawers_hidden: false,
     font_size_wide: 13,
     font_size_phone: 12,
-    key_row: ["sessions.large", "web.settings"],
+    key_row: ["web.settings"],
     bell: false,
     first_run_hint_shown: false,
     strip_decorations: true,
