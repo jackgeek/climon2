@@ -5,9 +5,10 @@ This is contract version 1: the messages climon2 and a
 exchange over the plugin's [standard streams](../TERMS.md#standard-streams).
 
 **Status: agreed in
-[#2370](https://github.com/jackgeek/climon2/issues/2370), not implemented.**
-No climon2 program starts a plugin yet, and no release contains any part of
-this. Until a release does, version 1 may still change.
+[#2370](https://github.com/jackgeek/climon2/issues/2370), partly implemented.**
+The host's code keeps the rules of this page and holds the `hello` exchange
+(#2391). No climon2 program starts a plugin yet, and no release contains any
+part of this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
 
@@ -39,13 +40,13 @@ on every page of this folder.
 
 ## Contents
 
-This folder has no other file yet. Each message gets a page in the change that
-implements it, with its fields, limits, errors and an example. The messages of
-version 1 are:
+Each message gets a page in the change that implements it, with its fields,
+limits, errors and an example. A message without a link has no page yet. The
+messages of version 1 are:
 
 | Message | Kind | Direction | Purpose |
 |---|---|---|---|
-| `hello` | Request | Host -> plugin | Agree the contract version, the role and end, and each side's capabilities. |
+| [`hello`](hello.md) | Request | Host -> plugin | Agree the contract version, the role and end, and each side's capabilities. |
 | `start` | Request | Host -> plugin | Hand over the user's options and, except at the hub end, the port to make reachable. |
 | `state` | Notification | Plugin -> host | Say how the transport is doing and, except at the hub end, at which addresses. |
 | `resolve` | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
@@ -91,6 +92,36 @@ records the trust rules and why a plugin is a separate program.
 From a plugin, a line that breaks these rules is a protocol violation. So is
 a message out of order.
 
+## The envelope
+
+Every line is one JSON object whose field `jsonrpc` is the string `"2.0"`. Its
+other fields say which of three kinds it is:
+
+| Kind | Fields |
+|---|---|
+| Request | `id`, `method`, and `params` where the message carries any. |
+| Notification | `method`, and `params` where the message carries any. No `id`. |
+| Answer | `id`, and either `result` or `error`, never both. |
+
+- `method` is the message's name as a string, such as `"hello"`.
+- `id` is an integer from -9,223,372,036,854,775,808 to
+  9,223,372,036,854,775,807, written without a fraction or an exponent. A
+  string and `null` are not ids. Each side numbers its own requests. The host
+  counts up from 1.
+- An answer carries the `id` of its request. The host ignores an answer to a
+  request it does not have open.
+- From a plugin, an object that is none of the three kinds is a protocol
+  violation.
+
+A request, a notification and an answer with a result look like this. An
+answer with an error is shown under [Errors](#errors).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+{"jsonrpc":"2.0","method":"stop"}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"tailscale","web":true,"link":[],"capabilities":[]}}
+```
+
 ## Order
 
 1. The host sends `hello`, which has no side effects. The plugin sends nothing
@@ -121,14 +152,31 @@ on the code, and reads one it does not know as `internal`. The error's message
 is text for the user, which the host shows in quotes after a sentence of its
 own.
 
+An error is an answer whose `error` field is an object:
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `code` | Integer | Yes | The number JSON-RPC requires. The host does not read it. Send `-32601` for "method not found" and `-32000` for anything else. |
+| `message` | String | Yes | Text for the user. The host removes its control characters, turns each `"` into `'` and keeps its first 500 characters. An empty message is not shown. |
+| `data.code` | String | Yes | The code from the closed list. Without one the host reads `internal`. |
+
+```json
+{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"service returned 503","data":{"code":"provider-error"}}}
+```
+
 ## How the contract grows
 
 These rules are fixed at version 1, so that a plugin written for it keeps
 working:
 
 - Both sides ignore fields they do not know.
-- A request a side does not know gets the JSON-RPC error "method not found". A
-  notification it does not know is ignored.
+- A request a side does not know gets the JSON-RPC error "method not found",
+  which carries the code `unsupported`. A notification it does not know is
+  ignored.
+
+  ```json
+  {"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"Method not found","data":{"code":"unsupported"}}}
+  ```
 - New behaviour is a capability. Neither side uses one that the other has not
   announced in `hello`.
 - A required field that is missing is an error. It never means "any".
@@ -137,10 +185,8 @@ working:
 
 ## Not settled here
 
-The names of the fields inside each message are chosen with the message's
-page, first in [#2391](https://github.com/jackgeek/climon2/issues/2391) for
-`hello`. The same ticket settles which code from the closed list, if any, a
-"method not found" error carries.
+The names of the fields inside each message are chosen with that message's
+page. [`hello`](hello.md) has its page, and no other message has one yet.
 
 The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md) say
 what automated evidence shows the contract is met.

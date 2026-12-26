@@ -25,12 +25,12 @@ pub struct Started {
 /// Why a plugin was stopped at the first exchange: the host's sentence,
 /// then the plugin's own words if it sent an error with any.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Refusal {
+pub struct HelloRefusal {
     pub why: NotLoaded,
     pub says: Option<String>,
 }
 
-impl From<AtHello> for Refusal {
+impl From<AtHello> for HelloRefusal {
     fn from(why: AtHello) -> Self {
         Self {
             why: NotLoaded::AtHello(why),
@@ -39,7 +39,7 @@ impl From<AtHello> for Refusal {
     }
 }
 
-impl fmt::Display for Refusal {
+impl fmt::Display for HelloRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.says {
             Some(says) => write!(formatter, "{}; the plugin says \"{says}\"", self.why),
@@ -74,15 +74,15 @@ pub(crate) fn params(role: Role) -> Params {
 
 /// Whether the host goes on with the plugin that gave `answer`. An error is
 /// a refusal whatever its code; `unsupported-version` has its own sentence.
-pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(), Refusal> {
-    let reply = answer.map_err(|fault| Refusal {
+pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(), HelloRefusal> {
+    let reply = answer.map_err(|fault| HelloRefusal {
         why: NotLoaded::AtHello(match fault.code {
             Code::UnsupportedVersion => AtHello::NoVersion,
             _ => AtHello::Failed,
         }),
         says: fault.says,
     })?;
-    accept(&reply, started).map_err(|why| Refusal { why, says: None })
+    accept(&reply, started).map_err(|why| HelloRefusal { why, says: None })
 }
 
 /// The reply's own checks, in order. A field that is missing or of another

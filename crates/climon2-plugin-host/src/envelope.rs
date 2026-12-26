@@ -132,7 +132,7 @@ struct Request<'a, P> {
 }
 
 #[derive(Serialize)]
-struct Refusal {
+struct NotFound {
     jsonrpc: &'static str,
     id: Id,
     error: Error,
@@ -162,7 +162,7 @@ pub(crate) fn request<P: Serialize>(id: Id, method: &str, params: &P) -> String 
 
 /// The line that answers a request the host does not know (#905, item 13).
 pub(crate) fn not_found(id: Id) -> String {
-    line(&Refusal {
+    line(&NotFound {
         jsonrpc: JSON_RPC,
         id,
         error: Error {

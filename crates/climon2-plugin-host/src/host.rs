@@ -2,7 +2,7 @@
 //! calls [`Host::turn`] with the time it read from its own clock; nothing
 //! here reads a clock, waits or starts anything.
 use crate::{
-    AtHello, Lines, Pipes, Read, Refusal, Started, Violation,
+    AtHello, HelloRefusal, Lines, Pipes, Read, Started, Violation,
     envelope::{self, Fault, Id, Message},
     hello,
 };
@@ -22,7 +22,7 @@ pub enum State {
     /// The first exchange was accepted.
     Loaded,
     /// Stopped at the first exchange: a warning, never retried by itself.
-    NotLoaded(Refusal),
+    NotLoaded(HelloRefusal),
     /// It broke the contract, which the host treats as a crash.
     Broken(Violation),
     /// It went away after it was loaded.

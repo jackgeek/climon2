@@ -19,7 +19,7 @@ mod places;
 mod uses;
 
 pub use envelope::{Code, Fault, Id};
-pub use hello::{Refusal, Started};
+pub use hello::{HelloRefusal, Started};
 pub use host::{Event, HELLO_WITHIN, Host, State};
 pub use line::{LONGEST_LINE, Lines, Violation};
 pub use metadata::{Metadata, Role};
