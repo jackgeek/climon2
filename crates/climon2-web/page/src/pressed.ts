@@ -41,7 +41,6 @@ export class Pressed {
 
   /** The press is over, if there was one. */
   private ends(): void {
-    clearTimeout(this.timer);
     this.pressed = false;
     const { waiting } = this;
     this.waiting = undefined;
