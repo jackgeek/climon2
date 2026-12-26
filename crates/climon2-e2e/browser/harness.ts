@@ -72,6 +72,11 @@ interface Fixtures {
    * unless a file's `test.extend` says otherwise.
    */
   reported: string[];
+  /**
+   * Whether the scenario has programs installed for it alone, which it may
+   * upgrade. No, unless a file's `test.use` says otherwise.
+   */
+  installation: boolean;
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -120,8 +125,9 @@ function scenarios(judge: (faults: string[]) => void) {
     addresses: [[], { option: true }],
     settings: [[], { option: true }],
     reported: [[], { option: true }],
-    web: async ({ browser, addresses, settings, reported, used }, use, info) => {
-      const web = await WebMonitor.start(addresses, settings, reported);
+    installation: [false, { option: true }],
+    web: async ({ browser, addresses, settings, reported, installation, used }, use, info) => {
+      const web = await WebMonitor.start(addresses, settings, reported, installation);
       await use(web);
       try {
         // It still runs, unless the blanket checks stopped it.

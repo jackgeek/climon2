@@ -3,10 +3,11 @@
 // like it knows the web monitor only by what it leaves on disk and on the
 // network.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { Terminal } from "./terminal";
 
@@ -71,19 +72,48 @@ export async function freePort(): Promise<number> {
   return port;
 }
 
-/** The installed `c2`. */
-function c2(): string {
-  return join(named("CLIMON2_PAGE_PROGRAMS"), "c2");
+/** The programs that every test shares, installed in one folder. */
+const shared = (): string => named("CLIMON2_PAGE_PROGRAMS");
+
+/** The version of the second-release fixture (`climon2_fixtures::second_release`). */
+const SECOND = "0.0.97";
+
+/** The files of the second-release fixture, by the names of the installed files that they stand for. */
+const FIXTURE = new Map([
+  ["climon2-daemon", "climon2-second-release-daemon"],
+  ["libclimon2_client.so", "deps/libclimon2_second_release.so"],
+]);
+
+/** The version that is current in the installation `programs`. */
+const current = async (programs: string): Promise<string> => (await readFile(join(programs, "current"), "utf8")).trimEnd();
+
+/** An installation like that of `shared`, for one test alone. Its files are the same: none is written. */
+async function installation(): Promise<string> {
+  const from = shared();
+  const own = await mkdtemp(join(dirname(from), "own-"));
+  const version = await current(from);
+  await linked(join(from, version), join(own, version));
+  await link(join(from, "c2"), join(own, "c2"));
+  await writeFile(join(own, "current"), `${version}\n`);
+  return own;
 }
 
-/** The environment of a command of the climon2 home in the test's `folder`. */
-function environment(folder: string): NodeJS.ProcessEnv {
+/** Makes the folder `to`, with every file of `from`, or in its place the one that `other` names. */
+async function linked(from: string, to: string, other = (_: string): string | undefined => undefined): Promise<void> {
+  await mkdir(to);
+  for (const name of await readdir(from)) {
+    await link(other(name) ?? join(from, name), join(to, name));
+  }
+}
+
+/** The environment of a command of the climon2 home in the test's `folder`, with the installed `programs`. */
+function environment(folder: string, programs: string): NodeJS.ProcessEnv {
   return {
     HOME: folder,
     CLIMON2_HOME: join(folder, "climon2"),
     CLIMON2_TEST_TMP: process.env.CLIMON2_TEST_TMP,
     TMPDIR: tmpdir(),
-    PATH: `${named("CLIMON2_PAGE_PROGRAMS")}:/usr/bin:/bin`,
+    PATH: `${programs}:/usr/bin:/bin`,
     LANG: "en_US.UTF-8",
     SHELL: "/bin/sh",
     TERM: "xterm-256color",
@@ -113,6 +143,8 @@ export class WebMonitor {
     private readonly addresses: readonly string[],
     /** Those that its transport reports when it starts, and may withdraw. */
     private readonly reported: readonly string[],
+    /** The folder of the installed programs that it and its home's commands run. */
+    private readonly programs: string,
   ) {
     this.process = this.spawned();
   }
@@ -120,12 +152,21 @@ export class WebMonitor {
   /** All it has printed so far, on stdout and stderr. */
   readonly printed = (): string => this.output;
 
+  /** The installed `c2`. */
+  private get launcher(): string {
+    return join(this.programs, "c2");
+  }
+
+  private get environment(): NodeJS.ProcessEnv {
+    return environment(this.folder, this.programs);
+  }
+
   /** A new `c2 web` for its home, whose output is added to what it printed. */
   private spawned(): ChildProcess {
-    const child = spawn(c2(), ["web"], {
+    const child = spawn(this.launcher, ["web"], {
       cwd: this.folder,
       env: {
-        ...environment(this.folder),
+        ...this.environment,
         CLIMON2_WEB_CLOCK: clockFile(this.folder),
         CLIMON2_WEB_TRANSPORT: transportFile(this.folder),
       },
@@ -159,15 +200,18 @@ export class WebMonitor {
    * lists the public addresses `addresses`, each written as the
    * `web.addresses` setting has it: `https://` and a host name. Each of
    * `settings` is one more line of its `config.toml`. Its transport, which
-   * only a test build has, reports the addresses `reported`.
+   * only a test build has, reports the addresses `reported`. With `own` its
+   * programs are an installation of its own, which the test may `upgrade`.
    */
   static async start(
     addresses: readonly string[] = [],
     settings: readonly string[] = [],
     reported: readonly string[] = [],
+    own = false,
   ): Promise<WebMonitor> {
+    const programs = own ? await installation() : shared();
     for (let tries = 1; ; tries += 1) {
-      const started = await WebMonitor.tried(await freePort(), addresses, settings, reported);
+      const started = await WebMonitor.tried(await freePort(), addresses, settings, reported, programs);
       if (started instanceof WebMonitor) {
         return started;
       }
@@ -183,6 +227,7 @@ export class WebMonitor {
     addresses: readonly string[],
     settings: readonly string[],
     reported: readonly string[],
+    programs: string,
   ): Promise<WebMonitor | string> {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
@@ -193,7 +238,7 @@ export class WebMonitor {
     await writeFile(join(home, "config.toml"), lines.join("\n"));
     await writeFile(clockFile(folder), "0");
     await writeFile(transportFile(folder), reported.join("\n"));
-    const web = new WebMonitor(home, folder, port, addresses, reported);
+    const web = new WebMonitor(home, folder, port, addresses, reported, programs);
     if (await web.serves()) {
       return web;
     }
@@ -221,6 +266,32 @@ export class WebMonitor {
       throw new Error(`c2 web did not start again: ${this.output}`);
     }
     this.paused = false;
+  }
+
+  /**
+   * Installs the second-release fixture as the current version of its own
+   * installation, by that release's installer. Its web monitor and its page
+   * are those of the version before: only its version is another. The web
+   * monitor restarts into it once its clock has it look for one.
+   */
+  async upgrade(): Promise<void> {
+    const built = named("CLIMON2_PAGE_BUILT");
+    // Beside the installation: a link reaches no other file system.
+    const release = `${this.programs}-release`;
+    await mkdir(release);
+    await link(join(this.programs, "c2"), join(release, "c2"));
+    await link(join(built, "climon2-second-release-install"), join(release, "install"));
+    await linked(join(this.programs, await current(this.programs)), join(release, SECOND), (name) => {
+      const fixture = FIXTURE.get(name);
+      return fixture && join(built, fixture);
+    });
+    await promisify(execFile)(join(release, "install"), ["--dir", this.programs], { env: { HOME: release, PATH: "/usr/bin:/bin" } });
+    await rm(release, { recursive: true });
+  }
+
+  /** Whether it restarted into the version that `upgrade` installed. */
+  restarted(): boolean {
+    return this.output.includes(`restarting into climon2 ${SECOND} for an upgrade`);
   }
 
   /** Its transport reports `reported` from now on, and withdraws what it reported before that is not among them. */
@@ -254,7 +325,7 @@ export class WebMonitor {
    * `c2 web pair` is run beside it. The terminal ends when it stops.
    */
   terminal(args: string[]): Terminal {
-    const terminal = Terminal.start(c2(), args, this.folder, environment(this.folder));
+    const terminal = Terminal.start(this.launcher, args, this.folder, this.environment);
     this.terminals.push(terminal);
     return terminal;
   }
@@ -297,9 +368,9 @@ export class WebMonitor {
 
   /** What `c2` prints for `args` in its home, with `more` in its environment. */
   private c2(args: string[], more: NodeJS.ProcessEnv = {}): Promise<string> {
-    const options = { cwd: this.folder, env: { ...environment(this.folder), ...more } };
+    const options = { cwd: this.folder, env: { ...this.environment, ...more } };
     return new Promise((resolve, reject) => {
-      execFile(c2(), args, options, (error, printed, said) => {
+      execFile(this.launcher, args, options, (error, printed, said) => {
         if (error) {
           reject(new Error(`c2 ${args[0]} failed: ${error.message} ${said}`));
         } else {
@@ -408,9 +479,12 @@ export class WebMonitor {
     }
   }
 
-  /** Removes the test's folder, with the home, once it is stopped. */
+  /** Removes the test's folder, with the home, and an installation of its own, once it is stopped. */
   async remove(): Promise<void> {
     await rm(this.folder, { recursive: true });
+    if (this.programs !== shared()) {
+      await rm(this.programs, { recursive: true });
+    }
   }
 
   private ended(): boolean {

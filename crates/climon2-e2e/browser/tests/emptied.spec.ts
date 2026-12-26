@@ -15,7 +15,7 @@
 // once the connection is lost it goes when its three seconds are over, and
 // has a test of its own.
 import type { BrowserContext, Page } from "@playwright/test";
-import { STEADY, connected, cut, lastHeard, made, waits, watched } from "../attempts";
+import { STEADY, connected, cut, hellos, lastHeard, made, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
 import { composer, composes, field, press } from "../composing";
 import { box, opensCopy, snaps } from "../copying";
@@ -64,20 +64,6 @@ async function emptied(page: Page, says: string): Promise<void> {
   expect(await page.title()).toBe("🔗 climon2");
   // The keyboard is on the one thing that is left to press.
   await expect(retry(page)).toBeFocused();
-}
-
-/** The `hello` of each connection of `page`, which has not connected yet: why it connected, as which page, and to which session. */
-function hellos(page: Page): { opened: string; page: string; session: string | null }[] {
-  const said: { opened: string; page: string; session: string | null }[] = [];
-  page.on("websocket", (socket) => {
-    socket.on("framesent", ({ payload }) => {
-      const message = typeof payload === "string" ? JSON.parse(payload) : {};
-      if (message.type === "hello") {
-        said.push({ opened: message.opened, page: message.page, session: message.session });
-      }
-    });
-  });
-  return said;
 }
 
 /** The connection of `page` is lost, and none can be made. Returns when something last came on it, in ms of the page's clock. */
