@@ -1,5 +1,6 @@
 use climon2_core::{
-    hello::SessionState, layout::HomeLayout, metadata::SessionMetadata, wire::Annotations,
+    SessionId, hello::SessionState, layout::HomeLayout, metadata::SessionMetadata,
+    selector::Selector, wire::Annotations,
 };
 use climon2_discovery::{Cleanup, MetadataLimits, Options, Outcome, StaleMetadata, Uncertainty};
 use climon2_platform::presentation;
@@ -122,31 +123,73 @@ const DISCOVERY: Options = Options {
 
 /// Every session of `home` that `c2 list` shows, newest first.
 fn discover_listed(home: &Path) -> io::Result<Vec<Listed>> {
-    let outcomes = probe(home, &crate::deadlines::probes())?;
+    let outcomes = probe(home, &crate::deadlines::probes(), |_| true)?;
     Ok(outcomes.into_iter().filter_map(Listed::of).collect())
 }
 
-/// The sessions `attach` and `kill` choose from: those that answered.
+/// Every session of `home` that answered.
 pub fn discover_live(home: &Path) -> io::Result<Vec<LiveSession>> {
     discover_live_on(home, &crate::deadlines::probes())
 }
 
 /// [`discover_live`] on `clock`.
 fn discover_live_on(home: &Path, clock: &dyn Clock) -> io::Result<Vec<LiveSession>> {
-    let outcomes = probe(home, clock)?;
-    Ok(outcomes.into_iter().filter_map(Outcome::live).collect())
+    probe(home, clock, |_| true).map(live)
 }
 
-/// One discovery pass. Diagnostics are logged here, on the caller's thread, so its
-/// subscriber records them.
-fn probe(home: &Path, clock: &dyn Clock) -> io::Result<Vec<Outcome>> {
+fn live(outcomes: Vec<Outcome>) -> Vec<LiveSession> {
+    outcomes.into_iter().filter_map(Outcome::live).collect()
+}
+
+/// What a pass found of the sessions it probed.
+pub(crate) struct Found {
+    pub(crate) live: Vec<LiveSession>,
+    /// Those whose daemon may run but did not answer, each with why.
+    pub(crate) unanswered: Vec<(SessionId, String)>,
+}
+
+/// The sessions `selector` matches. Only they are probed: when many `attach`es start at once,
+/// each probing every session would leave the daemons too busy to answer in time (#2122).
+pub(crate) fn matching(home: &Path, selector: &Selector) -> io::Result<Found> {
+    let outcomes = probe(home, &climon2_discovery::System, |id| selector.matches(id))?;
+    let unanswered = outcomes.iter().filter_map(unanswered).collect();
+    Ok(Found {
+        live: live(outcomes),
+        unanswered,
+    })
+}
+
+/// What one discovery pass proves of each session whose ID is `chosen`. Diagnostics are logged
+/// here, on the caller's thread, so its subscriber records them.
+fn probe(
+    home: &Path,
+    clock: &dyn Clock,
+    chosen: impl Fn(&SessionId) -> bool,
+) -> io::Result<Vec<Outcome>> {
     let layout = HomeLayout::at(home).map_err(io::Error::other)?;
-    let pass = climon2_discovery::discover_on(&layout, DISCOVERY, clock)?;
+    let pass = climon2_discovery::discover_chosen_on(&layout, DISCOVERY, clock, chosen)?;
     for _ in &pass.invalid {
         tracing::warn!("invalid session metadata");
     }
     pass.sessions.iter().for_each(log_probe);
     Ok(pass.sessions)
+}
+
+/// A session whose daemon may still run although its probe failed, and why.
+fn unanswered(outcome: &Outcome) -> Option<(SessionId, String)> {
+    let Outcome::Uncertain(metadata, uncertainty) = outcome else {
+        return None;
+    };
+    silence(uncertainty).map(|why| (metadata.session_id.clone(), why))
+}
+
+/// Why a daemon that may still run gave no answer.
+fn silence(uncertainty: &Uncertainty) -> Option<String> {
+    match uncertainty {
+        Uncertainty::Unanswered(error) | Uncertainty::Unreachable(error) => Some(error.to_string()),
+        Uncertainty::DaemonAlive => Some("its daemon runs but takes no connection".to_owned()),
+        _ => None,
+    }
 }
 
 /// What each probe logged when discovery still lived in the CLI.

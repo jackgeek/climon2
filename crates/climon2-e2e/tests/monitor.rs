@@ -4783,6 +4783,50 @@ fn first_row_starts(terminal: &Terminal, text: &str) {
     });
 }
 
+/// KEY-05 (Monitor; owner's decision of 2026-12-25): prefix `Down` selects
+/// the next session in the list's order and, on the last, goes round to the
+/// first; prefix `Up` goes the other way. The session gone round to is
+/// controlled, and is the one typed keys reach.
+#[test]
+fn key_05_next_and_previous_session_go_round_at_the_ends() {
+    const NEXT: &str = "\x1d\x1b[B";
+    const PREVIOUS: &str = "\x1d\x1b[A";
+    let package = Package::new();
+    without_first_run_toast(&package);
+    // Idle sessions sort newest created first: Gamma, Beta, Alpha.
+    for title in ["Alpha", "Beta", "Gamma"] {
+        kept(&package, &watched(title), "finish");
+    }
+    let mut terminal = outer(&package, "c2 monitor");
+    let controls = |terminal: &Terminal, label: &str| {
+        whole_frame_shows(terminal, &format!("{label} controlled"), |screen| {
+            let top = screen.lines().next().unwrap_or_default();
+            top.contains(label) && top.contains(CONTROLLING)
+        });
+    };
+    controls(&terminal, "Gamma");
+    let steps = [
+        (NEXT, "Beta"),
+        (NEXT, "Alpha"),
+        (NEXT, "Gamma"),
+        (PREVIOUS, "Alpha"),
+        (PREVIOUS, "Beta"),
+    ];
+    for (keys, label) in steps {
+        terminal.send(keys).unwrap();
+        controls(&terminal, label);
+    }
+    terminal.send("k").unwrap();
+    received_by(&package, "Beta", b"k");
+    terminal.send("\x1dx").unwrap();
+    assert_released(&package, &mut terminal, 0);
+    for title in ["Alpha", "Gamma"] {
+        received_by(&package, title, b"");
+    }
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
 /// The `c2 list` state of the session whose arguments contain `text`, once
 /// it is `expected`.
 fn listed_as(package: &Package, text: &str, expected: &Value) {

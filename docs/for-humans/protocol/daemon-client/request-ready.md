@@ -59,3 +59,5 @@ stream goes on. The first accepted Ready under an authority is
 `changed:true`: it admits the controller's Input and ends its restoration
 deadline. Ready again under the same authority is `changed:false`. Ready
 under an earlier period or a superseded restoration never re-enables input.
+After a controller [fell behind](README.md#falling-behind), it ends the time
+in which requests under the restoration before are accepted.

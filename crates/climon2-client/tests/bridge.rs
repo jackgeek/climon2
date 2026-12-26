@@ -1228,6 +1228,87 @@ fn a_paste_spanning_role_changes_is_never_replayed_or_read_as_keys() {
     pty.finish(0);
 }
 
+/// #2114: a client that fell behind is restored again within its control
+/// period (ADR 0027). Keys typed before the new restoration's Ready go at
+/// once, under the authority the client was ready under, a paste begun
+/// before it goes on after it.
+#[test]
+fn keys_and_a_paste_go_on_through_a_redraw() {
+    const REDRAWN: Authority = (1, 2);
+    let (home, metadata, listener) = setup();
+    let mut pty = Pty::spawn(home.path(), &metadata, None);
+    let mut peer = Peer::accept(&listener);
+    peer.attach();
+    peer.begin();
+    pty.wait_raw();
+    let mut begin = ids(REDRAWN);
+    begin["geometry"] = json!({ "cols": 97, "rows": 31 });
+    begin["last_screen"] = false.into();
+    peer.send(0x48, &begin);
+    peer.display(REDRAWN, b"redrawn");
+    pty.read_until(b"redrawn");
+    pty.master.write_all(b"\x03\x1b[200~ab").unwrap();
+    assert_eq!(peer.input_under(FIRST), b"\x03\x1b[200~ab");
+    peer.complete(REDRAWN);
+    peer.ready(REDRAWN);
+    pty.master.write_all(b"c\x1b[201~d").unwrap();
+    assert_eq!(peer.input_under(REDRAWN), b"c\x1b[201~d");
+    peer.exit(0);
+    pty.finish(0);
+}
+
+/// #2114: a restoration drops what is typed during it again once control was
+/// lost and came back, though the client was ready before: a paste begun
+/// during it is discarded through its closing marker.
+#[test]
+fn a_paste_begun_as_control_comes_back_is_dropped_whole() {
+    let (_home, mut pty, mut peer) = observing();
+    pty.master.write_all(b"\x14").unwrap();
+    let second = (2, 2);
+    peer.acquired(second);
+    peer.display(second, b"regained");
+    pty.read_until(b"regained");
+    pty.type_consumed(b"\x1b[200~early");
+    peer.complete(second);
+    peer.ready(second);
+    pty.master.write_all(b"tail\x1b[201~live").unwrap();
+    assert_eq!(peer.input_under(second), b"live");
+    peer.exit(0);
+    pty.finish(0);
+}
+
+/// #2114: only a Ready that the daemon accepts admits the client's input. One
+/// that a newer restoration overtook is refused, and that restoration still
+/// drops what is typed during it, a paste begun then through its closing
+/// marker.
+#[test]
+fn a_refused_ready_admits_no_input() {
+    let (home, metadata, listener) = setup();
+    let mut pty = Pty::spawn(home.path(), &metadata, None);
+    let mut peer = Peer::accept(&listener);
+    peer.attach();
+    pty.wait_raw();
+    peer.grant(FIRST, "attach");
+    peer.complete(FIRST);
+    let overtaken = peer.json(0x34);
+    let replacement = (1, 2);
+    let mut begin = ids(replacement);
+    begin["geometry"] = json!({ "cols": 97, "rows": 31 });
+    begin["last_screen"] = false.into();
+    peer.send(0x48, &begin);
+    let stale = json!({ "code": "stale_restoration", "message": "a newer restoration began" });
+    peer.respond(&overtaken["request_id"], "rejected", Value::Null, stale);
+    peer.display(replacement, b"redrawn");
+    pty.read_until(b"redrawn");
+    pty.type_consumed(b"\x1b[200~early");
+    peer.complete(replacement);
+    peer.ready(replacement);
+    pty.master.write_all(b"tail\x1b[201~live").unwrap();
+    assert_eq!(peer.input_under(replacement), b"live");
+    peer.exit(0);
+    pty.finish(0);
+}
+
 /// COM-01 Monitor parity case: the escape prefix and `d` send Leave; without
 /// its answer the client gives up after the five-second detach deadline,
 /// writes the conservative reset and restores the terminal. Keys typed after
@@ -2518,17 +2599,19 @@ fn a_result_known_at_the_open_ends_the_client_with_that_status() {
     assert_eq!(error, "");
 }
 
-/// COM-01 Monitor parity case: a replacement restoration within the period
-/// (a Restoration begin without a grant) is a new restoration: keys typed
-/// during it are drained and dropped, and Ready and later Input name it.
+/// COM-01 Monitor parity case: a replacement restoration before the first
+/// Ready (a Restoration begin without a grant) is a new restoration: keys
+/// typed during it are drained and dropped, and Ready and later Input name
+/// it. One that follows a Ready drops none
+/// (`keys_and_a_paste_go_on_through_a_redraw`).
 #[test]
 fn a_replacement_restoration_drops_typed_keys_until_ready() {
     let (home, metadata, listener) = setup();
     let mut pty = Pty::spawn(home.path(), &metadata, None);
     let mut peer = Peer::accept(&listener);
     peer.attach();
-    peer.begin();
     pty.wait_raw();
+    peer.grant(FIRST, "attach");
     let replacement = (1, 2);
     let mut begin = ids(replacement);
     begin["geometry"] = json!({ "cols": 97, "rows": 31 });

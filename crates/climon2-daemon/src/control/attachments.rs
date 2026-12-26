@@ -89,6 +89,9 @@ pub(super) struct Controller {
     /// The size its current restoration is serialized for.
     restored_for: TerminalSize,
     phase: Phase,
+    /// While a redraw catches a controller up that fell behind: the
+    /// restoration it was ready under. Input stays admitted meanwhile.
+    open_since: Option<super::Restoration>,
     /// The desired application focus in this control period, once known.
     focus: Option<bool>,
     /// The latest viewing this control period reported; a new period, of
@@ -118,6 +121,7 @@ impl Controller {
             authority,
             restored_for,
             phase: Phase::Restoring { complete: false },
+            open_since: None,
             focus: None,
             viewing: false,
         };
@@ -132,6 +136,7 @@ impl Controller {
         Controlling {
             authority: self.authority,
             phase: self.phase,
+            open_since: self.open_since,
         }
     }
 
@@ -164,7 +169,16 @@ impl Controller {
             return Vec::new();
         }
         self.phase = Phase::Ready;
+        self.open_since = None;
         vec![Effect::EnableInput { conn }]
+    }
+
+    /// A new restoration of the ready controller, which fell behind the
+    /// session's output, within its period: what it sends under the one it
+    /// has is accepted until it is ready again.
+    pub fn redraw(&mut self, issued: &mut Issued) -> Vec<Effect> {
+        self.open_since = Some(self.authority.restoration);
+        self.replace(issued)
     }
 
     /// Records the desired application focus; true when it changed, from
@@ -275,13 +289,13 @@ impl Controller {
     }
 
     pub fn end_admission(&self) -> Vec<Effect> {
-        match self.phase {
-            Phase::Ready => vec![
-                Effect::DiscardPendingInput { conn: self.conn() },
-                Effect::ClosePaste,
-            ],
-            _ => Vec::new(),
+        if self.phase != Phase::Ready && self.open_since.is_none() {
+            return Vec::new();
         }
+        vec![
+            Effect::DiscardPendingInput { conn: self.conn() },
+            Effect::ClosePaste,
+        ]
     }
 
     fn revoke(&self) -> Vec<Effect> {
@@ -534,6 +548,78 @@ mod tests {
             control.controlling(A),
             controlling(authority.period.0, 4, RESTORING)
         );
+    }
+
+    /// #2114, ADR 0027: a ready controller that fell behind gets a new
+    /// restoration in its period. Until it is ready again its requests are
+    /// accepted under the restoration it was ready under and any since, but
+    /// Ready only under the current one; then the earlier ones are stale.
+    #[test]
+    fn a_redraw_keeps_admitting_input_under_the_authority_it_replaces() {
+        let mut control = session(&[B, A]);
+        let ready = authority(2, 2);
+        assert_eq!(control.redraw(B), NONE);
+        assert_eq!(
+            control.redraw(A),
+            [Restore {
+                conn: A,
+                authority: authority(2, 3),
+                host: host()
+            }]
+        );
+        assert_eq!(control.redraw(A), NONE, "one at a time");
+        assert!(!control.admits_input(A));
+        let ask = |control: &Control, restoration, needs| {
+            let asked = control.authorize(A, authority(2, restoration), needs);
+            asked.map(|authorized| (authorized.authority, authorized.ready))
+        };
+        for needs in [Needs::Readiness, Needs::Control] {
+            for restoration in [2, 3] {
+                assert_eq!(
+                    ask(&control, restoration, needs),
+                    Ok((authority(2, 3), true))
+                );
+            }
+            for restoration in [1, 4] {
+                let stale = Err(OperationalCode::StaleRestoration);
+                assert_eq!(ask(&control, restoration, needs), stale);
+            }
+        }
+        let stale = Err(OperationalCode::StaleRestoration);
+        assert_eq!(ask(&control, 2, Needs::Restored), stale);
+        let early = Err(OperationalCode::NotReady);
+        assert_eq!(ask(&control, 3, Needs::Restored), early);
+
+        // Its host changes meanwhile: the authority it was ready under
+        // still holds.
+        control.resize(A, size(90, 30)).unwrap();
+        control.apply_pending();
+        let current = authority(2, 4);
+        assert!(ask(&control, ready.restoration.0, Needs::Readiness).is_ok());
+        restore(&mut control, A, current);
+        assert_eq!(ask(&control, 4, Needs::Readiness), Ok((current, true)));
+        assert_eq!(ask(&control, 3, Needs::Readiness), stale);
+    }
+
+    /// #2114: a controller that departs while it is redrawn had input
+    /// admitted, which its departure ends.
+    #[test]
+    fn a_departure_during_a_redraw_ends_admission() {
+        let mut control = session(&[A]);
+        control.redraw(A);
+        assert_eq!(control.leave(A), detached(A));
+    }
+
+    /// #2114: with no restoration left to issue, a controller that fell
+    /// behind is lost.
+    #[test]
+    fn a_redraw_that_cannot_be_issued_loses_the_controller() {
+        let mut control = with_attachments(issued(1, LAST - 1), &[A]);
+        assert_eq!(control.controlling(A), controlling(2, LAST, Phase::Ready));
+        let mut lost = vec![Disconnect { conn: A }];
+        lost.extend(ended_admission(A));
+        lost.push(BeginShutdown);
+        assert_eq!(control.redraw(A), lost);
     }
 
     #[test]

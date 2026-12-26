@@ -25,7 +25,7 @@ fn unseen(measure: &Path, user: User) -> io::Result<Baseline> {
         let session = fleet.user.start(measure, title, 0, false, false)?;
         fleet.sessions.push(session);
     }
-    let mode = Baseline::of(&fleet.daemons()).mode;
+    let mode = Baseline::settled(&fleet.daemons(), SETUP)?.mode;
     Ok(Baseline::from_counts(&[(0, mode)], false))
 }
 

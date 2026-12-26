@@ -122,11 +122,8 @@ done <<< "$doubtful"
 # latest that selected one counts. One still running, or whose jobs cannot be
 # read, may have. When none did, a pushed run may have selected none only
 # because the pull request was a draft, or not open yet. A manual run does not
-# look at that, so what it selected, if nothing, is the answer. A ticket branch
-# of the TUI look feature selects no gate on a push by design: one manual run
-# gates its whole stack (tools/quality-scope.sh). A run whose selection failed
-# counts, as the failure it is.
-by_design=""; [[ "${head#*:}" == tui-look/* && "$base" != main ]] && by_design=1
+# look at that, so what it selected, if nothing, is the answer. A run whose
+# selection failed counts, as the failure it is.
 while read -r run status event; do
   [ -n "$run" ] || continue
   jobs=""
@@ -137,7 +134,7 @@ while read -r run status event; do
     break
   fi
   [ -z "${latest[Quality]:-}" ] || continue
-  if [ -n "$by_design" ] || [ "$event" = workflow_dispatch ] \
+  if [ "$event" = workflow_dispatch ] \
     || awk -F'\t' '$3!="skipped" && $3!="success"{f=1} END{exit !f}' <<< "$jobs"; then
     latest[Quality]="$run $status"
   else

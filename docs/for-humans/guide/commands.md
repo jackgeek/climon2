@@ -264,6 +264,9 @@ digit. Case and hyphens do not matter.
 - A badly formed `<session>` is a usage error (status 2).
 - No match, or more than one, fails with 125. If the start of an ID matches
   more than one session, every match is listed.
+- A match that runs but does not answer within two seconds also fails with 125.
+  The message says `session <id> did not answer` and why. Try again: the
+  computer may be busy.
 - You cannot attach to the session you are running inside (see
   [What counts as inside](#sessions)).
 
@@ -302,9 +305,11 @@ attached.
   period to reconnect. A kept session keeps running instead.
 - A client also counts as lost if any of these happen:
   - its terminal takes no output for five seconds;
-  - it falls more than 16 MiB behind;
   - it does not finish redrawing the session within 30 seconds, plus one
     second for each 4 MiB redrawn.
+- A client that falls more than 16 MiB behind is not lost. climon2 skips the
+  output it missed and draws the session again. What you type meanwhile
+  reaches the program.
 - An ordinary session ends if no client attaches within five seconds of its
   start. If its command exits before then, the exit is held for that first
   client until the five seconds are up. Kept sessions have no such limit.
@@ -420,8 +425,7 @@ NAME, COMMAND and ARGS.
 answer. A session that is stuck, or a running one on a very busy machine, can
 miss that limit. Its STATE is then `unanswered`, its CLIENTS and NAME are `-`,
 and nothing happens to it: run `c2 list` again to ask it again. The exit status
-is 0 all the same. `attach` and `kill` ask in the same way, and do not find a
-session that does not answer them. A session that has ended is not listed.
+is 0 all the same. A session that has ended is not listed.
 
 A monitor can watch a session without attaching to it (a **passive**
 connection). That does not count as attaching. It never adds to CLIENTS or

@@ -44,7 +44,13 @@ every connection-fatal failure on a revision-1 connection, with a fixed
 diagnostic message; the code says what failed. It discards the output still
 queued for the stream and sends this event in its place, unless a frame is
 already partly written: then nothing queued is discarded and this event
-follows it. It then closes the connection. The daemon decides
+follows it. It then closes the connection. A client with requests in flight
+can still read this event: on Windows, where such requests would otherwise
+cost it the event, the daemon ends its own side first, discards what the
+client still sends, and closes the connection once the client has closed its
+end, or five seconds after its last write
+([#2229](https://github.com/jackgeek/climon2/issues/2229)). A client should
+close its end once it reads the end of the stream. The daemon decides
 `frame_too_large` and `invalid_frame_length` from the length prefix before
 any body arrives, and `truncated_frame` when the stream ends inside a frame; a
 stream that ends between frames closes without this event. Every frame after
