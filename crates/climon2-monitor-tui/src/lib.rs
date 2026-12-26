@@ -421,7 +421,7 @@ impl Device {
             | library::Event::AttentionCount(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
-            // To be said by a toast: what is left of #2114.
+            // Said by a toast (`interface/notices.rs`).
             | library::Event::Unconfirmed(_)
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)

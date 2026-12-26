@@ -416,11 +416,13 @@ impl Interface {
     }
 
     /// An event that changes what the interface shows: a save's answer or
-    /// another monitor's change goes to the annotations editor, anything
-    /// else to the device.
+    /// another monitor's change goes to the annotations editor, typed keys
+    /// that may not have arrived are said by a toast, anything else goes to
+    /// the device.
     fn shown_event(&mut self, event: library::Event) {
         match event {
             library::Event::Annotations(id, annotated) => self.annotated(&id, annotated),
+            library::Event::Unconfirmed(id) => self.unconfirmed(id),
             event => self.device.delivered(event),
         }
     }
