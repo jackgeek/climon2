@@ -233,6 +233,7 @@ const TYPES: {
   pairing: { pairing: maybe(invited) },
   notice: { text },
   toast: { toast: maybe(toast) },
+  bell: { toast: maybe(whole(1)) },
   ping: {},
   pong: {},
 };

@@ -9,7 +9,7 @@ import { AnnotationsDrawer } from "./annotations-drawer";
 import { Awake } from "./awake";
 import { beside } from "./browsing";
 import type { Choices } from "./choices";
-import { type Aim, type Command, commands, hint, spelled, unable } from "./commands";
+import { type Aim, type Command, commands, hint, spelled, stands, unable } from "./commands";
 import { ComposePanel, type Around as Composing } from "./compose-panel";
 import { CopyPanel, type Around as Copying } from "./copy-panel";
 import { DeletePanel } from "./delete-panel";
@@ -108,7 +108,7 @@ export type Page = Composing & Copying & {
   presents(): void;
   /** The session's text is `pixels` large now. */
   sizes(pixels: number): void;
-  /** What a screen reader is given of the session may have changed. */
+  /** What a screen reader is given of the session may have changed, or whether the bell is on. */
   exposes(now: Choices["now"], told: Told): void;
   /** The user holds an edge that changes the session's room, or let go of it. */
   holds(held: boolean): void;
@@ -244,6 +244,7 @@ export class View {
       this.looks();
       this.router.sendNext();
     },
+    "bell.toggle": () => this.bells(),
     "mode.direct": () => this.prefers("key_mode", "direct"),
     "mode.prefixed": () => this.prefers("key_mode", "prefixed"),
     "web.compose": () => this.opens("compose"),
@@ -276,6 +277,7 @@ export class View {
         recent: page.recent,
         unable: (command) => this.unable(command, this.aim),
         keys: (command) => spelled(command, choices.now.key_mode, this.told.bindings?.prefix ?? ""),
+        stands: (command) => stands(command, choices.now.bell),
         // The panel closes first: what a command does is done where the user was.
         runs: ({ id }) => {
           const { aim } = this;
@@ -1120,6 +1122,15 @@ export class View {
     this.choices.choose(name, value);
     this.draw();
   };
+
+  /** Toggle bell: turns it on or off in every web view, and says so. Not while the connection is lost, for that would undo it. */
+  private bells(): void {
+    if (!this.page.thrown()) {
+      const on = !this.choices.now.bell;
+      this.prefers("bell", on);
+      this.page.says(on ? "Bell on" : "Bell off");
+    }
+  }
 
   /** Makes the session's text `by` pixels larger, where it can be. */
   private enlarges(by: number): void {

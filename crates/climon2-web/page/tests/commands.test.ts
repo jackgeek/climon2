@@ -3,7 +3,7 @@
 // that the monitor library generates, which is a link here.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { type Aim, type Command, type Now, commands, hint, spelled, unable } from "../src/commands";
+import { type Aim, type Command, type Now, commands, hint, spelled, stands, unable } from "../src/commands";
 
 type Named = Pick<Command, "id" | "name" | "session">;
 const file: { commands: Named[] } = JSON.parse(readFileSync(`${import.meta.dir}/key-and-search-cases.json`, "utf8"));
@@ -44,17 +44,18 @@ test("the web view's own commands come after the library's, and have no key", ()
   expect(commands(undefined)).toEqual(ALL.slice(TOLD.length));
 });
 
-test("the commands of later tickets say that they are not there yet, and no others do", () => {
-  const later = ALL.filter(({ id }) => why(id, { editing: true }) !== undefined);
-  expect(later.map(({ id }) => id)).toEqual([
-    "bell.toggle",
-    ...["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
-  ]);
-  // A relay command is the links dialog's, and runs there alone.
-  const relay = (id: string) => id.startsWith("links.");
-  expect(new Set(later.filter(({ id }) => relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Only in the links dialog"]));
+test("only the relay commands cannot run where all can be done: they are the links dialog's", () => {
+  const refused = ALL.filter(({ id }) => why(id, { editing: true }) !== undefined);
+  expect(refused.map(({ id }) => id)).toEqual(["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"]);
+  expect(new Set(refused.map(({ id }) => why(id)))).toEqual(new Set(["Only in the links dialog"]));
   expect(why("links.open")).toBeUndefined();
-  expect(new Set(later.filter(({ id }) => !relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Not in the web view yet"]));
+});
+
+test("WTOAST-04, TST-07: Toggle bell says after its name whether the bell is on, and no other command says anything", () => {
+  expect(command("bell.toggle").name).toBe("Toggle bell");
+  expect([true, false].map((on) => stands(command("bell.toggle"), on))).toEqual([" (on)", " (off)"]);
+  const others = ALL.filter(({ id }) => id !== "bell.toggle");
+  expect(new Set(others.map((one) => stands(one, true)))).toEqual(new Set([""]));
 });
 
 test("WCLIP-07, WCLIP-08: Copy session clipboard cannot run without a clipboard function, nor while the connection is lost", () => {

@@ -38,6 +38,7 @@ src/settings.ts
 src/sheet.ts
 src/sidebar.ts
 src/snapshot-mode.ts
+src/sound.ts
 src/strip.ts
 src/toast-box.ts
 src/upgraded.ts

@@ -121,6 +121,7 @@ const PLAIN: Record<string, unknown>[] = [
   { type: "pairing", pairing: null },
   { type: "notice", text: "The pairing ended" },
   { type: "toast", toast: null },
+  { type: "bell", toast: 7 },
   { type: "ping" },
   { type: "pong" },
 ];
@@ -244,6 +245,7 @@ test("wmsg_02: a value is taken only within its range", () => {
     ["preferences", "font_size_phone", [8, 40], [7, 41]],
     ["preferences", "key_row", [[], ["a", "b"]], [["a", 1], "a", null]],
     ["preferences", "bell", [true], [1, "true", null]],
+    ["bell", "toast", [null, 1], [0, "1", true]],
     ["notice", "text", ["", "a"], [1, null]],
   ];
   const browser = (field: string, value: unknown) =>
