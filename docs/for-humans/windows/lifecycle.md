@@ -290,7 +290,9 @@ Raw mode clears `ENABLE_PROCESSED_INPUT`, `ENABLE_LINE_INPUT` and
 `ENABLE_ECHO_INPUT`, and sets `ENABLE_VIRTUAL_TERMINAL_INPUT`,
 `ENABLE_WINDOW_INPUT` and `ENABLE_EXTENDED_FLAGS` without quick edit. The
 client reads key-down records only: key-up records are ignored. Resize
-arrives as `WINDOW_BUFFER_SIZE_EVENT`. Close, logoff and shutdown end the
+arrives as `WINDOW_BUFFER_SIZE_EVENT`. One read takes at most 128 records; one
+that ends with an Escape goes on while the console holds more, so the Escape
+of a key or a mouse report is not taken for a pressed one. Close, logoff and shutdown end the
 client with 129. The monitor uses the same console rules.
 
 The client holds an Escape, and the bytes after it while they could still

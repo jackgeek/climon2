@@ -13,7 +13,9 @@
 //! Escape takes effect when the next key arrives. A lone Escape bound for an
 //! application is instead released to it at once ([`Router::release`]):
 //! applications do their own Escape timing, and the rest of a sequence that
-//! follows goes after it.
+//! follows goes after it. The host's reads end with an Escape only when no
+//! more input waits behind it ([`crate::host`], #2316), so the Escape of a
+//! sequence that has arrived is never released.
 use crate::{
     click_paste::ClickPaste,
     keys::{decode, same_byte},

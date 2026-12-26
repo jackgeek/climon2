@@ -832,7 +832,8 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   UTF-8; its drop, or the panic hook, restores all four. `Bridged` reads
   console input on one thread and writes output on another, each through a
   bounded channel and each signalling an event that `watch_input` and
-  `watch_output` return. Only key-down characters become input, as UTF-8; a
+  `watch_output` return. Only key-down characters become input, as UTF-8,
+  and a chunk ends with an Escape only when the console holds no more (#2316); a
   window-size record sets the resize `Signals::take_resize` reports; output
   is cut only between whole characters (`climon2_core::utf8`) and drained
   when the bridge ends. The client's `Signals` take Ctrl+C as signal 2 and
