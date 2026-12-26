@@ -16,6 +16,7 @@
 import type { Row, Toast } from "./messages";
 import { type Box, GAP, spot } from "./placing";
 import { type Draws, texts, tint, urgent } from "./toasts";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -126,7 +127,7 @@ export class ToastBox implements Draws {
   says({ kind, machine, text, detail }: Toast): void {
     const said = [machine, text, detail].filter(Boolean).join(" ");
     if (urgent(kind)) {
-      element("toast-alert").textContent = said;
+      plain(element("toast-alert"), "toast-heard", said);
     } else {
       this.announces(said);
     }
@@ -134,7 +135,7 @@ export class ToastBox implements Draws {
 
   /** Has a screen reader say `text` once it has said what it is saying: a toast's words, or what nobody is shown. */
   announces(text: string): void {
-    element("toast-status").textContent = text;
+    plain(element("toast-status"), "toast-heard", text);
   }
 
   quiet(): void {
@@ -156,12 +157,12 @@ export class ToastBox implements Draws {
     element("toast").dataset.kind = toast.kind;
     // A link toast has the colour of the label that its relay's rows show.
     element("toast").style.setProperty("--kind", tint(toast));
-    element("toast-machine").textContent = toast.machine;
-    element("toast-name").textContent = name;
+    plain(element("toast-machine"), "toast", toast.machine);
+    plain(element("toast-name"), "toast", name);
     element("toast-name").style.color = colour;
     element("toast-dot").textContent = name && "•";
-    element("toast-rest").textContent = rest;
-    element("toast-detail").textContent = toast.detail;
+    plain(element("toast-rest"), "toast", rest);
+    plain(element("toast-detail"), "toast", toast.detail);
   }
 
   /** The page is pressed at `at`, or no more. What began beside the toast, such as a drag over the session, goes on under it. */

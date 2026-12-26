@@ -8,7 +8,7 @@ afterEach(() => jest.useRealTimers());
 
 test("a line is shown for 3 seconds from the last thing told", () => {
   expect(SHOWN).toBe(3000);
-  const line = { textContent: "" };
+  const line = { textContent: "", setAttribute() {} };
   const said = new Said(line, () => {});
   said.say("one");
   expect(line.textContent).toBe("one");
@@ -22,7 +22,7 @@ test("a line is shown for 3 seconds from the last thing told", () => {
 });
 
 test("nothing is told any more once it is cleared", () => {
-  const line = { textContent: "" };
+  const line = { textContent: "", setAttribute() {} };
   const said = new Said(line, () => {});
   said.say("one");
   said.clear();
@@ -34,7 +34,7 @@ test("nothing is told any more once it is cleared", () => {
 });
 
 test("#2211: a line that is true no longer is taken back, and no other", () => {
-  const line = { textContent: "" };
+  const line = { textContent: "", setAttribute() {} };
   let changed = 0;
   const said = new Said(line, () => (changed += 1));
   said.say("one");
@@ -48,7 +48,7 @@ test("#2211: a line that is true no longer is taken back, and no other", () => {
 });
 
 test("WSEL-07: it says when it comes over the session and when it goes", () => {
-  const line = { textContent: "" };
+  const line = { textContent: "", setAttribute() {} };
   const told: boolean[] = [];
   const said: Said = new Said(line, () => told.push(said.shown));
   expect(said.shown).toBe(false);

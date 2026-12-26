@@ -12,6 +12,7 @@
 import { Admitting } from "./admitting";
 import type { Invited } from "./messages";
 import { NAME_MOST, named } from "./paired";
+import { filled, plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -82,23 +83,23 @@ export class PairDialog {
       element(part).classList.toggle("off", !on);
       element(part).inert = !on;
     }
-    element("pair-address").textContent = code?.address ?? "";
+    plain(element("pair-address"), "pair", code?.address);
     element("pair-code").textContent = code?.code ?? "";
     element("pair-left").textContent = code?.left ?? "";
     // While the code shows, the room of the other state is that of the same
     // address, so that the dialog is as high then as later.
-    element("pair-from").textContent = shown?.address ?? "";
+    plain(element("pair-from"), "pair", shown?.address);
     element("pair-number").textContent = check?.number ?? "";
     const name = element("pair-name") as HTMLInputElement;
     if (this.offered !== check?.number) {
       // Once for each browser: what the user types there stays.
       this.offered = check?.number;
-      name.value = check?.suggested ?? "";
+      filled(name, "pair-field", check?.suggested);
     }
     const said = element("pair-said");
     // A screen reader is told when it changes, and not when it is told again.
     if (said.textContent !== this.admitting.said) {
-      said.textContent = this.admitting.said;
+      plain(said, "pair-said", this.admitting.said);
     }
     element("pair-lost").hidden = !this.lost;
     const disabled = [

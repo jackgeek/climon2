@@ -15,6 +15,7 @@
 // A pairing that was submitted goes on in the web monitor whether or not this
 // web view stays.
 import type { Linked, Relay, RelayCommand, Result } from "./messages";
+import { undirected } from "./supplied";
 
 /** What the dialog needs of a relay. */
 export type Listed = Pick<Relay, "relay" | "name" | "address" | "commands">;
@@ -301,7 +302,7 @@ export class Linking {
   /** The relay of `linked` was paired with: one that was known says so, and a new one is named, unless another form is open. */
   private names({ relay, name, suggested, fingerprint, known }: Linked): void {
     if (known) {
-      this.said = `paired with ${name} (key fingerprint ${fingerprint})`;
+      this.said = `paired with ${undirected(name)} (key fingerprint ${undirected(fingerprint)})`;
     } else if (!this.form) {
       this.form = { kind: "naming", relay, name, suggested, fingerprint };
     }

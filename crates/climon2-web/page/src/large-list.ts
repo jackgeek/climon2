@@ -11,6 +11,7 @@ import type { Row } from "./messages";
 import { columns, lines } from "./rows";
 import { LIMIT, Query } from "./search";
 import { isTaken } from "./typing";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -144,9 +145,9 @@ export class LargeList {
         : this.lacks;
     const row = listed.find(({ session }) => session === highlighted);
     element("annotations").hidden = !row;
-    element("annotated-name").textContent = row ? (row.name ?? "Unnamed") : "";
+    plain(element("annotated-name"), "annotated", row ? (row.name ?? "Unnamed") : "");
     element("annotated-colour").textContent = row ? (row.colour ?? "none") : "";
-    element("annotated-note").textContent = row ? (row.note ?? "No note") : "";
+    plain(element("annotated-note"), "annotated", row ? (row.note ?? "No note") : "");
     if (moved) {
       host.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     }
