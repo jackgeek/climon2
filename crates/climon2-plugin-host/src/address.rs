@@ -30,14 +30,9 @@ impl HostPort {
     /// The host and port `given` holds in its `host` and `port` fields, if
     /// both are there and in shape.
     pub fn read(given: &Value) -> Option<Self> {
-        let host = given.get("host")?.as_str()?;
-        let port = given.get("port")?.as_u64()?;
-        let port = u16::try_from(port).ok().filter(|port| *port != 0)?;
-        let literal = host.parse::<IpAddr>().is_ok();
-        (literal || is_name(host)).then(|| Self {
-            host: host.to_owned(),
-            port,
-        })
+        let host = host_given(given.get("host")?)?;
+        let port = port_given(given.get("port")?)?;
+        Some(Self { host, port })
     }
 
     pub fn host(&self) -> &str {
@@ -47,6 +42,19 @@ impl HostPort {
     pub fn port(&self) -> u16 {
         self.port
     }
+}
+
+/// The host `given` is, if it is a DNS name or an IP literal.
+fn host_given(given: &Value) -> Option<String> {
+    let host = given.as_str()?;
+    let literal = host.parse::<IpAddr>().is_ok();
+    (literal || is_name(host)).then(|| host.to_owned())
+}
+
+/// The port `given` is, if it is a whole number from 1 to 65535.
+fn port_given(given: &Value) -> Option<u16> {
+    let port = u16::try_from(given.as_u64()?).ok();
+    port.filter(|port| *port != 0)
 }
 
 /// `<host>:<port>`, an IPv6 literal in brackets.

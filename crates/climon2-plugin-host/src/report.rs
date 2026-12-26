@@ -48,7 +48,13 @@ impl Report {
 /// The report in the `params` of a `state` notice to a host serving
 /// `role`. A notice without a state the host knows gives none.
 pub(crate) fn read(params: &Value, role: Role) -> Option<Report> {
-    match params.get("state")?.as_str()? {
+    let state = params.get("state")?.as_str()?;
+    stated(state, params, role)
+}
+
+/// The report of a notice whose state is `word`.
+fn stated(word: &str, params: &Value, role: Role) -> Option<Report> {
+    match word {
         "up" => Some(Report::Up(up(params, role))),
         "retrying" => Some(Report::Retrying(fault(params))),
         "failed" => Some(Report::Failed(fault(params).unwrap_or(UNEXPLAINED))),

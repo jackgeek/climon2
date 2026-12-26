@@ -8,7 +8,12 @@ use crate::{NotLoaded, toml_file};
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use serde::Serialize;
 use serde_json::{Map, Number, Value};
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    ffi::{OsStr, OsString},
+    fs, io,
+    path::Path,
+};
 
 const PREFIX: &str = "transport-";
 const SUFFIX: &str = ".toml";
@@ -72,19 +77,26 @@ impl Snapshot {
 /// the case of its name, so the case is not looked at here either: the
 /// file itself is opened by its one name.
 fn named(root: &Path) -> io::Result<Vec<PluginName>> {
-    let entries = match fs::read_dir(root) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries?,
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let file = entry?.file_name().to_string_lossy().to_ascii_lowercase();
-        let name = file
-            .strip_prefix(PREFIX)
-            .and_then(|file| file.strip_suffix(SUFFIX));
-        names.extend(name.and_then(PluginName::parse));
+    let files = listed(root)?;
+    Ok(files.iter().filter_map(|file| owner(file)).collect())
+}
+
+/// The name of everything in the folder `root`. A folder that is not
+/// there holds nothing.
+fn listed(root: &Path) -> io::Result<Vec<OsString>> {
+    match fs::read_dir(root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        entries => entries?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect(),
     }
-    Ok(names)
+}
+
+/// The plugin whose options file a file called `file` may be.
+fn owner(file: &OsStr) -> Option<PluginName> {
+    let file = file.to_string_lossy().to_ascii_lowercase();
+    let name = file.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+    PluginName::parse(name)
 }
 
 /// What the options file at `path` says, with no file read as no options.
@@ -115,14 +127,21 @@ fn exact(value: toml::Value) -> Option<Value> {
     }
 }
 
-/// A value that holds no other. A date or a time has no JSON form; neither
-/// has a number that is not finite.
+/// A value that holds no other. A date or a time has no JSON form.
 fn plain(value: toml::Value) -> Option<Value> {
     match value {
         toml::Value::String(text) => Some(Value::String(text)),
         toml::Value::Boolean(flag) => Some(Value::Bool(flag)),
-        toml::Value::Integer(whole) => {
-            (whole.unsigned_abs() <= LARGEST_WHOLE).then(|| Value::from(whole))
+        number => exact_number(&number),
+    }
+}
+
+/// A number JSON carries exactly: a whole one within 2^53 either side of
+/// zero, or any other that is finite.
+fn exact_number(value: &toml::Value) -> Option<Value> {
+    match *value {
+        toml::Value::Integer(whole) if whole.unsigned_abs() <= LARGEST_WHOLE => {
+            Some(Value::from(whole))
         }
         toml::Value::Float(number) => Number::from_f64(number).map(Value::Number),
         _ => None,

@@ -105,20 +105,21 @@ impl fmt::Display for NotLoaded {
             Self::Lacks(role) => formatter.write_str(role.lacking()),
             Self::AtHello(why) => why.fmt(formatter),
             Self::AtStart(why) => why.fmt(formatter),
-            Self::BadOptions(name) => formatter.write_str(&Code::BadOptions.sentence(name)),
-            files => formatter.write_str(files.unstarted()),
+            files => formatter.write_str(&files.unstarted()),
         }
     }
 }
 
 impl NotLoaded {
     /// The sentence for a plugin whose own files kept it from a start.
-    fn unstarted(&self) -> &'static str {
-        match self {
+    fn unstarted(&self) -> String {
+        let sentence = match self {
+            Self::BadOptions(name) => return Code::BadOptions.sentence(name),
             Self::NotInstalled => "not installed",
             Self::MetadataMissing => "its metadata file is missing",
             _ => "its metadata file cannot be read",
-        }
+        };
+        sentence.to_owned()
     }
 }
 
