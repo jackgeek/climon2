@@ -340,6 +340,11 @@ impl ConfigSource {
         self.parse(RelayConfig::parse)
     }
 
+    /// The whole file as TOML, no setting of it checked.
+    pub fn table(&self) -> Result<toml::Table, ConfigError> {
+        self.parse(document)
+    }
+
     /// The file's bytes, or `None` when there is no file.
     pub fn text(&self) -> Option<&[u8]> {
         self.0.as_deref()

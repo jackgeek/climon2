@@ -243,7 +243,7 @@ fn warn_if_malformed(session: &LiveSession) {
     }
 }
 
-fn escaped(value: &str) -> String {
+pub(crate) fn escaped(value: &str) -> String {
     value
         .chars()
         .flat_map(|character| {
@@ -328,8 +328,9 @@ fn cells(session: &Listed) -> io::Result<[String; 7]> {
     ])
 }
 
-fn widths(rows: &[[String; 7]]) -> [usize; 7] {
-    let mut widths = HEADERS.map(str::len);
+/// The width of each padded column of a table.
+pub(crate) fn widths<const N: usize>(headers: [&str; N], rows: &[[String; N]]) -> [usize; N] {
+    let mut widths = headers.map(str::len);
     for row in rows {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.width());
@@ -338,8 +339,8 @@ fn widths(rows: &[[String; 7]]) -> [usize; 7] {
     widths
 }
 
-/// Each cell padded to its column, then the separator before ARGS.
-fn prefix(cells: &[impl AsRef<str>], widths: &[usize; 7]) -> String {
+/// Each cell padded to its column, then the separator before the last one.
+pub(crate) fn prefix(cells: &[impl AsRef<str>], widths: &[usize]) -> String {
     let mut line = String::new();
     for (cell, width) in cells.iter().zip(widths) {
         let cell = cell.as_ref();
@@ -363,7 +364,7 @@ pub fn table(sessions: &[Listed], width: usize) -> io::Result<String> {
         return Ok("No climon2 sessions running.\n".to_owned());
     }
     let rows = sessions.iter().map(cells).collect::<io::Result<Vec<_>>>()?;
-    let widths = widths(&rows);
+    let widths = widths(HEADERS, &rows);
     let mut output = prefix(&HEADERS, &widths);
     output.push_str("ARGS\n");
     for (session, row) in sessions.iter().zip(&rows) {

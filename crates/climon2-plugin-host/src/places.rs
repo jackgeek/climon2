@@ -1,0 +1,203 @@
+//! Where plugins are (#902, items 1 to 3). A name has one possible place:
+//! a reserved name the version folder climon2 runs from, any other name the
+//! climon2 home's `plugins` folder. Nothing here reads `PATH` or the
+//! working directory, or creates anything.
+use crate::{Metadata, NotLoaded, Role};
+use climon2_core::{layout::HomeLayout, plugin::PluginName};
+use std::{
+    collections::BTreeSet,
+    env::consts::EXE_SUFFIX,
+    ffi::OsStr,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// The first-party plugins' names, in the order lists show them.
+const RESERVED: [&str; 4] = ["tailscale", "devtunnel", "ngrok", "ssh"];
+
+/// What every transport plugin's files are named by, before its name.
+const PREFIX: &str = "climon2-transport-";
+
+const METADATA_SUFFIX: &str = ".toml";
+
+/// Who installs the plugins of a place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Origin {
+    /// The version folder: installed and upgraded with climon2.
+    Climon2,
+    /// The home's `plugins` folder: installed by the user.
+    Plugins,
+}
+
+/// The two files of one plugin, side by side.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Files {
+    pub executable: PathBuf,
+    pub metadata: PathBuf,
+}
+
+/// The two places of one running climon2.
+#[derive(Clone, Debug)]
+pub struct Places {
+    version_folder: PathBuf,
+    home: HomeLayout,
+}
+
+/// One row of [`Places::list`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Listed {
+    pub from: Origin,
+    /// The plugin's executable, or the file that is never run.
+    pub path: PathBuf,
+    pub found: Found,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Found {
+    Plugin {
+        name: PluginName,
+        loaded: Result<Metadata, NotLoaded>,
+        /// Whether the user wrote an options file for it.
+        options_file: bool,
+    },
+    NeverRun(NeverRun),
+}
+
+/// Why a file in the `plugins` folder can never run.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum NeverRun {
+    /// It has a first-party plugin's name, which is looked up only in the
+    /// version folder.
+    Reserved(PluginName),
+    /// Its name is no plugin's.
+    Misnamed,
+}
+
+impl Places {
+    /// The places of the climon2 installed in `version_folder`, used with
+    /// `home`.
+    pub fn new(version_folder: &Path, home: &HomeLayout) -> Self {
+        Self {
+            version_folder: version_folder.to_owned(),
+            home: home.clone(),
+        }
+    }
+
+    /// The plugin `name`'s files, whether or not they exist: the one place
+    /// a name becomes a file name.
+    pub fn files(&self, name: &PluginName) -> Files {
+        let folder = match origin(name) {
+            Origin::Climon2 => self.version_folder.clone(),
+            Origin::Plugins => self.home.plugins(),
+        };
+        Files {
+            executable: folder.join(format!("{PREFIX}{name}{EXE_SUFFIX}")),
+            metadata: folder.join(format!("{PREFIX}{name}{METADATA_SUFFIX}")),
+        }
+    }
+
+    /// The files of the plugin `name`, checked for a start in `role`. Every
+    /// start calls it afresh: nothing is remembered between calls.
+    pub fn load(&self, name: &PluginName, role: Role) -> Result<Files, NotLoaded> {
+        let files = self.files(name);
+        check(&files)?.serves(role)?;
+        Ok(files)
+    }
+
+    /// Every reserved name in its fixed order, then every plugin in the
+    /// home's `plugins` folder by name, then that folder's files that can
+    /// never run. A missing folder holds no plugins.
+    pub fn list(&self) -> io::Result<Vec<Listed>> {
+        let mut names = BTreeSet::new();
+        let mut never = BTreeSet::new();
+        for path in entries(&self.home.plugins())? {
+            match identify(&path) {
+                Ok(name) => {
+                    names.insert(name);
+                }
+                Err(why) => {
+                    never.insert((why, path));
+                }
+            }
+        }
+        let reserved = RESERVED.into_iter().filter_map(PluginName::parse);
+        let plugins = reserved.chain(names).map(|name| self.plugin(name));
+        let never = never.into_iter().map(|(why, path)| Listed {
+            from: Origin::Plugins,
+            path,
+            found: Found::NeverRun(why),
+        });
+        Ok(plugins.chain(never).collect())
+    }
+
+    fn plugin(&self, name: PluginName) -> Listed {
+        let files = self.files(&name);
+        Listed {
+            from: origin(&name),
+            found: Found::Plugin {
+                loaded: check(&files),
+                options_file: self.options_file(&name).exists(),
+                name,
+            },
+            path: files.executable,
+        }
+    }
+
+    /// The user's own settings for the plugin `name`, `transport-<name>.toml`
+    /// in the climon2 home (#977, item 1), whether or not it exists.
+    pub fn options_file(&self, name: &PluginName) -> PathBuf {
+        self.home.root().join(format!("transport-{name}.toml"))
+    }
+}
+
+/// The checks before a plugin's start that need no role, in order, giving
+/// what its metadata file says. Listing makes them too, so a list shows
+/// what a start would meet. The check of who owns the two files and their
+/// folder, and who may write them, goes between these two steps (#2389).
+fn check(files: &Files) -> Result<Metadata, NotLoaded> {
+    if matches!(files.executable.try_exists(), Ok(false)) {
+        return Err(NotLoaded::NotInstalled);
+    }
+    Metadata::read(&files.metadata)
+}
+
+fn origin(name: &PluginName) -> Origin {
+    if RESERVED.contains(&name.as_str()) {
+        Origin::Climon2
+    } else {
+        Origin::Plugins
+    }
+}
+
+/// The paths in `folder`, or none when there is no such folder.
+fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let unreadable = |error: io::Error| {
+        let text = format!("cannot read {}: {error}", folder.display());
+        io::Error::new(error.kind(), text)
+    };
+    match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        read => read
+            .and_then(|entries| entries.map(|entry| Ok(entry?.path())).collect())
+            .map_err(unreadable),
+    }
+}
+
+/// The plugin the file at `path` in the `plugins` folder is one of the two
+/// files of, or why it is no plugin's.
+fn identify(path: &Path) -> Result<PluginName, NeverRun> {
+    let name = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(|file| file.strip_prefix(PREFIX))
+        .and_then(|file| {
+            file.strip_suffix(METADATA_SUFFIX)
+                .or_else(|| file.strip_suffix(EXE_SUFFIX))
+        })
+        .and_then(PluginName::parse)
+        .ok_or(NeverRun::Misnamed)?;
+    match origin(&name) {
+        Origin::Climon2 => Err(NeverRun::Reserved(name)),
+        Origin::Plugins => Ok(name),
+    }
+}

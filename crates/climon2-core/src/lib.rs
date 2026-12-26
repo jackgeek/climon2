@@ -21,6 +21,7 @@ mod names;
 pub mod native;
 pub mod owner;
 pub mod pairing;
+pub mod plugin;
 pub mod preferences;
 pub mod protocol;
 pub mod relay;

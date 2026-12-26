@@ -9,6 +9,7 @@ mod kill;
 pub mod list;
 mod ownership;
 mod pace;
+mod plugin;
 mod sibling;
 
 use climon2_core::{
@@ -195,12 +196,13 @@ fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
 }
 
 /// `config`, which only reads `config.toml` (#1055), `config set` and
-/// `config unset`, which change it (#1058), help, and what is left: the
-/// version.
+/// `config unset`, which change it (#1058), `plugin list`, which only
+/// reads (#2388), help, and what is left: the version.
 fn answer(arguments: &CliArgs) -> Answered {
     match arguments {
         CliArgs::Config { shown, path, form } => config::run(*shown, path.as_deref(), *form),
         CliArgs::ConfigChange { path, change } => config::change::run(path, change),
+        CliArgs::PluginList { json } => plugin::list(*json),
         CliArgs::Help(command) => printed(climon2_core::cli::help(*command)),
         _ => printed(format!("climon2 {}", env!("CARGO_PKG_VERSION"))),
     }

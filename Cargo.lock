@@ -210,6 +210,7 @@ dependencies = [
  "climon2-discovery",
  "climon2-link-peers",
  "climon2-platform",
+ "climon2-plugin-host",
  "climon2-test-term",
  "filetime",
  "libc",
@@ -480,6 +481,16 @@ dependencies = [
  "time",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "climon2-plugin-host"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-core",
+ "serde",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

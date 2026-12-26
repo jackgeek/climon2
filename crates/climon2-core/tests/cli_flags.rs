@@ -355,6 +355,31 @@ fn config_set_and_unset_take_exactly_their_words() {
     }
 }
 
+/// `plugin list` and `p l` take `--json` alone; `plugin` needs its verb
+/// (#2388).
+#[test]
+fn plugin_list_takes_json_alone() {
+    for (args, json) in [
+        (&["plugin", "list"][..], false),
+        (&["p", "l"], false),
+        (&["plugin", "list", "--json"], true),
+        (&["p", "l", "-j"], true),
+    ] {
+        assert_eq!(parse(args), Ok(CliArgs::PluginList { json }), "{args:?}");
+    }
+    for args in [
+        &["plugin"][..],
+        &["plugin", "lis"],
+        &["plugin", "list", "ssh"],
+        &["plugin", "list", "-j", "-j"],
+        &["plugin", "-j", "list"],
+    ] {
+        let usage = parse(args).unwrap_err();
+        assert_eq!(usage.problem, Problem::Wrong, "{args:?}");
+        assert_eq!(usage.command(), Some("plugin"));
+    }
+}
+
 /// The annotations `exec` reads from `options`, before a command.
 fn annotated(options: &[&str]) -> Result<Annotations, cli::Usage> {
     let args = [&["exec"], options, &["cmd"]].concat();
