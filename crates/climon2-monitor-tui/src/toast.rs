@@ -487,7 +487,7 @@ fn write(
         let starts = std::iter::once(after).chain(std::iter::repeat(0));
         let broken = lines.broken(room).unwrap_or_default();
         for ((y, start), line) in (y..).zip(starts).zip(broken) {
-            buffer.set_stringn(x + start as u16, y, line, room - start, style);
+            buffer.set_string(x + start as u16, y, line, style);
         }
         return;
     }

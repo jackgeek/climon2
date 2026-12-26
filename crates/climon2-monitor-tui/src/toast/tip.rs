@@ -22,14 +22,10 @@ pub(super) fn whole(lines: Vec<String>, most: usize, room: usize) -> Option<Vec<
 
 /// `text` broken at its spaces into lines of `room` cells, the first
 /// `taken` cells short, each as full as it can be. A word wider than a line
-/// has one of its own; the first line is empty where `taken` leaves the
-/// first word no room.
+/// has one of its own, and the first word is always on the first line.
 pub(super) fn broken(text: &str, taken: usize, room: usize) -> Vec<String> {
     let mut words = text.split(' ');
     let mut lines = vec![words.next().unwrap_or_default().to_owned()];
-    if taken > 0 && taken + lines[0].width() > room {
-        lines.insert(0, String::new());
-    }
     for word in words {
         let taken = [0, taken][usize::from(lines.len() == 1)];
         let line = lines.last_mut().expect("there is always a line");

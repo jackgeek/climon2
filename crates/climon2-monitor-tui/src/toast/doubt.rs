@@ -107,6 +107,21 @@ mod tests {
                 "again."
             ])
         );
+        // 30 cells of text, which the line with the chip alone fills.
+        assert_eq!(
+            drawn("build", Some("a-machine-of-23-letters"), (85, 9)),
+            rows(&[
+                " a-machine-of-…  Some keys may",
+                "not have reached build. Check",
+                "before typing them again."
+            ])
+        );
+        // Where the chip leaves the first word no room, the rest needs more
+        // than four lines.
+        for cols in 10..63 {
+            let shown = drawn("b", Some("a-machine-of-23-letters"), (cols, 9));
+            assert_eq!(shown, None, "{cols} columns");
+        }
         assert_eq!(drawn("build", None, (72, 5)), None, "it needs six rows");
         assert_eq!(drawn("build", None, (30, 9)), None, "nor in 8 cells");
         assert_eq!(drawn("build", None, (9, 9)), None, "no room for text");
