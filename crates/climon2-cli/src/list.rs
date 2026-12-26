@@ -1,9 +1,6 @@
 use climon2_core::{
-    SessionId,
-    layout::HomeLayout,
-    metadata::SessionMetadata,
-    selector::Selector,
-    wire::{Annotations, Name},
+    SessionId, hello::SessionState, layout::HomeLayout, metadata::SessionMetadata,
+    selector::Selector, wire::Annotations,
 };
 use climon2_discovery::{Cleanup, MetadataLimits, Options, Outcome, StaleMetadata, Uncertainty};
 use climon2_platform::presentation;
@@ -12,9 +9,61 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub use climon2_discovery::{Clock, LiveSession};
 
+/// A session `c2 list` shows.
+pub enum Listed {
+    Live(LiveSession),
+    /// The probe connected, and had neither a whole answer nor the connection's
+    /// end when the hello deadline passed: the daemon is busy or stuck, not known
+    /// to have ended.
+    Unanswered(SessionMetadata),
+}
+
+impl Listed {
+    /// What `outcome` lists, if anything. A session that closed the
+    /// connection without an answer may be ending, so it is not listed.
+    fn of(outcome: Outcome) -> Option<Self> {
+        match outcome {
+            Outcome::Live(session) => Some(Self::Live(session)),
+            Outcome::Uncertain(metadata, Uncertainty::Unanswered(error))
+                if error.kind() == io::ErrorKind::TimedOut =>
+            {
+                Some(Self::Unanswered(metadata))
+            }
+            _ => None,
+        }
+    }
+
+    fn metadata(&self) -> &SessionMetadata {
+        match self {
+            Self::Live(session) => &session.metadata,
+            Self::Unanswered(metadata) => metadata,
+        }
+    }
+
+    fn live(&self) -> Option<&LiveSession> {
+        match self {
+            Self::Live(session) => Some(session),
+            Self::Unanswered(_) => None,
+        }
+    }
+
+    /// The state its daemon reports.
+    fn state(&self) -> Option<SessionState> {
+        self.live()?.state()
+    }
+
+    /// The annotations its daemon reports, each unset when it reports none.
+    fn annotations(&self) -> Annotations {
+        self.live()
+            .and_then(|session| session.extensions.annotations.valid())
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
 /// Never reads the configuration and never needs a version's client.
 pub fn run(home: &Path, as_json: bool) -> io::Result<()> {
-    let sessions = discover_live(home)?;
+    let sessions = discover_listed(home)?;
     let output = if as_json {
         json(&sessions)?
     } else {
@@ -23,10 +72,10 @@ pub fn run(home: &Path, as_json: bool) -> io::Result<()> {
     io::stdout().lock().write_all(output.as_bytes())
 }
 
-/// The metadata objects, unchanged, each with the advertised `state` or `null`,
-/// and the session's `name`, `color` and `note`, each `null` when not set or
-/// not known.
-pub fn json(sessions: &[LiveSession]) -> io::Result<String> {
+/// The metadata objects, unchanged, each with whether the session `answered`,
+/// the advertised `state` or `null`, and the session's `name`, `color` and
+/// `note`, each `null` when not set or not known.
+pub fn json(sessions: &[Listed]) -> io::Result<String> {
     let entries = sessions
         .iter()
         .map(json_entry)
@@ -34,8 +83,9 @@ pub fn json(sessions: &[LiveSession]) -> io::Result<String> {
     Ok(format!("{}\n", serde_json::to_string(&entries)?))
 }
 
-fn json_entry(session: &LiveSession) -> io::Result<serde_json::Value> {
-    let mut entry = serde_json::to_value(&session.metadata)?;
+fn json_entry(session: &Listed) -> io::Result<serde_json::Value> {
+    let mut entry = serde_json::to_value(session.metadata())?;
+    entry["answered"] = session.live().is_some().into();
     entry["state"] = session.state().map_or(serde_json::Value::Null, |state| {
         serde_json::json!({
             "lifecycle": state.lifecycle().name(),
@@ -43,8 +93,7 @@ fn json_entry(session: &LiveSession) -> io::Result<serde_json::Value> {
             "controlled": state.controlled(),
         })
     });
-    let annotations = session.extensions.annotations.valid();
-    let Annotations { name, color, note } = annotations.cloned().unwrap_or_default();
+    let Annotations { name, color, note } = session.annotations();
     entry["name"] = serde_json::to_value(name)?;
     entry["color"] = serde_json::to_value(color)?;
     entry["note"] = serde_json::to_value(note)?;
@@ -72,14 +121,24 @@ const DISCOVERY: Options = Options {
     stale: StaleMetadata::Remove,
 };
 
-/// Diagnostics are logged here, on the caller's thread, so its subscriber records them.
+/// Every session of `home` that `c2 list` shows, newest first.
+fn discover_listed(home: &Path) -> io::Result<Vec<Listed>> {
+    let outcomes = probe(home, &crate::deadlines::probes(), |_| true)?;
+    Ok(outcomes.into_iter().filter_map(Listed::of).collect())
+}
+
+/// Every session of `home` that answered.
 pub fn discover_live(home: &Path) -> io::Result<Vec<LiveSession>> {
     discover_live_on(home, &crate::deadlines::probes())
 }
 
 /// [`discover_live`] on `clock`.
 fn discover_live_on(home: &Path, clock: &dyn Clock) -> io::Result<Vec<LiveSession>> {
-    probed(home, clock, |_| true).map(|found| found.live)
+    probe(home, clock, |_| true).map(live)
+}
+
+fn live(outcomes: Vec<Outcome>) -> Vec<LiveSession> {
+    outcomes.into_iter().filter_map(Outcome::live).collect()
 }
 
 /// What a pass found of the sessions it probed.
@@ -92,28 +151,28 @@ pub(crate) struct Found {
 /// The sessions `selector` matches. Only they are probed: when many `attach`es start at once,
 /// each probing every session would leave the daemons too busy to answer in time (#2122).
 pub(crate) fn matching(home: &Path, selector: &Selector) -> io::Result<Found> {
-    probed(home, &climon2_discovery::System, |id| selector.matches(id))
+    let outcomes = probe(home, &climon2_discovery::System, |id| selector.matches(id))?;
+    let unanswered = outcomes.iter().filter_map(unanswered).collect();
+    Ok(Found {
+        live: live(outcomes),
+        unanswered,
+    })
 }
 
-fn probed(
+/// What one discovery pass proves of each session whose ID is `chosen`. Diagnostics are logged
+/// here, on the caller's thread, so its subscriber records them.
+fn probe(
     home: &Path,
     clock: &dyn Clock,
     chosen: impl Fn(&SessionId) -> bool,
-) -> io::Result<Found> {
+) -> io::Result<Vec<Outcome>> {
     let layout = HomeLayout::at(home).map_err(io::Error::other)?;
     let pass = climon2_discovery::discover_chosen_on(&layout, DISCOVERY, clock, chosen)?;
     for _ in &pass.invalid {
         tracing::warn!("invalid session metadata");
     }
     pass.sessions.iter().for_each(log_probe);
-    let unanswered = pass.sessions.iter().filter_map(unanswered).collect();
-    let live: Vec<_> = pass
-        .sessions
-        .into_iter()
-        .filter_map(Outcome::live)
-        .collect();
-    live.iter().for_each(warn_if_malformed);
-    Ok(Found { live, unanswered })
+    Ok(pass.sessions)
 }
 
 /// A session whose daemon may still run although its probe failed, and why.
@@ -140,7 +199,8 @@ fn log_probe(outcome: &Outcome) {
         Outcome::Stale(_, Cleanup::Failed(error)) => {
             tracing::warn!(errno = error.raw_os_error(), "stale session cleanup failed")
         }
-        Outcome::Live(_) | Outcome::Stale(..) => {}
+        Outcome::Live(session) => warn_if_malformed(session),
+        Outcome::Stale(..) => {}
     }
 }
 
@@ -242,24 +302,28 @@ const HEADERS: [&str; 7] = [
     "SESSION", "CREATED", "VERSION", "STATE", "CLIENTS", "NAME", "COMMAND",
 ];
 
-/// The session's name, when its daemon reports one.
-fn name(session: &LiveSession) -> Option<&Name> {
-    session.extensions.annotations.valid()?.name.as_ref()
+/// The lifecycle its daemon reports, or why there is none.
+fn state(session: &Listed) -> &'static str {
+    match session {
+        Listed::Live(session) => session
+            .state()
+            .map_or("unknown", |state| state.lifecycle().name()),
+        Listed::Unanswered(_) => "unanswered",
+    }
 }
 
 /// The padded columns before ARGS.
-fn cells(session: &LiveSession) -> io::Result<[String; 7]> {
-    let metadata = &session.metadata;
-    let state = session.state();
+fn cells(session: &Listed) -> io::Result<[String; 7]> {
+    let metadata = session.metadata();
+    let attachments = session.state().map(|state| state.attachments().to_string());
+    let name = session.annotations().name;
     Ok([
         metadata.session_id.to_string(),
         local_created(metadata)?,
         metadata.climon2_version.to_string(),
-        state.map_or("unknown".to_owned(), |state| {
-            state.lifecycle().name().to_owned()
-        }),
-        state.map_or("-".to_owned(), |state| state.attachments().to_string()),
-        name(session).map_or("-".to_owned(), |name| escaped(name.as_str())),
+        state(session).to_owned(),
+        attachments.unwrap_or("-".to_owned()),
+        name.map_or("-".to_owned(), |name| escaped(name.as_str())),
         escaped(&metadata.command),
     ])
 }
@@ -294,7 +358,7 @@ fn arguments(metadata: &SessionMetadata) -> String {
         .join(" ")
 }
 
-pub fn table(sessions: &[LiveSession], width: usize) -> io::Result<String> {
+pub fn table(sessions: &[Listed], width: usize) -> io::Result<String> {
     if sessions.is_empty() {
         return Ok("No climon2 sessions running.\n".to_owned());
     }
@@ -304,7 +368,7 @@ pub fn table(sessions: &[LiveSession], width: usize) -> io::Result<String> {
     output.push_str("ARGS\n");
     for (session, row) in sessions.iter().zip(&rows) {
         let prefix = prefix(row, &widths);
-        let arguments = arguments(&session.metadata);
+        let arguments = arguments(session.metadata());
         output.push_str(&prefix);
         output.push_str(&truncate(&arguments, width.saturating_sub(prefix.width())));
         output.push('\n');

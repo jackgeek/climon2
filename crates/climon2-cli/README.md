@@ -431,8 +431,15 @@ discovery deadline. With `test-hooks` only, the probes of `list`, `attach` and
 (`CLIMON2_CLI_CLOCK`, `src/deadlines.rs`), so on a clock standing still a
 daemon that a loaded machine lets answer late is still found (#2248).
 `tests/exec.rs`
-`list_waits_two_seconds_for_a_daemon_and_leaves_out_one_that_has_not_answered`
+`list_waits_two_seconds_for_a_daemon_and_says_when_one_has_not_answered`
 holds a real `c2 list` to the two seconds on that clock.
+
+`c2 list` shows a session whose probe reached that deadline as `unanswered`, and
+as `"answered": false` in JSON (#2292). Every other uncertain session stays out of
+the list, as before: one that closed the connection, as one that is ending does,
+one that sent something else than its hello, and one whose socket cannot be
+connected to. `attach` and `kill` choose only from the sessions that answered, and
+when none matches they name a match that did not answer, whatever the reason.
 
 The list, attach and kill tests above run unchanged after discovery moved into
 `climon2-discovery`. Those that run a discovery pass are the CLI part of DSC-06:
@@ -469,6 +476,7 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `src/kill.rs`, on a clock the test moves: `a_helper_that_starts_late_still_has_all_of_its_own_ten_seconds`, `a_helper_still_running_at_thirty_seconds_is_stopped_and_reaped`; `tests/exec.rs`: `a_client_that_never_starts_is_stopped_at_the_backstop` |
 | #600 (exec): the session has its name, colour and note from the start, detached or nested, and they are in no metadata, log or command environment; a bad value is refused before anything starts; a daemon that cannot take them fails the start | `tests/exec/annotations.rs`; `packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size` (`tests/exec.rs`); on Windows `a_session_starts_with_the_annotations_exec_is_given` (`tests/exec_windows.rs`) |
 | #600 (list): NAME, and `name`, `color` and `note` in JSON, come from the one hello reply; no control sequence reaches the terminal, and a session that does not answer takes no other's name away | `tests/list.rs`: `list_names_each_session_and_prints_no_control_sequence`, `list_json_adds_the_name_color_and_note_or_null`, `list_names_sessions_from_the_hello_reply_alone` |
+| #2292: `list` says, in the table and in JSON, that a session did not answer in two seconds, and says it of no session that has ended | `tests/list_unanswered.rs`, on Linux, macOS and Windows: `a_session_that_does_not_answer_in_two_seconds_is_listed_as_unanswered`, `a_session_that_has_ended_is_not_listed_as_unanswered`; with a real daemon, `tests/exec.rs`: `list_waits_two_seconds_for_a_daemon_and_says_when_one_has_not_answered` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
 | WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a kept session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_kept_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
 | WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the status Windows keeps for the app (vim `0x1`; Edit `0` or `0xC000013A`, whichever way it ended) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |
