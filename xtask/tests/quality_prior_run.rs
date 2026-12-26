@@ -1,6 +1,6 @@
 //! #442, #447: `tools/quality-prior-run.py` decides whether a push to main can
-//! skip the own-hardware gates. It relies only on a successful push run, on a
-//! branch other than main, whose head had the same tree, or differs from it only
+//! skip the own-hardware gates. It relies only on a successful run, which a push
+//! or the merge loop started, on a branch other than main, whose head had the same tree, or differs from it only
 //! in paths quality.yml ignores, and in which every gate job that
 //! CLIMON2_OWN_RUNNERS lists passed. A partial match, no match or an API error
 //! leaves the gates to run.
@@ -31,9 +31,7 @@ fn python() -> PathBuf {
 }
 
 fn runs_path() -> String {
-    format!(
-        "repos/{REPO}/actions/workflows/quality.yml/runs?event=push&status=success&per_page=100"
-    )
+    format!("repos/{REPO}/actions/workflows/quality.yml/runs?status=success&per_page=100")
 }
 
 fn jobs_path(run: u64) -> String {
@@ -176,6 +174,24 @@ fn a_branch_run_of_the_same_tree_that_passed_every_gate_skips_the_gates() {
     );
     assert_eq!(outcome.stdout, message);
     assert_eq!(outcome.summary, format!("- {message}"));
+}
+
+/// The push of a draft runs no gate and still succeeds; the merge loop then starts the
+/// run that gates the same commit. A run of any other kind is no record of a gate.
+#[test]
+fn the_run_the_merge_loop_started_counts_beside_the_drafts_push() {
+    for (event, reuse) in [("workflow_dispatch", true), ("schedule", false)] {
+        let mut gated = run(9, "fix/draft", TREE);
+        gated["event"] = json!(event);
+        let outcome = decide(json!({
+            runs_path(): {"workflow_runs": [gated, run(8, "fix/draft", TREE)]},
+            jobs_path(8): jobs(["skipped", "skipped", "skipped"]),
+            jobs_path(9): jobs(["success", "success", "success"]),
+        }));
+        let relied = format!("run=https://github.com/{REPO}/actions/runs/9\n");
+        let expected = if reuse { relied.as_str() } else { "" };
+        assert_eq!(outcome.output, expected, "{event}: {}", outcome.stdout);
+    }
 }
 
 #[test]

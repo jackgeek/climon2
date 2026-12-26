@@ -273,7 +273,12 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
     enter(&mut monitor, "Alpha");
-    shows(&mut monitor, &hub_size());
+    settled(
+        &relay.package,
+        &mut monitor,
+        ("Alpha", &hub_size()),
+        ("k", b"k"),
+    );
 
     let mut attach = relay.package.command("c2");
     attach.args(["attach", &alpha]);
@@ -292,7 +297,12 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     // Enter closes the large drawer: no Escape is needed, and one typed
     // now would reach the session.
     enter(&mut local, "Alpha");
-    shows(&mut local, "SIZE 27 110");
+    settled(
+        &relay.package,
+        &mut local,
+        ("Alpha", "SIZE 27 110"),
+        ("l", b"kl"),
+    );
     shows(&mut monitor, VIEWED_ELSEWHERE);
     monitor.send(TAKE_CONTROL).unwrap();
     shows(&mut monitor, &hub_size());
@@ -308,7 +318,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     climon2_test_term::release_timing::mark("str-06 taken");
     past_restoration(&relay.package, &mut attach, "Alpha", "LIVE-attach");
     attach.send("from the relay's machine").unwrap();
-    received_by(&relay.package, "Alpha", b"from the relay's machine");
+    received_by(&relay.package, "Alpha", b"klfrom the relay's machine");
 
     local.send("\x1dx").unwrap();
     assert_eq!(local.wait_exit().unwrap(), 0);

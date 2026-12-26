@@ -871,4 +871,43 @@ pub(super) mod tests {
         interface.input(b"\x06").unwrap();
         assert!(interface.device.editor.is_none(), "the jump closes it");
     }
+
+    /// INP-02 and ANN-10 (Monitor supplement, #2385): a key cut after its
+    /// Escape whose rest comes too late is an Escape to the editor, which
+    /// drops no draft at the first: a name that cannot be saved is kept,
+    /// with the warning. In time, the key moves within the field.
+    #[test]
+    fn inp_02_one_key_cut_too_long_drops_no_draft() {
+        use crate::interface::tests::Still;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let (interface, [id, _]) = listing(&home);
+        let mut stopping = Stopping(interface, runtime);
+        let interface = &mut stopping.0;
+        let clock = std::sync::Arc::new(Still::at(climon2_platform::clock::epoch()));
+        interface.clock = clock.clone();
+        let values = Annotations::default();
+        let mut editor = Editor::open(id, Part::Name, &values);
+        editor.key(Press::Typed(b"api"), &values, true);
+        let change = editor.key(Press::Tab, &values, true).saves.remove(0);
+        editor.saved(&change, Err("lost".to_owned()), &values);
+        interface.device.editor = Some(editor);
+        painted(interface);
+        let message = |interface: &super::Interface| {
+            let editor = interface.device.editor.as_ref().expect("open");
+            editor.message().map(str::to_owned)
+        };
+        let failed = "Name not saved: lost";
+        let warned = "Not saved. Esc again discards it";
+        for (ms, said) in [(19, failed), (20, warned)] {
+            interface.input(b"\x1b").unwrap();
+            clock.moved(std::time::Duration::from_millis(ms));
+            interface.handle(Event::Idle).unwrap();
+            assert_eq!(message(interface).as_deref(), Some(said), "{ms} ms");
+            if ms < 20 {
+                interface.input(b"[D").unwrap();
+            }
+        }
+    }
 }

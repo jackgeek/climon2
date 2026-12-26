@@ -154,13 +154,14 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   ticket of spec #845 builds does nothing yet.
 - Host input is read as raw bytes and classified by the pure input router
   (`router.rs`), never as lossy key events, and never depending on how the
-  host splits its reads, with no timer anywhere (owner decision on #109): a
+  host splits its reads, save for a lone Escape's 20 ms (below): a
   sequence waits for its next byte whatever read brings it, and so does a
   lone Escape, which begins every sequence: the byte after it decides (`[`
   or `O` begins a key sequence; `]`, `P`, `_` or `^` a host reply's string;
-  anything else makes it Escape then that key, as Alt and that key are). So
-  in the large sessions drawer and the key introduction Escape takes effect when the
-  next key arrives. A lone Escape that ends a read bound for the selected
+  anything else makes it Escape then that key, as Alt and that key are). In
+  a drawer, a dialog or the palette, a lone Escape is the Escape key once
+  20 ms pass with nothing after it (`Router::lone`, owner decision on #2385).
+  A lone Escape that ends a read bound for the selected
   session is released to it at once instead (`Router::release`), since
   applications time Escape themselves; if a sequence follows, only its rest
   is sent, still encoded for the application's modes. Known limits of that
@@ -380,7 +381,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
     wheel notch scrolls the list one row, as far as it goes, without
     moving the highlight.
   - **Keys** come from the input router (#109). Escape closes it (a bare
-    Escape when the next key arrives, or at once on a kitty host); with
+    Escape after 20 ms, or at once on a kitty host); with
     Ctrl+[ as the prefix a bare Escape waits as the prefix and cannot
     close it. Closing changes neither the selection nor control. Enter
     switches to the highlighted row (below, #108 and #110) and closes it;
@@ -2774,7 +2775,7 @@ library through its own interface.
 | LNK-01 (Monitor, #2068): the dialog does not open over the palette, the sessions list, the annotations editor, the key bindings screen or the Delete confirmation; it opens over a session, which is not viewed meanwhile, and with the small drawer focused, and Escape goes back to each; the jump closes it first; exit works | `lnk_01_the_dialog_does_not_open_over_another_modal_element`, `lnk_01_escape_the_jump_and_exit_leave_the_dialog` (e2e, `tests/links_open.rs`) |
 | INP-01, INP-02, TRM-02 (Monitor), COM-04 (Monitor, typed), EXT-03 (Monitor, Ctrl+C): typed bytes reach the selected session exactly, binary, invalid UTF-8 and Ctrl+C included; one literal prefix for a doubled one, both bytes for e, f, w, J and Ctrl+T, which no command binds, nothing for Ctrl+F, replies and reports; identical when split into ten reads; cursor and keypad keys follow the application's modes and the host keypad follows it | `typed_bytes_reach_the_selected_session_exactly_however_reads_split` (e2e) |
 | INP-01 (Monitor, live and too-small screens), spec #73 Routing: Ctrl+B and Ctrl+G from a live session, their keys never reach it; on a too-small host input is discarded, never buffered, Ctrl+G still opens the large sessions drawer and prefix+x still exits | `global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffered` (e2e) |
-| INP-02 (Monitor, Escape; owner decisions on #105, #106 and #109): a cursor key split right after its Escape or after its introducer never closes the large sessions drawer or a dialog; a lone Escape closes it when the next key arrives, which reaches the session; Escape then a key in one read closes the drawer or dialog and the key reaches the session, painted first | `split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both` (e2e), `only_closing_the_last_modal_reveals_the_canvas` (`../climon2-monitor-tui/src/interface/modals.rs`) |
+| INP-02 (Monitor, Escape; owner decisions on #105, #106, #109 and #2385): a cursor key or a mouse report split right after its Escape, its rest within 20 ms, or a cursor key split after its introducer closes no drawer or dialog; a lone Escape closes the topmost after 20 ms, with no other key; Escape then a key in one read closes the drawer or dialog and the key reaches the session, painted first | `a_lone_escape_closes_a_drawer_or_dialog_and_a_split_sequence_does_not` (e2e), `inp_02_a_lone_escape_closes_the_topmost_modal_after_20_ms`, `inp_02_a_sequence_whose_rest_comes_in_time_closes_nothing`, `inp_02_an_escape_waits_through_a_resize_and_a_key_ends_its_wait` (`../climon2-monitor-tui/src/interface/input.rs`), `inp_02_one_key_cut_too_long_drops_no_draft` (`../climon2-monitor-tui/src/interface/annotations.rs`), `only_closing_the_last_modal_reveals_the_canvas` (`../climon2-monitor-tui/src/interface/modals.rs`) |
 | Spec #73 exit (owner decisions on #109 and #118): keys read with prefix+x reach the session before shutdown; a stuck session holds exit at most the operation deadline, inside the shutdown deadline; EXT-02 and EXT-04 (#118): its connection failing during shutdown with no confirmed Leave exits 125 naming it | `typed_bytes_reach_the_selected_session_exactly_however_reads_split`, `a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline` (e2e); `stopping_waits_for_accepted_input_at_most_the_operation_deadline` (`src/supervisor.rs`) |
 | COM-03 (Monitor, queue full), COM-04 (Monitor, chunks): a refused chunk is shown with the bytes not sent, earlier input accepted; only accepted input arrives | `a_full_input_queue_is_shown_and_only_accepted_input_arrives` (e2e) |
 | INP-03 (Monitor), COM-04 (Monitor, paste cases): pastes exact, binary, prefix commands, nested and broken markers included, with application markers only while it has bracketed paste on, off and on again; a pending prefix as one literal before the paste, none pending after it; markers split across reads | `pastes_reach_the_selected_session_exactly_with_markers_only_when_it_asks` (e2e) |
