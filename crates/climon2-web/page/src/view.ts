@@ -49,6 +49,7 @@ import type { Taken } from "./snapshot";
 import { SnapshotMode } from "./snapshot-mode";
 import { Spot } from "./spot";
 import { Strip } from "./strip";
+import { drawSwitches, hearsSwitches } from "./switches";
 import { TakeControl } from "./take";
 import { title } from "./title";
 import { type Known, unlisted } from "./vacant";
@@ -259,6 +260,7 @@ export class View {
       this.heard.signal,
     );
     this.hears();
+    hearsSwitches((name, on) => this.prefers(name, on), this.heard.signal);
     const changes = { arranges: () => this.arranges(), sizes: () => this.sizes(), draws: () => this.draw() };
     hearsWindow(changes, [this.wide, this.large, this.touch], this.heard.signal);
     fits();
@@ -497,6 +499,7 @@ export class View {
     this.keyRow.draw(shown.keyRow, this.choices.now.key_row, this.told.bindings?.prefix ?? "", this.told.lost);
     this.fonts();
     this.looks();
+    drawSwitches(this.choices.now);
     this.page.exposes(this.choices.now, this.told, this.router.waits);
     const deleting = panels.has("delete");
     if (this.deletion.draw(deleting, this.rows, this.told.lost) !== deleting) {
