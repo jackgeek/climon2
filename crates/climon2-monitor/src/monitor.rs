@@ -480,7 +480,16 @@ impl Monitor {
         }
     }
 
-    /// Queues the toast `toasting` asks for, if any: a notice for `holder`'s
+    /// Queues the toast that says input typed into `id` may not have
+    /// arrived, for `holder`'s view, while `id` has a row to name it by.
+    fn doubt(&mut self, holder: HolderId, id: SessionAt) {
+        if let Some(label) = self.registry.label(&id) {
+            self.toasts.unconfirmed_in(holder, id, label);
+        }
+    }
+
+    /// Queues the toast `toasting` asks for, if any: a notice, or one about
+    /// input that may not have arrived, for `holder`'s
     /// view, a link toast for every view, or an announcement for those it
     /// names.
     fn raise(&mut self, holder: HolderId, toasting: Toasting) {
@@ -488,6 +497,7 @@ impl Monitor {
             Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Link(machine, state) => self.toasts.link(machine, state),
             Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
+            Toasting::Unconfirmed(id) => self.doubt(holder, id),
             Toasting::Dismiss | Toasting::Requeue => {}
         }
     }

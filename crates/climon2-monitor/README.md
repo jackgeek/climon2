@@ -889,8 +889,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   too-small host, after a new restoration once its Ready is accepted.
 - **Input that may not have arrived** (#2114, `src/unconfirmed.rs`).
   `Event::Unconfirmed` names a session whose typed input is in doubt: its
-  client ended with keys or a paste unanswered or kept, one of them failed
-  without a refusal, or a new restoration or the client's end cut a paste.
+  client ended with keys or a paste unanswered, kept or still queued in the
+  client library (`cancelled`), one of them failed without a refusal, or a new restoration or the client's end cut a paste.
   It comes once a step, not at all once the command has ended, and nothing
   is sent again. A mouse report counts for nothing.
   When control changes hands nothing is owed: the daemon itself ends a
@@ -2186,7 +2186,7 @@ With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
 |---|---|
 | Attention, a final outcome | Every view but one that viewed the session as it happened. Holding or reading it is not viewing it |
 | A clipboard copy | Every view |
-| `Toasting::Notice` | The view that raised it |
+| `Toasting::Notice`, `Toasting::Unconfirmed` | The view that raised it |
 | `Toasting::Announce` | The views it names |
 
 An episode is still a toast once per run, in whichever views. One that no view
@@ -2270,6 +2270,10 @@ names a relay, a remote session's copy or a link toast, carries its name in
 no label holds a machine. A link toast's kind, `Kind::Link`, carries the
 state its relay's link is now in; the toast's label is that state's, and the
 consumer draws the border in that state's colour (#1492).
+`Toasting::Unconfirmed` raises the toast a consumer shows when it hears that
+input typed into a session may not have arrived (#2114): its label is the
+session's, and `toast::unconfirmed` gives the words around the session's name,
+the same in every interface.
 
 - **Kind and session.** Each toast carries a kind, one of `attention`,
   `failed`, `succeeded`, `copy`, `overflow`, `notice`, `link` and `hint`, and the
@@ -2719,6 +2723,7 @@ library through its own interface.
 | TST-05, TST-08, LNK-08 (Monitor, #1492): a lost relay's link toast has a rounded border in `Link lost`'s colour, red by default and as `tui.theme.status.link_lost` sets it, without that label's bold or inverted style; a named session's copy toast has its name in the session's colour and the rest in the border's | `tst_08_a_link_toasts_border_is_in_its_labels_colour_alone` (e2e, `tests/machine_chip.rs`), `tst_05_a_named_sessions_toast_has_its_name_in_its_colour` (e2e, `tests/toasts.rs`) |
 | KEY-10, TST-01, TST-07, TST-08, CHR-04, CHR-05, SET-06 (Monitor, #859): the first-run toast magenta at the bottom-right with its margin, saved and not shown again, at top-left below the drawer, Prefixed naming `Ctrl+5 then Ctrl+P`, none with hints off; Toggle bell's notice and saved choice across a restart; Drawers hidden and Chrome off while hidden; a broken preferences file a cut notice toast | `key_10_the_first_run_toast_shows_once_at_its_spot`, `key_10_no_first_run_toast_with_key_hints_off_and_prefixed_names_the_prefix`, `tst_07_toggle_bell_says_and_saves_the_choice`, `chr_05_while_hidden_notices_are_toasts_and_a_broken_file_is_one` (e2e, `tests/toasts.rs`) |
 | TST-02, TST-03, TST-04 (Monitor, #2070): the margin, then the text giving way on a shrinking host, and the toast waiting there, on the too-small screen and through the exit screen; from every position, clear of a confirmation, the query line, the capture prompt and the focused annotations field, or waiting; placed again at once under the small drawer, a confirmation and a resize, or erased and shown again without a second bell | `tst_02_the_margin_shrinks_first_and_then_the_toast_waits`, `tst_02_the_exit_screen_shows_no_toast`, `tst_03_a_toast_never_covers_a_confirmation`, `tst_03_a_toast_never_covers_a_line_that_takes_keys`, `tst_04_a_shown_toast_is_placed_again_at_once`, `tst_04_a_toast_with_no_room_is_shown_again_without_a_second_bell` (e2e, `tests/toast_places.rs`) |
+| TST-11 (Fault, #2114): a session lost with a typed key unanswered is said by one red toast that names it, and one lost with every key answered by none | `tst_11_a_session_lost_with_a_key_unanswered_is_said_and_one_without_is_not` (e2e, `tests/lost_keys.rs`) |
 | KEY-10 (Fault, #2070): the first-run toast dismissed, or the monitor exited, before its title is drawn is not saved as shown; during its hold it is | `key_10_a_first_run_toast_dismissed_before_its_title_is_not_saved`, `key_10_an_exit_before_the_first_run_toasts_title_is_not_saved` (e2e, `tests/first_run_faults.rs`) |
 | TST-09 (pure and Library supplement, #2082): a tip holds for its own time without a bell, shows behind every other toast, gives way to the next for good and goes back to its own slot when the host has no room; attention arriving under one is announced | `tst_09_a_tip_holds_for_its_own_time_in_silence`, `tst_09_a_tip_shows_after_every_other_toast`, `tst_09_a_tip_gives_way_for_good`, `tst_09_a_requeued_tip_waits_behind_the_others` (`src/toast.rs`), `tst_09_a_tip_is_for_every_view_and_gives_way_to_an_announcement` (`src/toast/views.rs`), `tst_09_attention_arriving_under_a_tip_is_announced` (`tests/presence.rs`) |
 | TST-09, TST-10 (pure and Monitor supplement, #2082): the random number chooses among the tips that apply and have shown fewer than twice; keys, key hints, VS Code's terminal and the setting; a tip breaks at spaces onto at most three lines or waits; a start shares one and counts it once written, none with the first-run toast or a file that cannot be read; a count changes alone | `src/tips.rs`, `src/toast/tip.rs`, `src/interface/notices.rs` and `src/preferences.rs` of `../climon2-monitor-tui`, the tests named `tst_09_` and `tst_10_` |

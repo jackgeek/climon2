@@ -28,9 +28,9 @@ use std::{ops::Range, time::Duration};
 use unicode_width::UnicodeWidthStr;
 
 mod chip;
+mod doubt;
 mod tip;
 use chip::chip_style;
-use tip::{wrapped, wrapped_size};
 
 /// A toast is at most this percentage of the viewport's width.
 const WIDTH_PERCENT: u16 = 40;
@@ -76,15 +76,41 @@ impl Taken {
 pub(crate) struct Lines {
     /// The relay's name, apart from the text: no text can take its place.
     pub(crate) machine: Option<String>,
+    /// One about input that may not have arrived has its session's name
+    /// alone here.
     pub(crate) first: String,
     /// How many cells `first` starts with that are its session's name.
     pub(crate) named: usize,
     /// The colour that name is drawn in, the toast's own without one.
     pub(crate) name_colour: Option<Color>,
     pub(crate) second: Option<String>,
-    /// Whether `first` takes as many lines as it needs, up to
-    /// three, instead of being cut: a tip's does (#2082).
-    pub(crate) wraps: bool,
+    pub(crate) wraps: Wraps,
+}
+
+/// How a toast's first line breaks into more.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Wraps {
+    /// It is one line, cut where it does not fit.
+    #[default]
+    No,
+    /// A tip's: as many lines as it needs, never cut (#2082).
+    Whole,
+    /// Input that may not have arrived: the words around the session's name
+    /// break, and the name is cut before they are (#2114).
+    Doubt,
+}
+
+impl Lines {
+    /// The lines this breaks into with `room` cells each, the first after
+    /// its machine's chip: none for a toast of one line, or a tip that does
+    /// not fit whole.
+    fn broken(&self, room: usize) -> Option<Vec<String>> {
+        match self.wraps {
+            Wraps::No => None,
+            Wraps::Whole => tip::wrapped(&self.first, room),
+            Wraps::Doubt => doubt::said(&self.first, self.chip(room).1.min(room), room),
+        }
+    }
 }
 
 /// What `toast` says: a toast about a session names it `name • label`
@@ -92,6 +118,14 @@ pub(crate) struct Lines {
 /// name their machine, the toast's own or else its row's `machine`, apart
 /// from that text; every other toast says its own text.
 pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)) -> Lines {
+    if toast.kind == Kind::Unconfirmed {
+        return Lines {
+            machine: machine.map(str::to_owned),
+            first: name.unwrap_or(&toast.label).to_owned(),
+            wraps: Wraps::Doubt,
+            ..Lines::default()
+        };
+    }
     let first = match name {
         Some(name) => format!("{name} \u{2022} {}", toast.label),
         None => toast.label.clone(),
@@ -166,8 +200,8 @@ fn clear_row(
 /// for one: for a cell of its text, or for the whole of a tip.
 fn fitting(lines: &Lines, viewport: Rect) -> Option<(u16, u16)> {
     let (width, height) = match lines.wraps {
-        true => wrapped_size(&lines.first, viewport)?,
-        false => size(lines, viewport),
+        Wraps::No => size(lines, viewport),
+        Wraps::Whole | Wraps::Doubt => broken_size(lines, viewport)?,
     };
     (width > PADDING && viewport.height >= height).then_some((width, height))
 }
@@ -181,6 +215,20 @@ fn size(lines: &Lines, viewport: Rect) -> (u16, u16) {
     let widest = u16::try_from(widest).unwrap_or(u16::MAX);
     let width = widest.saturating_add(PADDING).min(widest_toast(viewport));
     (width, 3 + u16::from(lines.second.is_some()))
+}
+
+/// [`size`], for a toast that breaks into lines: none where they do not fit.
+fn broken_size(lines: &Lines, viewport: Rect) -> Option<(u16, u16)> {
+    let room = usize::from(widest_toast(viewport).checked_sub(PADDING)?);
+    let broken = lines.broken(room)?;
+    let chip = lines.chip(room).1;
+    let chips = std::iter::once(chip).chain(std::iter::repeat(0));
+    let widths = broken
+        .iter()
+        .zip(chips)
+        .map(|(line, chip)| line.width() + chip);
+    let widest = widths.max()?.min(room);
+    Some((widest as u16 + PADDING, broken.len() as u16 + 2))
 }
 
 /// How wide a toast may be in `viewport`.
@@ -233,9 +281,13 @@ pub(crate) fn canvas(below: Rect, geometry: Option<(u16, u16)>) -> Rect {
 
 /// The colour of a toast's border by its kind (toasts.md, "Border
 /// colour"): the state's colour for attention, final outcomes and a link
-/// toast, whose label is that state's (#1492), otherwise the `theme.toast`
+/// toast, whose label is that state's (#1492), the session's error's for
+/// input that may not have arrived (#2114), otherwise the `theme.toast`
 /// setting; only the colour, never a state's bold, inverted or fill.
 pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) -> Color {
+    if kind == Kind::Unconfirmed {
+        return theme.error().fg.unwrap_or(Color::Reset);
+    }
     match session_state(kind) {
         Some(state) => theme.status(state).fg.unwrap_or(Color::Reset),
         None => theme.colour(theme::converted(configured(kind, settings))),
@@ -426,18 +478,19 @@ fn write(
 ) {
     let room = usize::from(rect.width - PADDING);
     let (x, y) = (rect.x + 2, rect.y + 1);
-    if lines.wraps {
-        let rows = (y..).zip(wrapped(&lines.first, room).unwrap_or_default());
-        for (y, line) in rows {
-            buffer.set_stringn(x, y, line, room, style);
-        }
-        return;
-    }
     let (machine, taken) = lines.chip(room);
     if let Some(machine) = machine {
         buffer.set_stringn(x, y, machine, room, chip);
     }
     let after = taken.min(room);
+    if lines.wraps != Wraps::No {
+        let starts = std::iter::once(after).chain(std::iter::repeat(0));
+        let broken = lines.broken(room).unwrap_or_default();
+        for ((y, start), line) in (y..).zip(starts).zip(broken) {
+            buffer.set_stringn(x + start as u16, y, line, room - start, style);
+        }
+        return;
+    }
     let first = truncate(&lines.first, room - after);
     let start = x + after as u16;
     buffer.set_string(start, y, first, style);
@@ -704,7 +757,7 @@ pub(crate) mod tests {
                 machine: chip("yak"),
                 first: "api • a: copy too large".to_owned(),
                 named: 3,
-                wraps: false,
+                wraps: Wraps::No,
                 name_colour: None,
                 second: Some("the previous copy is still available".to_owned()),
             }
@@ -732,6 +785,7 @@ pub(crate) mod tests {
             Kind::Overflow,
             Kind::Notice,
             Kind::Hint,
+            Kind::Unconfirmed,
         ];
         let colours = kinds.map(|kind| border_colour(kind, theme, &settings));
         assert_eq!(
@@ -744,6 +798,7 @@ pub(crate) mod tests {
                 Color::DarkGray,
                 Color::DarkGray,
                 Color::Magenta,
+                Color::Red,
             ]
         );
         settings.notice = climon2_core::config::tui::Color::Rgb(1, 2, 3);

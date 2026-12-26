@@ -424,7 +424,7 @@ impl Device {
             | library::Event::AttentionCount(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
-            // To be said by a toast: what is left of #2114.
+            // Said by a toast (`interface/notices.rs`).
             | library::Event::Unconfirmed(_)
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)
@@ -519,6 +519,8 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
     // A link toast (#1474).
     | library::Action::Look(Look::Toast(library::Toasting::Link(..)))
+    // Input that may not have arrived (#2114).
+    | library::Action::Look(Look::Toast(library::Toasting::Unconfirmed(_)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
     // Never asked for: this interface pairs and revokes nobody, so it has
