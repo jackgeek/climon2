@@ -61,6 +61,10 @@ export type Page = Composing & Copying & {
   thrown(): boolean;
   /** The user chose `session`. Whether the web monitor is asked for it. */
   choose(session: string): boolean;
+  /** The user runs Copy session clipboard on `session`: the browser's write of its copy begins before this returns. */
+  copies(session: string | null): void;
+  /** Whether the browser has a function that writes the device's clipboard. */
+  writes(): boolean;
   /** The user asked for the attention jump: the request's number. */
   jump(): number;
   /** The user asked for control of `session` on its take control screen: the request's number. */
@@ -198,6 +202,7 @@ export class View {
         this.jump.asks();
       }
     },
+    "clipboard.copy": ({ target }) => this.page.copies(target),
     "links.open": () => this.linked(),
     "sessions.focus": () => this.browses(),
     "sessions.large": () => this.opens("sessions"),
@@ -886,6 +891,8 @@ export class View {
       wide: layout.wide,
       enlarges: (by) => layout.enlarges(by),
       editing: this.drawer.at !== undefined,
+      lost: told.lost,
+      clipboard: this.page.writes(),
     });
   }
 

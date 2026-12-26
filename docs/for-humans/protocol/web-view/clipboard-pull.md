@@ -7,10 +7,9 @@ the text that a program in the session last copied. See the
 [technical terms](../TERMS.md).
 
 **Status: implemented in the web monitor
-([#1411](https://github.com/jackgeek/climon2/issues/1411)). The page does not
-send it yet: the command that does, and that writes the device's clipboard,
-comes with
-[#1412](https://github.com/jackgeek/climon2/issues/1412).**
+([#1411](https://github.com/jackgeek/climon2/issues/1411)) and in the page
+([#1412](https://github.com/jackgeek/climon2/issues/1412)), whose command
+sends it and writes the device's clipboard.**
 
 ## The web view sends
 
@@ -59,6 +58,9 @@ exactly `type`, `id` and `error`.
   follows its last part.
 - A lost connection ends it. No other connection goes on with it, and the
   page does not ask again by itself.
+- The page acknowledges the parts of its latest `clipboard_pull` only. It
+  hands the copy to the browser's clipboard after a `result` without an
+  error, and discards the parts after any other.
 - The request takes nothing: it does not select the session, take control
   of it, or acknowledge its attention.
 - An `id` that does not rise, and a field that is missing, unknown, given

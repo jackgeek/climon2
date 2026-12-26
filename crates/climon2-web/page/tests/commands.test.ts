@@ -20,6 +20,8 @@ const NOW: Now = {
   wide: true,
   enlarges: () => true,
   editing: false,
+  lost: false,
+  clipboard: true,
 };
 const HERE: Aim = { target: "one", selected: "one" };
 const why = (id: string, now: Partial<Now> = {}, aim: Partial<Aim> = {}) =>
@@ -43,7 +45,7 @@ test("the web view's own commands come after the library's, and have no key", ()
 test("the commands of later tickets say that they are not there yet, and no others do", () => {
   const later = ALL.filter(({ id }) => why(id, { editing: true }) !== undefined);
   expect(later.map(({ id }) => id)).toEqual([
-    ...["clipboard.copy", "selection.copy", "session.snapshot"],
+    ...["selection.copy", "session.snapshot"],
     "bell.toggle",
     ...["links.pair", "links.edit", "links.disconnect", "links.reconnect", "links.forget"],
     "web.screen_reader",
@@ -53,6 +55,22 @@ test("the commands of later tickets say that they are not there yet, and no othe
   expect(new Set(later.filter(({ id }) => relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Only in the links dialog"]));
   expect(why("links.open")).toBeUndefined();
   expect(new Set(later.filter(({ id }) => !relay(id)).map(({ id }) => why(id)))).toEqual(new Set(["Not in the web view yet"]));
+});
+
+test("WCLIP-07, WCLIP-08: Copy session clipboard cannot run without a clipboard function, nor while the connection is lost", () => {
+  expect(why("clipboard.copy")).toBeUndefined();
+  expect(why("clipboard.copy", {}, { target: "two" })).toBeUndefined();
+  expect(why("clipboard.copy", { clipboard: false })).toBe("This browser has no clipboard function");
+  expect(why("clipboard.copy", { lost: true })).toBe("Not connected");
+  // What never changes is said first.
+  expect(why("clipboard.copy", { lost: true, clipboard: false })).toBe("This browser has no clipboard function");
+  // Else it is the web monitor's to say, and the session's.
+  const told = new Map([["clipboard.copy", "No session selected"]]);
+  expect(why("clipboard.copy", { told, selected: null }, { target: null, selected: null })).toBe("No session selected");
+  expect(why("clipboard.copy", {}, { target: "gone" })).toBe("No session selected");
+  expect(why("clipboard.copy", { told, lost: true })).toBe("Not connected");
+  // No other command is judged by either.
+  expect(why("session.delete", { lost: true, clipboard: false })).toBeUndefined();
 });
 
 test("a command that the web monitor says cannot run gives its reason", () => {

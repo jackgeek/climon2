@@ -21,6 +21,9 @@ const EDITOR_ONLY = "Only in the annotations editor";
 /** What it says of a relay command, which runs on the highlighted relay of the links dialog, by its key or its button there. */
 const DIALOG_ONLY = "Only in the links dialog";
 const dialog = () => DIALOG_ONLY;
+/** What it says of Copy session clipboard where the browser gives the page no way to write the clipboard, and while nothing can be fetched. */
+const NO_CLIPBOARD = "This browser has no clipboard function";
+const NOT_CONNECTED = "Not connected";
 
 /** The web view's own commands. They have no key, and no other monitor has them. */
 const OWN = [
@@ -34,8 +37,6 @@ const OWN = [
 
 /** The commands that are not built yet, by the ticket that builds them. */
 const LATER = new Set([
-  // #1412
-  "clipboard.copy",
   // #1986
   "selection.copy",
   "session.snapshot",
@@ -70,12 +71,25 @@ export type Now = {
   enlarges(by: number): boolean;
   /** Whether the annotations drawer, or the sheet that it is on a phone, has the keyboard. */
   editing: boolean;
+  /** Whether the connection is lost. */
+  lost: boolean;
+  /** Whether the browser has a function that writes the device's clipboard. */
+  clipboard: boolean;
 };
+
+/** Why Copy session clipboard cannot run in this browser now. Else the web monitor says whether it can. */
+function copies({ clipboard, lost }: Now): string | undefined {
+  if (!clipboard) {
+    return NO_CLIPBOARD;
+  }
+  return lost ? NOT_CONNECTED : undefined;
+}
 
 const wide = ({ wide }: Now) => (wide ? undefined : WIDE_ONLY);
 
 /** Why a command that the page judges cannot run. Null when it can, whatever the web monitor says, which knows nothing of the drawer. */
 const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined> = {
+  "clipboard.copy": copies,
   "drawers.toggle": wide,
   "sessions.collapse": wide,
   "session.revert_field": ({ editing }) => (editing ? null : EDITOR_ONLY),

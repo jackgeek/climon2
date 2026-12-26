@@ -3132,12 +3132,38 @@ A program in a session may copy text. The session's daemon holds it, and a
 web view fetches it with `clipboard_pull`
 ([#1411](https://github.com/jackgeek/climon2/issues/1411),
 [ADR 0023](../../docs/adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)).
-The page has no command for it yet: **Copy session clipboard**, which writes
-the device's clipboard, comes with
-[#1412](https://github.com/jackgeek/climon2/issues/1412). Until then a user
-sees the [toast](#toasts) of each copy, in every web view.
+A user sees the [toast](#toasts) of each copy, in every web view, and has
+the copy with the command **Copy session clipboard**
+([#1412](https://github.com/jackgeek/climon2/issues/1412)), by its key or
+from [the palette](#the-command-palette). The command acts on the session of
+the highlighted row where a list of sessions has the keyboard, and else on
+the selected session.
 
 What it promises:
+
+- **The command alone writes a copy to the device's clipboard**, and it
+  alone asks for one. A toast, a tap on it and a message of the web monitor
+  do neither.
+- **The write begins in the key press or the tap** that runs the command,
+  with the text as a promise, so that the browser takes it for the user's own
+  act. The promise is kept when the web monitor says that the whole copy
+  came. It is broken when the web monitor says anything else, when the
+  connection is lost and when the command is run again before it was
+  answered. The device's clipboard is given the whole copy or nothing.
+- **The command says how it ended**, in one line over the session:
+  `Copied to this device's clipboard`, the web monitor's reason where there
+  is no copy, and `The copy did not arrive` when the connection was lost.
+  After one second without an answer it says `Fetching the copy…`.
+- **A write that the browser refuses** is said as
+  `The browser did not allow the copy`, and the page drops the copy. Running
+  the command again fetches it again.
+- **The page shows a copy nowhere** and keeps it nowhere: its parts are held
+  until the web monitor's answer, and the whole copy only in the promise that
+  the browser reads.
+- **Where it cannot work, it cannot run.** In a browser with no function that
+  writes the clipboard the palette says
+  `This browser has no clipboard function`, and while the connection is lost
+  `Not connected`. Nothing is asked for then.
 
 - **Nothing of a copy before it is asked for.** A row says the number and
   the size of its session's latest copy, and a toast says the session and
@@ -3164,6 +3190,10 @@ What it promises:
 
 What it does not defend:
 
+- Once the browser has a copy, what the browser, the device's clipboard and
+  the other programs of the device do with it is theirs.
+- The page cannot see what the device's clipboard holds. It says what the
+  browser said of the write.
 - A paired browser may fetch the copy of every session that is listed.
 - While a copy is sent, it is in the web monitor's memory and in the messages
   on their way to the browser.
@@ -3180,7 +3210,8 @@ it as it connects.
 `src/library/pulling.rs` has the monitor library fetch a copy and says how
 the fetch ended, `src/showing/pulled.rs` holds the copy for the one web
 view, `src/copy.rs` cuts it into parts and `src/views/pulling.rs` sends
-them.
+them. In `page/src/`, `clipboard.ts` is the command: it asks, collects the
+parts and has the browser write, and `commands.ts` says where it cannot run.
 
 ### Settings
 
@@ -5019,6 +5050,21 @@ The licences of the packages, the font and the icons are in
   session selected meanwhile and with the target gone, and holds that the
   entries that cannot run do nothing. With real sessions it takes one back and
   deletes it. What a finger does, and the phone's list, are Chromium's alone.
+- `crates/climon2-e2e/browser/tests/clipboard.spec.ts` holds WCLIP-01 and
+  WCLIP-07 at the Page layer in Chromium, Firefox and WebKit, and WCLIP-06 and
+  WCLIP-08 in Chromium. With a real session and two web views, each of two
+  copies toasts in both, nothing of either crosses before the command, a tap
+  on the toast fetches and writes nothing, and the web view that ran the
+  command is handed the latest copy exactly. A page that is fed has the write
+  begin inside the key press and inside the click, long before the copy
+  comes; has each ending say its own words and write nothing; says that it
+  fetches after one second on the test's clock; drops a copy that the browser
+  refuses; and cannot run the command with no clipboard function or with no
+  connection. The page's writes are kept in the page: no test writes or
+  reads a real clipboard, so what a device's clipboard holds afterwards is
+  not seen. A tap is a click of the mouse here. `page/tests/clipboard.test.ts`
+  holds the same rules in the page's logic, with every order of the answer,
+  the browser's refusal and a lost connection.
 - `crates/climon2-e2e/browser/tests/key-row.spec.ts` holds the Page layer of
   WKEY-05 in Chromium, Firefox and WebKit, and of WLOSS-03 for a tap on the
   row. It reads what each key sends, alone and with each modifier, from the
