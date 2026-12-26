@@ -1,6 +1,6 @@
 # state
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). A hub monitor starts the plugin a relay's record names (#2399); no relay or web monitor starts one yet, nothing shows a plugin's state yet, and the two facts the web role adds to `up` have no fields yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet. The relay shows its plugin's state, no monitor does yet, and the two facts the web role adds to `up` have no fields yet.**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)'s
 notice of how its transport is doing: a [JSON-RPC](../TERMS.md#json-rpc)

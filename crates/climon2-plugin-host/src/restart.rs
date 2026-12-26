@@ -6,7 +6,7 @@
 //! calls [`Plugin::turn`] with the time it read.
 use crate::{
     AtHello, Event, Files, Host, MOST_DIAGNOSTICS, NotLoaded, Options, Pipes, Places, Prompt,
-    PromptNumber, RelayNumber, Reply, Report, Serving, Snapshot, Started, State, Unloaded,
+    PromptNumber, RelayNumber, Reply, Report, Role, Serving, Snapshot, Started, State, Unloaded,
     Violation, sentence,
 };
 use climon2_core::plugin::PluginName;
@@ -127,6 +127,11 @@ impl<P: Pipes> Talking<'_, P> {
     /// As [`Host::state`].
     pub fn state(&self) -> &State {
         self.0.state()
+    }
+
+    /// As [`Host::offers`].
+    pub fn offers(&self, role: Role) -> bool {
+        self.0.offers(role)
     }
 
     /// As [`Host::prompt`].

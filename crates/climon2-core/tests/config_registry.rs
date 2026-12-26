@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What every read of `text` reports, merged in the file's own shape:
 /// `exec` for `scrollback` and `runtime`, the monitor for `client`, `monitor` and `tui`,
-/// and the relay for `relay.limits`.
+/// and the relay for `relay`.
 fn effective(text: &str) -> Result<Value, String> {
     let bytes = text.as_bytes();
     let exec = ExecConfig::parse(bytes).map_err(|error| format!("exec: {error}"))?;
@@ -43,7 +43,7 @@ fn effective(text: &str) -> Result<Value, String> {
     report["scrollback"] = serde_json::to_value(exec.scrollback).unwrap();
     report["runtime"] = serde_json::to_value(&exec.runtime).unwrap();
     report["tui"] = serde_json::to_value(monitor.tui()).unwrap();
-    report["relay"] = json!({ "limits": relay.limits });
+    report["relay"] = json!({ "limits": relay.limits, "transport": relay.transport.as_str() });
     Ok(report)
 }
 
@@ -176,6 +176,7 @@ fn others(setting: &Setting) -> Vec<String> {
         Kind::Color | Kind::Background => vec![quoted("#123456")],
         Kind::Style => vec!["{ color = \"#123456\", italic = true }".to_owned()],
         Kind::Border => vec!["{ color = \"#123456\" }".to_owned()],
+        Kind::Plugin => vec![quoted("tailscale")],
         Kind::Directory | Kind::StatusItems => Vec::new(),
     }
 }
@@ -240,6 +241,7 @@ fn listed_kind(kind: Kind) -> String {
         Kind::Background => "background".to_owned(),
         Kind::Style => "style".to_owned(),
         Kind::Border => "border".to_owned(),
+        Kind::Plugin => "none or a transport plugin name".to_owned(),
         Kind::Directory => "absolute path".to_owned(),
         Kind::StatusItems => "status bar items".to_owned(),
     }
@@ -562,7 +564,8 @@ fn a_wrong_checked_by_is_a_fault() {
 /// client its startup envelope from each; the client library the monitor's
 /// and the relay's `cm1_limits`, the take-control key and the runtime
 /// directory; the session daemon its start arguments; the monitor what its configuration and its
-/// limits' accessors return; the relay what its limits' accessors return.
+/// limits' accessors return; the relay what its limits' accessors return and
+/// its transport.
 fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
     let bytes = text.as_bytes();
     let exec = ExecConfig::parse(bytes).map_err(|error| format!("exec: {error}"))?;
@@ -596,6 +599,7 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
             relay.limits.discovery(),
             relay.limits.admission(),
             &relay.runtime,
+            &relay.transport,
         )
     );
     Ok(BTreeMap::from([

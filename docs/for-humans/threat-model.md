@@ -123,6 +123,17 @@ Three other boundaries have their own records and are not repeated here:
   that answers with nothing useful can keep a relay from being reached,
   though never an established link from staying up
   ([candidates from a transport plugin](../../crates/climon2-monitor/README.md#candidates-from-a-transport-plugin-2399)).
+- **A relay's transport plugin** changes how the relay is reached and not who
+  may link with it. The relay starts none until its user names it, in the
+  `relay.transport` setting or for one run with `--transport`; no address,
+  hub monitor or plugin can name one. The plugin is told the relay's port and
+  its own options, and no PIN, key, hub monitor's name or session. What
+  arrives through its transport meets the same pairing, handshake and limits
+  as any other connection to the relay, end to end encrypted. An address it
+  reports is checked for form, bounded and plain before the relay shows it,
+  as a hint: the PIN, and later the pinned key, prove who answers there. The
+  relay runs on without its plugin, and never closes a link because of it
+  ([climon2-relay](../../crates/climon2-relay/README.md#what-it-does)).
 - **A transport plugin's prompts** are shown as the plugin's words and never
   as climon2's. A plugin may ask climon2 to show the user a message, or to
   ask them for one line, so that it can sign them in to its provider. climon2
@@ -134,7 +145,7 @@ Three other boundaries have their own records and are not repeated here:
   not make a plugin's words true: a plugin runs as the user and is trusted in
   intent, so a prompt deserves the care its provider's own sign-in page does.
   Only the host's code does this so far; no climon2 program draws a prompt
-  yet ([`show`](protocol/transport-plugin/show.md),
+  yet, and the relay answers a plugin that asks that it cannot ([`show`](protocol/transport-plugin/show.md),
   [`ask`](protocol/transport-plugin/ask.md)).
 
 ## Terms
@@ -153,7 +164,7 @@ Three other boundaries have their own records and are not repeated here:
   monitor accepts.
 - **[Transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts)**: here,
   a separate program the user chose that runs one transport for the web monitor
-  and reports facts about it, such as its public address.
+  or a relay and reports facts about it, such as its public address.
 - **Relay**: a program on another machine that offers that machine's sessions
   to this one over a monitor link.
 - **Impostor**: a program other than the web monitor that answers at one of

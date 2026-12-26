@@ -78,6 +78,38 @@ impl<'de> Deserialize<'de> for PluginName {
     }
 }
 
+/// What a user's setting or flag chooses as the transport (#2408): no
+/// plugin, one plugin by its name, or a word that can name none. The last is
+/// kept rather than refused, because a transport that cannot be used is a
+/// warning of the program that wanted it and never stops it (#938, item 4).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum TransportChoice {
+    #[default]
+    None,
+    Plugin(PluginName),
+    /// The word as it was written, which no surface shows as it is.
+    Misnamed(String),
+}
+
+impl TransportChoice {
+    pub fn parse(text: &str) -> Self {
+        match PluginName::parse(text) {
+            Some(name) => Self::Plugin(name),
+            None if text == NONE => Self::None,
+            None => Self::Misnamed(text.to_owned()),
+        }
+    }
+
+    /// The word it was parsed from.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::None => NONE,
+            Self::Plugin(name) => name.as_str(),
+            Self::Misnamed(text) => text,
+        }
+    }
+}
+
 /// Whether a plugin's name may hold `byte`.
 fn may_hold(byte: u8) -> bool {
     byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'

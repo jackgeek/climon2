@@ -540,6 +540,8 @@ dependencies = [
  "climon2-embed",
  "climon2-link",
  "climon2-platform",
+ "climon2-plugin-host",
+ "climon2-plugin-stand-in",
  "climon2-relay",
  "climon2-test-home",
  "climon2-test-term",

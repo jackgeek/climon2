@@ -1,6 +1,6 @@
 # Rules for authors
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code enforces every rule marked `Host`. A hub monitor starts the plugin a relay's record names (#2399); no relay or web monitor starts one yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code enforces every rule marked `Host`. A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet.**
 
 What the author of a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)

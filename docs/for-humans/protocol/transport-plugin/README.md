@@ -13,8 +13,9 @@ restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
 answers it (#2394). It is tested against the
 [transcripts](transcripts/README.md) of every message (#2397). A hub monitor
 starts the plugin a relay's record names and dials the candidates it gives
-(#2399). No relay or web monitor starts a plugin, no program draws a prompt,
-and no release contains any part of this. Until a release does, version 1 may still change.
+(#2399), and a relay starts the plugin its user names (#2408). No web monitor
+starts a plugin, no program draws a prompt, and no release contains any part
+of this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
 
