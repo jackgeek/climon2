@@ -383,7 +383,10 @@ session taking input in the same way
 kitty keyboard protocol, and Windows Terminal 1.25 then sends the key as
 `CSI 3 ; 5 u` with no console event, so it reads both forms. Where the key is
 a console event, Windows empties the console's unread input as it is pressed,
-so a key typed in the same instant can be lost, as in any console program.
+so a key typed in the same instant can be lost, as in any console program. The
+event also reaches every other process on that console: a PowerShell that
+started climon2 enters its own debugger once climon2 exits, and `c` there goes
+on.
 
 Windows Terminal also sends a key-up record carrying `0x03` with Ctrl+Break;
 ignoring key-up records keeps it from arriving as Ctrl+C.

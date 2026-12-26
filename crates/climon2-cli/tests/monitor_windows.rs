@@ -448,7 +448,19 @@ fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break(model: HostModel) {
     terminal.send("b").unwrap();
     got_exactly(&terminal, &home, "Alpha", "97 98 ");
     assert_eq!(kept(), "ControlBreak ", "{}", home.logs());
-    exit_monitor(&mut terminal, &home);
+
+    // As a console event the key reaches every process on the console, so
+    // the outer `pwsh` stops in its debugger once the monitor has exited,
+    // instead of saying its status: it is asked at the prompt.
+    terminal.send("\x1dx").unwrap();
+    let back = terminal.wait_for_screen(|screen| {
+        screen.contains("BEFORE-MONITOR") && screen.trim_end().ends_with("OUTER>")
+    });
+    if let Err(error) = back {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
+    enter(&mut terminal, "\"EXITED-$LASTEXITCODE\"");
+    wait(&mut terminal, &home, "EXITED-0");
     finish(&home);
 }
 
