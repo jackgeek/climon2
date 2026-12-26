@@ -99,6 +99,9 @@ test("WUI-13: smaller and larger change the session's text alone, in each layout
   await expect(larger(page)).toBeFocused();
   await once(() => page.keyboard.press("Enter"));
   await fills(page, 16, frames);
+  // Back in the session, as it was before: the line of where the keyboard is goes.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#away")).toBeHidden();
   expect(await others(page)).toEqual(before);
   expect(await program.got()).toBe("a");
 
