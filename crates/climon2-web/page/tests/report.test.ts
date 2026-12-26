@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Reports, reported, room } from "../src/report";
+import { Reports, reported, room, tooSmall } from "../src/report";
 
 test("the size to report is one a session can have, or none", () => {
   const sizes: [number, number, [number, number] | null][] = [
@@ -20,6 +20,22 @@ test("the size to report is one a session can have, or none", () => {
     expect(room({ cols, rows })).toEqual(size && { columns: size[0], rows: size[1] });
   }
   expect(room(undefined)).toBeNull();
+});
+
+test("WTERM-09: less than five columns or three rows is too small, and what was not measured is not", () => {
+  const sizes: [number, number, boolean][] = [
+    [120, 40, false],
+    [5, 3, false],
+    [4, 3, true],
+    [5, 2, true],
+    [2, 1, true],
+    [5000, 5000, false],
+    [Number.NaN, Number.NaN, false],
+  ];
+  for (const [cols, rows, small] of sizes) {
+    expect(tooSmall({ cols, rows }), `${cols} by ${rows}`).toBe(small);
+  }
+  expect(tooSmall(undefined)).toBe(false);
 });
 
 test("a page with room for a terminal shows as much of its session as nothing covers", () => {
@@ -49,4 +65,18 @@ test("a report is sent when something of it changed, and only then", () => {
     { type: "report", ...sized },
     { type: "report", ...first },
   ]);
+});
+
+test("wtoast_02: a report can be sent again though nothing of it changed", () => {
+  const sent: string[] = [];
+  const first = reported({ visible: true, focused: true, presence: "viewed", size: null, scrolled: false });
+  const reports = new Reports(first, (message) => sent.push(message));
+  reports.now(first);
+  expect(sent).toEqual([]);
+  reports.again(first);
+  expect(sent.map((text) => JSON.parse(text))).toEqual([{ type: "report", ...first }]);
+  const other = { ...first, focused: false };
+  reports.again(other);
+  reports.now(other);
+  expect(sent).toHaveLength(2);
 });

@@ -25,6 +25,14 @@
 //! choice of its own, by the same turn that tells every web view how its
 //! session stands.
 //!
+//! A web view that reads what was kept of a session (`history`) holds
+//! nothing, but lingers as the others do: one that held the session as it
+//! was lost has it back when it is connected again within the 15 seconds.
+//! It is one of the library's readers for that long at most.
+//!
+//! A page that connects again within the 15 seconds gets the holder of its
+//! web view that is away, and with it the session (`resuming`, #1388).
+//!
 //! A web view that was closed by the web monitor, for a revoked pairing
 //! or for what the protocol does not allow, has no grace: its line goes
 //! at once, and its holder parts in the same turn.
@@ -36,6 +44,7 @@ const AWAY: Report = Report {
     presence: Presence::Covered,
     focused: false,
     size: None,
+    visible: false,
 };
 
 /// Whether a holder whose session `stands` so holds a session: it
@@ -52,7 +61,7 @@ impl<H> Viewer<H> {
         self.away = true;
         self.report = AWAY;
         self.screen = None;
-        self.choosing = false;
+        self.choosing = None;
         new
     }
 }
@@ -73,11 +82,12 @@ impl<H: Copy + Eq> Viewers<H> {
         holds(&sessions.standing(holder))
     }
 
-    /// The web view `view`, the library's `holder`, is gone for good: its
-    /// holder parts, and nothing is kept for it. The session it held may
-    /// have gone back to another web view by that, so the library hears
-    /// the sizes of the web views that are left anew: the session has the
-    /// size of the web view that holds it now.
+    /// The web view `view`, the library's `holder`, is gone: its holder
+    /// parts, and nothing is kept for it but which page it was
+    /// (`resuming`). The session it held may have gone back to another web
+    /// view by that, so the library hears the sizes of the web views that
+    /// are left anew: the session has the size of the web view that holds
+    /// it now.
     pub(super) fn parts<S: Sessions<Holder = H>>(
         &mut self,
         view: Viewing,
@@ -85,7 +95,9 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) {
-        self.views.remove(&view);
+        if let Some(viewer) = self.views.remove(&view) {
+            self.gone(view, viewer);
+        }
         sessions.part(holder);
         exchange.forget(view);
         let left = self.views.values().next().map(|viewer| viewer.holder);
@@ -246,7 +258,7 @@ mod tests {
             shown.played.asked(),
             [
                 "part 2",
-                "resize 1: Covered true Some((80, 24))",
+                "resize 1: Undrawn true Some((80, 24))",
                 &format!("restoration 1 {BUDGET}")
             ]
         );

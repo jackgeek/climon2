@@ -13,6 +13,7 @@
 //! a release's client library first loads on a thread of its own
 //! (`loading.rs`).
 mod behind;
+mod fitting;
 mod loading;
 mod parting;
 pub(crate) mod turns;
@@ -126,6 +127,8 @@ pub(crate) struct Streams<'a> {
     /// client that controls its session then yields it before it leaves
     /// when the link ends (#1312) or its stream falls behind (#2127).
     yields: bool,
+    /// The longest record the hub monitor accepts, as its Hello stated.
+    largest: u32,
 }
 
 /// One stream's client instance, from its owner thread's start until that
@@ -165,10 +168,13 @@ struct Stream {
     /// The first 8 digits of the monitor instance whose stream it is, as
     /// each of its records in the log names it (spec #705, G2).
     monitor: String,
-    /// The readings a test build last said it kept the stream at, and
-    /// that its wait began at (`hooks::stream_kept`).
+    /// What the next event wants, while its events wait.
     #[cfg(feature = "test-hooks")]
-    said: Option<[u128; 2]>,
+    wanting: crate::hooks::Wanting,
+    /// What a test build last said as it kept the stream
+    /// (`hooks::stream_kept`).
+    #[cfg(feature = "test-hooks")]
+    said: Option<crate::hooks::Kept>,
 }
 
 impl<'a> Streams<'a> {
@@ -185,13 +191,16 @@ impl<'a> Streams<'a> {
             next: None,
             monitor: Arc::default(),
             yields: false,
+            largest: u32::MAX,
         }
     }
 
     /// The link is established with the link capabilities `shared` in
-    /// use.
-    pub(crate) fn carrying(&mut self, shared: &BTreeSet<String>) {
+    /// use, to a hub monitor that accepts records of at most `largest`
+    /// bytes.
+    pub(crate) fn carrying(&mut self, shared: &BTreeSet<String>, largest: u32) {
         self.yields = shared.contains(client::YIELD);
+        self.largest = largest;
     }
 
     /// These streams, of the connection whose Hello states `monitor`.
@@ -277,6 +286,7 @@ impl<'a> Streams<'a> {
             stream,
             live,
             generation: open.generation,
+            limits: fitting::fitted(self.embedding.limits, self.largest.min(open.credit)),
             reason: None,
         };
         if loaded {
@@ -310,11 +320,12 @@ impl<'a> Streams<'a> {
             stream,
             live,
             generation,
+            limits,
             reason,
         } = opening;
         let metadata = &live.metadata;
         let (loaded, stack) = self.admit(stream, release, &metadata.climon2_version)?;
-        let spawned = self.spawn(stream, metadata, generation, &loaded, stack);
+        let spawned = self.spawn(stream, metadata, (generation, limits), &loaded, stack);
         if spawned.is_err() {
             self.embedding.admitting.free(self.key(stream));
         }
@@ -328,7 +339,7 @@ impl<'a> Streams<'a> {
             generation,
             capabilities: loaded.capabilities,
             controlled: live.controlled,
-            largest_input: self.embedding.limits.largest_input(),
+            largest_input: limits.largest_input(),
             owner: Some(owner),
             client: None,
             pending: VecDeque::new(),
@@ -338,6 +349,8 @@ impl<'a> Streams<'a> {
             stopped: None,
             controls: false,
             parting: parting::Parting::default(),
+            #[cfg(feature = "test-hooks")]
+            wanting: crate::hooks::Wanting::Credit,
             #[cfg(feature = "test-hooks")]
             said: None,
         })
@@ -385,13 +398,14 @@ impl<'a> Streams<'a> {
         refusal_of(cause, refusal.message())
     }
 
-    /// Starts the owner thread of `stream`'s client from `loaded`, on a
-    /// stack of `stack` bytes.
+    /// Starts the owner thread of `stream`'s client, of a connection
+    /// generation and with limits of its own, from `loaded`, on a stack of
+    /// `stack` bytes.
     fn spawn(
         &self,
         stream: u32,
         metadata: &SessionMetadata,
-        generation: u64,
+        (generation, limits): (u64, native::Limits),
         loaded: &Loaded,
         stack: u64,
     ) -> Result<Owner, StreamRefused> {
@@ -401,7 +415,7 @@ impl<'a> Streams<'a> {
             runtime: &embedding.runtime,
             escape: embedding.escape,
             take_control: embedding.take_control,
-            limits: embedding.limits,
+            limits,
             filter: &embedding.filter,
         };
         let failed = |error: std::io::Error| refusal_of(Cause::ClientFailed, &error.to_string());
@@ -725,7 +739,7 @@ impl Stream {
     /// reading of a clock standing still its link last stepped at.
     #[cfg(feature = "test-hooks")]
     fn kept(&mut self, stream: u32, waited: Option<Duration>) {
-        if let Some(line) = crate::hooks::stream_kept(&mut self.said, waited) {
+        if let Some(line) = crate::hooks::stream_kept(&mut self.said, waited, self.wanting) {
             let monitor = &self.monitor;
             tracing::info!(session = %self.id, monitor, stream, "{line}");
         }
@@ -797,7 +811,8 @@ impl Stream {
 
     /// Sends the events waiting, in order, while the link has `room` and
     /// the stream's credit covers each; one longer than the hub monitor
-    /// accepts is dropped. A stream ended for another reason than its
+    /// accepts, which can only be a record the client cannot split
+    /// ([`fitting`]), is dropped. A stream ended for another reason than its
     /// client drops them all. The first event that cannot go, for want of
     /// room or of credit, marks, at `now`, since when the stream has
     /// waited; the wait ends only once every event drained has gone, as
@@ -822,6 +837,10 @@ impl Stream {
                 .flatten();
             let Some(taken) = taken else {
                 self.starved.get_or_insert(now);
+                #[cfg(feature = "test-hooks")]
+                {
+                    self.wanting = crate::hooks::Wanting::with(*room);
+                }
                 return sent;
             };
             if taken {
@@ -1037,7 +1056,7 @@ pub(crate) mod tests {
         ) -> Streams<'a> {
             let mut streams = Streams::new(&relay.embedding, 0);
             if carries {
-                streams.carrying(&carried());
+                streams.carrying(&carried(), 1 << 20);
             }
             streams.hear(vec![open(1, last)], advertised, link);
             served(&mut streams, link, |_, link| has(link, 1));
@@ -1869,6 +1888,8 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     struct State {
+        /// The `chunk_bytes` it was created with.
+        chunk: u32,
         calls: Vec<String>,
         queue: VecDeque<Item>,
         /// Each delivery's records, kept until the process exits.
@@ -2019,6 +2040,7 @@ pub(crate) mod tests {
                 ..terminal
             },
         }));
+        fake.state().chunk = startup.limits.chunk_bytes;
         fake.state()
             .calls
             .push(format!("create generation {}", startup.generation));
@@ -2488,6 +2510,39 @@ pub(crate) mod tests {
             panic!("{:?}", link.on(1));
         };
         assert_eq!(opened.largest_input.get(), 960);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// #2203: a stream's client splits its output into records that the
+    /// hub monitor accepts and that the stream's whole credit covers,
+    /// whichever is less, and Stream opened says the Input that client
+    /// takes.
+    #[test]
+    fn a_streams_client_delivers_only_what_the_hub_monitor_can_be_sent() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        let cases = [
+            (0x44, 16_384, 1 << 20, 16_351),
+            (0x45, 1 << 20, 16_384, 16_351),
+            (0x46, 1 << 20, 1 << 20, 65_536),
+        ];
+        for (stream, (last, largest, credit, chunk)) in (1..).zip(cases) {
+            streams.carrying(&BTreeSet::new(), largest);
+            let mut opening = open(stream, last);
+            let HubStream::Open(asked) = &mut opening.record else {
+                unreachable!()
+            };
+            asked.credit = credit;
+            streams.hear(vec![opening], advertised, &mut link);
+            served(&mut streams, &mut link, |_, link| has(link, 1));
+            assert_eq!(the_fake(last).state().chunk, chunk, "{largest} {credit}");
+            let [RelayStream::Opened(opened)] = &link.on(stream)[..] else {
+                panic!("stream {stream} did not open");
+            };
+            assert_eq!(opened.largest_input.get(), chunk, "{largest} {credit}");
+        }
         streams.close();
         served(&mut streams, &mut link, |streams, _| streams.idle());
     }
@@ -2992,8 +3047,8 @@ pub(crate) mod tests {
         assert_eq!(
             said,
             [
-                "kept at 0 ms, waiting since 0 ms, on a clock standing still",
-                "kept at 2999 ms, waiting since 0 ms, on a clock standing still",
+                "kept at 0 ms, waiting for room since 0 ms, on a clock standing still",
+                "kept at 2999 ms, waiting for room since 0 ms, on a clock standing still",
                 "fell behind",
             ],
             "{log}"
@@ -3003,6 +3058,73 @@ pub(crate) mod tests {
         served_at(&mut streams, &mut link, at(4000), |streams, _| {
             streams.idle()
         });
+    }
+
+    /// LIM-11 in a test build (#2180): while a flood moves, each wait for
+    /// room ends once the link has taken every event drained, and the next
+    /// begins afresh at the clock's reading then. What such a stream is
+    /// logged as waiting for turns to credit once the credit is spent; that
+    /// wait goes on, and the stream falls behind at its end.
+    #[test]
+    fn lim_11_a_moving_streams_waits_begin_afresh_until_its_credit_is_spent() {
+        use climon2_platform::hook_clock::step;
+        const EVENT: usize = 1 + 8 + 16 + 4 + 3;
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.delivery_stall_ms = 4000;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x66)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.sent.clear();
+        link.credit.insert(1, 2 * EVENT);
+        let busy = the_fake(0x66);
+        let start = climon2_platform::clock::epoch();
+        let mut pass = |link: &mut Link, millis, room| {
+            link.room = room;
+            step(Some(Duration::from_millis(millis)));
+            serve(&mut streams, link, start + Duration::from_millis(millis));
+        };
+        let log = crate::tests::logged(|| {
+            for (from, bytes) in [(0, b"one"), (2999, b"two")] {
+                busy.deliver(vec![display(bytes)]);
+                pass(&mut link, from, Some(0));
+                pass(&mut link, from + 2999, Some(0));
+                pass(&mut link, from + 2999, None);
+                assert_eq!(link.on(1), [shown(bytes)]);
+            }
+            busy.deliver(vec![display(b"six")]);
+            pass(&mut link, 5998, Some(0));
+            pass(&mut link, 5998, None);
+            pass(&mut link, 8997, None);
+            assert!(!shut_down(busy), "left early");
+            pass(&mut link, 8998, None);
+        });
+        step(None);
+        assert!(shut_down(busy), "the wait for credit went on");
+        let said: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.split_once("session stream "))
+            .filter_map(|(_, said)| said.split(" session=").next())
+            .map(|said| said.trim_end_matches(", on a clock standing still"))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "kept at 0 ms, waiting for room since 0 ms",
+                "kept at 2999 ms, waiting for room since 0 ms",
+                "kept at 2999 ms, waiting for room since 2999 ms",
+                "kept at 5998 ms, waiting for room since 2999 ms",
+                "kept at 5998 ms, waiting for room since 5998 ms",
+                "kept at 5998 ms, waiting for credit since 5998 ms",
+                "kept at 8997 ms, waiting for credit since 5998 ms",
+                "fell behind",
+            ],
+            "{log}"
+        );
+        streams.close();
+        link.room = None;
+        let later = start + Duration::from_millis(9000);
+        served_at(&mut streams, &mut link, later, |streams, _| streams.idle());
     }
 
     /// LIM-11 (L4, LM11): events that wait for room on the link start the

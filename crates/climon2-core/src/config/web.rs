@@ -7,8 +7,8 @@
 //!
 //! [`WebConfig`] is the web monitor's read of the file. It checks every
 //! table, so a mistake anywhere stops `c2 web` at start (user story 13 of
-//! #1300; WCMD-08), and keeps `client`, `runtime`, `monitor` and `tui` as
-//! the monitor reads them, and `web`.
+//! #1300; WCMD-08), and keeps `client`, `runtime` and `monitor` as the
+//! monitor reads them, the two settings of `tui` that both use, and `web`.
 mod names;
 
 pub use names::{HostName, Origin, PluginName, Transport, port};
@@ -22,8 +22,9 @@ use serde_json::{Value as Json, json};
 use std::fmt;
 use toml::Value;
 
-/// The web monitor's read of `config.toml`: everything the monitor reads,
-/// and the `web` section. It is read once, at start.
+/// The web monitor's read of `config.toml`: what the monitor reads, but of
+/// `tui` only what the two share, and the `web` section. It is read once, at
+/// start.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebConfig {
     monitor: MonitorConfig,
@@ -35,14 +36,18 @@ impl WebConfig {
     /// tables first, then `relay`.
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         ExecConfig::parse(text).and_then(|_| RelayConfig::parse(text))?;
-        let monitor = MonitorConfig::parse(text)?;
+        let read = MonitorConfig::parse(text)?;
+        let monitor = MonitorConfig {
+            tui: read.tui.shared(),
+            ..read
+        };
         let file = super::parse::<WebFile>(text)?;
         WebSettings::parse(file.web.as_ref()).map(|web| Self { monitor, web })
     }
 
     /// What the monitor library is given: `client`, `runtime`, `monitor`
-    /// and `tui`, of which the web monitor uses the keys, the key mode and
-    /// the key hints.
+    /// and `tui`. Of `tui` it holds the starting key mode and the key hints;
+    /// every other setting there is at its default.
     pub fn monitor(&self) -> &MonitorConfig {
         &self.monitor
     }
@@ -58,12 +63,20 @@ impl WebConfig {
     }
 
     /// This read with its monitor configuration passed through `admit`,
-    /// the monitor library's check that its limits hold a session.
+    /// the monitor library's check that its limits hold a session, which
+    /// here has a web view beside it.
     pub fn admitted(
         self,
         admit: impl FnOnce(MonitorConfig) -> Result<MonitorConfig, ConfigError>,
     ) -> Result<Self, ConfigError> {
-        let monitor = admit(self.monitor)?;
+        let checked = MonitorConfig {
+            web_view: Some(self.web.limits.web_view_bytes()),
+            ..self.monitor
+        };
+        let monitor = MonitorConfig {
+            web_view: None,
+            ..admit(checked)?
+        };
         Ok(Self { monitor, ..self })
     }
 }
@@ -130,8 +143,8 @@ impl Default for WebSettings {
 pub struct NotificationSettings {
     /// Whether a paired browser may turn notifications on.
     pub enabled: bool,
-    /// Seconds a notification waits while a web view of its browser is
-    /// focused.
+    /// Seconds a notification waits while a web view is focused in any
+    /// browser.
     pub hold_seconds: u16,
     /// Push service hosts allowed besides the known ones.
     pub extra_push_hosts: Vec<HostName>,
@@ -247,7 +260,39 @@ impl NotificationSettings {
     }
 }
 
+/// The most bytes that wait for a web view behind its restoration
+/// (resolution #1134, item 18).
+const LIVE_BYTES: u64 = 1_048_576;
+/// The most bytes of one message of a web view, either way, and of what its
+/// socket holds beside it.
+const MESSAGE_BYTES: u64 = 65_536;
+const SOCKET_BYTES: u64 = 4096;
+/// The most bytes of one paste, which comes in parts and is kept until it is
+/// whole.
+const PASTE_BYTES: u64 = 1_048_576;
+/// The most messages of a web view that wait for the monitor.
+const ASKS: u64 = 16;
+/// The state messages of which a web view's last is kept: `monitor`,
+/// `relays`, `selection`, `bindings`, `availability`, `preferences`,
+/// `browsers` and `toast`.
+pub const WEB_VIEW_STATES: u64 = 8;
+/// What a web view reserves beside its largest `show`: none of it is a
+/// setting. The web monitor holds its own limits to this.
+pub const WEB_VIEW_BESIDE_SHOW: u64 = LIVE_BYTES
+    + 2 * (MESSAGE_BYTES + SOCKET_BYTES)
+    + PASTE_BYTES
+    + (ASKS + WEB_VIEW_STATES) * MESSAGE_BYTES;
+
 impl WebLimits {
+    /// What one web view reserves of `monitor.limits.memory.total_bytes`
+    /// while it is connected (resolution #1134, item 4): the most that the
+    /// web monitor ever holds for it. That is one `show`, the bytes that
+    /// wait behind it, a message each way at its socket, a paste, the
+    /// messages that wait for the monitor and the state it was last told.
+    pub fn web_view_bytes(&self) -> u64 {
+        u64::from(self.show_bytes) + WEB_VIEW_BESIDE_SHOW
+    }
+
     fn read(limits: &Section<'_>) -> Result<Self, String> {
         let default = Self::default().show_bytes;
         let show_bytes = integer(limits, "show_bytes", default, SHOW_BYTES)?;

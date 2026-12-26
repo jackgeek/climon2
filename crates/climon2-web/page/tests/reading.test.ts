@@ -242,3 +242,28 @@ test("a new picture is not taken to its newest output for what was done in the o
   draws(rows(7, 7));
   expect(told()).toEqual([BACK]);
 });
+
+test("WUI-13: rows of another height leave the user on the rows they read, and tell nothing", () => {
+  for (const back of [0, 2, 6]) {
+    const { terminal, reading, told, draws, top } = started();
+    draws(rows(1, 8));
+    reading.by(-back);
+    const [before, place] = [top(), told()];
+    expect(place).toEqual(back ? [BACK] : []);
+    /** Where the terminal is while its rows change, and each row it shows on the way. */
+    const during: number[] = [];
+    const ways: number[] = [];
+    terminal.onScroll((row) => ways.push(row));
+    reading.keeps(() => during.push(terminal.buffer.active.viewportY));
+    // xterm.js takes the new height up only as it scrolls, so it must: from
+    // the newest row, where it counted in the old one, to the oldest.
+    expect(during).toEqual([terminal.buffer.active.baseY]);
+    expect(ways).toContain(0);
+    expect([top(), told()]).toEqual([before, []]);
+    // What the user does next is told as ever.
+    reading.by(-1);
+    expect(told()).toEqual(back === 0 ? [BACK] : []);
+    reading.latest();
+    expect(told()).toEqual([LIVE]);
+  }
+});

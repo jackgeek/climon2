@@ -1,11 +1,14 @@
 # Monitor selector and attention presentation
 
-> The redesigned interface replaces the selector with the
-> [sessions drawer](sessions-drawer.md), an agreed specification not yet
-> implemented, and its key introduction with the
-> [key bindings screen and command palette](keys.md), and its toast
-> placement and bell setting with [toasts](toasts.md). This page stays the
-> specification of what ships until then.
+> **Replaced.** The [sessions drawer](sessions-drawer.md) replaced the
+> selector, the [key bindings screen and command palette](keys.md) its key
+> introduction and help, [toasts](toasts.md) its toast placement and bell
+> setting, the [links dialog](links-dialog.md) page its links dialog, and the
+> [read-only history tab](chrome.md#read-only-history) its history overlay.
+> Where this page and one of those differ, that page holds. This page stays for
+> the rules they take from it by link, such as its search, its row order and
+> its Delete confirmation, and as the record of the earlier interface: read its
+> "today" as the monitor before the change.
 
 **Agreed specification from [Shape the overlaid session selector](https://github.com/jackgeek/climon2/issues/60).**
 The [monitor](../../../../GLOSSARY.md#sessions) grew from the empty walking skeleton of
@@ -15,7 +18,7 @@ that typed prefix+x exits it, with the
 [#105](https://github.com/jackgeek/climon2/issues/105).
 That dialog closes on a bare Escape when Escape is not the prefix
 ([#109](https://github.com/jackgeek/climon2/issues/109)), and opens over the
-selector ([#113](https://github.com/jackgeek/climon2/issues/113)). The basic [selector](../../../../GLOSSARY.md#attachment-and-control) of
+selector ([#113](https://github.com/jackgeek/climon2/issues/113)). The basic selector of
 [#106](https://github.com/jackgeek/climon2/issues/106) is implemented: prefix+s
 overlays the captionless double border with status and title columns and a
 reversed highlight, Up and Down move it without wrapping, and Escape closes
@@ -170,9 +173,10 @@ A [hub monitor](../../../../GLOSSARY.md#monitor-links) lists its
 [local sessions](../../../../GLOSSARY.md#monitor-links) in this one list, in
 the same order. While the monitor remembers at least one
 [relay](../../../../GLOSSARY.md#monitor-links), a third column sits between
-status and title: `local` for this machine's sessions, otherwise the name the
-monitor knows the relay by. It is as wide as the widest name and shown
-literally. A monitor that remembers no relay has no machine column. A remote
+status and title: blank for this machine's sessions, otherwise the name the
+monitor knows the relay by, as a
+[machine chip](chrome.md#the-machine-chip). It is as wide as the widest chip,
+at most 16 cells, and the name is shown literally. A monitor that remembers no relay has no machine column. A remote
 session's client runs over a session stream of its relay's link
 ([#503](https://github.com/jackgeek/climon2/issues/503)), so its row shows the
 status that stream reports, Enter selects and acquires it, and Delete offers
@@ -312,7 +316,8 @@ History inspection cannot accept application input or acknowledge attention.
 Disconnected history overlays exactly `Reconnecting...` while passive recovery
 is scheduled or active; permanent rejection instead shows a disconnected/error
 overlay. On reconnect, remove that overlay and show the non-controller
-[placeholder](../../../../GLOSSARY.md#attachment-and-control) until explicit acquisition.
+[take control screen](../../../../GLOSSARY.md#attachment-and-control) until
+explicit acquisition.
 There is no connected revoked-cache inspection route or prefix+h/prefix+r binding.
 
 An unavailable/disconnected target during switching never redirects acquisition
@@ -418,8 +423,9 @@ text. The monitor holds no copy.
   has its own toast.
 - **What it says.** `<label>: copied <size>`. Sizes are in bytes below
   1,024 (`512 B`) and otherwise in KiB, at every size and never in MiB, to
-  one decimal place (`1.2 KiB`, `1024 KiB`). A remote session's label is
-  followed by ` on ` and its machine's name.
+  one decimal place (`1.2 KiB`, `1024 KiB`). A remote session's toast
+  starts with its machine's [chip](chrome.md#the-machine-chip); the text
+  holds no machine.
 - **Too large for the session.** A write larger than the session's limit
   toasts `<label>: copy too large to offer (over <limit>)` with the
   session's own limit, and the row `the previous copy is still available`

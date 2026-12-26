@@ -30,7 +30,8 @@ unicode-width = "0.2.3"
 # Only to build the terminal models its tests show: shipped code sees the
 # monitor library's read-only views (ADR 0011, rule 4).
 climon2-vt = { path = "../climon2-vt" }
-# An address that refuses every dial (#1180).
+# An address that refuses every dial (#1180), and the readers the suites
+# and the measurement harness find the look with (#1920).
 climon2-test-net = { path = "../climon2-test-net" }
 tempfile = "3.27.0"
 

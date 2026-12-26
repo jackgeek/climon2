@@ -123,27 +123,58 @@ pub(crate) fn link_kept(quiet: Option<Duration>, monitor: Option<&MonitorInstanc
     tracing::info!(monitor, "{line}");
 }
 
+/// What a stream's next event waits for: its hub monitor's credit, or room
+/// on the link, whose socket has not yet taken what it was given before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wanting {
+    Credit,
+    Room,
+}
+
+impl Wanting {
+    /// What the next event wants in a pass that has `room` left.
+    pub(crate) fn with(room: usize) -> Self {
+        [Self::Credit, Self::Room][usize::from(room == 0)]
+    }
+
+    /// What a kept line calls it.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Credit => "credit",
+            Self::Room => "room",
+        }
+    }
+}
+
+/// What a stream's last kept line said: the clock's reading, the reading
+/// its wait began at, and what it waited for.
+pub(crate) type Kept = (u128, u128, Wanting);
+
 /// The line a link's thread says of a stream whose events have `waited`
-/// for credit or room and that the step it served them at kept: when it
-/// stepped at a reading of a clock standing still, the line says that
-/// reading and the one the wait began at, past the clock's origin, so that
-/// a packaged scenario moves the clock to the millisecond before the
-/// stream falls behind and then to it. It is said once for each pair of
-/// readings, as `last` remembers, and not for a clock that runs or a
-/// stream whose events wait for nothing.
+/// and that the step it served them at kept: when it stepped at a reading
+/// of a clock standing still, the line says that reading and the one the
+/// wait began at, past the clock's origin, so that a packaged scenario
+/// moves the clock to the millisecond before the stream falls behind and
+/// then to it. It also says what the next event is `wanting`: a wait for
+/// room ends as the link's bytes go out, and the next begins afresh, while
+/// one for credit lasts until the hub monitor grants some (#2180). It is
+/// said once for each such line, as `last` remembers, and not for a clock
+/// that runs or a stream whose events wait for nothing.
 pub(crate) fn stream_kept(
-    last: &mut Option<[u128; 2]>,
+    last: &mut Option<Kept>,
     waited: Option<Duration>,
+    wanting: Wanting,
 ) -> Option<String> {
     let still = hook_clock::stepped()?;
     let since = still.saturating_sub(waited?);
-    let said = [still.as_millis(), since.as_millis()];
+    let said = (still.as_millis(), since.as_millis(), wanting);
     if last.replace(said) == Some(said) {
         return None;
     }
-    let [at, since] = said;
+    let (at, since, _) = said;
+    let what = wanting.word();
     Some(format!(
-        "test hook: session stream kept at {at} ms, waiting since {since} ms, \
+        "test hook: session stream kept at {at} ms, waiting for {what} since {since} ms, \
          on a clock standing still"
     ))
 }
@@ -155,32 +186,49 @@ mod tests {
     const SECOND: Duration = Duration::from_secs(1);
 
     /// A stream kept at a reading of a clock standing still is said once
-    /// for each reading and start of its wait; nothing is said of a stream
-    /// that waits for nothing or of a clock that runs.
+    /// for each reading, start of its wait and thing waited for; nothing is
+    /// said of a stream that waits for nothing or of a clock that runs.
     #[test]
     fn a_kept_stream_is_said_once_for_each_reading_and_start_of_its_wait() {
         let (clock, _folder) = holding("=1499");
         let mut last = None;
         link(&clock, SECOND);
         let waited = Some(Duration::from_millis(1499));
-        let line = "test hook: session stream kept at 1499 ms, waiting since 0 ms, \
+        let line = "test hook: session stream kept at 1499 ms, waiting for credit since 0 ms, \
                     on a clock standing still";
-        assert_eq!(stream_kept(&mut last, waited).as_deref(), Some(line));
-        assert_eq!(stream_kept(&mut last, waited), None, "said already");
-        assert_eq!(stream_kept(&mut last, None), None);
-        let later = "test hook: session stream kept at 1499 ms, waiting since 1000 ms, \
+        let credit = Wanting::Credit;
+        assert_eq!(
+            stream_kept(&mut last, waited, credit).as_deref(),
+            Some(line)
+        );
+        assert_eq!(stream_kept(&mut last, waited, credit), None, "said already");
+        assert_eq!(stream_kept(&mut last, None, credit), None);
+        let later = "test hook: session stream kept at 1499 ms, waiting for credit since 1000 ms, \
                      on a clock standing still";
         let waited = Some(Duration::from_millis(499));
-        assert_eq!(stream_kept(&mut last, waited).as_deref(), Some(later));
+        assert_eq!(
+            stream_kept(&mut last, waited, credit).as_deref(),
+            Some(later)
+        );
         let too_long = Some(SECOND * 2);
-        let from_origin = "test hook: session stream kept at 1499 ms, waiting since 0 ms, \
+        let from_origin = "test hook: session stream kept at 1499 ms, waiting for credit since 0 ms, \
                            on a clock standing still";
         assert_eq!(
-            stream_kept(&mut last, too_long).as_deref(),
+            stream_kept(&mut last, too_long, credit).as_deref(),
             Some(from_origin)
         );
+        let room = from_origin.replace("credit", "room");
+        assert_eq!(
+            stream_kept(&mut last, too_long, Wanting::Room),
+            Some(room),
+            "the same readings, for something else"
+        );
         hook_clock::step(None);
-        assert_eq!(stream_kept(&mut None, waited), None, "a clock that runs");
+        assert_eq!(
+            stream_kept(&mut None, waited, credit),
+            None,
+            "a clock that runs"
+        );
     }
 
     /// A clock whose file holds `text`, and the file's folder.

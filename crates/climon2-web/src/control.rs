@@ -58,11 +58,21 @@ enum Stage {
     /// It asked for the file of paired browsers to be read again, and is
     /// answered once that is done: nothing more is in order.
     Rereading,
-    /// It asked who is connected, and is answered at the end of the turn:
-    /// nothing more is in order.
-    Listing,
+    /// It asked this of the web monitor, and is answered at the end of the
+    /// turn: nothing more is in order.
+    Asking(Asked),
     /// Its command is done: nothing more is in order.
     Done,
+}
+
+/// What a command asks that the web monitor's loop answers, once its turn
+/// has attended to the web views.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Asked {
+    /// `list`: who is connected.
+    List,
+    /// `status`: where the web monitor runs, and how full it is.
+    Status,
 }
 
 /// One connection of a command.
@@ -169,17 +179,18 @@ impl Connection {
     fn open(&mut self, kind: &str, message: &Value, site: &mut Site, now: Now) -> bool {
         match kind {
             "pair" => self.pair(message, site, now),
-            "list" => self.list(message),
+            "list" => self.asks(message, Asked::List),
+            "status" => self.asks(message, Asked::Status),
             kind => self.reread(kind, message),
         }
     }
 
-    /// `list`: the command asks who is connected, and is answered by
-    /// [`Control::list`] once the turn has attended to its web views.
-    fn list(&mut self, message: &Value) -> bool {
+    /// `message` asks `what`, with nothing beside it, and is answered by
+    /// [`Control::answer`] once the turn has attended to the web views.
+    fn asks(&mut self, message: &Value, what: Asked) -> bool {
         let asked = json::exactly(message, ["type"]).is_some();
         if asked {
-            self.stage = Stage::Listing;
+            self.stage = Stage::Asking(what);
         }
         asked
     }
@@ -458,20 +469,19 @@ impl Control {
         });
     }
 
-    /// Whether a command asked who is connected, and is still to be
-    /// answered.
-    pub(crate) fn lists(&self) -> bool {
+    /// Whether a command asked `what`, and is still to be answered.
+    pub(crate) fn asks(&self, what: Asked) -> bool {
         let mut stages = self.connections.iter().map(|held| held.stage);
-        stages.any(|stage| stage == Stage::Listing)
+        stages.any(|stage| stage == Stage::Asking(what))
     }
 
-    /// Answers each command that asked who is connected with `list`, the
-    /// `list` message, which ends its command.
-    pub(crate) fn list(&mut self, list: &str) {
-        let asking = |connection: &&mut Connection| connection.stage == Stage::Listing;
+    /// Answers each command that asked `what` with the message `answer`,
+    /// which ends its command.
+    pub(crate) fn answer(&mut self, what: Asked, answer: &str) {
+        let asking = |connection: &&mut Connection| connection.stage == Stage::Asking(what);
         for connection in self.connections.iter_mut().filter(asking) {
             connection.stage = Stage::Done;
-            connection.unsent.extend_from_slice(list.as_bytes());
+            connection.unsent.extend_from_slice(answer.as_bytes());
             connection.unsent.push(b'\n');
         }
     }
@@ -964,19 +974,19 @@ mod tests {
         const LIST: &str = "{\"type\":\"list\"}";
         let listed = "{\"browsers\":[],\"passkeys\":[],\"type\":\"list\"}";
         let mut desk = desk();
-        assert!(!desk.control.lists());
+        assert!(!desk.control.asks(Asked::List));
         let mut idle = desk.sent(&[HELLO]);
-        assert!(!desk.control.lists(), "nobody asked");
-        desk.control.list(listed);
+        assert!(!desk.control.asks(Asked::List), "nobody asked");
+        desk.control.answer(Asked::List, listed);
         let mut first = desk.sent(&[HELLO, LIST]);
         let mut second = desk.sent(&[HELLO, LIST]);
-        assert!(desk.control.lists());
+        assert!(desk.control.asks(Asked::List));
         for command in [&mut first, &mut second, &mut idle] {
             assert_eq!(command.heard(), Some(hello()));
             assert!(command.waits(), "not before the list is made");
         }
-        desk.control.list(listed);
-        assert!(!desk.control.lists(), "each is answered once");
+        desk.control.answer(Asked::List, listed);
+        assert!(!desk.control.asks(Asked::List), "each is answered once");
         desk.turn();
         for command in [&mut first, &mut second] {
             let heard = command.heard().unwrap();
@@ -985,9 +995,51 @@ mod tests {
         }
         assert!(idle.waits());
         assert_eq!(desk.control.len(), 1);
-        desk.control.list("{\"type\":\"never\"}");
+        desk.control.answer(Asked::List, "{\"type\":\"never\"}");
         desk.turn();
         assert!(idle.waits(), "it did not ask");
+    }
+
+    /// C11: `status` is in order as `list` is, and each of the two is
+    /// answered with its own answer and not with the other's.
+    #[test]
+    fn status_is_answered_with_the_status_and_not_the_list() {
+        let mut desk = desk();
+        let mut status = desk.sent(&[HELLO, "{\"type\":\"status\"}"]);
+        assert!(desk.control.asks(Asked::Status));
+        assert!(!desk.control.asks(Asked::List));
+        let mut list = desk.sent(&[HELLO, "{\"type\":\"list\"}"]);
+        for command in [&mut status, &mut list] {
+            assert_eq!(command.heard(), Some(hello()));
+        }
+        desk.control.answer(Asked::Status, "{\"type\":\"status\"}");
+        assert!(!desk.control.asks(Asked::Status), "it is answered once");
+        assert!(desk.control.asks(Asked::List));
+        desk.turn();
+        assert_eq!(status.heard(), Some(json!({ "type": "status" })));
+        assert_eq!(status.heard(), None, "its command is done");
+        assert!(list.waits());
+    }
+
+    /// A `status` with a member it should not have, from a command of
+    /// another build, or after another command closes its connection,
+    /// which is given no status.
+    #[test]
+    fn a_status_that_is_not_in_order_closes_its_connection() {
+        const STATUS: &str = "{\"type\":\"status\"}";
+        let foreign = "{\"type\":\"hello\",\"build\":\"fedcba9876543210\"}";
+        for lines in [
+            &[STATUS][..],
+            &[foreign, STATUS],
+            &[HELLO, "{\"type\":\"status\",\"all\":true}"],
+            &[HELLO, STATUS, STATUS],
+            &[HELLO, "{\"type\":\"list\"}", STATUS],
+        ] {
+            let mut desk = desk();
+            desk.sent(lines);
+            assert!(!desk.control.asks(Asked::Status), "{lines:?}");
+            assert_eq!(desk.control.len(), 0, "{lines:?}");
+        }
     }
 
     /// A `list` before the opening, from a command of another build, one
@@ -1008,8 +1060,8 @@ mod tests {
         ] {
             let mut desk = desk();
             let mut command = desk.sent(lines);
-            assert!(!desk.control.lists(), "{lines:?}");
-            desk.control.list("{\"type\":\"list\"}");
+            assert!(!desk.control.asks(Asked::List), "{lines:?}");
+            desk.control.answer(Asked::List, "{\"type\":\"list\"}");
             desk.turn();
             let said: Vec<Value> = std::iter::from_fn(|| command.heard()).collect();
             let listed = said.iter().any(|said| said["type"] == "list");
