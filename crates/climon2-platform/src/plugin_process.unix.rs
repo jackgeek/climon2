@@ -39,16 +39,20 @@ pub(in crate::plugin_process) fn start(program: &Path, home: &Path) -> io::Resul
         let message = "a plugin is started by its full path";
         return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
     }
-    let mut guard = Guard::new()?;
+    let guard = Guard::new()?;
     let mut command = command(program, home, guard.group());
     before_fork();
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    match command.spawn() {
+        Ok(child) => owned(child, guard),
         Err(error) => {
             guard.dismiss();
-            return Err(error);
+            Err(error)
         }
-    };
+    }
+}
+
+/// The started `child` as its host holds it, with `guard` over it.
+fn owned(mut child: Child, guard: Guard) -> io::Result<Process> {
     let process = Process {
         group: guard.group().unwrap_or(child.id().cast_signed()),
         guard,

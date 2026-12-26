@@ -125,6 +125,7 @@ no amendment.
 | `patience` | Waiting out another program that has a file open |
 | `peer` | Authenticating a connection before any hello byte is read |
 | `plugin_file` | Whether a transport plugin's two files and their folder are ones no other user could have replaced |
+| `plugin_process` | Starting a transport plugin's program with three pipes that never block and nothing else of its host, and ending its whole process group (#2396). Windows has no start yet (#2441) |
 | `presentation` | How `list` shows a time and how wide its table may be, and what the host's keyboard calls its keys |
 | `private` | Private files and folders, never opened through a link |
 | `process` | PID liveness and identity, process start time, and exact exit statuses |

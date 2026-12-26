@@ -21,7 +21,7 @@ pub(super) struct Guard {
     pid: libc::pid_t,
     /// The host's end of the pipe the guard waits on: it closes when the
     /// host is gone, and no other process keeps it.
-    _life: PipeWriter,
+    life: Option<PipeWriter>,
 }
 
 impl Guard {
@@ -35,16 +35,12 @@ impl Guard {
         if pid == 0 {
             watch(gone.as_raw_fd());
         }
-        let mut guard = Self { pid, _life: life };
         // setpgid takes no pointers. The group exists from here, whether
-        // or not the guard has run yet.
-        if let Err(error) = checked(unsafe { libc::setpgid(pid, pid) }) {
-            // Not a group yet: the guard alone is ended.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-            guard.reap();
-            return Err(error);
-        }
-        Ok(guard)
+        // or not the guard has run yet. Were it refused, the plugin could
+        // not join the group, and its start would fail.
+        unsafe { libc::setpgid(pid, pid) };
+        let life = Some(life);
+        Ok(Self { pid, life })
     }
 
     /// The group the plugin joins.
@@ -52,15 +48,14 @@ impl Guard {
         Some(self.pid)
     }
 
-    /// Ends a guard whose plugin was never started.
-    pub(super) fn dismiss(&mut self) {
-        // killpg takes no pointers. The guard has not been waited for, so
-        // the number is still its group's.
-        unsafe { libc::killpg(self.pid, libc::SIGKILL) };
+    /// Ends a guard whose plugin was never started: with its pipe closed
+    /// it ends by itself.
+    pub(super) fn dismiss(mut self) {
+        drop(self.life.take());
         self.reap();
     }
 
-    /// Waits for the guard, which has been killed, to be gone.
+    /// Waits for the guard, which has been told to end, to be gone.
     pub(super) fn reap(&mut self) {
         let mut status = 0;
         // waitpid writes one int to the pointer.

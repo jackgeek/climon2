@@ -192,6 +192,15 @@ called and stopped. `climon2-provider-record` runs the real program once and
 writes such a script. A contributor runs it on purpose; no gate does
 ([Recording a provider script](../development.md#recording-a-provider-script)).
 
+**Current (#2396):** `climon2-plugin-stand-in` builds one executable of test
+tooling, never a release payload: the
+[plugin stand-in](../../../GLOSSARY.md#testing). A test copies it into a
+folder under a plugin's file name, `climon2-transport-<name>`, where the code
+under test starts it as it would start any transport plugin. The stand-in
+keeps the plugin contract exactly or with the one defect its test chose, and
+tells the test over a loopback connection how it was started and what it
+heard. It ends when its test does, whatever defect it carries.
+
 **Current (#121):** `climon2-measure` is test tooling, never a release
 payload. `cargo xtask measure` runs it on an exact candidate archive: it
 installs the archive with that archive's own installer, starts the measured
@@ -297,6 +306,13 @@ climon2. The program that uses one, a monitor, the web monitor or a relay, start
 its own process and talks to it over standard input and output
 ([ADR 0028](../../adr/0028-transport-plugins-are-separate-programs.md)). None is built yet,
 so no diagram here shows them.
+
+**Current (#2396):** the start itself exists on Linux and macOS, in
+`climon2-plugin-host`, though no monitor or relay uses it yet. On Linux each
+running plugin has one more process beside it: a guard, which the host forks
+without running any program. It holds no file of the host's and does nothing
+until the host is gone, when it ends the plugin's process group
+([starting a plugin](../../../crates/climon2-platform/README.md#starting-a-plugin)).
 
 The monitor retains a `climon2-vt` model per session for disconnected terminal/
 scrollback inspection and reconnects passively without automatic takeover.

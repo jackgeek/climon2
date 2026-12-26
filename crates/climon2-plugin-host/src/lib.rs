@@ -144,16 +144,24 @@ impl fmt::Display for NotLoaded {
 }
 
 impl NotLoaded {
-    /// The sentence for a plugin whose own files kept it from a start.
+    /// The sentence for a plugin that was never started.
     fn kept_from_start(&self) -> String {
         let sentence = match self {
             Self::BadOptions(name) => return Code::BadOptions.sentence(name),
             Self::Files(refusal) => file_check::sentence(*refusal),
             Self::Lacks(role) => role.lacking(),
-            Self::NoStart => "it cannot be started on Windows yet",
-            _ => "its metadata file cannot be read",
+            other => other.unusable(),
         };
         sentence.to_owned()
+    }
+
+    /// The sentence for a plugin that nothing of its own files or options
+    /// can be done with: its metadata file, or this platform.
+    fn unusable(&self) -> &'static str {
+        match self {
+            Self::NoStart => "it cannot be started on Windows yet",
+            _ => "its metadata file cannot be read",
+        }
     }
 }
 

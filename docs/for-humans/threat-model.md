@@ -67,6 +67,25 @@ Three other boundaries have their own records and are not repeated here:
   another program of the same user, or against root. Windows has no such
   check yet, so no plugin is started there
   ([plugin file check](../../crates/climon2-platform/README.md#the-plugin-file-check)).
+- **A started transport plugin** is given as little of the program that
+  starts it as a program of the same user can be given. On Linux and macOS
+  climon2 runs the plugin's file directly, by its full path, with one fixed
+  argument: no shell reads it, and nothing is looked up on `PATH`. The plugin
+  gets the user's environment as it is, the climon2 home as its working
+  directory, and three pipes; it inherits no other open file of the program
+  that started it, so no socket, log or lock of climon2 reaches it that way.
+  Nothing a plugin does with its pipes makes climon2 wait: reading and
+  writing never block, what a plugin has not yet read is kept only up to a
+  megabyte, and a plugin past that is killed as one that crashed. A plugin
+  runs in a process group of its own, and stopping or killing it ends that
+  whole group, so what it started ends with it. On Linux the group also ends
+  when the program that started it is gone, however that program went. This
+  is not a sandbox: a plugin runs with the user's full authority, it can
+  read whatever the user can, and a process it deliberately moves out of its
+  group is not ended with it. On macOS a plugin that ignores its standard
+  input closing can outlive a program that was killed, and on Linux before
+  5.9 the same holds
+  ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
 
 ## Terms
 

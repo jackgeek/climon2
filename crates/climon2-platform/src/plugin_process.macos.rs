@@ -18,7 +18,7 @@ impl Guard {
         None
     }
 
-    pub(super) fn dismiss(&mut self) {}
+    pub(super) fn dismiss(self) {}
 
     pub(super) fn reap(&mut self) {}
 }

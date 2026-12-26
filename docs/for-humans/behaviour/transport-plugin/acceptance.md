@@ -456,15 +456,19 @@ run. Struck through are those that exist:
   standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
-  harness), ~~and those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), and
-  a program with one
-  build per defect of the hostile catalogue and of KIT-01, which does not
-  exist yet;
+  harness), ~~and those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393),
+  ~~and a program, with the defects of WIRE-11, WIRE-13, WIRE-15 and HST-04
+  and the blanket checks~~ (#2396, in the test-only
+  [`climon2-plugin-stand-in`](../../../../crates/climon2-plugin-stand-in/README.md)).
+  The program's defects for the rest of the hostile catalogue and for KIT-01
+  do not exist yet;
 - ~~the provider stand-in, its script format, and the command that records a
   script from a real provider program~~ (#2415, in the test-only
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
 - a clock input for each first-party plugin's own timers, and the test-build
-  clock hook for Plugin-layer waits over 15 seconds;
+  clock hook for Plugin-layer waits over 15 seconds. The Plugin-layer tests
+  of `climon2-plugin-host` need no hook: the test supplies the host's time
+  itself (#2396). A monitor or a relay that starts plugins will need one;
 - the protocol transcripts, and the replay of the Python example plugin
   against them;
 - a way for the Windows gate, which runs as a service, to start a process as
