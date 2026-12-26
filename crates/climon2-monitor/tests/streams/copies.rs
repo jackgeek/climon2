@@ -20,7 +20,7 @@ const FETCHING: &str = "Fetching the copy…";
 /// passed.
 pub(super) struct Stepped {
     /// The monitor's home, which must outlive it.
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     root: std::path::PathBuf,
     pub(super) monitor: Monitor,
     clock: Manual,
@@ -128,12 +128,15 @@ impl Stepped {
         })
     }
 
-    /// The shown toast's label and hint, once there is one.
+    /// The shown toast's label and hint, once there is one. It names the
+    /// session's machine apart from its label, by the name the hub
+    /// remembers the relay by, for its consumer to draw as a chip (#1474).
     fn toasted(&mut self) -> (String, Option<String>) {
         let mut events = self.until(|monitor| monitor.toasts().shown().is_some());
         events.extend(self.round());
         assert_eq!(copies(&events), 0);
         let shown = self.monitor.toasts().shown().unwrap();
+        assert_eq!(shown.machine.as_deref(), Some("buildbox"), "{shown:?}");
         (shown.label.clone(), shown.detail.clone())
     }
 
@@ -212,7 +215,7 @@ fn copies(events: &[Event]) -> usize {
 
 /// STR-07 (C11, ADR 0023): a copy made in a remote session is announced
 /// by an ordinary session-stream record and raises a toast that names the
-/// session, its machine and the size, never the text. Nothing is asked of
+/// session and the size, never the text, and its machine apart from them. Nothing is asked of
 /// the relay and nothing is sent to the user's clipboard until the copy
 /// command, which asks for the copy as an ordinary request and hands over
 /// exactly the bytes that arrive, once they are all there. Every run asks
@@ -224,7 +227,7 @@ fn str_07_a_remote_copy_is_announced_and_pulled_by_the_copy_command() {
     hub.until(taking);
     made(&served, 1, 5);
     let (shown, hint) = hub.toasted();
-    assert_eq!(shown, "remote-title on buildbox: copied 5 B");
+    assert_eq!(shown, "remote-title: copied 5 B");
     assert_eq!(hint, None, "the copy key is the consumer's to name");
     assert_eq!(pulls(&served), [], "nothing is pulled ahead of the command");
 
@@ -256,15 +259,29 @@ fn str_07_a_remote_copy_is_announced_and_pulled_by_the_copy_command() {
 fn str_07_a_session_with_no_copy_is_answered_without_asking() {
     let (mut hub, served) = playing_stepped();
     hub.until(taking);
+    let session = hub.monitor.rows()[0].id.clone();
+    assert_eq!(hub.monitor.copy_held(&session), None);
+    assert_eq!(hub.monitor.uncopied(), None, "no run ended yet");
     assert_eq!(hub.copy(), []);
     assert_eq!(hub.notice(), Some(NO_COPY));
+    // A consumer that says the ending its own way is told why, once.
+    let no_copy = Some((climon2_monitor::Uncopied::NoCopy, NO_COPY.to_owned()));
+    assert_eq!(hub.monitor.uncopied(), no_copy);
+    assert_eq!(hub.monitor.uncopied(), None);
     made(&served, 1, 5);
     hub.toasted();
     assert_eq!(pulls(&served), []);
+    assert_eq!(hub.monitor.copy_held(&session), Some((1, 5)));
 
     assert_eq!(hub.copy(), []);
     hub.answer(&served, 1, None);
-    assert_eq!(copies(&hub.said(NO_COPY)), 0);
+    // The relay's answer ends the second run, which is told as the first.
+    let told = wait_for("why the second run handed nothing over", || {
+        assert_eq!(copies(&hub.round()), 0);
+        hub.monitor.uncopied()
+    });
+    assert_eq!(Some(told), no_copy);
+    assert_eq!(hub.notice(), Some(NO_COPY));
     assert_eq!(hub.leave(), Verdict::Clean);
 }
 
@@ -282,7 +299,7 @@ fn str_07_a_copy_larger_than_the_hub_monitors_limit_is_refused_without_asking() 
     hub.until(taking);
     made(&served, 1, 1025);
     let (shown, _) = hub.toasted();
-    let toast = "remote-title on buildbox: copy too large for this monitor (1.1 KiB, limit 1 KiB)";
+    let toast = "remote-title: copy too large for this monitor (1.1 KiB, limit 1 KiB)";
     assert_eq!(shown, toast);
     assert_eq!(hub.copy(), []);
     let notice = "Copy too large for this monitor (1.1 KiB, limit 1 KiB)";
@@ -389,7 +406,7 @@ fn str_07_a_copy_made_while_the_link_was_down_is_announced_on_reconnecting() {
     assert!(unannounced, "the monitor knew copy 1");
     copying(&again, 2, native::COPY_HELD, (2, 7), b"");
     let (shown, _) = hub.toasted();
-    assert_eq!(shown, "linked again on buildbox: copied 7 B");
+    assert_eq!(shown, "linked again: copied 7 B");
     assert_eq!(hub.leave(), Verdict::Clean);
 }
 

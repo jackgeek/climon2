@@ -7,7 +7,7 @@ import { appendFile, readdir } from "node:fs/promises";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { elsewhere } from "../blanket";
+import { elsewhere, stored as read } from "../blanket";
 import { expect, planted, test } from "../harness";
 
 test("a scenario that leaves nothing behind ends well @all", async ({ page, web, used }) => {
@@ -71,11 +71,30 @@ for (const [name, store] of STORES) {
 }
 
 const stored = planted("a pairing code the run used is in the browser's storage");
-stored("a secret stored by a page that then left fails the scenario", async ({ page, web, used }) => {
+stored("a secret stored by a page that then left fails the scenario @all", async ({ page, web, used }) => {
   used.pairingCode("W3RT 9PLK");
   await page.goto(web.address);
   await page.evaluate(() => localStorage.setItem("code", "w3rt-9plk"));
   await page.goto("about:blank");
+});
+
+stored("a secret stored by a page that was then closed fails the scenario @all", async ({ page, web, used }) => {
+  used.pairingCode("W3RT 9PLK");
+  await page.goto(web.address);
+  await page.evaluate(() => localStorage.setItem("code", "w3rt-9plk"));
+  await page.close();
+});
+
+test("the storage is read with no page of the harness's own where the scenario's can read it @all", async ({ page, context, web }) => {
+  await page.goto(web.address);
+  await page.evaluate(() => localStorage.setItem("shown", "nothing of a session"));
+  const opened: string[] = [];
+  context.on("page", () => opened.push("a page"));
+  expect(await read(context, web)).toContain("nothing of a session");
+  expect(opened).toEqual([]);
+  await page.goto("about:blank");
+  expect(await read(context, web)).toContain("nothing of a session");
+  expect(opened).toEqual(["a page"]);
 });
 
 /** Another address on this machine, which answers every request. */

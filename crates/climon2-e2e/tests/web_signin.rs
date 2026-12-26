@@ -14,7 +14,7 @@ mod support;
 
 use climon2_test_term::{
     browser_pairing::Browser,
-    browser_signin::{Answering, Frame, HELLO, Heard, NOT_PAIRED, Socket},
+    browser_signin::{Answering, Frame, GREETING, HELLO, Heard, NOT_PAIRED, Socket},
     web::WebMonitor,
 };
 use nix::sys::signal::Signal;
@@ -146,16 +146,8 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
     early.say(&browser.answer(&early, &nonce, Answering::Rightly));
     assert!(early.is_open_and_quiet(), "a millisecond before 10 seconds");
     early.say(HELLO);
-    let first = [
-        "setup",
-        "monitor",
-        "sessions",
-        "selection",
-        "preferences",
-        "browsers",
-        "pairing",
-    ];
-    assert_eq!(first.map(|_| early.message()["type"].clone()), first);
+    let told = GREETING.map(|_| early.message()["type"].clone());
+    assert_eq!(told, GREETING);
 
     // Accepted at 9,999 ms: ended at 19,999 ms, and not at 19,998.
     let mut late = browser.socket();

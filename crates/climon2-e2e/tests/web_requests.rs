@@ -144,9 +144,14 @@ fn assets_named(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The one path of the notification worker's script (web view protocol,
+/// HTTP paths). Nothing of the page names it: the page's script registers
+/// it when notifications are turned on.
+const WORKER: &str = "/notify/worker.js";
+
 /// The path of every file of the page, found as a browser finds them:
 /// the document, the manifest, and each file those and the stylesheet
-/// name.
+/// name; and the notification worker's script.
 fn page_paths(served: &Served) -> BTreeSet<String> {
     let visitor = served.visitors()[0];
     let get = |path: &str| {
@@ -165,8 +170,8 @@ fn page_paths(served: &Served) -> BTreeSet<String> {
     for sheet in sheets {
         paths.extend(assets_named(&get(&sheet)));
     }
-    paths.extend(["/".to_owned(), manifest.to_owned()]);
-    assert_eq!(paths.len(), 9, "{paths:?}");
+    paths.extend(["/".to_owned(), manifest.to_owned(), WORKER.to_owned()]);
+    assert_eq!(paths.len(), 10, "{paths:?}");
     paths
 }
 
@@ -431,7 +436,13 @@ fn wreq_08_cases(served: &Served) -> Vec<Case> {
         "/assets/",
         "/assets/main.js",
         "/assets/main.js.map",
-        "/notify/worker.js",
+        "/notify",
+        "/notify/",
+        "/notify/index.html",
+        "/notify/worker.js.map",
+        "/notify/worker.ts",
+        "/notify/other.js",
+        "/worker.js",
         "/socket/",
         "/pair/code",
         "/status",
@@ -467,9 +478,10 @@ fn wreq_08_cases(served: &Served) -> Vec<Case> {
 
 /// WREQ-08 (R12, A18-19, A22): only the closed list answers, and
 /// everything else gets one fixed 404, a cross-origin preflight request
-/// included. So far the list that answers is the page's files, for `GET`
-/// and `HEAD`: the socket and the pairing requests are on it and not
-/// built yet, and the notification worker's script does not exist yet.
+/// included. So far the list that answers is the page's files and the
+/// notification worker's script, for `GET` and `HEAD`: the socket and the
+/// pairing requests are on it and not built yet. The worker's folder
+/// holds no page and nothing else.
 /// No refusal says anything of a session, a paired browser or the
 /// machine: each is its one fixed line under headers from a closed list.
 #[test]
@@ -481,9 +493,9 @@ fn wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404() {
         .filter(|(_, answer)| answer.status == OK)
         .collect();
     let listeners = served.visitors().len();
-    // Each of the page's nine files, by `GET` and by `HEAD`, with an
-    // `Origin` and without one.
-    assert_eq!(found.len(), 9 * 2 * 2 * listeners);
+    // Each of the page's nine files and the notification worker's
+    // script, by `GET` and by `HEAD`, with an `Origin` and without one.
+    assert_eq!(found.len(), 10 * 2 * 2 * listeners);
     // What is not HTTP gets no answer at all.
     for visitor in served.visitors() {
         assert_eq!(visitor.send(b"\x16\x03\x01\x00\x05hello"), b"");
@@ -588,7 +600,9 @@ fn wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving
 /// `Server` or `Strict-Transport-Security`. The stand-in makes those
 /// checks on every answer it reads; this holds that every kind of answer
 /// was among them, sent whole and a few bytes at a time. The notification
-/// worker's script does not exist yet, so its answer is not among them.
+/// worker's script is among them: it is never stored, and its answer
+/// grants it no wider scope than its own folder (A23), whether or not the
+/// request is marked as one for a worker's script.
 #[test]
 fn wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent() {
     let served = Served::start();
@@ -636,6 +650,21 @@ fn wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_se
     .map(|(status, whole, kinds)| ((status.to_owned(), whole), kinds.clone()))
     .collect();
     assert_eq!(kinds, expected);
+    let unmarked = Request::new("GET", WORKER).host(&served.local());
+    let marked = unmarked.clone().header("Service-Worker: script");
+    let worker = served.visitors()[0].ask(&unmarked);
+    assert_eq!(worker.status, OK);
+    assert_eq!(worker.header("Cache-Control"), Some("no-store"));
+    assert_eq!(worker.header("Service-Worker-Allowed"), None);
+    assert!(
+        worker
+            .text()
+            .starts_with("/*! climon2's notification worker"),
+        "{}",
+        worker.text()
+    );
+    assert_eq!(served.visitors()[0].ask(&marked), worker);
+    assert!(answers.iter().any(|(_, answer)| *answer == worker));
     // The same answers to a slow visitor, whose request arrives a few
     // bytes at a time.
     let visitor = served.visitors()[0];

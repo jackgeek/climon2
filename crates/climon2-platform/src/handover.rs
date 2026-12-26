@@ -5,6 +5,12 @@
 //! that dials during the restart waits in the listener's queue for the new
 //! relay, and no second relay can start in the home in between.
 //!
+//! The web monitor hands over the same way (spec #1300; resolution #238,
+//! item 9): its listeners on the two loopback addresses, as plain sockets
+//! ([`Handover::of_sockets`]), and its own home lock. Each program takes
+//! only a hand-over whose lock is the one it names, so neither takes the
+//! other's. Where this page says relay, the same holds for the web monitor.
+//!
 //! - [`Handover::restart`] gives both up to the program a command runs,
 //!   names them in that program's environment as [`VARIABLE`], and hands
 //!   this process's place to it.
@@ -32,6 +38,7 @@ use crate::{home_lock::Held, link_socket::LinkListener};
 use std::{
     ffi::{OsStr, OsString},
     io,
+    net::TcpListener,
     path::Path,
     process::Command,
 };
@@ -59,6 +66,22 @@ impl Handover {
 
     pub fn into_parts(self) -> (Vec<LinkListener>, Held) {
         (self.listeners, self.lock)
+    }
+
+    /// The hand-over of a program whose listeners are plain sockets, as
+    /// the web monitor's on its two loopback addresses are (spec #1300,
+    /// resolution #238, item 9): `listeners`, bound and listening, and
+    /// `lock`.
+    pub fn of_sockets(listeners: Vec<TcpListener>, lock: Held) -> Self {
+        let listeners = listeners.into_iter().map(LinkListener::of_socket);
+        Self::new(listeners.collect(), lock)
+    }
+
+    /// The listeners as plain sockets, and the lock. The accept of one
+    /// that was taken ([`Self::take`]) never waits.
+    pub fn into_sockets(self) -> (Vec<TcpListener>, Held) {
+        let listeners = self.listeners.into_iter().map(LinkListener::into_socket);
+        (listeners.collect(), self.lock)
     }
 
     /// Hands this process's place to `command`'s program, as

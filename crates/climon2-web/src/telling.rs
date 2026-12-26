@@ -14,6 +14,9 @@
 //! ([`crate::listing`]), is every web view's alike, and is told again
 //! whenever it is another than the last.
 //!
+//! The `toast` message is a web view's own. A web view that is told none
+//! shows none, so the first it is told is of a toast.
+//!
 //! The `pairing` message is the one state that is not every web view's:
 //! a web view is told of the pairing that its own paired browser started
 //! and of no other ([`crate::standing`]).
@@ -48,12 +51,20 @@ pub(crate) struct Told {
     rows: BTreeMap<String, Arc<Row>>,
     /// The state whose list the web view has whole.
     listed: Option<Arc<Shown>>,
+    /// The last `relays` message: empty before the first.
+    relays: String,
     /// The last `selection` message.
     selection: String,
+    /// The last `bindings` message.
+    bindings: String,
+    /// The last `availability` message.
+    availability: String,
     /// The last `preferences` message.
     preferences: String,
     /// The last `browsers` message.
     browsers: String,
+    /// The last `toast` message: empty before the first.
+    toast: String,
     /// What the last `pairing` message showed: the mark of a pairing, or
     /// that there was none. None before the first.
     pairing: Option<Option<Mark>>,
@@ -75,15 +86,29 @@ impl Room {
 }
 
 impl Told {
+    /// The last `monitor` message.
+    #[cfg(test)]
+    pub(crate) fn monitor(&self) -> &str {
+        &self.monitor
+    }
+
     /// The next message for the web view, given the newest state `shown`,
-    /// its newest `selection` and the newest `preferences` and `browsers`
-    /// messages, how the pairing
+    /// its newest `selection`, the newest `bindings`, its newest
+    /// `availability`, the newest `preferences` and `browsers`
+    /// messages and its newest `toast`, how the pairing
     /// of its paired browser stands and what makes the web view's `setup`.
     /// None when it has been told everything.
     pub(crate) fn next(
         &mut self,
         shown: &Arc<Shown>,
-        [selection, preferences, browsers]: [&str; 3],
+        [
+            selection,
+            bindings,
+            availability,
+            preferences,
+            browsers,
+            toast,
+        ]: [&str; 6],
         pairing: &Standing,
         setup: impl FnOnce() -> String,
     ) -> Option<String> {
@@ -93,10 +118,15 @@ impl Told {
         }
         newer(&mut self.monitor, &shown.monitor)
             .or_else(|| self.sessions(shown))
+            .or_else(|| newer(&mut self.relays, &shown.relays))
             .or_else(|| newer(&mut self.selection, selection))
+            .or_else(|| newer(&mut self.bindings, bindings))
+            .or_else(|| newer(&mut self.availability, availability))
             .or_else(|| newer(&mut self.preferences, preferences))
             .or_else(|| newer(&mut self.browsers, browsers))
             .or_else(|| self.pairing(pairing))
+            // Not among what follows a `hello`, which has one order.
+            .or_else(|| newer(&mut self.toast, toast))
             .or_else(|| self.notice.take().map(|text| standing::noticed(&text)))
     }
 
@@ -243,7 +273,7 @@ mod tests {
         preferences: &str,
         pairing: &Standing,
     ) -> Vec<Value> {
-        let lists = [NO_SELECTION, preferences, LISTED];
+        let lists = [NO_SELECTION, "", "", preferences, LISTED, ""];
         let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
         let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
         assert!(messages.len() <= TOLD_MOST, "it is told without end");
@@ -291,6 +321,102 @@ mod tests {
         assert_eq!(all(&mut told, &empty), [Value::Null; 0]);
     }
 
+    /// WTOAST-01: a web view that is to show no toast is told of none after
+    /// its `hello`. From its first on it is told each newest one once, and
+    /// that there is none any more.
+    #[test]
+    fn wtoast_01_a_toast_is_told_once_and_so_is_its_end() {
+        let mut told = Told::default();
+        let shown = shown(0, &[]);
+        let mut tells = |toast: &str| {
+            let lists = [NO_SELECTION, "", "", PREFERENCES, LISTED, toast];
+            let mut next = || told.next(&shown, lists, &NO_PAIRING, || SETUP.to_owned());
+            let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+            messages
+        };
+        assert!(!tells("").iter().any(|message| message.contains("toast")));
+        let one = "{\"type\":\"toast\",\"toast\":{\"id\":1}}";
+        for toast in [one, crate::showing::NO_TOAST] {
+            assert_eq!(tells(toast), [toast]);
+            assert!(tells(toast).is_empty(), "it is told once");
+        }
+    }
+
+    /// WMSG-01 (B): a toast that is there already when a web view says
+    /// `hello` comes after everything that is told once and in order.
+    #[test]
+    fn wmsg_01_a_toast_that_is_there_already_comes_after_the_first_state() {
+        let mut told = Told::default();
+        let one = "{\"type\":\"toast\",\"toast\":{\"id\":1}}";
+        let lists = [NO_SELECTION, "", "", PREFERENCES, LISTED, one];
+        let shown = shown(0, &[]);
+        let mut next = || told.next(&shown, lists, &NO_PAIRING, || SETUP.to_owned());
+        let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+        let [.., before, last] = &messages[..] else {
+            panic!("{messages:?}");
+        };
+        assert!(before.contains("\"pairing\""), "{messages:?}");
+        assert_eq!(last, one);
+    }
+
+    /// WKEY-02 and WKEY-06: the keys and what can run are told after the
+    /// selection and before the preferences, by which a page knows that it
+    /// has the whole state. Each is told once, and again when it is another.
+    #[test]
+    fn wkey_02_the_keys_and_what_can_run_are_told_before_the_preferences() {
+        let mut told = Told::default();
+        let shown = shown(0, &[]);
+        let mut tells = |bindings: &str, availability: &str| {
+            let lists = [
+                NO_SELECTION,
+                bindings,
+                availability,
+                PREFERENCES,
+                LISTED,
+                "",
+            ];
+            let mut next = || told.next(&shown, lists, &NO_PAIRING, || SETUP.to_owned());
+            let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+            messages
+        };
+        let first = tells("keys", "none");
+        assert_eq!(first[3..7], [NO_SELECTION, "keys", "none", PREFERENCES]);
+        assert_eq!(tells("keys", "none"), [""; 0]);
+        assert_eq!(tells("keys", "all"), ["all"]);
+        assert_eq!(tells("others", "all"), ["others"]);
+    }
+
+    /// WLINK-01: the relays are told after the sessions and before the
+    /// selection, once, and again whenever they are others. Where nothing
+    /// is said of relays, no message is.
+    #[test]
+    fn wlink_01_the_relays_are_told_whenever_they_are_others() {
+        let mut told = Told::default();
+        let linked = |relays: &str| {
+            let rows = Vec::new();
+            Arc::new(Shown::new(None, None, 0, rows).linked(relays.to_owned()))
+        };
+        let (one, other) = (
+            json!({ "type": "relays", "rows": [], "notice": false }),
+            json!({ "type": "relays", "rows": [], "notice": true }),
+        );
+        let first = all(&mut told, &linked(&one.to_string()));
+        let types: Vec<_> = first
+            .iter()
+            .map(|message| message["type"].clone())
+            .collect();
+        assert_eq!(
+            types[..5],
+            ["setup", "monitor", "sessions", "relays", "selection"]
+        );
+        assert_eq!(first[3], one);
+        assert_eq!(all(&mut told, &linked(&one.to_string())), [Value::Null; 0]);
+        assert_eq!(all(&mut told, &linked(&other.to_string())), [other]);
+        let mut silent = Told::default();
+        let said = all(&mut silent, &shown(0, &[]));
+        assert!(said.iter().all(|message| message["type"] != "relays"));
+    }
+
     /// WREV-05 (P15, D15): the list of paired browsers is told once, and
     /// again whenever it is another than the one the web view was told
     /// last, after what the monitor shows and before a `notice`.
@@ -300,7 +426,7 @@ mod tests {
         let shown = shown(0, &[]);
         let pairing = &NO_PAIRING;
         let with = |told: &mut Told, shown: &Arc<Shown>, browsers: &str| {
-            let lists = [NO_SELECTION, PREFERENCES, browsers];
+            let lists = [NO_SELECTION, "", "", PREFERENCES, browsers, ""];
             let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
             let messages: Vec<String> = (0..=TOLD_MOST).map_while(|_| next()).collect();
             assert!(messages.len() <= TOLD_MOST, "it is told without end");

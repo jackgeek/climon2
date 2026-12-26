@@ -37,6 +37,7 @@ Then every web view, this one too, gets the new
 
 - With `not_saved` the choice applies all the same, in every web view, until
   the web monitor stops. Sending the same value again tries to save it again.
+  The web view that sent it is also shown a [`toast`](toast.md) that says so.
 - A `result` without an error proves that the choice is in the file. A choice
   that was saved already is not written again.
 - `key_row` must name each of its keys and buttons once, and hold the

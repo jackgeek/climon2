@@ -13,7 +13,10 @@
 #   --dry-run  merges, reruns and records nothing; says what it would merge
 #   --once     doesn't wait for running CI; exit status is then the last
 #              pull request's: 0 merged, 1 CI fail, 2 not mergeable,
-#              3 still running or rerun, 4 reruns used up, 5 mergeability unknown
+#              3 still running or rerun, 4 reruns used up, 5 mergeability unknown,
+#              6 a workflow it needs has no run that counts; the last line
+#              names it. Without --once it looks 10 times, a minute apart,
+#              before it says so.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -30,7 +33,7 @@ field() { gh pr view "$1" --json "$2" -q ".$2"; }
 
 # Tries one pull request; prints its digest and final line, returns as --once says.
 land_one() {
-  local pr=$1 out rc base m head state child checked repo
+  local pr=$1 out rc base m head state child checked repo unstarted=0
   state=$(field "$pr" state)
   [ "$state" = MERGED ] && { echo "#$pr: merged"; return 0; }
   [ "$state" = OPEN ] || { echo "#$pr: ${state:-unreadable}"; return 2; }
@@ -54,8 +57,12 @@ land_one() {
       4) echo "$out"; echo "#$pr: CI infra, reruns used up"; return 4 ;;
       2) echo "$out"; [ -n "$once$dry" ] && { echo "#$pr: CI infra rerun"; return 3; } ;;
       # GitHub never tests a pull request that conflicts, so waiting would not end.
-      3) [ "$(field "$pr" mergeable)" = CONFLICTING ] && { echo "#$pr: CONFLICTING"; return 2; }
-         [ -n "$once" ] && { echo "#$pr: CI running: $out"; return 3; } ;;
+      3|5) [ "$(field "$pr" mergeable)" = CONFLICTING ] && { echo "#$pr: CONFLICTING"; return 2; }
+         [ "$rc" = 3 ] && [ -n "$once" ] && { echo "#$pr: CI running: $out"; return 3; }
+         if [ "$rc" = 5 ]; then
+           unstarted=$((unstarted+1))
+           [ -n "$once$dry" ] || [ $unstarted -ge 10 ] && { sed 1d <<< "$out"; echo "${out%%$'\n'*}"; return 6; }
+         fi ;;
       *) echo "#$pr: CI lookup failed: $out"; return 1 ;;
     esac
     sleep 60

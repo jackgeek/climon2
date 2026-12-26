@@ -12,8 +12,11 @@
 import type { Page } from "@playwright/test";
 import type { Used } from "../blanket";
 import { choose, shows } from "../drawn";
+import { asks } from "../full-screen";
 import { type Clocks, expect, test } from "../harness";
+import { cards, dialog, settings, starts } from "../paired";
 import { pair } from "../pairing";
+import { SETTINGS } from "../panels";
 import { Asked, POLICY, keepViolations, recorded, violations } from "../policy";
 import { Program } from "../program";
 import { CLEAR } from "../shown";
@@ -21,7 +24,7 @@ import { carried } from "../transport";
 import type { WebMonitor } from "../web-monitor";
 
 /** What a user does in a web view, a part at a time. */
-const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> }[] = [
+const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, used: Used) => Promise<void> }[] = [
   {
     name: "the session takes what is typed",
     async use(page) {
@@ -51,6 +54,24 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
     },
   },
   {
+    name: "the annotations drawer is opened, dragged, filled and closed",
+    async use(page) {
+      // Its height, its texts and the colour of its edge are the script's.
+      await page.keyboard.press("Control+e");
+      await expect(page.locator("#annotations-name")).toBeFocused();
+      const { x, y } = (await page.locator("#annotations-edge").boundingBox()) as { x: number; y: number };
+      await page.mouse.move(x + 100, y + 4);
+      await page.mouse.down();
+      await page.mouse.move(x + 100, y - 20);
+      await page.mouse.up();
+      await page.keyboard.type("api");
+      await expect(page.locator("#revert-name")).toBeVisible();
+      await page.locator("#revert-name").click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#annotations-drawer")).toBeHidden();
+    },
+  },
+  {
     name: "the phone layout, its strip and each tab of its sheet are used",
     async use(page) {
       await page.setViewportSize({ width: 390, height: 700 });
@@ -66,6 +87,177 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks) => Promise<void> 
       await expect(page.locator("#list")).toBeHidden();
       await page.setViewportSize({ width: 700, height: 400 });
       await expect(page.locator("#header")).toBeVisible();
+    },
+  },
+  {
+    name: "a dialog and the docked list are walked with Tab and closed by a tap outside and Escape",
+    async use(page) {
+      await page.setViewportSize({ width: 390, height: 700 });
+      await page.locator("#strip-sessions").click();
+      await page.getByRole("tab", { name: "Commands" }).click();
+      await page.setViewportSize({ width: 700, height: 400 });
+      await expect(page.getByRole("dialog", { name: "Commands" })).toHaveCSS("border-radius", "10px");
+      await page.keyboard.press("Tab");
+      await page.locator("#scrim").click({ position: { x: 10, y: 390 } });
+      await expect(page.locator("#list")).toBeHidden();
+      await page.keyboard.press("Control+g");
+      await expect(page.getByRole("dialog", { name: "Sessions" })).toBeVisible();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#list")).toBeHidden();
+    },
+  },
+  {
+    name: "the confirmation of a Delete is opened over the list and by itself, and closed",
+    async use(page) {
+      const confirmation = page.getByRole("dialog", { name: "Delete session" });
+      await page.keyboard.press("Control+g");
+      await page.keyboard.press("Delete");
+      // The script gives the status its colours.
+      await expect(confirmation.locator("#delete-status")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Escape");
+      await expect(confirmation).toBeHidden();
+      await page.keyboard.press("Escape");
+      await page.locator("#sessions button").focus();
+      await page.keyboard.press("Delete");
+      await confirmation.getByRole("button", { name: "Cancel" }).click();
+      await expect(confirmation).toBeHidden();
+      await expect(page.locator("#sessions button")).toHaveCount(1);
+    },
+  },
+  {
+    // The terminal writes the size into styles of its own.
+    name: "the session's text is made larger and smaller",
+    async use(page) {
+      const rows = page.locator("#terminal .xterm-rows");
+      await page.locator("#larger-font").click();
+      await expect(rows).toHaveCSS("font-size", "14px");
+      await page.locator("#smaller-font").click();
+      await expect(rows).toHaveCSS("font-size", "13px");
+    },
+  },
+  {
+    name: "the page fills the screen and leaves it again",
+    async use(page) {
+      const button = page.locator("#full-screen");
+      await asks(page, () => button.click());
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
+    },
+  },
+  {
+    name: "Settings is opened in both layouts and each of its tabs is visited",
+    async use(page) {
+      await page.locator("#settings").click();
+      for (const { name, shows } of SETTINGS) {
+        await page.getByRole("tab", { name, exact: true }).click();
+        await expect(page.locator(shows)).toBeVisible();
+      }
+      await page.setViewportSize({ width: 390, height: 700 });
+      await expect(page.getByRole("tabpanel", { name: "Passkeys" })).toBeVisible();
+      await page.keyboard.press("Home");
+      await expect(page.locator("#browser-id")).toBeVisible();
+      await page.locator("#close-settings").click();
+      await expect(page.locator("#settings-panel")).toBeHidden();
+      await page.setViewportSize({ width: 700, height: 400 });
+      await expect(page.locator("#header")).toBeVisible();
+    },
+  },
+  {
+    // The cards are made by the script, and the dialog of a pairing lies over Settings.
+    name: "this browser is renamed in the list of paired browsers, and a pairing is started and cancelled",
+    async use(page, clocks, web, used) {
+      await settings(page, "Paired browsers");
+      const card = page.locator("#browsers > li");
+      await expect(card).toHaveCount(1);
+      await card.locator(".card").click();
+      await expect(card.locator("dd").first()).toHaveText(/^[0-9a-f]{8}$/);
+      await card.getByRole("button", { name: "Rename" }).click();
+      await card.getByRole("textbox", { name: "New name" }).fill("Renamed");
+      await card.getByRole("button", { name: "Save" }).click();
+      await expect(cards(page, "Renamed")).toHaveCount(1);
+      await page.getByRole("tab", { name: "This browser", exact: true }).click();
+      await expect(page.locator("#browser-name")).toHaveText("Renamed");
+      await page.getByRole("tab", { name: "Paired browsers", exact: true }).click();
+      await starts(page, used);
+      await dialog(page).getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(dialog(page)).toBeHidden();
+      await expect(page.locator("#said")).toHaveText("No browser was paired: it was cancelled.");
+      await page.locator("#close-settings").click();
+      await expect(page.locator("#settings-panel")).toBeHidden();
+    },
+  },
+  {
+    // The browser is asked for a passkey under the permissions policy that
+    // the page came with. Chromium has no device here, and says so at once:
+    // under a policy that forbade passkeys it would answer that it is not
+    // allowed. Firefox would wait for a device, and Playwright's WebKit has
+    // no passkeys.
+    name: "the passkeys are shown, and Chromium is asked for a new one",
+    async use(page) {
+      await settings(page, "Passkeys");
+      await expect(page.locator("#passkeys-summary")).toHaveText(/^No passkeys\./);
+      if (page.context().browser()?.browserType().name() === "chromium") {
+        await page.getByRole("textbox", { name: "Name" }).fill("Phone");
+        await page.getByRole("button", { name: "Add a passkey" }).click();
+        await expect(page.locator("#said")).toHaveText("This browser could not have a passkey made here.");
+      }
+      await page.locator("#close-settings").click();
+      await expect(page.locator("#settings-panel")).toBeHidden();
+    },
+  },
+  {
+    // The script gives a toast its place, its width and the colour of a name.
+    name: "a toast shows over the session and is dismissed",
+    async use(page, _clocks, web, used) {
+      const other = await Program.start(web, "Toasted", used);
+      await other.writes("\x1b]7501;state=idle\x1b\\");
+      await expect(page.locator("#toast-rest")).toHaveText("Toasted");
+      await page.locator("#toast-dismiss").click();
+      await expect(page.locator("#toast")).toBeHidden();
+    },
+  },
+  {
+    // While the connection is lost the page can report nothing, and once it
+    // is back the page reports only what is refused from then on. So what
+    // was broken in between is read here.
+    name: "the connection is lost, the bar shows, flashes, tries and says more, and the page connects again",
+    async use(page, clocks, web) {
+      process.kill(web.pid, "SIGSTOP");
+      try {
+        // Nothing comes for 15 seconds of the page's clock alone. What was
+        // on its way when the web monitor stopped may still arrive, and the
+        // 15 seconds begin again with it.
+        await expect(async () => {
+          await page.clock.runFor(15_000);
+          expect(await page.locator("#lost-trying").isVisible()).toBe(true);
+        }).toPass();
+        await page.locator("#terminal").click();
+        await page.keyboard.type("k");
+        await expect(page.locator("#lost")).toHaveClass("flash");
+        await page.clock.runFor(600);
+        await expect(page.locator("#lost")).toHaveClass("");
+        await page.locator("#open-list").click();
+        await expect(page.locator("#list")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.locator("#list")).toBeHidden();
+        await page.clock.runFor(30_000);
+        await expect(page.locator("#lost-reload")).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 700 });
+        await expect(page.locator("#lost-reload")).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width: 700, height: 400 });
+        await expect(page.locator("#header")).toBeVisible();
+      } finally {
+        process.kill(web.pid, "SIGCONT");
+      }
+      // The browser says that the network is back: the page tries at once.
+      await page.evaluate(() => dispatchEvent(new Event("online")));
+      await expect(page.locator("#lost")).toBeHidden();
+      expect(await violations(page)).toEqual([]);
+      await shows(page, clocks, "ready");
     },
   },
 ];
@@ -94,7 +286,7 @@ async function used(
   await choose(page, "Fixture");
   await shows(page, clocks, "ready");
   for (const part of PARTS) {
-    await test.step(part.name, () => part.use(page, clocks));
+    await test.step(part.name, () => part.use(page, clocks, web, used));
   }
 
   // The control: the browser refuses to turn text into markup, and tells
@@ -242,7 +434,7 @@ test("WREQ-17 a violation is reported on the page's connection and shown nowhere
   // The web view shows nothing of it.
   expect(await page.locator("body").innerText()).toBe(before);
   await expect(page.locator("#error")).toBeEmpty();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
 
   // The repeated one is a number, which leaves when the web monitor's
   // minute is over, whether or not the page is still connected then.
