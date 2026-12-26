@@ -3,9 +3,10 @@
 //! for a consumer with three views, each a holder with a session, a size and
 //! the user's focus of its own. What a session daemon was told is read from its
 //! session: the size it shows, the keys it received and whether anyone
-//! controls it. The library's clocks stand still unless a test moves them, so
-//! no limit of it passes however slowly the machine runs the test: each step
-//! waits for its effect.
+//! controls it. The library's clocks stand still unless a test moves them, and
+//! so does the clock of the client library it loads into this process, for
+//! which each test runs [`alone`] (#2461). So no limit of either passes however
+//! slowly the machine runs the test: each step waits for its effect.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -20,7 +21,7 @@ use climon2_core::{
 use climon2_monitor::{
     Action, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId, Inputs, Look,
     Monitor, Presence, Returning, Session, SessionAt, SessionState, System, TakeControlScreen,
-    Verdict, load,
+    Verdict,
     toast::{Timings, Toast},
 };
 use climon2_test_term::{Terminal, give_up::wait_for};
@@ -41,6 +42,7 @@ use std::{
 };
 use support::{
     Package, detach,
+    library::{self, alone},
     remote::{finish, kept, received_by, sessions_until, watched},
 };
 
@@ -183,7 +185,7 @@ impl Watching {
         let recorded = Recorded::default();
         let mut monitor = Monitor::start(Inputs {
             home: HomeLayout::at(&package.isolation.climon2_home()).unwrap(),
-            load: load::loader(executables),
+            load: library::loader(executables),
             config: MonitorConfig::parse(b"").unwrap(),
             own: None,
             filter: "info".to_owned(),
@@ -336,6 +338,9 @@ fn controlled() -> Value {
 /// session is its own as before, in the control period it had.
 #[test]
 fn two_holders_show_two_sessions_and_a_return_takes_neither() {
+    if !alone("two_holders_show_two_sessions_and_a_return_takes_neither") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -518,6 +523,9 @@ fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
 /// leaves it free, and only an explicit choice takes control of it.
 #[test]
 fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
+    if !alone("an_automatic_return_takes_back_only_what_nobody_controlled_since") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -588,6 +596,9 @@ fn daemon_of(package: &Package, id: &str) -> Pid {
 /// a key typed then reaches it, after those that had room.
 #[test]
 fn an_automatic_return_with_no_room_for_the_yield_takes_the_session_back() {
+    if !alone("an_automatic_return_with_no_room_for_the_yield_takes_the_session_back") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -708,6 +719,9 @@ fn read_apart(watching: &mut Watching) {
 /// has it back once it is connected again.
 #[test]
 fn three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it() {
+    if !alone("three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it") {
+        return;
+    }
     let package = Package::new();
     let id = printing(&package);
     let mut watching = Watching::on(&package);
