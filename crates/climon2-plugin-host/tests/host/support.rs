@@ -48,6 +48,16 @@ impl Supplied {
         links.insert(path.to_owned(), target.to_owned());
     }
 
+    /// Where `path` leads once every link the test made is followed.
+    pub fn end(&self, path: &Path) -> PathBuf {
+        let links = self.links.lock().unwrap();
+        let mut end = path;
+        while let Some(target) = links.get(end) {
+            end = target;
+        }
+        end.to_owned()
+    }
+
     /// Forgets everything said of `path`.
     pub fn forget(&self, path: &Path) {
         self.facts.lock().unwrap().remove(path);
@@ -61,8 +71,9 @@ impl Source for Supplied {
     }
 
     fn resolved(&self, path: &Path) -> io::Result<PathBuf> {
-        if let Some(target) = self.links.lock().unwrap().get(path) {
-            return Ok(target.clone());
+        let end = self.end(path);
+        if end != path {
+            return Ok(end);
         }
         let known = self.facts.lock().unwrap().contains_key(path);
         if known || path.try_exists()? {
@@ -70,6 +81,10 @@ impl Source for Supplied {
         } else {
             Err(io::ErrorKind::NotFound.into())
         }
+    }
+
+    fn link(&self, path: &Path) -> io::Result<Option<PathBuf>> {
+        Ok(self.links.lock().unwrap().get(path).cloned())
     }
 
     fn facts(&self, path: &Path) -> io::Result<Facts> {

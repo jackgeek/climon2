@@ -1,5 +1,5 @@
 //! The Unix form's facts, read from the file system (#2389).
-use super::{Facts, Kind, Refusal, Source};
+use super::{Checked, Facts, Kind, Refusal, Source};
 use std::{
     fs, io,
     os::unix::fs::MetadataExt,
@@ -19,6 +19,14 @@ impl Source for Real {
         fs::canonicalize(path)
     }
 
+    fn link(&self, path: &Path) -> io::Result<Option<PathBuf>> {
+        if !fs::symlink_metadata(path)?.is_symlink() {
+            return Ok(None);
+        }
+        // A link's own words are read from the folder the link is in.
+        Ok(Some(path.with_file_name(fs::read_link(path)?)))
+    }
+
     fn facts(&self, path: &Path) -> io::Result<Facts> {
         let metadata = fs::metadata(path)?;
         let kind = if metadata.is_file() {
@@ -36,6 +44,6 @@ impl Source for Real {
     }
 }
 
-pub(super) fn check(executable: &Path, metadata: &Path) -> Result<(), Refusal> {
+pub(super) fn check(executable: &Path, metadata: &Path) -> Result<Checked, Refusal> {
     super::unix_form(&Real, executable, metadata)
 }

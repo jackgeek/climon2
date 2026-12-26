@@ -52,17 +52,21 @@ The host makes these checks in order before every start, a
 [restart](starting-and-stopping.md#a-crash-and-the-restart) included, and
 remembers nothing between two of them. It repairs nothing.
 
-1. **The program.** It is a regular file with an execute permission. It is
-   owned by the user or by root, and neither its group nor others may write
-   to it. The same ownership and permissions hold for the folder it is in.
-2. **The metadata file.** The same, without the execute permission.
+1. **The program.** It is a regular file that the user has permission to
+   run. It is owned by the user or by root, and neither its group nor others
+   may write to it. The same ownership and permissions hold for the folder it
+   is in.
+2. **The metadata file.** The same, without the permission to run it.
 3. **What the metadata file says.** It can be read, and it states the role and
    end the plugin is wanted for.
 4. **The [options file](options-file.md)**, when there is one, can be handed
    over whole.
 
-A symbolic link is followed. The file it leads to, and that file's folder, must
-pass as well as the folder that holds the link.
+A symbolic link is followed, through further links if it leads to one. The
+file at the end, and that file's folder, must pass, and so must the folder
+that holds each link on the way. The host then reads the metadata file and
+starts the program at the place the links led to, which is the one it
+checked, and does not follow the links a second time.
 
 A plugin that fails a check is not started. It is shown as `Not loaded`, with
 the [sentence for the fault](errors.md#why-a-plugin-is-not-loaded).
@@ -73,7 +77,9 @@ file.
 
 The check keeps out a plugin that another user of the machine could have
 replaced. It does not cover the folders above the plugin's own, the programs a
-plugin starts, or a change made by the user or by root.
+plugin starts, or a change made by the user or by root. It also comes before
+the start and cannot bind what happens to a file after it: the host starts
+the program by the path it checked, not from a file it holds open.
 
 **On Windows** the check asks who may change the files and refuses links of any
 kind. [ADR 0028](../../../adr/0028-transport-plugins-are-separate-programs.md#windows)
