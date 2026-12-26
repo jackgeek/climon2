@@ -116,9 +116,9 @@ mod tests {
                 "before typing them again."
             ])
         );
-        // Where the chip leaves the first word no room, the rest needs more
-        // than four lines.
-        for cols in 10..63 {
+        // Up to 22 cells of text the words need more than four lines after the
+        // chip, also where they would fit without any of the name.
+        for cols in 10..68 {
             let shown = drawn("b", Some("a-machine-of-23-letters"), (cols, 9));
             assert_eq!(shown, None, "{cols} columns");
         }
