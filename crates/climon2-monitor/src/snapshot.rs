@@ -45,7 +45,7 @@ impl Line {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refused {
     /// The session shows nothing to copy: it has no row, or its canvas
-    /// shows no terminal content (the non-controller placeholder, nothing
+    /// shows no terminal content (the take control screen, nothing
     /// yet, or no content).
     NoContent,
     /// Its screen alone is over the limit.

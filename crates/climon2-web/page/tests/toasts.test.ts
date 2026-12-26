@@ -24,7 +24,7 @@ const toast = (id: number, rest: Partial<Toast> = {}): Toast => ({
 
 /** Toasts on a page that has a clear spot, can be seen and is connected, until the test says otherwise. */
 function page() {
-  const page = { room: true, visible: true, lost: false };
+  const page = { room: true, visible: true, lost: false, holds: false };
   /** What was sent, said and asked of the page, in its order. */
   const log: string[] = [];
   let drawn: number | undefined;
@@ -40,6 +40,7 @@ function page() {
     },
     {
       visible: () => page.visible,
+      holds: () => page.holds,
       thrown() {
         if (page.lost) {
           log.push("thrown");
@@ -50,10 +51,36 @@ function page() {
       again: () => void log.push("again"),
       changed: () => void log.push(toasts.shown ? "over" : "clear"),
       goes: (session) => void log.push(`goes ${session}`),
+      links: (name) => void log.push(`links ${JSON.stringify(name)}`),
     },
   );
   return { page, toasts, drawn: () => drawn, took: () => log.splice(0) };
 }
+
+test("WTERM-10: a toast waits for Snapshot mode to end, and an announcement does not", () => {
+  const { page: around, toasts, drawn, took } = page();
+  toasts.tells(toast(1));
+  took();
+  // The mode comes on over a toast that shows: the web monitor hears that there is no spot for it.
+  around.holds = true;
+  toasts.places();
+  expect(drawn()).toBeUndefined();
+  expect(took()).toEqual(["toast_blocked 1", "quiet", "clear"]);
+  toasts.tells(null);
+  toasts.places();
+  expect(took()).toEqual([]);
+  toasts.tells(toast(2, { kind: "announcement" }));
+  expect(drawn()).toBe(2);
+  expect(took()).toEqual(["says 2", "toast_shown 2", "over"]);
+  toasts.tells(toast(3, { kind: "notice" }));
+  expect(drawn()).toBeUndefined();
+  expect(took()).toEqual(["quiet", "clear", "toast_blocked 3"]);
+  toasts.tells(null);
+  // With the mode off there is room again, and the web monitor sends what waits.
+  around.holds = false;
+  toasts.places();
+  expect(took()).toEqual(["again"]);
+});
 
 test("wtoast_01: a toast is shown, said once and answered once, until the web monitor takes it away", () => {
   const { toasts, drawn, took } = page();
@@ -105,6 +132,24 @@ test("wtoast_01: a tap goes to the toast's session, and a dismissal goes nowhere
   toasts.tapped();
   toasts.dismissed();
   expect(took()).toEqual([]);
+});
+
+test("wlink_03: a tap on a link toast goes to its relay in the links dialog", () => {
+  const { toasts, took } = page();
+  toasts.tells(toast(1, { session: null, kind: "link", machine: "yak", state: "link_lost" }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 1", "quiet", "clear", 'links "yak"']);
+  // One that names no relay opens the dialog as it is.
+  toasts.tells(toast(2, { session: null, kind: "link", machine: null }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 2", "quiet", "clear", "links null"]);
+  // A toast about a session goes to the session, whatever its machine.
+  toasts.tells(toast(3, { machine: "yak" }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 3", "quiet", "clear", "goes b/a"]);
 });
 
 test("wtoast_02: with no clear spot it waits, says so once, and shows as soon as there is one", () => {

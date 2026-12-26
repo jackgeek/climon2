@@ -11,7 +11,7 @@ import { another, pair, signedIn } from "../pairing";
 import { SHOWN, toastGoes } from "../toast";
 
 /** What the page shows of the preferences. */
-type Shown = { sidebar: "expanded" | "collapsed" | "closed"; width: number; hidden: boolean; font: number };
+type Shown = { sidebar: "expanded" | "collapsed" | "closed"; width: number; hidden: boolean; font: number; reader: boolean };
 
 function shown(page: Page): Promise<Shown> {
   return page.evaluate(() => {
@@ -23,6 +23,7 @@ function shown(page: Page): Promise<Shown> {
       width: Math.round(sidebar.getBoundingClientRect().width),
       hidden: seen("show-drawers"),
       font: Number.parseFloat(getComputedStyle(document.querySelector("#terminal .xterm-rows") as Element).fontSize),
+      reader: document.getElementById("screen-reader")?.getAttribute("aria-checked") === "true",
     };
   });
 }
@@ -45,7 +46,7 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.mouse.move(330, 300);
       await page.mouse.up();
     },
-    then: { sidebar: "expanded", width: 330, hidden: false, font: 13 },
+    then: { sidebar: "expanded", width: 330, hidden: false, font: 13, reader: false },
   },
   {
     name: "sidebar_width by a key",
@@ -53,12 +54,12 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.locator("#open-list").focus();
       await page.keyboard.press("+");
     },
-    then: { sidebar: "expanded", width: 346, hidden: false, font: 13 },
+    then: { sidebar: "expanded", width: 346, hidden: false, font: 13, reader: false },
   },
   {
     name: "sidebar by its button",
     by: (page) => page.locator("#collapse").click(),
-    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13 },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13, reader: false },
   },
   {
     name: "sidebar by a key",
@@ -66,28 +67,28 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.locator("#collapse").focus();
       await page.keyboard.press("Control+s");
     },
-    then: { sidebar: "expanded", width: 346, hidden: false, font: 13 },
+    then: { sidebar: "expanded", width: 346, hidden: false, font: 13, reader: false },
   },
   {
     name: "sidebar by the same key again",
     by: (page) => page.keyboard.press("Control+s"),
-    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13 },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13, reader: false },
   },
   {
     name: "drawers_hidden by a key",
     by: (page) => page.keyboard.press("Control+o"),
     // It does not show, whatever it is.
-    then: { sidebar: "closed", width: 0, hidden: true, font: 13 },
+    then: { sidebar: "closed", width: 0, hidden: true, font: 13, reader: false },
   },
   {
     name: "drawers_hidden by its button",
     by: (page) => page.locator("#show-drawers").click(),
-    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13 },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 13, reader: false },
   },
   {
     name: "font_size_wide by its button",
     by: (page) => page.locator("#larger-font").click(),
-    then: { sidebar: "collapsed", width: 53, hidden: false, font: 14 },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 14, reader: false },
   },
   {
     name: "font_size_wide by a key",
@@ -95,7 +96,16 @@ const CHANGES: { name: string; by: (page: Page) => Promise<void>; then: Shown }[
       await page.locator("#larger-font").focus();
       await page.keyboard.press("Enter");
     },
-    then: { sidebar: "collapsed", width: 53, hidden: false, font: 15 },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 15, reader: false },
+  },
+  {
+    name: "screen_reader_mode by its command",
+    async by(page) {
+      await page.keyboard.press("Control+p");
+      await page.locator("#palette-search").fill("Toggle screen reader mode");
+      await page.keyboard.press("Enter");
+    },
+    then: { sidebar: "collapsed", width: 53, hidden: false, font: 15, reader: true },
   },
 ];
 
@@ -110,7 +120,7 @@ test("WPREF-01: a change applies at once in every open web view, and is what a r
   const kept = async (view: Page) => new Set(await stored(view.context(), web));
   const before = [await kept(page), await kept(other)];
   for (const view of views) {
-    expect(await shown(view)).toEqual({ sidebar: "expanded", width: 250, hidden: false, font: 13 });
+    expect(await shown(view)).toEqual({ sidebar: "expanded", width: 250, hidden: false, font: 13, reader: false });
   }
   for (const { name, by, then } of CHANGES) {
     await by(page);
@@ -120,7 +130,7 @@ test("WPREF-01: a change applies at once in every open web view, and is what a r
   }
   // The other way too. It was saved, so nobody is told otherwise.
   await other.locator("#collapse").click();
-  const last: Shown = { sidebar: "expanded", width: 346, hidden: false, font: 15 };
+  const last: Shown = { sidebar: "expanded", width: 346, hidden: false, font: 15, reader: true };
   for (const view of views) {
     await expect.poll(() => shown(view)).toEqual(last);
     await expect(view.locator("#toast")).toBeHidden();

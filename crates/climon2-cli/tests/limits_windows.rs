@@ -138,7 +138,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
             let awaiting = rows.iter().filter(|row| row.contains("Awaiting resources"));
             let started = rows
                 .iter()
-                .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
+                .filter(|row| row.ends_with("Running") || row.ends_with("Idle"));
             rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
         };
         if monitor.wait_for_screen(admitted_two).is_err() {
@@ -204,7 +204,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
         monitor.send("through the flood").unwrap();
         received_by(&relay, "Beta", "through the flood");
         watched(&relay, "Gamma");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(
             &mut monitor,
             &[
@@ -259,7 +259,7 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
             let rows = rows(screen).unwrap_or_default();
             let (awaiting, started): (Vec<_>, Vec<_>) = rows
                 .into_iter()
-                .partition(|row| row.starts_with("Awaiting resources"));
+                .partition(|row| row.ends_with("Awaiting resources"));
             match (&awaiting[..], &started[..]) {
                 ([_], [started]) => Some(started.clone()),
                 _ => None,

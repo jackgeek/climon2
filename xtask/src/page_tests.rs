@@ -107,6 +107,8 @@ fn playwright(
         .env("CLIMON2_PAGE_IMPOSTOR", built.join(IMPOSTOR))
         .env("CLIMON2_PAGE_TRANSPORT", built.join(TRANSPORT))
         .env("CLIMON2_PAGE_MODEL", built.join(MODEL))
+        // The second-release fixture, which a scenario installs as an upgrade.
+        .env("CLIMON2_PAGE_BUILT", built)
         .env("CLIMON2_PAGE_RESULTS", results);
     command
 }
@@ -183,6 +185,7 @@ mod tests {
                 "/w/target/debug/climon2-page-transport",
             ),
             ("CLIMON2_PAGE_MODEL", "/w/target/debug/climon2-page-model"),
+            ("CLIMON2_PAGE_BUILT", "/w/target/debug"),
             ("CLIMON2_PAGE_RESULTS", "/results"),
         ] {
             assert!(named.contains(&expected), "{named:?}");

@@ -33,7 +33,7 @@ const NOT_PAIRED: LinkState = LinkState::Over("the relay no longer remembers thi
 
 /// A monitor that remembers one relay, on a clock the test moves.
 struct Remembering {
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     root: PathBuf,
     monitor: Monitor,
     clock: Manual,

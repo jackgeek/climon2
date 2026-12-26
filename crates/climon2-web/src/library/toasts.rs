@@ -13,7 +13,8 @@
 //! - Where there is room is the web view's to say. One that cannot be seen,
 //!   or that said it has no clear spot, has no room until it reports
 //!   itself again, and keeps the toast from no other. Without any that has
-//!   room a toast waits, however long that is.
+//!   room a toast waits, however long that is. An announcement is sent also
+//!   to one that had no spot for another toast ([`Blocked`]).
 //! - A toast waits [`ANSWER_MOST`] in all for a web view that is to show
 //!   it and says nothing of it. Then that web view has passed it up, as
 //!   if it had dismissed it, and has no room until it says what it did
@@ -31,12 +32,12 @@
 //!   views has shown it, whoever dismisses it meanwhile. Its words are
 //!   the web monitor's; a name in them is in quotes that it cannot end.
 //!
-//! The machine a toast names is that of its session's row, as this web
-//! monitor remembers the relay. It is never taken from a toast's text. A
-//! copy's text says in the library's own words where it was made, so its
-//! machine is said there alone. A link toast is about a relay and no
-//! session: its machine is the relay that the library names with it, and
-//! it says the state of the link by its word ([`beside`], [`linked`]).
+//! The machine a toast names is the relay that the library names with it,
+//! as in one of a link and in one of a copy that a relay's session made,
+//! or else that of its session's row, as this web monitor remembers the
+//! relay. It is never taken from a toast's text ([`beside`]). A link toast
+//! is about a relay and no session, and says the state of the link by its
+//! word ([`linked`]).
 use super::{
     View,
     library::{
@@ -69,6 +70,31 @@ pub(super) const TIMINGS: Timings = Timings {
 /// than one that shows the toast does.
 pub(super) const ANSWER_MOST: Duration = Duration::from_secs(3);
 
+/// What a web view said it has no clear spot for, and reported nothing of
+/// itself since. An announcement goes where another toast does not: a web
+/// view whose Snapshot mode is on holds back every toast but that (#1986).
+#[derive(Clone, Copy, Debug, Default)]
+enum Blocked {
+    #[default]
+    Nothing,
+    /// For a toast that is no announcement.
+    Toasts,
+    /// For an announcement, and so for no toast.
+    Everything,
+}
+
+impl Blocked {
+    /// Whether there may be a spot for a toast that is an `announcement`,
+    /// or for one that is not.
+    fn leaves_room(self, announcement: bool) -> bool {
+        match self {
+            Self::Nothing => true,
+            Self::Toasts => announcement,
+            Self::Everything => false,
+        }
+    }
+}
+
 /// The toast as one web view has it.
 #[derive(Debug, Default)]
 pub(super) struct Toasting {
@@ -77,9 +103,7 @@ pub(super) struct Toasting {
     told: Option<u64>,
     /// It shows that one in full.
     pub(super) shown: bool,
-    /// It has no clear spot, and reported nothing of itself since it said
-    /// so.
-    blocked: bool,
+    blocked: Blocked,
     /// Since when, on the web monitor's clock, it is to show a toast and
     /// has not said that it does.
     owes: Option<Duration>,
@@ -95,15 +119,19 @@ impl Toasting {
     /// Its web view reported itself, so it may have a clear spot again. A
     /// report is no answer to a toast, and gives it no time back.
     pub(super) fn reported(&mut self) {
-        self.blocked = false;
+        self.blocked = Blocked::Nothing;
     }
 
-    /// Its web view did `how` at `now` with the toast it is to show. Only
-    /// a toast that is over for it gives it its time again: one that it
+    /// Its web view did `how` at `now` with the toast it is to show, which
+    /// is an `announcement` or is not. Only a toast that is over for it gives it its time again: one that it
     /// dismissed here, and one that it shows once that is told another.
-    fn does(&mut self, how: How, now: Duration) {
+    fn does(&mut self, how: How, announcement: bool, now: Duration) {
         self.shown = how == How::Shown;
-        self.blocked = how == How::Blocked;
+        self.blocked = match (how, announcement) {
+            (How::Blocked, true) => Blocked::Everything,
+            (How::Blocked, false) => Blocked::Toasts,
+            (How::Shown | How::Dismissed, _) => Blocked::Nothing,
+        };
         self.owing(false, now);
         if how == How::Dismissed {
             self.waited = Duration::ZERO;
@@ -130,11 +158,11 @@ impl Toasting {
         new
     }
 
-    /// Whether its web view is, at `now`, `offered` a toast of which it
-    /// has said neither that it shows it nor that it has no spot for it:
-    /// the time it is counts.
+    /// Whether its web view is, at `now`, `offered` a toast that it did not
+    /// say it has no spot for. While it has not said either that it shows
+    /// it, that time counts.
     fn owing(&mut self, offered: bool, now: Duration) {
-        if offered && !(self.shown || self.blocked || self.silent) {
+        if offered && !(self.shown || self.silent) {
             self.owes.get_or_insert(now);
         } else {
             self.waited = self.unanswered(now);
@@ -160,15 +188,20 @@ impl Toasting {
     }
 }
 
+/// Whether `toast` is an announcement.
+pub(super) fn is_announcement(toast: &Toast) -> bool {
+    toast.kind == Kind::Announcement
+}
+
 impl<H> Viewer<H> {
     /// Whether its page can be seen, whatever covers its session.
     pub(super) fn visible(&self) -> bool {
         self.report.visible && !self.away
     }
 
-    /// Whether it may show the next toast.
-    pub(super) fn has_room(&self) -> bool {
-        self.visible() && !self.toast.blocked && !self.toast.silent
+    /// Whether it may show the next toast, an `announcement` or another.
+    pub(super) fn has_room(&self, announcement: bool) -> bool {
+        self.visible() && self.toast.blocked.leaves_room(announcement) && !self.toast.silent
     }
 }
 
@@ -205,8 +238,10 @@ impl<H: Copy + Eq> Viewers<H> {
         };
         viewer.toast.answers(toast);
         if sessions.toast(holder) == Some(toast) {
-            viewer.toast.does(how, sessions.now());
-            self.answers(view, how, sessions.toast_said(holder));
+            let said = sessions.toast_said(holder);
+            let announcement = said.as_ref().is_some_and(is_announcement);
+            viewer.toast.does(how, announcement, sessions.now());
+            self.answers(view, how, said);
             sessions.toasted(holder, how, self);
         }
     }
@@ -258,7 +293,10 @@ impl<H: Copy + Eq> Viewers<H> {
                 let message = toast.map(|_| sessions.toast_message(viewer.holder));
                 exchange.toast(*view, message.unwrap_or_else(|| NO_TOAST.to_owned()));
             }
-            viewer.toast.owing(toast.is_some(), now);
+            let said = sessions.toast_said(viewer.holder);
+            let announcement = said.as_ref().is_some_and(is_announcement);
+            let offered = toast.is_some() && viewer.toast.blocked.leaves_room(announcement);
+            viewer.toast.owing(offered, now);
         }
     }
 }
@@ -398,13 +436,13 @@ fn machine(row: &View) -> Option<&str> {
 }
 
 /// The machine to say beside `toast`, whose session's row is `row` if it
-/// is news of a listed session: the relay that a link toast is about, cut
-/// as in `relays`, or else that row's.
+/// is news of a listed session: the relay that the toast names itself, as
+/// one of a link and one of a copy do, or else that row's. It is cut as in
+/// `relays`.
 fn beside(toast: &Toast, row: Option<&View>) -> Option<String> {
-    match linked(toast.kind) {
-        Some(_) => toast.machine.as_deref().map(|name| within(name, NAME_MOST)),
-        None => row.and_then(machine).map(str::to_owned),
-    }
+    let named = toast.machine.as_deref();
+    let name = named.or_else(|| row.and_then(machine))?;
+    Some(within(name, NAME_MOST))
 }
 
 /// The `toast` message of `toast` with the number `number`, which has
@@ -502,7 +540,7 @@ mod tests {
         let mut shown = Shown::new();
         let stands = |shown: &Shown| {
             let viewer = shown.views.views.values().next().unwrap();
-            (viewer.has_room(), viewer.toast.shown)
+            (viewer.has_room(false), viewer.toast.shown)
         };
         assert_eq!(shown.asks([did(7, How::Shown)]), [""; 0]);
         shown.played.toasts.insert(1, 7);
@@ -539,7 +577,7 @@ mod tests {
         shown.line.lingers();
         shown.turn();
         let viewer = shown.views.views.values().next().unwrap();
-        assert!(!viewer.has_room());
+        assert!(!viewer.has_room(false));
         shown.played.asked();
         let back = shown.exchange.line(VIEWED);
         back.ask(Ask::Page(page("a")));
@@ -867,7 +905,7 @@ mod tests {
     #[test]
     fn wtoast_03_a_toast_waits_three_seconds_in_all_for_a_web_view() {
         let mut shown = Shown::new();
-        let room = |shown: &Shown| shown.views.views.values().next().unwrap().has_room();
+        let room = |shown: &Shown| shown.views.views.values().next().unwrap().has_room(false);
         let at = |shown: &mut Shown, millis: u64| {
             shown.played.now = Duration::from_millis(millis);
             shown.turn();
@@ -1005,13 +1043,75 @@ mod tests {
         assert_eq!(stood.stepped.says_toast(holder), NO_TOAST);
     }
 
+    /// WTERM-10, WTOAST-03, with the monitor library itself: a web view that
+    /// has no spot for a toast, as while its Snapshot mode is on, is sent an
+    /// announcement all the same, without a report first. It is asked for
+    /// that one's answer as any web view is. When it has no spot for the
+    /// announcement either, it is sent nothing more until it reports itself.
+    #[test]
+    fn wterm_10_an_announcement_is_sent_to_a_web_view_with_no_spot_for_a_toast() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        line.ask(says("waits"));
+        stood.at(0);
+        stood.does(&line, How::Blocked);
+        stood.at(10_000);
+        assert_eq!(line.toast(), NO_TOAST);
+        assert!(stood.exchange.announces("Paired".to_owned()));
+        stood.at(10_500);
+        assert_eq!(toast(&line)["text"], "Paired");
+        stood.does(&line, How::Blocked);
+        assert_eq!(line.toast(), NO_TOAST);
+        assert!(stood.exchange.announces("Revoked".to_owned()));
+        stood.at(20_000);
+        assert_eq!(line.toast(), NO_TOAST, "it has no spot for one either");
+        line.ask(Ask::Report(VIEWED));
+        stood.turn();
+        assert_eq!(toast(&line)["text"], "Paired");
+        stood.does(&line, How::Shown);
+        stood.at(23_000);
+        assert_eq!(toast(&line)["text"], "Revoked");
+        stood.does(&line, How::Dismissed);
+        assert_eq!(toast(&line)["text"], "waits", "and then what waited");
+    }
+
+    /// WTOAST-03, evidence for THR-05: that it had no spot for a toast is no
+    /// answer to the announcement after it. That waits three seconds for the
+    /// web view, and no more.
+    #[test]
+    fn wtoast_03_no_spot_for_a_toast_is_no_answer_to_an_announcement() {
+        let announcement = |told: &str| Toast {
+            kind: Kind::Announcement,
+            session: None,
+            machine: None,
+            label: told.to_owned(),
+            detail: None,
+        };
+        let mut shown = Shown::new();
+        shown.played.toasts.insert(1, 7);
+        shown.turn();
+        shown.asks([did(7, How::Blocked)]);
+        shown.played.now = Duration::from_secs(60);
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0], "it answered for that one");
+        shown.played.toasts.insert(1, 8);
+        shown.played.said = Some(announcement("Paired"));
+        shown.turn();
+        shown.played.now = Duration::from_millis(62_999);
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0]);
+        shown.played.now = Duration::from_secs(63);
+        shown.turn();
+        assert_eq!(shown.played.asked(), ["Dismissed 1"]);
+    }
+
     /// WTOAST-02: a web view that said nothing of itself yet has no room.
     #[test]
     fn wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen() {
         let mut viewer = Viewer::new(1);
-        assert!(!viewer.has_room());
+        assert!(!viewer.has_room(false));
         viewer.report.visible = true;
-        assert!(viewer.has_room());
+        assert!(viewer.has_room(false));
     }
 
     /// A toast is told from another by when it began and by what it says.
@@ -1125,7 +1225,8 @@ mod tests {
     /// WLINK-02: a link toast names its relay as the library gives it, apart
     /// from its text, which is the label of the state alone, and says that
     /// state by its word, in which the page draws it. No other toast has a
-    /// state. Its relay is cut as in `relays`.
+    /// state. Its relay is cut as in `relays`. Any other toast that names a
+    /// relay, as a copy of a session behind one does, says it there too.
     #[test]
     fn wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link() {
         let link = |state: SessionState, machine: &str| Toast {
@@ -1155,11 +1256,7 @@ mod tests {
             ..link(SessionState::LinkLost, "desk")
         };
         assert_eq!(said(&plain)["state"], Value::Null);
-        assert_eq!(
-            said(&plain)["machine"],
-            Value::Null,
-            "only a link toast names a relay itself"
-        );
+        assert_eq!(said(&plain)["machine"], "desk", "it is not lost");
     }
 
     /// Each kind has the protocol's word for it.

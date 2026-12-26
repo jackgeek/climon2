@@ -160,7 +160,7 @@ view at once ([#1384](https://github.com/jackgeek/climon2/issues/1384)): the
 parser, that session's model, page and library share, its client's stack
 (`resources.stack_bytes`), one release (`resources.release_bytes`), the room
 for one clipboard copy, and what a web view reserves
-([Web views in the total](#web-views-in-the-total)). That is 101,999,055 bytes
+([Web views in the total](#web-views-in-the-total)). That is 102,130,127 bytes
 by default. A total that the file leaves out rises to hold them. One that it
 sets lower stops `c2 web` at its start, naming the total. `c2 config` makes
 the same check, and `c2 config set` saves no value that fails it. The terminal
@@ -290,7 +290,9 @@ Count owned allocation capacity, not only logical length: current/alternate
 screens, local history, auxiliary cell data, parser/assembly state, retained
 metadata and identities, requests, events, immutable deliveries,
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) staging and
-renderer/search/toast state. Ownership transfer moves accounting;
+renderer/search/toast state, the frozen screen [Snapshot mode](text-selection.md#snapshot-mode) holds and a
+[text selection](text-selection.md#copying)'s copy, at most 65,536 bytes,
+until it is written. Ownership transfer moves accounting;
 it does not duplicate it or let borrowed objects escape it. Copying does need
 capacity for both copies until the old allocation is released.
 All sub-budgets are included in the total, not added on top.
@@ -384,8 +386,8 @@ holds for it:
 | One message each way at its socket, with 4,096 bytes of buffer | 139,264 |
 | One paste, until it is whole | 1,048,576 |
 | 16 messages of its page that wait for the monitor | 1,048,576 |
-| The last of each of six state messages | 393,216 |
-| **Together** | **7,872,512** (7.51 MiB) |
+| The last of each of eight state messages | 524,288 |
+| **Together** | **8,003,584** (7.63 MiB) |
 
 - The room is taken before the web view is told anything, and is free once its
   connection is over or lost. Nothing is held for a lost web view in the 15
@@ -489,7 +491,9 @@ shortens history by the pressure policy above: a session's own history
 within its budget, then caches of sessions not connected, unselected ones
 least recently inspected first, the selected one last. It does not yet
 refuse a live model's growth for aggregate pressure before allocation, or
-charge renderer, search, toast and identity state to the total.
+charge renderer, search, toast and identity state to the total, nor the
+frozen screen of Snapshot mode, which is as large as the host's window, or a
+text selection's copy.
 
 ## Queues and transfers
 

@@ -394,6 +394,13 @@ impl Page {
         self.view.say(&take.to_string());
     }
 
+    /// Asks with the request number `id` for the clipboard copy of
+    /// `session`, without reading what comes of it.
+    pub fn asks_copy(&mut self, id: u64, session: &str) {
+        let pull = json!({ "type": "clipboard_pull", "id": id, "session": session });
+        self.view.say(&pull.to_string());
+    }
+
     /// Acknowledges the part `number` of the request `id`, and every one
     /// before it.
     pub fn acknowledges_part(&mut self, id: u64, number: u64) {

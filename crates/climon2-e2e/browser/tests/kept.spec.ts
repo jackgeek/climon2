@@ -28,6 +28,7 @@ test("a failure keeps the connections and what was printed beside the trace", as
   expect(text).toMatch(
     new RegExp(`^\\S+ from 127.0.0.1:${port} ESTABLISHED, unread 0, unsent 0, held by \\S.* \\(process \\d+\\)$`, "m"),
   );
+  expect(text).toContain("\npage 1: drawn\npage 2: not drawn, while a new page was drawn 100 times\n");
   expect(text).toMatch(new RegExp(`What it had printed:\n\n.* listening on 127.0.0.1:${port} and `));
 });
 

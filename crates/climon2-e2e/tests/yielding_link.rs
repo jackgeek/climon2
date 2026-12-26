@@ -98,11 +98,12 @@ fn a_remote_session_the_hub_monitor_stops_showing_is_yielded() {
     hub.assert_clean();
 }
 
-/// A kept session that shows `RUNS`, and once `$HOME/<name>` exists shows
+/// A kept session that shows `RUNS` on its second row, as the read-only
+/// history tab covers the first, and once `$HOME/<name>` exists shows
 /// `LATER` on its next row and ends.
 fn ending(package: &Package, title: &str, name: &str) -> String {
     let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007RUNS'; \
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007\\r\\nRUNS'; \
          until [ -e \"$HOME/{name}\" ]; do sleep 0.05; done; printf '\\r\\nLATER'"
     );
     kept(package, &script)
@@ -110,7 +111,7 @@ fn ending(package: &Package, title: &str, name: &str) -> String {
 
 /// Finds the ended session `title` in the session finder and chooses it.
 fn chooses_ended(monitor: &mut Terminal, title: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send(title).unwrap();
     lists(monitor, &[&["Succeeded", title]]);
     monitor.send("\x1b[B").unwrap();

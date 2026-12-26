@@ -5,7 +5,15 @@ import { expect, test } from "../harness";
 import { connections } from "../kept";
 import { waitFor } from "../web-monitor";
 
-test("half a request waits for the rest", async ({ web }) => {
+test("half a request waits for the rest", async ({ web, context }) => {
+  // A second page, whose next frames never come.
+  const second = await context.newPage();
+  await second.addInitScript(() => {
+    globalThis.IntersectionObserver = class {
+      observe() {}
+    } as unknown as typeof IntersectionObserver;
+  });
+  await second.goto("about:blank");
   const visitor = connect(web.port, "127.0.0.1");
   // It is cut off as the web monitor stops.
   visitor.on("error", () => {});

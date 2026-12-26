@@ -27,13 +27,18 @@ use ratatui::{
 use std::{ops::Range, time::Duration};
 use unicode_width::UnicodeWidthStr;
 
+mod chip;
+mod tip;
+use chip::chip_style;
+use tip::{wrapped, wrapped_size};
+
 /// A toast is at most this percentage of the viewport's width.
 const WIDTH_PERCENT: u16 = 40;
 /// The border and one blank cell on each side of the text.
 const PADDING: u16 = 4;
 /// The border's glyphs, by row (top, middle, bottom) and column (left,
 /// middle, right).
-const GLYPHS: [[&str; 3]; 3] = [["┌", "─", "┐"], ["│", " ", "│"], ["└", "─", "┘"]];
+const GLYPHS: [[&str; 3]; 3] = [["╭", "─", "╮"], ["│", " ", "│"], ["╰", "─", "╯"]];
 
 /// What the shown toast does with a mouse report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,31 +69,39 @@ impl Taken {
     }
 }
 
-/// What a toast says: its line, and the line under it a copy too large to
-/// offer has (toasts.md, "What a toast says").
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// What a toast says: the machine it names, drawn as a chip before its
+/// line (#1474), its line, and the line under it a copy too large to offer
+/// has (toasts.md, "What a toast says").
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Lines {
+    /// The relay's name, apart from the text: no text can take its place.
+    pub(crate) machine: Option<String>,
     pub(crate) first: String,
+    /// How many cells `first` starts with that are its session's name.
+    pub(crate) named: usize,
+    /// The colour that name is drawn in, the toast's own without one.
+    pub(crate) name_colour: Option<Color>,
     pub(crate) second: Option<String>,
+    /// Whether `first` takes as many lines as it needs, up to
+    /// three, instead of being cut: a tip's does (#2082).
+    pub(crate) wraps: bool,
 }
 
-/// What `toast` says: an attention or final outcome toast names its
-/// session `name • label` while it has a `name` (#861), after its
-/// `machine`, while that is remote, and `: `; every other toast says its
-/// own text.
+/// What `toast` says: a toast about a session names it `name • label`
+/// while it has a `name` (#861); a remote session's toast and a link toast
+/// name their machine, the toast's own or else its row's `machine`, apart
+/// from that text; every other toast says its own text.
 pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)) -> Lines {
-    let news = matches!(toast.kind, Kind::Attention | Kind::Failed | Kind::Succeeded);
-    let label = match name.filter(|_| news) {
+    let first = match name {
         Some(name) => format!("{name} \u{2022} {}", toast.label),
         None => toast.label.clone(),
     };
-    let first = match machine.filter(|_| news) {
-        Some(machine) => format!("{machine}: {label}"),
-        None => label,
-    };
     Lines {
+        machine: toast.machine.as_deref().or(machine).map(str::to_owned),
         first,
+        named: name.map_or(0, |name| name.width()),
         second: toast.detail.clone(),
+        ..Lines::default()
     }
 }
 
@@ -107,14 +120,11 @@ pub(crate) struct Room<'a> {
 /// with its margin, the margin shrinking where the viewport is short of
 /// it. A spot over a cell it keeps clear of moves one row at a time away
 /// from its edge: a bottom spot up, a top spot down, a centre spot down
-/// and then up. None without room for one cell of text, or with no clear
-/// spot.
+/// and then up. None without room for one cell of text, or for the whole
+/// of a tip, or with no clear spot.
 pub(crate) fn place(lines: &Lines, room: Room<'_>) -> Option<Rect> {
     let viewport = room.viewport;
-    let (width, height) = size(lines, viewport);
-    if width <= PADDING || viewport.height < height {
-        return None;
-    }
+    let (width, height) = fitting(lines, viewport)?;
     let (vertical, horizontal) = room.settings.position;
     let x = viewport.x
         + spot(
@@ -152,16 +162,30 @@ fn clear_row(
     }
 }
 
-/// The width and height of a toast saying `lines` in `viewport`: the
-/// widest line and its padding, at most 40% of the viewport wide.
+/// The width and height of a toast saying `lines`, if `viewport` has room
+/// for one: for a cell of its text, or for the whole of a tip.
+fn fitting(lines: &Lines, viewport: Rect) -> Option<(u16, u16)> {
+    let (width, height) = match lines.wraps {
+        true => wrapped_size(&lines.first, viewport)?,
+        false => size(lines, viewport),
+    };
+    (width > PADDING && viewport.height >= height).then_some((width, height))
+}
+
+/// The width and height of a toast saying `lines` in `viewport`, a tip's
+/// aside: the widest line and its padding, at most 40% of the viewport wide.
 fn size(lines: &Lines, viewport: Rect) -> (u16, u16) {
-    let widest = std::iter::once(&lines.first).chain(&lines.second);
-    let widest = widest.map(|line| line.width()).max().unwrap_or_default();
+    let first = lines.chip(usize::MAX).1 + lines.first.width();
+    let second = lines.second.as_ref().map(|line| line.width());
+    let widest = first.max(second.unwrap_or_default());
     let widest = u16::try_from(widest).unwrap_or(u16::MAX);
-    let width = widest
-        .saturating_add(PADDING)
-        .min(viewport.width * WIDTH_PERCENT / 100);
+    let width = widest.saturating_add(PADDING).min(widest_toast(viewport));
     (width, 3 + u16::from(lines.second.is_some()))
+}
+
+/// How wide a toast may be in `viewport`.
+fn widest_toast(viewport: Rect) -> u16 {
+    viewport.width * WIDTH_PERCENT / 100
 }
 
 /// The offset from the start of a line with `leftover` cells beside the
@@ -208,9 +232,9 @@ pub(crate) fn canvas(below: Rect, geometry: Option<(u16, u16)>) -> Rect {
 }
 
 /// The colour of a toast's border by its kind (toasts.md, "Border
-/// colour"): the session state's colour for attention and final outcomes,
-/// otherwise the `theme.toast` setting; only the colour, never a state's
-/// bold or inverted style.
+/// colour"): the state's colour for attention, final outcomes and a link
+/// toast, whose label is that state's (#1492), otherwise the `theme.toast`
+/// setting; only the colour, never a state's bold, inverted or fill.
 pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) -> Color {
     match session_state(kind) {
         Some(state) => theme.status(state).fg.unwrap_or(Color::Reset),
@@ -218,17 +242,23 @@ pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) ->
     }
 }
 
-/// The session state whose colour a toast of `kind` borrows, if any.
+/// The session state whose colour each kind of session news borrows.
+const NEWS: [(Kind, SessionState); 3] = [
+    (Kind::Attention, SessionState::NeedsAttention),
+    (Kind::Failed, SessionState::FailedExit),
+    (Kind::Succeeded, SessionState::Succeeded),
+];
+
+/// The state whose colour a toast of `kind` borrows, if any.
 fn session_state(kind: Kind) -> Option<SessionState> {
-    match kind {
-        Kind::Attention => Some(SessionState::NeedsAttention),
-        Kind::Failed => Some(SessionState::FailedExit),
-        Kind::Succeeded => Some(SessionState::Succeeded),
-        _ => None,
+    if let Kind::Link(state) = kind {
+        return Some(state);
     }
+    let news = NEWS.iter().find(|(news, _)| *news == kind);
+    news.map(|(_, state)| *state)
 }
 
-/// The `theme.toast` colour of `kind`, a kind no session state colours.
+/// The `theme.toast` colour of `kind`, a kind no state colours.
 fn configured(kind: Kind, settings: &ToastColors) -> climon2_core::config::tui::Color {
     match kind {
         Kind::Copy => settings.copy,
@@ -253,13 +283,18 @@ pub(crate) fn render(
     if look.filled {
         fill(rect, buffer);
     }
-    let border = Style::new().fg(colour);
+    // Nothing of the cells beneath shows through: not a darkened dialog's
+    // backdrop, a tint or reversed text (#1485).
+    let border = Style::reset().fg(colour);
     for index in look.border.clone() {
         let (x, y) = border_cell(rect, index);
         buffer.set_string(x, y, glyph(rect, x, y), border);
     }
     if let Some(text) = text {
-        write(lines, rect, Style::new().fg(text), buffer);
+        let chip = chip_style(look.text, text, colours.theme());
+        let name = lines.name_colour.unwrap_or(colour);
+        let name = text_colour(look.text, showing, name, colours).unwrap_or(text);
+        write(lines, rect, (Style::new().fg(text), chip, name), buffer);
     }
 }
 
@@ -359,7 +394,7 @@ fn glyph(rect: Rect, x: u16, y: u16) -> &'static str {
 
 /// Blanks each wide character that `rect`'s left edge would cut, so the
 /// host never covers the border with it.
-fn unwiden(rect: Rect, buffer: &mut Buffer) {
+pub(crate) fn unwiden(rect: Rect, buffer: &mut Buffer) {
     let Some(x) = rect.x.checked_sub(1) else {
         return;
     };
@@ -375,22 +410,46 @@ fn unwiden(rect: Rect, buffer: &mut Buffer) {
 fn fill(rect: Rect, buffer: &mut Buffer) {
     let blank = " ".repeat(usize::from(rect.width - 2));
     for y in rect.y + 1..rect.bottom() - 1 {
-        buffer.set_string(rect.x + 1, y, &blank, Style::new());
+        buffer.set_string(rect.x + 1, y, &blank, Style::reset());
     }
 }
 
 /// Writes `lines` inside `rect`'s border, in `style`, each after one blank
-/// cell and truncated with `…` before the last.
-fn write(lines: &Lines, rect: Rect, style: Style, buffer: &mut Buffer) {
-    let lines = std::iter::once(&lines.first).chain(&lines.second);
+/// cell and truncated with `…` before the last; the first after its
+/// machine's chip, in `chip`'s style, and a space, any session's name it
+/// starts with in the colour `name`.
+fn write(
+    lines: &Lines,
+    rect: Rect,
+    (style, chip, name): (Style, Style, Color),
+    buffer: &mut Buffer,
+) {
     let room = usize::from(rect.width - PADDING);
-    for (y, line) in (rect.y + 1..).zip(lines) {
-        buffer.set_stringn(rect.x + 2, y, truncate(line, room), room, style);
+    let (x, y) = (rect.x + 2, rect.y + 1);
+    if lines.wraps {
+        let rows = (y..).zip(wrapped(&lines.first, room).unwrap_or_default());
+        for (y, line) in rows {
+            buffer.set_stringn(x, y, line, room, style);
+        }
+        return;
+    }
+    let (machine, taken) = lines.chip(room);
+    if let Some(machine) = machine {
+        buffer.set_stringn(x, y, machine, room, chip);
+    }
+    let after = taken.min(room);
+    let first = truncate(&lines.first, room - after);
+    let start = x + after as u16;
+    buffer.set_string(start, y, first, style);
+    let named = lines.named.min(room - after) as u16;
+    buffer.set_style(Rect::new(start, y, named, 1), Style::new().fg(name));
+    if let Some(second) = &lines.second {
+        buffer.set_stringn(x, y + 1, truncate(second, room), room, style);
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::palette::{Reply, Slot};
     use climon2_monitor::SessionAt;
@@ -405,7 +464,7 @@ mod tests {
         SessionAt::local(id.parse().unwrap())
     }
 
-    fn toast(kind: Kind, label: &str) -> Toast {
+    pub(crate) fn toast(kind: Kind, label: &str) -> Toast {
         Toast {
             kind,
             session: None,
@@ -418,13 +477,13 @@ mod tests {
     fn said(first: &str) -> Lines {
         Lines {
             first: first.to_owned(),
-            second: None,
+            ..Lines::default()
         }
     }
 
     /// `toast` shown `elapsed` after it began, titled as soon as it was
     /// drawn unless `dismissed` first, at `timings`.
-    fn showing(
+    pub(super) fn showing(
         toast: &Toast,
         elapsed: u64,
         dismissed: Option<u64>,
@@ -517,7 +576,7 @@ mod tests {
         }
     }
 
-    fn room(viewport: Rect, position: (Vertical, Horizontal)) -> Room<'static> {
+    pub(super) fn room(viewport: Rect, position: (Vertical, Horizontal)) -> Room<'static> {
         Room {
             viewport,
             settings: settings(position),
@@ -616,31 +675,48 @@ mod tests {
         assert_eq!(kept(&[Rect::new(0, 9, 5, 1)], ALL[8]), Some(8));
     }
 
-    /// TST-05 (pure supplement): a session's toast says its label, after
-    /// its name and ` • ` while named (#861), and after its machine and
-    /// `: ` while remote; a copy or notice says its own
-    /// text whatever its session, with any second line.
+    /// TST-05 and CLP-01 (pure supplement, #1474): a toast about a session
+    /// says its label after its name and ` • ` while named (#861), a copy
+    /// with its second line too; its machine is kept apart from that text,
+    /// the toast's own before its row's, and no text holds it.
     #[test]
-    fn tst_05_a_remote_sessions_toast_names_its_machine() {
-        let mut news = toast(Kind::Failed, "web • npm run dev");
+    fn tst_05_a_toast_names_its_machine_apart_from_its_text() {
+        let mut news = toast(Kind::Failed, "npm run dev");
         news.session = Some(id(1));
+        let said = |toast: &Toast, machine, name| {
+            let lines = lines(toast, (machine, name));
+            (lines.machine, lines.first)
+        };
+        let chip = |machine: &str| Some(machine.to_owned());
         assert_eq!(
-            lines(&news, (Some("laptop"), None)).first,
-            "laptop: web • npm run dev"
+            said(&news, Some("laptop"), None),
+            (chip("laptop"), "npm run dev".to_owned())
         );
-        assert_eq!(lines(&news, (None, None)).first, "web • npm run dev");
+        assert_eq!(said(&news, None, None), (None, "npm run dev".to_owned()));
+        assert_eq!(lines(&news, (None, None)).named, 0, "no name to colour");
         assert_eq!(
-            lines(&news, (Some("laptop"), Some("api"))).first,
-            "laptop: api • web • npm run dev"
+            said(&news, Some("laptop"), Some("web")),
+            (chip("laptop"), "web • npm run dev".to_owned())
         );
-        let mut copy = toast(Kind::Copy, "a on yak: copy too large");
+        let mut copy = toast(Kind::Copy, "a: copy too large");
+        copy.machine = chip("yak");
         copy.detail = Some("the previous copy is still available".to_owned());
         assert_eq!(
-            lines(&copy, (Some("yak"), Some("api"))),
+            lines(&copy, (Some("its-row"), Some("api"))),
             Lines {
-                first: "a on yak: copy too large".to_owned(),
+                machine: chip("yak"),
+                first: "api • a: copy too large".to_owned(),
+                named: 3,
+                wraps: false,
+                name_colour: None,
                 second: Some("the previous copy is still available".to_owned()),
             }
+        );
+        let mut link = toast(Kind::Notice, "Link lost");
+        link.machine = chip("buildbox");
+        assert_eq!(
+            said(&link, None, None),
+            (chip("buildbox"), "Link lost".to_owned())
         );
     }
 
@@ -684,6 +760,49 @@ mod tests {
                 .iter()
                 .all(|kind| border_colour(*kind, mono, &settings) == Color::Reset)
         );
+    }
+
+    /// TST-08 and LNK-08 (pure supplement, #1492): a link toast's border
+    /// takes the colour of the label it says, its `theme.status` entry's,
+    /// and not the notice colour, whatever that entry's bold, inverted and
+    /// fill; none in monochrome.
+    #[test]
+    fn tst_08_a_link_toasts_border_takes_its_labels_colour() {
+        use climon2_core::config::tui::{Color as Setting, TuiSettings};
+        let links = [
+            SessionState::LinkLost,
+            SessionState::OnHold,
+            SessionState::RelayFull,
+            SessionState::Upgrade,
+            SessionState::PairAgain,
+        ];
+        let mut tui = TuiSettings::default();
+        let toasts = tui.theme.toast;
+        let of = |tui: &TuiSettings, no_color: Option<&str>| {
+            let no_color = no_color.map(std::ffi::OsStr::new);
+            let colours = Colours::with(theme::Settings::of(tui, (no_color, None)));
+            links.map(|state| border_colour(Kind::Link(state), colours.theme(), &toasts))
+        };
+        let defaults = of(&tui, None);
+        let (gray, white) = (Color::DarkGray, Color::Gray);
+        assert_eq!(defaults, [Color::Red, gray, gray, Color::Magenta, white]);
+        let status = &mut tui.theme.status;
+        for (index, label) in [
+            &mut status.link_lost,
+            &mut status.on_hold,
+            &mut status.relay_full,
+            &mut status.upgrade,
+            &mut status.pair_again,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            label.color = Setting::Rgb(1, 2, index as u8);
+            (label.bold, label.inverted) = (true, true);
+        }
+        let set = [0, 1, 2, 3, 4].map(|index| Color::Rgb(1, 2, index));
+        assert_eq!(of(&tui, None), set);
+        assert_eq!(of(&tui, Some("1")), [Color::Reset; 5]);
     }
 
     /// The text rows of `buffer`.
@@ -730,7 +849,7 @@ mod tests {
             early[2..],
             [
                 "xxxxxxxxxxxxxxxxxxxx",
-                "xxxxxxxxxxxx┌───xxxx",
+                "xxxxxxxxxxxx╭───xxxx",
                 "xxxxxxxxxxxxx      x",
                 "xxxxxxxxxxxxxxxxxxxx",
             ]
@@ -739,9 +858,9 @@ mod tests {
         assert_eq!(
             shown_text[3..],
             [
-                "xxxxxxxxxxxx┌──────┐",
+                "xxxxxxxxxxxx╭──────╮",
                 "xxxxxxxxxxxx│ Lon… │",
-                "xxxxxxxxxxxx└──────┘",
+                "xxxxxxxxxxxx╰──────╯",
             ]
         );
         assert_eq!(held[(12, 3)].fg, Color::Yellow);
@@ -756,9 +875,49 @@ mod tests {
             [
                 "xxxxxxxxxxxxxxxxxxxx",
                 "xxxxxxxxxxxx│xxxxxxx",
-                "xxxxxxxxxxxx└──────┘",
+                "xxxxxxxxxxxx╰──────╯",
             ]
         );
+    }
+
+    /// The suites and the measurement harness find a toast by its first
+    /// corner, which it draws before it says anything, and by its text, until
+    /// that has faded (#1920).
+    #[test]
+    fn a_toast_is_found_by_its_first_corner_and_then_its_text() {
+        use climon2_test_net::look::{toast_begun, toast_says};
+        let shown = toast(Kind::Attention, "s001");
+        let screen = |elapsed| drawn(&shown, elapsed, &Colours::new(None)).1.join("\n");
+        let found = |screen: String| (toast_begun(&screen), toast_says(&screen, "s001"));
+        assert_eq!(found(screen(100)), (true, false), "its border is drawn");
+        assert_eq!(found(screen(400)), (true, true), "it is shown");
+        assert_eq!(found(screen(2900)), (false, false), "it is erased");
+    }
+
+    /// TST-08 (pure supplement, #1485): a toast's cells take nothing of
+    /// those beneath, such as a dialog's backdrop: only its own colour, on
+    /// the host's background; the cells round it keep theirs.
+    #[test]
+    fn tst_08_nothing_beneath_a_toast_shows_through() {
+        let shown = toast(Kind::Attention, "Long label");
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 6));
+        let dark = Color::Rgb(50, 50, 50);
+        buffer.set_style(buffer.area, Style::new().bg(dark).reversed());
+        let showing = showing(&shown, 400, None, Timings::default());
+        let rect = Rect::new(12, 3, 8, 3);
+        let colours = Colours::new(None);
+        let said = lines(&shown, (None, None));
+        render(
+            (&showing, &said),
+            rect,
+            (Color::Yellow, &colours),
+            &mut buffer,
+        );
+        for at in buffer.area.positions() {
+            let cell = &buffer[at];
+            let (bg, plain) = [(dark, false), (Color::Reset, true)][usize::from(rect.contains(at))];
+            assert_eq!((cell.bg, cell.modifier.is_empty()), (bg, plain), "{at:?}");
+        }
     }
 
     /// TST-08 (pure supplement): with the RGB values of the colour and the
@@ -784,6 +943,53 @@ mod tests {
         assert_eq!(drawn(&shown, 2550, &colours).1[4], "xxxxxxxxxxxx│ Bui… │");
     }
 
+    /// TST-05 (pure supplement, #1492): a session's name is drawn in its
+    /// colour after any chip, and the rest of the line in the toast's; a
+    /// name cut short keeps its colour to its `…` and no further, one
+    /// without a colour takes the toast's, and it fades from its own
+    /// colour, or with the text while its RGB value is unknown.
+    #[test]
+    fn tst_05_a_sessions_name_is_in_its_colour() {
+        let mut colours = Colours::new(None);
+        for (slot, rgb) in [(Slot::Index(3), [200, 100, 0]), (Slot::Background, [0; 3])] {
+            colours.reply(Reply { slot, rgb });
+        }
+        let named = |machine, colour, elapsed, width| {
+            let news = toast(Kind::Attention, "vim");
+            let said = Lines {
+                name_colour: colour,
+                ..lines(&news, (machine, Some("東京")))
+            };
+            let rect = Rect::new(0, 0, width, 3);
+            let mut buffer = Buffer::empty(rect);
+            let showing = showing(&news, elapsed, None, Timings::default());
+            render(
+                (&showing, &said),
+                rect,
+                (Color::Yellow, &colours),
+                &mut buffer,
+            );
+            assert_eq!(buffer[(width - 1, 1)].fg, Color::Yellow, "the border");
+            (2..width - 2)
+                .map(|x| buffer[(x, 1)].fg)
+                .collect::<Vec<_>>()
+        };
+        let line = |name, rest: Color| [vec![name; 4], vec![rest; 6]].concat();
+        let (blue, yellow) = (Color::Rgb(0, 0, 200), Color::Yellow);
+        assert_eq!(named(None, Some(blue), 400, 14), line(blue, yellow));
+        assert_eq!(named(None, None, 400, 14), line(yellow, yellow));
+        let remote = named(Some("pi"), Some(blue), 400, 19);
+        assert_eq!(remote[5..], line(blue, yellow));
+        assert!(!remote[..5].contains(&blue), "{remote:?}");
+        assert_eq!(named(None, Some(blue), 400, 7), [blue; 3]);
+        let cut = named(Some("pi"), Some(blue), 400, 11);
+        assert_eq!(cut[5..], [blue; 2], "cut after the chip");
+        let (half, fading) = (Color::Rgb(0, 0, 100), Color::Rgb(100, 50, 0));
+        assert_eq!(named(None, Some(blue), 2550, 14), line(half, fading));
+        let unknown = named(None, Some(Color::Cyan), 2550, 14);
+        assert_eq!(unknown, line(fading, fading));
+    }
+
     /// The border's cells in clockwise order from the top-left corner,
     /// each with its glyph.
     #[test]
@@ -798,15 +1004,15 @@ mod tests {
         assert_eq!(
             cells,
             [
-                (2, 1, "┌"),
+                (2, 1, "╭"),
                 (3, 1, "─"),
                 (4, 1, "─"),
-                (5, 1, "┐"),
+                (5, 1, "╮"),
                 (5, 2, "│"),
-                (5, 3, "┘"),
+                (5, 3, "╯"),
                 (4, 3, "─"),
                 (3, 3, "─"),
-                (2, 3, "└"),
+                (2, 3, "╰"),
                 (2, 2, "│"),
             ]
         );
@@ -876,6 +1082,6 @@ mod tests {
         );
         assert_eq!(buffer[(11, 3)].symbol(), " ");
         assert_eq!(buffer[(11, 4)].symbol(), "a");
-        assert_eq!(buffer[(12, 3)].symbol(), "┌");
+        assert_eq!(buffer[(12, 3)].symbol(), "╭");
     }
 }

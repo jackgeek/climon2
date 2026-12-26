@@ -1,5 +1,5 @@
-// Draws the status strip of the phone layout, and has a swipe along it
-// heard. What it says is decided in header.ts, and what is a swipe in
+// Draws the status strip of the phone layout, and has a swipe along it and a
+// tap on its label heard. What it says is decided in header.ts, and what is a swipe in
 // swipe.ts.
 import { edge } from "./colours";
 import { type Entry, STRIP } from "./fit";
@@ -12,10 +12,11 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export class Strip {
   private readonly items: Items;
 
-  /** `goes` is told by how many sessions a swipe goes on. The strip shows `entries`, or its default items. */
-  constructor(goes: (by: 1 | -1) => void, entries: Entry[] | null, signal: AbortSignal) {
+  /** `goes` is told by how many sessions a swipe goes on, and `taps` of a tap on the label. The strip shows `entries`, or its default items. */
+  constructor(goes: (by: 1 | -1) => void, taps: () => void, entries: Entry[] | null, signal: AbortSignal) {
     this.items = new Items(element("strip-items"), "strip-", entries ?? STRIP);
     const swipe = new Swipe(goes);
+    let swiped = false;
     const host = element("strip");
     host.addEventListener(
       "pointerdown",
@@ -37,7 +38,19 @@ export class Strip {
     // It may be lifted anywhere.
     document.addEventListener(
       "pointerup",
-      ({ pointerId, clientX, clientY }) => swipe.lifts(pointerId, clientX, clientY),
+      ({ pointerId, clientX, clientY }) => {
+        swiped = swipe.lifts(pointerId, clientX, clientY);
+      },
+      { signal },
+    );
+    // A mouse that is dragged along the label clicks it too as it is let go.
+    host.addEventListener(
+      "click",
+      ({ target }) => {
+        if (!swiped && (target as Element).closest("#strip-label")) {
+          taps();
+        }
+      },
       { signal },
     );
     document.addEventListener("pointercancel", () => swipe.cancels(), { signal });

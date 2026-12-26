@@ -20,7 +20,9 @@
 //! view's acknowledged window has room for (`views::window`), so a browser
 //! that draws slowly falls behind here and slows neither thread. Once it
 //! acknowledges again the loop asks for one new `show` for it.
-use crate::{annotating::Save, asked::Answer, deleting::Delete, socket::MESSAGE_MOST};
+use crate::{
+    annotating::Save, asked::Answer, deleting::Delete, library::unselected, socket::MESSAGE_MOST,
+};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -30,6 +32,8 @@ use std::{
 mod away;
 mod coming;
 mod copied;
+mod linked;
+mod pulled;
 mod room;
 mod stopping;
 mod toasts;
@@ -38,6 +42,7 @@ mod waiting;
 pub(crate) use coming::Page;
 #[cfg(test)]
 pub(crate) use coming::tests as coming_tests;
+pub(crate) use pulled::Pulled;
 pub(crate) use room::Room;
 pub(crate) use toasts::{How, NO_TOAST, Toasted};
 
@@ -133,6 +138,9 @@ pub(crate) enum Act {
 pub(crate) enum Request {
     /// `session_select` for this session reference.
     Select(String),
+    /// `attention_jump`: its user goes to the newest session that needs
+    /// attention.
+    Jump,
     /// What it asks of the session it selected, by this session reference.
     /// Of any other session it is not available.
     OfSelected(Act, String),
@@ -143,7 +151,8 @@ pub(crate) enum Request {
     Listed(Listed),
 }
 
-/// A request about a session that is listed.
+/// A request about what is listed: a session, or a relay that the home
+/// remembers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Listed {
     /// `annotations_set`: its user saves this. It is answered once its
@@ -151,6 +160,13 @@ pub(crate) enum Listed {
     Save(Save),
     /// `session_delete`: its user confirmed this.
     Delete(Delete),
+    /// `clipboard_pull`: the clipboard copy of the session with this
+    /// session reference. What it came to is there later
+    /// ([`Line::pulled`]), under its number.
+    Pull { id: u64, session: String },
+    /// It is about the relays. A change has its answer at once, and a
+    /// pairing has it once it ended.
+    Relay(crate::linking::Asked),
 }
 
 /// What a web view asks of the library's thread.
@@ -261,6 +277,8 @@ struct Slot {
     coming: bool,
     /// The newest `selection` message.
     selection: String,
+    /// The newest `availability` message.
+    availability: String,
     /// The newest `toast` message. Empty while it had none to show: a web
     /// view begins with none.
     toast: String,
@@ -268,8 +286,17 @@ struct Slot {
     /// `paste`, `annotations_set`, `session_delete` or `snapshot_take`,
     /// until the loop takes it.
     answer: Option<Answer>,
+    /// The session that its `attention_jump` went to, until the loop takes
+    /// it.
+    jumped: Option<String>,
     /// The snapshot that the loop sends it (`copied`).
     snapshot: Option<copied::Copied>,
+    /// What its `clipboard_pull` came to, until the loop has said it
+    /// (`pulled`).
+    pulled: Option<pulled::Came>,
+    /// What its `relay_pair` came to, until the loop has said it
+    /// (`linked`).
+    paired: Option<linked::Came>,
     /// Its session could not take some of its input, which the web view was
     /// not told yet.
     discarded: Option<()>,
@@ -291,9 +318,13 @@ impl Slot {
             away: false,
             coming: false,
             selection: NO_SELECTION.to_owned(),
+            availability: unselected(),
             toast: String::new(),
             answer: None,
+            jumped: None,
             snapshot: None,
+            pulled: None,
+            paired: None,
             discarded: None,
             show: None,
             restoration: Queue::default(),
@@ -354,6 +385,9 @@ struct Slots {
     /// The announcements that the library's thread has not taken yet
     /// (`toasts`).
     announced: Vec<toasts::Announced>,
+    /// What web views did to the relays that the loop has not recorded
+    /// yet (`linked`).
+    linked: Vec<crate::linking::Done>,
 }
 
 /// Where the loop and the library's thread leave each other what the web
@@ -434,10 +468,21 @@ impl Exchange {
         self.with(view, |slot| slot.selection = selection);
     }
 
+    /// `view` is told this `availability` message from now on.
+    pub(crate) fn avails(&self, view: Viewing, availability: String) {
+        self.with(view, |slot| slot.availability = availability);
+    }
+
     /// The `session_select`, `session_take_control`, `paste`,
     /// `annotations_set` or `session_delete` of `view` came to `answer`.
     pub(crate) fn answer(&self, view: Viewing, answer: Answer) {
         self.with(view, |slot| slot.answer = Some(answer));
+    }
+
+    /// The `attention_jump` of `view` went to `session`. Its answer comes
+    /// after this ([`Self::answer`]).
+    pub(crate) fn jumped(&self, view: Viewing, session: String) {
+        self.with(view, |slot| slot.jumped = Some(session));
     }
 
     /// The session of `view` could not take some of its input: it is lost.
@@ -516,11 +561,24 @@ impl Line {
         selection.unwrap_or_else(|| NO_SELECTION.to_owned())
     }
 
+    /// The newest `availability` message.
+    pub(crate) fn availability(&self) -> String {
+        let availability = self
+            .exchange
+            .with(self.view, |slot| slot.availability.clone());
+        availability.unwrap_or_else(unselected)
+    }
+
     /// The answer to the web view's `session_select`,
     /// `session_take_control`, `paste` or `session_delete`, once it is
     /// there.
     pub(crate) fn answer(&self) -> Option<Answer> {
         self.exchange.with(self.view, |slot| slot.answer.take())?
+    }
+
+    /// The session that the web view's `attention_jump` went to, once.
+    pub(crate) fn jumped(&self) -> Option<String> {
+        self.exchange.with(self.view, |slot| slot.jumped.take())?
     }
 
     /// That the session could not take some of the web view's input since
@@ -551,7 +609,12 @@ impl Line {
 
 impl Drop for Line {
     fn drop(&mut self) {
-        self.exchange.with(self.view, |slot| slot.gone = true);
+        self.exchange.with(self.view, |slot| {
+            slot.gone = true;
+            // At once, and not when the library's thread next looks: a
+            // copy is held for no connection that is over.
+            slot.pulled = None;
+        });
     }
 }
 
@@ -689,6 +752,9 @@ pub(crate) mod tests {
         exchange.select(line.view, "two".to_owned());
         assert_eq!(line.selection(), "two");
         assert_eq!(line.selection(), "two");
+        assert_eq!(line.availability(), unselected());
+        exchange.avails(line.view, "newest".to_owned());
+        assert_eq!(line.availability(), "newest");
         assert_eq!(line.answer(), None);
         let refusal = || Refusal {
             code: Code::Gone,

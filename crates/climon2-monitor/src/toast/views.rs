@@ -8,6 +8,7 @@
 //!   session as it did. Holding or reading a session is not viewing it;
 //! - a session's clipboard copy, for every view;
 //! - a notice, for the view that raised it;
+//! - a link toast and a tip, for every view;
 //! - an announcement, for the views its consumer names.
 //!
 //! One toast shows at a time, in every view it is for that has room. It
@@ -54,12 +55,13 @@ impl Toasts {
     /// `view` is gone, and what only it was to show goes with it.
     pub(crate) fn part(&mut self, view: HolderId) {
         self.views.remove(&view);
-        for queue in [&mut self.announcements, &mut self.waiting] {
-            queue.retain_mut(|queued| {
-                queued.views.remove(&view);
-                !queued.views.is_empty()
-            });
-        }
+        let mut left = |queued: &mut Queued| {
+            queued.views.remove(&view);
+            !queued.views.is_empty()
+        };
+        self.announcements.retain_mut(&mut left);
+        self.waiting.retain_mut(&mut left);
+        self.tip.take_if(|tip| !left(tip));
         self.left_out.remove(&view);
         self.more &= !self.left_out.is_empty();
         self.shown.take_if(|shown| {
@@ -96,11 +98,12 @@ impl Toasts {
         }
     }
 
-    /// Whether the queue is full for `view`: an announcement takes no
-    /// place in it.
+    /// Whether the queue is full for `view`: an announcement and a tip take
+    /// no place in it.
     fn full(&self, view: HolderId) -> bool {
         let shown = self.shown.iter().filter(|shown| shown.meant_for(view));
-        let shown = shown.filter(|shown| shown.content.kind != Kind::Announcement);
+        let shown =
+            shown.filter(|shown| shown.tip.is_none() && shown.content.kind != Kind::Announcement);
         let waiting = self.waiting.iter();
         let waiting = waiting.filter(|queued| queued.views.contains(&view));
         self.left_out.contains(&view) || shown.count() + waiting.count() >= QUEUED
@@ -294,6 +297,45 @@ mod tests {
             let waiting = self.toasts.waiting.iter();
             waiting.map(|queued| queued.toast.label.as_str()).collect()
         }
+    }
+
+    /// TST-09 (Library, #2082, #1319): a tip is for every view there was,
+    /// shows once one of them has room, and takes no place of the queue. It
+    /// gives way for good to an announcement, and goes with its last view.
+    #[test]
+    fn tst_09_a_tip_is_for_every_view_and_gives_way_to_an_announcement() {
+        let tip = |toasts: &mut Toasts| toasts.tip("tip".to_owned(), ms(HOLD));
+        let mut two = several::<2>();
+        tip(&mut two.toasts);
+        two.room = [false, false];
+        two.frame();
+        assert_eq!(two.shown(), [None; 2]);
+        two.room = [false, true];
+        two.frame();
+        assert_eq!(two.shown(), [Some("tip"); 2]);
+        two.announcement("paired");
+        two.frame();
+        assert_eq!(two.shown(), [Some("tip"); 2], "it began in this frame");
+        two.later(1);
+        assert_eq!(two.shown(), [Some("paired"); 2]);
+        two.room = [true; 2];
+        for view in 0..2 {
+            two.titles(view);
+        }
+        two.later(HOLD);
+        assert_eq!(two.shown(), [None; 2]);
+
+        two.announcement("revoked");
+        tip(&mut two.toasts);
+        two.room = [false; 2];
+        two.frame();
+        let tips = |toast: &Toast| toast.label == "tip";
+        two.toasts.advance_in(two.now, |_, toast| tips(toast));
+        assert_eq!(two.shown(), [None; 2], "an announcement waits");
+        two.toasts.part(two.views[0]);
+        assert!(two.toasts.tip.is_some());
+        two.toasts.part(two.views[1]);
+        assert!(two.toasts.tip.is_none());
     }
 
     /// H11, BH: news is for every view but the one that viewed it, once: it
@@ -649,7 +691,7 @@ mod tests {
         assert_eq!(two.shown(), [None, Some("own")]);
         two.toasts.part(two.views[1]);
         assert!(two.toasts.shown().is_none());
-        two.toasts.copied(&id(1), "copied".to_owned(), None);
+        two.toasts.copied(&id(1), None, ("copied".to_owned(), None));
         assert!(!two.toasts.more);
         two.toasts.join(two.views[1]);
         two.frame();

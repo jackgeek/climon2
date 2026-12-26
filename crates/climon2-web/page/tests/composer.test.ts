@@ -159,6 +159,33 @@ test("WUI-11: each session has its own earlier inserts, and the draft is the pag
   expect(made.text).toBe("written for none");
 });
 
+test("WLOSS-11: what was written and not inserted is held, of every session, and nothing else is", () => {
+  const { composer: made, inserts } = composer();
+  expect(made.held).toEqual([]);
+  // Line ends alone would insert nothing.
+  made.writes("\n\r\n");
+  expect(made.held).toEqual([]);
+  inserts("first");
+  inserts("second");
+  expect(made.held).toEqual([]);
+  made.writes("draft\n");
+  expect(made.held).toEqual(["draft\n"]);
+  // To look at an earlier insert changes nothing of it.
+  made.moves(1);
+  expect(made.held).toEqual(["draft\n"]);
+  made.writes("second, changed");
+  made.shows("b");
+  expect(made.held).toEqual(["draft\n", "second, changed"]);
+  made.shows("a");
+  made.writes("");
+  expect(made.held).toEqual(["draft\n"]);
+  made.writes("third");
+  made.inserts(() => true);
+  expect(made.held).toEqual(["draft\n"]);
+  made.forgets();
+  expect(made.held).toEqual([]);
+});
+
 test("nothing is left of what it held once it is forgotten", () => {
   const { composer: made, inserts } = composer();
   inserts("insert");

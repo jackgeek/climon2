@@ -85,7 +85,7 @@ fn requests(heard: &[HubRecord]) -> Vec<client::Request> {
 /// linked and advertising `id(1)`.
 struct Playing {
     /// The monitor's home, which must outlive it.
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     monitor: Monitor,
     relay: TestRelay,
     /// The monitor's key for the relay.
@@ -757,11 +757,11 @@ fn takes_control(heard: &[HubRecord]) -> bool {
         .any(|request| matches!(request.arguments, client::Arguments::TakeControl(_)))
 }
 
-/// Whether the selected session shows the non-controller placeholder.
-fn shows_placeholder(monitor: &Monitor) -> bool {
+/// Whether the selected session shows the take control screen.
+fn shows_take_control_screen(monitor: &Monitor) -> bool {
     let rows = monitor.rows();
     let session = monitor.session(&rows);
-    session.is_some_and(|session| matches!(session.canvas, Canvas::Placeholder(_)))
+    session.is_some_and(|session| matches!(session.canvas, Canvas::TakeControlScreen(_)))
 }
 
 /// Whether the selected session is Disconnected, its history shown while
@@ -810,12 +810,12 @@ fn loss_06_control_held_at_the_drop_is_taken_back_after_the_reconnect() {
 }
 
 /// After the reconnect, recovery is passive: the selected session shows
-/// the placeholder, and nothing on the new link takes control.
+/// the take control screen, and nothing on the new link takes control.
 fn passive(monitor: &mut Monitor, again: &Served) {
     until(monitor, running);
     settle(monitor);
     assert!(!taking(monitor));
-    assert!(shows_placeholder(monitor));
+    assert!(shows_take_control_screen(monitor));
     assert!(!takes_control(&again.heard()), "{:?}", again.heard());
 }
 
@@ -842,7 +842,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         data: client::Data::Revoked(revoked),
     };
     served.send(1, climon2_link::RelayStream::Event(event));
-    until(&mut monitor, shows_placeholder);
+    until(&mut monitor, shows_take_control_screen);
     served.drop_link();
     until(&mut monitor, redialled);
     let again = relay.serve(own);

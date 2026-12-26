@@ -175,6 +175,19 @@ test("the pairing's dialog opens over Settings, which is there again when it clo
   expect(mine.close()).toBe(beside);
 });
 
+test("WANN-08: the annotations sheet closes by itself, and leaves the keyboard to a pairing's dialog that lies over it", () => {
+  const { mine } = layout({}, false);
+  const row = spot();
+  mine.open("sessions", spot());
+  mine.open("annotations", row);
+  expect(mine.shuts("annotations")).toBe(row);
+  expect(mine.panel).toBe("sessions");
+  mine.open("annotations", row);
+  mine.open("pair", spot());
+  expect(mine.shuts("annotations")).toBeUndefined();
+  expect(mine.panels.open).toEqual(["sessions", "pair"]);
+});
+
 test("the panels of one sheet are its tabs", () => {
   const { mine } = layout({}, false);
   mine.open("sessions", spot());
@@ -359,27 +372,27 @@ test("WSEL-03: the keyboard goes to the session from the list a page opened with
 });
 
 test("WUI-13: each layout has a size of its own for the session's text", () => {
-  const { mine, asked } = layout({ font_size_wide: 20, font_size_phone: 10 });
+  const { mine, asked } = layout({ font_size_wide: 20, font_size_phone: 8 });
   expect(mine.fontSize).toBe(20);
   mine.enlarge(1);
   expect(mine.fontSize).toBe(21);
   mine.arranged(false, false);
-  expect(mine.fontSize).toBe(10);
-  mine.enlarge(-1);
-  mine.enlarge(-1);
   expect(mine.fontSize).toBe(8);
+  mine.enlarge(-1);
+  mine.enlarge(-1);
+  expect(mine.fontSize).toBe(6);
   mine.arranged(true, false);
   expect(mine.fontSize).toBe(21);
   expect(asked()).toEqual([
     ["font_size_wide", 21],
-    ["font_size_phone", 9],
-    ["font_size_phone", 8],
+    ["font_size_phone", 7],
+    ["font_size_phone", 6],
   ]);
 });
 
-test("WUI-13: the size ends at 8 and at 40 pixels, and nothing more is asked there", () => {
+test("WUI-13: the size ends at 6 and at 40 pixels, and nothing more is asked there", () => {
   for (const [near, by, end] of [
-    [9, -1, 8],
+    [7, -1, 6],
     [39, 1, 40],
   ] as const) {
     const { mine, asked } = layout({ font_size_wide: near });

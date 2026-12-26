@@ -32,6 +32,8 @@ export type Draws = {
 export type Asks = {
   /** Whether the page can be seen. */
   visible(): boolean;
+  /** Whether every toast but an announcement waits, as while Snapshot mode is on. */
+  holds(): boolean;
   /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
   thrown(): boolean;
   /** Answers the web monitor for the toast `id`. */
@@ -42,6 +44,8 @@ export type Asks = {
   changed(): void;
   /** The user goes to `session`. */
   goes(session: string): void;
+  /** The user goes to the links dialog, to the relay called `name`, if the toast names one. */
+  links(name: string | null): void;
 };
 
 /** Whether a toast of `kind` interrupts what a screen reader is saying. */
@@ -126,11 +130,20 @@ export class Toasts {
     }
   }
 
-  /** The user tapped the toast: it is dismissed, and they go to its session, if it is about one. */
+  /** The user tapped the toast: it is dismissed, and they go to its session, if it is about one, or to the relay in the links dialog, if it is about a link. */
   tapped(): void {
-    const session = this.over()?.session;
-    if (session) {
-      this.asks.goes(session);
+    const toast = this.over();
+    if (toast) {
+      this.follows(toast);
+    }
+  }
+
+  /** The user goes to what `toast` is about. */
+  private follows(toast: Toast): void {
+    if (toast.session) {
+      this.asks.goes(toast.session);
+    } else if (toast.kind === "link") {
+      this.asks.links(toast.machine);
     }
   }
 
@@ -160,14 +173,19 @@ export class Toasts {
 
   /** Whether there is a clear spot for `toast`, which is not shown. */
   private fits(toast: Toast): boolean {
-    const fits = this.draws.shows(toast);
+    const fits = this.shows(toast);
     this.draws.hides();
     return fits;
   }
 
+  /** Shows `toast` if it need not wait, and there is a clear spot for it. Whether it does. */
+  private shows(toast: Toast): boolean {
+    return (toast.kind === "announcement" || !this.asks.holds()) && this.draws.shows(toast);
+  }
+
   /** Keeps the toast that shows in a clear spot once the connection is lost, or has it go for good. */
   private stays(): void {
-    if (this.seen && !this.draws.shows(this.toast as Toast)) {
+    if (this.seen && !this.shows(this.toast as Toast)) {
       this.drops();
     }
   }
@@ -183,7 +201,7 @@ export class Toasts {
     if (!this.asks.visible()) {
       return;
     }
-    if (!this.draws.shows(toast)) {
+    if (!this.shows(toast)) {
       this.waits(toast);
     } else if (!this.seen) {
       this.appears(toast);

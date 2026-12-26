@@ -1,12 +1,19 @@
 /* The phone layout, which the view has while it is narrower than
-   `web.wide_from_px`: the session at the top, under it the status strip and
-   the key row, and each panel a sheet that comes from the bottom of the page
+   `web.wide_from_px`: the session at the top, under it the key row and the
+   status strip, and each panel a sheet that comes from the bottom of the page
    and leaves some of the session in sight (resolutions #241 and #1139). */
+
+/* The key row goes sideways under a finger. At the very bottom of a phone
+   that is a gesture of the system's, so the strip lies there and not the row
+   (#2360). */
+.phone #key-row {
+  grid-area: 3 / 1 / 4 / -1;
+}
 
 /* The strip. Two fingers on it are the browser's, as on the session. */
 #strip {
   display: flex;
-  grid-area: 3 / 1 / 4 / -1;
+  grid-area: 4 / 1 / -1 / -1;
   gap: 8px;
   align-items: center;
   height: 44px;
@@ -22,9 +29,19 @@
   gap: 8px;
 }
 
-/* What follows the label is at the right, beside the button. */
+/* What follows the label is at the right, beside the button. A tap on the
+   label opens the annotations: it is as high as the strip for that. */
+#strip-items,
 #strip-label {
+  align-self: stretch;
+}
+
+#strip-label {
+  display: flex;
+  align-items: center;
   margin-inline-end: auto;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #strip button {
@@ -46,6 +63,7 @@
 
 /* A confirmation is as high as what it says, and so is the pairing's dialog. */
 #view.phone > #delete-panel:not([hidden]),
+#view.phone > #forget-panel:not([hidden]),
 #view.phone > #pair-panel:not([hidden]) {
   height: auto;
 }
@@ -80,6 +98,8 @@
 .phone #compose-title,
 .phone #copy-title,
 .phone #delete-title,
+.phone #links-title,
+.phone #forget-title,
 .phone #pair-title {
   padding-left: 12px;
 }
@@ -166,6 +186,10 @@
 .phone #list-rows button[data-session] {
   flex: 1;
   min-width: 0;
+}
+
+.phone #list-rows li > span {
+  display: flex;
 }
 
 .phone #list-rows .more {

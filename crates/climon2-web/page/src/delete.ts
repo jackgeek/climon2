@@ -31,10 +31,10 @@ const REFUSED: Record<string, string | undefined> = {
   gone: "Not deleted: the session is gone already",
 };
 
-/** Where the keys go in the confirmation: Cancel is the first of the two. */
+/** Where the keys go in a confirmation: Cancel is the first of the two. */
 const AIMS = new Map([
-  ["ArrowLeft", "delete-cancel"],
-  ["ArrowRight", "delete-confirm"],
+  ["ArrowLeft", "cancel"],
+  ["ArrowRight", "confirm"],
 ]);
 
 /** Whether `press` is a key by itself, and the page's to read. */
@@ -43,9 +43,10 @@ function alone(press: Key): boolean {
   return !isTaken(press) && ![ctrlKey, altKey, metaKey, shiftKey].some(Boolean);
 }
 
-/** The ID of the button that `press` goes to in the confirmation, if it goes to one. */
-export function aimed(press: Key): string | undefined {
-  return alone(press) ? AIMS.get(press.key) : undefined;
+/** The ID of the button that `press` goes to in the confirmation `panel`, if it goes to one. */
+export function aimed(press: Key, panel = "delete"): string | undefined {
+  const to = alone(press) ? AIMS.get(press.key) : undefined;
+  return to && `${panel}-${to}`;
 }
 
 /**

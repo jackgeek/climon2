@@ -19,6 +19,7 @@ impl TuiSettings {
     fn report(&self) -> Value {
         let Self {
             show_key_hints,
+            show_tips,
             animations,
             color,
             session_drawer,
@@ -33,6 +34,7 @@ impl TuiSettings {
             .map(|items| items.iter().map(StatusItem::report).collect());
         json!({
             "show_key_hints": show_key_hints,
+            "show_tips": show_tips,
             "animations": animations,
             "color": color.name(),
             "chrome_dimensions": { "session_drawer": session_drawer.report() },
@@ -70,9 +72,13 @@ impl Width {
 
 impl DrawerWidths {
     fn report(self) -> Value {
-        let Self { small, large } = self;
+        let Self {
+            small,
+            small_min,
+            large,
+        } = self;
         json!({
-            "small": { "width": small.report() },
+            "small": { "width": small.report(), "min_width": small_min },
             "large": { "width": large.report() },
         })
     }
@@ -87,6 +93,7 @@ impl AnimationMs {
             toast_border,
             toast_hold,
             toast_fade,
+            key_dropped,
         } = self;
         json!({
             "drawer_slide": drawer_slide,
@@ -95,6 +102,7 @@ impl AnimationMs {
             "toast_border": toast_border,
             "toast_hold": toast_hold,
             "toast_fade": toast_fade,
+            "key_dropped": key_dropped,
         })
     }
 }

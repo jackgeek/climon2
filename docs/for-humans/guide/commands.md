@@ -59,7 +59,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `web pair` | `p` | `[-a <https origin>]` |
 | `web status` | `s` | `[-j]` |
 | `web list` | `l` | `[-j]` |
-| `web edit` | `e` | `[-n <name>] <browser>` |
+| `web edit` | `e` | `[-n <name>] [-N off] <browser>` |
 | `web revoke` | `r` | `[-a] [<browser-or-passkey>]` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
@@ -110,6 +110,7 @@ given more than once, each time with its own value.
 | `web status` | `-j, --json` | Print one line of JSON instead of text |
 | `web list` | `-j, --json` | Print one line of JSON instead of text |
 | `web edit` | `-n, --name <name>` | The paired browser's new name |
+| `web edit` | `-N, --notifications off` | Turn the paired browser's notifications off; only the browser itself turns them on |
 | `web revoke` | `-a, --all` | Revoke every paired browser and passkey, and disconnect every web view |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
@@ -303,16 +304,16 @@ history was dropped to stay under `scrollback.max_rows`.
 
 **Several clients** can attach to one session. One of them, the
 **controller**, sends input and sets the session's size. The others show this
-placeholder and get no session output:
+**take control screen** and get no session output:
 
 ```text
 This session is being viewed elsewhere.
-Press Ctrl+T to take control
+Press T to take control
 ```
 
-Press the take-control key (Ctrl+T) in a placeholder to take control. Other
-keys typed in a placeholder are thrown away, and the escape prefix still
-detaches. When you are in control, Ctrl+T goes to your command as usual.
+Press the take-control key (`T` by default) on the take control screen to take
+control. Other keys typed there are thrown away, and the escape prefix still
+detaches. When you are in control, that key goes to your command as usual.
 
 The latest attach or takeover always wins, with no prompt. When the controller
 leaves, control goes back to the client that had it most recently and is still
@@ -442,6 +443,11 @@ CREATED, VERSION, STATE, CLIENTS, NAME, COMMAND and ARGS.
 - NAME is the session's [name](#naming-a-session), or `-` when it has none or
   does not report it.
 
+`c2 list` asks each session for its state and waits up to two seconds for the
+answer. On a very busy machine a running session can miss that limit. It is
+then left out of the list, but nothing happens to it: run `c2 list` again to
+see it.
+
 A monitor can watch a session without attaching to it (a **passive**
 connection). That does not count as attaching. It never adds to CLIENTS or
 changes STATE until the monitor takes control or inherits it (see
@@ -557,8 +563,8 @@ On Windows the web monitor is not available yet, and `c2 web` fails there.
 
 The page is still being built, and shows your sessions in part. In a window at
 least `web.wide_from_px` wide, the list of sessions stands beside the session,
-in the **sidebar**. A narrower one, such as a phone's, has the list in a sheet
-that opens from the bottom.
+in the **sidebar**. A narrower one, and a phone's even when it is held on its side, has the
+list in a sheet that opens from the bottom.
 
 - **`Ctrl+S`** moves the keyboard into the sidebar. Pressed there, it shrinks
   the sidebar to one circle for each session and goes back to the session. The
@@ -952,9 +958,9 @@ and then every passkey:
 
 ```console
 $ c2 web list
-BROWSER   ID        STATE                                          LAST USED   PAIRED      ADDRESS
-"Phone"   5f2c91ab  connected, 2 web views since 2026-12-22 14:03  now         2026-12-17  "http://localhost:7280"
-"Laptop"  c04d7e12  -                                              2026-12-20  2026-12-18  "https://web.example.com"
+BROWSER   ID        STATE                                          LAST USED   PAIRED      NOTIFICATIONS  ADDRESS
+"Phone"   5f2c91ab  connected, 2 web views since 2026-12-22 14:03  now         2026-12-17  on             "http://localhost:7280"
+"Laptop"  c04d7e12  -                                              2026-12-20  2026-12-18  off            "https://web.example.com"
 
 PASSKEY        ID        ADDED       LAST USED
 "Phone's key"  1fe5bd18  2026-12-19  -
@@ -971,6 +977,16 @@ the day it was last connected; a browser that never connected since has the
 day it was paired. The web monitor does not keep when a passkey was last
 used, so a passkey has no last use: the browser that one paired is listed
 with its own.
+
+`NOTIFICATIONS` says whether the browser has notifications on. It is `on`,
+`off`, or `not working`: the browser turned them on, and the web monitor
+sends it nothing, because its push service is at a host that the settings
+do not send to now ([Whether it runs](#whether-it-runs) says how to allow
+one). With no web monitor running, the command reads this from
+`subscriptions.json` and the settings. When that file cannot be read, the
+column shows `not known` and the command exits with 125 after it has listed
+everything else.
+
 Dates are in the machine's local time. Names and addresses are shown in
 quotes, with every character that would not be seen written as an escape,
 and cut to 64 bytes.
@@ -988,9 +1004,11 @@ climon2: error: the web monitor did not answer, so who is connected is not known
 
 `c2 web list --json` prints the same facts as one line of JSON: `browsers`
 and `passkeys`, each a list. A browser has `id`, `name`, `address`,
-`paired`, `last_used`, `views` and `since`; a passkey has `id`, `name`,
+`paired`, `last_used`, `views`, `since`, `notifications`,
+`notifications_working`, `notifications_ended` and `hide_names`; a passkey has `id`, `name`,
 `added` and `last_used`. Times are seconds since the Unix epoch. `views` and
-`since` are null when who is connected is not known, and a list is null
+`since` are null when who is connected is not known, the four fields of
+notifications are null when how they stand is not known, and a list is null
 when its file cannot be read. Names are plain data there, cleaned and not
 quoted.
 
@@ -1036,10 +1054,36 @@ then:
 climon2: error: the web monitor did not answer, so it may still show the old name. Nothing was stopped
 ```
 
-The command changes the list only while it holds `browsers.lock`. When
-another program goes on holding that lock for 5 seconds, the command renames
-nobody, names the lock and exits with 125. Stop that program, and run the
-command again.
+`c2 web edit --notifications off <browser>`, or `c2 w e -N off <browser>`,
+turns one paired browser's notifications off:
+
+```console
+$ c2 web edit --notifications off Phone
+Turned notifications off in "Phone" at "http://localhost:7280" (browser ID 5f2c91ab).
+```
+
+The command deletes that browser's subscription from `subscriptions.json`,
+so it works whether or not a web monitor runs, and then tells a running web
+monitor, which sends that browser nothing more. The browser stays paired
+and connected. A browser that you paired at more than one address has a
+line for each, and one whose notifications were off already says so. The
+only value is `off`: nothing on the serving machine turns a browser's
+notifications on. The browser's user does that, in the tab Notifications of
+its own Settings. Both options can be given at once. `c2 web edit` with
+neither is bad usage.
+
+A web monitor that runs and does not answer within 5 seconds is left
+running, and the command exits with 125. The subscription is out of the
+file by then:
+
+```text
+climon2: error: the web monitor did not answer, so it may still send that browser notifications. Nothing was stopped
+```
+
+The command changes either file only while it holds `browsers.lock`. When
+another program goes on holding that lock for 5 seconds, the command leaves
+what it had not reached as it was, names the lock and exits with 125. Stop
+that program, and run the command again.
 
 ### Revoking a browser
 
@@ -1060,7 +1104,10 @@ browser before it answers: when the command has ended with 0, that browser
 is connected no longer. Its page shows the pairing page and says
 `This browser is no longer paired with this web monitor. It was revoked, or
 went unused too long.` From then on the web monitor refuses that browser's
-key, until you pair the browser again.
+key, until you pair the browser again. The command also deletes that
+browser's notification subscription from `subscriptions.json`, so the
+browser is sent no notification from then on, and has none on when you pair
+it again.
 
 Text that is a paired browser's ID always means that browser, whatever
 another browser is named. A browser that you paired at more than one address
