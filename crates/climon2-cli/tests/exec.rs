@@ -1119,11 +1119,11 @@ fn kill_spawned(mut cli: Command, layout: &Layout, selector: &str) -> std::proce
 }
 
 /// ADR 0001, #2248: `c2 list` shows a session whose daemon answers its probe just short of
-/// two seconds, and leaves out, without deleting anything, one that has not answered at two
-/// seconds. The daemon is stopped, so it answers only when the test lets it, and the two
+/// two seconds, and says of one that has not answered at two seconds that it did not (#2292),
+/// deleting nothing. The daemon is stopped, so it answers only when the test lets it, and the two
 /// seconds pass only on the CLI's clock, which the test moves.
 #[test]
-fn list_waits_two_seconds_for_a_daemon_and_leaves_out_one_that_has_not_answered() {
+fn list_waits_two_seconds_for_a_daemon_and_says_when_one_has_not_answered() {
     let layout = Layout::new();
     let (mut terminal, metadata) = held_session(&layout, "hold");
     let daemon = metadata.daemon_pid as i32;
@@ -1133,10 +1133,13 @@ fn list_waits_two_seconds_for_a_daemon_and_leaves_out_one_that_has_not_answered(
     assert_eq!(unsafe { libc::kill(daemon, libc::SIGCONT) }, 0);
     let table = listed(listing);
     assert!(table.contains(id), "{table}");
+    assert!(!table.contains("unanswered"), "{table}");
 
     let (listing, clock) = list_of_a_stopped_daemon(&layout, daemon);
     clock.set(2_000);
-    assert_eq!(listed(listing), "No climon2 sessions running.\n");
+    let table = listed(listing);
+    assert!(table.contains(id), "{table}");
+    assert!(table.contains("  unanswered  "), "{table}");
     assert_eq!(unsafe { libc::kill(daemon, libc::SIGCONT) }, 0);
     assert_eq!(only_metadata(&layout).session_id, metadata.session_id);
 

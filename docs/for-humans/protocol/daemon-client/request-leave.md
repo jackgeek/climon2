@@ -75,7 +75,10 @@ Open or on a standalone [Kill](request-kill.md#implemented-behavior)'s
 connection, is `invalid_state` and the stream goes on. A peer may half-close
 after sending Leave and still read its Response.
 
-An attachment's Leave is an accepted detach. A controller first
+An attachment's Leave is an accepted detach. Input the daemon accepted from
+a controller before its Leave
+[still reaches the command](request-input.md#when-the-controller-stops-controlling).
+The controller first
 receives the [release](../../../../GLOSSARY.md#restoration-and-presentation) of its
 [presentation](../../../../GLOSSARY.md#restoration-and-presentation) as
 [Display](event-display.md), then control is

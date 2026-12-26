@@ -1654,6 +1654,7 @@ fn follow_script() -> ! {
 
 /// A raw bracketed-paste application recording every byte it reads until
 /// `END`; with a `query`, it asks the terminal once its first input arrives.
+/// In the mode `reads-late` it reads nothing until the file `reads` exists.
 fn record_input(file: &str, query: Option<&str>) -> ! {
     let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
     assert_eq!(unsafe { libc::tcgetattr(0, termios.as_mut_ptr()) }, 0);
@@ -1664,6 +1665,9 @@ fn record_input(file: &str, query: Option<&str>) -> ! {
     assert_eq!(unsafe { libc::tcsetattr(0, libc::TCSANOW, &termios) }, 0);
     print!("\x1b[?2004hfixture-ready");
     io::stdout().flush().unwrap();
+    if std::env::var("DAEMON_FIXTURE_MODE").unwrap() == "reads-late" {
+        wait_file(Path::new("reads"));
+    }
     let mut pasted = Vec::new();
     let mut buffer = [0; 4096];
     while !pasted.ends_with(b"END") {
@@ -1879,7 +1883,7 @@ fn fixture_child() {
         print!("INPUT-ACCEPTED");
         std::process::exit(42);
     }
-    if mode == "paste-record" {
+    if mode == "paste-record" || mode == "reads-late" {
         record_input("pasted", None);
     }
     if mode == "reply-record" {

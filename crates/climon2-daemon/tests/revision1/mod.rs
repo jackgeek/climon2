@@ -11,6 +11,7 @@ mod idle;
 mod interactive;
 mod kept;
 mod last_screen;
+mod leaving;
 mod limits;
 mod notifications;
 mod passive;
@@ -269,6 +270,14 @@ fn turns(session: &Session) -> (u64, u64) {
     let counts = fs::read_to_string(clock_file(session).with_extension("turns")).unwrap();
     let (turns, sleeps) = counts.split_once(' ').unwrap();
     (turns.parse().unwrap(), sleeps.parse().unwrap())
+}
+
+/// How many milliseconds away the next deadline on the controllable clock was
+/// at the last sleep the daemon of `session` took before it acknowledged that
+/// clock's last value.
+fn last_rest(session: &Session) -> u64 {
+    let left = fs::read_to_string(clock_file(session).with_extension("rest")).unwrap();
+    left.parse().unwrap()
 }
 
 /// Holds the daemon at the start of its next turn, through the controllable

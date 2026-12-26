@@ -94,8 +94,12 @@ impl Pty {
 
     /// Waits at most `timeout` for output (or hangup) without reading it,
     /// or for any of `others`; on Windows also for the command's end
-    /// ([`Hosted::wait`]).
-    pub fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+    /// ([`Hosted::wait`]); and, when `room` is wanted, once the terminal
+    /// takes input again.
+    pub fn wait<'a>(&'a self, others: Vec<Watch<'a>>, room: bool, timeout: Duration) {
+        if room {
+            return self.hosted.wait_for_room(others, timeout);
+        }
         self.hosted.wait(others, timeout);
     }
 

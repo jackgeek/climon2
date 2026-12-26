@@ -4428,6 +4428,27 @@ fn inp_02_more_reports_than_a_terminal_holds_send_no_escape() {
     selecting::finish(&package);
 }
 
+/// INP-02 (Monitor, against a real daemon, #2367): an Escape that ends as
+/// many bytes as a full macOS terminal holds, read together, reaches the
+/// session with no key after it. The wheel reports before it do nothing in
+/// the live view.
+#[test]
+fn inp_02_an_escape_that_ends_a_full_terminal_needs_no_key_after_it() {
+    use support::selecting::{self, print, until};
+    let package = Package::new();
+    selecting::configure_with(&package, "chrome = false\n", "");
+    let mut terminal = selecting::monitor(&package, false);
+    print(&package, &mut terminal, b"READY", "READY");
+    let monitor = monitor_process(&package).0;
+    let full = [&b"\x1b[<65;1;2M".repeat(102)[..], b"x\x1b"].concat();
+    assert_eq!(full.len(), 1022);
+    read_alone(&mut terminal, monitor, &full);
+    until(&terminal, "the Escape", |screen| {
+        screen.contains("READYx^[")
+    });
+    selecting::finish(&package);
+}
+
 /// INP-02 (Monitor) and HLP-02 (Monitor, Escape), by owner decisions on
 /// #106, #105 and #109: Escape handling does not depend on read
 /// fragmentation and uses no timer. Down split right after its Escape and

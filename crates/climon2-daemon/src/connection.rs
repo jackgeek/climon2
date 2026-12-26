@@ -19,7 +19,7 @@ const WRITE_WINDOW: usize = 16 * 1024 * 1024;
 /// How long a reader with queued output may take none of it before it is
 /// lost, on the turn clock; and how long a closing connection may wait, once
 /// all its output is written, for its client to end its side.
-const NO_PROGRESS: Duration = Duration::from_secs(5);
+pub(crate) const NO_PROGRESS: Duration = Duration::from_secs(5);
 
 /// Diagnostic text of every Fatal error; its code says what failed.
 const FATAL_MESSAGE: &str = "connection-fatal revision-1 failure";

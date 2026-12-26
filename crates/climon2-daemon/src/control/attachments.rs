@@ -313,13 +313,20 @@ pub(super) enum Departure {
 }
 
 impl Departure {
-    /// A departing controller's presentation is released when it detaches;
-    /// a lost one has nothing left to release it to. A non-controlling
+    /// A controller that detaches leaves its unwritten input to the command,
+    /// also what it typed before a restoration it has not confirmed, and
+    /// its presentation is released. A lost one's input is dropped, and it
+    /// has nothing left to release its presentation to. A non-controlling
     /// attachment was released when it was revoked.
-    fn of_controller(self, conn: ConnectionId) -> Vec<Effect> {
+    fn of_controller(self, controller: &Controller) -> Vec<Effect> {
+        let conn = controller.conn();
         match self {
-            Self::Detach => vec![Effect::Release { conn }],
-            Self::Lost => Vec::new(),
+            Self::Detach => vec![
+                Effect::LeavePendingInput { conn },
+                Effect::ClosePaste,
+                Effect::Release { conn },
+            ],
+            Self::Lost => controller.end_admission(),
         }
     }
 }
@@ -443,8 +450,7 @@ impl Attachments {
     /// connections close, each already released when its control was
     /// revoked.
     fn hand_back(self, departure: Departure, grants: &mut Grants) -> (Open, Vec<Effect>) {
-        let mut effects = self.controller.end_admission();
-        effects.extend(departure.of_controller(self.controller.conn()));
+        let mut effects = departure.of_controller(&self.controller);
         let mut others = self.others.into_iter();
         let remaining = match (others.next(), grants.issued.next_grant()) {
             (Some(recent), Some(fresh)) => {

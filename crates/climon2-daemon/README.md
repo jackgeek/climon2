@@ -131,15 +131,17 @@ loop iteration reads at most 32 KiB from the PTY and feeds it to the VT,
 whether or not any client is attached; a slow or absent client never stops the
 command's output. Between iterations the loop sleeps until its next turn has
 work (#1461): it waits, through the platform waiting seam and without reading,
-on the PTY, the listener, each connection (frames while it receives, room while
-output is queued) and the self-pipe that SIGTERM and SIGCHLD write. While work
+on the PTY (output, and room while it takes none of the input it is owed), the
+listener, each connection (frames while it receives, room while output is
+queued) and the self-pipe that SIGTERM and SIGCHLD write. While work
 is under way that it looks at every turn (the command's end, a synchronized
-update, a restoration, input owed to the PTY, queued output, a connection
+update, a restoration, input the PTY still takes, queued output, a connection
 without its hello or closing, and a clipboard copy still on its way) the wait
 lasts at most 2 ms; otherwise it lasts until the next deadline: the next job
-look, the status detector's next sample or user-window end, or the end of the
-initial attach window. The loop empties the self-pipe before a turn looks for
-signals, so a signal that comes after that look, even just before the wait
+look, the status detector's next sample or user-window end, the end of the
+initial attach window, or the end of the five seconds that input left behind
+may hold a client's up (#2251). The loop empties the self-pipe before a turn
+looks for signals, so a signal that comes after that look, even just before the wait
 begins, ends the wait. A session whose command prints nothing so wakes its
 daemon about twice a second, not 500 times. On Linux a running command whose
 terminal every process closed would end each wait at once; the platform then
@@ -147,8 +149,8 @@ holds the command's side open until the command ends, so its daemon sleeps too,
 and what is printed once the terminal is opened again still arrives (#1909).
 On Windows the platform's output thread and a thread that waits for the
 command's end raise a socket that the same wait watches, so the loop sleeps
-there too, and a command that left its console and goes on ends no wait
-(#1926, #1921). The VT's terminal replies go to the
+there too; the input thread raises it once a full queue has room again. A
+command that left its console and goes on ends no wait (#1926, #1921). The VT's terminal replies go to the
 PTY; its filtered live output goes to the controller only.
 
 Authenticated connections use core's typed protocol messages and connection
@@ -530,13 +532,16 @@ Acquire; Input, Resize and Ready are `not_attached` and Focus
 among the opened connections that receive core metadata.
 
 Every PTY byte goes through one ordered write queue (`PtyWrites`): terminal
-replies, the Focus report on newly enabled reporting and paste cleanup bytes
-ahead of queued input, which holds a controller's Input and Focus reports in
+replies and the Focus report on newly enabled reporting ahead of queued input, which holds a controller's Input and Focus reports in
 request order, and a partly written unit always completes before the next
 starts, so sequences never interleave across partial writes. Input is admitted only from the
-controller of the current control period after its `Ready`; when admission
-ends, its unwritten input is discarded and, if an application paste is open
-while mode 2004 is set, closing-marker cleanup bytes are queued. A PTY write
+controller of the current control period after its `Ready`. When a takeover, a
+loss or a termination ends its admission, its unwritten input is discarded. A
+controller that yields or leaves has its input marked as left instead: it stays
+in its place, belongs to no connection any more, and is dropped once a client's
+input has waited five seconds behind it on the turn clock (#2251). Either way
+the place where the admission ended is marked in the queue, and an application
+paste open there while mode 2004 is set is closed. A PTY write
 failure is an authoritative session failure.
 
 Control is a pure state machine (`control.rs` and the modules under
@@ -709,6 +714,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
 | A quiet session's daemon sleeps between turns ([#1461](https://github.com/jackgeek/climon2/issues/1461)): watched by a monitor over a minute of 250 ms clock steps, each step costs exactly one turn, which ends in a sleep with nothing under way | `a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between`; what comes between a turn's look and its wait still ends the wait: `sigterm_…`, `the_commands_end_…`, `a_client_…` and `a_clock_step_just_before_an_idle_wait_…` in `tests/revision1/idle.rs`; the unit tests `the_next_due_work_is_the_next_sample_or_the_user_windows_end` in `src/status.rs` and the job-look pacing tests in `src/pty.rs` |
 | A command that closed its terminal and goes on leaves its daemon asleep ([#1909](https://github.com/jackgeek/climon2/issues/1909)): one turn per clock step, its end noticed at once with its status, and its output once it opens the terminal again | `a_command_that_closed_its_terminal_leaves_its_daemon_asleep_until_something_happens`, `a_command_that_opens_its_closed_terminal_again_is_heard` |
+| Input that a command does not read keeps no daemon awake ([#2251](https://github.com/jackgeek/climon2/issues/2251)): once the terminal takes no more, each clock step costs one turn, and all of the input arrives once the command reads; with a client's input behind it, the daemon sleeps no longer than until the five seconds are over | `input_that_waits_for_the_command_leaves_the_daemon_asleep_until_it_reads` and `a_daemon_that_waits_for_the_command_sleeps_until_the_five_seconds_are_over` (`tests/revision1/leaving.rs`); `climon2-platform`'s `a_wait_for_room_ends_once_the_command_reads` (`tests/pty_hosted_unix.rs`) and the tests of `src/pty.input.windows.rs` |
 | On Windows a quiet session's daemon sleeps between turns ([#1926](https://github.com/jackgeek/climon2/issues/1926)), and so does that of a command that left its console and goes on ([#1921](https://github.com/jackgeek/climon2/issues/1921)): over a minute of 250 ms clock steps each costs one turn, and the command's end is noticed at once | `climon2-cli`'s `tests/idle_windows.rs`; what comes between a look and the wait still ends the wait: `climon2-platform`'s `the_leaders_end_just_before_a_wait_ends_it` (`tests/pty_windows.rs`) and `output_queued_just_before_the_wait_sleeps_ends_it` (`src/pty.output.windows.rs`) |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
@@ -807,7 +813,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CTL-04 (Contract): a departing controller, by Leave or by loss, hands control back to the most recently controlling remaining attachment first, otherwise the newest registration is promoted (`successor`) at the session's geometry, with no resize or input; the leave policy applies only after succession, so a registered monitor keeps the session alive; the promotion's restoration is canonical at the effective geometry, while an ordinary attachment on an oversized host keeps its Derived restoration; a loss after the command exited still promotes, and its restoration precedes Command final | `departures_hand_control_back_first_then_promote_the_newest_registration`, `monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
 | CTL-04 (Fault, races): a Leave read after a promotion detaches the promoted attachment (`attachment_detached: true`), and one read first removes the registration, which is then never promoted; a committed Kill overrides succession, and a registration promoted before the Kill ends with the session as an attachment | `leave_racing_a_promotion_removes_the_registration_or_the_attachment_atomically`, `a_committed_kill_overrides_succession`, `a_registration_promoted_before_a_kill_ends_as_an_attachment` |
 | CTL-04 (Fault, `rejection-overflow` and `CLIMON2_DAEMON_HOLD` hooks): a connection lost to its own output queue's overflow departs at once, before anything the daemon reads later in the same pass. A registration lost in the pass that reads the final attachment's Leave is never promoted, and the session stays detached. A non-controlling attachment lost in the pass that reads the controller's Leave is never handed control: an ordinary session stays detached as if it had left first, and a registration behind it is promoted under the very next control period. A controller lost in the pass that reads a registration's Leave promotes that registration first, so it leaves as an attachment | `a_registration_lost_to_an_overflow_is_never_promoted`, `an_attachment_lost_to_an_overflow_never_inherits_control`, `an_attachment_lost_to_an_overflow_yields_to_the_next_registration`, `a_controller_lost_to_an_overflow_promotes_before_a_later_leave` |
-| CTL-06 (Contract, `yield-v1`): a monitor's Yield ends its attachment and keeps its connection, a passive monitor connection again that receives no Display; a yielding controller hands control back to the most recently controlling remaining attachment (`hand_back`) and no registration is promoted; a non-controlling attachment's Yield changes nothing for the controller; with no attachment left an ordinary or kept session runs on detached, with no controller, and outlives the loss of every monitor; a registration's Yield is a no-op; Yield is `session_terminating` during committed termination, and once the counters are exhausted the remaining attachments are failed | `a_yield_hands_control_back_and_promotes_nobody`, `a_yield_without_control_ends_only_the_attachment`, `a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controller`, `committed_termination_refuses_a_yield_and_a_retake`, and the unit tests in `control::yielding::tests` |
+| CTL-06 (Contract, `yield-v1`): a monitor's Yield ends its attachment and keeps its connection, a passive monitor connection again that receives no Display; a yielding controller hands control back to the most recently controlling remaining attachment (`hand_back`) and no registration is promoted; a non-controlling attachment's Yield changes nothing for the controller; with no attachment left an ordinary or kept session runs on detached, with no controller, and outlives the loss of every monitor; a registration's Yield is a no-op; Yield is `session_terminating` during committed termination, and once the counters are exhausted the remaining attachments are failed; input accepted before a Yield or Leave reaches the command ahead of the next controller's, which it holds up for five seconds at most | `a_yield_hands_control_back_and_promotes_nobody`, `a_yield_without_control_ends_only_the_attachment`, `a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controller`, `committed_termination_refuses_a_yield_and_a_retake`, `keys_typed_right_before_a_deliberate_departure_reach_the_command`, `a_command_that_reads_late_gets_all_that_was_accepted_before_a_departure`, `a_command_that_never_reads_holds_the_next_controller_up_for_five_seconds`, `a_takeover_drops_only_the_input_of_the_controller_it_revokes`, and the unit tests in `control::yielding::tests` and `session::writes::tests` |
 | CTL-07 (Contract, `yield-v1`): a Retake naming the control period last held is granted at once while the session has no controller and no period has started since: Control granted (`retake`), its restoration, and a success naming the new authority; it is declined with no effect while the session has a controller, once another client has controlled the session since, even after that control ended, and for a period never issued; `session_terminating` during committed termination, and `resource_limit` (LIM-05, `CLIMON2_DAEMON_ISSUED` hook) when it would be granted but the last period is issued | `a_retake_is_granted_only_while_nobody_has_controlled_the_session_since`, `committed_termination_refuses_a_yield_and_a_retake`, `a_retake_is_refused_once_the_last_control_period_is_issued`, and the unit tests in `control::yielding::tests` |
 | CTL-09 (Contract, `yield-v1`, #1913): a session that ends while yielded sends its last screen, marked as such and under a new restoration of the period yielded, to the connection that yielded control last, before its Command final; that connection receives no Display while the session runs; a passive monitor connection that never controlled the session, a monitor whose yielded session another client controlled since, and every connection of a session that ends under a client's control receive the Command final alone; a monitor that reads nothing delays neither the Command final of another connection nor the daemon's end; a last screen over its bound, or of a screen not settled, is not sent | `tests/revision1/last_screen.rs`: `a_session_that_ends_while_yielded_sends_its_last_screen_to_who_yielded_it`, `a_monitor_whose_yielded_session_was_controlled_since_receives_no_last_screen`, `a_session_that_ends_under_another_clients_control_sends_no_last_screen`, `a_monitor_that_reads_nothing_delays_neither_the_end_nor_another_connection`, `a_last_screen_over_its_bound_is_not_sent`; the unit tests in `control::yielding::tests`, with `the_last_screen_is_not_sent_while_the_screen_is_not_settled`; `a_last_screen_fits_up_to_half_the_live_queue_limit` (`session/delivery.rs`) |
 | COM-01 (Contract, `yield-v1` selection, and the `CLIMON2_DAEMON_WITHHOLD` hook): the hello advertises `yield-v1` and only a monitor-mode Open selects it; an interactive Open drops it when optional and is rejected when it requires it, as is a Kill requiring it; Yield and Retake are `unsupported_capability` without effects on a connection that did not select it or opened nothing. A session daemon that withholds the family does not advertise or select it and behaves as before: a monitor keeps the control it took, its Leave hands control back and the final attachment's Leave promotes the registration | `yield_and_retake_need_the_family_a_monitor_open_selected`, `a_session_daemon_without_the_family_behaves_as_before`, `hello_advertises_revision1_beside_the_frozen_tokens_and_state` |
@@ -908,7 +914,8 @@ start its next turn and writes `PATH.held`; whatever it receives meanwhile is
 served in the turn that follows, at the clock set before `PATH.hold` is
 removed. Just before `PATH.ack` the daemon writes `PATH.turns`: the turns
 it has started and the sleeps it took with nothing under way, separated by a
-space. The daemon listens at `PATH.wake`; a test that connects to it whenever
+space, and `PATH.rest`: how many milliseconds away the next deadline on this
+clock was at the last of those sleeps. The daemon listens at `PATH.wake`; a test that connects to it whenever
 it changes PATH or creates `PATH.hold` makes the daemon sleep, once idle, until
 the next connection, as time moves only when the test sets it. Until its first
 connection, or when it cannot listen there, the daemon reads PATH every 2 ms,

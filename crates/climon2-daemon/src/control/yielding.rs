@@ -108,10 +108,10 @@ mod tests {
         authority
     }
 
-    /// A ready controller's yield: its admission ends and its presentation
-    /// is released, as by a detach.
+    /// A controller's yield: its unwritten input is left to the command and
+    /// its presentation is released, as by a detach.
     fn yielded(conn: ConnectionId) -> Vec<Effect> {
-        [&ended_admission(conn)[..], &[Release { conn }]].concat()
+        detached(conn).to_vec()
     }
 
     /// CTL-06 (pure decision): a yielding controller hands control back to
@@ -165,18 +165,16 @@ mod tests {
         }
     }
 
-    /// CTL-06 (pure decision): a controller that was never ready yields
-    /// with its release alone, and an attachment whose control was revoked
+    /// CTL-06 (pure decision): a controller that is not ready yields as a
+    /// ready one does, since what it typed before a new restoration began
+    /// may still wait (#2251), and an attachment whose control was revoked
     /// yields its attachment with no effect on the controller.
     #[test]
     fn a_yield_releases_only_what_the_attachment_still_has() {
         let mut control = ordinary(host());
         control.register(M);
         control.acquire(M).0.unwrap();
-        assert_eq!(
-            control.yield_control(M),
-            (Ok(true), vec![Release { conn: M }])
-        );
+        assert_eq!(control.yield_control(M), (Ok(true), yielded(M)));
 
         let mut control = ordinary(host());
         acquiring(&mut control, M);

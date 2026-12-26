@@ -20,7 +20,7 @@ use std::process::Command;
 /// A kept session of `mode` on both clocks standing still, whose daemon
 /// was woken once and so sleeps from then on until something happens; and
 /// its timers clock.
-fn resting(mode: &str) -> (Session, StillClock) {
+pub(super) fn resting(mode: &str) -> (Session, StillClock) {
     resting_with(mode, |_| ())
 }
 
