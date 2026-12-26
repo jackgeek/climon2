@@ -1386,8 +1386,9 @@ What it promises:
   keep it`, once. A web monitor that did not run then sends it when it
   starts, with the whole days that are left: `in 2 days`, `in 1 day` or
   `today`. A day still counts as whole in its first hour, so one that ran
-  all the time says 3 days, also when it looks a moment late. A pairing that has ended gets none. That it was warned is written to the file, with the last
-  use it was warned for, before the warning is handed over, so no web
+  all the time says 3 days, also when it looks a moment late. A pairing that
+  has ended gets none. That it was warned is written to the file, with the
+  last use it was warned for, before the warning is handed over, so no web
   monitor warns twice for one end. A browser that is used afterwards is
   warned again for its later end.
 - **Off from anywhere, on only by the browser.** `c2 web edit
