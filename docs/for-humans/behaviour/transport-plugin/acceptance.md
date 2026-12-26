@@ -473,7 +473,9 @@ run. Struck through are those that exist:
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
 - ~~a first-party plugin's running of its provider's program on a supplied
   clock, for the TS, DT, NG and SSH rows~~ (#2417, in
-  [`climon2-plugin-base`](../../../../crates/climon2-plugin-base/README.md));
+  [`climon2-plugin-base`](../../../../crates/climon2-plugin-base/README.md)),
+  ~~and its prompts, for TS-04, FP-07 and the sign-in rows of DT, NG and
+  SSH~~ (#2418, in the same crate);
 - ~~a clock input for each first-party plugin's own timers~~ (#2416, in
   [`climon2-plugin-base`](../../../../crates/climon2-plugin-base/README.md)), and the test-build
   clock hook for Plugin-layer waits over 15 seconds. The Plugin-layer tests

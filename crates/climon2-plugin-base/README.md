@@ -37,8 +37,49 @@ places to dial, and `Release`, the end of the monitor's interest in it. It
 answers the first at once, with `Host::candidates` or an error, and calls
 `Host::ready` when asking again is worth it.
 
-What is not here yet, because no plugin needs it: addresses in an `up` notice
-and prompts. The ticket that needs one adds it here.
+What is not here yet, because no plugin needs it: addresses in an `up`
+notice. The ticket that needs them adds them here.
+
+## Prompts
+
+A plugin speaks to its user only through its host: a
+[`show`](../../docs/for-humans/protocol/transport-plugin/show.md) for a message
+to read, an [`ask`](../../docs/for-humans/protocol/transport-plugin/ask.md) for
+one line to type. It prints nothing for the user itself.
+
+- **`Host::show`** takes a `Show`: the plugin's own words, and optionally an
+  `Address` and a `Passcode`. Those two can only be made by `Address::parse`
+  and `Passcode::parse`, which give nothing for text outside the form the
+  contract allows. So what a provider's program printed reaches the user only
+  if it is such an address or code, whole. `Address::host` and
+  `Address::after_host` let the plugin check that it is its provider's own.
+- **`Host::ask`** takes the question and `Typing::Hidden` or `Typing::Seen`.
+  There is no default.
+- Both give a `Prompt`. What becomes of it comes later, as
+  `Event::Answered` with a `Reply`:
+
+  | `Reply` | Meaning | What the plugin does |
+  |---|---|---|
+  | `Dismissed` | The user read a `show`. It does not say they did what it asked. | Goes on watching its provider. |
+  | `Typed` | The line the user gave an `ask`. | Hands `Typed::expose` to the provider's own keeping, and to nothing else. |
+  | `Cancelled` | The user backed out. | Does not ask again at once. |
+  | `Unsupported` | This host has nowhere to show a prompt. | Sends no other prompt, and stays in `sign-in-needed`. |
+  | `Refused` | The host did not show it, or its answer had no form the base knows. | Treats it as never shown. |
+
+- **`Host::withdraw`** withdraws a prompt that is no longer needed, with
+  `prompt-done`. Nothing more is told of it.
+- **One prompt.** A plugin has one prompt open at most, so a new `show` or
+  `ask` withdraws the one that is open. The host sets no deadline, and the
+  base sets none either.
+- **A typed line may be a secret.** `Typed` shows nothing in debug text. Do
+  not put it in a `state`, a `Trouble`, standard error, a file, or the
+  arguments or environment of a program.
+- **The state.** `State::SignInNeeded` may carry a `message`. The host of
+  contract version 1 does not show it, so a plugin that wants its user to read
+  why it waits says so in a `show`.
+
+The text of a prompt is the plugin's own. The host refuses one over 1,000
+characters; the base does not cut or check it.
 
 ## Running the provider's program
 

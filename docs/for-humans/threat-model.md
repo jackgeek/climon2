@@ -91,10 +91,16 @@ Three other boundaries have their own records and are not repeated here:
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
-- **climon2's own `tailscale` plugin**, beside a hub monitor, only reads. It
-  asks the user's `tailscale` program for its version and its status and
-  changes nothing: it never turns Tailscale on or off, signs in or out, or
-  opens a port. It runs the program by its full path, from the `program`
+- **climon2's own `tailscale` plugin**, beside a hub monitor, asks the
+  user's `tailscale` program for its version and its status, and never turns
+  Tailscale on or off, signs out, or opens a port. On a machine that is
+  signed out it runs `tailscale login` and passes on the sign-in address.
+  The login stays in Tailscale's own store: the plugin never sees it, keeps
+  nothing and logs nothing of it. What `tailscale login` prints is checked
+  for form: only an address on Tailscale's own sign-in site, alone on its
+  line, is shown, and any other is refused and not shown. This does not vouch
+  for the `tailscale` program itself, which is the user's. The sign-in ends
+  with the plugin and when the user backs out of it. It runs the program by its full path, from the `program`
   option, `PATH` or Tailscale's usual place, never from the working directory,
   and does not check who else could have replaced it: like any command the user
   types, it is only as safe as the folders on `PATH`. The addresses it gives are

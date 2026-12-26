@@ -52,13 +52,21 @@ impl Status {
 
     /// How Tailscale stands while its status is this.
     pub fn standing(&self) -> Standing {
-        let expired = self.this.as_ref().is_some_and(|machine| machine.expired);
         match self.backend.as_str() {
             "NeedsLogin" => Standing::SignedOut,
             "NeedsMachineAuth" => Standing::Unapproved,
-            "Running" if expired => Standing::Expired,
-            "Running" => Standing::Running,
+            "Running" => self.running(),
             other => Standing::NotUp(Trouble::new(Code::ProviderError, why_not_up(other))),
+        }
+    }
+
+    /// Tailscale runs, which is of use while this machine's key is good.
+    fn running(&self) -> Standing {
+        let expired = self.this.as_ref().is_some_and(|machine| machine.expired);
+        if expired {
+            Standing::Expired
+        } else {
+            Standing::Running
         }
     }
 

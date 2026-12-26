@@ -131,6 +131,13 @@ impl SignIn {
     /// open prompt.
     pub fn turn(&mut self, now: Duration, event: &Event, host: &mut Host) {
         match event {
+            Event::Answered { prompt, reply } => self.answered(now, *prompt, reply, host),
+            event => self.ran(now, event, host),
+        }
+    }
+
+    fn ran(&mut self, now: Duration, event: &Event, host: &mut Host) {
+        match event {
             Event::Printed { run, line, .. } if Some(*run) == self.login => {
                 self.printed(now, line, host);
             }
@@ -140,10 +147,6 @@ impl SignIn {
                 if *end != RunEnd::Exited(Some(0)) {
                     self.tell(Notice::failed(self.denied, OS), host);
                 }
-            }
-            Event::Answered { prompt, reply } if Some(*prompt) == self.open => {
-                self.open = None;
-                self.answered(now, reply, host);
             }
             _ => {}
         }
@@ -196,20 +199,27 @@ impl SignIn {
         }
     }
 
-    fn answered(&mut self, now: Duration, reply: &Reply, host: &mut Host) {
+    fn answered(&mut self, now: Duration, prompt: Prompt, reply: &Reply, host: &mut Host) {
+        if self.open != Some(prompt) {
+            return;
+        }
+        self.open = None;
         match reply {
             Reply::Unsupported => {
                 self.mute = true;
                 self.end_login(host);
             }
-            Reply::Cancelled | Reply::Refused => {
-                if let Some(Notice::Address(_)) = self.told {
-                    // The user does not want this sign-in, or never saw it.
-                    self.told = None;
-                    self.give_up(now, host);
-                }
-            }
+            Reply::Cancelled | Reply::Refused => self.abandoned(now, host),
             Reply::Dismissed | Reply::Typed(_) => {}
+        }
+    }
+
+    /// The user does not want what the prompt asked, or never saw it. A
+    /// sign-in ends with its address; a notice asked nothing.
+    fn abandoned(&mut self, now: Duration, host: &mut Host) {
+        if let Some(Notice::Address(_)) = self.told {
+            self.told = None;
+            self.give_up(now, host);
         }
     }
 
@@ -246,6 +256,25 @@ fn names_a_place(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another part of the plugin may prompt too: what becomes of its
+    /// prompt is nothing to the sign-in.
+    #[test]
+    fn an_answer_to_another_prompt_is_not_the_sign_ins() {
+        let mut host = Host::default();
+        let other = host.show(&Notice::ByHand.show());
+        let mut sign_in = SignIn::default();
+        let now = Duration::from_secs(1);
+        sign_in.saw(now, &Standing::Unapproved, None, &mut host);
+        let own = sign_in.open.expect("a prompt of its own");
+        assert_ne!(own, other);
+        for (prompt, left) in [(other, (Some(own), false)), (own, (None, true))] {
+            let reply = Reply::Unsupported;
+            let answered = Event::Answered { prompt, reply };
+            sign_in.turn(now, &answered, &mut host);
+            assert_eq!((sign_in.open, sign_in.mute), left);
+        }
+    }
 
     /// `sudo` is named where there is one, and only for a refusal.
     #[test]

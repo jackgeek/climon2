@@ -96,13 +96,10 @@ impl Address {
     pub fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix(SCHEME)?;
         let ends = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let (name, port) = match rest[..ends].split_once(':') {
-            Some((name, port)) => (name, Some(port)),
-            None => (&rest[..ends], None),
-        };
-        let fits =
-            text.len() <= LONGEST_ADDRESS && text.bytes().all(|byte| byte.is_ascii_graphic());
-        (fits && is_name(name) && port.is_none_or(is_port)).then(|| Self {
+        let name = name_of(&rest[..ends])?;
+        let fits = text.len() <= LONGEST_ADDRESS;
+        let printable = text.bytes().all(|byte| byte.is_ascii_graphic());
+        (fits && printable).then(|| Self {
             whole: text.to_owned(),
             name_ends: SCHEME.len() + name.len(),
         })
@@ -117,6 +114,16 @@ impl Address {
     pub fn after_host(&self) -> &str {
         &self.whole[self.name_ends..]
     }
+}
+
+/// The name in `authority`, which is a DNS name and may have a port after
+/// it.
+fn name_of(authority: &str) -> Option<&str> {
+    let (name, port) = match authority.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (authority, None),
+    };
+    (is_name(name) && port.is_none_or(is_port)).then_some(name)
 }
 
 /// Whether `name` is a DNS name: labels of letters, digits and hyphens
@@ -168,21 +175,32 @@ pub(crate) enum Kind {
 impl Reply {
     /// What the host's answer to a prompt of `kind` says.
     pub(crate) fn read(kind: Kind, result: Option<Value>, error: Option<&Value>) -> Self {
-        if let Some(error) = error {
-            return match error["data"]["code"].as_str() {
-                Some("cancelled") => Self::Cancelled,
-                Some("unsupported") => Self::Unsupported,
-                _ => Self::Refused,
-            };
+        match error {
+            Some(error) => Self::refusal(error),
+            None => Self::answer(kind, result).unwrap_or(Self::Refused),
         }
-        match (kind, result) {
-            (Kind::Show, Some(_)) => Self::Dismissed,
-            (Kind::Ask, Some(Value::Object(mut result))) => match result.remove("answer") {
-                Some(Value::String(line)) => Self::Typed(Typed(line)),
-                _ => Self::Refused,
-            },
+    }
+
+    fn refusal(error: &Value) -> Self {
+        match error["data"]["code"].as_str() {
+            Some("cancelled") => Self::Cancelled,
+            Some("unsupported") => Self::Unsupported,
             _ => Self::Refused,
         }
+    }
+
+    /// What `result` says, when it is in the form of its kind.
+    fn answer(kind: Kind, result: Option<Value>) -> Option<Self> {
+        let result = result?;
+        match kind {
+            Kind::Show => Some(Self::Dismissed),
+            Kind::Ask => Self::typed(&result),
+        }
+    }
+
+    fn typed(result: &Value) -> Option<Self> {
+        let line = result.get("answer")?.as_str()?;
+        Some(Self::Typed(Typed(line.to_owned())))
     }
 }
 

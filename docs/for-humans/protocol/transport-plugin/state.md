@@ -58,7 +58,11 @@ How the host reads the rest:
   `internal`.
 - A `retrying` without a `code` shows no sentence, and its `message` is not
   shown.
-- With any other state, `code` and `message` are ignored.
+- With any other state, `code` and `message` are ignored. A plugin may
+  still send a `message` with `sign-in-needed`, as climon2's own `tailscale`
+  plugin does while a machine waits to be approved. The user does not read it
+  there: a plugin that wants them to know why it waits says so in a
+  [`show`](show.md).
 - A notice whose `state` is missing, not a string or not one of the five is
   ignored whole, as a notification the host does not know is. What the plugin
   said last stays.
