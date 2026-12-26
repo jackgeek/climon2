@@ -118,7 +118,7 @@ Three other boundaries have their own records and are not repeated here:
 | A paired browser and the web monitor | Everything. |
 | The transport provider, if the chosen transport has one | Reading and altering all traffic, including the page's own script. The web monitor says so when it starts. No other third party is trusted with any of it. |
 | A push service, once a paired browser has notifications turned on | Knowing that the web monitor exists, the serving machine's IP address, and when, how often and to which device a notification goes. Delivering, delaying or dropping notifications. Never what one says, and nothing at the web monitor. |
-| An installed transport plugin | Running as the user, as code the user chose to install: climon2 does not sandbox it. It never decides who gets in, and an identity a provider reports is ignored. What it says is checked for form before it is used or shown ([ADR 0028](../adr/0028-transport-plugins-are-separate-programs.md#trust)). |
+| An installed transport plugin | Running as the user, as code the user chose to install: climon2 does not sandbox it. It never decides who gets in, and an identity a provider reports is ignored. What it says is checked for form before it is used or shown. What it writes to its standard error goes only to the log, without control characters and up to a fixed size for each plugin process. One that breaks the contract is killed, and one that crashed is restarted only after a delay that grows to a minute ([ADR 0028](../adr/0028-transport-plugins-are-separate-programs.md#trust)). |
 
 A provider is trusted because nothing climon2 does in the browser could
 prevent it: the script that would do the protecting arrives through the

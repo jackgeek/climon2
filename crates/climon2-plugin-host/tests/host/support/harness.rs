@@ -119,3 +119,16 @@ impl Harness {
         self.plugin.borrow().killed
     }
 }
+
+impl Harness {
+    /// Whether the process the plugin started is still running.
+    pub fn child(&self) -> bool {
+        self.plugin.borrow().child
+    }
+
+    /// Moves the clock on by `time` with no turn taken.
+    pub fn later(&mut self, time: Duration) -> Duration {
+        self.now += time;
+        self.now
+    }
+}

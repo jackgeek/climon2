@@ -51,6 +51,17 @@ pub enum Resolve {
     Silent,
 }
 
+/// What the stand-in does when its host stops it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stop {
+    /// Takes down what it started and exits, at `stop`.
+    Exact,
+    /// Ignores `stop`, and does the same when its standard input closes.
+    AtClose,
+    /// Ignores both.
+    Ignores,
+}
+
 #[derive(Debug)]
 pub struct StandIn {
     name: &'static str,
@@ -71,6 +82,13 @@ pub struct StandIn {
     output: Vec<u8>,
     exited: bool,
     pub killed: bool,
+    stop: Stop,
+    /// Whether a process it started is running.
+    pub child: bool,
+    /// Whether the host closed its standard input.
+    pub closed: bool,
+    /// What it wrote to its standard error and the host has not taken.
+    errors: Vec<u8>,
 }
 
 impl StandIn {
@@ -91,6 +109,10 @@ impl StandIn {
             output: Vec::new(),
             exited: false,
             killed: false,
+            stop: Stop::Exact,
+            child: false,
+            closed: false,
+            errors: Vec::new(),
         }
     }
 
@@ -117,6 +139,29 @@ impl StandIn {
     pub fn holding(mut self) -> Self {
         self.holds = true;
         self
+    }
+
+    pub fn stop(mut self, stop: Stop) -> Self {
+        self.stop = stop;
+        self
+    }
+
+    /// It has started a process of its own, which it takes down when it
+    /// stops as the contract says and leaves behind when it crashes.
+    pub fn with_child(mut self) -> Self {
+        self.child = true;
+        self
+    }
+
+    /// Writes `bytes` to its standard error, as they are.
+    pub fn complain(&mut self, bytes: &[u8]) {
+        self.errors.extend_from_slice(bytes);
+    }
+
+    /// Takes down what it started, then exits.
+    fn leave(&mut self) {
+        self.child = false;
+        self.exit();
     }
 
     /// Writes `bytes` to its standard output, as they are.
@@ -201,6 +246,7 @@ impl StandIn {
             Some("resolve") if message["params"]["relay"].is_string() => {
                 self.resolves(id, &message["params"]);
             }
+            Some("stop") if self.stop == Stop::Exact => self.leave(),
             Some(_) if id.is_i64() && !self.holds => self.send(&json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -247,6 +293,7 @@ pub struct Memory(pub Rc<RefCell<StandIn>>);
 impl Pipes for Memory {
     fn write(&mut self, line: &[u8]) -> io::Result<()> {
         let mut plugin = self.0.borrow_mut();
+        assert!(!plugin.closed, "the host wrote to an input it had closed");
         if plugin.exited || plugin.killed {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
@@ -275,5 +322,25 @@ impl Pipes for Memory {
         let mut plugin = self.0.borrow_mut();
         assert!(!plugin.killed, "the host killed a plugin twice");
         plugin.killed = true;
+        plugin.child = false;
+    }
+
+    fn close(&mut self) {
+        let mut plugin = self.0.borrow_mut();
+        assert!(!plugin.closed, "the host closed an input twice");
+        plugin.closed = true;
+        if plugin.stop != Stop::Ignores {
+            plugin.leave();
+        }
+    }
+
+    fn diagnostics(&mut self) -> Read {
+        let mut plugin = self.0.borrow_mut();
+        assert!(!plugin.killed, "the host read from a plugin it had killed");
+        if plugin.errors.is_empty() {
+            Read::Nothing
+        } else {
+            Read::Bytes(std::mem::take(&mut plugin.errors))
+        }
     }
 }

@@ -16,8 +16,9 @@ that acknowledgement is a protocol violation.
 
 Each notice replaces the last one whole: the host keeps one, whatever number a
 plugin sends. A plugin that has sent none yet is shown as `Starting`. When a
-plugin exits or is stopped, what it last said goes with it, addresses
-included.
+plugin exits or is [stopped](stop.md), what it last said goes with it,
+addresses included. A plugin [restarted after a crash](README.md#a-crash-and-the-restart)
+starts again from `Starting`.
 
 ## Fields
 

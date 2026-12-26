@@ -450,11 +450,14 @@ evidence with the provider's version, the date and what was seen.
 Each of the following must be built before the scenarios that need it can
 run. Struck through are those that exist:
 
-- ~~the Host layer's harness: in-memory pipes, a supplied clock~~ (#2391) ~~and
-  supplied file facts~~ (#2389), all in the tests of `climon2-plugin-host`;
+- ~~the Host layer's harness: in-memory pipes, a supplied clock~~ (#2391),
+  ~~supplied file facts~~ (#2389) ~~and a launcher that hands the host
+  stand-ins in place of processes, with a standard error and a closable
+  standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
-  harness), ~~and its prompts, for PRM-01, PRM-06 and HST-05~~ (#2394), and a program with one
+  harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~and
+  its prompts, for PRM-01, PRM-06 and HST-05~~ (#2394), and a program with one
   build per defect of the hostile catalogue and of KIT-01, which does not
   exist yet;
 - ~~the provider stand-in, its script format, and the command that records a
