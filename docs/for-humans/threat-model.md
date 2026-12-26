@@ -980,6 +980,16 @@ supplies.
   and sizes.
 - Asking for a copy changes nothing else: it takes control of no session
   and acknowledges no attention.
+- The page writes a copy to the device's clipboard only by the command
+  **Copy session clipboard**, which the user runs with a key or a tap. The
+  write begins inside that key press or tap. No toast, no tap on a toast and
+  no message of the web monitor begins one.
+- The device's clipboard is given the whole copy or nothing. The page holds
+  a copy only until the browser has taken or refused it, shows it nowhere,
+  and names it in no notice. A copy that the browser refuses is dropped, and
+  only the command fetches it again.
+- The command cannot run in a browser that has no function to write the
+  clipboard, nor while the connection is lost. Nothing is fetched then.
 
 Three limits are stated. Any web view of a paired browser may fetch the copy
 of any session that is listed, whichever session it shows and whether or not
