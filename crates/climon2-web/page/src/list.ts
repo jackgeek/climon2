@@ -12,7 +12,7 @@
 import { heir } from "./browsing";
 import { circle, edge, pill } from "./colours";
 import type { Row } from "./messages";
-import { Pressed } from "./pressed";
+import { pressedIn } from "./pressed";
 import { type Cell, full } from "./rows";
 import { labelled, plain } from "./supplied";
 
@@ -39,8 +39,6 @@ type Drawn = { item: HTMLElement; button: HTMLElement; cells: HTMLElement[]; mor
 
 /** Each list's rows that are drawn, by their sessions. */
 const lists = new WeakMap<HTMLElement, Map<string, Drawn>>();
-/** Whether something in each list is pressed. */
-const presses = new WeakMap<HTMLElement, Pressed>();
 
 /** `parts` with a blank between any two, which parts them for who hears the text. */
 function spaced(parts: HTMLElement[]): (HTMLElement | string)[] {
@@ -182,9 +180,7 @@ export function draw(host: HTMLElement, rows: Row[], choice: Choice): void {
   const drawn = new Map(rows.map((row) => [row.session, shown(host, before.get(row.session), row, choice)]));
   lists.set(host, drawn);
   const places = () => placed(host, [...drawn.values()].map(({ item }) => item), choice.refuge);
-  const pressed = presses.get(host) ?? new Pressed(host);
-  presses.set(host, pressed);
-  pressed.moves(places);
+  pressedIn(host).moves(places);
   if (rows.length === 0) {
     // Nothing of a session stays where none is listed, pressed or not. The end
     // of a press then brings back none of the rows that waited.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { CLICKS, Pressed } from "../src/pressed";
+import { CLICKS, Pressed, pressedIn } from "../src/pressed";
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -8,16 +8,21 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-/** A list on a page, what the user does there, and what was moved. */
-function pressing() {
+/** A list on a page, and what each of the two hears. */
+function listed() {
   const heard: Record<string, () => void> = {};
   const hears = (where: string) => ({
     addEventListener(event: string, listener: () => void) {
       heard[`${where} ${event}`] = listener;
     },
   });
-  const host = { ...hears("list"), ownerDocument: hears("page") };
-  const pressed = new Pressed(host as unknown as HTMLElement);
+  return { heard, host: { ...hears("list"), ownerDocument: hears("page") } as unknown as HTMLElement };
+}
+
+/** What the user does in a list, and what was moved there. */
+function pressing() {
+  const { heard, host } = listed();
+  const pressed = new Pressed(host);
   const moved: string[] = [];
   return {
     moved,
@@ -100,4 +105,17 @@ test("the release before a click, or before the next press, ends no later press"
   expect(moved).toEqual([]);
   clicks();
   expect(moved).toEqual(["a"]);
+});
+
+test("a list has one press, whichever view draws it, and another list has its own", () => {
+  const { heard, host } = listed();
+  const moved: string[] = [];
+  const first = pressedIn(host);
+  heard["list pointerdown"]();
+  first.moves(() => moved.push("a"));
+  pressedIn(host).moves(() => moved.push("b"));
+  pressedIn(listed().host).moves(() => moved.push("elsewhere"));
+  expect(moved).toEqual(["elsewhere"]);
+  heard["page click"]();
+  expect(moved).toEqual(["elsewhere", "b"]);
 });
