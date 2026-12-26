@@ -222,6 +222,17 @@ fn wclip_01_a_copy_is_announced_in_every_web_view_and_sent_to_the_one_that_asks(
     assert_eq!(holder.parts, [] as [Value; 0], "only the one that asked");
     assert!(!told_outside_parts(&holder, second));
     assert!(!told_outside_parts(&other, second));
+    // CL29: the pull is one record, with the browser, the session and the
+    // size of the copy. The blanket check holds that nothing of the copy
+    // is in a log.
+    let pulled = format!(
+        "clipboard copy pulled browser=\"Phone\" id={} session=\"{alpha}\" bytes={}",
+        browser.browser_id(),
+        second.len()
+    );
+    climon2_test_term::give_up::wait_for("the record of the pull", || {
+        (web.log().matches(&pulled).count() == 1).then_some(())
+    });
 
     // The holder may ask too, and so may the other again.
     held += 1;

@@ -1521,6 +1521,15 @@ times of every climon2 log. So far it holds, at the normal level:
 | `policy violations counted` | `count`: the reports of the last minute that had no record of their own |
 | `web view displaced`, `web view refused: too many are open` | `browser`, the name of its paired browser, and `id`, its browser ID. See [At most 16 web views](#at-most-16-web-views) |
 | `web view displaced: no memory for another`, `web view refused: no memory for it` | The same. See [Memory for web views](#memory-for-web-views) |
+| `web view connected` | `browser`, the name of its paired browser; `id`, its browser ID; `address`; and `views`, how many web views of that browser are connected now |
+| `web view ended` | `browser` and `id`; `reason`, why its connection is over; `code`, the close code when the web monitor closed it; `views`, how many web views of that browser are left; and its counters. See [A web view's last record](#a-web-views-last-record) |
+| `protocol violation` | `browser` and `id` of the web view that sent what the web view protocol does not allow, and nothing of what it sent. Its `web view ended` record follows |
+| `address withdrawn` | `address`, a public address that its transport withdrew while the web monitor ran |
+| `session shown`, `control gained`, `control lost` | `browser` and `id`, and `session`, the session reference. See [What is recorded of a session](#what-is-recorded-of-a-session) |
+| `session taken` | The same, and `from` and `from_id`: the name and the browser ID of the paired browser whose web view controlled the session until then |
+| `kill requested`, `delete requested` | `browser`, `id` and `session`, and `refused`, the protocol's word for why, when it was not begun. A request that names no listed session has no `session` |
+| `clipboard copy pulled` | `browser`, `id` and `session`, and `bytes`, the size of the copy that was handed to the web view |
+| `relay paired from a web view` and the like | See [the links dialog](#the-links-dialog) |
 | `web monitor restarting for an upgrade` | `into`, the version that was installed |
 | `web monitor not restarting yet` | `into`, and `why`: the words with which a start would be refused. At the warning level, once for each reason. See [Which settings the restarted web monitor has](#which-settings-the-restarted-web-monitor-has) |
 | `saved key bindings not used as they are` | Nothing of the file. At the warning level. The terminal says what is wrong with it. See [Keys](#keys) |
@@ -1569,9 +1578,12 @@ failed credential check, `not_paired`, has no record of its own at any level.
 time in local time: that it listens, each address it is served at with who
 can read its traffic, the advice to stop the transport with the web monitor
 (see [Addresses, transports and flags](#addresses-transports-and-flags)),
-that a pairing started and how it ended, the summary of
+that a pairing started and how it ended, that a paired browser's first web
+view connected and that its last one left, each change to who can get in,
+a relay that a web view paired with or forgot, the summary of
 what visitors were refused, as `visitors refused: 3 (2 not found, 1 not
-paired)`, and that it stopped and why. No record and no line holds a pairing code, a
+paired)`, and that it stopped and why. It gets no line about a session, a
+protocol violation or an address that was withdrawn. No record and no line holds a pairing code, a
 check number or a key. When the log
 is full, cannot be written or could not be opened, one more line says so,
 once for each run, and the web monitor keeps serving.
@@ -1597,6 +1609,65 @@ reaches a record or a line. Control characters are removed, and it is cut to
 64 bytes. It is shown in quotes, and a character that would not be seen is
 written as an escape. A browser's name is the first such text. The name the
 terminal's user types for it goes the same way.
+
+### A web view's last record
+
+Each web view has one `web view ended` record, written when the web monitor
+lets go of its connection, or when the web monitor stops or restarts
+(`src/views/ending.rs`, `src/records/ended.rs`). When it was the last web
+view of its paired browser, the terminal says that the browser left.
+
+`reason` is one of these, and `code` is there for the first eight:
+
+| Reason | Why the connection is over |
+|---|---|
+| `restarting` | The web monitor restarts for an upgrade (4001). |
+| `stopped` | The web monitor stopped (4002). |
+| `not paired` | Its browser was revoked, or its pairing ended (4003). |
+| `address withdrawn` | The address it used is served no more (4004). |
+| `displaced` | It made room for a newer web view (4005). |
+| `no room` | The monitor had no memory for it (4006). |
+| `protocol violation` | It sent what the web view protocol does not allow (4007). |
+| `closed` | Any other close code of the web monitor's. |
+| `page reconnected` | Its page connected again, and the newer connection has its place. |
+| `no hello` | It did not say `hello` within its 10 seconds. |
+| `silent` | Nothing came from it for 15 seconds. |
+| `left` | The browser ended the connection. |
+
+The counters are numbers, and hold nothing of a session:
+
+| Counter | What it counts |
+|---|---|
+| `connected_ms` | From when it signed in until its connection was over, on the web monitor's clock. |
+| `received_bytes`, `received_messages` | What came from the browser. |
+| `sent_bytes`, `sent_messages` | What the web monitor sent it. |
+| `restorations` | The restorations it was sent. |
+| `window_stalls` | How often the web monitor had more of a session to send and waited for the browser's acknowledgements, counted once until sending went on. |
+| `input_discarded` | How often input of its user was discarded. |
+| `notifications` | The notifications that the push service took for its paired browser while it was connected. |
+
+### What is recorded of a session
+
+What a web view does with a session is recorded by the session reference,
+with the name and the browser ID of its paired browser, and with nothing
+else of the session (`src/library/activity.rs`, `src/records/session.rs`).
+None of it is printed on the terminal.
+
+- `session shown`: the web view shows the session, or what was kept of it,
+  and did not before.
+- `control gained` and `control lost`: this web monitor controls the session
+  for the web view, or no longer does. A web view that is gone has lost it.
+- `session taken`: the session passed from one web view to another in one
+  step, by a choice or by Take control, or because the web view that held it
+  let go and the one before it has it again. It is one record, which names
+  both paired browsers, in place of a loss and a gain.
+- `kill requested` and `delete requested`: a user confirmed a Delete of a
+  running session, or of one that ended.
+- `clipboard copy pulled`: a copy was handed to the web view that asked.
+
+A web view whose connection was lost keeps its session for its 15 seconds,
+and a page that is back in time has it as before. Neither is recorded as a
+loss and a gain, because the session never changed hands.
 
 ### What a page reports of its policy
 
@@ -4861,7 +4932,8 @@ The licences of the packages, the font and the icons are in
   copy of a fresh build, byte for byte.
 - The scenarios of the
   [acceptance documents](../../docs/for-humans/behaviour/web-monitor/README.md)
-  run it through `c2 web` in a package: `crates/climon2-e2e/tests/web.rs`
+  run it through `c2 web` in a package: `crates/climon2-e2e/tests/web_records.rs`
+  (WLOG-01, WLOG-02, WLOG-04 and WLOG-05), `crates/climon2-e2e/tests/web.rs`
   (WREQ-01, WLIFE-01, WCMD-08 for `c2 web` and `c2 exec`, the "still running" record of
   WLOG-01, and WLOG-06), `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
   the notification worker's script, which does not exist yet, and the Web
@@ -5760,6 +5832,10 @@ scenario say `supplement` there instead of a layer.
 | WCMD-10 Web: the prefix, the take-control key, the key mode, the key hints and the clipboard limit of `config.toml` each reach a web view; with other `tui` settings, of each of its tables, it is told exactly what it is told with none; a key mode that the user chose holds over the setting after a restart. What the limit does to a copy is WCLIP-05's, and the Page layer is in the prose above | `wcmd_10_a_web_view_follows_the_shared_settings_and_no_other_of_the_tui`, `wcmd_10_a_chosen_key_mode_outlives_the_setting` (`climon2-e2e/tests/web_settings.rs`) |
 | WCMD-10 (supplement, #1392): of every setting there is, the web monitor's read of the file holds exactly those that the registry says it is given, so of `tui` the key mode and the key hints alone; the start record holds each of them | `every_setting_is_given_to_exactly_the_artefacts_it_lists` (`climon2-core/tests/config_registry.rs`), `every_setting_the_registry_hands_to_the_web_monitor_is_recorded` (`src/settings.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
+| WLOG-01 and WLOG-05 Web, on the test's clock: one web monitor is run through a start, a pairing that is cancelled, one whose code is entered wrong and expires, one that is completed, a passkey added, used and removed, web views connecting and leaving, a revocation, an expiry, "revoke all", an address reported and withdrawn, a protocol violation, 24 hours, an upgrade restart and a stop; each run has one log under the `web` role, each event is one record at the normal level with its fields, a web view's last record has its close reason and its counters, and the terminal has one plain line, in local time, for exactly the listed events | `wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_line` (`climon2-e2e/tests/web_records.rs`) |
+| WLOG-02, WLOG-04 and WLOG-05 Web, at the most detailed level: two browsers show a session, take it from each other, lose control of one, kill one and delete one that ended, and one pairs with a relay and forgets it; each is one record with the session reference and the browser's name and browser ID; no title, screen text, key, paste or note of a session, no PIN and no browser's name as it was given is in any log; the terminal has the relay's two lines and nothing of a session | `wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text` (`climon2-e2e/tests/web_records.rs`) |
+| WLOG-01 (supplement, #1429), in the crate: a web view's last record, each reason and each counter, at a stop and a restart too; a protocol violation and a withdrawn address | `src/views/ending.rs`, `src/records/ended.rs`, `wlog_01_each_web_view_of_a_web_monitor_that_ends_is_recorded` (`src/serve/stopping.rs`), `src/records/noted.rs`, `wmsg_01_a_message_out_of_turn_closes_with_4007` (`src/views.rs`), `wloss_13_a_withdrawn_address_is_served_no_more_and_its_web_views_are_told` (`src/serve/withdrawing.rs`) |
+| WLOG-02 (supplement, #1429), in the crate: what is recorded of a session and when, also over a lost connection and a page that is back; that a clipboard copy handed over is recorded with its size | `src/library/activity.rs`, `src/showing/acted.rs`, `src/records/session.rs`, `wlog_02_a_turn_records_what_a_web_view_did_with_a_session_once` (`src/serve.rs`), `wclip_01_a_copy_is_announced_in_every_web_view_and_sent_to_the_one_that_asks` (`climon2-e2e/tests/web_clipboard.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
 | WREQ-02 Web, the `localhost` cases: `localhost` on any port is served; the two numeric addresses are redirected with 307 to the root of `localhost` on the web monitor's own port, whatever path was asked for; anything else, a missing or repeated `Host` included, gets 421 and the one fixed line; asked again afterwards, each address is answered as before | `wreq_02_localhost_is_served_the_numeric_addresses_redirected_and_the_rest_refused` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-02 Web, the public address cases: each listed public address is served exactly as it is listed; an unlisted name, and a listed name with another port, with port 443 written out or in another case, get 421 and the one fixed line; a page at a public address is that address over HTTPS and nothing else; `localhost` and the numeric addresses are answered as before; asked again afterwards, each address is answered as it was | `wreq_02_each_listed_public_address_is_served_and_no_other_name` (`climon2-e2e/tests/web_addresses.rs`) |
