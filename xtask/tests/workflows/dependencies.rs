@@ -1,4 +1,5 @@
-//! The dependency check (dependencies.yml) and code scanning (codeql.yml).
+//! The dependency check (dependencies.yml), code scanning (codeql.yml) and the
+//! website's test (pages.yml).
 
 use super::{job, triggers, workflow};
 use std::{fs, path::Path};
@@ -41,7 +42,28 @@ fn the_dependency_check_runs_for_the_files_merge_ready_waits_on() {
         assert_eq!(paths(&text, event), expected, "{event}");
     }
     let merge_ready = workflow("merge-ready.yml");
-    assert!(merge_ready.contains("    workflows: [Checks, Dependencies, Docs, Quality]"));
+    assert!(merge_ready.contains("    workflows: [Checks, Dependencies, Docs, Pages, Quality]"));
+}
+
+/// #2463: the website is what Checks leaves out, last, and what Pages runs for, beside
+/// its own workflow. `quality_paths.py` names the same files (`merge_ready.rs`).
+#[test]
+fn checks_leave_out_the_website_that_pages_tests() {
+    let website = ["site/**", "tools/test-pages.py"];
+    let (checks, pages) = (workflow("check.yml"), workflow("pages.yml"));
+    let own = ".github/workflows/pages.yml";
+    for event in ["push", "pull_request"] {
+        let checked = paths(&checks, event);
+        for path in website {
+            let left_out = checked
+                .iter()
+                .position(|line| line[..] == format!("!{path}"));
+            let all = checked.iter().position(|line| *line == "**");
+            assert!(all < left_out, "{event}: {path}");
+        }
+        assert_eq!(paths(&pages, event), [website[0], website[1], own]);
+    }
+    assert!(job(&pages, "test").contains(&"    name: Static site"));
 }
 
 /// A new advisory can name a crate already in Cargo.lock, so main is checked

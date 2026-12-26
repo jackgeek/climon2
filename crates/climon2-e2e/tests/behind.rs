@@ -7,7 +7,9 @@
 //! Nothing here is a matter of speed. The client falls behind because the
 //! test holds it: the monitor library is not stepped, and a process is
 //! stopped. The daemon's turn clock stands still, and so does the client
-//! library's, so no five seconds pass.
+//! library's, so no five seconds pass. The monitor library loads the client
+//! library into the test's own process, so a test of it runs alone in one
+//! that holds that clock ([`alone`], #2461).
 //!
 //! A release archive has no test hooks: its daemon keeps real time, and
 //! loses a client that reads nothing for five seconds (ADR 0027), which a
@@ -27,7 +29,7 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Choice, Clock, Consumer, Drive, Event, Inputs, Monitor, Presence, SessionAt,
-    SessionState, System, Verdict, load,
+    SessionState, System, Verdict,
     toast::{Timings, Toast},
     view::Screen,
 };
@@ -44,7 +46,7 @@ use std::{
 };
 use support::{
     Package,
-    library::archive,
+    library::{self, alone, archive},
     pair::{RelayHome, hub_monitor_in, pair, rename},
     remote::{
         enter, finish, kept, kept_hooked, local_monitor, ordinary_running, past_restoration,
@@ -213,7 +215,7 @@ impl Stepped {
         let executables = ExecutableHome::new(&package.executable_home()).unwrap();
         let monitor = Monitor::start(Inputs {
             home: HomeLayout::at(&root).unwrap(),
-            load: load::loader(executables),
+            load: library::loader(executables),
             config: MonitorConfig::parse(CONFIG.as_bytes()).unwrap(),
             own: None,
             filter: "info".to_owned(),
@@ -321,6 +323,9 @@ impl Stepped {
 /// restoration, and it was told of no input that may be lost.
 #[test]
 fn a_key_typed_as_the_monitor_library_falls_behind_arrives_once() {
+    if !alone("a_key_typed_as_the_monitor_library_falls_behind_arrives_once") {
+        return;
+    }
     let package = Package::new();
     let id = kept(&package, &flooding("Alpha"));
     let mut watching = Stepped::controlling(&package);
@@ -338,7 +343,12 @@ fn a_key_typed_as_the_monitor_library_falls_behind_arrives_once() {
     if !archive() {
         give_up::wait_for("the session to be restored again", || {
             watching.round();
-            (watching.monitor.authority() != Some(before)).then_some(())
+            let now = watching.monitor.authority();
+            let kept = now.is_some_and(|now| {
+                (now.generation, now.period) == (before.generation, before.period)
+            });
+            assert!(kept, "control was lost, not restored: {before:?}, {now:?}");
+            (now != Some(before)).then_some(())
         });
     }
     // Typed until that restoration takes input.
@@ -371,7 +381,7 @@ fn a_key_typed_as_the_monitor_library_falls_behind_arrives_once() {
 /// second since the reading before.
 #[test]
 fn a_monitor_library_behind_as_its_session_ends_learns_how_it_ended() {
-    if archive() {
+    if archive() || !alone("a_monitor_library_behind_as_its_session_ends_learns_how_it_ended") {
         return;
     }
     let package = Package::new();
