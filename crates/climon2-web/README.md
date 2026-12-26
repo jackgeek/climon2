@@ -2756,7 +2756,8 @@ What it promises:
 - **It holds what is seen.** A text that the page cuts, hides, or has for a
   screen reader alone is not in it.
 - **No mouse reaches the program.** What lies beneath the picture takes no
-  press, no key and no wheel.
+  press, no key and no wheel. On a touch device ☰ stays in use, for the
+  commands.
 - **The page says that the mode is on.** The control text reads `Snapshot`.
   Where that text is not whole, as with the header hidden, a notice says it.
 - **The session is not viewed** ([When a session is

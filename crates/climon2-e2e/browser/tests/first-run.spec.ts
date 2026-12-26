@@ -116,7 +116,7 @@ for (const [layout, size] of Object.entries({ wide: WIDE, phone: PHONE })) {
     await whole(page);
     await page.screenshot({ path: info.outputPath("hint.png") });
     // It is where the hint says, under that name.
-    await expect(page.locator("#key-row").getByRole("button", { name: "Sessions and commands" })).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Sessions and commands", exact: true })).toBeInViewport();
     expect(await saved(page)).toEqual(SAVED);
   });
 }

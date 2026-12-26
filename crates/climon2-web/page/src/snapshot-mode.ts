@@ -5,7 +5,9 @@
 // what ends it is decided in frozen.ts, and the view does both.
 //
 // What lies beneath the picture is inert: neither the mouse nor the keyboard
-// nor a screen reader reaches it, and so no program does either.
+// nor a screen reader reaches it, and so no program does either. The button of
+// the sessions and commands stays in use on a touch device, whose only way to
+// a command it is.
 import { Frozen } from "./frozen";
 import { Picture } from "./picture";
 
@@ -23,6 +25,14 @@ const PARTS = [
   "annotations-drawer",
   "strip",
 ].map((id) => `#${id}`);
+
+/** What lies beneath the picture: its parts, and of the two with the button of the sessions and commands all but that. */
+const BENEATH = [
+  ...PARTS.filter((part) => !["#header", "#strip"].includes(part)),
+  "#header > .tools",
+  "#header > .items > :not(#header-sessions)",
+  "#strip > :not(#strip-sessions)",
+];
 
 /** A toast that waits for the mode to end. An announcement shows over the picture, and is not in it. */
 const TOAST = '#toast:not([data-kind="announcement"])';
@@ -86,7 +96,7 @@ export class SnapshotMode extends Frozen {
 
   /** The parts of the page lie beneath the picture, or no longer. */
   private covers(covers: boolean): void {
-    for (const part of document.querySelectorAll<HTMLElement>(PARTS.join())) {
+    for (const part of document.querySelectorAll<HTMLElement>(BENEATH.join())) {
       part.inert = covers;
     }
   }
