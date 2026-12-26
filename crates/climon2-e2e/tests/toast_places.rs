@@ -163,8 +163,13 @@ impl<'a> Host<'a> {
         found.unwrap_or_else(|| panic!("no frame shows {what}:\n{}", self.terminal.screen()))
     }
 
-    /// Resizes the host, and waits for a frame of that size.
+    /// Resizes the host, and waits for a frame of that size. A host that
+    /// has the size already is left as it is: the system tells its monitor
+    /// of no change, so no frame need follow (#2312).
     fn resize(&mut self, (rows, cols): (u16, u16)) {
+        if sized(&self.terminal.screen()) == (rows, cols) {
+            return;
+        }
         let mark = self.mark();
         self.terminal.resize(rows, cols).unwrap();
         self.frame(mark, &format!("{rows} by {cols}"), |frame| {
