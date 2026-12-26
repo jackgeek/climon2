@@ -92,8 +92,14 @@
 }
 
 #view.phone .acts button,
-#view.phone :is(.renaming input, #pair-name) {
+#view.phone :is(.renaming input, #pair-name, #passkey-name) {
   min-height: 44px;
+}
+
+/* A phone zooms in on a field whose text is smaller than this. */
+#view.phone :is(.renaming input, #pair-name, #passkey-name),
+.phone #terminal textarea {
+  font-size: 16px;
 }
 
 #view.phone > [role="dialog"] .heading {

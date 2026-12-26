@@ -87,6 +87,13 @@ body {
   }
 }
 
+/* It is held as long, and is then gone at once. */
+@media (prefers-reduced-motion: reduce) {
+  #load-screen {
+    animation-duration: 0s;
+  }
+}
+
 /* What the document says until the script starts and removes it. */
 #not-started {
   display: flex;
@@ -146,9 +153,10 @@ body {
   font: inherit;
 }
 
+/* One that does nothing now is paler, and can still be read. */
 #view button:disabled,
 #view button[aria-disabled="true"] {
-  opacity: 0.4;
+  color: #949ba9;
 }
 
 #view button:enabled:not([aria-disabled="true"]):hover {
@@ -304,11 +312,19 @@ body {
   touch-action: none;
 }
 
+/* A finger needs more of it than a mouse. */
+@media (pointer: coarse) {
+  #edge {
+    right: -12px;
+    width: 24px;
+  }
+}
+
 /* The way back from Hide all drawers. It has a column of its own, so that it
    never covers a cell of the session. */
 #view #show-drawers {
   grid-area: 1 / 1 / -1 / 2;
-  width: 14px;
+  width: 24px;
   border-radius: 0;
   background: #1c1f26;
 }
@@ -383,6 +399,12 @@ body {
   display: none;
 }
 
+/* A press on one of these opens something. */
+.status-items :is(.label, .links, .palette_hint) {
+  min-width: 24px;
+  line-height: 24px;
+}
+
 .status-items .label {
   font-weight: 600;
 }
@@ -425,9 +447,9 @@ body {
   align-items: center;
   align-self: center;
   min-width: 0;
+  min-height: 24px;
   white-space: nowrap;
 }
-
 
 #links-marks {
   display: flex;
@@ -692,7 +714,7 @@ body {
 
 #view #take-control button {
   padding: 6px 16px;
-  border: 1px solid #3a3f4b;
+  border: 1px solid #737b8a;
 }
 
 /* What the page tells the user of what they just did. It lies over the
@@ -754,7 +776,7 @@ body {
   flex: none;
   margin: 12px 12px 0;
   padding: 7px 10px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
   border-radius: 0.25rem;
   background: #14161b;
   color: inherit;
@@ -807,6 +829,25 @@ body {
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* A cursor that its program has blink does not, for a user who asked for less
+   motion. xterm.js draws the block of one that blinks under the colours of
+   its cell, where the animation alone has it seen. */
+@media (prefers-reduced-motion: reduce) {
+  #terminal .xterm-cursor {
+    animation: none !important;
+  }
+
+  /* Its scroll bar comes and goes at once. */
+  #terminal .xterm-scrollable-element > .scrollbar {
+    transition: none;
+  }
+
+  #terminal .xterm-focus .xterm-cursor-block {
+    background-color: #fff !important;
+    color: #000 !important;
+  }
 }
 
 /* Each letter stays in the cell its program wrote it to: the browser would
@@ -891,7 +932,7 @@ body {
   min-width: 0;
   height: 3rem;
   padding: 0;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
   border-radius: 0.25rem;
   background: #14161b;
   color: inherit;
@@ -933,9 +974,23 @@ body {
   min-height: 44px;
 }
 
-#pairing button:disabled,
+/* Neither can be used now, and both can still be read. */
+#pairing button:disabled {
+  border-color: #737b8a;
+  background: none;
+  color: #949ba9;
+}
+
 #pairing .box:disabled {
-  opacity: 0.5;
+  background: none;
+  color: #a9aebb;
+}
+
+/* On the narrowest page each box still has room for a finger. */
+@media (width < 360px) {
+  #pairing-code {
+    gap: 0.25rem;
+  }
 }
 
 #pairing-number {
@@ -956,6 +1011,7 @@ body {
 
 /* It reads as a link, and is a button: it does something and leads nowhere. */
 #pairing #pairing-passkey {
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: none;
@@ -965,6 +1021,7 @@ body {
 }
 
 #pairing #pairing-forget {
+  min-height: 24px;
   margin-top: 1rem;
   padding: 0;
   border: 0;
