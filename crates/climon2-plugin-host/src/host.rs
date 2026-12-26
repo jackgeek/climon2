@@ -2,7 +2,7 @@
 //! calls [`Host::turn`] with the time it read from its own clock; nothing
 //! here reads a clock, waits or starts anything.
 use crate::{
-    Lines, NotLoaded, Pipes, Read, Refusal, Started, Violation,
+    AtHello, Lines, Pipes, Read, Refusal, Started, Violation,
     envelope::{self, Fault, Id, Message},
     hello,
 };
@@ -76,18 +76,21 @@ impl<P: Pipes> Host<P> {
     /// `now`. Each call reads the pipe once.
     pub fn turn(&mut self, now: Duration) -> Vec<Event> {
         let mut events = Vec::new();
-        if self.ended() {
-            return events;
+        if !self.ended() {
+            self.look(&mut events);
         }
+        if self.state == State::Greeting && now >= self.give_up {
+            self.end(State::NotLoaded(AtHello::NoAnswer.into()));
+        }
+        events
+    }
+
+    fn look(&mut self, events: &mut Vec<Event>) {
         match self.pipes.read() {
-            Read::Bytes(bytes) => self.read(&bytes, &mut events),
+            Read::Bytes(bytes) => self.read(&bytes, events),
             Read::Nothing => {}
             Read::Closed => self.gone(),
         }
-        if self.state == State::Greeting && now >= self.give_up {
-            self.end(State::NotLoaded(NotLoaded::NoAnswer.into()));
-        }
-        events
     }
 
     /// Asks the loaded plugin `method`, giving the id its answer will have.
@@ -122,21 +125,27 @@ impl<P: Pipes> Host<P> {
     }
 
     fn hear(&mut self, message: Message, events: &mut Vec<Event>) {
-        match (&self.state, message) {
-            (State::Greeting, Message::Answer { id, answer }) if self.open.remove(&id) => {
-                self.greeted(answer);
-            }
-            // Before its reply to `hello` a plugin sends nothing else.
-            (State::Greeting, _) => self.end(State::Broken(Violation::OutOfOrder)),
+        match message {
+            _ if self.state == State::Greeting => self.reply(message),
             // No request of a plugin's is known yet, and no notification.
-            (_, Message::Request { id }) => self.write(&envelope::not_found(id)),
-            (_, Message::Notification) => {}
-            (_, Message::Answer { id, answer }) => {
-                if self.open.remove(&id) {
-                    events.push(Event::Answered { id, answer });
-                }
-            }
+            Message::Request { id } => self.write(&envelope::not_found(id)),
+            Message::Notification => {}
+            Message::Answer { id, answer } => events.extend(self.settle(id, answer)),
         }
+    }
+
+    /// Before its reply to `hello` a plugin sends nothing else.
+    fn reply(&mut self, message: Message) {
+        match message {
+            Message::Answer { id, answer } if self.open.remove(&id) => self.greeted(answer),
+            _ => self.end(State::Broken(Violation::OutOfOrder)),
+        }
+    }
+
+    /// An answer to one of the host's open requests. Any other is ignored.
+    fn settle(&mut self, id: Id, answer: Result<Value, Fault>) -> Option<Event> {
+        let open = self.open.remove(&id);
+        open.then_some(Event::Answered { id, answer })
     }
 
     fn greeted(&mut self, answer: Result<Value, Fault>) {
@@ -149,7 +158,7 @@ impl<P: Pipes> Host<P> {
     /// The plugin closed its output or no longer takes input.
     fn gone(&mut self) {
         let exited = match self.state {
-            State::Greeting => State::NotLoaded(NotLoaded::Exited.into()),
+            State::Greeting => State::NotLoaded(AtHello::Exited.into()),
             _ => State::Exited,
         };
         self.end(exited);

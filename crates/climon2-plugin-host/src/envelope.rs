@@ -52,28 +52,36 @@ pub enum Code {
     Internal,
 }
 
+/// Each code by its word on the wire.
+const CODES: [(&str, Code); 9] = [
+    ("unsupported-version", Code::UnsupportedVersion),
+    ("unsupported", Code::Unsupported),
+    ("bad-options", Code::BadOptions),
+    ("not-signed-in", Code::NotSignedIn),
+    ("provider-missing", Code::ProviderMissing),
+    ("provider-error", Code::ProviderError),
+    ("not-ready", Code::NotReady),
+    ("cancelled", Code::Cancelled),
+    ("internal", Code::Internal),
+];
+
 impl Code {
-    /// The code `word` names. One the host does not know, or none at all,
-    /// reads as [`Code::Internal`].
-    fn named(word: Option<&str>) -> Self {
-        match word {
-            Some("unsupported-version") => Self::UnsupportedVersion,
-            Some("unsupported") => Self::Unsupported,
-            Some("bad-options") => Self::BadOptions,
-            Some("not-signed-in") => Self::NotSignedIn,
-            Some("provider-missing") => Self::ProviderMissing,
-            Some("provider-error") => Self::ProviderError,
-            Some("not-ready") => Self::NotReady,
-            Some("cancelled") => Self::Cancelled,
-            _ => Self::Internal,
-        }
+    /// The code `word` names. One the host does not know reads as
+    /// [`Code::Internal`].
+    fn named(word: &str) -> Self {
+        let known = CODES.iter().find(|(known, _)| *known == word);
+        known.map_or(Self::Internal, |(_, code)| *code)
     }
 }
 
 /// The message on `line`. Fields the contract does not name are ignored.
 pub(crate) fn read(line: &str) -> Result<Message, Violation> {
-    let mut fields: Map<String, Value> =
-        serde_json::from_str(line).map_err(|_| Violation::NotJson)?;
+    let fields = serde_json::from_str(line).map_err(|_| Violation::NotJson);
+    fields.and_then(message)
+}
+
+/// What kind of message the object with `fields` is, if it is one.
+fn message(mut fields: Map<String, Value>) -> Result<Message, Violation> {
     let versioned = fields.get("jsonrpc").and_then(Value::as_str) == Some(JSON_RPC);
     let id = fields.remove("id").map(|id| id.as_i64());
     let method = fields.remove("method").map(|method| method.is_string());
@@ -96,12 +104,12 @@ fn answer(id: Id, mut fields: Map<String, Value>) -> Result<Message, Violation> 
 }
 
 /// Of an error the host reads its code from the closed list and its
-/// message, and nothing else.
+/// message, and nothing else. An error without a code is an unknown one.
 fn fault(error: &Map<String, Value>) -> Fault {
     let code = error.get("data").and_then(|data| data.get("code"));
     let says = error.get("message").and_then(Value::as_str).map(shown);
     Fault {
-        code: Code::named(code.and_then(Value::as_str)),
+        code: Code::named(code.and_then(Value::as_str).unwrap_or_default()),
         says: says.filter(|says| !says.is_empty()),
     }
 }

@@ -41,31 +41,64 @@ pub enum NotLoaded {
     /// Its metadata file does not declare the role or end wanted, or its
     /// reply to `hello` lacks one that was wanted or that the file declares.
     Lacks(Role),
+    /// It was started and then stopped at the first exchange.
+    AtHello(AtHello),
+}
+
+/// Why a started plugin was stopped at the first exchange (#905, item 11).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AtHello {
     /// It did not answer `hello` in time.
     NoAnswer,
-    /// Its reply to `hello` names another plugin, or none.
+    /// Its reply names another plugin, or none.
     AnotherName,
     /// It picked no contract version the host offered.
     NoVersion,
-    /// It answered `hello` with an error.
+    /// It answered with an error other than `unsupported-version`.
     Failed,
-    /// It closed its output before it answered `hello`.
+    /// It closed its output before it answered.
     Exited,
+}
+
+impl From<AtHello> for NotLoaded {
+    fn from(why: AtHello) -> Self {
+        Self::AtHello(why)
+    }
+}
+
+/// The host's sentence for each [`AtHello`], in the order of its variants.
+const AT_HELLO: [&str; 5] = [
+    "it did not answer within 10 seconds",
+    "it answered under another name",
+    "it speaks no contract version this climon2 speaks",
+    "the plugin failed",
+    "it exited unexpectedly",
+];
+
+impl fmt::Display for AtHello {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(AT_HELLO[*self as usize])
+    }
 }
 
 impl fmt::Display for NotLoaded {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
+        match self {
+            Self::Lacks(role) => formatter.write_str(role.lacking()),
+            Self::AtHello(why) => why.fmt(formatter),
+            files => formatter.write_str(files.unstarted()),
+        }
+    }
+}
+
+impl NotLoaded {
+    /// The sentence for a plugin whose own files kept it from a start.
+    fn unstarted(self) -> &'static str {
+        match self {
             Self::NotInstalled => "not installed",
             Self::MetadataMissing => "its metadata file is missing",
-            Self::MetadataUnreadable => "its metadata file cannot be read",
-            Self::Lacks(role) => role.lacking(),
-            Self::NoAnswer => "it did not answer within 10 seconds",
-            Self::AnotherName => "it answered under another name",
-            Self::NoVersion => "it speaks no contract version this climon2 speaks",
-            Self::Failed => "the plugin failed",
-            Self::Exited => "it exited unexpectedly",
-        })
+            _ => "its metadata file cannot be read",
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 //! The first exchange (#905, items 7 to 11; #938, item 13): what the host
 //! says in `hello`, and whether the plugin's reply is one it goes on with.
 use crate::{
-    Metadata, NotLoaded, Role,
+    AtHello, Metadata, NotLoaded, Role,
     envelope::{Code, Fault},
     metadata::end_named,
 };
@@ -30,9 +30,12 @@ pub struct Refusal {
     pub says: Option<String>,
 }
 
-impl From<NotLoaded> for Refusal {
-    fn from(why: NotLoaded) -> Self {
-        Self { why, says: None }
+impl From<AtHello> for Refusal {
+    fn from(why: AtHello) -> Self {
+        Self {
+            why: NotLoaded::AtHello(why),
+            says: None,
+        }
     }
 }
 
@@ -73,13 +76,13 @@ pub(crate) fn params(role: Role) -> Params {
 /// a refusal whatever its code; `unsupported-version` has its own sentence.
 pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(), Refusal> {
     let reply = answer.map_err(|fault| Refusal {
-        why: match fault.code {
-            Code::UnsupportedVersion => NotLoaded::NoVersion,
-            _ => NotLoaded::Failed,
-        },
+        why: NotLoaded::AtHello(match fault.code {
+            Code::UnsupportedVersion => AtHello::NoVersion,
+            _ => AtHello::Failed,
+        }),
         says: fault.says,
     })?;
-    Ok(accept(&reply, started)?)
+    accept(&reply, started).map_err(|why| Refusal { why, says: None })
 }
 
 /// The reply's own checks, in order. A field that is missing or of another
@@ -87,10 +90,10 @@ pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(
 fn accept(reply: &Value, started: &Started) -> Result<(), NotLoaded> {
     let picked = reply["version"].as_u64();
     if !picked.is_some_and(|version| VERSIONS.contains(&version)) {
-        return Err(NotLoaded::NoVersion);
+        return Err(AtHello::NoVersion.into());
     }
     if reply["name"].as_str() != Some(started.name.as_str()) {
-        return Err(NotLoaded::AnotherName);
+        return Err(AtHello::AnotherName.into());
     }
     let offered = offered(reply);
     let needed = std::iter::once(started.role).chain(started.metadata.roles());
