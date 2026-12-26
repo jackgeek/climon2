@@ -31,6 +31,7 @@
 use super::{
     hosts::{self, Hosts},
     outbox::Told,
+    outcome::Sent,
     post::Endpoint,
     sealed::Receiver,
     stands::Stands,
@@ -87,6 +88,9 @@ struct Offered {
     /// The number that stands for each session in its notifications, as
     /// the thread that sends drew them. They are only read here.
     tags: Tags,
+    /// How many notifications each browser was sent, as the thread that
+    /// sends counted them. They are only read here.
+    sent: Sent,
     /// The hosts a subscription may name.
     hosts: Hosts,
     /// What the serving machine's terminal is still to say.
@@ -249,12 +253,13 @@ impl Subscribers {
     /// Notifications are offered: `kept` is what the file in `store`
     /// holds, `outbox` is told of each change, and `gone` gives the
     /// subscriptions that are gone. `tags` are the numbers that the thread
-    /// that sends draws for the sessions.
+    /// that sends draws for the sessions, and `sent` is its count of what
+    /// each browser was sent.
     pub(super) fn offered(
         store: KeyStore,
         random: Random,
         kept: Kept,
-        ((outbox, gone), tags): (Wires, Tags),
+        ((outbox, gone), (tags, sent)): (Wires, (Tags, Sent)),
         (hosts, served): (Hosts, Addresses),
     ) -> Self {
         Self(Ok(Offered {
@@ -264,6 +269,7 @@ impl Subscribers {
             outbox,
             gone,
             tags,
+            sent,
             hosts,
             lines: Vec::new(),
             refused: Refusals::default(),
@@ -279,6 +285,14 @@ impl Subscribers {
             return Stands::Off;
         };
         Stands::of(&offered.kept, &offered.hosts, browser)
+    }
+
+    /// How many notifications the browser with the browser ID `browser`
+    /// was sent since the web monitor started (resolution #1132, item 12).
+    /// None where notifications are not offered.
+    pub(crate) fn sent_to(&self, browser: &str) -> u64 {
+        let offered = self.0.as_ref().ok();
+        offered.map_or(0, |offered| offered.sent.to(browser))
     }
 
     /// Deletes each subscription that a push service said is gone since this
@@ -478,6 +492,8 @@ mod tests {
         pub(super) told: Told_<Told>,
         /// Where the thread that sends says what is gone.
         gone: Sender<Subscription>,
+        /// Where the thread that sends counts what each browser was sent.
+        sent: Sent,
     }
 
     fn home_with(entries: &[Value], random: Random) -> Home {
@@ -492,6 +508,7 @@ mod tests {
         let held = subscriptions::read(&store).unwrap();
         let (outbox, told) = mpsc::channel();
         let (gone, ended) = mpsc::channel();
+        let sent = Sent::default();
         Home {
             _folder: folder,
             web,
@@ -499,11 +516,12 @@ mod tests {
                 store,
                 random,
                 held,
-                ((Arc::new(outbox), ended), Tags::default()),
+                ((Arc::new(outbox), ended), (Tags::default(), sent.clone())),
                 (listing(&LISTED), Addresses::new(1, &[])),
             ),
             told,
             gone,
+            sent,
         }
     }
 
@@ -592,6 +610,25 @@ mod tests {
         );
         assert!(!dry.has_key() && dry.untold());
         assert_eq!(dry.file(), None);
+    }
+
+    /// D12: what the thread that sends counted for a browser is read here,
+    /// by that browser's ID. Where notifications are not offered nobody was
+    /// sent any.
+    #[test]
+    fn what_a_browser_was_sent_is_read_as_the_thread_that_sends_counted_it() {
+        use super::super::outcome::Outcome;
+        let home = home(&[entry(HERE)]);
+        let id = paired(HERE).browser.key.browser_id();
+        assert_eq!(home.subscribers.sent_to(&id), 0);
+        let all = subscriptions::read(&home.subscribers.0.as_ref().ok().unwrap().store);
+        let to = all.unwrap().held[0].clone();
+        home.sent.notes(&to, &Outcome::Accepted);
+        home.sent.notes(&to, &Outcome::Refused);
+        home.sent.notes(&to, &Outcome::Accepted);
+        assert_eq!(home.subscribers.sent_to(&id), 2);
+        assert_eq!(home.subscribers.sent_to("00000000"), 0);
+        assert_eq!(Subscribers::none("off").sent_to(&id), 0);
     }
 
     /// WPUSH-06: a subscription that a page made again by itself is kept

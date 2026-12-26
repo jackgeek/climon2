@@ -211,13 +211,13 @@ fn started(
         }
     };
     tracing::info!(browsers = counting.len(), through, "notifications offered");
-    let tags = Tags::default();
-    let (news, told) = mpsc::channel();
-    let (gone, ended) = mpsc::channel();
+    let (tags, sent) = (Tags::default(), outcome::Sent::default());
+    let ((news, told), (gone, ended)) = (mpsc::channel(), mpsc::channel());
     let (news, wake) = (Arc::new(news), Arc::<AtomicBool>::default());
     let links = Links {
         told: Arc::downgrade(&news),
         gone,
+        sent: sent.clone(),
         clock,
         wake: Arc::clone(&wake),
     };
@@ -245,7 +245,7 @@ fn started(
         .name("notifications".into())
         .spawn(run)?;
     let said = opening(&hosts, &counting);
-    let told = ((Arc::clone(&news), ended), tags);
+    let told = ((Arc::clone(&news), ended), (tags, sent));
     let mut subscribers = Subscribers::offered(store, random, kept, told, (hosts, served));
     subscribers.say(said);
     Ok((Notifier::telling(hold, news, wake), subscribers))

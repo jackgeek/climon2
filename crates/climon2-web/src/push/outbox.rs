@@ -41,7 +41,7 @@ use super::{
     holding::Release,
     hosts::Hosts,
     lane::Message,
-    outcome::{Outcome, record},
+    outcome::{Outcome, Sent, record},
     past::Over,
     post::{Carrier, Post},
     queue::Queue,
@@ -112,6 +112,8 @@ pub(super) struct Links {
     pub(super) told: Weak<Sender<Told>>,
     /// Where the subscriptions go that a push service says are gone.
     pub(super) gone: Sender<Subscription>,
+    /// How many notifications each browser was sent.
+    pub(super) sent: Sent,
     pub(super) clock: Clock,
     /// Set while something waits for a time to come: who turns next says
     /// [`Told::Turned`].
@@ -354,6 +356,7 @@ impl Outbox {
             return;
         };
         record(to, &ended.message, &ended.outcome, ended.again);
+        self.links.sent.notes(to, &ended.outcome);
         if matches!(ended.outcome, Outcome::Gone) {
             let mut all = self.subscriptions.clone();
             all.retain(|one| !one.is_same(to));
@@ -493,6 +496,7 @@ mod tests {
             links: Links {
                 told: Arc::downgrade(&news),
                 gone,
+                sent: Sent::default(),
                 clock: Arc::new(move || *clock.lock().unwrap()),
                 wake: Arc::default(),
             },
@@ -895,6 +899,28 @@ mod tests {
             outbox.hears(news("b"));
             assert_eq!(kept.posts().len(), 1, "revoked, it is told nothing");
             assert_eq!(outbox.subscriptions.len(), 1, "its subscription is kept");
+        }
+    }
+
+    /// D12: a notification that the push service took counts for its
+    /// browser, by its browser ID, and one that it did not take counts for
+    /// nobody.
+    #[test]
+    fn a_send_that_was_accepted_counts_for_its_browser() {
+        let id = paired(HERE).browser.key.browser_id();
+        let counted = |status: Option<u16>, sessions: &[&str]| {
+            let (_folder, web) = home(&[entry(HERE)]);
+            let mut outbox = outbox(&web, &Kept::answering(status), randomness::fill);
+            for session in sessions {
+                outbox.hears(news(session));
+            }
+            (outbox.links.sent.to(&id), outbox.links.sent.to("00000000"))
+        };
+        assert_eq!(counted(Some(201), &[]), (0, 0));
+        assert_eq!(counted(Some(201), &["a"]), (1, 0));
+        assert_eq!(counted(Some(201), &["a", "b", "c"]), (3, 0));
+        for refused in [Some(404), Some(429), Some(300), None] {
+            assert_eq!(counted(refused, &["a", "b"]), (0, 0), "{refused:?}");
         }
     }
 
