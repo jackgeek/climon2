@@ -43,6 +43,15 @@ pub enum Probe {
     /// The sessions drawer's change between small and large until its end
     /// state shows, its text faded in or out (#860's Measure case, #946).
     DrawerChange,
+    /// WMEAS-02: a key pressed in a web view until the browser draws the
+    /// changed cell.
+    WebTyping,
+    /// The same, while another web view shows a session that writes without
+    /// end.
+    WebTypingBeside,
+    /// WMEAS-03: the page's load until its session with full history is
+    /// painted.
+    PageLoad,
 }
 
 impl Probe {
@@ -87,6 +96,9 @@ impl fmt::Display for Probe {
             Self::ToastGone => "toast-gone",
             Self::Sampler => "status-sampler",
             Self::DrawerChange => "drawer-change",
+            Self::WebTyping => "web-typing",
+            Self::WebTypingBeside => "web-typing-beside",
+            Self::PageLoad => "page-load",
         })
     }
 }
@@ -166,6 +178,15 @@ pub enum Finding {
     /// #860's Measure case: with colour replies, none of `changes` drawer
     /// changes showed a faded cell.
     Unfaded { changes: u32 },
+    /// WMEAS-01: the web monitor's resident memory rose above
+    /// `memory.total_bytes`.
+    WebMemory { resident_max: u64, total_bytes: u64 },
+    /// WMEAS-01: only `shown` of `offered` web views showed their session
+    /// to the window's end, so the memory measured is not theirs all.
+    WebViewsLost { shown: u32, offered: u32 },
+    /// WMEAS-01: beside its web views the web monitor admitted fewer
+    /// sessions than the terminal monitor.
+    WebRoom { web: u32, monitor: u32 },
 }
 
 impl fmt::Display for Finding {
@@ -227,6 +248,23 @@ impl fmt::Display for Finding {
                 formatter,
                 "none of {changes} drawer changes showed a faded cell, though the host answered \
                  the colour queries"
+            ),
+            Self::WebMemory {
+                resident_max,
+                total_bytes,
+            } => write!(
+                formatter,
+                "the web monitor's resident memory reached {resident_max} bytes, above \
+                 monitor.limits.memory.total_bytes of {total_bytes}"
+            ),
+            Self::WebViewsLost { shown, offered } => write!(
+                formatter,
+                "only {shown} of {offered} web views showed their session to the window's end"
+            ),
+            Self::WebRoom { web, monitor } => write!(
+                formatter,
+                "beside its web views the web monitor admitted {web} sessions, the terminal \
+                 monitor {monitor}"
             ),
         }
     }

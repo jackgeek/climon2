@@ -547,6 +547,7 @@ dependencies = [
  "climon2-test-term",
  "libc",
  "portable-pty",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

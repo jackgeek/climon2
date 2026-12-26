@@ -91,6 +91,7 @@ impl Bench {
         }
         Ok(Measured {
             admitted: None,
+            web: None,
             relay: None,
             fades: None,
             sampled: sampler.finish(),
@@ -150,6 +151,7 @@ impl Bench {
         }
         Ok(Measured {
             admitted: None,
+            web: None,
             relay: None,
             fades: None,
             sampled: sampler.finish(),

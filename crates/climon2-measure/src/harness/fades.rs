@@ -193,6 +193,7 @@ impl Bench {
         probes.record(Probe::ExitStart, super::monitor::exit(&mut terminal));
         Ok(Measured {
             admitted: Some(admitted.len() as u32),
+            web: None,
             relay: None,
             fades: Some(fades),
             sampled: sampler.finish(),
