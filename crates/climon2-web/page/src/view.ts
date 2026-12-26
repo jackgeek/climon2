@@ -601,11 +601,10 @@ export class View {
     this.awaited = false;
   }
 
-  /** The user closes the annotations drawer, and the keyboard goes to what had it before, if the drawer has it. A sheet gives it back as it goes. */
+  /** The user closes the annotations drawer or sheet. It has the keyboard until it is gone, for it may stay and warn. */
   private closesDrawer(): void {
-    const typing = this.layout.wide && this.drawer.at;
-    const closes = this.drawer.closes();
-    this.moved(closes && typing ? this.back : undefined);
+    this.drawer.closes();
+    this.moved();
   }
 
   /** Where the keyboard goes from the annotations drawer when that closes. */

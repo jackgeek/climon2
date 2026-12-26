@@ -830,7 +830,7 @@ test("WANN-09: the emptied page's draft stays also where the stored value change
 
 test("WANN-10: with a draft the drawer of a session that is gone stays, read-only, until the user closes it", () => {
   for (const wide of [true, false]) {
-    const { mine, now, opens, selects, lists, holds, asked } = drawer();
+    const { mine, now, opens, selects, lists, holds, asked, told } = drawer();
     now.wide = wide;
     opens("a");
     mine.types("note", "text");
@@ -843,9 +843,27 @@ test("WANN-10: with a draft the drawer of a session that is gone stays, read-onl
     mine.left();
     mine.chooses("red");
     expect([holds(), asked(), mine.goes, now.flashed]).toEqual([["a", "name a", "text"], [], false, 0]);
-    expect([mine.closes(), mine.says]).toEqual([false, `${GONE}\n${WARNING}`]);
+    expect(mine.closes()).toBe(false);
+    told();
+    expect(mine.says).toBe(`${GONE}\n${WARNING}`);
     expect([mine.closes(), mine.session]).toEqual([true, undefined]);
   }
+});
+
+test("WANN-10: a warning from before the session was gone does not count for that", () => {
+  const { mine, now, opens, lists, told, answers } = drawer();
+  opens("a");
+  mine.types("note", "text");
+  mine.closes();
+  answers(ERROR);
+  lists("a");
+  expect([mine.says, mine.closes(), mine.changed("note")]).toEqual([GONE, false, true]);
+  now.lost = true;
+  told();
+  expect(mine.says).toContain(WARNING);
+  now.lost = false;
+  told();
+  expect([mine.says, mine.closes(), mine.closes()]).toEqual([GONE, false, true]);
 });
 
 test("WANN-10: a save that waits as the session goes is a draft again when it fails, and is done when it does not", () => {

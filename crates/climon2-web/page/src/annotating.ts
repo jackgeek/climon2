@@ -50,6 +50,8 @@ const AWAY: Goal = {};
 /** Away, as the user asked. */
 const CLOSED: Goal = {};
 
+/** What bars a text while the connection is lost. The user is told by the lost-connection bar. */
+const LOST = "lost";
 /** What is said of a session that is not listed any more. */
 const GONE = "Session no longer exists";
 /** What the user is told who closes the drawer over a draft that cannot be saved. */
@@ -89,8 +91,8 @@ export class Annotating {
   row: Row | undefined;
   /** Whether the session is not listed any more. */
   private gone = false;
-  /** Whether a text could be saved when the sessions were told last. */
-  private able = true;
+  /** What kept a text from being saved when the sessions were told last, if something did. */
+  private bar: string | undefined;
   private follows: boolean | undefined;
   /** Where the drawer goes once all is saved. */
   private goal: Goal | undefined;
@@ -203,7 +205,7 @@ export class Annotating {
       this.session = session;
       this.follows = follows;
       this.drafts = drafts;
-      this.marks();
+      this.marks(LOST);
     }
   }
 
@@ -259,11 +261,11 @@ export class Annotating {
       this.loses();
       return;
     }
-    const { able, session } = this;
+    const { bar, session } = this;
     if (session !== undefined) {
       const at = (session: string | null) => rows.find((row) => row.session === session);
       this.hears(at(session));
-      if (this.saved || (turned && able)) {
+      if (this.saved || (turned && bar === undefined)) {
         this.strays(session, at(selected), wide);
       }
     }
@@ -328,9 +330,9 @@ export class Annotating {
     }
   }
 
-  /** Marks every draft: none can be saved now. */
-  private marks(): void {
-    this.able = false;
+  /** Marks every draft: none can be saved now, for `bar`. */
+  private marks(bar: string): void {
+    this.bar = bar;
     TYPED.filter((field) => this.changed(field)).forEach((field) => this.unsaved.add(field));
   }
 
@@ -366,7 +368,7 @@ export class Annotating {
     this.asked = [];
     this.colouring.loses();
     this.goal = undefined;
-    this.marks();
+    this.marks(LOST);
   }
 
   /** The session of the drawer is listed as `row`, if it is. */
@@ -377,19 +379,19 @@ export class Annotating {
       this.colouring.hears(row.colour);
       this.reads(texts(row));
     }
-    if (this.barred !== undefined) {
-      this.marks();
-    } else if (!this.able) {
-      // Closing saves again.
-      this.able = true;
-      this.warned = false;
+    const { barred } = this;
+    // The user was warned of how it was before.
+    this.warned &&= barred === this.bar;
+    this.bar = undefined;
+    if (barred !== undefined) {
+      this.marks(barred);
     }
   }
 
   /** The session's texts are `now`. What another client stored takes the place of a draft, with no word of it (owner, on #1455), but not of one that could not be saved. */
   private reads(now: Values): void {
     for (const field of TYPED) {
-      if (!this.able) {
+      if (this.bar !== undefined) {
         this.stored[field] = now[field];
         this.drafted(field, this.value(field));
       } else if (now[field] !== this.heard[field]) {
@@ -455,7 +457,7 @@ export class Annotating {
     this.session = row?.session;
     this.row = row;
     this.gone = false;
-    this.able = true;
+    this.bar = undefined;
     this.follows = follows;
     this.goal = undefined;
     this.stored = texts(row);
