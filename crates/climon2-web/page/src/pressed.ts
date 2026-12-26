@@ -2,7 +2,8 @@
 // there. A browser sends no click for an element that was moved or taken out
 // between the press and the release, and one that moves away under the
 // pointer is not what the user lets go on: a click on a session's row did
-// nothing when news about any session moved the rows just then (#2452).
+// nothing when news about any session moved the rows just then (#2452), and
+// one on a relay in the links dialog when news about any relay came (#2480).
 
 /**
  * How long after the release a click may still come, in ms. With a mouse it
@@ -46,4 +47,14 @@ export class Pressed {
     this.waiting = undefined;
     waiting?.();
   }
+}
+
+/** The press of each list. */
+const presses = new WeakMap<HTMLElement, Pressed>();
+
+/** The press in the list `host`: one for as long as the element is there, whichever view draws it. */
+export function pressedIn(host: HTMLElement): Pressed {
+  const pressed = presses.get(host) ?? new Pressed(host);
+  presses.set(host, pressed);
+  return pressed;
 }
