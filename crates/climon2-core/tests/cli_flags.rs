@@ -384,6 +384,14 @@ fn plugin_list_takes_json_alone() {
     }
 }
 
+/// A lone `-` is a command's name, not a flag: `c2 -` names no command.
+#[test]
+fn a_lone_hyphen_is_an_unknown_command() {
+    let problem = |arg: &str| parse(&[arg]).unwrap_err().problem;
+    assert_eq!(problem("-"), Problem::UnknownCommand("-".to_owned()));
+    assert_eq!(problem("-z"), Problem::UnknownFlag("-z".to_owned()));
+}
+
 /// PLG-09: `plugin options` and `p o` take a kind and a name, and nothing
 /// else. The words are handed on as typed.
 #[test]
