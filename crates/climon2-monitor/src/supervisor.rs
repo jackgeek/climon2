@@ -6130,7 +6130,7 @@ mod tests {
             (4, loses_answer, report(), 0),
         ];
         for (last, scripted, request, told) in cases {
-            let id = session(0x4d, last);
+            let id = session(0x72, last);
             let Supervised {
                 mut supervisor,
                 directory: _home,
@@ -6960,7 +6960,7 @@ mod tests {
     /// LIM-07 (Monitor): a link's cost counts against local admission.
     #[test]
     fn the_links_held_count_against_admission() {
-        let id = session(0x71, 1);
+        let id = session(0x73, 1);
         let mut supervised = adjusted(8, fake_library(), |context| {
             context.links = crate::remote::Links::fixed(Amount {
                 bytes: 1000,
@@ -6977,7 +6977,7 @@ mod tests {
         supervisor.stop();
         assert_eq!(supervisor.reserved(), 1000);
 
-        let id = session(0x71, 2);
+        let id = session(0x73, 2);
         let total = climon2_core::config::Limits::default()
             .admission()
             .total_bytes;
@@ -7004,7 +7004,7 @@ mod tests {
     /// instance, and what it gives back admits that one.
     #[test]
     fn what_the_consumer_reserved_is_taken_from_admission() {
-        let id = session(0x71, 3);
+        let id = session(0x73, 3);
         let mut supervised = adjusted(8, fake_library(), |context| {
             context.admission.total_bytes = RELEASE + INSTANCE + 1000;
             context.admission.admission_ms = 1;
