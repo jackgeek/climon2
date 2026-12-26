@@ -51,6 +51,19 @@
 <button id="reload" type="button">Reload</button>
 </div>
 </section>
+<!-- What stands in the place of the web view after an upgrade, while the page
+holds text that its user has neither inserted nor saved. The script shows each
+text. -->
+<section id="upgraded" aria-labelledby="upgraded-title" hidden>
+<div class="card">
+<div role="alert">
+<h1 id="upgraded-title">climon2 was upgraded. Reload to continue.</h1>
+<p>The text below was not inserted or saved, and a reload discards it. Copy what you want to keep.</p>
+</div>
+<div id="upgraded-texts"></div>
+<button id="upgraded-reload" type="button">Reload</button>
+</div>
+</section>
 <!-- What stands in the place of the web view once the page could not draw it.
 It says so with nothing of the page's script but this. -->
 <section id="cannot-draw" role="alert" aria-labelledby="cannot-draw-title" hidden>

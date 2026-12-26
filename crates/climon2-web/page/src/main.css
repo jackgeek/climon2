@@ -4,7 +4,8 @@
    the phone layout has of its own in phone.css, the key row in key-row.css
    and its editor in row-editor.css, the annotations drawer in
    annotations.css, the sheet that it is on a phone in annotations-sheet.css, a
-   toast in toasts.css, and the lost-connection bar in lost.css. A font is named by
+   toast in toasts.css, the lost-connection bar in lost.css, and the texts of a
+   page that waits after an upgrade in upgraded.css. A font is named by
    its plain name under /assets/, and the build writes the name with its
    content hash in its place. */
 @import "@xterm/xterm/css/xterm.css";
@@ -20,6 +21,7 @@
 @import "./annotations-sheet.css";
 @import "./toasts.css";
 @import "./lost.css";
+@import "./upgraded.css";
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -738,10 +740,11 @@ body {
   letter-spacing: 0 !important;
 }
 
-/* The pairing page, and what a page says that is out of date, cannot draw or
-   has no secure context: each is one card in the middle of the page. */
+/* The pairing page, and what a page says that is out of date, waits
+   after an upgrade, cannot draw or has no secure context: each is one card in the middle of the page. */
 #pairing,
 #out-of-date,
+#upgraded,
 #cannot-draw,
 #not-secure {
   display: flex;
@@ -755,6 +758,7 @@ body {
 
 #pairing[hidden],
 #out-of-date[hidden],
+#upgraded[hidden],
 #cannot-draw[hidden],
 #not-secure[hidden],
 #pairing [hidden] {
@@ -763,6 +767,7 @@ body {
 
 #pairing .card,
 #out-of-date .card,
+#upgraded .card,
 #cannot-draw .card,
 #not-secure .card {
   box-sizing: border-box;
@@ -776,6 +781,7 @@ body {
 
 #pairing h1,
 #out-of-date h1,
+#upgraded h1,
 #cannot-draw h1,
 #not-secure h1 {
   margin: 0 0 1rem;
@@ -819,6 +825,7 @@ body {
 #pairing .box:focus-visible,
 #pairing button:focus-visible,
 #out-of-date button:focus-visible,
+#upgraded button:focus-visible,
 #cannot-draw button:focus-visible {
   outline: 2px solid #7aa2f7;
   outline-offset: 1px;
@@ -826,6 +833,7 @@ body {
 
 #pairing button,
 #out-of-date button,
+#upgraded button,
 #cannot-draw button {
   padding: 0.5rem 1.5rem;
   border: 1px solid #7aa2f7;
@@ -837,6 +845,7 @@ body {
 }
 
 /* A thumb reaches it on a phone. */
+#upgraded button,
 #cannot-draw button {
   min-height: 44px;
 }

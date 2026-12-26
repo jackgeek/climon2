@@ -302,6 +302,8 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/typed.ts",
             "src/typing.ts",
             "src/uncovered.ts",
+            "src/upgraded.css",
+            "src/upgraded.ts",
             "src/vacant.ts",
             "src/versions.ts",
             "src/view.ts",

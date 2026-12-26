@@ -128,6 +128,11 @@ export class Annotating {
     return this.drafts[field] !== undefined;
   }
 
+  /** Every draft, with what the page calls its field. One that the user emptied is a draft too. */
+  get held(): { name: string; text: string }[] {
+    return TYPED.filter((field) => this.changed(field)).map((field) => ({ name: NAMES[field], text: this.value(field) }));
+  }
+
   /** Whether `field` has a draft that could not be saved. */
   marked(field: Typed): boolean {
     return this.changed(field) && this.unsaved.has(field);

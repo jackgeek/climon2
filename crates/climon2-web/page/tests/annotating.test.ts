@@ -970,3 +970,33 @@ test("a drawer of nobody asks nothing and holds nothing", () => {
   expect([mine.changed("name"), mine.says]).toEqual([true, ""]);
   expect([NOBODY.save("a", "name", null), NOBODY.says("")]).toEqual([0, undefined]);
 });
+
+test("WLOSS-11: every draft is held under the name of its field, until it is saved or given up", () => {
+  const { mine, now, told, opens, answers } = drawer();
+  expect(mine.held).toEqual([]);
+  opens("a");
+  expect(mine.held).toEqual([]);
+  mine.types("note", "text");
+  expect(mine.held).toEqual([{ name: "Note", text: "text" }]);
+  // One that the user emptied is not saved either.
+  mine.types("name", "");
+  const both = [
+    { name: "Name", text: "" },
+    { name: "Note", text: "text" },
+  ];
+  expect(mine.held).toEqual(both);
+  mine.reverts("name");
+  mine.saves("note");
+  answers();
+  expect(mine.held).toEqual([]);
+  // A save that the loss left without an answer is held again, also once the page is emptied.
+  mine.types("note", "more");
+  mine.saves("note");
+  now.lost = true;
+  told();
+  expect(mine.held).toEqual([{ name: "Note", text: "more" }]);
+  mine.empties();
+  expect(mine.held).toEqual([{ name: "Note", text: "more" }]);
+  mine.forgets();
+  expect(mine.held).toEqual([]);
+});
