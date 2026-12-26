@@ -1,16 +1,9 @@
 //! The metadata file beside every plugin (#938, items 9 to 13; #977, item
-//! 22): which roles and ends the plugin supports, known without starting it.
-use crate::NotLoaded;
+//! 22): which roles and ends the plugin supports and which options it takes,
+//! known without starting it.
+use crate::{Declared, NotLoaded, declared, toml_file};
 use serde::Deserialize;
-use std::{
-    collections::BTreeSet,
-    fs::{self, File},
-    io::{self, Read},
-    path::Path,
-};
-
-/// The most bytes a metadata file may hold.
-const LARGEST: usize = 16_384;
+use std::{collections::BTreeSet, path::Path};
 
 /// What a plugin is started for: the web role, or one end of the link role.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -31,11 +24,13 @@ impl Role {
     }
 }
 
-/// What a metadata file says. Its words are third-party text: only what
-/// climon2 knows is kept, so nothing the file wrote can reach a screen.
+/// What a metadata file says. Its words are third-party text: of its roles
+/// only what climon2 knows is kept, and its options are kept as
+/// [`Declared`], made safe to show.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Metadata {
     roles: BTreeSet<Role>,
+    options: Vec<Declared>,
 }
 
 /// The file's known keys; serde ignores the rest.
@@ -45,6 +40,9 @@ struct Raw {
     web: bool,
     #[serde(default)]
     link: Vec<String>,
+    /// Of any shape: these tables are for display only, so a fault in one
+    /// never keeps a plugin from loading.
+    options: Option<toml::Value>,
 }
 
 impl Metadata {
@@ -53,57 +51,43 @@ impl Metadata {
         self.roles.iter().copied()
     }
 
+    /// The options declared, by key, the retired ones last.
+    pub fn options(&self) -> &[Declared] {
+        &self.options
+    }
+
     /// Whether the plugin may be started for `role`.
     pub fn serves(&self, role: Role) -> Result<(), NotLoaded> {
         let served = self.roles.contains(&role);
         served.then_some(()).ok_or(NotLoaded::Lacks(role))
     }
 
-    /// The metadata file at `path`, never read past its cap. Only a regular
-    /// file, or a link to one, is opened: another kind could keep the host
-    /// waiting.
+    /// The metadata file at `path`, never read past its cap.
     pub(crate) fn read(path: &Path) -> Result<Self, NotLoaded> {
-        match fs::metadata(path) {
-            Ok(file) if file.is_file() => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(NotLoaded::MetadataMissing);
-            }
-            _ => return Err(NotLoaded::MetadataUnreadable),
+        match toml_file::text(path) {
+            Ok(None) => Err(NotLoaded::METADATA_MISSING),
+            Ok(Some(text)) => Self::parse(&text).ok_or(NotLoaded::MetadataUnreadable),
+            Err(_) => Err(NotLoaded::MetadataUnreadable),
         }
-        capped(path)
-            .ok()
-            .and_then(|bytes| Self::parse(&bytes))
-            .ok_or(NotLoaded::MetadataUnreadable)
     }
 
-    fn parse(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() > LARGEST {
-            return None;
-        }
-        let raw: Raw = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
+    fn parse(text: &str) -> Option<Self> {
+        let raw: Raw = toml::from_str(text).ok()?;
         let web = raw.web.then_some(Role::Web);
         let ends = raw.link.iter().filter_map(|end| end_named(end));
         Some(Self {
             roles: web.into_iter().chain(ends).collect(),
+            options: declared::read(raw.options),
         })
     }
 }
 
 /// The end of a link `word` names; a word climon2 does not know is ignored,
 /// as an unknown key is.
-fn end_named(word: &str) -> Option<Role> {
+pub(crate) fn end_named(word: &str) -> Option<Role> {
     match word {
         "hub" => Some(Role::Hub),
         "relay" => Some(Role::Relay),
         _ => None,
     }
-}
-
-/// The file's bytes, up to one more than the cap.
-fn capped(path: &Path) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(LARGEST as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
 }

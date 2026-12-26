@@ -2,7 +2,8 @@
 
 Every `c2` command: starting, attaching to, detaching from, ending and listing
 sessions, running a relay and linking monitors, showing or releasing the
-climon2 home's owner, showing your settings, and listing transport plugins.
+climon2 home's owner, showing your settings, and listing transport plugins
+and their options.
 
 ```sh
 c2 exec bash --noprofile --norc
@@ -28,6 +29,7 @@ c2 config --json
 c2 config set scrollback.max_rows 50000
 c2 config unset scrollback.max_rows
 c2 plugin list
+c2 plugin options transport ngrok
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
@@ -56,6 +58,7 @@ what the command works on:
 | `config unset` | none | `<path>` |
 | `plugin` | `p` | `<verb>` |
 | `plugin list` | `l` | `[-j]` |
+| `plugin options` | `o` | `transport <name>` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
@@ -757,6 +760,38 @@ was not read, otherwise an object such as
 Like `c2 config`, the command needs no `--force` on a home another computer
 owns and creates nothing in it. If `config.toml` cannot be read or is not valid
 TOML, it prints why and exits 125.
+
+**Setting a plugin's options.** Each plugin has its own options file,
+`transport-<name>.toml` in the climon2 home. climon2 never creates or changes
+it, and without one every option has its default. To see what you can set, run
+`c2 plugin options transport <name>` (`c2 p o t <name>`), which prints a file
+you could save:
+
+```text
+# Options for the transport plugin mytunnel. To set any, save this file as
+# /home/you/.climon2/transport-mytunnel.toml
+# and remove the "# " before each option you set.
+
+# The port to forward from
+# port = 8443
+
+# The program to run; found on PATH when absent
+# program = "/usr/bin/mytunnel"
+
+# Retired: use port instead
+# listen = ""
+```
+
+Every option is there, commented out, under what its plugin says it does. The
+value is the option's default or, where the default is not a fixed value, an
+example. Retired options come last: the plugin still accepts them but no
+longer uses them. `transport` is the plugin's kind, the only one there is.
+
+The command always shows the defaults, not what your options file sets. It
+reads only the plugin's metadata file, starts no plugin and saves nothing.
+Control characters in the plugin's text are removed and a description longer
+than 500 characters is cut. When the kind or the plugin is unknown, or `CHECK`
+would not be `ok`, it prints why and exits 125.
 
 ## On Windows
 

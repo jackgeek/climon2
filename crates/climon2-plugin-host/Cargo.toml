@@ -7,7 +7,9 @@ publish.workspace = true
 
 [dependencies]
 climon2-core = { path = "../climon2-core" }
+climon2-platform = { path = "../climon2-platform" }
 serde.workspace = true
+serde_json.workspace = true
 toml = "1.2.3"
 
 [dev-dependencies]

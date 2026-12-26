@@ -1,0 +1,24 @@
+# Contract version 1: resolve-not-ready
+#
+# The plugin cannot answer yet, says when it can, and is asked again under
+# the same handle.
+handle 5f0c9a3e71d2b846
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"link","end":"hub","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"starting"}}
+host does resolve
+host sends {"jsonrpc":"2.0","id":3,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"","data":{"code":"not-ready"}}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up"}}
+plugin sends {"jsonrpc":"2.0","method":"ready"}
+host does resolve
+host sends {"jsonrpc":"2.0","id":4,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
+plugin sends {"jsonrpc":"2.0","id":4,"result":{"candidates":[{"host":"127.0.0.1","port":49161}]}}
+host does release
+host sends {"jsonrpc":"2.0","method":"release","params":{"relay":"5f0c9a3e71d2b846"}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

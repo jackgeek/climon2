@@ -1,0 +1,17 @@
+# Contract version 1: prompt-second
+#
+# A second prompt while one is open is refused. The first stays open.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"sign-in-needed"}}
+plugin sends {"jsonrpc":"2.0","id":12,"method":"show","params":{"text":"Sign in to Tailscale to continue.","url":"https://login.tailscale.com/a/1b2c3d4e5f","code":"ABCD-1234"}}
+plugin sends {"jsonrpc":"2.0","id":13,"method":"show","params":{"text":"Sign in to Tailscale to continue.","url":"https://login.tailscale.com/a/1b2c3d4e5f","code":"ABCD-1234"}}
+host sends {"jsonrpc":"2.0","id":13,"error":{"code":-32000,"message":"a prompt of this plugin is open","data":{"code":"not-ready"}}}
+host does dismiss
+host sends {"jsonrpc":"2.0","id":12,"result":{}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

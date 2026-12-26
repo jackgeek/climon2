@@ -667,7 +667,7 @@ A test-only TCP proxy placed between a hub monitor and a relay that can drop, de
 _Avoid_: Man in the middle, network simulator
 
 **Protocol transcript**:
-The recorded bytes of one complete exchange in one link revision, made with fixed test keys and fixed randomness, that each end must reproduce exactly and that never changes once that link revision ships.
+The recorded bytes of one complete exchange in one link revision, or in one version of the transport plugin contract, that each side must reproduce exactly and that never changes once that revision or version ships.
 _Avoid_: Golden file, wire capture
 
 **Content fixture**:

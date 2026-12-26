@@ -30,13 +30,13 @@ fn plg_01_a_misplaced_plugin_is_not_installed() {
     let installed = Installed::new();
     let load = |text: &str| installed.places.load(&name(text), Role::Web);
     install(&installed.version(), "x", b"web = true");
-    assert_eq!(load("x"), Err(NotLoaded::NotInstalled));
-    assert_eq!(NotLoaded::NotInstalled.to_string(), "not installed");
+    assert_eq!(load("x"), Err(NotLoaded::NOT_INSTALLED));
+    assert_eq!(NotLoaded::NOT_INSTALLED.to_string(), "not installed");
     assert_eq!(installed.places.list().unwrap().len(), RESERVED.len());
     assert!(!installed.home().join("plugins").exists());
 
     install(&installed.plugins(), "ssh", b"web = true");
-    assert_eq!(load("ssh"), Err(NotLoaded::NotInstalled));
+    assert_eq!(load("ssh"), Err(NotLoaded::NOT_INSTALLED));
 
     install(&installed.version(), "ssh", b"web = true");
     install(&installed.plugins(), "x", b"web = true");
@@ -126,7 +126,7 @@ fn a_listed_plugin_carries_its_check_and_its_options_file() {
     assert_eq!(roles, [Role::Web, Role::Relay]);
     assert!(options_file);
     for absent in ["lone", "ssh"] {
-        let expected = Some((Err(NotLoaded::NotInstalled), false));
+        let expected = Some((Err(NotLoaded::NOT_INSTALLED), false));
         assert_eq!(found(absent), expected, "{absent}");
     }
 }

@@ -386,10 +386,15 @@ recorded exchange between a host and a plugin for contract version 1: the
 bytes each side wrote, line by line. There is one for `hello` in each role
 and end, `start`, each of the five states, `resolve` with candidates and with
 `not-ready`, `release`, `ready`, a `show` and an `ask` each answered,
-cancelled and withdrawn, `stop`, and one answer for each error code.
+cancelled and withdrawn, `stop`, and one answer for each error code. They
+are files of the contract reference, whose
+[transcripts folder](../../protocol/transport-plugin/transcripts/README.md)
+lists them and describes their form.
 
 The host is replayed against the recorded plugin side and must write the
-recorded bytes exactly. The Python example plugin is replayed against the
+recorded bytes exactly, but for the handle in `resolve` and `release`, which
+it draws at random: the replay holds each recorded handle to one drawn in its
+place. The Python example plugin is replayed against the
 recorded host side for the exchanges it supports. Once a release ships
 contract version 1 the transcripts are never refreshed: a changed byte is a
 failure. A later contract version adds transcripts of its own.
@@ -450,17 +455,23 @@ evidence with the provider's version, the date and what was seen.
 Each of the following must be built before the scenarios that need it can
 run. Struck through are those that exist:
 
-- the Host layer's harness: in-memory pipes, a supplied clock and supplied
-  file facts;
-- the plugin stand-in, with one build per defect of the hostile catalogue and
-  of KIT-01;
+- ~~the Host layer's harness: in-memory pipes, a supplied clock~~ (#2391),
+  ~~supplied file facts~~ (#2389) ~~and a launcher that hands the host
+  stand-ins in place of processes, with a standard error and a closable
+  standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
+- the plugin stand-in: ~~its exact form in memory, with the defects of
+  WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
+  harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~and
+  its prompts, for PRM-01, PRM-06 and HST-05~~ (#2394), and a program with one
+  build per defect of the hostile catalogue and of KIT-01, which does not
+  exist yet;
 - ~~the provider stand-in, its script format, and the command that records a
   script from a real provider program~~ (#2415, in the test-only
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
 - a clock input for each first-party plugin's own timers, and the test-build
   clock hook for Plugin-layer waits over 15 seconds;
-- the protocol transcripts, and the replay of the Python example plugin
-  against them;
+- ~~the protocol transcripts~~ (#2397), and the replay of the Python example
+  plugin against them;
 - a way for the Windows gate, which runs as a service, to start a process as
   its second account (WPLG-12). The attempts made for
   [Test on Windows how a script interpreter starts as a transport plugin](https://github.com/jackgeek/climon2/issues/980)

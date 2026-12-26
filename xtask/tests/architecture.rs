@@ -139,7 +139,8 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
         ],
         // #2388: the host's plugin code, which the CLI, the monitor library
         // and the relay each use, so it depends on none of them.
-        "climon2-plugin-host" => &["climon2-core"],
+        // #2389: the plugin file check is a platform seam.
+        "climon2-plugin-host" => &["climon2-core", "climon2-platform"],
         // #1056: the checks of config.toml that need the terminal model's
         // sizes, shared by the CLI and the monitor library.
         "climon2-config" => &["climon2-core", "climon2-vt"],

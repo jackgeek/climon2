@@ -6,7 +6,8 @@ name: Checks
 #
 #   docs/for-humans/protocol/**/*.md     climon2-core's wire_examples, messages
 #                                        and native_layout tests, the fixtures'
-#                                        stand-in, and monitor-client/check.py
+#                                        stand-in, climon2-plugin-host's transcripts
+#                                        test, and monitor-client/check.py
 #   docs/for-humans/guide/commands.md    climon2-core's cli_docs test
 #   docs/for-humans/guide/configuration.md
 #                                        climon2-core's tui_config and

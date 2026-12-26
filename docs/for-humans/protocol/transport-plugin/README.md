@@ -5,11 +5,22 @@ This is contract version 1: the messages climon2 and a
 exchange over the plugin's [standard streams](../TERMS.md#standard-streams).
 
 **Status: agreed in
-[#2370](https://github.com/jackgeek/climon2/issues/2370), not implemented.**
-No climon2 program starts a plugin yet, and no release contains any part of
+[#2370](https://github.com/jackgeek/climon2/issues/2370), partly implemented.**
+The host's code finds and checks a plugin's files on Linux and macOS (#2388,
+#2389), keeps the rules of this page, holds the `hello` exchange (#2391), sends `start` and reads `state` (#2392), at the hub end sends
+`resolve` and `release` and reads `ready` (#2395), and stops, kills and
+restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
+answers it (#2394). It is tested against the
+[transcripts](transcripts/README.md) of every message (#2397). No climon2 program
+starts a plugin or draws a prompt yet, and no release contains any part of
 this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
+
+An author needs this folder, the terms it links and nothing of climon2's
+source. Read this page first, then [starting and stopping](starting-and-stopping.md)
+and the [rules for authors](rules.md), beside the transcript
+[web.txt](transcripts/web.txt) of one whole run.
 
 ## Shared terms
 
@@ -39,24 +50,44 @@ on every page of this folder.
 
 ## Contents
 
-This folder has no other file yet. Each message gets a page in the change that
-implements it, with its fields, limits, errors and an example. The messages of
-version 1 are:
+The ten messages of version 1 each have a page with their fields, limits,
+errors and an example:
 
 | Message | Kind | Direction | Purpose |
 |---|---|---|---|
-| `hello` | Request | Host -> plugin | Agree the contract version, the role and end, and each side's capabilities. |
-| `start` | Request | Host -> plugin | Hand over the user's options and, except at the hub end, the port to make reachable. |
-| `state` | Notification | Plugin -> host | Say how the transport is doing and, except at the hub end, at which addresses. |
-| `resolve` | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
-| `release` | Notification | Host -> plugin, hub end | Say that one relay's path is no longer needed. |
-| `ready` | Notification | Plugin -> host, hub end | Say that candidates are ready, so the host may ask at once. |
-| `show` | Request | Plugin -> host | Show the user a message, such as a sign-in address. |
-| `ask` | Request | Plugin -> host | Ask the user for one line of text. |
-| `prompt-done` | Notification | Plugin -> host | Withdraw the open `show` or `ask`. |
-| `stop` | Notification | Host -> plugin | Take everything down and exit. |
+| [`hello`](hello.md) | Request | Host -> plugin | Agree the contract version, the role and end, and each side's capabilities. |
+| [`start`](start.md) | Request | Host -> plugin | Hand over the user's options and, except at the hub end, the port to make reachable. |
+| [`state`](state.md) | Notification | Plugin -> host | Say how the transport is doing and, except at the hub end, at which addresses. |
+| [`resolve`](resolve.md) | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
+| [`release`](release.md) | Notification | Host -> plugin, hub end | Say that one relay's path is no longer needed. |
+| [`ready`](ready.md) | Notification | Plugin -> host, hub end | Say that candidates are ready, so the host may ask at once. |
+| [`show`](show.md) | Request | Plugin -> host | Show the user a message, such as a sign-in address. |
+| [`ask`](ask.md) | Request | Plugin -> host | Ask the user for one line of text. |
+| [`prompt-done`](prompt-done.md) | Notification | Plugin -> host | Withdraw the open `show` or `ask`. |
+| [`stop`](stop.md) | Notification | Host -> plugin | Take everything down and exit. |
 
-No capability has been added since version 1 was agreed.
+The other pages say what is not a message:
+
+| Document or folder | Purpose |
+|---|---|
+| [files.md](files.md) | A plugin's name, its two files, the places they go and the check they must pass. |
+| [metadata-file.md](metadata-file.md) | The file that says what a plugin supports, without starting it. |
+| [options-file.md](options-file.md) | The user's settings for a plugin, and how they reach it. |
+| [starting-and-stopping.md](starting-and-stopping.md) | How the host starts a plugin, what the user sees of it, restarts, standard error and the end. |
+| [errors.md](errors.md) | The error codes, and the sentence the user sees for each and for every plugin that is not started. |
+| [limits.md](limits.md) | Every limit and deadline in one place. |
+| [rules.md](rules.md) | The numbered rules for authors, and which of them the host enforces. |
+| [transcripts/](transcripts/README.md) | Whole exchanges between a host and a plugin, line by line, to test a plugin against. Every message shown in this folder is a line of one. |
+
+A small example plugin with a walkthrough comes with
+[#2437](https://github.com/jackgeek/climon2/issues/2437), and a command that
+checks an installed plugin with
+[#2435](https://github.com/jackgeek/climon2/issues/2435).
+
+## Capabilities added since version 1
+
+None. Each one added later is listed here with the climon2 release that first
+speaks it.
 
 ## What a plugin does and does not do
 
@@ -74,8 +105,9 @@ records the trust rules and why a plugin is a separate program.
 ## Messages on the wire
 
 - The plugin reads messages from stdin and writes them to stdout. stdout
-  carries nothing else. stderr is for diagnostics, which the host keeps in its
-  log and never shows as they are.
+  carries nothing else: a stray line of text there is a protocol violation.
+  stderr is for diagnostics, which the host keeps in its log and never shows
+  as they are ([standard error](starting-and-stopping.md#standard-error)).
 - Messages are [JSON lines](../TERMS.md#json-lines): one object in
   [UTF-8](../TERMS.md#unicode-and-utf-8) on one line, ended by a single line
   feed ([byte](../TERMS.md#byte) `0a`).
@@ -87,9 +119,69 @@ records the trust rules and why a plugin is a separate program.
   notification. Ids are integers. Batches are not allowed.
 - Both sides send requests. Either may have several waiting for an answer, and
   answers may come in any order.
+- A plugin goes on reading its stdin. The host never waits for a plugin to
+  read: it holds at most 1,048,576 bytes that the plugin has not yet read,
+  and kills a plugin that leaves more unread, as one that
+  [crashed](starting-and-stopping.md#a-crash-and-the-restart).
 
 From a plugin, a line that breaks these rules is a protocol violation. So is
 a message out of order.
+
+## Plain text
+
+Some of what a plugin sends is text for a person: the `message` of an
+[error](errors.md) or a `state`, the `text` of a [prompt](show.md), each line
+of its [stderr](starting-and-stopping.md#standard-error), and the keys,
+descriptions and values of the option tables in its
+[metadata file](metadata-file.md). The host makes
+such text **plain** before it shows or logs it. It removes:
+
+- every [control character](../TERMS.md#c1-and-del);
+- the characters that draw nothing, such as the soft hyphen, the zero-width
+  space and joiners, the Hangul fillers and the variation selectors;
+- the characters that change the direction of the text around them, such as
+  the [Unicode](../TERMS.md#unicode-and-utf-8) direction overrides, isolates
+  and marks;
+- the line and paragraph separators U+2028 and U+2029, where they are not
+  [turned into a space](show.md#text).
+
+The zero-width joiner and non-joiner, U+200D and U+200C, are removed with the
+rest, although some languages are written more correctly with them. They draw
+nothing themselves, and the rule has no exception so that no character a user
+cannot see reaches them from a plugin. Text without them stays readable.
+
+Each page says what else it does to its text, such as a limit on its length.
+
+## The envelope
+
+Every line is one JSON object whose field `jsonrpc` is the string `"2.0"`. Its
+other fields say which of three kinds it is:
+
+| Kind | Fields |
+|---|---|
+| Request | `id`, `method`, and `params` where the message carries any. |
+| Notification | `method`, and `params` where the message carries any. No `id`. |
+| Answer | `id`, and either `result` or `error`, never both. |
+
+- `method` is the message's name as a string, such as `"hello"`.
+- `id` is an integer from -9,223,372,036,854,775,808 to
+  9,223,372,036,854,775,807, written without a fraction or an exponent. A
+  string and `null` are not ids. Each side numbers its own requests. The host
+  counts up from 1.
+- An answer carries the `id` of its request. The host ignores an answer to a
+  request it does not have open. The one exception is before the reply to
+  [`hello`](hello.md): there any line but that reply is out of order.
+- From a plugin, an object that is none of the three kinds is a protocol
+  violation.
+
+A request, a notification and an answer with a result look like this. An
+answer with an error is on the page about [errors](errors.md).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+{"jsonrpc":"2.0","method":"stop"}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+```
 
 ## Order
 
@@ -105,21 +197,14 @@ a message out of order.
    with no deadline.
 4. `state` says how the transport is doing from then on. Each one replaces the
    last.
-5. The host sends `stop` and closes stdin. After `stop` it reads nothing more.
-   It waits 5 seconds for the plugin to exit, then kills it and everything it
-   started.
+5. The host sends [`stop`](stop.md) and closes stdin. After `stop` it reads
+   nothing more. It waits 5 seconds for the plugin to exit, then kills it and
+   everything it started.
 
 Stdin closing alone also means stop. The host may kill a plugin at any time
-without warning, and a plugin must tolerate that.
-
-## Errors
-
-Every error carries one code from a closed list: `unsupported-version`,
-`unsupported`, `bad-options`, `not-signed-in`, `provider-missing`,
-`provider-error`, `not-ready`, `cancelled` or `internal`. The host acts only
-on the code, and reads one it does not know as `internal`. The error's message
-is text for the user, which the host shows in quotes after a sentence of its
-own.
+without warning, and a plugin must tolerate that. What happens when a plugin
+ends without a `stop` is under
+[A crash and the restart](starting-and-stopping.md#a-crash-and-the-restart).
 
 ## How the contract grows
 
@@ -127,20 +212,26 @@ These rules are fixed at version 1, so that a plugin written for it keeps
 working:
 
 - Both sides ignore fields they do not know.
-- A request a side does not know gets the JSON-RPC error "method not found". A
-  notification it does not know is ignored.
+- A request a side does not know gets the JSON-RPC error "method not found":
+  the number `-32601`, with the [code](errors.md) `unsupported` in `data.code`.
+  A notification it does not know is ignored.
+
+  ```json
+  {"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"Method not found","data":{"code":"unsupported"}}}
+  ```
 - New behaviour is a capability. Neither side uses one that the other has not
   announced in `hello`.
 - A required field that is missing is an error. It never means "any".
+- The list of [error codes](errors.md) is closed, and a code a side does not
+  know reads as `internal`.
 - The version is a whole number, apart from climon2's release numbers. It
   rises only for a change that would break an existing plugin or host.
 
 ## Not settled here
 
-The names of the fields inside each message are chosen with the message's
-page, first in [#2391](https://github.com/jackgeek/climon2/issues/2391) for
-`hello`. The same ticket settles which code from the closed list, if any, a
-"method not found" error carries.
+The web role adds two facts to an `up` notice: who can read the traffic and
+who can reach the address. They get their fields with the change that shows
+them ([#2412](https://github.com/jackgeek/climon2/issues/2412)).
 
 The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md) say
 what automated evidence shows the contract is met.

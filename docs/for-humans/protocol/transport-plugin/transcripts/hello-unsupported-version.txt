@@ -1,0 +1,8 @@
+# Contract version 1: hello-unsupported-version
+#
+# The plugin knows none of the versions offered. The host stops it.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"this plugin speaks versions 2 and 3","data":{"code":"unsupported-version"}}}
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

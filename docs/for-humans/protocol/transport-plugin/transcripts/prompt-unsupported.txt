@@ -1,0 +1,15 @@
+# Contract version 1: prompt-unsupported
+#
+# A host with nowhere to show a prompt refuses each one.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+host does cannot-prompt
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"sign-in-needed"}}
+plugin sends {"jsonrpc":"2.0","id":12,"method":"show","params":{"text":"Sign in to Tailscale to continue.","url":"https://login.tailscale.com/a/1b2c3d4e5f","code":"ABCD-1234"}}
+host sends {"jsonrpc":"2.0","id":12,"error":{"code":-32000,"message":"this climon2 has nowhere to show a prompt","data":{"code":"unsupported"}}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

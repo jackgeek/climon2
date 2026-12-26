@@ -30,7 +30,7 @@ is the [web view](../../GLOSSARY.md#web-monitor). A web view can do everything
 a monitor can, including typing into a session, so whoever controls a web view
 has a shell as the user.
 
-Two other boundaries have their own records and are not repeated here:
+Three other boundaries have their own records and are not repeated here:
 
 - **Session daemons** listen on sockets in a directory only the user can
   open, whether climon2 chose the directory or the user did with
@@ -54,6 +54,35 @@ Two other boundaries have their own records and are not repeated here:
 - **Monitor links** between machines treat the network as hostile and encrypt
   end to end ([monitor link protocol](protocol/monitor-link/README.md), threat
   model on [#192](https://github.com/jackgeek/climon2/issues/192)).
+- **A transport plugin's files** are run only when no other OS user could
+  have replaced them. Before every start of a plugin, and when it lists
+  plugins, climon2 checks the plugin's program, its metadata file and the
+  directory they are in. On Linux and macOS each must be owned by the user or
+  by root, and neither its group nor others may write it. A symbolic link is
+  followed to its end, and the file it leads to, that file's directory and
+  the directory of each link on the way are checked the same way. climon2
+  then reads and starts the files at the paths it checked. A plugin that
+  fails is not started, and climon2 says why and repairs nothing. The check
+  comes before the start, so it cannot bind what happens to a file
+  afterwards. climon2 does not check the directories above those, so a
+  user who keeps the climon2 home or a link's target somewhere unusual must
+  put it where no other user can replace it. Nor is this a defence against
+  another program of the same user, or against root. Windows has no such
+  check yet, so no plugin is started there
+  ([plugin file check](../../crates/climon2-platform/README.md#the-plugin-file-check)).
+- **A transport plugin's prompts** are shown as the plugin's words and never
+  as climon2's. A plugin may ask climon2 to show the user a message, or to
+  ask them for one line, so that it can sign them in to its provider. climon2
+  puts a line of its own, naming the plugin, above every prompt. It keeps the
+  plugin's words as one plain paragraph of bounded length, without control
+  characters and without characters that draw nothing or turn the direction
+  of text, and it holds one prompt for each plugin. What the user types goes
+  to the plugin that asked, and to no other plugin, log or file. This does
+  not make a plugin's words true: a plugin runs as the user and is trusted in
+  intent, so a prompt deserves the care its provider's own sign-in page does.
+  Only the host's code does this so far; no climon2 program draws a prompt
+  yet ([`show`](protocol/transport-plugin/show.md),
+  [`ask`](protocol/transport-plugin/ask.md)).
 
 ## Terms
 
@@ -92,7 +121,7 @@ Two other boundaries have their own records and are not repeated here:
 | A paired browser and the web monitor | Everything. |
 | The transport provider, if the chosen transport has one | Reading and altering all traffic, including the page's own script. The web monitor says so when it starts. No other third party is trusted with any of it. |
 | A push service, once a paired browser has notifications turned on | Knowing that the web monitor exists, the serving machine's IP address, and when, how often and to which device a notification goes. Delivering, delaying or dropping notifications. Never what one says, and nothing at the web monitor. |
-| An installed transport plugin | Running as the user, as code the user chose to install: climon2 does not sandbox it. It never decides who gets in, and an identity a provider reports is ignored. What it says is checked for form before it is used or shown ([ADR 0028](../adr/0028-transport-plugins-are-separate-programs.md#trust)). |
+| An installed transport plugin | Running as the user, as code the user chose to install: climon2 does not sandbox it. It never decides who gets in, and an identity a provider reports is ignored. What it says is checked for form before it is used or shown. What it writes to its standard error goes only to the log, without control characters and up to a fixed size for each plugin process. One that breaks the contract is killed, and one that crashed is restarted only after a delay that grows to a minute ([ADR 0028](../adr/0028-transport-plugins-are-separate-programs.md#trust)). |
 
 A provider is trusted because nothing climon2 does in the browser could
 prevent it: the script that would do the protecting arrives through the

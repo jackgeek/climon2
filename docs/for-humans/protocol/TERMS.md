@@ -253,7 +253,9 @@ method, carries no id and gets no response.
 
 [Tom's Obvious Minimal Language](https://toml.io/en/v1.0.0), a text format of
 tables and key-value pairs with `#` comments. It is used for local startup
-configuration and the monitor's saved files, not daemon wire bodies.
+configuration, the monitor's saved files and the metadata and options files of
+a [transport plugin](../../../GLOSSARY.md#protocol-and-plugin-concepts), not
+daemon wire bodies.
 
 ## Kitty keyboard protocol
 
@@ -319,6 +321,13 @@ in a length-delimited binary buffer.
 
 An identifier for library-owned state whose internal representation a caller
 must not inspect. Its interface specifies validity, permitted uses, and release.
+
+## Origin
+
+The part of a web address that names where a page comes from: a scheme, a
+host name and a port, as in `https://example.com:8443`. An origin has no path,
+query or user information. A port that is the scheme's usual one, 443 for
+`https`, is left out.
 
 ## OSC
 
