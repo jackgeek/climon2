@@ -70,7 +70,7 @@ process abruptly.
 | | Windows Terminal model | VS Code model |
 | --- | --- | --- |
 | Creation flags | `0x08` | `0` |
-| Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding | plain VT sequences, or the [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol)'s once a program turns that on |
+| Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding, until a program turns the kitty keyboard protocol on | plain VT sequences, or the [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol)'s once a program turns that on |
 | Close | closes the pseudoconsole | waits 250 ms, closes the pseudoconsole, then ends the shell with `TerminateProcess(shell, 1)` |
 | Job around the shell | none | none |
 | What the shell's environment says of colour | `WT_SESSION` set, `COLORTERM` unset | `COLORTERM=truecolor`, `WT_SESSION` unset |
@@ -83,15 +83,21 @@ so VS Code sends it Escape as `CSI 27 u`. That matters because ConPTY drops a
 plain Escape byte when a focus report is right behind it in one read
 ([#1853](https://github.com/jackgeek/climon2/issues/1853)).
 
-The Windows Terminal model does not answer the kitty keyboard protocol, but
-the real application does: version 1.25.3551.0, measured in December 2026,
-answers it, and sends Escape in the protocol's form once the monitor turns it
-on. So in that version one Escape closes the sessions list at once. Under the
-model, as in a terminal without the protocol, Escape takes effect when the
-next key arrives, and the scenarios press one after it. How the real
-application sends its other keys with the protocol on is not measured.
+Windows Terminal answers that protocol from version 1.25, released in 2026,
+and so does its model. Until a program turns the protocol on, both send
+win32-input-mode key records. From then on they send none: every key is a VT
+sequence, those the protocol covers in its form, as
+[measured in version 1.25.3551.0](../../research/windows-terminal-keys.md). So
+one Escape closes the sessions list at once. A unit test holds the model to
+every key recorded there.
 
-Both models load the same pinned ConPTY package that climon2 ships: one
+A third model, the **older Windows Terminal model**, stands for versions before
+1.25. It is the Windows Terminal model without the protocol, so an Escape takes
+effect when the next byte arrives. Three scenarios run under it as well: the
+key table of an attached session, switching and typing in the monitor, and
+every key of the sessions drawer.
+
+All the models load the same pinned ConPTY package that climon2 ships: one
 version and one hash for the product and the harness. The real hosts ship
 their own ConPTY versions, which deliver close events in different orders, so
 scenarios about closing assert outcomes only (exit status, the session

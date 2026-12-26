@@ -13,6 +13,7 @@
 //! packaged suites find them (`drawer`, `links`).
 
 pub mod candidate;
+mod departure;
 mod drawer;
 mod environment;
 mod fades;
@@ -224,16 +225,20 @@ fn connected(
     }
 }
 
-/// Polls until no client is connected to any of `daemons`.
-fn disconnected(baseline: &Baseline, daemons: &[i32]) -> io::Result<()> {
+/// Polls until no client is connected to any of `daemons`; `stayed` says
+/// which clients had not exited.
+fn disconnected(baseline: &Baseline, daemons: &[i32], stayed: &[String]) -> io::Result<()> {
     let deadline = Instant::now() + SETUP;
-    while baseline.count(daemons) > 0 {
+    loop {
+        let attached = baseline.attached(daemons);
+        if attached.is_empty() {
+            return Ok(());
+        }
         if Instant::now() >= deadline {
-            return Err(io::Error::other("clients stayed connected after exiting"));
+            return Err(departure::never_left(baseline, &attached, stayed));
         }
         thread::sleep(Duration::from_millis(20));
     }
-    Ok(())
 }
 
 /// Every log below `home`'s `logs` whose file name starts with `prefix`,
@@ -426,7 +431,7 @@ impl Bench {
                 host::STOP
             ));
         }
-        fleet.baseline = Baseline::of(&fleet.daemons());
+        fleet.baseline = Baseline::settled(&fleet.daemons(), SETUP)?;
         host::stop(&fleet.stalled);
         Ok(fleet)
     }
