@@ -73,6 +73,11 @@ pub const JSON: Flag = Flag {
     repeatable: false,
     help: "Print JSON instead of a table",
 };
+/// `web status`'s and `web list`'s `--json`.
+pub const WEB_JSON: Flag = Flag {
+    help: "Print one line of JSON instead of text",
+    ..JSON
+};
 pub const DEFAULTS: Flag = Flag {
     long: "--defaults",
     short: 'd',
@@ -103,6 +108,15 @@ pub const NAME: Flag = Flag {
 pub const BROWSER_NAME: Flag = Flag {
     help: "The paired browser's new name",
     ..NAME
+};
+/// `web edit`'s `--notifications`: its one value turns them off. Only the
+/// browser itself turns them on.
+pub const NOTIFICATIONS: Flag = Flag {
+    long: "--notifications",
+    short: 'N',
+    value: Some("off"),
+    repeatable: false,
+    help: "Turn the paired browser's notifications off; only the browser itself turns them on",
 };
 pub const ADDRESS: Flag = Flag {
     long: "--address",

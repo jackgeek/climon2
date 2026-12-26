@@ -18,6 +18,20 @@ impl Exchange {
     pub(crate) fn stopping(&self) -> bool {
         self.slots().stopping
     }
+
+    /// The web monitor stops to restart in place for an upgrade (#1415;
+    /// resolution #915, item 9): the library's thread then gives every
+    /// session up before it leaves them.
+    pub(crate) fn restarts(&self) {
+        let mut slots = self.slots();
+        slots.stopping = true;
+        slots.restarting = true;
+    }
+
+    /// Whether the web monitor stops to restart in place.
+    pub(crate) fn restarting(&self) -> bool {
+        self.slots().restarting
+    }
 }
 
 #[cfg(test)]
@@ -53,5 +67,17 @@ mod tests {
             named(),
             [(vec![drew], false, false), (vec![], false, false)]
         );
+        assert!(!exchange.restarting(), "a stop is no restart");
+    }
+
+    /// WLIFE-03 (Y9): a web monitor that restarts in place stops, and says
+    /// that it restarts.
+    #[test]
+    fn wlife_03_a_web_monitor_that_restarts_stops_too() {
+        let exchange = Exchange::default();
+        assert!(!exchange.restarting());
+        exchange.restarts();
+        assert!(exchange.clone().restarting(), "every clone says it");
+        assert!(exchange.stopping());
     }
 }

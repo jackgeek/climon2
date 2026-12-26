@@ -176,7 +176,7 @@ mod tests {
         let index = hall.views.len() - 1;
         let mut browser = crate::socket::tests::browser(stream);
         asks(hall, index, &browser, Frame::text(HELLO), now);
-        for kind in &FIRST[..6] {
+        for kind in &FIRST[..FIRST.len() - 1] {
             assert_eq!(said(&mut browser), *kind);
         }
         let pairing = told(&mut browser);

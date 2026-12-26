@@ -39,10 +39,7 @@ use std::{
     io::{self, Read, Write as _},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::Path,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
 };
 
@@ -281,16 +278,100 @@ fn getrandom(bytes: &mut [u8]) {
     climon2_platform::randomness::fill(bytes).expect("random bytes");
 }
 
-/// What the stand-in answers with: a status, and header lines of its
-/// own, each ended with a line break.
-type Answer = (u16, String);
+/// Which requests wait for their answer until the test lets them go.
+#[derive(Debug, Default)]
+enum Holds {
+    #[default]
+    None,
+    All,
+    /// Those to this path.
+    Path(String),
+}
+
+/// How the stand-in behaves, as its test says, and what came of it.
+#[derive(Debug, Default)]
+struct Behaviour {
+    /// What it answers with: a status, and header lines of its own, each
+    /// ended with a line break.
+    status: u16,
+    headers: String,
+    holds: Holds,
+    /// How many of the held requests may be answered.
+    let_go: usize,
+    /// It closes every connection before it speaks, as when nothing that is
+    /// a push service answers.
+    hangs_up: bool,
+    stopped: bool,
+    received: Vec<Received>,
+    /// How many requests are not answered yet, and the most that ever were.
+    open: usize,
+    most_open: usize,
+}
+
+impl Behaviour {
+    fn holds(&self, path: &str) -> bool {
+        match &self.holds {
+            Holds::None => false,
+            Holds::All => true,
+            Holds::Path(held) => held == path,
+        }
+    }
+
+    /// Whether a request to `path` may be answered now. One that was held
+    /// takes one of those that were let go.
+    fn answers(&mut self, path: &str) -> bool {
+        if self.stopped || !self.holds(path) {
+            return true;
+        }
+        let may = self.let_go > 0;
+        self.let_go -= usize::from(may);
+        may
+    }
+}
+
+/// The stand-in's behaviour, which its connections and the test share.
+#[derive(Default)]
+struct Shared {
+    behaviour: Mutex<Behaviour>,
+    /// The test changed it.
+    changed: Condvar,
+}
+
+impl Shared {
+    fn held(&self) -> MutexGuard<'_, Behaviour> {
+        self.behaviour
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Behaviour)) {
+        change(&mut self.held());
+        self.changed.notify_all();
+    }
+
+    /// Keeps `request`, waits until it may be answered, and gives the answer.
+    fn keeps(&self, request: Received) -> (u16, String) {
+        let path = request.path.clone();
+        let mut held = self.held();
+        held.received.push(request);
+        held.open += 1;
+        held.most_open = held.most_open.max(held.open);
+        while !held.answers(&path) {
+            held = self
+                .changed
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        // Before the answer goes out: who has it may send the next at once.
+        held.open -= 1;
+        (held.status, held.headers.clone())
+    }
+}
 
 /// The stand-in while it listens.
 pub struct PushService {
     address: SocketAddr,
-    received: Arc<Mutex<Vec<Received>>>,
-    stopped: Arc<AtomicBool>,
-    answer: Arc<Mutex<Answer>>,
+    shared: Arc<Shared>,
     /// Its certificate, in DER.
     certificate: Vec<u8>,
     /// The file that holds the certificate while the stand-in lives.
@@ -313,24 +394,16 @@ fn server(certificate: &rcgen::CertifiedKey) -> Arc<ServerConfig> {
     Arc::new(config)
 }
 
-/// One connection: the TLS handshake, one request, which is kept in
-/// `kept`, and the answer `answer` holds then.
-fn serve(
-    mut stream: TcpStream,
-    config: &Arc<ServerConfig>,
-    kept: &Mutex<Vec<Received>>,
-    answer: &Mutex<Answer>,
-) -> io::Result<()> {
+/// One connection: the TLS handshake, one request, which `shared` keeps,
+/// and the answer it gives once the request may be answered.
+fn serve(mut stream: TcpStream, config: &Arc<ServerConfig>, shared: &Shared) -> io::Result<()> {
+    if shared.held().hangs_up {
+        return Ok(());
+    }
     let mut tls = ServerConnection::new(Arc::clone(config)).map_err(io::Error::other)?;
     let mut secure = rustls::Stream::new(&mut tls, &mut stream);
     let request = request(&mut secure)?;
-    kept.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(request);
-    let (status, headers) = answer
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let (status, headers) = shared.keeps(request);
     let answer = format!(
         "HTTP/1.1 {status} Answered\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
     );
@@ -357,26 +430,23 @@ impl PushService {
         let config = server(&made);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
         let address = listener.local_addr().expect("its address");
-        let received = Arc::new(Mutex::new(Vec::new()));
-        let stopped = Arc::new(AtomicBool::new(false));
-        let (kept, stop) = (Arc::clone(&received), Arc::clone(&stopped));
-        let answer = Arc::new(Mutex::new((201, String::new())));
-        let answered = Arc::clone(&answer);
+        let shared = Arc::new(Shared::default());
+        shared.held().status = 201;
+        let serving = Arc::clone(&shared);
         thread::spawn(move || {
             for stream in listener.incoming() {
-                if stop.load(Ordering::Acquire) {
+                if serving.held().stopped {
                     return;
                 }
                 let Ok(stream) = stream else { continue };
+                let (config, shared) = (Arc::clone(&config), Arc::clone(&serving));
                 // What is no TLS, or no request, is not kept or answered.
-                let _ = serve(stream, &config, &kept, &answered);
+                thread::spawn(move || serve(stream, &config, &shared));
             }
         });
         Self {
             address,
-            received,
-            stopped,
-            answer,
+            shared,
             certificate,
             file,
         }
@@ -392,8 +462,44 @@ impl PushService {
     /// lines, each ended with a line break, such as
     /// `"Location: https://push.example.net/elsewhere\r\n"`.
     pub fn answer_as(&self, status: u16, headers: &str) {
-        let mut answer = self.answer.lock().unwrap_or_else(PoisonError::into_inner);
-        *answer = (status, headers.to_owned());
+        self.shared.change(|behaviour| {
+            behaviour.status = status;
+            headers.clone_into(&mut behaviour.headers);
+        });
+    }
+
+    /// Has it close every connection from now on before it speaks, or no
+    /// longer: it cannot be reached.
+    pub fn hang_up(&self, hangs_up: bool) {
+        self.shared
+            .change(|behaviour| behaviour.hangs_up = hangs_up);
+    }
+
+    /// Has every request from now on wait for its answer, or with a `path`
+    /// each one to that path, until [`Self::let_go`] or [`Self::hold_none`].
+    pub fn hold(&self, path: Option<&str>) {
+        self.shared.change(|behaviour| {
+            behaviour.holds = path.map_or(Holds::All, |path| Holds::Path(path.to_owned()));
+        });
+    }
+
+    /// Has one request that waits answered, or the next that will.
+    pub fn let_go(&self) {
+        self.shared.change(|behaviour| behaviour.let_go += 1);
+    }
+
+    /// Has every request that waits answered, and none wait any more.
+    pub fn hold_none(&self) {
+        self.shared.change(|behaviour| {
+            behaviour.holds = Holds::None;
+            behaviour.let_go = 0;
+        });
+    }
+
+    /// The most requests that ever waited for their answer at one time.
+    #[must_use]
+    pub fn most_at_once(&self) -> usize {
+        self.shared.held().most_open
     }
 
     /// Where it listens: what [`VARIABLE`] is set to.
@@ -428,8 +534,7 @@ impl PushService {
     /// Every request that came so far, in the order they came.
     #[must_use]
     pub fn received(&self) -> Vec<Received> {
-        let received = self.received.lock().unwrap_or_else(PoisonError::into_inner);
-        received.clone()
+        self.shared.held().received.clone()
     }
 
     /// The requests, once `count` have come.
@@ -447,7 +552,7 @@ impl PushService {
 
 impl Drop for PushService {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Release);
+        self.shared.change(|behaviour| behaviour.stopped = true);
         // Wakes the thread, which then sees that it is stopped.
         let _ = TcpStream::connect(self.address);
     }
@@ -663,6 +768,50 @@ mod tests {
             ["content-length", "host", "ttl"]
         );
         assert_eq!(received[0].body, [0, 1, 2]);
+    }
+
+    /// Requests that it holds are kept at once and answered one by one, as
+    /// the test lets them go, in the way it answers then. A request to
+    /// another path than the held one is not held. One that hangs up keeps
+    /// and answers nothing.
+    #[test]
+    fn held_requests_are_answered_as_they_are_let_go() {
+        let service = PushService::start();
+        let send = |path: &str| {
+            let request = format!("POST {path} HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+            asked(&service, "push.example.net", request.as_bytes())
+        };
+        thread::scope(|scope| {
+            service.hold(Some("/send/slow"));
+            let slow = [(); 2].map(|()| scope.spawn(|| send("/send/slow")));
+            assert_eq!(service.awaited(2).len(), 2);
+            assert!(send("/send/other").starts_with("HTTP/1.1 201 "));
+            assert_eq!(service.most_at_once(), 3);
+            assert!(slow.iter().all(|sent| !sent.is_finished()));
+            service.answer_with(410);
+            service.let_go();
+            give_up::wait_for("one answer", || {
+                slow.iter().any(|sent| sent.is_finished()).then_some(())
+            });
+            assert_eq!(slow.iter().filter(|sent| sent.is_finished()).count(), 1);
+            service.hold(None);
+            let last = scope.spawn(|| send("/send/last"));
+            assert_eq!(service.awaited(4).len(), 4);
+            service.hold_none();
+            for sent in slow.into_iter().chain([last]) {
+                assert!(sent.join().unwrap().starts_with("HTTP/1.1 410 "));
+            }
+        });
+        service.hang_up(true);
+        let mut stream = connected(&service, service.certificate(), "push.example.net");
+        let sent = stream.write_all(b"POST /send/a HTTP/1.1\r\n\r\n");
+        assert!(
+            sent.and_then(|()| stream.read_to_end(&mut Vec::new()))
+                .is_err()
+        );
+        service.hang_up(false);
+        assert!(send("/send/a").starts_with("HTTP/1.1 410 "));
+        assert_eq!(service.received().len(), 5);
     }
 
     /// The stand-in speaks TLS alone, and its certificate is for the

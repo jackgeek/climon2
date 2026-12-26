@@ -250,6 +250,7 @@ impl<'a> Driver<'a> {
     /// under way, bounded by its `kill_ms`.
     fn await_kill(&mut self) {
         if let Some(errand) = self.errand.take() {
+            tracing::info!("client instance ends once its Kill has an outcome");
             self.settle(errand.outcome());
         }
     }

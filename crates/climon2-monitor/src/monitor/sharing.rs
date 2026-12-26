@@ -1,13 +1,15 @@
 //! A session passes from one view to another (#1368; #239, items 3, 4, 8
 //! and 9; #1137). A consumer has one user, so a choice its user makes in a
 //! view says where the user is: that view shows the session from then on,
-//! and the view that showed it shows the placeholder, with nothing of the
+//! and the view that showed it shows the take control screen, with nothing of the
 //! session.
 //!
 //! Only what the user does on purpose takes a session from another view:
-//! choosing it, the attention jump and taking control
-//! ([`Monitor::take`]). An automatic return, a selection that falls to it
-//! and initial selection never do ([`Monitor::show`]).
+//! choosing it, the attention jump, taking control, and opening a view
+//! that goes to it ([`Monitor::take`]). That last one takes it from no
+//! other client ([`Monitor::reopen`]). An automatic return, a selection
+//! that falls to it ([`Monitor::fall`]) and initial selection never do
+//! ([`Monitor::show`]).
 //!
 //! The monitor stays one client of the session. So a session it controls
 //! already is asked for nothing but the new view's size: no control period
@@ -38,7 +40,7 @@ impl Monitor {
     }
 
     /// `id` passes from the view `from` to the view `to`. `from` keeps it
-    /// selected and only reads it from now on, which shows the placeholder
+    /// selected and only reads it from now on, which shows the take control screen
     /// while it is connected: none of its focus, size or input is the
     /// session's any more. A paste it had under way is cut, in parts of
     /// its own or whole, and keys of its that waited for a restoration are
@@ -46,7 +48,7 @@ impl Monitor {
     /// yielded, since it is still shown. `to` lets go of the session it
     /// showed before.
     fn hand(&mut self, from: HolderId, to: HolderId, id: &SessionAt) {
-        self.lapse(from);
+        self.interrupt(from);
         self.holders.lose(from);
         self.let_go(to);
         self.hold(to, id);
@@ -66,9 +68,9 @@ impl Monitor {
     }
 
     /// Whether the session `id`, which `holder` selected, shows `holder`
-    /// the placeholder: it is connected, and this monitor does not control
+    /// the take control screen: it is connected, and this monitor does not control
     /// it or another view holds it.
-    pub(super) fn placeholder_for(&self, holder: HolderId, id: &SessionAt) -> bool {
+    pub(super) fn takes_control_for(&self, holder: HolderId, id: &SessionAt) -> bool {
         let uncontrolled = self.control(id) == Control::NotControlling;
         self.live(id) && (uncontrolled || self.reads(holder, id))
     }
@@ -83,6 +85,7 @@ mod tests {
     use super::*;
     use crate::{
         Canvas, Presence,
+        command::{Context, LibraryCommand},
         monitor::{
             choosing::tests::discovered,
             showing::tests::{LARGE, SMALL, Two, authority, two},
@@ -91,13 +94,13 @@ mod tests {
     };
 
     /// What a view shows in its session's place: `content` for anything of
-    /// the session, or what its placeholder says.
+    /// the session, or what its take control screen says.
     fn shows(two: &Two, view: usize) -> String {
         let rows = two.monitor.rows();
         let session = two.monitor.session_for(two.holders[view], &rows);
         let session = session.expect("a session is selected");
         match session.canvas {
-            Canvas::Placeholder(says) => format!("{says:?}, {}", session.control),
+            Canvas::TakeControlScreen(says) => format!("{says:?}, {}", session.control),
             _ => format!("content, {}", session.control),
         }
     }
@@ -128,7 +131,7 @@ mod tests {
     /// WSEL-01 (H3, H4, H8): a view's user chooses the session another
     /// view holds. It is taken at once: no Take control is sent and no
     /// control period begins, the size becomes the new view's, and the
-    /// view that lost it shows the placeholder with nothing of the
+    /// view that lost it shows the take control screen with nothing of the
     /// session. Its own session is yielded as ever.
     #[test]
     fn a_choice_takes_the_session_from_the_view_that_holds_it() {
@@ -241,7 +244,7 @@ mod tests {
         assert_eq!(shows(&two, 1), "content, Controlling");
     }
 
-    /// WSEL-09 (H9): taking control on the placeholder takes the session
+    /// WSEL-09 (H9): taking control on the take control screen takes the session
     /// back from the view that holds it, once however often it is asked,
     /// with no Take control sent. The two views take it from each other
     /// only as often as their users ask: nothing takes it back by itself.
@@ -254,7 +257,7 @@ mod tests {
         // Its choice acknowledges the session once it is viewed.
         two.frame();
         two.asked();
-        // The view that holds it has no placeholder to take control on.
+        // The view that holds it has no take control screen to take control on.
         assert_eq!(two.act(1, TAKE), []);
         assert_eq!(asked(&mut two), []);
         for _ in 0..3 {
@@ -278,7 +281,9 @@ mod tests {
             assert_eq!(two.act(0, TAKE), []);
             two.frame();
         }
-        assert_eq!(asked(&mut two), [], "it acts once");
+        // It acknowledges the session once it is viewed.
+        let acknowledged = (alpha.clone(), Request::Acknowledge(held));
+        assert_eq!(asked(&mut two), [acknowledged], "it acts once");
         assert_eq!(shows(&two, 0), "content, Controlling");
         assert_eq!(two.monitor.authority_for(two.holders[0]), Some(held));
     }
@@ -315,6 +320,104 @@ mod tests {
         assert_eq!(two.monitor.authority_for(two.holders[1]), None);
         assert_eq!(shows(&two, 0), "content, Controlling");
         assert_eq!(shows(&two, 1), "TakenOver, Not controlling");
+    }
+
+    /// WSEL-09: the command that takes control is there for the view whose
+    /// session another view holds, and not for the one that holds it.
+    #[test]
+    fn the_take_control_command_is_for_the_view_that_shows_its_screen() {
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        two.chooses(1, &alpha);
+        let context = Context::default();
+        let [loser, taker] = two.holders;
+        let command = |holder| {
+            let command = LibraryCommand::TakeControl;
+            two.monitor.command_for(holder, command, &context)
+        };
+        assert_eq!(command(loser), Some(TAKE));
+        assert_eq!(command(taker), None);
+    }
+
+    /// WKEY-06 and WSEL-09 (#1391): every command, in the palette's order,
+    /// is judged for each view by itself. The view whose session another
+    /// view took can take control and the one that took it cannot, and a
+    /// view that selected nothing has no session to act on.
+    #[test]
+    fn the_commands_are_judged_for_each_view_by_itself() {
+        use crate::command::{Command, Unavailable};
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        two.chooses(1, &alpha);
+        let third = two.monitor.join(Returning::Retake);
+        let context = Context::default();
+        let take = Command::Library(LibraryCommand::TakeControl);
+        let copy = Command::Library(LibraryCommand::Copy);
+        let [loser, taker] = two.holders;
+        for (holder, expected) in [
+            (loser, [Ok(()), Ok(())]),
+            (taker, [Err(Unavailable::NoTakeControlScreen), Ok(())]),
+            (third, [Err(Unavailable::NoSession); 2]),
+        ] {
+            let listed = two.monitor.availability_for(holder, &context);
+            let commands: Vec<Command> = listed.iter().map(|(command, _)| *command).collect();
+            assert_eq!(commands, Command::all().collect::<Vec<_>>());
+            let found = |command| listed.iter().find(|(each, _)| *each == command).unwrap().1;
+            assert_eq!([found(take), found(copy)], expected);
+        }
+        let unselected = Monitor::availability_unselected(&context);
+        assert_eq!(unselected, two.monitor.availability_for(third, &context));
+        // A row that such a view highlights shows no take control screen.
+        let over = Context {
+            drawer_focused: true,
+            highlighted: Some(alpha),
+            ..context
+        };
+        let unselected = Monitor::availability_unselected(&over);
+        let took = unselected.iter().find(|(command, _)| *command == take);
+        assert_eq!(took.unwrap().1, Err(Unavailable::NoTakeControlScreen));
+    }
+
+    /// WSEL-07 (H12, #1137) and STA-08: Take control acknowledges the
+    /// session's attention, once its view has drawn it and views it, and
+    /// not again. Where there is no take control screen it is nothing, and so
+    /// acknowledges nothing.
+    #[test]
+    fn take_control_acknowledges_once_the_session_is_viewed() {
+        let mut two = two(Returning::Retake);
+        let [alpha, _] = two.showing();
+        two.act(0, TAKE);
+        two.frame();
+        let acknowledges = |asked: Vec<(SessionAt, Request)>| {
+            let mut asked = asked.into_iter();
+            asked.any(|(_, request)| matches!(request, Request::Acknowledge(_)))
+        };
+        assert!(
+            !acknowledges(asked(&mut two)),
+            "it was no take control screen"
+        );
+        let first = authority(4);
+        two.accepted(&alpha, Request::Focus(first, true));
+        two.accepted(&alpha, Request::Viewing(first, true));
+
+        two.hears(&alpha, Presentation::Revoked(Revocation::Takeover));
+        two.frame();
+        two.act(0, TAKE);
+        two.views.views[0].presence.set(Presence::Undrawn);
+        let held = two.controls(&alpha, 5, "back");
+        two.frame();
+        assert!(!acknowledges(asked(&mut two)), "it is not drawn yet");
+        two.views.views[0].presence.set(Presence::Viewed);
+        two.frame();
+        let asked_now = two.asked();
+        let viewing = (alpha.clone(), Request::Viewing(held, true));
+        let acknowledged = (alpha, Request::Acknowledge(held));
+        assert!(
+            asked_now.ends_with(&[viewing, acknowledged]),
+            "{asked_now:?}"
+        );
+        two.frame();
+        assert!(!acknowledges(asked(&mut two)), "once");
     }
 
     /// A session is taken while control of it is asked for, and while its
@@ -485,7 +588,7 @@ mod tests {
     }
 
     /// What is not a choice takes nothing from a view: an automatic return
-    /// to a session another view holds shows the placeholder for it, and
+    /// to a session another view holds shows the take control screen for it, and
     /// the view that holds it is not changed. A view that has parted is
     /// refused whatever it asks.
     #[test]
@@ -507,5 +610,85 @@ mod tests {
         assert_eq!(asked(&mut two), []);
         assert_eq!(shows(&two, 0), "content, Controlling");
         assert_eq!(two.monitor.held_elsewhere(two.holders[0], &alpha), None);
+    }
+
+    /// #1370; #239, items 5 and 9; WSEL-03: a view opens on the session
+    /// that another view holds. It is taken from that view as by a choice:
+    /// with no new control period, at the new view's size, and the view
+    /// that lost it shows the take control screen.
+    #[test]
+    fn a_view_that_opens_on_a_session_takes_it_from_the_view_that_holds_it() {
+        let mut two = two(Returning::Retake);
+        let [alpha, beta] = two.showing();
+        let held = authority(4);
+        two.reopens(1, &alpha);
+        assert_eq!(
+            asked(&mut two),
+            [
+                (beta, Request::Yield),
+                (alpha.clone(), Request::Resize(held, LARGE)),
+            ]
+        );
+        assert_eq!(two.monitor.authority_for(two.holders[1]), Some(held));
+        assert_eq!(shows(&two, 0), "TakenOver, Not controlling");
+        assert_eq!(shows(&two, 1), "content, Controlling");
+        two.act(1, typed(b"mine"));
+        let input = Request::Input(held, b"mine".to_vec());
+        assert_eq!(asked(&mut two), [(alpha, input)]);
+    }
+
+    /// #1370; #1137; WSEL-03: another client controls the session, whether
+    /// another view has it selected still or none has. A view that opens on
+    /// it shows the take control screen, and control is never asked for afresh: at
+    /// most the session daemon is asked for the control period this monitor
+    /// held, which it gives only when nobody controlled the session since.
+    #[test]
+    fn a_view_that_opens_on_a_session_takes_it_from_no_other_client() {
+        for held in [true, false] {
+            let mut two = two(Returning::Retake);
+            let [alpha, beta] = two.showing();
+            two.hears(&alpha, Presentation::Revoked(Revocation::Takeover));
+            if !held {
+                two.monitor.part(two.holders[0]);
+            }
+            two.frame();
+            two.asked();
+            two.reopens(1, &alpha);
+            assert_eq!(asked(&mut two), [(beta, Request::Yield)], "{held}");
+            assert_eq!(two.selected(1), Some(&alpha));
+            assert!(shows(&two, 1).ends_with(", Not controlling"), "{held}");
+            assert_eq!(two.monitor.authority_for(two.holders[1]), None);
+        }
+    }
+
+    /// #1370; ADR 0019: nobody holds the session any more, and this monitor
+    /// yielded it. A view that opens on it takes it back by the control
+    /// period it was shown under, as an automatic return does. A session
+    /// that this monitor never held is only selected. One with no row is no
+    /// session to open on: the view keeps what it has.
+    #[test]
+    fn a_view_that_opens_on_a_session_nobody_holds_retakes_it() {
+        let mut two = two(Returning::Retake);
+        let [alpha, beta] = two.showing();
+        let gamma = discovered(&mut two.monitor, 3);
+        two.monitor.part(two.holders[0]);
+        two.accepted(&alpha, Request::Yield);
+        two.asked();
+        two.reopens(1, &alpha);
+        assert_eq!(
+            asked(&mut two),
+            [(beta, Request::Yield), (alpha.clone(), Request::Retake(4))]
+        );
+        two.controls(&alpha, 5, "back");
+        assert_eq!(shows(&two, 1), "content, Controlling");
+        two.asked();
+
+        two.reopens(1, &choosing::tests::local(9));
+        assert_eq!(asked(&mut two), []);
+        assert_eq!(two.selected(1), Some(&alpha));
+
+        two.reopens(1, &gamma);
+        assert_eq!(asked(&mut two), [(alpha, Request::Yield)]);
+        assert_eq!(shows(&two, 1), "NotControlled, Not controlling");
     }
 }

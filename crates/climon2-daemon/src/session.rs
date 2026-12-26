@@ -944,10 +944,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             .is_some_and(|id| !self.control.admits_input(ConnectionId(id)))
     }
 
-    fn finished(&self, now: Instant) -> bool {
-        finished_at(self.finish_deadline, now, || {
-            self.connections.values().all(Connection::available)
-        })
+    fn finished(&mut self, now: Instant) -> bool {
+        let connections = &mut self.connections;
+        finished_at(self.finish_deadline, now, || all_closed(connections))
     }
 
     // Effects of the control state machine, dispatched a few at a time.
@@ -1262,10 +1261,19 @@ fn accepted(result: io::Result<SocketStream>) -> io::Result<Option<SocketStream>
     })
 }
 
-/// An ending session finishes at its drain deadline, with output still queued for a client
-/// that stopped reading, or sooner once every connection has drained.
-fn finished_at(deadline: Option<Instant>, now: Instant, drained: impl FnOnce() -> bool) -> bool {
-    deadline.is_some_and(|deadline| super::passed(deadline, now) || drained())
+/// An ending session finishes at its drain deadline, with a client that stopped
+/// reading, or sooner once every connection has closed.
+fn finished_at(deadline: Option<Instant>, now: Instant, closed: impl FnOnce() -> bool) -> bool {
+    deadline.is_some_and(|deadline| super::passed(deadline, now) || closed())
+}
+
+/// Once every connection has drained, closes each that can be closed with nothing
+/// it was sent lost (#2224): whether none is left.
+fn all_closed(connections: &mut BTreeMap<u64, Connection>) -> bool {
+    if connections.values().all(Connection::available) {
+        connections.retain(|_, connection| !connection.may_close());
+    }
+    connections.is_empty()
 }
 
 /// Final flushing after the session finishes at `finishing` is bounded to one
@@ -1331,12 +1339,12 @@ mod tests {
         let later = now + Duration::from_secs(1);
         assert!(!finished_at(None, now, || true), "not ending");
         assert!(!finished_at(Some(later), now, || false), "draining");
-        assert!(finished_at(Some(later), now, || true), "drained early");
+        assert!(finished_at(Some(later), now, || true), "closed early");
         assert!(finished_at(Some(now), now, || false), "deadline reached");
     }
 
     /// Final flushing is bounded to one further second after the session
-    /// finishes: a connection that has not drained keeps it up until then,
+    /// finishes: a connection that has not closed keeps it up until then,
     /// and no longer.
     #[test]
     fn final_flushing_lasts_one_further_second() {

@@ -17,7 +17,8 @@
 //! A web view comes back to a session by itself in two ways here: the
 //! session goes back to the web view that held it before, and the
 //! session's daemon hands control back. That a page which connects again
-//! resumes its session is #1388's, and where a page opens is #1370's.
+//! resumes its session is #1388's (`web_resume.rs`), and where a page opens
+//! is #1370's.
 //! That a return after a yield takes the session only when nobody
 //! controlled it since is held with real session daemons on the monitor
 //! library that the web monitor runs (`holders_library.rs`,
