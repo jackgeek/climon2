@@ -44,9 +44,8 @@ const MODEL: &str = "climon2-page-model";
 
 /// Runs the page tests, passing `args` on to `playwright test`.
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
-    supported(env::consts::OS, env::consts::ARCH)?;
+    let tools = provided(root)?;
     let target = target(root, env::var_os("CARGO_TARGET_DIR"));
-    let tools = tools::provide(PINS, &target.join("page-tools"), tools::download)?;
     succeed(Command::new(env!("CARGO")).args(BUILD).current_dir(root))?;
     let installed = tempfile::Builder::new()
         .prefix("page-tests-")
@@ -60,6 +59,13 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
     fs::create_dir_all(&results)?;
     let built = target.join("debug");
     succeed(&mut playwright(root, &tools, &home, &built, &results, args))
+}
+
+/// The folder of the pinned tools, which it fetches the first time.
+pub(crate) fn provided(root: &Path) -> io::Result<PathBuf> {
+    supported(env::consts::OS, env::consts::ARCH)?;
+    let target = target(root, env::var_os("CARGO_TARGET_DIR"));
+    tools::provide(PINS, &target.join("page-tools"), tools::download)
 }
 
 /// Refuses a machine the tools are not pinned for.
