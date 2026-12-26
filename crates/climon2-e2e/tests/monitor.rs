@@ -4337,9 +4337,13 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
 /// cursor key whose rest already waits send the session no Escape: the text
 /// selection and history stay, and the key arrives once, whole. An Escape
 /// with nothing behind it then reaches the session, with no key after it.
+/// Release archives lack the hook, so it returns early in archive mode.
 #[test]
 fn inp_02_a_read_cut_after_a_sequences_escape_sends_none() {
     use support::selecting::{self, print, until};
+    if archive() {
+        return;
+    }
     let package = Package::new();
     selecting::configure_with(&package, "chrome = false\n", "");
     let hooks = [("CLIMON2_MONITOR_HOST_READ", "1")];
